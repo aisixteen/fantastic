@@ -261,6 +261,8 @@ async def main():
 
     capped = await drive(conn, TASK, client_id="new_tool", via="user")
     replies = list(conn.proxy.transcript)
+    # read off the kernel while it is up: the wire transcript refreshes from its store
+    passes = conn.passes
     held = (await k(AID, {"type": "rows"})).get("rows") or []
     records = await agents()
     # `rest`'s own tree: the whole catalog (a `call` line on the root shows none)
@@ -273,7 +275,7 @@ async def main():
               held=held, catalog=cat.get("bundles") or [],
               bundle_verbs=folder_verbs(cat.get("bundles") or []), schemas=schemas)
     new, verb, faults = s["new"], s["verb"], s["faults"]
-    print(f"\n  calls: {len(s['calls'])} · passes: {conn.passes} · cap: {capped or 'clean'}")
+    print(f"\n  calls: {len(s['calls'])} · passes: {passes} · cap: {capped or 'clean'}")
     print(f"  made from a folder bundle: {s['made']} · declared: {s['declared']}")
     print(f"  reload_bundle: {s['reloads']}")
     print(f"  docs reflect of {new or '-'} before its first call: "

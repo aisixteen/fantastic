@@ -445,7 +445,7 @@ def main(argv: list[str]) -> int:
             import shutil as sh
 
             dst = Path(keep_dir) / path.parent.name
-            for sub in ("home", ".fantastic/agents"):
+            for sub in ("home", ".fantastic/agents", ".fantastic/cli"):
                 if (cwd / sub).is_dir():
                     sh.copytree(cwd / sub, dst / sub, dirs_exist_ok=True)
         if stub is not None:

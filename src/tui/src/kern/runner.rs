@@ -286,8 +286,8 @@ impl Runner {
                     .rows(
                         agent,
                         if full { None } else { *after },
-                        done(move |(rows, loaded): (Vec<crate::kern::model::Row>, Option<bool>)| async move {
-                            let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, loaded })).await;
+                        done(move |(rows, loaded, next): crate::kern::host::RowsGot| async move {
+                            let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, loaded, next })).await;
                         }),
                     )
                     .await;
@@ -443,8 +443,8 @@ async fn settled(
             host.rows(
                 &target.clone(),
                 None,
-                done(move |(rows, loaded): (Vec<crate::kern::model::Row>, Option<bool>)| async move {
-                    let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, loaded })).await;
+                done(move |(rows, loaded, next): crate::kern::host::RowsGot| async move {
+                    let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, loaded, next })).await;
                     let _ = tx2.send(Ev::Got(Got::Ps(h2.tasks()))).await;
                 }),
             )

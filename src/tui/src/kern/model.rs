@@ -17,6 +17,21 @@ use serde_json::{Map, Value};
 pub type RowId = i64;
 pub type AgentId = String;
 
+/// WHERE A RE-READ OF ONE AGENT'S ROWS GOES ON FROM. Two cursors, because the rows
+/// come from two places that count differently: an AI agent's OWN rows (its `rows`
+/// verb, what it holds) go on by POSITION — the last row of its last page; ids are
+/// minted at pass start and land at pass end, so no id there is a high-water mark,
+/// and an id that is not one of its rows (a call or settle row of the kernel's)
+/// matches nothing and reads nothing — and the kernel's execution rows about it go on
+/// by id. `None` in either reads that part whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowsAfter {
+    /// The last of the agent's own rows read, in the order it holds them.
+    pub own: Option<RowId>,
+    /// The newest execution row read.
+    pub exec: Option<RowId>,
+}
+
 /// One WHOLE row, read straight off the kernel's row store.
 ///
 /// `kind` is ABSENT on a plain conversation message; the bookkeeping kinds are

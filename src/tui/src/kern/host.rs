@@ -47,7 +47,7 @@ use serde_json::{json, Value};
 
 use crate::env::{ClientCfg, Paths};
 use crate::kern::cps::Done;
-use crate::kern::model::{AgentId as MyId, KernelErr, Record, Row, Task, TreeNode};
+use crate::kern::model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
 
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
 pub const LEDGER_CAP: usize = 100_000;
@@ -95,20 +95,26 @@ pub(crate) fn agents_of(kernel: &Kernel, modules: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// One agent's rows being read ([`Host::rows`]): the pages merged so far.
+/// One agent's rows being read ([`Host::rows`]): the pages merged so far, and where
+/// the next read goes on from.
 struct RowsRead {
     host: Host,
     agent: String,
-    after: Option<i64>,
+    after: RowsAfter,
     store: String,
     by: std::collections::BTreeMap<i64, Value>,
     loaded: Option<bool>,
+    next: RowsAfter,
 }
+
+/// What [`Host::rows`] delivers: the rows, whether an AI agent holds its history, and
+/// the cursor the next read of the agent goes on from.
+pub type RowsGot = (Vec<Row>, Option<bool>, RowsAfter);
 
 impl RowsRead {
     /// The agent's own `rows` from `cursor`; its settle merges the page and asks for the
     /// next one, or reads the store.
-    fn page(self, cursor: Option<i64>, done: Done<(Vec<Row>, Option<bool>)>) -> futures_util::future::BoxFuture<'static, ()> {
+    fn page(self, cursor: Option<i64>, done: Done<RowsGot>) -> futures_util::future::BoxFuture<'static, ()> {
         Box::pin(async move {
             let mut q = json!({"type": "rows"});
             if let Some(a) = cursor {
@@ -120,11 +126,17 @@ impl RowsRead {
                 let mut st = self;
                 let page = out.result;
                 st.loaded = page.get("loaded").and_then(Value::as_bool).or(st.loaded);
+                if st.loaded == Some(false) {
+                    // it holds no history: its next read takes all it holds then
+                    st.next.own = None;
+                }
                 for mut r in page["rows"].as_array().cloned().unwrap_or_default() {
                     if r.get("agent").is_none() {
                         r["agent"] = json!(st.agent);
                     }
                     if let Some(id) = r.get("id").and_then(Value::as_i64) {
+                        // the page's order is the agent's: its last row is where the next read goes on
+                        st.next.own = Some(id);
                         st.by.insert(id, r);
                     }
                 }
@@ -138,10 +150,10 @@ impl RowsRead {
     }
 
     /// The kernel's execution rows about the agent: the store's, then the RAM ones.
-    fn store(self, done: Done<(Vec<Row>, Option<bool>)>) -> futures_util::future::BoxFuture<'static, ()> {
+    fn store(self, done: Done<RowsGot>) -> futures_util::future::BoxFuture<'static, ()> {
         Box::pin(async move {
             let mut q = json!({"type": "read", "match": {"agent": self.agent}});
-            if let Some(a) = self.after {
+            if let Some(a) = self.after.exec {
                 q["after"] = json!(a);
             }
             let host = self.host.clone();
@@ -155,14 +167,15 @@ impl RowsRead {
                         continue;
                     }
                     if let Some(id) = r.get("id").and_then(Value::as_i64) {
-                        if st.after.is_some_and(|a| id <= a) {
+                        if st.after.exec.is_some_and(|a| id <= a) {
                             continue;
                         }
+                        st.next.exec = st.next.exec.max(Some(id));
                         st.by.insert(id, r);
                     }
                 }
                 let rows = st.by.into_values().filter_map(|v| serde_json::from_value(v).ok()).collect();
-                done((rows, st.loaded)).await;
+                done((rows, st.loaded, st.next)).await;
             })
             .await;
         })
@@ -596,14 +609,17 @@ impl Host {
     /// never the store, so the transcript cannot drift from it); then the
     /// kernel's execution rows ABOUT it — flushed ones read back from the store
     /// under the operator's own key, the rest still in RAM.
-    /// `after`: only rows with a larger id (the caller's cursor); `None` = all.
+    /// `after`: where the caller's last read ended ([`RowsAfter`]: the agent's own rows by
+    /// position, the execution rows by id); `None` = all. `done` gets the cursor the next
+    /// read goes on from.
     ///
     /// A CHAIN OF CONTINUATIONS (#795): each page's call goes out when the page before
     /// it settled, the store's `read` after the last page, and `done` gets the rows
     /// from the last settle. Nothing waits.
-    pub async fn rows(&self, agent: &str, after: Option<i64>, done: Done<(Vec<Row>, Option<bool>)>) {
+    pub async fn rows(&self, agent: &str, after: Option<RowsAfter>, done: Done<RowsGot>) {
+        let after = after.unwrap_or_default();
         let Ok(store) = self.kernel_store() else {
-            return done((Vec::new(), None)).await;
+            return done((Vec::new(), None, after)).await;
         };
         // an AI agent: its record's handler, or the base of its role, is a backend or
         // `ai_chat.tools` (the root's is not: it keeps the project's rows through the
@@ -613,9 +629,9 @@ impl Host {
             let base = self.kernel.bundles.base_of(&h);
             [h.as_str(), base.as_str()].iter().any(|n| AI_HANDLERS.contains(n))
         });
-        let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, by: Default::default(), loaded: None };
+        let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, by: Default::default(), loaded: None, next: after };
         if keeps_rows {
-            RowsRead::page(st, after, done).await;
+            RowsRead::page(st, after.own, done).await;
         } else {
             RowsRead::store(st, done).await;
         }
@@ -1297,10 +1313,114 @@ mod tests {
             assert_eq!(made["id"], id, "{made}");
         }
         let host = Host { kernel, cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        let (w, _) = crate::kern::cps::run(|d| host.rows("w", None, d)).await;
+        let (w, _, _) = crate::kern::cps::run(|d| host.rows("w", None, d)).await;
         assert!(w.iter().any(|r| r.id == 900001), "{w:?}");
-        let (p, _) = crate::kern::cps::run(|d| host.rows("p", None, d)).await;
+        let (p, _, _) = crate::kern::cps::run(|d| host.rows("p", None, d)).await;
         assert!(p.iter().all(|r| r.id != 900001), "{p:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What [`HeadStub`] holds, in the order it took the rows.
+    static HEAD: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+
+    /// An AI agent's `rows` as the chat answers it: the rows it holds, `after` a
+    /// POSITION (the rows after the one with that id; an id it does not hold, none).
+    struct HeadStub;
+
+    #[async_trait::async_trait]
+    impl fantastic_kernel::bundle::Handler for HeadStub {
+        type Call = rows_verbs::Call;
+
+        fn name(&self) -> &str {
+            "ai_chat.tools"
+        }
+
+        fn man(&self) -> &'static str {
+            "A test stand-in that holds the rows HEAD lists."
+        }
+
+        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+            rows_verbs::VERBS
+        }
+
+        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+            rows_verbs::dynamic_verbs(agent)
+        }
+
+        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+            fantastic_kernel::fixture_record!()
+        }
+
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Option<Value>, fantastic_kernel::bundle::BundleError> {
+            Ok(match call {
+                rows_verbs::Call::Rows(a) => {
+                    let head = HEAD.lock().expect("head").clone();
+                    let from = match a.after {
+                        Some(x) => head.iter().position(|i| *i == x).map_or(head.len(), |p| p + 1),
+                        None => 0,
+                    };
+                    let rows: Vec<Value> = head[from..].iter().map(|i| json!({"id": i, "role": "user", "content": "m"})).collect();
+                    Some(json!({"rows": rows, "next": null, "loaded": true}))
+                }
+                rows_verbs::Call::Reflect(_) => None,
+            })
+        }
+    }
+
+    /// AN ANSWER THAT LANDS AFTER THE ACK IS READ (#795): a re-read goes on from the
+    /// last of the agent's OWN rows, by position, never from the newest id of any row —
+    /// the kernel's call and settle rows about the agent carry ids the agent does not
+    /// hold, and a row the agent took later can carry a lower id (minted at pass start).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reread_goes_on_from_the_agents_own_last_row_not_the_newest_id() {
+        let dir = std::env::temp_dir().join(format!("fc-host-{}-own-cursor", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+            state_dir: dir.join(".fantastic"),
+            work_dir: dir.to_path_buf(),
+        });
+        kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+        kernel.bundles.register("ai_chat.tools", HeadStub);
+        let kernel = Arc::new(kernel);
+        let mut meta = serde_json::Map::new();
+        meta.insert("memory_store_id".into(), json!("no_store"));
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("kernel"),
+            Some(fantastic_core::HANDLER_MODULE.to_string()),
+            None,
+            meta,
+            dir.join(".fantastic"),
+            false,
+        );
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        let made = send(&kernel, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "w", "handler_module": "ai_chat.tools"})).await;
+        assert_eq!(made["id"], "w", "{made}");
+        let host = Host { kernel, cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
+
+        // the human's message, held before the answer (ids far below every kernel id)
+        *HEAD.lock().unwrap() = vec![5];
+        let (rows, _, next) = crate::kern::cps::run(|d| host.rows("w", None, d)).await;
+        assert!(rows.iter().any(|r| r.id == 5), "{rows:?}");
+        assert_eq!(next.own, Some(5), "the own cursor is the last row the agent holds: {next:?}");
+
+        // the answer lands later, with a LOWER id (minted at pass start)
+        HEAD.lock().unwrap().push(3);
+        let (rows, _, next) = crate::kern::cps::run(|d| host.rows("w", Some(next), d)).await;
+        assert!(rows.iter().any(|r| r.id == 3), "the answer is read: {rows:?}");
+        assert!(rows.iter().all(|r| r.id != 5), "the message is not read again: {rows:?}");
+        assert_eq!(next.own, Some(3), "{next:?}");
+
+        // nothing new: the cursor stays where it was (the newest id, 5, would read 3 again)
+        let (rows, _, again) = crate::kern::cps::run(|d| host.rows("w", Some(next), d)).await;
+        assert!(rows.iter().all(|r| r.id != 3 && r.id != 5), "{rows:?}");
+        assert_eq!(again.own, Some(3), "{again:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

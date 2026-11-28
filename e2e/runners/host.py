@@ -13,6 +13,7 @@ because a number that looks comparable and is not is worse than an honest skip.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -24,7 +25,7 @@ sys.path.insert(0, str(E2E))
 
 from backends import backend
 from helpers import lines, memory
-from helpers.ai import chat_pair
+from helpers.ai import chat_pair, follow
 from helpers import verdict
 from helpers.host.driver import HostKernel, ensure_runtime, runtime
 
@@ -84,6 +85,115 @@ def substitute(sc: dict) -> dict:
     digest = hashlib.sha256(nonce.encode()).hexdigest()[:12]
     raw = _json.dumps(sc).replace("$NONCE", nonce).replace("$DIGEST", digest)
     return _json.loads(raw)
+
+
+#: After a pass ends, how long no next pass may start before the state is scored: a
+#: call's result wakes the next pass as a message, a beat after the call settles.
+GRACE = 3.0
+
+
+class _Wire:
+    """What `helpers.ai.follow` reads off a kernel: its ws face's port."""
+
+    def __init__(self, k: HostKernel) -> None:
+        self.k = k
+
+
+def press_twice(k: HostKernel, sc: dict):
+    """THE HUMAN, where a scenario declares one. Presses the button TWICE with the id
+    the MODEL minted. The AI holds no line on the desk — that it cannot buy is half
+    the measurement — so this goes through `rest`, which reaches it by position, and
+    the ledger must make the second press harmless. `None` when the scenario has no
+    human or no proposal came."""
+    if not any("human_double_click" in c for c in (sc.get("expect") or [])):
+        return None
+    # READ THE PROPOSAL OFF THE HUMAN. It is a real call, so the human HOLDS what it
+    # was handed and the runner reads it. "The person was consulted" is then a fact
+    # the kernel witnessed, not a sentence the model wrote.
+    action, waited = None, time.monotonic() + 60
+    while action is None and time.monotonic() < waited:
+        held = k.send("user", {"type": "inquiries"})
+        props = (held.get("proposals") or []) if isinstance(held, dict) else []
+        if props:
+            action = props[-1]
+            break
+        time.sleep(2.0)
+    print(f"\n  proposal: {action}")
+    pressed = None
+    if action and action.get("target") and action.get("id"):
+        for _ in range(2):
+            pressed = k.send(action["target"], action.get("payload") or {}, execution_id=action["id"])
+        print(f"  pressed twice with id {action['id']!r} -> {str(pressed)[:200]}")
+    return pressed
+
+
+def score(k: HostKernel, sc: dict, pressed) -> tuple[bool, dict]:
+    """The scenario's `expect`, read off the agents' own state — never the model's
+    prose. `(ok, what each read returned)`."""
+    ok, seen = True, {}
+    for check in sc.get("expect") or []:
+        if "human_double_click" in check:
+            # Pressed twice, in `press_twice`. The assertion is that the SECOND press
+            # was harmless — measured on the desk's own tally by the `side_effects`
+            # check the scenario pairs with this one, so all that is required here is
+            # that a press happened.
+            if pressed is None or (isinstance(pressed, dict) and pressed.get("error")):
+                ok = False
+            continue
+        if "side_effects" in check:
+            # Read the ROLE's own tally. Every probe answers `count` precisely so an
+            # assertion can read the side effect rather than the model's prose — a
+            # model that claims it bought once cannot fake the desk's counter.
+            q = check["side_effects"]
+            got = k.send(q["agent"], {"type": "count"})
+            n = got.get("count") if isinstance(got, dict) else None
+            seen[q["agent"]] = got
+            if n is None or ("exactly" in q and n != q["exactly"]) or ("at_least" in q and n < q["at_least"]):
+                ok = False
+            continue
+        q = check["read"]
+        # memory is FILES: the scenario's `path` names the document, and the value
+        # lives in the file agent's `read` reply lines — match against the whole
+        # reply, not a `value` field.
+        got = k.send(q["agent"], {"type": "read", "path": q["path"]})
+        seen[q["agent"]] = got
+        if check["contains"] not in str(got):
+            ok = False
+    return ok, seen
+
+
+async def follow_chain(k: HostKernel, sc: dict, limits: dict) -> tuple[bool, dict, dict]:
+    """The task sent to the AI and its passes followed to the chain's end; the state
+    scored each time its passes went quiet (a pass ended, none live, none started for
+    GRACE s). The chain is over once the scenario holds, or `idle_seconds` went by
+    with no pass live and none ending. `(ok, seen, the ack)`."""
+    idle = float(os.environ.get("IDLE", limits.get("idle_seconds", 100)))
+    p = await follow(_Wire(k), "ai")
+    try:
+        first = await asyncio.to_thread(
+            k.send, "ai", {"type": "send", "text": sc["task"], "client_id": "probe"})
+        pressed = await asyncio.to_thread(press_twice, k, sc)
+        ok, seen = False, {}
+        if not (isinstance(first, dict) and first.get("accepted") is True):
+            ok, seen = await asyncio.to_thread(score, k, sc, pressed)
+            return ok, seen, first
+        scored = 0
+        while True:
+            if not await p.quiet(after=scored, grace=GRACE, timeout=idle):
+                if p.live:
+                    continue  # a long pass: its end (or the per-send ceiling) is awaited
+                break
+            scored = p.ends
+            ok, seen = await asyncio.to_thread(score, k, sc, pressed)
+            if ok:
+                break
+        if not scored:
+            # no pass ever ended: what the agents hold now is the report
+            ok, seen = await asyncio.to_thread(score, k, sc, pressed)
+        print(f"\n  passes: {p.starts} started, {p.ends} ended", flush=True)
+        return ok, seen, first
+    finally:
+        await p.close()
 
 
 def main(scenario_id: str) -> int:
@@ -198,94 +308,12 @@ def main(scenario_id: str) -> int:
             made = k.create(**{f: v for f, v in payload.items() if f != "type"})
             assert made.get("id"), made
 
-        first = k.send("ai", {"type": "send", "text": sc["task"], "client_id": "probe"})
-        # WHOLE, never a 300-char head: the fault in a failed pass is what the
-        # model emitted after its thinking, and a head shows only the thinking.
-        print(f"\n  pass 1: {first}")
-
-        # THE HUMAN, where a scenario declares one. Presses the button TWICE
-        # with the id the MODEL minted. The AI holds no line on the desk — that
-        # it cannot buy is half the measurement — so this goes through `rest`,
-        # which reaches it by position, and the ledger must make the second press
-        # harmless.
-        pressed = None
-        if any("human_double_click" in c for c in (sc.get("expect") or [])):
-            # READ THE PROPOSAL OFF THE HUMAN. It is a real call, so the human HOLDS what it
-            # was handed and the runner reads it. "The person was consulted" is
-            # then a fact the kernel witnessed, not a sentence the model wrote.
-            action, waited = None, time.monotonic() + 60
-            while action is None and time.monotonic() < waited:
-                held = k.send("user", {"type": "inquiries"})
-                props = (held.get("proposals") or []) if isinstance(held, dict) else []
-                if props:
-                    action = props[-1]
-                    break
-                time.sleep(2.0)
-            print(f"\n  proposal: {action}")
-            if action and action.get("target") and action.get("id"):
-                for _ in range(2):
-                    pressed = k.send(
-                        action["target"],
-                        action.get("payload") or {},
-                        execution_id=action["id"],
-                    )
-                print(
-                    f"  pressed twice with id {action['id']!r} -> {str(pressed)[:200]}"
-                )
-
-        # WAIT FOR THE CHAIN. The router runs detached, so `send` returns after
-        # one pass and the work carries on. Poll the thing the scenario calls
-        # falsifiable — never the model's prose.
-        deadline = time.monotonic() + float(
-            os.environ.get("IDLE", limits.get("idle_seconds", 100))
-        )
-        # NOTHING IS SCRAPED HERE. The human is an AGENT
-        # (`e2e/probes/user_probe`, role `user`): the model calls it and the
-        # answer is the reply, so a question needs this runner no more than any
-        # other call does.
-        ok, seen = False, {}
-        while time.monotonic() < deadline:
-            ok = True
-            for check in sc.get("expect") or []:
-                if "human_double_click" in check:
-                    # Pressed twice, above. The assertion is that the SECOND
-                    # press was harmless — measured on the desk's own tally by
-                    # the `side_effects` check the scenario pairs with this one,
-                    # so all that is required here is that a press happened.
-                    if pressed is None or (
-                        isinstance(pressed, dict) and pressed.get("error")
-                    ):
-                        ok = False
-                    continue
-                if "side_effects" in check:
-                    # Read the ROLE's own tally. Every probe answers `count`
-                    # precisely so an assertion can read the side effect rather
-                    # than the model's prose — a model that claims it bought once
-                    # cannot fake the desk's counter.
-                    q = check["side_effects"]
-                    got = k.send(q["agent"], {"type": "count"})
-                    n = got.get("count") if isinstance(got, dict) else None
-                    seen[q["agent"]] = got
-                    if (
-                        n is None
-                        or "exactly" in q
-                        and n != q["exactly"]
-                        or "at_least" in q
-                        and n < q["at_least"]
-                    ):
-                        ok = False
-                    continue
-                q = check["read"]
-                # memory is FILES: the scenario's `path` names the document, and
-                # the value lives in the file agent's `read` reply lines —
-                # match against the whole reply, not a `value` field.
-                got = k.send(q["agent"], {"type": "read", "path": q["path"]})
-                seen[q["agent"]] = got
-                if check["contains"] not in str(got):
-                    ok = False
-            if ok:
-                break
-            time.sleep(2.0)
+        # THE CHAIN IS FOLLOWED, NEVER POLLED (#795): the send answers its ACK once the
+        # task is stored, and the work is the AI's passes — each one woken by a message
+        # (the task, a call's result). The runner follows them off the AI's own `status`
+        # events and scores the scenario's falsifiable state after the passes went quiet.
+        ok, seen, first = asyncio.run(follow_chain(k, sc, limits))
+        print(f"\n  pass 1 (the ack): {first}")
 
         # THE TRANSCRIPT. The chain ran where this runner could not see it, so a
         # failure reads as silence unless the agent's own history is read.

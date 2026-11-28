@@ -126,11 +126,12 @@ pub struct App {
     // ── outbound ─────────────────────────────────────────────────────────
     out: Vec<Cmd>,
     last_rows: HashMap<AgentId, Instant>,
-    /// Per agent, the newest row id any read has RETURNED — the cursor the next
-    /// incremental read continues from. Kept apart from the pane store, which
-    /// drops rows it does not show (execution rows), so an agent with none shown
-    /// would otherwise be re-read from row zero on every tick.
-    row_cursor: HashMap<AgentId, crate::kern::model::RowId>,
+    /// Per agent, where the last read that RETURNED ended — the cursor the next
+    /// incremental read continues from ([`crate::kern::model::RowsAfter`]: the
+    /// agent's own rows by position, the execution rows by id). Kept apart from the
+    /// pane store, which drops rows it does not show (execution rows), so an agent
+    /// with none shown would otherwise be re-read from row zero on every tick.
+    row_cursor: HashMap<AgentId, crate::kern::model::RowsAfter>,
     /// Agents whose row read is in flight: no second read is issued until its
     /// answer lands (a slow first read would otherwise be repeated, cursorless,
     /// on every tick — measured 3× a 9 MB read while a canvas loaded).
@@ -722,6 +723,12 @@ impl App {
                 // A token or a status means the log is moving; read it rather than
                 // reconstructing the conversation from the stream.
                 self.last_rows.remove(&agent);
+                // a status is the agent's pass changing phase (or ending): what runs
+                // moved, so the tasks are read again too — the composer's "a pass is
+                // running" is a fact of `ps`, never kept from the last read
+                if payload.get("type").and_then(Value::as_str) == Some("status") {
+                    self.last_ps = None;
+                }
             }
         }
     }
@@ -793,20 +800,23 @@ impl App {
                     self.done.remove(a);
                 }
                 self.tasks = tasks;
-                self.last_ps = Some(Instant::now());
+                // no stamp here either (see `Got::Rows`): an event while `ps` was out
+                // cleared it, and the tasks are read again
                 self.reflow();
             }
-            Got::Rows { agent, rows, full, loaded } => {
+            Got::Rows { agent, rows, full, loaded, next } => {
                 self.rows_inflight.remove(&agent);
                 if loaded == Some(false) {
                     self.store.unloaded.insert(agent.clone());
                 } else {
                     self.store.unloaded.remove(&agent);
                 }
-                if let Some(newest) = rows.iter().map(|r| r.id).max() {
-                    let c = self.row_cursor.entry(agent.clone()).or_insert(newest);
-                    *c = (*c).max(newest);
-                }
+                // the own rows go on from where this read ended (a position: the read
+                // that landed last placed it), the execution rows from the newest id
+                // any read returned
+                let c = self.row_cursor.entry(agent.clone()).or_default();
+                c.own = next.own;
+                c.exec = c.exec.max(next.exec);
                 if full {
                     self.store.apply_full(&agent, rows);
                 } else {
@@ -815,8 +825,12 @@ impl App {
                 // "Waiting on you" is a QUERY over rows. Recomputed here, where the
                 // rows changed, and nowhere else.
                 let n = thread::waiting_for(&self.store, &agent, &self.cfg.user).len();
-                self.waiting.insert(agent.clone(), n);
-                self.last_rows.insert(agent, Instant::now());
+                self.waiting.insert(agent, n);
+                // NO STAMP HERE: the read's own stamp went down when it was asked
+                // (`due`). An event that came while it was out (a row the agent took
+                // after the read was answered) cleared it, and the next `due` reads
+                // again; stamping now would swallow that event — the answer of a pass
+                // that lands after its ack would then show only on the next message.
                 self.reflow();
             }
             Got::Reflect { agent, reply } => {
@@ -1324,5 +1338,64 @@ mod tests {
             })
             .collect();
         assert_eq!(asked, vec!["worker"], "the selected panel's clock only");
+    }
+
+    /// The rows the agent ANNOUNCES after the ack are read from where the last read
+    /// ended: its own rows from the last one it delivered (a position — the read that
+    /// landed last placed it), the execution rows from the newest id any read returned.
+    #[test]
+    fn a_row_event_rereads_from_the_last_reads_two_cursors() {
+        use crate::kern::model::RowsAfter;
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let rows = |next| Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(true), next };
+        app.on_got(rows(RowsAfter { own: Some(5), exec: Some(90) }));
+        app.on_got(rows(RowsAfter { own: Some(3), exec: Some(40) }));
+        app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
+        let after: Vec<_> = app
+            .due()
+            .into_iter()
+            .filter_map(|c| match c {
+                Cmd::Rows { agent, full: false, after } if agent == "worker" => Some(after),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(after, vec![Some(RowsAfter { own: Some(3), exec: Some(90) })]);
+    }
+
+    /// A row event that lands while the agent's read is out is not lost: the read's
+    /// answer does not stamp the agent read, so the next tick reads it again.
+    #[test]
+    fn a_row_event_during_a_read_has_it_read_again() {
+        use crate::kern::model::RowsAfter;
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let asks = |app: &mut App| {
+            app.due().into_iter().filter(|c| matches!(c, Cmd::Rows { agent, .. } if agent == "worker")).count()
+        };
+        assert_eq!(asks(&mut app), 1, "the first read");
+        assert_eq!(asks(&mut app), 0, "one read out at a time");
+        app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
+        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(false), next: RowsAfter::default() });
+        assert_eq!(asks(&mut app), 1, "the event that came while the read was out reads again");
+        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(true), next: RowsAfter::default() });
+        assert_eq!(asks(&mut app), 0, "nothing moved since: no read");
+    }
+
+    /// A status event (a pass changed phase, or ended) has the tasks read again, so the
+    /// composer's "a pass is running" follows `ps` and is not kept from an older read.
+    #[test]
+    fn a_status_event_rereads_the_tasks() {
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let _ = app.due();
+        assert!(!app.due().iter().any(|c| matches!(c, Cmd::Ps)), "nothing moved: no read");
+        app.on_link(LinkEv::AgentEvent { agent: "worker".into(), payload: serde_json::json!({"type": "status", "phase": "done"}) });
+        assert!(app.due().iter().any(|c| matches!(c, Cmd::Ps)), "the tasks are read again");
+        // the pass ends while that read is out: its answer does not swallow the event
+        app.on_link(LinkEv::AgentEvent { agent: "worker".into(), payload: serde_json::json!({"type": "status", "phase": "done"}) });
+        app.on_got(Got::Ps(vec![]));
+        assert!(app.due().iter().any(|c| matches!(c, Cmd::Ps)), "read again after the answer lands");
+        assert!(!app.due().iter().any(|c| matches!(c, Cmd::Ps)), "then nothing moved: no read");
     }
 }
