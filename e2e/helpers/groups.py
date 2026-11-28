@@ -37,6 +37,7 @@ def master_prompt(
     worker_chat: dict | None = None,
     worker_provider: dict | None = None,
     test_command: list[str] | None = None,
+    master_id: str = "ai",
 ) -> str:
     """The master's `pre_system_prompt`. It states the bound, the worker model and the
     one-group-at-a-time recipe, and names only kernel verbs. The task list is NOT in
@@ -52,9 +53,10 @@ def master_prompt(
     `parent_id`, `provider_id`, `model` or `can` — the prompt names the first four and
     the master's `create` line forces each `can`. `test_command` is the argv the
     group's runner may start. A worker reaches its provider, editor and runner by
-    position (they are created under it) and reports into the queue through its own
-    line on `queue`; it holds no line on the master (one level per target: the
-    master's own target is its `create` line)."""
+    position (they are created under it), writes its `DONE.md` into the queue through
+    its own line on `queue`, and tells the master it is done with its own `send`
+    (everything is async: the master's `send` answers an ack, never the worker's
+    result), through the `send` line on the master its forced `can` carries."""
     p = group_prefix
     cmd = test_command or ["python", "-m", "pytest", "-q"]
     start = json.dumps({"type": "start", "command": cmd[0], "args": cmd[1:]})
@@ -77,7 +79,8 @@ def master_prompt(
         f"and answers through its provider. `parent_id` = your own id; copy these "
         f"fields verbatim: {chat_fields}; set `model` = `{worker_model}` and "
         f"`provider_id` = `{p}<k>_worker_prov`. Its `can` is set for you (the memory "
-        f"store, and `queue` for its report).\n"
+        f"store, `queue` for its DONE.md, and `send` to you, `{master_id}`, for its "
+        f"report).\n"
         f"  `{p}<k>_worker_prov`: the worker's provider, the agent its `provider_id` "
         f"names, which completes each of its passes. `parent_id` = `{p}<k>_worker`; "
         f"copy these fields verbatim: {prov_fields}. Its `can` is set for you.\n"
@@ -94,9 +97,10 @@ def master_prompt(
         "(the task's instructions, its stub and test file names, the editor and "
         "runner ids, the start payload, and: never edit the test file; when the "
         "suite exits 0, write the line `DONE <task>` to `<task>/DONE.md` through "
-        "`queue`, then end your run with `done` — your last reply comes back to me).\n"
-        "  2. Call `done` and wait. A worker's reply wakes you; its `<task>/DONE.md` "
-        "in `queue` says the task is ready.\n"
+        f"`queue`, then `send` me (`{master_id}`) the text `DONE <task>` and end "
+        "your run with `done`).\n"
+        "  2. Call `done`. A worker's `DONE <task>` message wakes you; its "
+        "`<task>/DONE.md` in `queue` says the task is ready.\n"
         "  3. Check it: start the suite on that group's runner yourself; its reply is the run. "
         "Green: the task is finished. Red: `send` the worker the failure once more.\n"
         f"  4. Delete the finished group: `delete_agent` its worker to `kernel` (its "
