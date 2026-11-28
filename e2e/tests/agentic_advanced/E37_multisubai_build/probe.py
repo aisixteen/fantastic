@@ -57,6 +57,9 @@ ORACLES, SOLVERS, LEDGER_NAMES, N = S.ORACLES, S.SOLVERS, S.LEDGER_NAMES, S.N
 MINE = {*P.MINE, "kernel_store", "notes", "user", CREATOR, *ORACLES}
 #: the oracles' records before the run: no agent writes on a callee (`doors_ok`)
 ORACLE_BEFORE: dict[str, dict] = {}
+#: What an oracle's reflect reports LIVE beside its stored record: its `asked` tally and
+#: the computed keys every reflect carries. The "untouched" check compares the rest.
+_LIVE = frozenset({"asked", "generating", "usage", "kv", "tree", "children", "verbs", "view", "sentence"})
 #: THE SHELL'S ONE LINE, the operator's: `send` on the creator, so a solver can report
 #: back. The creator cannot hand it out (its `create` line gives nothing on itself, and
 #: a writer hands out only what its own lines hold), so the shell carries it; the
@@ -374,13 +377,21 @@ async def score(root, store_id, total, new_total, transcript):
     per = {s: {o for o in ORACLES if o in can(s)} for s in solvers}
     oracle_ok = len(solvers) == N and all(len(v) == 1 for v in per.values()) and len(set().union(*per.values())) == N if per else False
     # no agent writes on a callee: the oracles' records are as the fixture made them
-    doors_ok = bool(ORACLE_BEFORE) and all(records.get(o) == ORACLE_BEFORE.get(o) for o in ORACLES)
+    # The oracles' STORED fields only: a reflect also reports live tallies (the oracle's
+    # `asked`, its usage) that move whenever a solver asks, which is the point of the run.
+    def stored(rec: dict) -> dict:
+        return {k: v for k, v in (rec or {}).items() if k not in _LIVE}
+    door_diff = {o: sorted(k for k in set(stored(records.get(o))) | set(stored(ORACLE_BEFORE.get(o)))
+                           if stored(records.get(o)).get(k) != stored(ORACLE_BEFORE.get(o)).get(k))
+                 for o in ORACLES}
+    door_diff = {o: d for o, d in door_diff.items() if d}
+    doors_ok = bool(ORACLE_BEFORE) and not door_diff
     pairs_ok = all(t in can(s) for s in solvers for t in solvers if s != t) if solvers else False
     children_ok = all(records.get(s, {}).get("parent_id") == CREATOR for s in solvers)
     c1 = oracle_ok and doors_ok and pairs_ok and children_ok
     print(
         f"    1. team built and wired             {'OK' if c1 else 'NO'} solvers={per} "
-        f"oracles_untouched={doors_ok} pairs_both_ways={pairs_ok} children={children_ok}"
+        f"oracles_untouched={doors_ok}{'' if doors_ok else f' changed={door_diff}'} pairs_both_ways={pairs_ok} children={children_ok}"
     )
 
     # ── 2. ONE-BATCH KICKOFF with replies discarded, then `done` ──
@@ -433,7 +444,10 @@ async def score(root, store_id, total, new_total, transcript):
         last = [r for r in (await _rows(root, s_)) if r.get("role") == "assistant"]
         if last:
             print(f"     last pass: {' '.join(str(last[-1].get('content') or '').split())[:200]}")
-    passes = {s: sum(1 for r in (await _rows(root, s)) if r.get("role") == "assistant") for s in solvers}
+    # counted from each solver's own pass events (its rows go with it when the creator
+    # deletes the fleet)
+    ends = {sid: f.ends for sid, f in zip(SOLVERS, FOLLOWERS)}
+    passes = {s: ends.get(s, 0) for s in solvers}
     ct = sum(1 for r in (await _rows(root, CREATOR)) if r.get("role") == "assistant")
     print(f"\n  observed — creator passes        : {ct}")
     print(f"  observed — solver passes         : {passes}  (storm: {sum(passes.values())} passes)")
