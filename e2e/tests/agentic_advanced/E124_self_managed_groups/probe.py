@@ -127,14 +127,16 @@ def worker_fields() -> tuple[dict, dict]:
 
 def worker_can() -> dict:
     """The `can` every worker CHAT carries, forced by the master's `create` line: the
-    memory store its conversation lives in and the queue it reports into. Its provider
-    is below it (reached by position) and holds the key; no line on the master (O14):
-    one level per target, and the master's own target is its `create` line.
+    memory store its conversation lives in, the queue it writes DONE.md into, and a
+    `send` line on the master, so it can report its result (everything is async: the
+    master's `send` to it answers only an ack). Its provider is below it (reached by
+    position) and holds the key. A forced line counts as handed out by whoever wrote the
+    `create` line (Q23): the fixture.
 
     THE KEY LINE (owner option 1, as E31): when the provider holds the key store's `get`,
     every ancestor of it must hold that line too, or the ancestor cap cuts it — so the
     chat above the provider carries it, and the master holds it to hand it down."""
-    can = {memory.MEMORY: lines.ALL, QUEUE: lines.ALL}
+    can = {memory.MEMORY: lines.ALL, QUEUE: lines.ALL, MASTER: lines.call("send")}
     return {**can, **key_line()}
 
 
