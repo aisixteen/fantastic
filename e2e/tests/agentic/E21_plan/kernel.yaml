@@ -20,4 +20,4 @@ roster:
 - id: ai
   created_by: helpers.ai.connect
   can: '<{''user'': lines.ALL, mem[''id'']: lines.ALL, store[''id'']: lines.ALL, ''yaml_store'':
-    lines.ALL, ''shell'': lines.ALL, ''probe_web'': lines.call(''reflect'')}>'
+    lines.ALL, ''shell'': lines.ALL, ''probe_web'': {''update'': [''can'']}}>'
