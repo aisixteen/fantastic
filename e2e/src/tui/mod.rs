@@ -1,0 +1,665 @@
+//! THE SHELL ITSELF: `fantastic` in a pseudo-terminal, driven by a SCRIPTED KEYBOARD.
+//!
+//! The PTY DRIVER is the shell's own rig (`src/tui/e2e/screenshot.rs`, a cargo example
+//! of `fantastic-tui`, never shipped): keys in, vt100 frames out as text files. This
+//! module runs it — builds or takes the binary and the rig, spawns the rig on a
+//! script, reads the frames it wrote — and holds the scenario interpreter that
+//! `scenario.yaml` (every key, every expected frame) is data for. No model.
+//!
+//! * [`project`] — a project dir and the rig over it (E128's world);
+//! * [`export`] — the `/export` team and the checks an export folder must pass.
+//!
+//! THE BINARY IS A PLUG: a prebuilt run (`E2E_ARTIFACTS`) takes the variant built with
+//! exactly the scenario's cargo `features`; else `FANTASTIC_BIN`; else it is built here
+//! (into its OWN target dir `src/target/e2e`, never the dev binary's). The built
+//! binary is COPIED into the run's temp dir, so a parallel scenario rebuilding with
+//! other features cannot swap it underneath.
+//!
+//! A LIVE scenario declares `live: vllm` (and `costs: live`): the shell talks to the
+//! operator's vLLM — `VLLM_ENDPOINT` and `FANTASTIC_AI_MODEL` from the environment
+//! (`{vllm_endpoint}` / `{vllm_model}` in the scenario), the key from `VLLM_API_KEY` or
+//! the file `VLLM_API_KEY_FILE` names, handed to the shell's environment only — never
+//! printed. A run may `seed:` host records before it starts (`[{path, record}]`, paths
+//! under the work dir) and set its own `timeout` (seconds; default 180).
+
+pub mod export;
+pub mod project;
+
+use crate::mcp::disk::{self, row_count, rows_text, tail};
+use crate::mcp::{client, is_executable, wait_for};
+use crate::oslayer;
+use crate::probe::Ctx;
+use crate::verdict::Outcome;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+/// The e2e builds' OWN target dir, repo-relative: the dev binary
+/// (`src/target/debug/fantastic`, often linked as `~/.local/bin/fantastic`) keeps the
+/// features its owner built it with.
+pub const E2E_TARGET: &str = "src/target/e2e";
+
+/// The prebuilt shell a scenario with these cargo `features` runs
+/// (`e2e/build.py` writes one per feature set): `fantastic-tui-<f1+f2|none>`.
+#[must_use]
+pub fn variant_name(features: &[String]) -> String {
+    let mut f: Vec<&str> = features.iter().map(String::as_str).collect();
+    f.sort_unstable();
+    format!("fantastic-tui-{}", if f.is_empty() { "none".to_string() } else { f.join("+") })
+}
+
+/// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the Python
+/// runners lock too), held while the returned file lives.
+///
+/// # Errors
+/// An unwritable target dir.
+pub fn cargo_lock_dir(repo: &Path) -> crate::Result<std::fs::File> {
+    let target = repo.join(E2E_TARGET);
+    std::fs::create_dir_all(&target)?;
+    Ok(oslayer::exclusive_lock(&target.join(".e2e-build.lock"))?)
+}
+
+/// `cargo build` in the CLI crate with `what`, into the e2e target dir.
+fn cargo_build(repo: &Path, what: &[String]) -> crate::Result<()> {
+    let out = std::process::Command::new("cargo")
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(repo.join("src").join("tui").join("Cargo.toml"))
+        .args(what)
+        .env("CARGO_TARGET_DIR", repo.join(E2E_TARGET))
+        .output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    println!("{}", tail(&String::from_utf8_lossy(&out.stderr), 2000));
+    Err(format!("cargo build {} failed", what.join(" ")).into())
+}
+
+/// `(the shell binary, the PTY rig)`, both copied into `into`.
+///
+/// The shell is built WITH EXACTLY the scenario's `features` (a scenario that checks
+/// "not in this build" needs a build without that backend): a prebuilt run takes that
+/// feature set's variant; else `FANTASTIC_BIN`; else it is built here. The rig is
+/// `FANTASTIC_TUI_RIG` (prebuilt), else built here.
+///
+/// # Errors
+/// A failed build or a path that is not an executable.
+pub async fn resolve(repo: &Path, features: &[String], into: &Path) -> crate::Result<(PathBuf, PathBuf)> {
+    let (repo, features, into) = (repo.to_path_buf(), features.to_vec(), into.to_path_buf());
+    tokio::task::spawn_blocking(move || -> crate::Result<(PathBuf, PathBuf)> {
+        let mut b: Option<PathBuf> = if let Some(a) = std::env::var_os("E2E_ARTIFACTS").filter(|a| !a.is_empty()) {
+            let a = PathBuf::from(a);
+            Some(oslayer::exe(&a.canonicalize().unwrap_or(a).join(variant_name(&features))))
+        } else {
+            std::env::var_os("FANTASTIC_BIN").filter(|p| !p.is_empty()).map(PathBuf::from)
+        };
+        let target = repo.join(E2E_TARGET);
+        // the build AND the copy under one lock: another test's build (other
+        // features) cannot land in between
+        let _lock = cargo_lock_dir(&repo)?;
+        if b.is_none() {
+            // EXACTLY these backends: the default build links all four (#278)
+            let mut what = vec!["--no-default-features".to_string()];
+            if !features.is_empty() {
+                what.extend(["--features".to_string(), features.join(",")]);
+            }
+            println!("building {} {}…", repo.join("src/tui").display(), what.join(" "));
+            cargo_build(&repo, &what)?;
+            b = Some(oslayer::exe(&target.join("debug").join("fantastic")));
+        }
+        let rig = if let Some(r) = std::env::var_os("FANTASTIC_TUI_RIG").filter(|p| !p.is_empty()) {
+            let r = PathBuf::from(r);
+            r.canonicalize().unwrap_or(r)
+        } else {
+            cargo_build(&repo, &["--example".to_string(), "screenshot".to_string()])?;
+            oslayer::exe(&target.join("debug").join("examples").join("screenshot"))
+        };
+        let mut out = Vec::new();
+        for p in [b.expect("a binary was named or built"), rig] {
+            let p = p.canonicalize().unwrap_or(p);
+            if !is_executable(&p) {
+                return Err(format!("not an executable: {}", p.display()).into());
+            }
+            let dst = into.join(p.file_name().ok_or("a binary has a name")?);
+            std::fs::copy(&p, &dst)?;
+            out.push(dst);
+        }
+        let rig = out.pop().expect("two paths");
+        Ok((out.pop().expect("two paths"), rig))
+    })
+    .await?
+}
+
+/// What one run of the rig left: its `exit: <code>` line and the frames it shot.
+pub struct RigRun {
+    /// The rig's stdout and stderr.
+    pub out: String,
+    /// The frames dir.
+    pub frames: PathBuf,
+}
+
+/// Run the rig over a script: `rig <binary> <script> <frames_dir>` with `env`. The
+/// rig is bounded: past `timeout` its group is killed and the run is an error.
+///
+/// # Errors
+/// A rig that cannot be spawned, or one that outlasts `timeout`.
+pub async fn run_rig(rig: &Path, binary: &Path, script: &Path, frames: &Path, env: &[(String, String)], timeout: Duration) -> crate::Result<RigRun> {
+    use tokio::io::AsyncReadExt;
+    let mut cmd = tokio::process::Command::new(rig);
+    cmd.arg(binary).arg(script).arg(frames).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    oslayer::group_tokio(&mut cmd);
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    let mut so = child.stdout.take().ok_or("no rig stdout")?;
+    let mut se = child.stderr.take().ok_or("no rig stderr")?;
+    let a = tokio::spawn(async move {
+        let mut v = Vec::new();
+        let _ = so.read_to_end(&mut v).await;
+        v
+    });
+    let b = tokio::spawn(async move {
+        let mut v = Vec::new();
+        let _ = se.read_to_end(&mut v).await;
+        v
+    });
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => return Err(e.into()),
+        Err(_) => {
+            // The rig leads its own group, but the shell it runs sits in a PTY of its own
+            // (a new session, `setsid`), outside that group: this reaches the rig, not
+            // the shell. The shell exits on its own when the PTY closes with the rig.
+            if let Some(p) = pid {
+                oslayer::kill_group(p);
+            }
+            let _ = child.kill().await;
+            return Err(format!("the PTY rig outlasted {}s", timeout.as_secs()).into());
+        }
+    }
+    let mut out = String::from_utf8_lossy(&a.await?).to_string();
+    out.push_str(&String::from_utf8_lossy(&b.await?));
+    Ok(RigRun { out, frames: frames.to_path_buf() })
+}
+
+/// The frames a run shot, label to text (a label shot twice keeps the last).
+#[must_use]
+pub fn frames_by_label(dir: &Path) -> BTreeMap<String, String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect())
+        .unwrap_or_default();
+    files.sort();
+    let mut out = BTreeMap::new();
+    for p in files {
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let label = stem.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches('_').to_string();
+        out.insert(label, std::fs::read_to_string(&p).unwrap_or_default());
+    }
+    out
+}
+
+// ── frames ───────────────────────────────────────────────────────────────────
+
+fn subst_text(word: &str, subst: &[(String, String)]) -> String {
+    let mut w = word.to_string();
+    for (k, v) in subst {
+        w = w.replace(k, v);
+    }
+    w
+}
+
+/// What is wrong with one frame's text against its expectations.
+#[must_use]
+pub fn check_frame(label: &str, text: &str, want: &Value) -> Vec<String> {
+    let mut bad = Vec::new();
+    let words = |k: &str| -> Vec<String> { want[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect() };
+    for w in words("contains") {
+        if !text.contains(&w) {
+            bad.push(format!("frame {label}: lacks {w:?}"));
+        }
+    }
+    for w in words("lacks") {
+        if text.contains(&w) {
+            bad.push(format!("frame {label}: shows {w:?}"));
+        }
+    }
+    if let Some(want_block) = want.get("contains_block_title").and_then(Value::as_bool) {
+        // the FANTASTIC block title is hundreds of cells
+        let has = text.matches('█').count() >= 40;
+        if has != want_block {
+            bad.push(format!("frame {label}: block title {}", if want_block { "missing" } else { "present" }));
+        }
+    }
+    bad
+}
+
+// ── a live scenario ──────────────────────────────────────────────────────────
+
+/// Name/value pairs: a substitution table, an environment.
+pub type Pairs = Vec<(String, String)>;
+
+/// What a live scenario takes from the environment: its substitutions and the shell's
+/// extra env. Nothing is guessed: what is missing is named.
+///
+/// # Errors
+/// A missing variable, or an overflow that is not a picker option.
+pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
+    if kind != "vllm" {
+        return Err(format!("live: only `vllm` is wired, got {kind:?}").into());
+    }
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mut miss: Vec<&str> = Vec::new();
+    let model = var("FANTASTIC_AI_MODEL");
+    if model.is_none() {
+        miss.push("FANTASTIC_AI_MODEL");
+    }
+    let mut key = var("VLLM_API_KEY");
+    if key.is_none() {
+        if let Some(f) = var("VLLM_API_KEY_FILE") {
+            let f = match f.strip_prefix("~/") {
+                Some(rest) => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest),
+                None => PathBuf::from(f),
+            };
+            key = Some(std::fs::read_to_string(f)?.trim().to_string()).filter(|k| !k.is_empty());
+        }
+    }
+    if key.is_none() {
+        miss.push("VLLM_API_KEY (or VLLM_API_KEY_FILE)");
+    }
+    if !miss.is_empty() {
+        return Err(format!("live vllm scenario: set {}", miss.join(", ")).into());
+    }
+    // the record's sizing is the operator's, from the environment (window, output, the
+    // KV table's slots and overflow) — nothing is guessed
+    let sizing = [("{ctx}", "CTX"), ("{max_tokens}", "MAX_TOKENS"), ("{vllm_kv_slots}", "VLLM_KV_SLOTS"), ("{vllm_kv_overflow}", "VLLM_KV_OVERFLOW")];
+    let miss: Vec<&str> = sizing.iter().map(|(_, v)| *v).filter(|v| var(v).is_none()).collect();
+    if !miss.is_empty() {
+        return Err(format!("live vllm scenario: set {}", miss.join(", ")).into());
+    }
+    // a picker field is driven with ← →: its value's position in the backend's own
+    // option order (`kv_overflow`: evict | reject) becomes that many `right`s
+    let overflow = var("VLLM_KV_OVERFLOW").unwrap_or_default();
+    let order = ["evict", "reject"];
+    let Some(at) = order.iter().position(|o| *o == overflow) else {
+        return Err(format!("VLLM_KV_OVERFLOW must be one of {order:?}, got {overflow:?}").into());
+    };
+    let key = key.unwrap_or_default();
+    let rights = vec!["key right"; at + 1].join("\n");
+    let mut subst = vec![
+        ("{vllm_endpoint}".to_string(), endpoint.to_string()),
+        ("{vllm_model}".to_string(), model.unwrap_or_default()),
+        ("{vllm_key}".to_string(), key.clone()),
+        ("{vllm_kv_overflow_keys}".to_string(), rights),
+    ];
+    subst.extend(sizing.iter().map(|(k, v)| ((*k).to_string(), var(v).unwrap_or_default())));
+    Ok((subst, vec![("VLLM_API_KEY".to_string(), key)]))
+}
+
+// ── seeding and after-exit checks ────────────────────────────────────────────
+
+/// Write host records (YAML) under the work dir, substitutions applied.
+///
+/// # Errors
+/// An unwritable path or a record that stops being JSON after substitution.
+pub fn seed(cwd: &Path, items: &Value, subst: &[(String, String)]) -> crate::Result<()> {
+    for it in items.as_array().into_iter().flatten() {
+        let text = subst_text(&it["record"].to_string(), subst);
+        let rec: Value = serde_json::from_str(&text)?;
+        let p = cwd.join(it["path"].as_str().ok_or("a seed has no path")?);
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(p, serde_yaml::to_string(&rec)?)?;
+    }
+    Ok(())
+}
+
+fn list(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+/// A run's `after_exit` checks: what is wrong on disk and in the exit.
+#[must_use]
+pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>, env: &[(String, String)]) -> Vec<String> {
+    let store = cwd.join(".fantastic");
+    let code = out
+        .lines()
+        .find_map(|l| l.strip_prefix("exit:").map(|r| r.trim().to_string()))
+        .unwrap_or_else(|| "none".to_string());
+    let mut bad = Vec::new();
+    for (key, want) in run["after_exit"].as_object().into_iter().flatten() {
+        let on = want.as_bool().unwrap_or(false);
+        match key.as_str() {
+            "exit_code" => {
+                if code != crate::mcp::disk::text_of(want) {
+                    bad.push(format!("exit {code} != {}", crate::mcp::disk::text_of(want)));
+                }
+            }
+            "dir_untouched" => {
+                let mut left: Vec<String> = std::fs::read_dir(cwd)
+                    .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+                    .unwrap_or_default();
+                left.sort();
+                if on && !left.is_empty() {
+                    bad.push(format!("the directory was written before any key: {left:?}"));
+                }
+            }
+            "lock_released" => {
+                if store.join("lock.yaml").exists() == on {
+                    bad.push("lock.yaml left behind".to_string());
+                }
+            }
+            "files_exist" => bad.extend(list(want).into_iter().filter(|p| !cwd.join(p).exists()).map(|p| format!("missing {p}"))),
+            "files_absent" => bad.extend(list(want).into_iter().filter(|p| cwd.join(p).exists()).map(|p| format!("unexpected {p}"))),
+            "file_contains" => {
+                // {path: [text, …]} — each file holds each text (a saved set-up's model)
+                for (p, words) in want.as_object().into_iter().flatten() {
+                    let f = cwd.join(p);
+                    let body = if f.is_file() { std::fs::read_to_string(&f).unwrap_or_default() } else { String::new() };
+                    if body.is_empty() {
+                        bad.push(format!("missing {p}"));
+                    } else {
+                        bad.extend(list(words).into_iter().filter(|w| !body.contains(w.as_str())).map(|w| format!("{p} lacks {w:?}")));
+                    }
+                }
+            }
+            "key_stored_is" => {
+                // every api_key in the run's credential file equals the named variable's
+                // value (length + equality only — a key is never printed)
+                let f = cwd.join("home").join("user").join("keys").join("credentials.yaml");
+                let doc = if f.is_file() { disk::read_yaml(&f).unwrap_or_else(|_| json!({})) } else { json!({}) };
+                let got: Vec<String> = doc["refs"].as_object().into_iter().flatten().map(|(_, e)| e["fields"]["api_key"].as_str().unwrap_or("").to_string()).collect();
+                let name = want.as_str().unwrap_or("");
+                // the run's own value (a key read from a file never sits in this process's env)
+                let want_v = env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok()).unwrap_or_default();
+                if got.is_empty() {
+                    bad.push("no key stored in credentials.yaml".to_string());
+                }
+                for v in got {
+                    if v != want_v {
+                        bad.push(format!("the stored key is not ${name}: {} chars vs {} chars", v.chars().count(), want_v.chars().count()));
+                    }
+                }
+            }
+            "rows_contain" => {
+                let text = match rows_text(&store) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        bad.push(format!("memory.db: {e}"));
+                        continue;
+                    }
+                };
+                bad.extend(list(want).into_iter().filter(|w| !text.contains(w.as_str())).map(|w| format!("no memory row holds {w:?}")));
+            }
+            "no_kernel_rows" => {
+                match disk::kernel_rows_on_disk(&store) {
+                    Ok(n) if on && n != 0 => bad.push(format!("memory.db holds {n} kernel execution rows (the kernel's store is RAM)")),
+                    Ok(_) => {}
+                    Err(e) => bad.push(format!("memory.db: {e}")),
+                }
+            }
+            "rows_grew" => {
+                let before = state.get("rows").and_then(Value::as_u64).unwrap_or(0);
+                match row_count(&store, None) {
+                    Ok(n) if on && (n as u64) <= before => bad.push(format!("memory.db did not grow ({before} → {n})")),
+                    Ok(_) => {}
+                    Err(e) => bad.push(format!("memory.db: {e}")),
+                }
+            }
+            other => bad.push(format!("unknown after_exit check {other:?}")),
+        }
+    }
+    match row_count(&store, None) {
+        Ok(n) => {
+            state.insert("rows".into(), json!(n));
+        }
+        Err(e) => bad.push(format!("memory.db: {e}")),
+    }
+    bad
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let dst = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree(&e.path(), &dst)?;
+        } else {
+            std::fs::copy(e.path(), dst)?;
+        }
+    }
+    Ok(())
+}
+
+// ── the scenario ─────────────────────────────────────────────────────────────
+
+/// Run `scenario.yaml` of the probe's dir against the `fantastic` shell in a PTY.
+///
+/// # Errors
+/// A scenario that cannot be read, a binary or a live environment that cannot be had;
+/// a run that fails is a failure in the verdict, not an error.
+pub async fn run_scenario(ctx: &Ctx) -> crate::Result<Outcome> {
+    let sc = disk::load_scenario(&ctx.dir)?;
+    let name = ctx.dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let tmp = oslayer::mkdtemp("e2e-tui-")?;
+    let home = match oslayer::throwaway_home() {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e.into());
+        }
+    };
+    let out = scenario_in(ctx, &sc, &name, &tmp, &home).await;
+    let _ = std::fs::remove_dir_all(&home);
+    // a binary still running (a shell the script could not stop) must not fail the
+    // run's verdict by its cleanup
+    let _ = std::fs::remove_dir_all(&tmp);
+    let failures = out?;
+    if !failures.is_empty() {
+        println!("\nFAILURES:");
+        for f in &failures {
+            println!("  · {f}");
+        }
+    }
+    Ok(Outcome::of(
+        failures.is_empty(),
+        if failures.is_empty() { "all runs green".to_string() } else { format!("{} failure(s)", failures.len()) },
+    ))
+}
+
+async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path) -> crate::Result<Vec<String>> {
+    let features = list(&sc["features"]);
+    let (binary, rig) = resolve(&ctx.repo, &features, tmp).await?;
+    println!("{name} · {}\n  binary: {}", sc["title"].as_str().unwrap_or(""), binary.display());
+    let mut subst: Vec<(String, String)> = Vec::new();
+    let mut extra_env: Vec<(String, String)> = sc["env"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), disk::text_of(v))).collect();
+    if let Some(kind) = sc["live"].as_str() {
+        let (more, env_add) = live_env(kind, ctx.endpoint("VLLM_ENDPOINT")?)?;
+        subst.extend(more);
+        extra_env.extend(env_add);
+        println!("  live: {kind} · {}", std::env::var("FANTASTIC_AI_MODEL").unwrap_or_default());
+    }
+    let cwd = tmp.join("work");
+    std::fs::create_dir(&cwd)?;
+    let (rows, cols) = (sc["screen"]["rows"].as_u64().unwrap_or(30), sc["screen"]["cols"].as_u64().unwrap_or(110));
+    let mut failures: Vec<String> = Vec::new();
+    let mut state = Map::new();
+    for run in sc["runs"].as_array().into_iter().flatten() {
+        let rname = run["name"].as_str().unwrap_or("").to_string();
+        if let Some(items) = run.get("seed").filter(|s| !s.is_null()) {
+            seed(&cwd, items, &subst)?;
+        }
+        let frames_dir = tmp.join(format!("frames-{rname}"));
+        let script = tmp.join(format!("{rname}.script"));
+        let mut text = subst_text(run["script"].as_str().unwrap_or(""), &subst);
+        // `{name}` in the script: the run's `vars`, each this OS's
+        for (k, v) in run["vars"].as_object().into_iter().flatten() {
+            text = text.replace(&format!("{{{k}}}"), &disk::text_of(&disk::for_os(v)));
+        }
+        std::fs::write(&script, text)?;
+        let mut env: Vec<(String, String)> = vec![("FANTASTIC_HOME".into(), home.display().to_string())];
+        env.extend(extra_env.iter().cloned());
+        env.push(("FT_CWD".into(), cwd.display().to_string()));
+        env.push(("FT_ROWS".into(), rows.to_string()));
+        env.push(("FT_COLS".into(), cols.to_string()));
+        // `args`: the shell's own arguments (the rig's `FT_ARGS`)
+        if let Some(a) = run["args"].as_str().filter(|a| !a.is_empty()) {
+            env.push(("FT_ARGS".into(), a.to_string()));
+        }
+        // `host_argv`: a kernel already running over this work dir (`fantastic <host_argv>`,
+        // cwd = the work dir, the rig's home), which the shell run must attach to as a
+        // thin client; stopped after the run
+        let mut host = None;
+        if run.get("host_argv").is_some() {
+            let hh = cwd.join("home");
+            std::fs::create_dir_all(&hh)?;
+            oslayer::make_private(&hh)?;
+            let mut cmd = tokio::process::Command::new(&binary);
+            cmd.args(list(&run["host_argv"]))
+                .current_dir(&cwd)
+                .envs(extra_env.iter().map(|(k, v)| (k, v)))
+                .env("FANTASTIC_HOME", &hh)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            oslayer::group_tokio(&mut cmd);
+            let mut h = cmd.spawn()?;
+            let endpoint = cwd.join(run["statedir"].as_str().unwrap_or(".fantastic")).join("cli").join("tui.yaml");
+            wait_for(&endpoint, &mut h).await;
+            if !endpoint.exists() {
+                let rel = endpoint.strip_prefix(&cwd).unwrap_or(&endpoint).display().to_string();
+                failures.push(format!("{rname}/host: no {rel} (host exit {:?})", h.try_wait().ok().flatten().map(client::exit_code)));
+            }
+            host = Some(h);
+        }
+        let timeout = Duration::from_secs(run["timeout"].as_u64().unwrap_or(180));
+        let ran = run_rig(&rig, &binary, &script, &frames_dir, &env, timeout).await;
+        if let Some(mut h) = host {
+            let _ = crate::mcp::stop_host(&mut h).await;
+        }
+        let rr = match ran {
+            Ok(r) => r,
+            Err(e) => {
+                println!("  ✕ {rname}  — {e}");
+                failures.push(format!("{rname}: {e}"));
+                // the later runs would run over a shell this one may have left up, and
+                // on into the HARD STOP: the scenario ends here
+                break;
+            }
+        };
+        // E2E_TUI_FRAMES=<dir>: keep each run's frames there (debugging a script)
+        if let Some(keep) = std::env::var_os("E2E_TUI_FRAMES").filter(|k| !k.is_empty()) {
+            let _ = copy_tree(&frames_dir, &PathBuf::from(keep).join(name).join(&rname));
+        }
+        let mut bad: Vec<String> = Vec::new();
+        for (label, want) in run["frames"].as_object().into_iter().flatten() {
+            // an expected word may name a run value (`{ctx}`): the one the script typed
+            let want: Value = Value::Object(
+                want.as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| {
+                        let v = match v {
+                            Value::Array(a) => Value::Array(a.iter().map(|w| w.as_str().map_or_else(|| w.clone(), |s| json!(subst_text(s, &subst)))).collect()),
+                            other => other.clone(),
+                        };
+                        (k.clone(), v)
+                    })
+                    .collect(),
+            );
+            let suffix = format!("_{label}.txt");
+            let mut hits: Vec<PathBuf> = std::fs::read_dir(&frames_dir)
+                .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&suffix))).collect())
+                .unwrap_or_default();
+            hits.sort();
+            let Some(last) = hits.last() else {
+                bad.push(format!("no frame {label:?}"));
+                continue;
+            };
+            let frame = std::fs::read_to_string(last).unwrap_or_default();
+            let got = check_frame(label, &frame, &want);
+            if !got.is_empty() {
+                // a failed frame is shown whole: the frames are not kept, and a wrong
+                // expectation cannot be told from a wrong screen without it
+                println!("  frame {label:?}:");
+                for ln in frame.lines() {
+                    println!("    | {ln}");
+                }
+            }
+            bad.extend(got);
+        }
+        bad.extend(after(run, &cwd, &rr.out, &mut state, &extra_env));
+        println!("  {} {rname}{}", if bad.is_empty() { "✓" } else { "✕" }, if bad.is_empty() { String::new() } else { format!("  — {}", bad.join(" · ")) });
+        failures.extend(bad.into_iter().map(|b| format!("{rname}: {b}")));
+    }
+    // E2E_TUI_KEEP=<dir>: keep the run's work dir there (debugging a run)
+    if let Some(keep) = std::env::var_os("E2E_TUI_KEEP").filter(|k| !k.is_empty()) {
+        let dst = PathBuf::from(keep).join(name);
+        for sub in ["home", ".fantastic/agents", ".fantastic/cli"] {
+            if cwd.join(sub).is_dir() {
+                let _ = copy_tree(&cwd.join(sub), &dst.join(sub));
+            }
+        }
+    }
+    Ok(failures)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_variant_is_its_sorted_features() {
+        assert_eq!(variant_name(&[]), "fantastic-tui-none");
+        assert_eq!(variant_name(&["vllm".into(), "anthropic".into()]), "fantastic-tui-anthropic+vllm");
+    }
+
+    #[test]
+    fn frames_are_checked_by_word_and_by_the_block_title() {
+        let want = json!({"contains": ["exec", "files"], "lacks": ["✕"], "contains_block_title": false});
+        assert!(check_frame("live", "exec files", &want).is_empty());
+        let bad = check_frame("live", "exec ✕", &want);
+        assert_eq!(bad, vec!["frame live: lacks \"files\"".to_string(), "frame live: shows \"✕\"".to_string()]);
+        let title = "█".repeat(50);
+        assert_eq!(check_frame("t", &title, &json!({"contains_block_title": false})), vec!["frame t: block title present".to_string()]);
+        assert_eq!(check_frame("t", "x", &json!({"contains_block_title": true})), vec!["frame t: block title missing".to_string()]);
+    }
+
+    #[test]
+    fn frames_are_labelled_without_their_number() {
+        let d = oslayer::mkdtemp("e2e-unit-frames-").unwrap();
+        std::fs::write(d.join("00_boot.txt"), "a").unwrap();
+        std::fs::write(d.join("01_tree.txt"), "b").unwrap();
+        std::fs::write(d.join("02_tree.txt"), "c").unwrap();
+        let f = frames_by_label(&d);
+        assert_eq!((f["boot"].as_str(), f["tree"].as_str()), ("a", "c"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn after_exit_reads_the_rig_and_the_disk() {
+        let cwd = oslayer::mkdtemp("e2e-unit-after-").unwrap();
+        std::fs::create_dir_all(cwd.join(".fantastic")).unwrap();
+        std::fs::write(cwd.join("a.txt"), "hello world").unwrap();
+        let run = json!({"after_exit": {"exit_code": 0, "lock_released": true, "files_exist": ["a.txt", "b.txt"],
+                                         "files_absent": ["a.txt"], "file_contains": {"a.txt": ["hello", "nope"]}}});
+        let mut st = Map::new();
+        let bad = after(&run, &cwd, "noise\nexit: 0\n", &mut st, &[]);
+        assert_eq!(bad, vec!["missing b.txt", "unexpected a.txt", "a.txt lacks \"nope\""]);
+        let bad = after(&json!({"after_exit": {"exit_code": 0}}), &cwd, "exit: timeout\n", &mut st, &[]);
+        assert_eq!(bad, vec!["exit timeout != 0"]);
+        std::fs::remove_dir_all(&cwd).unwrap();
+    }
+
+    #[test]
+    fn a_live_scenario_names_what_is_missing() {
+        // (this process has none of the live variables)
+        if std::env::var("FANTASTIC_AI_MODEL").is_err() {
+            let e = live_env("vllm", "http://x/v1").unwrap_err().to_string();
+            assert!(e.contains("FANTASTIC_AI_MODEL"), "{e}");
+        }
+        assert!(live_env("ollama", "x").is_err());
+    }
+}

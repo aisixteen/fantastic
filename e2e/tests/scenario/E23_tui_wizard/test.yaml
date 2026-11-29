@@ -1,0 +1,8 @@
+# WHAT to measure and HOW LONG to allow. The script — every call or key, every
+# expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
+id: E23_tui_wizard
+group: scenario
+title: "fantastic — the terminal's two-page AI set-up wizard makes an agent, saves its set-up and key, makes more from it"
+runner: probe.rs
+runtimes: [tui]
+costs: free

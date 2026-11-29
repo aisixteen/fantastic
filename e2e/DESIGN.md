@@ -19,7 +19,7 @@ packaged `fantastic_kernel` and speaks REST and ws to it, as a user's client doe
 linked the kernel's codec or types, a bug in them would sit on both sides of the wire and
 pass. `src/tui` path-depends on the lib crates because it hosts the kernel in process;
 the harness never does. Its deps are crates already in the other lockfiles: tokio,
-tokio-tungstenite, serde_json, serde_yaml, httparse, regex, chrono, libc / windows-sys.
+tokio-tungstenite, serde_json, serde_yaml, httparse, regex, chrono, rusqlite (bundled: the scripted runners read the memory store `memory.db`), libc / windows-sys.
 
 ## What a probe declares (never parsed from source)
 
