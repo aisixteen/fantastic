@@ -1,0 +1,149 @@
+//! ONE BUILD AT A TIME into the shared e2e target dir (`src/target/e2e`)
+//! (`runners/e2e_build.py`), and the build steps `runners/canvas.py` and
+//! `_lib/canvas_live.py` run.
+//!
+//! Tests build `fantastic` with DIFFERENT features into one target dir: a run that
+//! builds, then copies the binary, can copy another run's build if that one landed in
+//! between. The build AND the copy happen under this lock — an exclusive lock on a file
+//! in the target dir, released when the guard is dropped.
+
+use crate::oslayer;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+/// e2e builds go to their OWN target dir: the dev binary keeps the features its owner built it with.
+#[must_use]
+pub fn e2e_target() -> PathBuf {
+    crate::repo_root().join("src").join("target").join("e2e")
+}
+
+/// The e2e build of `fantastic`.
+#[must_use]
+pub fn bin() -> PathBuf {
+    oslayer::exe(&e2e_target().join("debug").join("fantastic"))
+}
+
+/// The exclusive build lock on `target`, held while the guard lives.
+///
+/// # Errors
+/// The lock file cannot be made or locked.
+pub async fn build_lock(target: &Path) -> crate::Result<File> {
+    std::fs::create_dir_all(target)?;
+    let path = target.join(".e2e-build.lock");
+    Ok(tokio::task::spawn_blocking(move || oslayer::exclusive_lock(&path)).await??)
+}
+
+/// `cargo <args>` in `src/` into the e2e target; the failure's tail on a bad exit.
+///
+/// # Errors
+/// Cargo failed.
+pub async fn cargo(args: &[&str]) -> crate::Result<()> {
+    let out = tokio::process::Command::new("cargo")
+        .args(args)
+        .current_dir(crate::repo_root().join("src"))
+        .env("CARGO_TARGET_DIR", e2e_target())
+        .output()
+        .await?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        return Err(format!("cargo {} failed:\n{tail}", args.join(" ")).into());
+    }
+    Ok(())
+}
+
+/// A copy of `src` at `dst`, never over a signed binary (macOS kills it): `dst` is removed first.
+///
+/// # Errors
+/// The copy failed.
+pub fn private_copy(src: &Path, dst: &Path) -> crate::Result<()> {
+    let _ = std::fs::remove_file(dst);
+    std::fs::copy(src, dst)?;
+    Ok(())
+}
+
+/// `FANTASTIC_BIN` (a prebuilt shell), resolved, when set.
+#[must_use]
+pub fn prebuilt(var: &str) -> Option<PathBuf> {
+    let v = std::env::var(var).ok().filter(|s| !s.is_empty())?;
+    let p = if let Some(rest) = v.strip_prefix("~/") {
+        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest)
+    } else {
+        PathBuf::from(v)
+    };
+    Some(p.canonicalize().unwrap_or(p))
+}
+
+/// Build the product (`fantastic-tui`) and copy it to `into/fantastic`.
+///
+/// # Errors
+/// The build or the copy failed.
+pub async fn build_bin(into: &Path) -> crate::Result<PathBuf> {
+    let _lock = build_lock(&e2e_target()).await?;
+    let src = match prebuilt("FANTASTIC_BIN") {
+        Some(p) => p,
+        None => {
+            cargo(&["build", "-p", "fantastic-tui"]).await?;
+            bin()
+        }
+    };
+    let b = oslayer::exe(&into.join("fantastic"));
+    private_copy(&src, &b)?;
+    Ok(b)
+}
+
+/// The test-only home host (`fantastic-home-host`, the home kernel hosted in-process):
+/// `FANTASTIC_HOME_HOST` when set, else built into the e2e target.
+///
+/// # Errors
+/// The build or the copy failed.
+pub async fn build_home_host(into: &Path) -> crate::Result<PathBuf> {
+    let _lock = build_lock(&e2e_target()).await?;
+    let src = match prebuilt("FANTASTIC_HOME_HOST") {
+        Some(p) => p,
+        None => {
+            cargo(&["build", "--locked", "-p", "fantastic-home-kernel", "--features", "host", "--bin", "fantastic-home-host"]).await?;
+            oslayer::exe(&e2e_target().join("debug").join("fantastic-home-host"))
+        }
+    };
+    let b = oslayer::exe(&into.join("fantastic-home-host"));
+    private_copy(&src, &b)?;
+    Ok(b)
+}
+
+/// A throwaway `FANTASTIC_HOME` for every binary this process launches (the owner's real
+/// home is never read or written): [`oslayer::throwaway_home`], exported.
+///
+/// # Errors
+/// The dir cannot be made.
+pub fn throwaway_home() -> crate::Result<PathBuf> {
+    let home = oslayer::throwaway_home()?;
+    std::env::set_var("FANTASTIC_HOME", &home);
+    Ok(home)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_lock_is_exclusive_while_held() {
+        let d = oslayer::mkdtemp("e2e-unit-build-").unwrap();
+        let held = build_lock(&d).await.unwrap();
+        let again = tokio::time::timeout(std::time::Duration::from_millis(300), build_lock(&d)).await;
+        assert!(again.is_err(), "a second build lock must wait");
+        drop(held);
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), build_lock(&d)).await.is_ok());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_copy_replaces_the_target() {
+        let d = oslayer::mkdtemp("e2e-unit-copy-").unwrap();
+        std::fs::write(d.join("a"), "1").unwrap();
+        std::fs::write(d.join("b"), "2").unwrap();
+        private_copy(&d.join("a"), &d.join("b")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "1");
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

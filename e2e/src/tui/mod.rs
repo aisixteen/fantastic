@@ -419,20 +419,6 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
     bad
 }
 
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let dst = to.join(e.file_name());
-        if e.file_type()?.is_dir() {
-            copy_tree(&e.path(), &dst)?;
-        } else {
-            std::fs::copy(e.path(), dst)?;
-        }
-    }
-    Ok(())
-}
-
 // ── the scenario ─────────────────────────────────────────────────────────────
 
 /// Run `scenario.yaml` of the probe's dir against the `fantastic` shell in a PTY.
@@ -551,7 +537,7 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
         };
         // E2E_TUI_FRAMES=<dir>: keep each run's frames there (debugging a script)
         if let Some(keep) = std::env::var_os("E2E_TUI_FRAMES").filter(|k| !k.is_empty()) {
-            let _ = copy_tree(&frames_dir, &PathBuf::from(keep).join(name).join(&rname));
+            let _ = crate::oslayer::copy_tree_skipping(&frames_dir, &PathBuf::from(keep).join(name).join(&rname), &[]);
         }
         let mut bad: Vec<String> = Vec::new();
         for (label, want) in run["frames"].as_object().into_iter().flatten() {
@@ -599,7 +585,7 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
         let dst = PathBuf::from(keep).join(name);
         for sub in ["home", ".fantastic/agents", ".fantastic/cli"] {
             if cwd.join(sub).is_dir() {
-                let _ = copy_tree(&cwd.join(sub), &dst.join(sub));
+                let _ = crate::oslayer::copy_tree_skipping(&cwd.join(sub), &dst.join(sub), &[]);
             }
         }
     }

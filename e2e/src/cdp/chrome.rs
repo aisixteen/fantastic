@@ -1,0 +1,242 @@
+//! The one launcher for every Chrome the e2e harness starts (#97).
+//!
+//! A Chrome that never opens its debugging port says nothing about why. So each
+//! launch keeps Chrome's output in a file, and each poll checks the process: a
+//! Chrome that has exited fails at once, with its status and the tail of its
+//! output; a Chrome still running at the deadline fails with the last poll's
+//! error and that same tail. No deadline changes and nothing is retried twice.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// The lines of Chrome's own output a failure quotes.
+pub const TAIL: usize = 40;
+
+/// Chrome's path on macOS, the fallback when `CHROME` is unset.
+pub const MAC_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+/// The e2e browser is a DESKTOP with a mouse on every OS: a machine with no
+/// pointing device (a Linux CI runner) makes Chrome report `(hover: none)`, and
+/// the canvas then rightly shows every cell's chrome, as on a phone.
+pub const DESKTOP_POINTER: &str = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
+
+/// One Chrome the harness started: its process, its command line, its port,
+/// and the file that holds its stdout and stderr.
+pub struct Chrome {
+    /// The command line it was started with.
+    pub argv: Vec<String>,
+    /// The file holding its stdout and stderr.
+    pub out: PathBuf,
+    /// Its remote-debugging port.
+    pub port: u16,
+    child: Option<Child>,
+}
+
+/// The Chrome to run: `CHROME`, else the macOS app path.
+///
+/// # Errors
+/// No such file there: set `CHROME`.
+pub fn chrome_path() -> crate::Result<String> {
+    let exe = std::env::var("CHROME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MAC_CHROME.to_string());
+    if !Path::new(&exe).exists() {
+        return Err(format!("no Chrome at {exe}: set CHROME").into());
+    }
+    Ok(exe)
+}
+
+impl Chrome {
+    /// Start `argv` with its output kept in `out`.
+    ///
+    /// # Errors
+    /// The output file cannot be made or the process cannot start.
+    pub fn launch(argv: Vec<String>, out: &Path, port: u16) -> crate::Result<Self> {
+        let fh = std::fs::File::create(out)?;
+        let fh2 = fh.try_clone()?;
+        let child = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(fh).stderr(fh2).spawn()?;
+        Ok(Self { argv, out: out.to_path_buf(), port, child: Some(child) })
+    }
+
+    /// Fail at once if Chrome has exited.
+    ///
+    /// # Errors
+    /// Chrome's exit status and the tail of its output.
+    pub fn check(&mut self, last: &str) -> crate::Result<()> {
+        if let Some(c) = self.child.as_mut() {
+            if let Ok(Some(st)) = c.try_wait() {
+                return Err(self.evidence(&format!("Chrome exited with status {st} before opening its debugging port"), Some(last)).into());
+            }
+        }
+        Ok(())
+    }
+
+    /// `headline`, how Chrome was launched, the last poll's error, and the tail of its output.
+    #[must_use]
+    pub fn evidence(&self, headline: &str, last: Option<&str>) -> String {
+        let tail: Vec<String> = match std::fs::read(&self.out) {
+            Ok(raw) => {
+                let all: Vec<String> = String::from_utf8_lossy(&raw).lines().map(str::to_string).collect();
+                all[all.len().saturating_sub(TAIL)..].to_vec()
+            }
+            Err(e) => vec![format!("(output unreadable: {e})")],
+        };
+        let mut lines = vec![headline.to_string(), format!("  command: {}", self.argv.join(" "))];
+        if let Some(l) = last {
+            lines.push(format!("  last poll error: {l}"));
+        }
+        lines.push(format!("  output: {} (last {} lines)", self.out.display(), tail.len()));
+        lines.extend(tail.iter().map(|l| format!("    {l}")));
+        lines.join("\n")
+    }
+
+    /// `probe()` until it answers, at most `timeout`. Chrome is checked on every poll.
+    ///
+    /// # Errors
+    /// Chrome exited, or never answered in `timeout`: the evidence.
+    pub async fn wait_port<T, F, Fut>(&mut self, timeout: Duration, interval: Duration, mut probe: F) -> crate::Result<T>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = crate::Result<T>>,
+    {
+        let deadline = Instant::now() + timeout;
+        let mut last = "no poll yet".to_string();
+        loop {
+            self.check(&last)?;
+            match probe().await {
+                Ok(v) => return Ok(v),
+                Err(e) => last = e.to_string(),
+            }
+            if Instant::now() > deadline {
+                self.check(&last)?;
+                return Err(self
+                    .evidence(&format!("Chrome never opened its debugging port {} in {:.0} s", self.port, timeout.as_secs_f64()), Some(&last))
+                    .into());
+            }
+            tokio::time::sleep(interval).await;
+        }
+    }
+
+    /// SIGTERM (a plain kill on Windows): `proc.terminate()`.
+    pub fn terminate(&mut self) {
+        let Some(c) = self.child.as_mut() else { return };
+        #[cfg(unix)]
+        {
+            if let Ok(p) = libc::pid_t::try_from(c.id()) {
+                // SAFETY: signalling our own child by pid.
+                unsafe {
+                    libc::kill(p, libc::SIGTERM);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = c.kill();
+        }
+    }
+
+    /// Wait for the process to exit, at most `secs`; kill it past that.
+    pub async fn reap(&mut self, secs: u64) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while let Some(c) = self.child.as_mut() {
+            if matches!(c.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            if Instant::now() > end {
+                let _ = c.kill();
+                let _ = c.wait();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.child = None;
+    }
+
+    /// Terminate, then reap (10 s, then kill).
+    pub async fn stop(&mut self) {
+        self.terminate();
+        self.reap(10).await;
+    }
+
+    /// Whether the process is still running.
+    pub fn running(&mut self) -> bool {
+        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+}
+
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        // SIGTERM, a bounded wait, then the kill
+        self.terminate();
+        if let Some(c) = self.child.as_mut() {
+            let end = Instant::now() + Duration::from_secs(3);
+            while matches!(c.try_wait(), Ok(None)) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if matches!(c.try_wait(), Ok(None)) {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+}
+
+/// The launch line every e2e Chrome shares: headless on software WebGL
+/// (SwiftShader) unless `headful`, the desktop pointer, the window, the debugging
+/// port and a user-data dir of its own.
+#[must_use]
+pub fn launch_argv(exe: &str, headful: bool, width: u32, height: u32, port: u16, user_data: &Path, extra: &[String]) -> Vec<String> {
+    let mut v = vec![exe.to_string()];
+    if !headful {
+        v.extend(["--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"].map(str::to_string));
+    }
+    v.push(DESKTOP_POINTER.to_string());
+    v.push(format!("--window-size={width},{height}"));
+    v.push(format!("--remote-debugging-port={port}"));
+    v.push(format!("--user-data-dir={}", user_data.display()));
+    v.extend(["--no-first-run", "--password-store=basic"].map(str::to_string));
+    v.extend(extra.iter().cloned());
+    v.push("about:blank".to_string());
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chrome_that_exits_fails_at_once_with_its_output() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
+        let out = d.join("c.log");
+        let mut c = Chrome::launch(vec!["sh".into(), "-c".into(), "echo boom; exit 3".into()], &out, 1).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let e = rt
+            .block_on(c.wait_port(Duration::from_secs(5), Duration::from_millis(20), || async { Err::<(), _>("refused".into()) }))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("exited with status") && e.contains("boom") && e.contains("last poll error"), "{e}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_chrome_that_never_listens_fails_at_the_deadline() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
+        let mut c = Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), 7).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let e = rt
+            .block_on(c.wait_port(Duration::from_millis(300), Duration::from_millis(50), || async { Err::<(), _>("nope".into()) }))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("never opened its debugging port 7") && e.contains("nope"), "{e}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_launch_line_is_headless_desktop() {
+        let v = launch_argv("chrome", false, 1500, 950, 9222, Path::new("/u"), &["--x".into()]);
+        assert_eq!(v[1], "--headless=new");
+        assert!(v.contains(&DESKTOP_POINTER.to_string()) && v.contains(&"--window-size=1500,950".to_string()));
+        assert_eq!(v.last().unwrap(), "about:blank");
+        assert!(launch_argv("c", true, 1, 1, 1, Path::new("/u"), &[]).iter().all(|a| a != "--headless=new"));
+    }
+}

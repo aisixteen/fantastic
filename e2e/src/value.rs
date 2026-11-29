@@ -102,8 +102,77 @@ pub fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Python's `str(bool)`: `True` / `False` (a verdict note spells it so).
+#[must_use]
+pub fn py_bool(b: bool) -> &'static str {
+    if b {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+/// `(?<!\d)N(?!\d)` somewhere in `s`: the number `n` as a whole number, not a digit run's part.
+#[must_use]
+pub fn has_num(s: &str, n: &str) -> bool {
+    let b = s.as_bytes();
+    s.match_indices(n).any(|(i, _)| (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + n.len()).is_none_or(|c| !c.is_ascii_digit()))
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard base64, padded (one owner: the harness has no base64 crate).
+#[must_use]
+pub fn b64_encode(b: &[u8]) -> String {
+    let mut out = String::new();
+    for ch in b.chunks(3) {
+        let n = (u32::from(ch[0]) << 16) | (u32::from(*ch.get(1).unwrap_or(&0)) << 8) | u32::from(*ch.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= ch.len() {
+                out.push(char::from(B64[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Standard base64 back to bytes; `None` for a character outside the alphabet.
+#[must_use]
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.trim_end_matches('=').bytes() {
+        let v = B64.iter().position(|&x| x == c)? as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn base64_round_trips() {
+        for b in [&b""[..], b"a", b"ab", b"abc", &[0u8, 255, 128, 7]] {
+            assert_eq!(super::b64_decode(&super::b64_encode(b)).unwrap(), b);
+        }
+        assert_eq!(super::b64_encode(b"Ma"), "TWE=");
+        assert!(super::b64_decode("a*b").is_none());
+    }
+
+    #[test]
+    fn whole_numbers_and_python_bools() {
+        assert!(super::has_num("slide 5 is gone", "5") && !super::has_num("slide 15", "5") && super::has_num("5", "5"));
+        assert_eq!((super::py_bool(true), super::py_bool(false)), ("True", "False"));
+    }
+
     use super::*;
     use serde_json::json;
 

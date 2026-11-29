@@ -304,6 +304,166 @@ pub fn throwaway_home() -> std::io::Result<PathBuf> {
     Ok(h)
 }
 
+/// A directory copied whole, `__pycache__` left out (a bundle the page loader reads).
+///
+/// # Errors
+/// The OS's refusal.
+pub fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_tree_skipping(src, dst, &["__pycache__"])
+}
+
+/// A directory copied whole, every entry named in `skip` left out (none: a verbatim copy).
+///
+/// # Errors
+/// The OS's refusal.
+pub fn copy_tree_skipping(src: &Path, dst: &Path, skip: &[&str]) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)?.flatten() {
+        if skip.iter().any(|n| e.file_name() == *n) {
+            continue;
+        }
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree_skipping(&e.path(), &to, skip)?;
+        } else {
+            std::fs::copy(e.path(), &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// A scenario value that differs by OS — a map `{posix: …, nt: …}` (a shell line: sh's
+/// `$((6*7))` and `export` are cmd.exe's `set /a` and `set`) — as this OS's; any other
+/// value as it is.
+#[must_use]
+pub fn for_os(value: &serde_json::Value) -> serde_json::Value {
+    if let Some(m) = value.as_object() {
+        if m.len() == 2 && m.contains_key("posix") && m.contains_key("nt") {
+            return m[if cfg!(windows) { "nt" } else { "posix" }].clone();
+        }
+    }
+    value.clone()
+}
+
+/// A file another process may be replacing at this moment (a kernel's atomic save).
+/// Windows refuses the open while the writer's rename lands — a sharing violation — so
+/// it is opened again; POSIX never refuses.
+///
+/// # Errors
+/// The file cannot be read.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    for _ in 0..100 {
+        match std::fs::read_to_string(path) {
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => std::thread::sleep(std::time::Duration::from_millis(20)),
+            r => return r,
+        }
+    }
+    std::fs::read_to_string(path)
+}
+
+/// A file's text as lossy UTF-8; empty when it cannot be read.
+#[must_use]
+pub fn read_lossy(path: &Path) -> String {
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// Ask ONE process (not its group) to stop cleanly: its SIGTERM.
+pub fn stop_one(pid: u32) {
+    #[cfg(unix)]
+    {
+        if let Ok(p) = libc::pid_t::try_from(pid) {
+            // SAFETY: signalling a child we spawned, by pid.
+            unsafe {
+                libc::kill(p, libc::SIGTERM);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    stop_group(pid);
+}
+
+/// A stand-in program `name` in `directory` that prints `mark`, then echoes its input
+/// back line by line until EOF — found on PATH like the real one (a `sh` script on POSIX,
+/// a `.cmd` running the harness's python on Windows). Returns the file it made.
+///
+/// # Errors
+/// The file cannot be written.
+pub fn fake_command(directory: &Path, name: &str, mark: &str) -> crate::Result<PathBuf> {
+    if cfg!(windows) {
+        let echo = "import sys; [print(l, end='', flush=True) for l in sys.stdin]";
+        let fake = directory.join(format!("{name}.cmd"));
+        std::fs::write(&fake, format!("@echo off\r\necho {mark}\r\n\"{}\" -u -c \"{echo}\"\r\n", crate::pyexec::python()?.display()))?;
+        return Ok(fake);
+    }
+    let fake = directory.join(name);
+    std::fs::write(&fake, format!("#!/bin/sh\necho {mark}\nexec cat\n"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(fake)
+}
+
+/// `%CPU` (one core = 100) summed over the rows of a `ps -A -o pcpu=,args=` listing whose
+/// command line holds every needle.
+#[must_use]
+pub fn cpu_sum(ps: &str, needles: &[&str]) -> f64 {
+    ps.lines().filter(|r| !r.trim().is_empty() && needles.iter().all(|n| r.contains(n))).filter_map(|r| r.split_whitespace().next()?.parse::<f64>().ok()).sum()
+}
+
+/// `%CPU` summed over every process whose command line holds all of `needles`, read
+/// without blocking the runtime (`ps` through tokio, bounded); 0 on Windows.
+pub async fn cpu_percent(needles: &[&str]) -> f64 {
+    if cfg!(windows) {
+        return 0.0;
+    }
+    let run = tokio::process::Command::new("ps").args(["-A", "-o", "pcpu=,args="]).kill_on_drop(true).output();
+    match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
+        Ok(Ok(o)) => cpu_sum(&String::from_utf8_lossy(&o.stdout), needles),
+        _ => 0.0,
+    }
+}
+
+/// A spawned group leader that is killed WHOLE (then reaped) when this guard is dropped
+/// before [`GroupGuard::release`]: a host that never announces, or a start that errors
+/// or is cancelled, leaves no process behind.
+pub struct GroupGuard(Option<std::process::Child>);
+
+impl GroupGuard {
+    /// Guard `child` (spawned with [`group_std`]).
+    #[must_use]
+    pub fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// The child, to poll.
+    ///
+    /// # Panics
+    /// After [`GroupGuard::release`].
+    pub fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("a guarded child")
+    }
+
+    /// Hand the child over: it is no longer killed on drop.
+    ///
+    /// # Panics
+    /// When already released.
+    #[must_use]
+    pub fn release(mut self) -> std::process::Child {
+        self.0.take().expect("a guarded child")
+    }
+}
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            kill_group(c.id());
+            let _ = c.wait();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +479,53 @@ mod tests {
         assert_eq!(names, [PathBuf::from("d"), PathBuf::from("d/f")]);
         std::fs::remove_dir_all(&a).unwrap();
         std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[test]
+    fn a_tree_is_copied_without_pycache() {
+        let a = mkdtemp("e2e-unit-cp-").unwrap();
+        let b = mkdtemp("e2e-unit-cp-").unwrap();
+        std::fs::create_dir_all(a.join("d/__pycache__")).unwrap();
+        std::fs::write(a.join("d/f"), "x").unwrap();
+        std::fs::write(a.join("d/__pycache__/c"), "y").unwrap();
+        copy_tree(&a, &b.join("o")).unwrap();
+        assert!(b.join("o/d/f").is_file() && !b.join("o/d/__pycache__").exists());
+        copy_tree_skipping(&a, &b.join("v"), &[]).unwrap();
+        assert!(b.join("v/d/__pycache__/c").is_file());
+        let _ = (std::fs::remove_dir_all(a), std::fs::remove_dir_all(b));
+    }
+
+    #[test]
+    fn the_os_value_cpu_and_fake_command_helpers() {
+        let v = serde_json::json!({"posix": "a", "nt": "b"});
+        assert_eq!(for_os(&v), serde_json::json!(if cfg!(windows) { "b" } else { "a" }));
+        assert_eq!(for_os(&serde_json::json!("x")), serde_json::json!("x"));
+        assert_eq!(cpu_sum(" 1.5 chrome --type=gpu-process headless\n 2.0 chrome --type=renderer headless\n 3.0 x --type=gpu-process headless\n", &["--type=gpu-process", "headless"]), 4.5);
+        let d = mkdtemp("e2e-unit-fake-").unwrap();
+        let f = fake_command(&d, "claude", "MARK").unwrap();
+        assert!(std::fs::read_to_string(f).unwrap().contains("echo MARK"));
+        assert_eq!(read_lossy(&d.join("none")), "");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_guarded_child_is_killed_on_drop_unless_released() {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("30");
+        let g = GroupGuard::new(group_std(&mut cmd).spawn().unwrap());
+        let mut g = g;
+        let pid = g.child().id();
+        assert!(pid_alive(pid));
+        drop(g);
+        assert!(!pid_alive(pid));
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("30");
+        let kept = GroupGuard::new(group_std(&mut cmd).spawn().unwrap()).release();
+        assert!(pid_alive(kept.id()));
+        kill_group(kept.id());
+        let mut kept = kept;
+        let _ = kept.wait();
     }
 
     #[cfg(unix)]

@@ -24,6 +24,7 @@
 //! transport is [`httpd`].
 
 pub mod httpd;
+pub mod mcp;
 
 mod anthropic;
 mod ollama;

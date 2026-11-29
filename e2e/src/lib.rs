@@ -24,6 +24,8 @@
 pub mod ai;
 pub mod artifacts;
 pub mod fixtures;
+pub mod browser;
+pub mod cdp;
 pub mod host;
 pub mod http;
 pub mod kernel_fx;

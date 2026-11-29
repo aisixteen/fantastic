@@ -79,7 +79,7 @@ fn shell_quote(s: &str) -> String {
 /// `SYSTEMROOT`.
 fn child_env() -> Value {
     if cfg!(windows) {
-        json!({"SYSTEMROOT": std::env::var("SYSTEMROOT").unwrap_or_default()})
+        json!({"SYSTEMROOT": fantastic_e2e::probe::knob("SYSTEMROOT").unwrap_or_default()})
     } else {
         json!({})
     }
