@@ -41,6 +41,7 @@ serde_yaml = "0.9"
 httparse = "1"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

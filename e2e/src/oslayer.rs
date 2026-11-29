@@ -239,6 +239,71 @@ pub fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// `d` made owner-only (`0700`), as the kernels' `sys` modules judge a home: the
+/// user-home store refuses one that is not.
+///
+/// # Errors
+/// The OS's refusal (or, on Windows, `icacls`').
+pub fn make_private(d: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if d.is_dir() { 0o700 } else { 0o600 };
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(mode))?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let who = std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]).output()?;
+        let who = String::from_utf8_lossy(&who.stdout);
+        let sid = who.trim().rsplit(',').next().unwrap_or("").trim_matches('"').to_string();
+        let grant = if d.is_dir() { format!("*{sid}:(OI)(CI)F") } else { format!("*{sid}:F") };
+        let ok = std::process::Command::new("icacls")
+            .arg(d)
+            .args(["/inheritance:r", "/grant:r", &grant])
+            .output()?
+            .status
+            .success();
+        if ok {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!("icacls refused {}", d.display())))
+        }
+    }
+}
+
+/// `d` and every missing parent made owner-only, as the home store wants every level.
+///
+/// # Errors
+/// The OS's refusal.
+pub fn private_dirs(d: &Path) -> std::io::Result<()> {
+    let mut missing: Vec<PathBuf> = Vec::new();
+    let mut at = d.to_path_buf();
+    while !at.exists() {
+        missing.push(at.clone());
+        match at.parent() {
+            Some(p) => at = p.to_path_buf(),
+            None => break,
+        }
+    }
+    for m in missing.iter().rev() {
+        std::fs::create_dir(m)?;
+        make_private(m)?;
+    }
+    Ok(())
+}
+
+/// A throwaway `FANTASTIC_HOME`: a binary's user-home template store reads it, else
+/// `~/.fantastic`, and a test must never touch the owner's real home.
+///
+/// # Errors
+/// When the dir cannot be made owner-only.
+pub fn throwaway_home() -> std::io::Result<PathBuf> {
+    let h = mkdtemp("fc-e2e-home-")?;
+    make_private(&h)?;
+    Ok(h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

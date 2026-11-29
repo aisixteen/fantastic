@@ -5,8 +5,8 @@ the shell's own rig (`src/tui/e2e/screenshot.rs`), which renders the screen
 through vt100 into text frames. No model.
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --only-free --id tui
-uv run python ../../../e2e/runners/tui.py tui --bin /path/to/fantastic
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id tui --lanes 999
+FANTASTIC_BIN=/path/to/fantastic FANTASTIC_TUI_RIG=/path/to/screenshot cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id tui
 ```
 
 | run | proves |
@@ -20,5 +20,6 @@ uv run python ../../../e2e/runners/tui.py tui --bin /path/to/fantastic
 | `setup` | `+ add an ai agent` opens the four-field page; with no backend linked it says so, and WRITE THE RECORD is refused in place (`missing: id, handler, model`) |
 | `mouse` | the rig sends a real SGR mouse click on a sidebar row; the row is selected and opened (panels are boxed) |
 
-`--bin` / `FANTASTIC_BIN` runs any binary; otherwise the runner builds `src/tui`
-(the binary and the rig).
+`FANTASTIC_BIN` / `FANTASTIC_TUI_RIG` run any binary and rig; otherwise the runner builds
+`src/tui` (the binary and the rig) into `src/target/e2e`. The runner is `e2e/src/tui/`;
+`scenario.yaml` is its script.

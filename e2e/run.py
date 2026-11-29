@@ -115,21 +115,6 @@ SCENARIO_RUNNERS = {
         "cwd": "pyroot",
         "env": {"KERNEL": "rust"},
     },
-    # THE PRODUCT BINARY'S MCP FACE. Not a kernel runtime: `fantastic mcp`
-    # hosts the rust kernel in-process and speaks MCP over stdio, and the runner
-    # is a SCRIPTED MCP client — no model anywhere. Only scenarios that name it
-    # in `runtimes:` run here (E15), and they run nowhere else.
-    "mcp": {
-        "cmd": ["uv", "run", "python", "-u", str(E2E / "runners/mcp.py")],
-        "cwd": "pyroot",
-    },
-    # THE SHELL ITSELF: `fantastic` in a pseudo-terminal, driven by a scripted
-    # keyboard through the shell's own PTY rig. Like `mcp`, not a kernel
-    # runtime, and only scenarios that name it run here (E16).
-    "tui": {
-        "cmd": ["uv", "run", "python", "-u", str(E2E / "runners/tui.py")],
-        "cwd": "pyroot",
-    },
     # THE CANVAS: the ts kernel bundle served by the rust canvas host, driven
     # in a real headless Chrome over CDP (E19). No model.
     "canvas": {
@@ -183,14 +168,17 @@ def load_suite() -> list[dict]:
         for r in os.environ.get("RUNTIMES", "python,rust").split(",")
         if r.strip()
     ]
+    moved = {Path(REPO / d) for d in ported()}
     for sf in sorted(E2E.glob("tests/scenario/*/scenario.yaml")):
+        # PORTED (#779): its `test.yaml` declares `runner: probe.rs`; the Rust launcher
+        # plays this `scenario.yaml`
+        if sf.parent in moved:
+            continue
         doc = yaml.safe_load(sf.read_text()) or {}
-        # A scenario that names its runtimes runs ONLY on those, and the
-        # model-driven scenarios never run on a runtime they did not name: the
-        # `mcp` face is not a kernel runtime, so E10–E14 must not cross into
-        # it and E15 must not cross out of it.
+        # A scenario that names its runtimes runs ONLY on those (the canvas, the
+        # home: not kernel runtimes), and E10–E14 never cross into them.
         declared = doc.get("runtimes")
-        for rt in declared or [r for r in runtimes if r not in ("mcp", "tui")]:
+        for rt in declared or runtimes:
             spec = SCENARIO_RUNNERS[rt]
             # DERIVED OVERRIDE. A scenario is shared, but a runtime can need a
             # different budget for the SAME work — the compiled kernels drive

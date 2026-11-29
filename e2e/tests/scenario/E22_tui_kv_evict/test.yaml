@@ -1,0 +1,8 @@
+# WHAT to measure and HOW LONG to allow. The script — every call or key, every
+# expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
+id: E22_tui_kv_evict
+group: scenario
+title: "fantastic — three vLLM agents on two KV slots: streamed drafts, LRU eviction, stop"
+runner: probe.rs
+runtimes: [tui]
+costs: live

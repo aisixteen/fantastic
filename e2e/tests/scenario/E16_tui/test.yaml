@@ -1,0 +1,8 @@
+# WHAT to measure and HOW LONG to allow. The script — every call or key, every
+# expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
+id: E16_tui
+group: scenario
+title: "fantastic — the shell's init on launch, blueprint and rehydration, keyboard-driven"
+runner: probe.rs
+runtimes: [tui]
+costs: free

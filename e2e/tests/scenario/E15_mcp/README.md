@@ -6,9 +6,9 @@ and no Claude Code: a human plugs the binary into their own client with
 
 ```sh
 # free: no BACKEND needed
-cd src/lib/python && uv run python ../../../e2e/run.py --only-free --id mcp
-# or directly, against any binary
-uv run python ../../../e2e/runners/mcp.py mcp --bin /path/to/fantastic
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id mcp --lanes 999
+# against any binary
+FANTASTIC_BIN=/path/to/fantastic cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id mcp
 ```
 
 ## What it proves
@@ -29,5 +29,6 @@ a real kernel with a sleeping test bundle.
 
 ## The binary
 
-`--bin <path>` (or `FANTASTIC_BIN`) runs any `fantastic`. Without it the runner
-builds `src/tui` and uses `src/target/debug/fantastic`, the thing under test.
+`FANTASTIC_BIN` runs any `fantastic`. Without it the runner builds `src/tui` and uses
+`src/target/debug/fantastic`, the thing under test. The runner is `e2e/src/mcp/`;
+`scenario.yaml` is its script.

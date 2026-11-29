@@ -12,4 +12,4 @@ linked, **no model called** — an agent is made, never asked.
 3. **edit + default** — `e`: EDIT SAVED (the stored key offered for its host), a
    new model saved back; `d`: no default.
 
-    cd src/lib/python && uv run python ../../../e2e/runners/tui.py tui_wizard
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id tui_wizard --lanes 999

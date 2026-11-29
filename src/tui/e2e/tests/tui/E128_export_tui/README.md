@@ -13,4 +13,4 @@ c) `/export` with no path shows its usage and writes nothing.
 
 No PTY (Windows): the test prints E2E-SKIP and ends.
 
-Run: `cd src/lib/python && uv run python ../../../e2e/run.py --id export_tui` (scripted, free).
+Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_tui` (scripted, free).

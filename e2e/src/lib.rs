@@ -8,6 +8,8 @@
 //! * [`http`] / [`ws`] — the REST and ws clients the driver speaks;
 //! * [`artifacts`] — build + package the kernel the way the release does;
 //! * [`oslayer`] — the OS boundary: process groups, locks, temp dirs;
+//! * [`mcp`] / [`tui`] — the product binary's two scripted faces: a stdio MCP client
+//!   and a keyboard in a PTY (the shell's own rig);
 //! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
 //! * [`value`] — python-equality and truthiness over JSON values.
 
@@ -15,11 +17,13 @@ pub mod artifacts;
 pub mod host;
 pub mod http;
 pub mod lines;
+pub mod mcp;
 pub mod oslayer;
 pub mod probe;
 pub mod runner;
 pub mod stores;
 pub mod suite;
+pub mod tui;
 pub mod value;
 pub mod verdict;
 pub mod ws;
