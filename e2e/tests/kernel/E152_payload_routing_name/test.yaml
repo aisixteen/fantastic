@@ -3,7 +3,7 @@
 id: payload_routing_name
 group: kernel
 title: "a routing name in <payload> reaches its target (#528): a call in the routing form whose payload carries an `id` delivers it to the target (the kernel's create_agent makes the agent under that id) while the routing `id` only labels the call; the same call in the inline form is refused by the parser with the routing form and creates nothing"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

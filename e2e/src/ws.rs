@@ -108,7 +108,13 @@ fn slot_mut<'a>(v: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
 
 async fn open(port: u16, web_id: &str) -> crate::Result<Ws> {
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(url))
+    // a finite 1 GiB cap: a `dump` of a store of 100k calls rides one frame, past the default 64 MiB
+    let cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+        max_message_size: Some(1 << 30),
+        max_frame_size: Some(1 << 30),
+        ..Default::default()
+    };
+    let (ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async_with_config(url, Some(cfg), false))
         .await
         .map_err(|_| format!("ws :{port}/{web_id}: no upgrade in 30 s"))??;
     Ok(ws)

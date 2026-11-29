@@ -19,6 +19,7 @@ pub mod artifacts;
 pub mod fixtures;
 pub mod host;
 pub mod http;
+pub mod kernel_fx;
 pub mod lines;
 pub mod mcp;
 pub mod meter;

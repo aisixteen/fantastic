@@ -8,13 +8,10 @@ root keys and the twelve kernel verbs (`kernel reflect part=docs`), `rest` sees 
 kernel verb at its `call: [reflect]` level, and `reflect rest bundles: "all"`
 with one instance per listed kind under `rest` whose `reflect part=docs` gives a
 oneliner for every verb (kinds that cannot be instantiated: `NO_INSTANCE`).
-On rust a packaged python kernel is booted beside it as the reference:
-the same bundle kinds (kinds documented as runtime-specific excepted:
-`foundation_models_backend` on rust), and per shared
-kind the same `docs` verbs and `schema` field names. The checks are listed in
-`probe.py`'s docstring.
+The kind set, each kind's docs verbs and schema field names are compared with a
+constant expected list (it replaces the former comparison with a packaged python
+reference kernel: #779). The checks are listed in `probe.rs`'s doc.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id artifact_smoke --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id artifact_smoke
 ```

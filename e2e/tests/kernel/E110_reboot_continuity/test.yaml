@@ -3,7 +3,7 @@
 id: reboot_continuity
 group: kernel
 title: "a tree built over REST (nested agents, fields, a can line, files, deletes) comes back whole on the next boot of the same dir; an agent deleted and re-created on its id keeps its store rows and its files"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

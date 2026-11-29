@@ -4,7 +4,7 @@
 id: chat_provider_split
 group: kernel
 title: "a chat and its provider apart: the chat answers send and holds the transcript, the provider none; the chat's provider_id swapped to another provider keeps the rows; a chat with no line on its provider, and one whose ancestor caps the line, are refused by name; a chat holding the line completes and the provider's record is unchanged; the provider on another kernel across the bridge (muted, #763)"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

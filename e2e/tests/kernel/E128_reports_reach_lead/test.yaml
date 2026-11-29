@@ -4,7 +4,7 @@
 id: reports_reach_lead
 group: kernel
 title: "three workers report to a lead (#795, await_set removed): each report is a send acked at once and a message of its own on the lead, read once by the lead's next pass (coalesced, no wake without news, nothing held); a worker's ack wakes nothing; nothing is left in ps"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

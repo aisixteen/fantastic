@@ -1,7 +1,7 @@
 # `kernel_bridges` (E118) — two kernels, bridged
 
 Free: no model. Two PACKAGED kernels, both spawned and driven over `web_rest`: the
-host of `RUNTIME` and a peer (python; rust when `RUNTIME=python`). Each holds a
+host of `RUNTIME` and a peer (a second kernel of the same runtime; the Python peer left with the Python runtime, #779). Each holds a
 `ws_bridge` (`br`) dialing the other's `web_ws` leg (`/ws/ws`) and a `file_bridge`
 (`fb`, root `data/`), so both directions run — the runtime's bridge as the client
 and the runtime's `web_ws` as the server.
@@ -27,6 +27,5 @@ frame; sealing the serving connector (`ingress_rule: deny_ingress`) refuses the
 tunneled call `unauthorized` live, and reopening serves again.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id kernel_bridges --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id kernel_bridges
 ```

@@ -6,7 +6,7 @@ face. A file or a folder is a VIEW AGENT of the bridge, made by `open_view` unde
 the harness chooses; it lives under `fb` in `rest`'s tree, so the ws leg watches it by
 its seeded `rest` line.
 
-What it proves (details in `probe.py`'s docstring):
+What it proves (details in `probe.rs`'s docstring):
 
 - `open_view` makes a file view and a folder view under their chosen ids, and a second
   open of the same path is the same agent; a chosen id that is another view's is refused;
@@ -24,6 +24,5 @@ The canvas drop and the TUI views are the page's, unit-tested in
 probe pins the kernel contract they stand on.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id file_agents --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id file_agents
 ```

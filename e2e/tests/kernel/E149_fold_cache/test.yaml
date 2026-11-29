@@ -4,7 +4,7 @@
 id: fold_cache
 group: kernel
 title: "fold cycle under caching (#556): provider_cache folds a large read reply to an anchor, a large reflect part=docs reply stays whole, recall by row id gives the body back and refolds, grep finds a word inside a folded body, every anchor is byte-identical in later requests and each request carries the agent's cache mark"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

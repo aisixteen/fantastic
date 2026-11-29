@@ -3,7 +3,7 @@
 id: scripted_ai
 group: kernel
 title: "an AI agent's call loop against a scripted model: a call runs and its reply is the next prompt, a file write lands verbatim, calls written wrong are re-asked inside the pass with the compiler-style report and never stored, a call inside <think> is not dispatched, done ends the chain"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

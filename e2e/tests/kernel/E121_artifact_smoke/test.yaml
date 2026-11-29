@@ -2,8 +2,8 @@
 # runtime, booted in an empty dir and driven over web_rest.
 id: artifact_smoke
 group: kernel
-title: "the packaged artifact boots in an empty dir and describes itself: root reflect keys, the doc tree, every shipped bundle kind with its docs — the kind set, verbs and schema fields vs python"
-runner: probe.py
+title: "the packaged artifact boots in an empty dir and describes itself: root reflect keys, the doc tree, every shipped bundle kind with its docs — the kind set, verbs and schema fields against the expected list"
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

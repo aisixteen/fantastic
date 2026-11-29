@@ -147,6 +147,7 @@ pub struct HostKernel {
     pub watch_root: bool,
     /// The REST port.
     pub port: u16,
+    fixed_port: Option<u16>,
     child: Option<Child>,
     /// The kernel's own stdout+stderr, on disk and OUTSIDE the tree under test: a
     /// pipe nobody reads blocks the kernel at 64 KB, and a file under `workdir`
@@ -165,6 +166,8 @@ pub struct Faces {
     pub root_verbs: Vec<String>,
     /// `ws`/`web` hold `watch` on the root.
     pub watch_root: bool,
+    /// Serve on THIS port (a kernel coming back where it was), not a free one.
+    pub port: Option<u16>,
 }
 
 /// One call's options beyond target and payload.
@@ -204,6 +207,7 @@ impl HostKernel {
             root_verbs: faces.root_verbs,
             watch_root: faces.watch_root,
             port: 0,
+            fixed_port: faces.port,
             child: None,
             klog_path: out_dir.join("kernel.out"),
             dumped: false,
@@ -239,7 +243,10 @@ impl HostKernel {
     /// operator: it may write lines naming ids that do not exist yet. A REOPEN (the
     /// same tree booted again) keeps the stores the first seed wrote.
     fn seed(&self) -> Result<u16> {
-        let port = free_port()?;
+        let port = match self.fixed_port {
+            Some(p) => p,
+            None => free_port()?,
+        };
         let w = self.workdir.join(".fantastic");
         let root_file = w.join("agent.yaml");
         if !root_file.exists() {
@@ -476,6 +483,25 @@ impl HostKernel {
         Err("stop: the kernel did not exit in 30 s".into())
     }
 
+    /// Wait up to `bound` for the kernel to exit on its own (the operator signalled it
+    /// from outside): its exit code (`-1` when a signal ended it), `None` past the bound.
+    ///
+    /// # Errors
+    /// No kernel process, or a wait that failed.
+    pub async fn wait_exit(&mut self, bound: Duration) -> Result<Option<i32>> {
+        let child = self.child.as_mut().ok_or("wait_exit: no kernel process")?;
+        let end = tokio::time::Instant::now() + bound;
+        loop {
+            if let Some(st) = child.try_wait()? {
+                return Ok(Some(st.code().unwrap_or(-1)));
+            }
+            if tokio::time::Instant::now() >= end {
+                return Ok(None);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Stop the kernel's whole process group (a kill past 10 s), then print its
     /// output. Idempotent. Awaited, it never blocks a runtime thread.
     pub async fn close(&mut self) {
@@ -568,6 +594,7 @@ mod tests {
             root_verbs: vec!["reload_bundle".into()],
             watch_root: true,
             port: 0,
+            fixed_port: None,
             child: None,
             klog_path: wd.join("none"),
             dumped: true,

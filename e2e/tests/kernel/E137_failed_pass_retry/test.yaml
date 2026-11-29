@@ -3,7 +3,7 @@
 id: failed_pass_retry
 group: kernel
 title: "a failed pass is retried only by transport_retries, inside the pass (#533, #795): an HTTP 500 retried on the link answers in the same pass, a stream cut at max_tokens fails with an error row naming it, and failures on every request end the pass after 1 + transport_retries requests (no hang, no request past the bound)"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:
