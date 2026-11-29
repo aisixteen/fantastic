@@ -1,0 +1,599 @@
+//! A SPAWNED KERNEL, driven over its REST face — the harness's one transport.
+//!
+//! ONE FACE. Every call is from the surface agent `rest` — an AGENT, gated like any
+//! other; it is the test's operator BY ITS SEEDED LINES: it reaches its own tree by
+//! position and holds a written `create` line on itself, so everything a probe
+//! creates under it is its to create, update, delete and hand lines out on.
+//!
+//! EVERYTHING IS ASYNC (#795). [`HostKernel::post`] answers the ACK; the result is
+//! the leg's `settle`, read off its watch stream ([`HostKernel::send`] does both).
+//!
+//! STOPPED WHOLE. The kernel leads its own process group; [`HostKernel::close`] and
+//! `Drop` stop the group, and a probe process asked to stop (SIGTERM from the
+//! launcher's hard stop) stops every kernel it booted first ([`stop_all`]).
+
+use crate::oslayer;
+use crate::stores::{self, CREDS, MEMORY};
+use crate::value::json_ascii;
+use crate::ws::{Reply, SettleFollower};
+use crate::{lines, Result};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+use tokio::sync::OnceCell;
+
+/// The header carrying a caller-chosen execution id.
+pub const EXEC_ID_HEADER: &str = "X-Fantastic-Execution-Id";
+const PAYLOAD_HEADER: &str = "X-Fantastic-Payload";
+const BYTES_FIELD_HEADER: &str = "X-Fantastic-Bytes-Field";
+/// The record store's id (`seed`).
+pub const RECORDS: &str = "records";
+/// A call's default hang guard.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// How to run the kernel under test.
+#[derive(Debug, Clone)]
+pub struct KernelSpec {
+    /// The command (the packaged binary first).
+    pub cmd: Vec<PathBuf>,
+    /// The root's id: the persistence loader, `kernel_state`.
+    pub root_id: String,
+    /// Extra env for the kernel.
+    pub env: Vec<(String, String)>,
+}
+
+/// The host runtimes this driver spawns.
+pub const RUNTIMES: [&str; 1] = ["rust"];
+
+/// The runtime under test — NAMED (`RUNTIME`), never guessed.
+///
+/// # Errors
+/// An unnamed or unknown runtime.
+pub fn runtime(name: &str) -> Result<String> {
+    if RUNTIMES.contains(&name) {
+        Ok(name.to_string())
+    } else {
+        Err(format!("RUNTIME must be named: {}{}", RUNTIMES.join(" | "),
+                    if name.is_empty() { String::new() } else { format!(" (got {name:?})") }).into())
+    }
+}
+
+/// Stage the kernel as a PACKAGED ARTIFACT and return the spec that runs it.
+///
+/// # Errors
+/// An unknown runtime, or a failed staging.
+pub fn ensure_runtime(repo: &Path, name: &str) -> Result<KernelSpec> {
+    let name = runtime(name)?;
+    let bin = crate::artifacts::stage(repo, &name)?;
+    if !bin.exists() {
+        return Err(format!("{name}: no staged artifact at {}", bin.display()).into());
+    }
+    Ok(KernelSpec { cmd: vec![bin], root_id: lines::ROOT.to_string(), env: Vec::new() })
+}
+
+/// True when the run left runtime `name` out (`--exclude-runtime`).
+#[must_use]
+pub fn excluded(name: &str) -> bool {
+    std::env::var("E2E_EXCLUDE_RUNTIME").unwrap_or_default().split(',').any(|r| r == name)
+}
+
+/// A free loopback port.
+///
+/// # Errors
+/// When no port can be bound.
+pub fn free_port() -> Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+/// Is a POST's body an ACK (`{pid, status: "accepted"}`) — a call launched whose
+/// result is its settle?
+#[must_use]
+pub fn is_ack(r: &Value) -> bool {
+    r.is_object() && r["status"] == "accepted" && r.get("error").is_none()
+}
+
+/// The kernels this process booted and has not closed: `(pid, kernel log)`.
+static LIVE: Mutex<Vec<(u32, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Stop every kernel this process booted (SIGTERM to each group, then a kill past
+/// 10 s) and print their output. The probe process runs it when asked to stop.
+pub async fn stop_all() {
+    let live: Vec<(u32, PathBuf)> = std::mem::take(&mut *LIVE.lock().expect("live kernels"));
+    for (pid, _) in &live {
+        oslayer::stop_group(*pid);
+    }
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut left: Vec<u32> = live.iter().map(|(p, _)| *p).collect();
+    while !left.is_empty() && tokio::time::Instant::now() < end {
+        left.retain(|p| !oslayer::reaped(*p));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for (pid, log) in &live {
+        oslayer::kill_group(*pid);
+        print_log(log);
+    }
+}
+
+fn print_log(path: &Path) {
+    let raw = std::fs::read(path).unwrap_or_default();
+    println!("\n  ── kernel stdout+stderr · {} bytes ──", raw.len());
+    if !raw.is_empty() {
+        let tail = String::from_utf8_lossy(&raw[raw.len().saturating_sub(4000)..]).to_string();
+        println!("{}", if raw.len() <= 4000 { tail } else { format!("…\n{tail}") });
+    }
+}
+
+/// A record as the kernel writes it (`agent.yaml`): block style, key order kept.
+fn dump_yaml(rec: &Value) -> Result<String> {
+    Ok(serde_yaml::to_string(rec)?)
+}
+
+/// A spawned kernel, reachable over REST.
+pub struct HostKernel {
+    /// The command it runs.
+    pub cmd: Vec<PathBuf>,
+    /// The root's id.
+    pub root_id: String,
+    env: Vec<(String, String)>,
+    /// The tree under test (the kernel's cwd).
+    pub workdir: PathBuf,
+    /// Ids OUTSIDE `rest`'s tree that the legs call (lines seeded on the legs).
+    pub reach: Vec<String>,
+    /// Root BUNDLE verbs `rest` calls on the root, beside `reflect`.
+    pub root_verbs: Vec<String>,
+    /// `ws` and `web` also hold `watch` on the root.
+    pub watch_root: bool,
+    /// The REST port.
+    pub port: u16,
+    child: Option<Child>,
+    /// The kernel's own stdout+stderr, on disk and OUTSIDE the tree under test: a
+    /// pipe nobody reads blocks the kernel at 64 KB, and a file under `workdir`
+    /// would be scanned as the kernel's output.
+    pub klog_path: PathBuf,
+    dumped: bool,
+    settles: OnceCell<SettleFollower>,
+}
+
+/// What [`HostKernel::boot_with`] takes beyond the spec and the tree.
+#[derive(Debug, Clone, Default)]
+pub struct Faces {
+    /// Ids outside `rest`'s tree the legs call.
+    pub reach: Vec<String>,
+    /// Root bundle verbs `rest` calls on the root.
+    pub root_verbs: Vec<String>,
+    /// `ws`/`web` hold `watch` on the root.
+    pub watch_root: bool,
+}
+
+/// One call's options beyond target and payload.
+#[derive(Debug, Clone, Default)]
+pub struct Call<'a> {
+    /// The hang guard (default [`SEND_TIMEOUT`]).
+    pub timeout: Option<Duration>,
+    /// Names the execution (ensure semantics from the wire).
+    pub execution_id: Option<&'a str>,
+    /// More request headers.
+    pub headers: Vec<(&'a str, String)>,
+    /// The binary leg: `(field, bytes)` — the bytes ARE the body.
+    pub blob: Option<(&'a str, &'a [u8])>,
+}
+
+impl HostKernel {
+    /// Seed `workdir`, spawn the kernel, wait on its port.
+    ///
+    /// # Errors
+    /// A seed that cannot be written, a kernel that cannot start or never serves.
+    pub async fn boot(spec: &KernelSpec, workdir: &Path) -> Result<Self> {
+        Self::boot_with(spec, workdir, Faces::default()).await
+    }
+
+    /// [`HostKernel::boot`] with extra faces on the legs.
+    ///
+    /// # Errors
+    /// As [`HostKernel::boot`].
+    pub async fn boot_with(spec: &KernelSpec, workdir: &Path, faces: Faces) -> Result<Self> {
+        let out_dir = oslayer::mkdtemp("fantastic-kernel-out-")?;
+        let mut k = Self {
+            cmd: spec.cmd.clone(),
+            root_id: spec.root_id.clone(),
+            env: spec.env.clone(),
+            workdir: workdir.to_path_buf(),
+            reach: faces.reach,
+            root_verbs: faces.root_verbs,
+            watch_root: faces.watch_root,
+            port: 0,
+            child: None,
+            klog_path: out_dir.join("kernel.out"),
+            dumped: false,
+            settles: OnceCell::new(),
+        };
+        k.port = k.seed()?;
+        let log = std::fs::File::create(&k.klog_path)?;
+        let mut cmd = std::process::Command::new(&k.cmd[0]);
+        cmd.args(&k.cmd[1..])
+            .current_dir(&k.workdir)
+            .envs(k.env.iter().map(|(a, b)| (a, b)))
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        let child = oslayer::group_std(&mut cmd).spawn()?;
+        LIVE.lock().expect("live kernels").push((child.id(), k.klog_path.clone()));
+        k.child = Some(child);
+        // WAIT ON THE PORT, never on a guessed sleep — long enough for a hydrated
+        // host (a boot may recall context first): 120 s, bounded.
+        for _ in 0..1200 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", k.port)).await.is_ok() {
+                return Ok(k);
+            }
+            if let Some(Ok(Some(st))) = k.child.as_mut().map(Child::try_wait) {
+                return Err(format!("kernel exited before it served on :{} ({st})", k.port).into());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(format!("kernel did not serve on :{}", k.port).into())
+    }
+
+    /// Write the faces the driver needs, before the daemon starts. The seed is the
+    /// operator: it may write lines naming ids that do not exist yet. A REOPEN (the
+    /// same tree booted again) keeps the stores the first seed wrote.
+    fn seed(&self) -> Result<u16> {
+        let port = free_port()?;
+        let w = self.workdir.join(".fantastic");
+        let root_file = w.join("agent.yaml");
+        if !root_file.exists() {
+            std::fs::create_dir_all(&w)?;
+            std::fs::write(&root_file, dump_yaml(&json!({"id": self.root_id, "handler_module": "kernel_state.tools"}))?)?;
+        }
+        let rest_dir = w.join("agents/web/agents/rest");
+        std::fs::create_dir_all(&rest_dir)?;
+        let mem_dir = rest_dir.join("agents").join(MEMORY);
+        if !mem_dir.join("agent.yaml").exists() {
+            let mut root: Value = serde_yaml::from_str(&std::fs::read_to_string(&root_file)?)?;
+            if let Some(m) = root.as_object_mut() {
+                m.insert("memory_store_id".into(), json!(MEMORY));
+            }
+            std::fs::write(&root_file, dump_yaml(&root)?)?;
+            std::fs::create_dir_all(&mem_dir)?;
+            std::fs::write(mem_dir.join("agent.yaml"), dump_yaml(&stores::memory_record("rest"))?)?;
+            let rec_dir = w.join("agents").join(RECORDS);
+            std::fs::create_dir_all(&rec_dir)?;
+            std::fs::write(
+                rec_dir.join("agent.yaml"),
+                dump_yaml(&json!({"id": RECORDS, "handler_module": "file_bridge.tools",
+                                  "parent_id": self.root_id, "root": ".fantastic", "allow": ["."]}))?,
+            )?;
+            let creds_dir = rest_dir.join("agents").join(CREDS);
+            std::fs::create_dir_all(&creds_dir)?;
+            std::fs::write(creds_dir.join("agent.yaml"), dump_yaml(&stores::creds_record("rest", &stores::env_refs()))?)?;
+        }
+        let mut reach = Map::new();
+        for t in &self.reach {
+            if t != &self.root_id && t != "kernel" {
+                reach.insert(t.clone(), lines::all());
+            }
+        }
+        let watch: Vec<&str> = if self.watch_root { vec!["watch"] } else { vec![] };
+        let verbs = |extra: &[&str]| -> Value {
+            let mut v = vec!["reflect"];
+            v.extend_from_slice(extra);
+            lines::call(&v)
+        };
+        let root_verbs: Vec<&str> = self.root_verbs.iter().map(String::as_str).collect();
+        let web_verbs: Vec<&str> = root_verbs.iter().copied().chain(watch.iter().copied()).collect();
+        let with = |base: &Map<String, Value>, extra: &[(&str, Value)]| -> Value {
+            let mut m = base.clone();
+            for (k, v) in extra {
+                m.insert((*k).to_string(), v.clone());
+            }
+            Value::Object(m)
+        };
+        let root = self.root_id.as_str();
+        std::fs::write(
+            w.join("agents/web/agent.yaml"),
+            dump_yaml(&json!({"id": "web", "handler_module": "web.tools", "parent_id": root, "port": port,
+                              "can": with(&reach, &[(root, verbs(&web_verbs))])}))?,
+        )?;
+        std::fs::create_dir_all(w.join("agents/web/agents/ws"))?;
+        std::fs::write(
+            w.join("agents/web/agents/ws/agent.yaml"),
+            dump_yaml(&json!({"id": "ws", "handler_module": "web_ws.tools", "parent_id": "web",
+                              "ingress_rule": "allow_all_ingress",
+                              "can": with(&reach, &[(root, verbs(&watch)), ("rest", lines::all())])}))?,
+        )?;
+        std::fs::write(
+            rest_dir.join("agent.yaml"),
+            dump_yaml(&json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
+                              "ingress_rule": "allow_all_ingress",
+                              "can": with(&reach, &[(root, verbs(&root_verbs)), ("rest", lines::create_any())])}))?,
+        )?;
+        Ok(port)
+    }
+
+    /// The kernel's pid (its process group's id).
+    #[must_use]
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
+    /// This kernel's REST settles, followed over its ws face (one socket, made on
+    /// first use, live before it is returned).
+    ///
+    /// # Errors
+    /// The follower could not connect or come live.
+    pub async fn settles(&self) -> Result<&SettleFollower> {
+        self.settles.get_or_try_init(|| SettleFollower::connect(self.port, "rest")).await
+    }
+
+    /// One call: the POST answers its ACK, the result is the leg's settle. A
+    /// refusal at launch (or an HTTP error) is the answer at once.
+    ///
+    /// # Errors
+    /// No settle within the hang guard, or a transport failure.
+    pub async fn send(&self, target: &str, payload: Value) -> Result<Reply> {
+        self.call(target, payload, &Call::default()).await
+    }
+
+    /// [`HostKernel::send`] bounded by `timeout`.
+    ///
+    /// # Errors
+    /// As [`HostKernel::send`].
+    pub async fn send_timeout(&self, target: &str, payload: Value, timeout: Duration) -> Result<Reply> {
+        self.call(target, payload, &Call { timeout: Some(timeout), ..Call::default() }).await
+    }
+
+    /// [`HostKernel::send`] on the binary leg: `field` carries raw `bytes`.
+    ///
+    /// # Errors
+    /// As [`HostKernel::send`].
+    pub async fn send_blob(&self, target: &str, payload: Value, field: &str, bytes: &[u8]) -> Result<Reply> {
+        self.call(target, payload, &Call { blob: Some((field, bytes)), ..Call::default() }).await
+    }
+
+    /// One call with options.
+    ///
+    /// # Errors
+    /// As [`HostKernel::send`].
+    pub async fn call(&self, target: &str, payload: Value, opts: &Call<'_>) -> Result<Reply> {
+        // ONE DEADLINE for the whole call: the follower, the POST and the settle share
+        // it, so a slow ACK shortens the wait for the settle instead of adding to it.
+        let deadline = tokio::time::Instant::now() + opts.timeout.unwrap_or(SEND_TIMEOUT);
+        let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
+        let follow = tokio::time::timeout(left(), self.settles())
+            .await
+            .map_err(|_| format!("call {target}: the settle follower did not come up in time"))??;
+        let ack = self.post(target, payload, &Call { timeout: Some(left()), ..opts.clone() }).await?;
+        if !is_ack(&ack) {
+            return Ok(Reply::json(ack));
+        }
+        follow.wait(&ack["pid"], left()).await
+    }
+
+    /// One POST, its body as it came: the ACK, or a refusal / an HTTP error.
+    ///
+    /// # Errors
+    /// A transport failure or a body that is not JSON.
+    pub async fn post(&self, target: &str, payload: Value, opts: &Call<'_>) -> Result<Value> {
+        let mut headers: Vec<(String, String)> = Vec::new();
+        let body = if let Some((field, bytes)) = opts.blob {
+            let mut rest = payload;
+            if let Some(m) = rest.as_object_mut() {
+                m.shift_remove(field);
+            }
+            headers.push(("content-type".into(), "application/octet-stream".into()));
+            headers.push((PAYLOAD_HEADER.into(), json_ascii(&rest)));
+            headers.push((BYTES_FIELD_HEADER.into(), field.to_string()));
+            bytes.to_vec()
+        } else {
+            headers.push(("content-type".into(), "application/json".into()));
+            serde_json::to_vec(&payload)?
+        };
+        if let Some(id) = opts.execution_id {
+            headers.push((EXEC_ID_HEADER.into(), id.to_string()));
+        }
+        headers.extend(opts.headers.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
+        let timeout = opts.timeout.unwrap_or(SEND_TIMEOUT);
+        let r = crate::http::request(self.port, "POST", &format!("/rest/{target}"), &headers, &body, timeout).await?;
+        if r.status >= 400 {
+            let text: String = String::from_utf8_lossy(&r.body).chars().take(300).collect();
+            return Ok(json!({"error": format!("HTTP {}", r.status), "body": text}));
+        }
+        if r.body.is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(serde_json::from_slice(&r.body)?)
+    }
+
+    /// Create an agent (under `rest` by its `parent_id`). A create the kernel
+    /// refuses is an error here: nothing is widened after the fact.
+    ///
+    /// # Errors
+    /// The refusal, or a transport failure.
+    pub async fn create(&self, meta: Value) -> Result<Reply> {
+        let mut payload = json!({"type": "create_agent"});
+        if let (Some(p), Some(m)) = (payload.as_object_mut(), meta.as_object()) {
+            p.extend(m.clone());
+        }
+        let rec = self.send(&self.root_id, payload).await?;
+        if rec.get("error").is_some_and(crate::value::truthy) {
+            return Err(format!("create_agent refused: {}", rec.data).into());
+        }
+        Ok(rec)
+    }
+
+    /// Is each of `ids` QUIET now: no task of its own in `ps`, and no pass in flight
+    /// (`status.generating`)?
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn quiet(&self, ids: &[&str]) -> Result<bool> {
+        let ps = self.send("kernel", json!({"type": "ps"})).await?;
+        if let Some(tasks) = ps["tasks"].as_array() {
+            if tasks.iter().any(|t| ids.iter().any(|i| t["agent"] == *i)) {
+                return Ok(false);
+            }
+        }
+        for aid in ids {
+            let st = self.send(aid, json!({"type": "status"})).await?;
+            if crate::value::truthy(&st["generating"]) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `aid`'s RECORD as the kernel keeps it: its `agent.yaml` in the state folder
+    /// (the operator's view). `{}` when there is none.
+    ///
+    /// # Errors
+    /// A record that is not YAML.
+    pub fn stored(&self, aid: &str) -> Result<Value> {
+        let want = Path::new("agents").join(aid).join("agent.yaml");
+        let hit = oslayer::walk(&self.workdir.join(".fantastic")).into_iter().find(|p| p.ends_with(&want));
+        match hit {
+            Some(p) => Ok(serde_yaml::from_str::<Value>(&std::fs::read_to_string(p)?)?),
+            None => Ok(json!({})),
+        }
+    }
+
+    /// The operator's stop: SIGTERM to the kernel's group, then wait (30 s). Returns
+    /// the exit code; the kernel's output is still printed by `close`.
+    ///
+    /// # Errors
+    /// No kernel process, or one that did not stop in 30 s.
+    pub async fn stop(&mut self) -> Result<i32> {
+        let child = self.child.as_mut().ok_or("stop: no kernel process")?;
+        if child.try_wait()?.is_none() {
+            oslayer::stop_group(child.id());
+        }
+        for _ in 0..300 {
+            if let Some(st) = child.try_wait()? {
+                return Ok(st.code().unwrap_or(-1));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err("stop: the kernel did not exit in 30 s".into())
+    }
+
+    /// Stop the kernel's whole process group (a kill past 10 s), then print its
+    /// output. Idempotent. Awaited, it never blocks a runtime thread.
+    pub async fn close(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let pid = child.id();
+            if matches!(child.try_wait(), Ok(None)) {
+                oslayer::stop_group(pid);
+                let end = tokio::time::Instant::now() + Duration::from_secs(10);
+                while matches!(child.try_wait(), Ok(None)) && tokio::time::Instant::now() < end {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                if matches!(child.try_wait(), Ok(None)) {
+                    oslayer::kill_group(pid);
+                    while matches!(child.try_wait(), Ok(None)) {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }
+            }
+            LIVE.lock().expect("live kernels").retain(|(p, _)| *p != pid);
+        }
+        self.finish();
+    }
+
+    /// [`HostKernel::close`] for `Drop` (a probe that errored before it closed): the
+    /// same stop, its waits moved off the runtime's workers (`block_in_place`).
+    fn close_now(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            self.finish();
+            return;
+        };
+        let pid = child.id();
+        let mut stop = move || {
+            if matches!(child.try_wait(), Ok(None)) {
+                oslayer::stop_group(pid);
+                let end = std::time::Instant::now() + Duration::from_secs(10);
+                while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if matches!(child.try_wait(), Ok(None)) {
+                    oslayer::kill_group(pid);
+                    let _ = child.wait();
+                }
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(stop),
+            _ => stop(),
+        }
+        LIVE.lock().expect("live kernels").retain(|(p, _)| *p != pid);
+        self.finish();
+    }
+
+    fn finish(&mut self) {
+        drop(self.settles.take());
+        if !self.dumped && self.klog_path.exists() {
+            self.dumped = true;
+            print_log(&self.klog_path);
+        }
+    }
+}
+
+impl Drop for HostKernel {
+    fn drop(&mut self) {
+        self.close_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acks_and_runtimes() {
+        assert!(is_ack(&json!({"pid": 1, "status": "accepted"})));
+        assert!(!is_ack(&json!({"pid": 1, "status": "accepted", "error": "x"})));
+        assert!(!is_ack(&json!({"error": "HTTP 500"})));
+        assert!(runtime("rust").is_ok());
+        assert!(runtime("").unwrap_err().to_string().starts_with("RUNTIME must be named: rust"));
+    }
+
+    #[test]
+    fn the_seed_writes_the_legs_and_keeps_the_stores() {
+        let wd = oslayer::mkdtemp("e2e-unit-seed-").unwrap();
+        let k = HostKernel {
+            cmd: vec![],
+            root_id: lines::ROOT.into(),
+            env: vec![],
+            workdir: wd.clone(),
+            reach: vec!["outside".into(), lines::ROOT.into()],
+            root_verbs: vec!["reload_bundle".into()],
+            watch_root: true,
+            port: 0,
+            child: None,
+            klog_path: wd.join("none"),
+            dumped: true,
+            settles: OnceCell::new(),
+        };
+        let port = k.seed().unwrap();
+        let read = |p: &str| serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap();
+        let root = read(".fantastic/agent.yaml");
+        assert_eq!(root["memory_store_id"], "memory");
+        let web = read(".fantastic/agents/web/agent.yaml");
+        assert_eq!(web["port"], json!(port));
+        assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "reload_bundle", "watch"]}));
+        assert_eq!(web["can"]["outside"], lines::all());
+        let ws = read(".fantastic/agents/web/agents/ws/agent.yaml");
+        assert_eq!(ws["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
+        assert_eq!(ws["can"]["rest"], lines::all());
+        let rest = read(".fantastic/agents/web/agents/rest/agent.yaml");
+        assert_eq!(rest["can"]["rest"], lines::create_any());
+        assert_eq!(rest["can"]["kernel_state"], json!({"call": ["reflect", "reload_bundle"]}));
+        assert_eq!(read(".fantastic/agents/records/agent.yaml")["root"], ".fantastic");
+        // a reopen keeps what the stores hold
+        std::fs::write(wd.join(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml"), "id: memory\nx: 1\n").unwrap();
+        k.seed().unwrap();
+        assert_eq!(read(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml")["x"], json!(1));
+        assert_eq!(k.stored("records").unwrap()["handler_module"], "file_bridge.tools");
+        assert_eq!(k.stored("nobody").unwrap(), json!({}));
+        std::fs::remove_dir_all(&wd).unwrap();
+    }
+}

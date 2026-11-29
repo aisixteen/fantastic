@@ -1,0 +1,49 @@
+# THE E2E HARNESS (#779) — one crate: the helper lib (`fantastic_e2e`) and one
+# runner binary (`fantastic-e2e`), every Rust probe compiled into it.
+#
+# ITS OWN WORKSPACE, and NO path dependency on a product crate: the harness reaches
+# a kernel only as a spawned, packaged binary over REST and ws, exactly as a user's
+# client does — linking the kernel's own codec or types would let a bug there pass
+# on both sides of the wire. See DESIGN.md.
+[workspace]
+
+[package]
+name = "fantastic-e2e"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Aisixteen Fantastic — the live e2e suite: launcher, kernel host driver, probes."
+build = "build.rs"
+# `tests/<group>/<id>/` are TEST DIRS (test.yaml + probe.rs), registered by build.rs —
+# not cargo integration tests.
+autotests = false
+autobenches = false
+autoexamples = false
+
+[lib]
+name = "fantastic_e2e"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "fantastic-e2e"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "time", "sync", "process", "net", "io-util", "signal", "fs"] }
+tokio-tungstenite = "0.24"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+httparse = "1"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }

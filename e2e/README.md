@@ -27,9 +27,12 @@ Every test owns its directory, and every directory has the same shape:
 | `kernel.yaml` | the agent roster it builds — **checked against `probe.py` before every run** |
 | `test.yaml` | limits and knobs; backend-agnostic by construction |
 | `probe.py` | the runner |
+| `probe.rs` | *(a test ported to Rust, #779: `runner: probe.rs` in its `test.yaml`)* the runner, compiled into the Rust launcher — [`DESIGN.md`](DESIGN.md) |
 | `selftest.py` | *(where it exists)* the same fixture driven by a scripted actor, no model |
 
-Adding a test is adding a directory. There is no central list to forget.
+Adding a test is adding a directory. There is no central list to forget. While the
+port runs, `run.py` runs the `probe.py` tests and skips the `probe.rs` ones; the Rust
+launcher runs those: `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free`.
 
 ## The two axes: what is measured vs. what answers
 

@@ -19,6 +19,5 @@ takes the subtree). The kernel's `authz` unit tests cover the solver's table;
 this adds the wire.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id call_gate:rust
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id call_gate:rust --lanes 999
 ```

@@ -5,3 +5,5 @@ runs/
 .fantastic/
 __pycache__/
 *.pyc
+# the Rust harness build (cargo run --manifest-path e2e/Cargo.toml) when CARGO_TARGET_DIR is unset
+target/

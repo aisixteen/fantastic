@@ -1,0 +1,216 @@
+//! kernel/scheduler_restart — the scheduler fires, bounds a fire, and keeps its
+//! schedules across a restart. NO MODEL.
+//!
+//! The PACKAGED rust host, every call over `web_rest`; the scheduler `sch` fires AS
+//! ITSELF at the `slow` probe agent `tgt`, by one line on the caller (`sch`'s
+//! `can: {tgt: call(work, sleep)}`; `tgt` keeps no list):
+//!
+//!   1. A FIRE: a 1 s schedule of `work` fires on its own — `history` records the
+//!      target's reply, `list` counts the runs;
+//!   2. A BOUNDED FIRE: `fire_timeout: 1` on a schedule of `sleep 30` — `tick_now`
+//!      returns within the bound with a `timed_out` error and no result; the same
+//!      schedule firing on its own records `timed_out` in `history` while the 1 s
+//!      schedule keeps firing beside it;
+//!   3. A SCHEDULE OF A VERB ITS LINE DOES NOT COVER is refused `not_allowed` naming
+//!      the verb (the scheduler sees the target) and recorded;
+//!   4. RESTART (SIGTERM, boot the same directory): every schedule comes back with
+//!      its target, payload, interval, fire_timeout and paused flag, run counts never
+//!      go backwards, the history from before is still there; a schedule created just
+//!      before the stop that never fired fires after the boot; the 1 s schedule fires
+//!      again; a paused schedule does not.
+
+use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
+use fantastic_e2e::lines::call;
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::value::{now_ts, same, short, truthy};
+use fantastic_e2e::verdict::{Checks, Outcome};
+use fantastic_e2e::{oslayer, Result};
+use serde_json::{json, Map, Value};
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+pub const PROBE: Probe = Probe { id: "scheduler_restart", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// The fields of a schedule that must survive a restart unchanged.
+const KEPT: [&str; 6] = ["id", "target", "payload", "interval_seconds", "paused", "fire_timeout"];
+
+async fn poll<T, F, Fut>(bound: f64, mut f: F) -> Result<Option<T>>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<T>>>,
+{
+    let end = Instant::now() + Duration::from_secs_f64(bound);
+    loop {
+        if let Some(v) = f().await? {
+            return Ok(Some(v));
+        }
+        if Instant::now() >= end {
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn schedules(hk: &HostKernel) -> Result<Map<String, Value>> {
+    let r = hk.send("sch", json!({"type": "list"})).await?;
+    let mut out = Map::new();
+    for s in r["schedules"].as_array().into_iter().flatten() {
+        if let Some(id) = s["id"].as_str() {
+            out.insert(id.to_string(), s.clone());
+        }
+    }
+    Ok(out)
+}
+
+async fn history(hk: &HostKernel, sid: &str) -> Result<Vec<Value>> {
+    let r = hk.send("sch", json!({"type": "history", "schedule_id": sid, "limit": 500})).await?;
+    Ok(r["history"].as_array().cloned().unwrap_or_default())
+}
+
+async fn schedule(hk: &HostKernel, c: &mut Checks, tag: &str, args: Value) -> Result<String> {
+    let mut p = json!({"type": "schedule"});
+    p.as_object_mut().expect("a map").extend(args.as_object().cloned().unwrap_or_default());
+    let r = hk.send("sch", p).await?;
+    let sid = r["schedule_id"].as_str().map(str::to_string);
+    c.need(sid.is_some(), format!("schedule {tag}: {}", short(&r, 200)));
+    Ok(sid.unwrap_or_default())
+}
+
+fn err_starts(e: &Value, prefix: &str) -> bool {
+    e["error"].as_str().is_some_and(|s| s.starts_with(prefix))
+}
+
+fn ok_fires(h: &[Value]) -> Vec<Value> {
+    h.iter().filter(|e| e["error"].is_null()).cloned().collect()
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let name = runtime(&ctx.runtime)?;
+    let spec = ensure_runtime(&ctx.repo, &name)?;
+    let work = oslayer::mkdtemp("e2e-sched-")?;
+    let mut c = Checks::new();
+    let out = steps(&spec, &work, &mut c).await;
+    let _ = std::fs::remove_dir_all(&work);
+    out?;
+    Ok(c.outcome(&ctx.runtime))
+}
+
+async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c: &mut Checks) -> Result<()> {
+    let mut hk = HostKernel::boot(spec, work).await?;
+    let r = hk.create(json!({"parent_id": "rest", "handler_module": "slow_probe.tools", "id": "tgt"})).await?;
+    c.need(r["id"] == "tgt", format!("create tgt: {}", short(&r, 200)));
+    // the line names `tgt`, so `sch` is created after it
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "scheduler.tools", "id": "sch",
+                       "can": {"tgt": call(&["work", "sleep"])}}))
+        .await?;
+    c.need(r["id"] == "sch", format!("create sch: {}", short(&r, 200)));
+    let trec = hk.send("tgt", json!({"type": "reflect"})).await?;
+    c.need(trec["id"] == "tgt" && !truthy(&trec["can"]),
+           format!("tgt holds no line and keeps no list of callers: can={}", trec["can"]));
+
+    // 1 · a fire on its own
+    let every_id = schedule(&hk, c, "every 1 s: work",
+                            json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1})).await?;
+    let every = every_id.as_str();
+    let hkr = &hk;
+    let fired = poll(15.0, || async move { let f = ok_fires(&history(hkr, every).await?); Ok((!f.is_empty()).then_some(f)) }).await?;
+    let first = fired.as_ref().and_then(|f| f.first().cloned()).unwrap_or(json!({}));
+    c.need(fired.is_some() && first["result"]["runs"].is_i64() && first["target"] == "tgt"
+           && same(&first["payload"], &json!({"type": "work"})),
+           format!("it fires on its own; history records the reply: {}", short(&first, 200)));
+    let n = schedules(&hk).await?.get(every).map(|s| s["run_count"].clone()).unwrap_or(Value::Null);
+    c.need(n.as_i64().is_some_and(|n| n >= 1), format!("list counts the runs: run_count={n}"));
+
+    // 2 · a bounded fire
+    let hung = schedule(&hk, c, "sleep 30, fire_timeout 1, hourly",
+                        json!({"target": "tgt", "payload": {"type": "sleep", "seconds": 30},
+                               "interval_seconds": 3600, "fire_timeout": 1})).await?;
+    let t0 = Instant::now();
+    let t = hk.send_timeout("sch", json!({"type": "tick_now", "schedule_id": hung}), Duration::from_secs(60)).await?;
+    let took = t0.elapsed().as_secs_f64();
+    c.need(t["fired"] == true && t["result"].is_null() && err_starts(&t, "timed_out"),
+           format!("tick_now of a hung target: a timed_out error, no result: {}", short(&t, 200)));
+    c.need(took < 10.0, format!("tick_now returns within the bound ({took:.1} s for a 30 s sleep)"));
+    let h = history(&hk, &hung).await?;
+    c.need(h.len() == 1 && err_starts(&h[0], "timed_out"),
+           format!("history records the bounded fire: {}", short(&Value::Array(h.clone()), 200)));
+    let auto_id = schedule(&hk, c, "sleep 30, fire_timeout 1, every 1 s",
+                           json!({"target": "tgt", "payload": {"type": "sleep", "seconds": 30},
+                                  "interval_seconds": 1, "fire_timeout": 1})).await?;
+    let auto = auto_id.as_str();
+    let before = history(&hk, every).await?.len();
+    let timed = poll(15.0, || async move {
+        let f: Vec<Value> = history(hkr, auto).await?.into_iter().filter(|e| err_starts(e, "timed_out")).collect();
+        Ok((!f.is_empty()).then_some(f))
+    }).await?;
+    c.need(timed.is_some(), format!("the hung schedule firing on its own records timed_out: {}",
+                                    short(&Value::Array(timed.clone().unwrap_or_default()), 200)));
+    let more = poll(15.0, || async move { Ok((history(hkr, every).await?.len() >= before + 2).then_some(())) }).await?;
+    let now = history(&hk, every).await?.len();
+    c.need(more.is_some(), format!("the 1 s schedule keeps firing beside it ({before} → {now})"));
+    let r = hk.send("sch", json!({"type": "unschedule", "schedule_id": auto})).await?;
+    c.need(r["removed"] == true, format!("unschedule the hung one: {}", short(&r, 200)));
+
+    // 3 · a verb the scheduler's line does not cover
+    let denied = schedule(&hk, c, "a verb sch's line on tgt does not cover",
+                          json!({"target": "tgt", "payload": {"type": "started"}, "interval_seconds": 3600})).await?;
+    let d = hk.send("sch", json!({"type": "tick_now", "schedule_id": denied})).await?;
+    let names = |e: &Value| e["error"].as_str().unwrap_or("").contains("'sch' holds no call 'started' on 'tgt'");
+    c.need(d["result"].is_null() && err_starts(&d, "failed") && names(&d),
+           format!("the gate refuses the fire naming the verb (sch sees tgt), and tick_now says so: {}", short(&d, 200)));
+    let dh = history(&hk, &denied).await?;
+    c.need(dh.len() == 1 && names(&dh[0]), format!("history records the refused fire: {}", short(&Value::Array(dh.clone()), 200)));
+
+    // 4 · restart
+    let paused = schedule(&hk, c, "paused, every 1 s",
+                          json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1})).await?;
+    let r = hk.send("sch", json!({"type": "pause", "schedule_id": paused})).await?;
+    c.need(r["paused"] == true, format!("pause one schedule: {}", short(&r, 200)));
+    let late_id = schedule(&hk, c, "every 3 s, created just before the stop",
+                           json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 3})).await?;
+    let late = late_id.as_str();
+    let old = schedules(&hk).await?;
+    c.need(old.get(late).is_some_and(|s| s["run_count"] == 0), "the late one has not fired before the stop");
+    hk.close().await;
+    drop(hk);
+    let booted = now_ts();
+    let hk = HostKernel::boot(spec, work).await?;
+    let hkr = &hk;
+    let new = schedules(&hk).await?;
+    let (mut ks_new, mut ks_old): (Vec<&String>, Vec<&String>) = (new.keys().collect(), old.keys().collect());
+    ks_new.sort();
+    ks_old.sort();
+    c.need(ks_new == ks_old, format!("every schedule comes back: {ks_new:?} vs {ks_old:?}"));
+    for (sid, s) in &old {
+        let got = new.get(sid).cloned().unwrap_or(json!({}));
+        let diff: Vec<String> = KEPT.iter().filter(|k| !same(&s[**k], &got[**k]))
+            .map(|k| format!("{k}: {} → {}", s[*k], got[*k])).collect();
+        c.need(diff.is_empty(), format!("{sid}: target/payload/interval/paused/fire_timeout kept: {}",
+                                        if diff.is_empty() { "equal".to_string() } else { diff.join(", ") }));
+        let (a, b) = (s["run_count"].as_i64().unwrap_or(0), got["run_count"].as_i64().unwrap_or(0));
+        c.need(b >= a, format!("{sid}: run_count never goes backwards ({} → {})", s["run_count"], got["run_count"]));
+    }
+    c.need(history(&hk, &hung).await?.len() == 1, "the history from before the stop is still there");
+    let lf = poll(15.0, || async move {
+        let f: Vec<Value> = history(hkr, late).await?.into_iter()
+            .filter(|e| e["ts"].as_f64().unwrap_or(0.0) >= booted - 1.0 && e["error"].is_null()).collect();
+        Ok((!f.is_empty()).then_some(f))
+    }).await?;
+    c.need(lf.is_some(), format!("the late schedule fires after the boot: {}", short(&Value::Array(lf.unwrap_or_default()), 200)));
+    let ef = poll(15.0, || async move {
+        let f: Vec<Value> = history(hkr, every).await?.into_iter()
+            .filter(|e| e["ts"].as_f64().unwrap_or(0.0) >= booted).collect();
+        Ok((!f.is_empty()).then_some(f))
+    }).await?;
+    c.need(ef.is_some(), format!("the 1 s schedule fires again after the boot ({} fires)", ef.map_or(0, |f| f.len())));
+    let pr = schedules(&hk).await?.get(&paused).cloned().unwrap_or(json!({}));
+    let old_runs = old.get(&paused).map(|s| s["run_count"].clone()).unwrap_or(Value::Null);
+    c.need(pr["paused"] == true && same(&pr["run_count"], &old_runs) && history(&hk, &paused).await?.is_empty(),
+           format!("the paused schedule stays paused and never fired: {}", short(&pr, 200)));
+    let rf = hk.send("sch", json!({"type": "reflect"})).await?;
+    c.need(rf["running"] == true, format!("the fire loop runs after the boot: {}", short(&rf, 200)));
+    let mut hk = hk;
+    hk.close().await;
+    Ok(())
+}
