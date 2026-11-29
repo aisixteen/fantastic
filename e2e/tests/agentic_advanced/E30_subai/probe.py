@@ -193,8 +193,11 @@ def chat_lines(store_id: str) -> dict:
     tree does not hold the key store caps that call — the builder holds the line (the
     operator writes it beside its `create` line), and the chat between them gets it
     from the `can` the builder's `create` line forces on it: the chat's own lines on
-    `totals` and the memory store, and the key line."""
-    return {"totals": lines.ALL, store_id: lines.ALL, creds.CREDS: creds.GET}
+    `totals` and the memory store, and the key line. It also holds a line on the
+    conversation store a chat record names (`memory`, copied from `brain`), or the
+    sub-AI's first pass cannot store its own rows ("no agent 'memory'")."""
+    return {"totals": lines.ALL, store_id: lines.ALL, memory.MEMORY: lines.ALL,
+            creds.CREDS: creds.GET}
 
 
 def _hour_values() -> set[int]:
