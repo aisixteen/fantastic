@@ -85,8 +85,7 @@ pub enum Got {
         records: Vec<Record>,
     },
     Ps(Vec<crate::kern::model::Task>),
-    /// `full` tells the store to rebuild its order rather than append. There are
-    /// no pages in-process, so there is no cursor here to get wrong.
+    /// `full` tells the store to rebuild its order rather than append.
     Rows {
         agent: AgentId,
         rows: Vec<Row>,
@@ -94,6 +93,8 @@ pub enum Got {
         /// An AI agent's `rows` said whether it holds its history; `None` for an
         /// agent that keeps no rows of its own.
         loaded: Option<bool>,
+        /// Where the next read of the agent goes on from.
+        next: crate::kern::model::RowsAfter,
     },
     Reflect {
         agent: AgentId,
@@ -159,13 +160,14 @@ pub enum Cmd {
     Agents,
     Ps,
     /// `full: true` re-reads the conversation from row zero; otherwise only the
-    /// rows AFTER `after` (the newest id this shell already holds for the agent)
-    /// are read — an agent's history only grows, and re-reading all of it on
-    /// every tick made each read cost the whole log (8 MB for a busy root).
+    /// rows AFTER `after` (where the last read of the agent ended: its own rows by
+    /// position, the execution rows by id) are read — an agent's history only grows,
+    /// and re-reading all of it on every tick made each read cost the whole log
+    /// (8 MB for a busy root).
     Rows {
         agent: AgentId,
         full: bool,
-        after: Option<crate::kern::model::RowId>,
+        after: Option<crate::kern::model::RowsAfter>,
     },
     Reflect {
         agent: AgentId,

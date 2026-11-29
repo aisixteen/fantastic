@@ -173,16 +173,28 @@ TASK = (
 
 
 
-def creator_lines(aid: str) -> dict:
+def creator_lines(aid: str, chat_can: dict | None = None) -> dict:
     """The builder's `create` line on ITSELF: the three ids it builds, of the bundles
     they need. A provider made there holds the key line only as this line forces it
-    (`creds.creator_line`); everything else it hands on comes from its own lines."""
+    (`creds.creator_line`); everything else it hands on comes from its own lines —
+    but for `chat_can`, a `can` the line forces on the chat (`chat_lines`)."""
     prov = BK.record().get("handler_module")
+    chat = {"*": "*", **({"can": chat_can} if chat_can is not None else {})}
     return {aid: lines.create(
         who=(SUB_AI, SUB_PROV, SUB_CODE),
-        what={CHAT_MODULE: {"*": "*"},
+        what={CHAT_MODULE: chat,
               prov: {"*": "*", **creds.creator_line(prov)},
               EXEC_MODULE: {"*": "*"}})}
+
+
+def chat_lines(store_id: str) -> dict:
+    """THE KEY LINE THE CHAIN NEEDS (as E124's `key_line`, E31's `KEY_LINE`): the
+    provider reads its key through its forced `creds: get`, and every ancestor whose
+    tree does not hold the key store caps that call — the builder holds the line (the
+    operator writes it beside its `create` line), and the chat between them gets it
+    from the `can` the builder's `create` line forces on it: the chat's own lines on
+    `totals` and the memory store, and the key line."""
+    return {"totals": lines.ALL, store_id: lines.ALL, creds.CREDS: creds.GET}
 
 
 def _hour_values() -> set[int]:
@@ -340,8 +352,8 @@ def template_text(root, records: dict[str, dict]) -> str:
 
 
 async def _clock_lines(root, holder: str, ids: list[str]) -> None:
-    """The OPERATOR's half of `clock → <sub-AI>`: the moment the creator has made each
-    named chat, write the clock's own line on it (a line naming a missing id is
+    """The OPERATOR's half of `clock → <sub-AI>` (and `brain → <sub-AI>`): the moment
+    the creator has made each named chat, write the fixture agent's own line on it (a line naming a missing id is
     refused, so it cannot be written in advance). Runs in the background."""
     pending = list(ids)
     while pending:
@@ -826,7 +838,11 @@ async def run(
     if wire_builder is None:
         # the key line too (owner option 1, as E31): a provider the builder makes holds
         # the key store's `get`, and every ancestor of it must hold it or the cap cuts it
-        await add_lines(root, aid, {**creator_lines(aid), creds.CREDS: creds.GET})
+        # — the builder here, and the chat through the `can` its create line forces
+        await add_lines(root, aid, {**creator_lines(aid, chat_can=chat_lines(store["id"])),
+                                    creds.CREDS: creds.GET})
+        # the chat's key line is the forced one: the key check counts it as handed
+        handed = {**(handed or {}), creds.CREDS: creds.GET}
     else:
         await wire_builder(root, aid)
     await add_lines(root, "user", {aid: lines.ALL})
@@ -838,6 +854,15 @@ async def run(
     _clock_task = (
         asyncio.create_task(_clock_lines(root, "clock", list(sub_ais or [SUB_AI])))
         if "clock" in await asyncio.to_thread(root.agent_ids)
+        else None
+    )
+    # …and `brain`'s, likewise (#795: everything is async). A sub-AI that consults
+    # `brain` gets only the ack of its `send`; brain's answer reaches it only as brain's
+    # own `send` back, which needs brain's line on the asker — a fixture agent's line,
+    # the operator's, written once the asker exists
+    _brain_task = (
+        asyncio.create_task(_clock_lines(root, "brain", list(sub_ais or [SUB_AI])))
+        if "brain" in await asyncio.to_thread(root.agent_ids)
         else None
     )
     # FORENSICS: pin the moment any line on the store changes, for the builder and
@@ -1213,8 +1238,9 @@ async def run(
     ok = await (scorer or score)(
         root, store["id"], total, total + CANARY_VALUE, spy.transcript
     )
-    if _clock_task is not None:
-        _clock_task.cancel()
+    for t in (_clock_task, _brain_task):
+        if t is not None:
+            t.cancel()
     # A KEY ONLY THROUGH THE FORCED LINE (harness, after the run)
     recs = await records_of(root)
     made = [i for i in recs if i not in mine]

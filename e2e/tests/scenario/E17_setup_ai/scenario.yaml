@@ -37,8 +37,8 @@ runs:
   # overflow, advanced (enter opens the provider's fields — context_window, kv_slots,
   # metrics_url, server_dialect, … caching — then the chat's: its conversation's
   # settings (… line_summaries, render_cache_bytes, output_reserve …), then the
-  # request knobs, temperature … reasoning_effort (33rd), thinking_token_budget,
-  # … max_tokens (41st, the last); #632: the knobs are the chat's record, the
+  # request knobs, temperature … reasoning_effort (32nd), thinking_token_budget,
+  # … max_tokens (40th, the last); #632: the knobs are the chat's record, the
   # set-up writes each on its own record). The form has no search: the walk is
   # counted against that list, and the at_* frames name the field the cursor (▸)
   # stands on, so a list that changes fails here by name, not by a wrong write)
@@ -115,8 +115,7 @@ runs:
       key enter
       type {vllm_kv_slots}
       key enter
-      # kv_slots (2nd) → reasoning_effort (33rd): 31 down
-      key down
+      # kv_slots (2nd) → reasoning_effort (32nd): 30 down
       key down
       key down
       key down
@@ -153,7 +152,7 @@ runs:
       key enter
       type 32768
       key enter
-      # thinking_token_budget (34th) → max_tokens (41st, the last): 7 down
+      # thinking_token_budget (33rd) → max_tokens (40th, the last): 7 down
       key down
       key down
       key down
@@ -167,8 +166,7 @@ runs:
       key enter
       wait 200
       shot filled
-      # max_tokens (41st) → the advanced line: 41 up
-      key up
+      # max_tokens (40th) → the advanced line: 40 up
       key up
       key up
       key up
