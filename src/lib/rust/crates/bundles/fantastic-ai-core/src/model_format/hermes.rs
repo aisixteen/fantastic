@@ -86,6 +86,9 @@ pub(crate) const FORM: &str = include_str!("res/hermes/form.txt");
 pub(crate) const FORM_OPEN: &str = include_str!("res/hermes/form_open.txt");
 /// The shape a parser refusal shows: swapped for [`default::HINT`].
 pub(crate) const HINT: &str = include_str!("res/hermes/report_hint.txt");
+/// Where a call's body goes, a `<bytes>` block after the JSON line or an inline
+/// `"bytes"` string: swapped for [`default::BODY`] (#818).
+pub(crate) const BODY: &str = include_str!("res/hermes/report_body.txt");
 /// The text inside the tags is not one JSON object: `{error}`.
 pub(crate) const REPORT_JSON: &str = include_str!("res/hermes/report_json.txt");
 /// The object is not `{"name", "arguments"}`.
@@ -140,11 +143,12 @@ const RESPONSE_OPEN: &str = "<tool_response>";
 const RESPONSE_CLOSE: &str = "</tool_response>";
 
 /// The default type's texts this type swaps by exact match, each for its own: the
-/// parser's hint, the form sentence, the placeholder opener. At one position the
-/// longer one wins.
-fn swaps() -> [(&'static str, &'static str); 3] {
+/// parser's hint, the body's place, the form sentence, the placeholder opener. At one
+/// position the longer one wins.
+fn swaps() -> [(&'static str, &'static str); 4] {
     [
         (default::HINT, HINT),
+        (default::BODY, BODY),
         (default::FORM, FORM),
         (default::FORM_OPEN, FORM_OPEN),
     ]

@@ -129,13 +129,30 @@ fn content_of(message: &Value) -> &str {
 /// naming the `arg`) — names where the fix is, the target's `reflect` with a `tier`,
 /// when it carries no hint of its own. Decided on the machine `reason`, never on
 /// prose. Python `point_to_docs`.
+///
+/// A missing BODY (`missing_arg` naming `bytes`, #818) shows where the body goes
+/// instead, after the refusal's own hint when it has one: the tag form
+/// ([`crate::model_format::default::BODY`]), which each type's render swaps for its
+/// own.
 #[must_use]
 pub fn point_to_docs(target: &str, verb: &str, result: &Value) -> Option<Value> {
     let o = result.as_object()?;
+    let reason = o.get("reason").and_then(Value::as_str);
+    if reason == Some("missing_arg")
+        && o.get("arg").and_then(Value::as_str) == Some(crate::tool_parse::BODY)
+    {
+        let body = crate::model_format::default::BODY;
+        let hint = match o.get("hint").and_then(Value::as_str) {
+            Some(h) if !h.is_empty() => format!("{h}\n{body}"),
+            _ => body.to_string(),
+        };
+        let mut m = o.clone();
+        m.insert("hint".to_string(), Value::String(hint));
+        return Some(Value::Object(m));
+    }
     if o.contains_key("hint") {
         return None;
     }
-    let reason = o.get("reason").and_then(Value::as_str);
     let hint = if reason == Some("unhandled") && o.get("verb").and_then(Value::as_str) == Some(verb)
     {
         format!("the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}")
@@ -815,5 +832,45 @@ mod tests {
         let at = "y".repeat(KEEP_SUMMARY_MAX * 4);
         let store = kept_row(&big, Some(&at));
         assert!(matches!(&folded(&store, 0)[0], Piece::Folded { kept: Some(k), .. } if *k == at));
+    }
+
+    /// #818: a refusal for a missing BODY shows where the body goes, in the tag form,
+    /// which the hermes render swaps for its own; the refusal's own hint stays first.
+    #[test]
+    fn a_missing_body_shows_the_types_form_and_other_args_keep_todays_hint() {
+        use crate::model_format::{default, hermes, Renderer};
+        let bare = json!({"error": "write: bytes (document — str is utf-8-encoded) required",
+                          "reason": "missing_arg", "arg": "bytes"});
+        let pointed = point_to_docs("files", "write", &bare).expect("pointed");
+        assert_eq!(pointed["hint"], json!(default::BODY), "{pointed}");
+        let text = format!(
+            "[reply to 3 \u{b7} files write]\n{}",
+            crate::tool_parse::render_reply(&pointed)
+        );
+        assert_eq!(default::Tags.render(&text), text);
+        assert!(text.contains(default::BODY), "{text}");
+        let h = hermes::Hermes.render(&text);
+        assert!(h.contains(hermes::BODY), "{h}");
+        assert!(!h.contains(default::BODY), "{h}");
+        assert!(h.contains("<bytes>…</bytes> block right after the JSON line"), "{h}");
+        assert!(h.contains("\"bytes\": \"…\""), "{h}");
+        // a schema refusal's own hint stays, the body's place follows it
+        let hinted = json!({"error": "write: missing argument 'bytes'", "reason": "missing_arg",
+                            "arg": "bytes", "hint": "write takes — path, bytes"});
+        let pointed = point_to_docs("files", "write", &hinted).expect("pointed");
+        assert_eq!(
+            pointed["hint"],
+            json!(format!("write takes — path, bytes\n{}", default::BODY)),
+            "{pointed}"
+        );
+        // any other missing argument keeps today's text
+        let path = json!({"error": "write: path required", "reason": "missing_arg", "arg": "path"});
+        let pointed = point_to_docs("files", "write", &path).expect("pointed");
+        assert_eq!(
+            pointed["hint"],
+            json!("how to call it: send files {type: reflect, verb: 'write', tier: detailed}")
+        );
+        let own = json!({"error": "x", "reason": "missing_arg", "arg": "path", "hint": "h"});
+        assert!(point_to_docs("files", "write", &own).is_none());
     }
 }

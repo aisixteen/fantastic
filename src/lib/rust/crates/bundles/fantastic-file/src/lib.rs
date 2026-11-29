@@ -452,7 +452,9 @@ fn write_stream_reply(
     }
     let path_str = a.path.as_str();
     let Some(blob) = blob else {
-        return rf::missing("write_stream", "bytes (one raw chunk)");
+        let mut r = rf::missing("write_stream", "bytes (one raw chunk)");
+        rf::with(&mut r, "arg", json!("bytes"));
+        return r;
     };
     // `offset` absent ⇒ append at the end.
     let off_in = a.offset;

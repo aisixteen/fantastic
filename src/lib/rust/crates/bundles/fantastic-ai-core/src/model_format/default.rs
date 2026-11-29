@@ -75,6 +75,9 @@ pub(crate) const FORM_OPEN: &str = include_str!("res/default/form_open.txt");
 /// The shape appended to every parser refusal: literal, minimal, copyable. Advice, not a
 /// repair: the block is never re-parsed leniently.
 pub(crate) const HINT: &str = include_str!("res/default/report_hint.txt");
+/// Where a call's body goes, in the tag form: shown on a refusal for a missing body
+/// (#818). Another type swaps it by exact match for its own form.
+pub(crate) const BODY: &str = include_str!("res/default/report_body.txt");
 /// A checker report's first line: `{line}`, `{col}`.
 pub(crate) const REPORT_HEAD: &str = include_str!("res/default/report_head.txt");
 /// Why the first token departs from the grammar: a call opener that lost its `<`.

@@ -1479,11 +1479,30 @@ async fn a_creator_reads_the_catalog_on_its_own_reflect_and_none_on_the_root() {
         .expect("the catalog on its own reflect");
     assert!(cat.iter().any(|b| b["name"] == "chat"), "{own}");
     assert!(cat.iter().all(|b| b.get("schema").is_some()), "{own}");
-    let root = reflect_as(&kernel, "canvas_garage", "kernel_state", payload)
+    let root = reflect_as(&kernel, "canvas_garage", "kernel_state", payload.clone())
         .await
         .result;
     assert_eq!(root["id"], "kernel_state", "{root}");
     assert!(root.get("bundles").is_none(), "{root}");
+    // the root points the creator to its own reflect (#817)
+    assert_eq!(root["hint"], json!(BUNDLES_POINTER), "{root}");
+    // without `bundles` the root says nothing of them
+    let plain = reflect_as(
+        &kernel,
+        "canvas_garage",
+        "kernel_state",
+        json!({"type": "reflect", "tree": "none"}),
+    )
+    .await
+    .result;
+    assert!(plain.get("hint").is_none(), "{plain}");
+    // a caller with no `create` line gets no pointer
+    let user = reflect_as(&kernel, "user", "kernel_state", payload)
+        .await
+        .result;
+    assert_eq!(user["id"], "kernel_state", "{user}");
+    assert!(user.get("bundles").is_none(), "{user}");
+    assert!(user.get("hint").is_none(), "{user}");
 }
 
 #[tokio::test]

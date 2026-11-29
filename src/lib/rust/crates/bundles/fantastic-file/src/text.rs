@@ -124,10 +124,12 @@ fn doc(verb: &str, bytes: Option<&str>, blob: Option<&[u8]>, what: &str) -> Resu
     }
     match bytes {
         Some(s) => Ok(s.as_bytes().to_vec()),
-        None => Err(rf::missing(
-            verb,
-            &format!("bytes ({what} — str is utf-8-encoded)"),
-        )),
+        None => {
+            // the prose says what the body is; `arg` names the field, as a machine reads it
+            let mut r = rf::missing(verb, &format!("bytes ({what} — str is utf-8-encoded)"));
+            rf::with(&mut r, "arg", json!("bytes"));
+            Err(r)
+        }
     }
 }
 

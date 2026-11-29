@@ -735,7 +735,9 @@ async fn text_channel_bytes_guard_is_missing_arg() {
     for verb in ["write", "append"] {
         let r = call(&k, json!({"type": verb, "path": "x"})).await;
         assert_eq!(r["reason"], "missing_arg", "{r}");
-        assert!(r["arg"].as_str().unwrap().starts_with("bytes"), "{r}");
+        // `arg` names the body field itself; the prose says what goes in it (#818)
+        assert_eq!(r["arg"], "bytes", "{r}");
+        assert!(r["error"].as_str().unwrap().contains("bytes ("), "{r}");
     }
     let r = call(
         &k,
@@ -743,7 +745,7 @@ async fn text_channel_bytes_guard_is_missing_arg() {
     )
     .await;
     assert_eq!(r["reason"], "missing_arg", "{r}");
-    assert!(r["arg"].as_str().unwrap().starts_with("bytes"), "{r}");
+    assert_eq!(r["arg"], "bytes", "{r}");
 }
 
 #[tokio::test]

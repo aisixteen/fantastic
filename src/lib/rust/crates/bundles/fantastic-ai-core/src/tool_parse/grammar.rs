@@ -43,6 +43,8 @@ pub const CLOSE: &str = "</call>";
 pub const BYTES_OPEN: &str = "<bytes>";
 /// Ends verbatim mode. A document may not contain it.
 pub const BYTES_CLOSE: &str = "</bytes>";
+/// The argument a call's BODY rides in: the document inside [`BYTES_OPEN`].
+pub const BODY: &str = "bytes";
 
 /// The tools. Any other `name` is refused with the shape — a verb is `<type>`,
 /// never the tool name (a compression small models made under the JSON grammar).

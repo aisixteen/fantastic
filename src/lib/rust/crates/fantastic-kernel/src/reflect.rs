@@ -64,6 +64,10 @@ const IDENTITY_KEYS: [&str; 6] = [
 /// bundle's `persistence`). On the root, no agent sees them, whatever line it holds.
 const ROOT_EXTRAS: [&str; 6] = ["guid", "peers", "env", "version", "runtime", "persistence"];
 
+/// The line a creator reads on the root when it asks there for bundles (#817): its
+/// catalog is on its own reflect, where its `create` line is (Q33).
+const BUNDLES_POINTER: &str = include_str!("reflect/bundles_pointer.txt");
+
 /// The keys the tree walk itself writes into a node: never a field.
 const WALK_KEYS: [&str; 2] = ["children", "pruned"];
 
@@ -715,7 +719,18 @@ pub async fn apply_reflect_flags(
                 obj.insert("bundles_next".to_string(), json!(next));
             }
         }
-        None => {}
+        // THE POINTER (#817): the catalog shows only where the caller's `create` line
+        // is, its own reflect (Q33). A creator that asks the ROOT for bundles is told
+        // where they are, in one line; a caller with no `create` line is told nothing.
+        None => {
+            if args.bundles.is_some()
+                && target.parent_id.is_none()
+                && sight.may_tree_verb("create_agent")
+            {
+                obj.entry("hint".to_string())
+                    .or_insert_with(|| json!(BUNDLES_POINTER));
+            }
+        }
     }
     let bundle = target
         .handler_module
