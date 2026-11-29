@@ -19,10 +19,9 @@ cut ends `response.incomplete`, stateless, native tools refused).
 
 ## Running
 
-`system_prompt_file` needs no plug: `uv run python ../../../e2e/run.py --only-free --id system_prompt_file`
-(or `RUNTIME=rust uv run python ../../../e2e/tests/backends/E99_system_prompt_file/probe.py`).
-`transport_retries` likewise: `uv run python ../../../e2e/run.py --only-free --id transport_retries`.
-`provider_mocks` likewise: `RUNTIME=rust uv run python ../../../e2e/tests/backends/E101_provider_mocks/probe.py`.
+`system_prompt_file` needs no plug: `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id system_prompt_file --lanes 999`
+(or `RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/backends/E99_system_prompt_file`).
+`transport_retries` and `provider_mocks` likewise (`--id transport_retries`, `--id provider_mocks`).
 
 ```sh
 cd src/lib/python

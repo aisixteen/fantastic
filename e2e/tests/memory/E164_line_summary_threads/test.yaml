@@ -4,7 +4,7 @@
 id: line_summary_threads
 group: memory
 title: "line_summary across threads (#709): thread A folds under its own latest line; after a context_clear thread B's stretch with no line keeps the summariser's title and its lined stretch folds under its own latest line; no fold of B holds a row of A or an A line; the chat published every line once, in order"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

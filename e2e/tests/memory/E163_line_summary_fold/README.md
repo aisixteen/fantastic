@@ -1,11 +1,11 @@
 # `line_summary_fold` (E163) — no threads: the line titles the fold, the view agrees (#709)
 
-Free, Rust lane: no model. A scripted vLLM mock (`e2e/mocks/vllm.py`) plays the model for one
+Free, Rust lane: no model. A scripted vLLM mock (`e2e/src/fixtures/mocks.rs`) plays the model for one
 `ai_chat.tools` chat on the PACKAGED host: its record sets `line_summaries: true` and folds
 (`context_strategy: fold`) over a 6000 token window; it completes through a `vllm_backend`
 provider on the mock, which reports a prompt size near the chat's own estimate so the window
 calibrates as on a real server. The chat's events are watched over the ws face. The rig is
-`e2e/helpers/line_fold.py`, shared with E164. (The sidebar agent that passes the line on with
+`e2e/src/fixtures/line_fold.rs`, shared with E164. (The sidebar agent that passes the line on with
 the tree state is in the `fantastic` product, not the packaged kernel host: its units cover it,
 `src/tui/src/kern/sidebar.rs`.)
 
@@ -19,4 +19,4 @@ the tree state is in the `fantastic` product, not the packaged kernel host: its 
   "LINE-…"`.
 - F2: the fold's title is a line the chat published.
 
-Run (when the owner runs e2e): `--only-free --id line_summary_fold`.
+Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id line_summary_fold --lanes 999`.

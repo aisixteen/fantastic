@@ -479,7 +479,7 @@ async def _run_one(t: dict, bk, logdir: Path, sem: asyncio.Semaphore, results: d
         # THE RUN'S DIR: a runner that writes evidence (a browser's own output) keeps it here.
         env["E2E_RUN_DIR"] = str(logdir)
         # THE METER (E2E_METER=1): this test's model traffic goes through the
-        # run's forwarder under the test's own name — see helpers/meter.py.
+        # run's forwarder under the test's own name — see e2e/src/meter/.
         if (meter := os.environ.get("E2E_METER_URL")) and bk.name in METERED_ENDPOINT:
             var = METERED_ENDPOINT[bk.name]
             env[var] = metered_endpoint(meter, name, os.environ[var])
@@ -625,7 +625,7 @@ def metered_endpoint(meter: str, name: str, upstream: str) -> str:
 
 
 async def start_meter(logdir: Path, bk):
-    """Spawn helpers/meter.py in front of the active plug's endpoint (`METERED_ENDPOINT`);
+    """Spawn the Rust meter (`fantastic-e2e meter`) in front of the active plug's endpoint (`METERED_ENDPOINT`);
     per-request usage lands in `<logdir>/meter.jsonl`. Opt-in (`E2E_METER=1`)."""
     import socket
     import urllib.request
@@ -643,11 +643,16 @@ async def start_meter(logdir: Path, bk):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
+    # The meter is the Rust runner's `meter` subcommand (#779): built once, then run.
+    manifest = ["--manifest-path", str(E2E / "Cargo.toml"), "--locked", "--quiet"]
+    built = await asyncio.create_subprocess_exec("cargo", "build", *manifest)
+    if await built.wait() != 0:
+        raise SystemExit("E2E_METER=1: the Rust meter did not build")
     proc = await asyncio.create_subprocess_exec(
-        "uv", "run", "python", "-u", str(E2E / "helpers" / "meter.py"),
-        "--port", str(port), "--upstream", upstream,
+        "cargo", "run", *manifest, "--",
+        "meter", "--port", str(port), "--upstream", upstream,
         "--out", str(logdir / "meter.jsonl"),
-        cwd=str(PYROOT),
+        cwd=str(REPO),
     )
     url = f"http://127.0.0.1:{port}"
     for _ in range(100):

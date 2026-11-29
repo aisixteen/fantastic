@@ -3,7 +3,7 @@
 id: provider_mocks
 group: backends
 title: "the provider mocks (vllm, ollama, responses, anthropic) answer each backend for real: a pass's text, the probes a record leaves to the server, the key on every request, an HTTP error and a refused key fail the pass loud"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

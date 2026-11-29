@@ -9,12 +9,17 @@
 //! * [`artifacts`] — build + package the kernel the way the release does;
 //! * [`oslayer`] — the OS boundary: process groups, locks, temp dirs;
 //! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
+//! * [`mocks`] — the scripted provider servers (`httpd` is their transport);
+//! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
 //! * [`value`] — python-equality and truthiness over JSON values.
 
 pub mod artifacts;
+pub mod fixtures;
 pub mod host;
 pub mod http;
 pub mod lines;
+pub mod meter;
+pub mod mocks;
 pub mod oslayer;
 pub mod probe;
 pub mod runner;

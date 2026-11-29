@@ -379,12 +379,10 @@ async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio:
     let full = std::env::var(var).ok().filter(|v| !v.is_empty())
         .ok_or_else(|| format!("E2E_METER=1 needs {var} — the meter forwards to it"))?;
     let port = crate::host::free_port()?;
-    let mut cmd = tokio::process::Command::new("uv");
-    cmd.args(["run", "python", "-u"])
-        .arg(repo.join("e2e/helpers/meter.py"))
-        .args(["--port", &port.to_string(), "--upstream", &origin(&full), "--out"])
+    let mut cmd = tokio::process::Command::new(std::env::current_exe()?);
+    cmd.args(["meter", "--port", &port.to_string(), "--upstream", &origin(&full), "--out"])
         .arg(logdir.join("meter.jsonl"))
-        .current_dir(repo.join("src/lib/python"));
+        .current_dir(repo);
     let mut child = cmd.spawn()?;
     for _ in 0..100 {
         let ok = crate::http::request(port, "GET", "/health", &[], b"", Duration::from_secs(1)).await;

@@ -3,7 +3,7 @@
 id: transport_retries
 group: backends
 title: "transport_retries: a 503 pass is retried visibly (a notice row the model reads, a retrying status) and then succeeds; a 503 on every try fails loud after the budget and nothing re-runs the failed pass (#795); a 400 and retries off are not link-retried"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

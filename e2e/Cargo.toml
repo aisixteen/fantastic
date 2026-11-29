@@ -41,6 +41,8 @@ serde_yaml = "0.9"
 httparse = "1"
 regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# the meter forwards to a model endpoint (https for the Anthropic API): the crate and features the backends use
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
