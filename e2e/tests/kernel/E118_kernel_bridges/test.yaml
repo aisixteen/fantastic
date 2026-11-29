@@ -1,10 +1,10 @@
 # WHAT to measure and HOW LONG to allow. NO MODEL: two packaged kernels (the
-# runtime under test + a python peer; rust when the runtime is python) wired by
+# runtime under test + a second kernel of the same runtime: the Python runtime is gone, #779) wired by
 # ws_bridge both ways and by relay_connector through a stub relay, over web_rest.
 id: kernel_bridges
 group: kernel
 title: "two kernels bridged: ws_bridge both ways (remote reflect, send, raw bytes each way, read_stream to eof, watch_remote events, the remote's gate), a dead peer (bounded failure, explicit reconnect), relay_connector through a stub relay (store password, binary frames, live seal)"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 muted: "#763: cross-kernel peers wait for the peer design"
 costs: free

@@ -731,4 +731,29 @@ mod tests {
         assert_eq!(report(&r, &d, 3.0).unwrap(), 0, "a skip does not fail the run");
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    #[tokio::test]
+    async fn a_muted_test_is_not_started_and_reports_skip() {
+        let d = oslayer::mkdtemp("e2e-unit-muted-").unwrap();
+        let mut t = case("e2e/tests/kernel/M", "m:rust");
+        t.doc.insert("muted".into(), serde_json::json!("#616: waits for the redesign"));
+        let run = Arc::new(Run {
+            logdir: d.clone(),
+            e2e: d.clone(),
+            exe: PathBuf::from("/nonexistent/would-fail-loudly"),
+            bk: Backend { name: "none".into(), model: "-".into() },
+            meter: None,
+            lanes: Semaphore::new(1),
+            long: Semaphore::new(1),
+            chrome: Semaphore::new(1),
+            results: Mutex::new(BTreeMap::new()),
+            running: Mutex::new(HashSet::new()),
+        });
+        run_one(t.clone(), run.clone()).await;
+        let r = run.results.lock().unwrap().get(&t.name()).cloned().expect("a result");
+        assert_eq!((r.state, r.note.as_str(), r.muted), ("skip", "muted #616: waits for the redesign", true));
+        let log = std::fs::read_to_string(d.join(suite::log_name(&t.name()))).unwrap();
+        assert!(log.contains("muted #616: waits for the redesign") && !log.contains("launch failed"), "{log}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

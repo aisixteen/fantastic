@@ -2,7 +2,7 @@
 id: mute_form
 group: harness
 title: "a test declared `muted: \"#<issue>: <reason>\"` is not run and is reported SKIP \"muted #<issue>: <reason>\", counted with the skips; a malformed mute is refused"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   idle_seconds: 60
