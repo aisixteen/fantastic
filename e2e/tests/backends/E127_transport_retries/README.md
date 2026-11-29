@@ -11,5 +11,5 @@ Lines: the provider holds `memory: {call: [*]}`, the chat `memory` and
 `{call: [complete, watch, capabilities]}` on its provider, in their own `can`.
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --only-free --id transport_retries
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id transport_retries --lanes 999
 ```

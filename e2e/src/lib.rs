@@ -11,13 +11,18 @@
 //! * [`mcp`] / [`tui`] — the product binary's two scripted faces: a stdio MCP client
 //!   and a keyboard in a PTY (the shell's own rig);
 //! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
+//! * [`mocks`] — the scripted provider servers (`httpd` is their transport);
+//! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
 //! * [`value`] — python-equality and truthiness over JSON values.
 
 pub mod artifacts;
+pub mod fixtures;
 pub mod host;
 pub mod http;
 pub mod lines;
 pub mod mcp;
+pub mod meter;
+pub mod mocks;
 pub mod oslayer;
 pub mod probe;
 pub mod runner;
