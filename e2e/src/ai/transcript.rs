@@ -1,0 +1,160 @@
+//! WHAT THE MODEL SAID — read from the agent's own durable history.
+//!
+//! Over a wire there is nothing to wrap: the kernel is another program on the other
+//! side of a socket, so the transcript is the agent's ROWS in the memory store (the
+//! same rows the kernel walks), read from the store's `dump`. They are not the same
+//! facts as a wrapped provider's, and pretending otherwise would be the bug:
+//!
+//! * OVER A WIRE: completion only — what the agent EMITTED, never what the model was
+//!   GIVEN (the system block is assembled inside the kernel). [`Transcript::sees_prompt`]
+//!   says so rather than letting an empty box read as an empty block;
+//! * `n` counts ASSISTANT passes; kernel-authored messages (a routed reply's header)
+//!   are user-role and never counted as passes.
+//!
+//! Scoring never reads the prompt: every probe counts tool-call envelopes in the
+//! ASSISTANT text.
+
+use super::memstore;
+use super::proxy::boxed;
+use crate::host::HostKernel;
+use crate::Result;
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A store dump more often than this only burns requests: the drive loop ticks twice a
+/// second.
+pub const POLL_EVERY: Duration = Duration::from_secs(1);
+/// A poll is a status check, not the work: past this it counts as no new pass.
+pub const POLL_BOUND: Duration = Duration::from_secs(30);
+
+/// The agent's transcript.
+#[derive(Debug)]
+pub struct Transcript {
+    /// The agent whose rows are read.
+    pub aid: String,
+    /// The client the driven conversation is for (the drive loop sets it).
+    pub client_id: String,
+    /// Passes that have LANDED (assistant rows), not passes started.
+    pub n: usize,
+    /// One entry per landed pass: the assistant text of that pass. Append-only: history
+    /// is never trimmed, so what is recorded cannot change under a reader.
+    pub transcript: Vec<String>,
+    seen_user: usize,
+    last_poll: Option<Instant>,
+    /// Appended by whatever notices a runaway; non-empty aborts the run. Shared with
+    /// the connection's own tripwires (a failed pass, a context too small).
+    pub trips: Arc<Mutex<Vec<String>>>,
+}
+
+impl Transcript {
+    /// A transcript of `aid`, empty.
+    #[must_use]
+    pub fn new(aid: &str) -> Self {
+        Self {
+            aid: aid.to_string(),
+            client_id: "probe".to_string(),
+            n: 0,
+            transcript: Vec::new(),
+            seen_user: 0,
+            last_poll: None,
+            trips: Arc::default(),
+        }
+    }
+
+    /// Read the rows again (at most once a second unless `force`) and take what
+    /// landed since: print both sides, count one.
+    ///
+    /// # Errors
+    /// None: a failed poll is no new pass.
+    pub async fn refresh(&mut self, k: &HostKernel, force: bool) -> Result<()> {
+        if !force && self.last_poll.is_some_and(|t| t.elapsed() < POLL_EVERY) {
+            return Ok(());
+        }
+        self.last_poll = Some(Instant::now());
+        // BOUNDED: a poll that fails or stalls is no new pass — the loop keeps counting
+        // rather than inherit the driver's 300 s default.
+        match tokio::time::timeout(POLL_BOUND, memstore::rows_of(k, &self.aid, false)).await {
+            Ok(Ok(rows)) => self.take(&rows),
+            Ok(Err(e)) => println!("  ** transcript poll failed (no new pass): {e} **"),
+            Err(_) => println!("  ** transcript poll took over {}s (no new pass) **", POLL_BOUND.as_secs()),
+        }
+        Ok(())
+    }
+
+    /// Fold `rows` (the agent's rows, oldest first) into the transcript.
+    pub fn take(&mut self, rows: &[Value]) {
+        let msgs: Vec<&Value> =
+            rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k))).collect();
+        // PRINT BOTH SIDES, count ONE: a routed reply arrives as a USER message, and
+        // without showing it there is no way to tell "the model got its answer and chose
+        // to stop" from "the answer never came back".
+        let incoming: Vec<String> = msgs.iter().filter(|m| m["role"] == "user").map(|m| text_of(&m["content"])).collect();
+        if incoming.len() > self.seen_user {
+            for t in &incoming[self.seen_user..] {
+                boxed("-- USER ->", t, "<");
+            }
+            self.seen_user = incoming.len();
+        }
+        let passes: Vec<String> = msgs.iter().filter(|m| m["role"] == "assistant").map(|m| text_of(&m["content"])).collect();
+        if passes.len() > self.transcript.len() {
+            let first = self.transcript.len();
+            for (i, t) in passes[first..].iter().enumerate() {
+                self.transcript.push(t.clone());
+                self.n = self.transcript.len();
+                // PRINT THE PASS: without this a wire run's log carries a verdict and
+                // nothing to explain it.
+                boxed(&format!("-- pass {} - ASSISTANT <-", first + i + 1), t, ">");
+            }
+        }
+    }
+
+    /// Every pass joined — what the probes' scoring regexes read.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.transcript.concat()
+    }
+
+    /// False: the system block is assembled INSIDE the kernel and never crosses this
+    /// face, so it cannot be inspected here. Reported honestly rather than guessed at.
+    #[must_use]
+    pub fn sees_prompt(&self) -> bool {
+        false
+    }
+}
+
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rows(passes: &[&str]) -> Vec<Value> {
+        let mut out = vec![json!({"id": 1, "role": "user", "content": "task"}), json!({"id": 2, "kind": "view", "ids": []})];
+        for (i, p) in passes.iter().enumerate() {
+            out.push(json!({"id": 10 + i, "role": "assistant", "content": p}));
+            out.push(json!({"id": 20 + i, "role": "user", "content": format!("[reply to {i}]")}));
+        }
+        out
+    }
+
+    #[test]
+    fn passes_are_counted_by_assistant_rows_and_never_rebound() {
+        let mut t = Transcript::new("ai");
+        t.take(&rows(&[]));
+        assert_eq!((t.n, t.text()), (0, String::new()));
+        t.take(&rows(&["one"]));
+        assert_eq!((t.n, t.transcript.clone()), (1, vec!["one".to_string()]));
+        t.take(&rows(&["one", "two"]));
+        t.take(&rows(&["one", "two"]));
+        assert_eq!((t.n, t.text()), (2, "onetwo".to_string()));
+        assert!(!t.sees_prompt());
+    }
+}

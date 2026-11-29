@@ -44,6 +44,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 # the meter forwards to a model endpoint (https for the Anthropic API): the crate and features the backends use
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# `ai::sse` is the ONE client that reaches a host the harness did not spawn (a raw wire
+# probe of the operator's own inference endpoint, https included): TLS is unavoidable
+# there. The same crates and features `fantastic-mail` already builds with.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+# `ai::scenario` derives the expected digest of a nonce minted per run.
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

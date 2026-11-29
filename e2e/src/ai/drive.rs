@@ -1,0 +1,190 @@
+//! THE DRIVE LOOP — send the task and run until the chain ends, stalls, or trips.
+//!
+//! THE HARNESS DOES NOT ANSWER QUESTIONS. The human is an AGENT (`user_probe`) with an
+//! id, a record, a gate and ledger rows — the model calls it, the answer comes back
+//! later under its pid, and a fixture chooses what the human says by writing that
+//! agent's `answer` field.
+//!
+//! EVERYTHING IS ASYNC (#795): the task's send answers its ACK once the task is stored;
+//! the work is the AI's passes, followed off its own events and read off its rows.
+//! Every wait is bounded: the loop ends on the chain's end, `idle`, a cap or a trip.
+
+use super::connect::Connected;
+use super::passes::{live_tasks, ChainEnd, TICK};
+use super::proxy::distinct_calls;
+use super::wire;
+use crate::host::HostKernel;
+use crate::Result;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+/// What [`drive`] takes beyond the task.
+#[derive(Debug, Clone)]
+pub struct DriveOpts<'a> {
+    /// The client the conversation is for (default `probe`).
+    pub client_id: &'a str,
+    /// The HUMAN agent that gives the model its work: the task is then a gated
+    /// `user -> ai` send with its own ledger row — the wiring production uses. Without
+    /// it the task is an OPERATOR injection (`sender=None`, ungated), which no real
+    /// deployment has.
+    pub via: Option<&'a str>,
+}
+
+impl Default for DriveOpts<'_> {
+    fn default() -> Self {
+        Self { client_id: "probe", via: None }
+    }
+}
+
+/// The opening send: the task to the AI, or through the human.
+#[must_use]
+pub fn opening(aid: &str, task: &str, opts: &DriveOpts<'_>) -> (String, Value) {
+    let send = json!({"type": "send", "text": task, "client_id": opts.client_id});
+    match opts.via {
+        Some(via) => (via.to_string(), json!({"type": "send", "target": aid, "payload": send})),
+        None => (aid.to_string(), send),
+    }
+}
+
+/// The opening's answer: through the human, its send succeeds as its own call and the
+/// AI's answer — a refusal included — rides inside as `{sent, result}`.
+#[must_use]
+pub fn first_answer(first: Value, via: bool) -> Value {
+    if via && first.is_object() && first["result"].is_object() {
+        return first["result"].clone();
+    }
+    first
+}
+
+/// Why the run is cut, or `""` while it is not: a trip first, then no progress, then
+/// the pass cap. (The chain's end is `ChainEnd`'s.)
+#[must_use]
+pub fn cap_reason(trips: &[String], stale: u64, passes: usize, no_progress: u64, max_passes: u64) -> String {
+    if let Some(last) = trips.last() {
+        return format!("RUNAWAY PASS — {last}");
+    }
+    if no_progress > 0 && stale >= no_progress {
+        return format!("NO_PROGRESS={no_progress} passes with no new call");
+    }
+    if max_passes > 0 && passes as u64 >= max_passes {
+        return format!("MAX_PASSES={max_passes}");
+    }
+    String::new()
+}
+
+/// Send the task and run until the chain ends, stalls, or trips. Returns `""` on a
+/// clean end, or the reason the run was cut.
+///
+/// # Errors
+/// A transport failure.
+pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: DriveOpts<'_>) -> Result<String> {
+    let (aid, limits) = (conn.id.clone(), conn.limits.clone());
+    // THE TRANSCRIPT FOLLOWS THE DRIVEN CLIENT: a probe driving any other client than
+    // the default would otherwise get no transcript checks that match.
+    conn.transcript.client_id = opts.client_id.to_string();
+    // SURFACE A FAILED SEND — the kernel returns errors, it does not raise.
+    let (target, payload) = opening(&aid, task, &opts);
+    let first = first_answer(wire::send(k, &target, payload).await?, opts.via.is_some());
+    if let Some(e) = first["error"].as_str().filter(|e| !e.is_empty()) {
+        println!("\n  ** FIRST SEND FAILED: {e} **\n");
+    }
+
+    let (mut idle, mut last, mut stale, mut seen_calls) = (0.0f64, 0usize, 0u64, None::<usize>);
+    let mut capped = String::new();
+    let mut ender = ChainEnd::new(&aid, Some(conn.pass_watch.clone()));
+    while idle < limits.idle {
+        tokio::time::sleep(Duration::from_secs_f64(TICK)).await;
+        conn.transcript.refresh(k, false).await?;
+        let calls = distinct_calls(&conn.transcript.transcript);
+        let n = conn.transcript.n;
+        if Some(calls) != seen_calls {
+            seen_calls = Some(calls);
+            stale = 0;
+        } else if n != last {
+            stale += 1;
+        }
+
+        // CHAIN DEATH. The per-pass tripwires only fire when a pass LANDS, so a model
+        // that simply stops producing passes evades all of them and the run sits out the
+        // full idle window before scoring. See `ChainEnd`.
+        if n == last && last > 0 {
+            let (cap, busy) = ender.check(k, &conn.transcript.transcript, idle).await?;
+            if !cap.is_empty() {
+                capped = cap;
+            } else if busy && idle >= 30.0 {
+                // A generation IS in flight — that is activity, not idleness. Without
+                // this hold, a single long pass (a big write after a big read) could
+                // outlive `idle` and the loop would exit SILENTLY mid-generation. Held
+                // at 28 so the in-flight check re-runs; a truly hung task still ends via
+                // the provider/kernel timeout, after which the cap above fires normally.
+                idle = 28.0;
+            }
+        }
+
+        let trips = conn.trips();
+        let why = cap_reason(&trips, stale, n, limits.no_progress, limits.max_passes);
+        if !why.is_empty() {
+            capped = why;
+        }
+
+        if !capped.is_empty() {
+            // Cancel through the TASK TABLE — the same ps/cancel an operator would use,
+            // addressed to the ROOT because they are kernel verbs.
+            for t in live_tasks(k, &aid).await? {
+                let c = k.send("kernel", json!({"type": "cancel", "task_id": t["id"]})).await?;
+                if let Some(e) = c["error"].as_str().filter(|e| !e.is_empty()) {
+                    println!("  ** CANCEL REFUSED: {e} **");
+                }
+            }
+            break;
+        }
+
+        if n != last {
+            last = n;
+            idle = 0.0;
+        } else {
+            idle += TICK;
+        }
+    }
+    // the passes that landed in the last tick are part of the count the cap names
+    conn.transcript.refresh(k, true).await?;
+    if !capped.is_empty() {
+        println!("\n  ** CAPPED: {capped} · {} passes **", conn.transcript.n);
+    }
+    Ok(capped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_task_goes_to_the_ai_or_through_the_human() {
+        let o = DriveOpts::default();
+        assert_eq!(opening("ai", "do it", &o), ("ai".to_string(), json!({"type": "send", "text": "do it", "client_id": "probe"})));
+        let via = DriveOpts { client_id: "unfold", via: Some("user") };
+        let (t, p) = opening("ai", "do it", &via);
+        assert_eq!(t, "user");
+        assert_eq!(p, json!({"type": "send", "target": "ai", "payload": {"type": "send", "text": "do it", "client_id": "unfold"}}));
+    }
+
+    #[test]
+    fn through_the_human_the_ais_answer_rides_inside() {
+        let inner = json!({"error": "refused"});
+        assert_eq!(first_answer(json!({"sent": "ai", "result": inner}), true), inner);
+        let plain = json!({"accepted": true});
+        assert_eq!(first_answer(plain.clone(), true), plain);
+        assert_eq!(first_answer(json!({"result": {"a": 1}}), false), json!({"result": {"a": 1}}));
+    }
+
+    #[test]
+    fn the_caps_name_themselves_in_order() {
+        let t = |s: &str| vec![s.to_string()];
+        assert_eq!(cap_reason(&t("pass 2: 9 chars"), 99, 99, 8, 40), "RUNAWAY PASS — pass 2: 9 chars");
+        assert_eq!(cap_reason(&[], 8, 3, 8, 40), "NO_PROGRESS=8 passes with no new call");
+        assert_eq!(cap_reason(&[], 1, 12, 8, 12), "MAX_PASSES=12");
+        assert_eq!(cap_reason(&[], 7, 11, 8, 12), "");
+        // zero is "unbounded"
+        assert_eq!(cap_reason(&[], 500, 500, 0, 0), "");
+    }
+}

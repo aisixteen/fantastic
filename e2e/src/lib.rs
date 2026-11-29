@@ -13,8 +13,15 @@
 //! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
 //! * [`mocks`] — the scripted provider servers (`httpd` is their transport);
 //! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
-//! * [`value`] — python-equality and truthiness over JSON values.
+//! * [`value`] — python-equality and truthiness over JSON values;
+//! * [`ai`] — the model side: the plug, the AI connector, the drive loop, scoring.
 
+// The lib is the one place the environment is read (limits, the staged binaries, the
+// operator's variables behind `Ctx::endpoint` / `probe::require_env`); `clippy.toml` bans
+// it in the probes, which live in the bin crate.
+#![allow(clippy::disallowed_methods)]
+
+pub mod ai;
 pub mod artifacts;
 pub mod fixtures;
 pub mod host;
@@ -25,6 +32,7 @@ pub mod meter;
 pub mod mocks;
 pub mod oslayer;
 pub mod probe;
+pub mod pyexec;
 pub mod runner;
 pub mod stores;
 pub mod suite;

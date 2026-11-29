@@ -115,11 +115,21 @@ pub struct Opts {
     pub block_size: u64,
     /// Report a prompt a quarter of the request's characters, not the fixed count (vllm).
     pub sized: bool,
+    /// How long a pass takes to answer: a model thinks for seconds, and a script that
+    /// loops at wire speed floods the kernel with passes before a drive loop's poll can
+    /// cut it. Zero answers at once.
+    pub pace: std::time::Duration,
+    /// A SLOW STREAM: the time between the frames of one pass's stream (zero sends them
+    /// at once). With `frame_chars` it makes a long generation a probe can cancel
+    /// mid-stream.
+    pub gap: std::time::Duration,
+    /// The characters per content frame of a vllm answer (0 = two halves).
+    pub frame_chars: usize,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { context_window: 262_144, max_tokens: 262_144, kv_slots: 4, block_size: 16, sized: false }
+        Self { context_window: 262_144, max_tokens: 262_144, kv_slots: 4, block_size: 16, sized: false, pace: std::time::Duration::ZERO, gap: std::time::Duration::ZERO, frame_chars: 0 }
     }
 }
 
@@ -376,6 +386,15 @@ pub fn hex(n: usize) -> String {
     out
 }
 
+/// `text` in frames of `n` characters (`n == 0`: two halves, [`halves`]).
+#[must_use]
+pub fn frames(text: &str, n: usize) -> Vec<String> {
+    if n == 0 {
+        return halves(text);
+    }
+    text.chars().collect::<Vec<_>>().chunks(n).map(|c| c.iter().collect()).collect()
+}
+
 /// `text` as two deltas (a stream, not one blob), by characters.
 #[must_use]
 pub fn halves(text: &str) -> Vec<String> {
@@ -540,6 +559,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         let _ = conn.json(404, &json!({"error": format!("mock: no route {}", req.path)}), &extra).await;
         return;
     }
+    tokio::time::sleep(i.opts.pace).await;
     if let Some((status, ebody)) = take_error(i) {
         done(status, Kind::Pass);
         let b = ebody.unwrap_or_else(|| error_body(i, status, &format!("mock: HTTP {status}")));
@@ -564,6 +584,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         return;
     }
     for chunk in wire.chunks {
+        tokio::time::sleep(i.opts.gap).await;
         if conn.write(&chunk).await.is_err() {
             return;
         }
@@ -578,6 +599,23 @@ mod tests {
     async fn call(m: &Mock, method: &str, path: &str, headers: &[(String, String)], body: &Value) -> crate::http::Response {
         let raw = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
         crate::http::request(m.port(), method, path, headers, &raw, Duration::from_secs(5)).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_slow_stream_takes_its_frames_apart() {
+        let o = Opts { gap: Duration::from_millis(100), frame_chars: 2, ..Opts::default() };
+        let m = Mock::start_with(Provider::Vllm, "m", o).await.unwrap();
+        m.reply(&["abcdefgh"]);
+        let t0 = std::time::Instant::now();
+        let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
+        let said: String = crate::ai::sse::parse_events(&String::from_utf8_lossy(&r.body))
+            .iter()
+            .filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(said, "abcdefgh");
+        assert!(t0.elapsed() >= Duration::from_millis(600), "role + 4 content + stop + done, 100 ms apart");
+        assert_eq!(frames("abcde", 2), ["ab", "cd", "e"]);
+        assert_eq!(frames("abcd", 0), ["ab", "cd"]);
     }
 
     #[test]

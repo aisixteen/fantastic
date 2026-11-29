@@ -15,7 +15,5 @@ limits:
   idle_seconds: 60
   max_passes: 50
   no_progress_passes: 32
-  pass_chars: 120000
-  pass_seconds: 600
 env:
   ARM: bare

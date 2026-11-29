@@ -1,0 +1,515 @@
+//! AN AI's PASSES, followed off its own `status` events — never polled — and the
+//! check every drive loop shares: has the chain ENDED?
+//!
+//! EVERYTHING IS ASYNC (#795). A pass runs as STEPS: its reads, its model call (a call
+//! on its PROVIDER, that agent's task) and its row writes hold no task of the AI's own,
+//! so `ps` cannot say a pass is running. The AI says it: `thinking` when a pass
+//! starts, `done` or `failed` when it ends.
+
+use crate::host::HostKernel;
+use super::proxy::py_repr;
+use crate::value::truthy;
+use crate::fixtures::passes::Watch;
+use crate::Result;
+use regex::Regex;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+/// Seconds of quiet after a `done` call before the chain is checked for the end.
+pub const DONE_QUIET: f64 = 1.0;
+/// The drive loop's poll step.
+pub const TICK: f64 = 0.5;
+/// Minimum seconds between two `ps` checks of one chain.
+pub const PS_EVERY: f64 = 2.0;
+/// Nothing in flight anywhere for this long ends a wait on a swarm. The swarm tests run
+/// no clock, so a quiet kernel stays quiet — without this a swarm that never started
+/// would sit out its whole window.
+pub const IDLE_END: f64 = 30.0;
+/// The per-send ceiling (the call deadline): no pass outlives it, so a pass whose end
+/// event never came stops counting as live after it.
+pub const SEND_CEILING: f64 = 600.0;
+/// A status poll (`ps`) past this counts as nothing seen.
+pub const POLL_BOUND: Duration = Duration::from_secs(30);
+/// Kernel service work and the driver's own calls — never a peer still working.
+pub const QUIET_VERBS: [&str; 5] = ["ps", "persist_writer", "flush_executions", "ws_drain", "inbound_call"];
+/// An AI's `status` phases while one of its passes runs, and the two that end it.
+pub const PASS_ON: [&str; 3] = ["thinking", "streaming", "retrying"];
+/// The phases that end a pass.
+pub const PASS_OFF: [&str; 2] = ["done", "failed"];
+
+/// What runs when a pass ends.
+pub type EndCallback = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+#[derive(Default)]
+struct PState {
+    phase: Option<String>,
+    at: Option<Instant>,
+    starts: u64,
+    ends: u64,
+}
+
+struct Inner {
+    st: Mutex<PState>,
+    changed: watch::Sender<u64>,
+    on_end: Mutex<Vec<EndCallback>>,
+    watch: Mutex<Option<Watch>>,
+}
+
+/// An AI's passes, followed off its own `status` events. Cheap to clone: every clone
+/// is the same follower.
+#[derive(Clone)]
+pub struct Passes {
+    inner: Arc<Inner>,
+}
+
+impl Default for Passes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Passes {
+    /// A follower no watcher feeds yet (feed it with [`Passes::note`]).
+    #[must_use]
+    pub fn new() -> Self {
+        let (changed, _) = watch::channel(0);
+        Self {
+            inner: Arc::new(Inner {
+                st: Mutex::new(PState::default()),
+                changed,
+                on_end: Mutex::new(Vec::new()),
+                watch: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// Run `cb` (as a task) at each pass end.
+    pub fn on_end(&self, cb: EndCallback) {
+        self.inner.on_end.lock().expect("on_end").push(cb);
+    }
+
+    /// Passes started (`thinking`, or a pass phase entered from outside one).
+    #[must_use]
+    pub fn starts(&self) -> u64 {
+        self.inner.st.lock().expect("passes").starts
+    }
+
+    /// Passes ended (`done`/`failed`, each end once).
+    #[must_use]
+    pub fn ends(&self) -> u64 {
+        self.inner.st.lock().expect("passes").ends
+    }
+
+    /// The last pass phase seen.
+    #[must_use]
+    pub fn phase(&self) -> Option<String> {
+        self.inner.st.lock().expect("passes").phase.clone()
+    }
+
+    /// Take one event the watcher read.
+    pub fn note(&self, ev: &Value) {
+        let phase = if ev["type"] == "status" { ev["phase"].as_str() } else { None };
+        let Some(phase) = phase else { return };
+        let on = PASS_ON.contains(&phase);
+        if !on && !PASS_OFF.contains(&phase) {
+            return;
+        }
+        let mut ended = false;
+        {
+            let mut st = self.inner.st.lock().expect("passes");
+            let was_on = st.phase.as_deref().is_some_and(|p| PASS_ON.contains(&p));
+            let was_off = st.phase.as_deref().is_none_or(|p| !PASS_OFF.contains(&p)) ;
+            if phase == "thinking" || (on && !was_on) {
+                st.starts += 1;
+            }
+            if !on && was_off {
+                st.ends += 1;
+                ended = true;
+            }
+            st.phase = Some(phase.to_string());
+            st.at = Some(Instant::now());
+        }
+        if ended {
+            let cbs: Vec<EndCallback> = self.inner.on_end.lock().expect("on_end").clone();
+            for cb in cbs {
+                tokio::spawn(cb());
+            }
+        }
+        self.inner.changed.send_modify(|v| *v += 1);
+    }
+
+    /// Is a pass in flight now (its start seen, its end not yet)?
+    #[must_use]
+    pub fn live(&self) -> bool {
+        let st = self.inner.st.lock().expect("passes");
+        st.phase.as_deref().is_some_and(|p| PASS_ON.contains(&p))
+            && st.at.is_some_and(|t| t.elapsed().as_secs_f64() < SEND_CEILING)
+    }
+
+    /// Wait for the next change, at most `seconds`; `true` when one came.
+    async fn changed_within(rx: &mut watch::Receiver<u64>, seconds: f64) -> bool {
+        tokio::time::timeout(Duration::from_secs_f64(seconds.max(0.0)), rx.changed()).await.is_ok_and(|r| r.is_ok())
+    }
+
+    /// Wait until a pass ended after the `after`-th end, none is live, and none started
+    /// for `grace` seconds (a call's result wakes the next pass as a message). `false`
+    /// when `timeout` passes first.
+    pub async fn quiet(&self, after: u64, grace: f64, timeout: f64) -> bool {
+        let end = Instant::now() + Duration::from_secs_f64(timeout);
+        let mut rx = self.inner.changed.subscribe();
+        loop {
+            // MARK SEEN BEFORE READING THE STATE: a change that lands between the read
+            // and the wait then wakes the wait instead of being cleared away.
+            rx.borrow_and_update();
+            let left = end.saturating_duration_since(Instant::now()).as_secs_f64();
+            if left <= 0.0 {
+                return false;
+            }
+            if self.ends() > after && !self.live() {
+                if !Self::changed_within(&mut rx, grace.min(left)).await {
+                    return true;
+                }
+                continue;
+            }
+            Self::changed_within(&mut rx, left).await;
+        }
+    }
+
+    /// Stop following.
+    pub fn close(&self) {
+        self.inner.watch.lock().expect("watch").take();
+    }
+}
+
+/// `aid`'s passes, followed over the kernel's ws face from now on: the watch is live
+/// when this returns, so a pass started by a send made after it is seen.
+///
+/// # Errors
+/// A watch that cannot come live.
+pub async fn follow(k: &HostKernel, aid: &str, on_end: Option<EndCallback>) -> Result<Passes> {
+    let p = Passes::new();
+    if let Some(cb) = on_end {
+        p.on_end(cb);
+    }
+    let feed = p.clone();
+    let w = Watch::start_tapped(k.port, aid, move |ev| feed.note(ev)).await?;
+    *p.inner.watch.lock().expect("watch") = Some(w);
+    Ok(p)
+}
+
+/// Every connected AI's passes, by id — what [`at_work`] asks.
+fn registry() -> &'static Mutex<HashMap<String, Passes>> {
+    static R: OnceLock<Mutex<HashMap<String, Passes>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register `aid`'s passes.
+pub fn register(aid: &str, p: &Passes) {
+    registry().lock().expect("passes registry").insert(aid.to_string(), p.clone());
+}
+
+/// Messages a test has SCHEDULED for an agent and not yet sent, by agent id. A chain
+/// with one pending is not over: ending it on quiet would cut a multi-task test after
+/// its first task, before the later tasks arrive.
+fn later() -> &'static Mutex<HashMap<String, HashSet<String>>> {
+    static R: OnceLock<Mutex<HashMap<String, HashSet<String>>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A message for `aid` is scheduled (`key` names it).
+pub fn later_add(aid: &str, key: &str) {
+    later().lock().expect("later").entry(aid.to_string()).or_default().insert(key.to_string());
+}
+
+/// The scheduled message `key` for `aid` was sent (or dropped).
+pub fn later_done(aid: &str, key: &str) {
+    if let Some(s) = later().lock().expect("later").get_mut(aid) {
+        s.remove(key);
+    }
+}
+
+/// Does `aid` still have a scheduled message?
+#[must_use]
+pub fn later_pending(aid: &str) -> bool {
+    later().lock().expect("later").get(aid).is_some_and(|s| !s.is_empty())
+}
+
+/// The kernel's task table (`ps`, a kernel verb), its rows.
+///
+/// # Errors
+/// A transport failure.
+pub async fn ps_rows(k: &HostKernel) -> Result<Vec<Value>> {
+    // BOUNDED: `ps` is a status check, not the work
+    let r = k.send_timeout("kernel", json!({"type": "ps"}), POLL_BOUND).await?;
+    Ok(r["tasks"].as_array().cloned().unwrap_or_default())
+}
+
+/// The AI's in-flight rows, read from the ROOT — `ps` is a kernel verb.
+///
+/// # Errors
+/// A transport failure.
+pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
+    Ok(ps_rows(k).await?.into_iter().filter(|t| t["agent"] == aid && t["verb"] != "ps").collect())
+}
+
+/// Has `aid` work in flight NOW: a pass (off its own events) or a task of its own in
+/// `ps`.
+///
+/// # Errors
+/// A transport failure.
+pub async fn at_work(k: &HostKernel, aid: &str) -> Result<bool> {
+    let p = registry().lock().expect("passes registry").get(aid).cloned();
+    if p.is_some_and(|p| p.live()) {
+        return Ok(true);
+    }
+    Ok(!live_tasks(k, aid).await?.is_empty())
+}
+
+/// `(agent, verb)` of the work in flight anywhere — every `ps` row but kernel service
+/// work and the driver's own calls.
+///
+/// # Errors
+/// A transport failure.
+pub async fn busy(k: &HostKernel) -> Result<Vec<(String, String)>> {
+    Ok(ps_rows(k)
+        .await?
+        .into_iter()
+        .filter(|t| !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)))
+        .map(|t| (t["agent"].as_str().unwrap_or("").to_string(), t["verb"].as_str().unwrap_or("").to_string()))
+        .collect())
+}
+
+/// `true` from [`QuietWatch::quiet`] once nothing has been in flight for `idle_end`
+/// seconds, measured across calls — call it from a polling loop.
+pub struct QuietWatch {
+    idle_end: f64,
+    since: Option<Instant>,
+}
+
+impl QuietWatch {
+    /// A watch that ends after [`IDLE_END`] seconds of quiet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with(IDLE_END)
+    }
+
+    /// A watch that ends after `idle_end` seconds of quiet.
+    #[must_use]
+    pub fn with(idle_end: f64) -> Self {
+        Self { idle_end, since: None }
+    }
+
+    /// Is the kernel quiet for good?
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn quiet(&mut self, k: &HostKernel) -> Result<bool> {
+        let now = Instant::now();
+        if !busy(k).await?.is_empty() {
+            self.since = None;
+            return Ok(false);
+        }
+        let since = *self.since.get_or_insert(now);
+        Ok(now.duration_since(since).as_secs_f64() >= self.idle_end)
+    }
+}
+
+impl Default for QuietWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn done_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r#"<call\s+name="done""#).expect("the done regex"))
+}
+
+/// Has the chain ENDED? The one check every drive loop shares.
+///
+/// A chain is over when no pass has landed for 30 s and nothing of the AI's is in
+/// flight — or, once its last pass called `done`, after [`DONE_QUIET`] seconds and
+/// nothing in flight ANYWHERE (no sub-AI pass, job or tick of a peer), so a test whose
+/// peers still report back keeps the 30 s rule. A chain whose last pass called `done`
+/// stays open while any peer has work in flight (#795: `done` is "nothing more from me
+/// now", a peer's report wakes it; the 15-min hard stop still bounds it).
+///
+/// `check` is called only while no new pass has landed; it reads `ps` at most every
+/// [`PS_EVERY`] seconds.
+pub struct ChainEnd {
+    aid: String,
+    /// The AI's passes off its own events: a pass in flight holds no task of the AI's
+    /// in `ps` (#795), so without it a long generation reads as an end.
+    passes: Option<Passes>,
+    ps_at: Option<Instant>,
+}
+
+impl ChainEnd {
+    /// A check of `aid`'s chain.
+    #[must_use]
+    pub fn new(aid: &str, passes: Option<Passes>) -> Self {
+        Self { aid: aid.to_string(), passes, ps_at: None }
+    }
+
+    /// `(cap, busy)`: `cap` is the CHAIN ENDED reason (empty while it has not ended),
+    /// `busy` says the AI itself has work in flight.
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn check(&mut self, k: &HostKernel, transcript: &[String], idle: f64) -> Result<(String, bool)> {
+        let mut said_done = transcript.last().is_some_and(|t| done_re().is_match(t));
+        // DONE FOR NOW: the AI is woken by what is in flight — an inquiry's later
+        // answer, a peer's report. While a peer works, its chain is not over.
+        let waiting = said_done;
+        if later_pending(&self.aid) {
+            said_done = false; // the test still has a message to send this agent
+        }
+        if !(idle >= 30.0 || (said_done && idle >= DONE_QUIET)) {
+            return Ok((String::new(), false));
+        }
+        if self.passes.as_ref().is_some_and(Passes::live) {
+            return Ok((String::new(), true));
+        }
+        let now = Instant::now();
+        if self.ps_at.is_some_and(|t| now.duration_since(t).as_secs_f64() < PS_EVERY) {
+            return Ok((String::new(), false));
+        }
+        self.ps_at = Some(now);
+        // a failed poll is no new information: the chain is neither ended nor busy
+        let rows = match ps_rows(k).await {
+            Ok(r) => r,
+            Err(e) => {
+                println!("  ** ps poll failed (nothing seen): {e} **");
+                return Ok((String::new(), false));
+            }
+        };
+        if rows.iter().any(|t| t["agent"] == self.aid.as_str() && t["verb"] != "ps") {
+            return Ok((String::new(), true));
+        }
+        let peers = rows
+            .iter()
+            .any(|t| t["agent"] != self.aid.as_str() && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
+        if (idle < 30.0 || waiting) && peers {
+            return Ok((String::new(), false)); // said done, and a peer is still working
+        }
+        // DUMP THE TABLE. "no pass and nothing in flight" is a conclusion; the rows are
+        // the evidence: a chain that ended and a detector that fired too early look
+        // identical from the transcript.
+        let table: Vec<String> = rows
+            .iter()
+            .map(|t| format!("({}, {})", py_repr(&t["agent"]), py_repr(&t["verb"])))
+            .collect();
+        Ok((
+            format!(
+                "CHAIN ENDED — no pass and nothing in flight after {idle:.0}s{} · ps=[{}]",
+                if idle < 30.0 { " (the model called done)" } else { "" },
+                table.join(", ")
+            ),
+            false,
+        ))
+    }
+}
+
+/// A status carrying `detail.error` that is not a `retrying` one — THE one rule every
+/// watcher trips on. `retrying` (a malformed call re-asked, or a dropped link retried)
+/// carries the error it retries; the call is still live, and tripping on it cancels
+/// the re-ask in flight. A call that then runs out of attempts ends `failed` or `done`
+/// with a reason, which a watcher catches as the end.
+#[must_use]
+pub fn errored_status(ev: &Value) -> bool {
+    ev["type"] == "status" && truthy(&ev["detail"]["error"]) && ev["phase"] != "retrying"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(phase: &str) -> Value {
+        json!({"type": "status", "phase": phase})
+    }
+
+    #[tokio::test]
+    async fn a_pass_starts_on_thinking_and_ends_once() {
+        let p = Passes::new();
+        p.note(&json!({"type": "token"}));
+        p.note(&status("queued"));
+        assert_eq!((p.starts(), p.ends(), p.live()), (0, 0, false));
+        p.note(&status("thinking"));
+        p.note(&status("streaming"));
+        assert_eq!((p.starts(), p.ends(), p.live()), (1, 0, true));
+        p.note(&status("done"));
+        p.note(&status("done"));
+        assert_eq!((p.starts(), p.ends(), p.live()), (1, 1, false));
+        // a failed pass is an end too, and a streaming phase after one starts the next
+        p.note(&status("streaming"));
+        p.note(&status("failed"));
+        assert_eq!((p.starts(), p.ends()), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn quiet_waits_for_an_end_then_a_grace_with_no_new_start() {
+        let p = Passes::new();
+        let feeder = p.clone();
+        let t0 = Instant::now();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            feeder.note(&status("thinking"));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            feeder.note(&status("done"));
+            // the next pass starts inside the grace: the chain is not quiet yet
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            feeder.note(&status("thinking"));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            feeder.note(&status("done"));
+        });
+        assert!(p.quiet(0, 0.5, 30.0).await);
+        // the last end came at 0.7 s, then 0.5 s of grace with no start
+        let took = t0.elapsed().as_secs_f64();
+        assert!((1.15..3.0).contains(&took), "{took}");
+        assert_eq!((p.starts(), p.ends()), (2, 2));
+        // nothing ever ends within the bound
+        let idle = Passes::new();
+        assert!(!idle.quiet(0, 0.1, 0.3).await);
+        // an end that already happened is not "after" itself
+        assert!(!p.quiet(2, 0.1, 0.3).await);
+    }
+
+    #[tokio::test]
+    async fn the_end_callbacks_run_once_per_end() {
+        let p = Passes::new();
+        let n = Arc::new(Mutex::new(0u32));
+        let n2 = n.clone();
+        p.on_end(Arc::new(move || {
+            let n3 = n2.clone();
+            Box::pin(async move { *n3.lock().unwrap() += 1 })
+        }));
+        p.note(&status("thinking"));
+        p.note(&status("done"));
+        p.note(&status("done"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(*n.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn an_error_is_a_failure_except_a_retry() {
+        assert!(errored_status(&json!({"type": "status", "phase": "failed", "detail": {"error": "boom"}})));
+        assert!(!errored_status(&json!({"type": "status", "phase": "retrying", "detail": {"error": "boom"}})));
+        assert!(!errored_status(&json!({"type": "status", "phase": "done", "detail": {}})));
+        assert!(!errored_status(&json!({"type": "token", "detail": {"error": "x"}})));
+    }
+
+    #[test]
+    fn a_scheduled_message_holds_the_chain_open() {
+        assert!(!later_pending("unit_ai"));
+        later_add("unit_ai", "task 2");
+        assert!(later_pending("unit_ai"));
+        later_done("unit_ai", "task 2");
+        assert!(!later_pending("unit_ai"));
+    }
+}

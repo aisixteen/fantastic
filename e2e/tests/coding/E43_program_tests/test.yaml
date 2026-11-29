@@ -8,6 +8,4 @@ limits:
   idle_seconds: 90
   max_passes: 24
   no_progress_passes: 32
-  pass_chars: 80000
-  pass_seconds: 480
 env: {}

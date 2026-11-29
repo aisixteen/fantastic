@@ -26,13 +26,25 @@ impl Watch {
     /// # Errors
     /// A refused upgrade, or a watch that never came live.
     pub async fn start(port: u16, aid: &str) -> Result<Self> {
+        Self::start_tapped(port, aid, |_| {}).await
+    }
+
+    /// [`Watch::start`], and `tap` sees each event as it arrives (before it is filed):
+    /// what a follower of an agent's passes feeds on.
+    ///
+    /// # Errors
+    /// As [`Watch::start`].
+    pub async fn start_tapped(port: u16, aid: &str, tap: impl Fn(&Value) + Send + 'static) -> Result<Self> {
         let mut w = WsWatcher::connect(port, aid, true).await?;
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
         let s2 = seen.clone();
         let task = tokio::spawn(async move {
             loop {
                 match w.next_event(Duration::from_secs(1)).await {
-                    Next::Event(ev) => s2.lock().expect("watch").push(ev),
+                    Next::Event(ev) => {
+                        tap(&ev);
+                        s2.lock().expect("watch").push(ev);
+                    }
                     Next::Quiet => {}
                     Next::Closed => break,
                 }

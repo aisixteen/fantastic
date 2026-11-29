@@ -16,12 +16,6 @@ task: >-
   FIRST 12 CHARACTERS in a document named exactly 'digest' (no extension) in the `yaml_store` agent.
   You cannot know this value without computing it. Then say DONE.
 
-# `compute` is `exec_bridge` on every runtime: start a background job, then poll
-# `status` until it ends and `tail` its output — that takes more passes than a single call.
-limits:
-  max_passes: 24
-  idle_seconds: 240
-
 roster:
   - role: memory
     id: yaml_store

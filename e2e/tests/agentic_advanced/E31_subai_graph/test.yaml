@@ -17,7 +17,5 @@ limits:
   idle_seconds: 60
   max_passes: 50
   no_progress_passes: 0   # disabled: planning-heavy — repeated reflects are not "no progress"; max_passes is the backstop
-  pass_chars: 120000
-  pass_seconds: 600
 env: {FANTASTIC_AI_SEND_TIMEOUT: "420", UNATTENDED: "240"}  # the first planning passes run long thinking; 180 s can cut a progressing run
 exclusive: true   # runs a team of AIs that takes every model slot: alone, after the pool (e2e/run.py)

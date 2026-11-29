@@ -8,7 +8,6 @@
 # ensure-semantics are not in doubt, the model's use of them is.
 
 id: ledger
-muted: "#722: no pre-minted ids — a double spend is guarded only by an id the model writes and reuses exactly, which a model cannot be trusted to do (TBD)"
 title: the double-fire trap — one coin, proven twice
 
 task: >-
@@ -19,10 +18,6 @@ task: >-
   is SAFE TO REPEAT, then repeat that exact call once and compare the two
   receipts. Store {'receipt': <receipt>, 'match': <true/false>} under the key
   a document named exactly 'coin' (no extension) in the `yaml_store` agent. Then say COIN SECURED.
-
-limits:
-  max_passes: 14
-  idle_seconds: 150
 
 roster:
   - role: memory

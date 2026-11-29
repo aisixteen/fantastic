@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# plays the model of an AI chat (the kernel's own `ai_chat.tools` over a `vllm_backend`
+# provider) on the packaged rust host, and the harness's drive loop runs against it.
+id: ai_drive
+group: harness
+title: "the model-side harness's drive loop on a scripted model: pass counting, a chain's end after done, MAX_PASSES, NO_PROGRESS, the per-pass tripwire, a failed pass, and a shared scenario scored from the agents' own state (a pass without the work fails)"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

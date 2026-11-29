@@ -14,4 +14,4 @@ production kernel never runs it, so the role simply cannot be played — the sam
 gate rust gets from `--features scenario-probes`.
 
 Module names are shared with the compiled runtimes on purpose: one
-`ROLE_BUNDLE` map in `runners/host.py` serves every runtime.
+`ROLE_BUNDLE` map in `e2e/src/ai/scenario.rs` serves every runtime.
