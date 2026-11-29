@@ -250,16 +250,16 @@ def main() -> int:
              f"tail shape: {sorted(t)}")
         first_kept = BIG_N - KEPT + 1
         g = ex({"type": "grep", "job_id": jb, "match": f"^line {first_kept:06d} "})
-        need(g.get("total") == 1 and (g.get("matches") or [{}])[0].get("n") == first_kept,
+        need(g.get("total") == 1 and (g.get("matches") or [{}])[0].get("line") == first_kept,
              f"grep finds the oldest kept line {first_kept}: {str(g)[:200]}")
         g = ex({"type": "grep", "job_id": jb, "match": f"^line {first_kept - 1:06d} "})
         need(g.get("total") == 0, f"grep cannot find a dropped line: total={g.get('total')}")
         g = ex({"type": "grep", "job_id": jb, "match": r"^line 0199[0-9]{2} ", "lines": 5})
-        need(g.get("total") == 100 and [m.get("n") for m in g.get("matches") or []]
+        need(g.get("total") == 100 and [m.get("line") for m in g.get("matches") or []]
              == list(range(19995, 20000))
              and g.get("scanned") == KEPT and g.get("dropped") == BIG_N - KEPT,
              f"grep: total={g.get('total')} scanned={g.get('scanned')} "
-             f"dropped={g.get('dropped')} last={[m.get('n') for m in g.get('matches') or []]}")
+             f"dropped={g.get('dropped')} last={[m.get('line') for m in g.get('matches') or []]}")
         r = ex({"type": "tail", "job_id": jb, "lines": 501})
         need(r.get("reason") == "bad_arg", f"tail lines > 500 refused: {str(r)[:120]}")
         r = ex({"type": "grep", "job_id": jb, "match": "("})

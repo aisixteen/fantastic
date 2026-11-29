@@ -182,7 +182,7 @@ pub struct Recall {
     pub before: Option<i64>,
 }
 
-/// Find the LINE that mentions something ANYWHERE in memory — every row ever written or received, behind every clear, inside every fold, and the reply bodies still held. Returns {matches:[{id, line, text}], total, truncated}.
+/// Find the LINE that mentions something ANYWHERE in memory — every row ever written or received, behind every clear, inside every fold, the thinking your answers kept, and the reply bodies still held. Each hit names its source: `kind` thinking | answer | reply | message | fold, `id` the row (a held body's pid), `line` in it, the row's `role` and `ts`, and for a reply `from` (the agent that replied) and `verb`. Newest first. Returns {matches:[{id, line, kind, role?, ts?, from?, verb?, text}], total, truncated}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Grep {
