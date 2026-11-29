@@ -4,6 +4,8 @@
 //!
 //! `fantastic-e2e probe <test dir>` runs ONE probe in this process (what the
 //! launcher spawns per test, in its own process group, its output the test's log).
+//! `fantastic-e2e meter --port P --upstream URL --out meter.jsonl` is the usage meter
+//! (`E2E_METER=1`).
 
 mod registry {
     include!(concat!(env!("OUT_DIR"), "/probes.rs"));
@@ -13,6 +15,9 @@ use std::path::PathBuf;
 
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("meter") {
+        std::process::exit(fantastic_e2e::meter::serve_main(&argv[1..]));
+    }
     if argv.first().map(String::as_str) == Some("probe") {
         let Some(rel) = argv.get(1) else {
             println!("{}", fantastic_e2e::runner::USAGE);

@@ -1,6 +1,6 @@
 # `line_summary_threads` (E164) — threads: each thread folds under its own lines (#709)
 
-Free, Rust lane: no model. The rig of E163 (`e2e/helpers/line_fold.py`): one `ai_chat.tools`
+Free, Rust lane: no model. The rig of E163 (`e2e/src/fixtures/line_fold.rs`): one `ai_chat.tools`
 chat with `line_summaries: true`, folding over a 6000 token window, completing through a
 `vllm_backend` provider on a scripted vLLM mock, watched over the ws face.
 
@@ -15,4 +15,4 @@ chat with `line_summaries: true`, folding over a 6000 token window, completing t
 - V: the chat published every line of both threads once, in order; `reflect` returns the latest
   B line.
 
-Run (when the owner runs e2e): `--only-free --id line_summary_threads`.
+Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id line_summary_threads --lanes 999`.

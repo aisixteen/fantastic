@@ -49,9 +49,9 @@ a watch read takes its own bound. A kernel is stopped with `HostKernel::close().
 - The per-test line `  PASS|FAIL|SKIP|????  <name:34> <s>s  <note>`, the final table,
   the MUTED list, the counts line.
 - `SUMMARY.txt`: `state\tname\tnote`, sorted by name.
-- `passes/<tag>/NNN.txt` and `meter.jsonl`: `E2E_METER=1` starts the same
-  `helpers/meter.py`, and the per-test endpoint is rewritten the same way. The meter
-  itself is ported in wave 2.
+- `passes/<tag>/NNN.txt` and `meter.jsonl`: `E2E_METER=1` starts the meter, the runner's own
+  `fantastic-e2e meter` subcommand (`src/meter/`), and the per-test endpoint is rewritten the
+  same way.
 - `e2e/dist/rust/.staged`: the staging stamp, shared with `run.py`.
 
 ## The launcher (`run.py` section 1, kept)
