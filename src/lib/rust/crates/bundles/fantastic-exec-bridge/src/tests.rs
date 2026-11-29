@@ -2716,6 +2716,23 @@ async fn tail_and_grep_read_a_running_job() {
     let g = ask(json!({"type": "grep", "job_id": jid, "match": "ERROR|step [45]"})).await;
     assert_eq!(g["total"], 3, "{g}");
     assert_eq!(g["scanned"], 8, "{g}");
+    // every hit names its source: the line number, the stream, and the matched text
+    let err = g["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["stream"] == "stderr")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(err["text"], "ERROR disk full", "{g}");
+    assert!(err["line"].as_u64().is_some_and(|n| n >= 1), "{g}");
+    for m in g["matches"].as_array().unwrap() {
+        assert_eq!(
+            m.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["line", "stream", "text"],
+            "{g}"
+        );
+    }
     let bad = ask(json!({"type": "grep", "job_id": jid, "match": "("})).await;
     assert_eq!(bad["arg"], "match", "{bad}");
     let bad = ask(json!({"type": "tail", "job_id": jid, "lines": 0})).await;

@@ -291,7 +291,7 @@ pub struct Tail {
     pub stream: Stream,
 }
 
-/// Search what a job has printed SO FAR — running or ended, pipe or PTY; lines older than the 256 KiB ring are gone (`dropped` says how many). Returns {job_id, status, matches:[{n, stream, line}], total, scanned, dropped}.
+/// Search what a job has printed SO FAR — running or ended, pipe or PTY; lines older than the 256 KiB ring are gone (`dropped` says how many). Each hit names its source: `line` (the job's line number) and `stream`, in print order. Returns {job_id, status, matches:[{line, stream, text}], total, scanned, dropped}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Grep {

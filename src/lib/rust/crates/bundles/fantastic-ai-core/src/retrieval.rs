@@ -29,7 +29,7 @@ use crate::view::{apply_res, res_of};
 use fantastic_bundle::{py_split_whitespace, py_splitlines, py_strip};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// A message id from a JSON number: a positive integer, nothing else.
@@ -42,13 +42,23 @@ pub fn as_id(x: &Value) -> Option<i64> {
 }
 
 /// `grep`: find the LINE that mentions something ANYWHERE in memory — every row
-/// this agent ever wrote or received (behind every clear, inside every fold), and
-/// the reply bodies still held in memory this run. Python `_grep`.
+/// this agent ever wrote or received (behind every clear, inside every fold), the
+/// thinking its answers kept, and the reply bodies still held in memory this run.
+/// Python `_grep`.
 ///
 /// args: `query` (req — case-insensitive substring), `ids?` (row ids / pids / fold
 /// ids to search; a fold id searches its members), `limit?`, `width?` (chars of
 /// each matched line, from its start; default 200). Returns `{matches:[{id, line,
-/// text}], total, truncated}`.
+/// kind, role?, ts?, from?, verb?, text}], total, truncated}`.
+///
+/// EVERY HIT NAMES ITS SOURCE (#816), so a model tells its own past thinking from a
+/// reply or a fact: `kind` is `thinking` (a line of an answer's kept thinking),
+/// `answer` (an assistant row's text), `reply` (a reply block, or a held body:
+/// `from` the agent that replied, `verb` its verb), `fold` (a fold or clear row),
+/// `trace` or `message` (any other row; `from` its sender when that is not this
+/// agent). `id` is the row (a held body's pid), `line` the line in it, `role` and
+/// `ts` (epoch seconds) the row's. Nothing is filtered: NEWEST FIRST, held bodies
+/// before rows, a row's lines in order.
 ///
 /// `model_window` is the backend's own window
 /// ([`crate::agent_loop::BackendConfig::model_window`]) — the inline cap a page
@@ -60,19 +70,16 @@ pub(crate) async fn grep(
     model_window: i64,
     settle: crate::steps::Settle,
 ) {
-    // A fold id is a DESCENT: the whole conversation is read first (a step, #795)
-    if args.ids.is_some() {
-        let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-        crate::steps::whole(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
-            match r {
-                Ok(rows) => search(&me, &k, args, model_window, Some(&rows), settle).await,
-                Err(e) => settle.with(Err::<Value, _>(e)),
-            }
-        })
-        .await;
-    } else {
-        search(agent_id, kernel, args, model_window, None, settle).await;
-    }
+    // THE LABELS ARE THE ROWS': the whole store is read first (a step, #795) — the
+    // roles, stamps, reply tags and kept thinking, and the folds an `ids` descends
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    crate::steps::rows(agent_id, kernel, json!({"type": "read"}), (args, settle), move |(args, settle), r| async move {
+        match r {
+            Ok(rows) => search(&me, &k, args, model_window, rows, settle).await,
+            Err(e) => settle.with(Err::<Value, _>(e)),
+        }
+    })
+    .await;
 }
 
 /// What a grep has found so far: each line once, its address the first occurrence's.
@@ -87,8 +94,8 @@ struct Found {
 impl Found {
     /// IDENTICAL LINES ONCE. A task the human repeats per delivery can match dozens of
     /// times in one run and push the one body hit past the inline cap. The first
-    /// occurrence keeps its address.
-    fn take(&mut self, rid: Value, n: Value, line: &str) {
+    /// occurrence (in the reply's order) keeps its address and labels.
+    fn take(&mut self, rid: Value, n: Value, labels: Map<String, Value>, line: &str) {
         let key = py_split_whitespace(line).join(" ");
         if !self.seen.insert(key) {
             return;
@@ -96,46 +103,135 @@ impl Found {
         self.total += 1;
         if self.matches.len() < self.limit {
             let cut: String = py_strip(line).chars().take(self.width).collect();
-            self.matches.push(json!({"id": rid, "line": n, "text": cut}));
+            let mut m = Map::new();
+            m.insert("id".to_string(), rid);
+            m.insert("line".to_string(), n);
+            m.extend(labels);
+            m.insert("text".to_string(), json!(cut));
+            self.matches.push(Value::Object(m));
         }
     }
 }
 
-/// The grep over the bodies held this run, then the store's own `search` (a step);
-/// `rows`, the whole conversation when `ids` scope it.
+/// A row's text as the store searches it (title line, then content), when its
+/// content is text.
+fn searched_text(row: &Value) -> Option<String> {
+    let content = row.get("content").and_then(Value::as_str)?;
+    Some(match row.get("title").and_then(Value::as_str) {
+        Some(t) if !t.is_empty() => format!("{t}\n{content}"),
+        _ => content.to_string(),
+    })
+}
+
+/// The reply tag (`from`, `verb`) line `n` (1-based) of a row falls under: the last
+/// `[reply to …]` tag line at or above it.
+fn tag_at(row: &Value, n: usize) -> Option<(String, String)> {
+    let text = searched_text(row)?;
+    let mut tag = None;
+    for line in py_splitlines(&text).into_iter().take(n) {
+        if let Some((agent, verb)) = parse_reply_tag(line) {
+            tag = Some((agent.to_string(), verb.to_string()));
+        }
+    }
+    tag
+}
+
+/// The labels of a hit in `row` (#816): `kind`, then `role`, `ts`, `from`, `verb` when
+/// known. `thinking`: the line is in the row's kept thinking; `tag`: the reply
+/// (`from`, `verb`) the line belongs to.
+fn labels(row: Option<&Value>, me: &AgentId, thinking: bool, tag: Option<(String, String)>) -> Map<String, Value> {
+    let role = row.and_then(|r| r.get("role")).and_then(Value::as_str);
+    let rkind = row.and_then(|r| r.get("kind")).and_then(Value::as_str);
+    let kind = if thinking {
+        "thinking"
+    } else if rkind == Some(crate::model_format::trace::KIND) {
+        "trace"
+    } else if matches!(rkind, Some("fold" | "clear")) {
+        "fold"
+    } else if role == Some("assistant") {
+        "answer"
+    } else if tag.is_some() {
+        "reply"
+    } else {
+        "message"
+    };
+    let mut m = Map::new();
+    m.insert("kind".to_string(), json!(kind));
+    if let Some(r) = role {
+        m.insert("role".to_string(), json!(r));
+    }
+    if let Some(ts) = row
+        .and_then(|r| r.pointer("/attributes/ts"))
+        .and_then(Value::as_f64)
+    {
+        m.insert("ts".to_string(), json!(ts.floor() as i64));
+    }
+    if kind == "reply" {
+        if let Some((from, verb)) = tag {
+            m.insert("from".to_string(), json!(from));
+            m.insert("verb".to_string(), json!(verb));
+        }
+    } else if kind == "message" {
+        // a message's sender, when it is not this agent
+        if let Some(src) = row
+            .and_then(|r| r.pointer("/attributes/source"))
+            .and_then(Value::as_str)
+            .filter(|s| *s != me.as_str())
+        {
+            m.insert("from".to_string(), json!(src));
+        }
+    }
+    m
+}
+
+/// The grep over the bodies held this run, the kept thinking of `rows` (the whole
+/// store), then the store's own `search` (a step); the hits labeled from `rows`.
 async fn search(
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
     args: crate::declared::Grep,
     model_window: i64,
-    rows: Option<&[Value]>,
+    rows: Vec<Value>,
     settle: crate::steps::Settle,
 ) {
     let q = args.query.to_lowercase();
     let limit = args.limit as usize;
     let width = args.width as usize;
     let ids: Option<Vec<i64>> = args.ids.clone();
-    let mut found = Found {
+    let found = Found {
         matches: Vec::new(),
         total: 0,
         seen: HashSet::new(),
         limit,
         width,
     };
-    // BODIES FIRST: what a grep is for is the line inside a body never read
-    // whole — rows that merely mention the query come after, so the content hit is
-    // never the one the inline cap cuts. Bodies live in RAM for this run only.
-    let bodies = crate::memory::bodies(agent_id, kernel);
+    // A HELD BODY'S LABELS are its reply row's: the row whose block carries its pid
+    let mut holder: HashMap<i64, (usize, String, String)> = HashMap::new();
+    for (i, m) in rows.iter().enumerate() {
+        if m.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let c = m.get("content").and_then(Value::as_str).unwrap_or("");
+        for block in reply_blocks(c) {
+            if let (Some(p), Some((agent, verb))) =
+                (pid_of(block).and_then(|t| t.parse::<i64>().ok()), parse_reply_tag(block))
+            {
+                holder.insert(p, (i, agent.to_string(), verb.to_string()));
+            }
+        }
+    }
+    let mut scope: Option<HashSet<i64>> = None;
     let mut in_reach: Option<HashSet<i64>> = None;
-    if let (Some(ids), Some(rows)) = (&ids, rows) {
+    if let Some(ids) = &ids {
         // A fold id is a DESCENT: its members are reply rows, and their bodies
         // hang off the pids on their tags (a descent that ignores them finds
         // nothing). An id that is itself a pid counts.
-        let scope: HashSet<i64> = expand_ids(rows, ids).into_iter().collect();
+        let chat = crate::memory::chat_rows(rows.clone());
+        let s: HashSet<i64> = expand_ids(&chat, ids).into_iter().collect();
         let mut reach: HashSet<i64> = ids.iter().copied().collect();
-        reach.extend(scope.iter().copied());
-        for m in rows {
-            if !row_id(m).is_some_and(|i| scope.contains(&i)) {
+        reach.extend(s.iter().copied());
+        for m in &chat {
+            if !row_id(m).is_some_and(|i| s.contains(&i)) {
                 continue;
             }
             if m.get("role").and_then(Value::as_str) != Some("user") {
@@ -148,15 +244,50 @@ async fn search(
                 }
             }
         }
+        scope = Some(s);
         in_reach = Some(reach);
     }
-    for (pid, text) in &bodies {
+    // BODIES FIRST: what a grep is for is the line inside a body never read
+    // whole — rows that merely mention the query come after, so the content hit is
+    // never the one the inline cap cuts. Bodies live in RAM for this run only; the
+    // newest first.
+    let mut hits: Vec<(Value, Value, Map<String, Value>, String)> = Vec::new();
+    for (pid, text) in crate::memory::bodies(agent_id, kernel).iter().rev() {
         if in_reach.as_ref().is_some_and(|r| !r.contains(pid)) {
             continue;
         }
+        let held = holder.get(pid);
+        let mut lab = labels(
+            held.map(|(i, _, _)| &rows[*i]),
+            agent_id,
+            false,
+            held.map(|(_, a, v)| (a.clone(), v.clone())),
+        );
+        // a body is a reply, its row read or not
+        lab.insert("kind".to_string(), json!("reply"));
         for (n, line) in py_splitlines(text).into_iter().enumerate() {
             if line.to_lowercase().contains(&q) {
-                found.take(json!(pid), json!(n + 1), line);
+                hits.push((json!(pid), json!(n + 1), lab.clone(), line.to_string()));
+            }
+        }
+    }
+    // THE KEPT THINKING of the answers in scope, by row (the store searches content)
+    let pos: HashMap<i64, usize> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| row_id(r).map(|id| (id, i)))
+        .collect();
+    let mut thought: HashMap<usize, Vec<(usize, String)>> = HashMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        if r.get("role").and_then(Value::as_str) != Some("assistant")
+            || scope.as_ref().is_some_and(|s| !row_id(r).is_some_and(|id| s.contains(&id)))
+        {
+            continue;
+        }
+        let t = r.get("thinking").and_then(Value::as_str).unwrap_or("");
+        for (n, line) in py_splitlines(t).into_iter().enumerate() {
+            if line.to_lowercase().contains(&q) {
+                thought.entry(i).or_default().push((n + 1, line.to_string()));
             }
         }
     }
@@ -170,27 +301,48 @@ async fn search(
         req.insert("ids".to_string(), json!(ids));
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::store(agent_id, kernel, Value::Object(req), None, (found, settle), move |(mut found, settle), r| async move {
+    crate::steps::store(agent_id, kernel, Value::Object(req), None, (found, hits, settle), move |(mut found, mut hits, settle), r| async move {
         let res = match r {
             Ok((res, _)) => res,
             Err(e) => return settle.with(Err::<Value, _>(e)),
         };
+        // the store's hits grouped by row, each row's lines in order
+        let mut by_row: HashMap<usize, Vec<(Value, Value, String)>> = HashMap::new();
+        let mut loose: Vec<(Value, Value, String)> = Vec::new();
         for m in res
             .get("matches")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default()
         {
-            let text = m
-                .get("text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            found.take(
-                m.get("id").cloned().unwrap_or(Value::Null),
-                m.get("line").cloned().unwrap_or(json!(0)),
-                &text,
-            );
+            let text = m.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+            let rid = m.get("id").cloned().unwrap_or(Value::Null);
+            let n = m.get("line").cloned().unwrap_or(json!(0));
+            match rid.as_i64().and_then(|id| pos.get(&id)) {
+                Some(&i) => by_row.entry(i).or_default().push((rid, n, text)),
+                None => loose.push((rid, n, text)),
+            }
+        }
+        // NEWEST ROW FIRST; in a row its thinking, then its text
+        let mut order: Vec<usize> = by_row.keys().chain(thought.keys()).copied().collect();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        order.dedup();
+        for i in order {
+            let row = &rows[i];
+            let rid = row.get("id").cloned().unwrap_or(Value::Null);
+            for (n, line) in thought.remove(&i).unwrap_or_default() {
+                hits.push((rid.clone(), json!(n), labels(Some(row), &me, true, None), line));
+            }
+            for (id, n, line) in by_row.remove(&i).unwrap_or_default() {
+                let tag = n.as_u64().and_then(|n| tag_at(row, n as usize));
+                hits.push((id, n, labels(Some(row), &me, false, tag), line));
+            }
+        }
+        for (id, n, line) in loose {
+            hits.push((id, n, labels(None, &me, false, None), line));
+        }
+        for (id, n, lab, line) in hits {
+            found.take(id, n, lab, &line);
         }
         let (kept, cut) = fit_reply(
             &found.matches,

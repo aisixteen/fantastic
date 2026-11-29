@@ -4416,6 +4416,11 @@ async fn grep_finds_the_line_inside_a_body_that_was_never_pulled() {
         Some(pid),
         "a body hit is addressed by its pid: {r}"
     );
+    // …and labeled by the reply that holds it (#816)
+    assert_eq!(matches[0]["kind"], "reply", "{r}");
+    assert_eq!(matches[0]["from"], "notes", "{r}");
+    assert_eq!(matches[0]["verb"], "read", "{r}");
+    assert_eq!(matches[0]["role"], "user", "{r}");
 }
 
 #[tokio::test]
@@ -5827,11 +5832,10 @@ async fn a_reply_in_flight_across_a_reboot_is_recorded_not_acted_on() {
     assert!(s.passes_served() >= 1, "a live reply is a pass");
 }
 
-/// Bodies are scanned in the order they ARRIVED (python's `_mem.bodies` dict,
-/// `list(bodies.items())`), whatever order `ids` names them in — so of two bodies
-/// sharing a line, the one that arrived first owns it.
+/// Bodies are scanned NEWEST FIRST (#816), by when they arrived, whatever order `ids`
+/// names them in — so of two bodies sharing a line, the one that arrived last owns it.
 #[tokio::test]
-async fn grep_scope_scans_bodies_in_arrival_order() {
+async fn grep_scope_scans_bodies_newest_first() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "setord").await;
     let line = "the audit marker";
@@ -5849,8 +5853,77 @@ async fn grep_scope_scans_bodies_in_arrival_order() {
     let m = r["matches"].as_array().unwrap();
     assert_eq!(m.len(), 1, "identical lines are deduped: {r:#?}");
     assert_eq!(
-        m[0]["id"], b,
-        "the body that ARRIVED first owns the shared line: {r:#?}"
+        m[0]["id"], a,
+        "the body that ARRIVED last owns the shared line: {r:#?}"
+    );
+}
+
+/// EVERY HIT NAMES ITS SOURCE (#816): a line of an answer's kept thinking is `thinking`,
+/// the answer's own text `answer`, a reply row's line `reply` with `from`/`verb`, any
+/// other row `message` with its sender; each with the row's `role` and `ts`. Nothing is
+/// filtered, and the newest row comes first, a row's thinking before its text.
+#[tokio::test]
+async fn grep_labels_every_hit_newest_first() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "greplabel").await;
+    let asked = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "user", "content": "which field holds the name?",
+               "attributes": {"source": "cli"}}),
+    )
+    .await;
+    let answered = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "assistant", "content": "the field is name",
+               "thinking": "maybe the field is persona\nor title"}),
+    )
+    .await;
+    let replied = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "user", "content": "[reply to 77 · notes read]\nfield: name"}),
+    )
+    .await;
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "grep", "query": "field"}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    let m = r["matches"].as_array().unwrap();
+    let got: Vec<(Value, Value, Value)> = m
+        .iter()
+        .map(|h| (h["id"].clone(), h["kind"].clone(), h["line"].clone()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (json!(replied), json!("reply"), json!(2)),
+            (json!(answered), json!("thinking"), json!(1)),
+            (json!(answered), json!("answer"), json!(1)),
+            (json!(asked), json!("message"), json!(1)),
+        ],
+        "{r:#?}"
+    );
+    assert_eq!(r["total"], 4, "{r:#?}");
+    // a reply names who replied and with which verb
+    assert_eq!((&m[0]["from"], &m[0]["verb"], &m[0]["role"]), (&json!("notes"), &json!("read"), &json!("user")));
+    assert_eq!(m[0]["text"], "field: name");
+    // the thinking line is the model's own deliberation, labeled so
+    assert_eq!(m[1]["text"], "maybe the field is persona");
+    assert_eq!(m[1]["role"], "assistant");
+    assert!(m[1].get("from").is_none() && m[2].get("from").is_none(), "{r:#?}");
+    // a message from someone else names its sender
+    assert_eq!(m[3]["from"], "cli");
+    // every hit carries its row's stamp, whole seconds
+    assert!(m.iter().all(|h| h["ts"].as_i64().is_some_and(|t| t > 0)), "{r:#?}");
+    // the labels sit between the address and the text
+    assert_eq!(
+        m[0].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["id", "line", "kind", "role", "ts", "from", "verb", "text"]
     );
 }
 

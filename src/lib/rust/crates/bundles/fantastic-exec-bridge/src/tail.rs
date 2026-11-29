@@ -1,7 +1,8 @@
 //! `tail` / `grep` — a job's output SO FAR. A pipe job's
 //! stdout and stderr land in `status` only when it ends; while it runs, a caller
 //! reads the live line ring: the last lines, or the lines matching a regex, each
-//! `{n, stream, line}`. A PTY job's one stream is its ring, split into lines.
+//! `{n, stream, line}` (a `grep` hit: `{line, stream, text}`, the matched text and
+//! its line number). A PTY job's one stream is its ring, split into lines.
 //! Python `exec_bridge.tools._tail` / `_grep`.
 
 use crate::jobs::{self, Job};
@@ -56,6 +57,12 @@ fn row(r: &(u64, String, String)) -> Value {
     json!({"n": r.0, "stream": r.1, "line": r.2})
 }
 
+/// A `grep` hit (#816): the matched `text` and its source, the `line` (the job's line
+/// number) and the `stream` it was printed on — the shape every `grep` hit has.
+fn hit(r: &(u64, String, String)) -> Value {
+    json!({"line": r.0, "stream": r.1, "text": r.2})
+}
+
 /// `tail {job_id, lines, stream}` — the last lines a job has printed so far.
 pub fn tail_reply(owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> Value {
     let n = lines as usize;
@@ -105,7 +112,7 @@ pub fn grep_reply(owner: &AgentId, a: &verbs::Grep) -> Value {
     json!({
         "job_id": jid.id.0,
         "status": job.status,
-        "matches": hits[hits.len().saturating_sub(n)..].iter().map(|r| row(r)).collect::<Vec<_>>(),
+        "matches": hits[hits.len().saturating_sub(n)..].iter().map(|r| hit(r)).collect::<Vec<_>>(),
         "total": hits.len(),
         "scanned": rows.len(),
         "dropped": dropped,
