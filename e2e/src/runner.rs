@@ -157,13 +157,23 @@ pub fn check_registry(all: &[TestCase], reg: &Registry) -> Vec<String> {
         }
     }
     for (rel, _) in reg {
-        if !dirs.contains(rel) {
+        if !dirs.contains(rel) && !is_python_twin(&crate::repo_root().join(rel)) {
             out.push(format!("{rel}: probe.rs, but its test.yaml does not declare runner: probe.rs"));
         }
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// A probe that is the Rust TWIN of a test still run by `run.py`: its dir keeps a
+/// `test.yaml` / `scenario.yaml` pointing at the Python runner, until the twin is validated
+/// (the canvas phase) and the Python goes. The launcher does not run it (only
+/// `runner: probe.rs` tests are loaded); `fantastic-e2e probe <dir>` does.
+/// A dir is a twin only when its Python is still beside the `probe.rs`: a `probe.py`
+/// (with its `test.yaml`) or a scenario (`scenario.yaml`, run by `runners/*.py`).
+fn is_python_twin(d: &std::path::Path) -> bool {
+    (d.join("test.yaml").is_file() && d.join("probe.py").is_file()) || d.join("scenario.yaml").is_file()
 }
 
 /// `kernel.yaml` still describes what the probe declares it builds.
@@ -711,6 +721,20 @@ mod tests {
         let orphan = check_registry(&[], &REG[..1]);
         assert!(orphan[0].contains("does not declare runner: probe.rs"));
         assert_eq!(check_endpoints(&all[1..2], &REG).len(), 1);
+    }
+
+    #[test]
+    fn a_twin_needs_its_python_beside_it() {
+        let d = oslayer::mkdtemp("e2e-unit-twin-").unwrap();
+        assert!(!is_python_twin(&d));
+        std::fs::write(d.join("test.yaml"), "id: x\n").unwrap();
+        assert!(!is_python_twin(&d), "a test.yaml alone is no twin");
+        std::fs::write(d.join("probe.py"), "").unwrap();
+        assert!(is_python_twin(&d));
+        let s = oslayer::mkdtemp("e2e-unit-twin-").unwrap();
+        std::fs::write(s.join("scenario.yaml"), "id: x\n").unwrap();
+        assert!(is_python_twin(&s));
+        let _ = (std::fs::remove_dir_all(d), std::fs::remove_dir_all(s));
     }
 
     #[test]

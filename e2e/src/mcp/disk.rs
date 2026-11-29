@@ -128,6 +128,47 @@ pub fn store_rows(store: &Path) -> crate::Result<Vec<Value>> {
     Ok(out)
 }
 
+/// The AI store's rows between two timestamps (`doc.ts`): their count, by kind, the busiest
+/// calls and the settle outcomes (E65's load report).
+///
+/// # Errors
+/// A `memory.db` that cannot be read.
+pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<Value> {
+    let Some(db) = open_ro(store)? else { return Err(format!("row_stats: no store at {}", store.display()).into()) };
+    let w = "json_extract(doc,'$.ts') BETWEEN ?1 AND ?2";
+    let txt = |v: Option<String>| v.unwrap_or_else(|| "None".to_string());
+    let rows: i64 = db.query_row(&format!("select count(*) from rows where {w}"), [after_ts, before_ts], |r| r.get(0))?;
+    let mut by_kind = Vec::new();
+    let mut st = db.prepare(&format!("select json_extract(doc,'$.kind'), count(*) from rows where {w} group by 1 order by 2 desc"))?;
+    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))? {
+        let (k, c) = r?;
+        by_kind.push(serde_json::json!([k, c]));
+    }
+    let mut top_calls = Vec::new();
+    let mut st = db.prepare(&format!(
+        "select json_extract(doc,'$.agent') a, json_extract(doc,'$.verb') v, count(*) c from rows where {w} and json_extract(doc,'$.kind')='call' group by 1,2 order by 3 desc limit 12"
+    ))?;
+    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
+        let (a, v, c) = r?;
+        top_calls.push(format!("{} {}: {c}", txt(a), txt(v)));
+    }
+    let mut top_settled = Vec::new();
+    let mut st = db.prepare(&format!(
+        "select json_extract(doc,'$.settled'), count(*) from rows where {w} and json_extract(doc,'$.kind')='settle' group by 1 order by 2 desc limit 6"
+    ))?;
+    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<rusqlite::types::Value>>(0)?, r.get::<_, i64>(1)?)))? {
+        let (x, c) = r?;
+        let x = match x {
+            Some(rusqlite::types::Value::Integer(i)) => i.to_string(),
+            Some(rusqlite::types::Value::Real(f)) => f.to_string(),
+            Some(rusqlite::types::Value::Text(t)) => t,
+            _ => "None".to_string(),
+        };
+        top_settled.push(format!("{x}: {c}"));
+    }
+    Ok(serde_json::json!({"rows": rows, "by_kind": by_kind, "top_calls": top_calls, "top_settled": top_settled}))
+}
+
 /// Rows in the store, of `agent` when one is named.
 ///
 /// # Errors
@@ -190,4 +231,33 @@ pub fn load_scenario(dir: &Path) -> crate::Result<Value> {
 #[must_use]
 pub fn files_under(dir: &Path) -> Vec<PathBuf> {
     crate::oslayer::walk(dir).into_iter().filter(|p| p.is_file()).collect()
+}
+
+#[cfg(test)]
+mod row_stats_tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_counted_and_grouped_between_two_timestamps() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-rowstats-").unwrap();
+        let f = d.join("memory.db");
+        let db = Connection::open(&f).unwrap();
+        db.execute("create table rows (owner text, doc text)", []).unwrap();
+        for doc in [
+            r#"{"ts": 5, "kind": "call", "agent": "a", "verb": "go"}"#,
+            r#"{"ts": 6, "kind": "call", "agent": "a", "verb": "go"}"#,
+            r#"{"ts": 7, "kind": "settle", "settled": "ok"}"#,
+            r#"{"ts": 99, "kind": "call", "agent": "z", "verb": "late"}"#,
+        ] {
+            db.execute("insert into rows values ('o', ?1)", [doc]).unwrap();
+        }
+        drop(db);
+        let v = row_stats(&d, 0.0, 10.0).unwrap();
+        assert_eq!(v["rows"], 3);
+        assert_eq!(v["by_kind"], serde_json::json!([["call", 2], ["settle", 1]]));
+        assert_eq!(v["top_calls"], serde_json::json!(["a go: 2"]));
+        assert_eq!(v["top_settled"], serde_json::json!(["ok: 1"]));
+        assert!(row_stats(&d.join("nodir"), 0.0, 1.0).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

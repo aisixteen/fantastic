@@ -108,6 +108,14 @@ pub fn require_env(var: &str) -> crate::Result<String> {
     }
 }
 
+/// An OPTIONAL tuning knob (a count, a duration, a switch), never a host or a key: the value
+/// when it is set and non-empty. The probe picks what an unset knob means; a URL or a key is
+/// read through [`Ctx::endpoint`] / [`require_env`] instead.
+#[must_use]
+pub fn knob(var: &str) -> Option<String> {
+    std::env::var(var).ok().filter(|v| !v.is_empty())
+}
+
 /// The probe PROCESS: run `probe` on a fresh runtime, print its verdict, and
 /// return the exit code. Asked to stop (the launcher's hard stop), it stops every
 /// kernel it booted and exits 143.

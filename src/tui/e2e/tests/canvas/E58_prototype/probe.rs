@@ -1,0 +1,212 @@
+//! E58 prototype — from an empty canvas an AI makes a script, the exec agent that
+//! runs it and the UI wired both ways; then changes it. Scored by clicking.
+//!
+//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
+//! until the canvas phase validates this one; run it by hand with
+//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E58_prototype`.
+
+use fantastic_e2e::browser::dev_surface::{click_button, frame_eval, texts};
+use fantastic_e2e::browser::rig::{ask, say, wait_quiet, Rig};
+use fantastic_e2e::cdp::Page;
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
+
+pub const PROBE: Probe = Probe { id: "prototype", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const ASK: &str = "Prototype a ticker: a script printing an increasing counter, one line a second; an exec agent that may run exactly that script; one panel with Start and Stop and a live log of the script's lines.";
+const CHANGE: &str = "Change it: count by 10 instead, and show the last value big in its own panel.";
+
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `[int(n) for n in re.findall(r"(?<![\w.])(\d{1,7})(?![\w.])", text)]`: each maximal run of
+/// 1-7 digits with no word character or dot on either side.
+fn numbers(text: &str) -> Vec<i64> {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if !cs[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cs.len() && cs[i].is_ascii_digit() {
+            i += 1;
+        }
+        let before_ok = start == 0 || !(word(cs[start - 1]) || cs[start - 1] == '.');
+        let after_ok = i >= cs.len() || !(word(cs[i]) || cs[i] == '.');
+        if i - start <= 7 && before_ok && after_ok {
+            out.push(cs[start..i].iter().collect::<String>().parse().unwrap_or(0));
+        }
+    }
+    out
+}
+
+async fn bodies(pg: &Page) -> Result<Vec<String>> {
+    Ok(frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
+}
+
+async fn top(pg: &Page) -> Result<i64> {
+    Ok(numbers(&texts(pg).await?).into_iter().max().unwrap_or(0))
+}
+
+/// The page's largest number grows by ≥ 2 within `secs`.
+async fn grows(pg: &Page, secs: f64) -> Result<bool> {
+    let start = top(pg).await?;
+    for _ in 0..(secs * 2.0) as u64 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if top(pg).await? >= start + 2 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// After a 3 s grace, the largest number holds for 5 s.
+async fn still(pg: &Page) -> Result<bool> {
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let a = top(pg).await?;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    Ok(top(pg).await? == a)
+}
+
+/// Three successive multiples of 10 seen OVER TIME (a panel may show only the latest
+/// value, so they need not be on the page at once).
+async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
+    let mut seen: BTreeSet<i64> = BTreeSet::new();
+    for _ in 0..(secs * 2.0) as u64 {
+        seen.extend(numbers(&texts(pg).await?).into_iter().filter(|n| *n > 0 && n % 10 == 0));
+        if seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))) {
+            return Ok(true);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Ok(false)
+}
+
+/// A panel showing ONE number, a multiple of 10 (a label beside it is fine; a log has many).
+async fn big(pg: &Page) -> Result<bool> {
+    for b in bodies(pg).await? {
+        let nums: Vec<i64> = b.lines().filter(|l| !l.trim().is_empty() && l.trim().chars().all(|c| c.is_ascii_digit())).filter_map(|l| l.trim().parse().ok()).collect();
+        if nums.len() == 1 && nums[0] > 0 && nums[0] % 10 == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn made_script(rig: &Rig, t0: SystemTime) -> Vec<String> {
+    fantastic_e2e::oslayer::walk(&rig.proj)
+        .into_iter()
+        .filter(|p| p.is_file())
+        .filter_map(|p| {
+            let rel = p.strip_prefix(&rig.proj).ok()?.to_path_buf();
+            let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|m| m >= t0);
+            (fresh && !rel.components().any(|c| c.as_os_str() == ".fantastic")).then(|| rel.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+fn exec_agents(rig: &Rig) -> Vec<Value> {
+    fantastic_e2e::oslayer::walk(&rig.proj.join(".fantastic").join("agents"))
+        .into_iter()
+        .filter(|f| f.file_name().is_some_and(|n| n == "agent.yaml"))
+        .map(|f| fantastic_e2e::browser::canvas::yaml_or_empty(&f))
+        .filter(|r| r["handler_module"] == "exec_bridge.tools")
+        .collect()
+}
+
+/// Python's `str(x)` of an `allowed` list, as far as a name lookup needs it.
+fn allowed_text(e: &Value) -> String {
+    match &e["allowed"] {
+        Value::Array(a) => a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect::<Vec<_>>().join(", "),
+        Value::Null if e.get("allowed").is_none() => String::new(),
+        Value::Null => "None".into(),
+        v => v.to_string(),
+    }
+}
+
+async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Value)> {
+    let mut r = Map::new();
+    let lim = |k: &str| rig.limits[k].as_f64().unwrap_or(0.0);
+    let (p1, p2, quiet) = (lim("pass1_seconds"), lim("pass2_seconds"), lim("quiet_seconds"));
+    let rp = rig.page(1900, 1100, &[]).await?;
+    // pass 1: its limit, less pass 2 and both passes' clicks
+    let (done1, said1) = ask(rig, &rp, 250, 300, ASK, rig.budget(p1, p2 + 90.0), quiet).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let scripts = made_script(rig, t0);
+    let names: Vec<String> = scripts.iter().map(|s| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+    let execs = exec_agents(rig);
+    r.insert("script_written".into(), json!(!scripts.is_empty()));
+    // `allowed` is regexes (`ticker\.py`): unescape before looking for the name
+    r.insert("exec_runs_it".into(), json!(execs.iter().any(|e| names.iter().any(|n| allowed_text(e).replace('\\', "").contains(n.as_str())))));
+    let start = click_button(&rp, "start", 8.0).await?;
+    r.insert("start_clicked".into(), json!(start));
+    // RAPID: an effect is waited for only when its click landed
+    let counts = start && grows(&rp, 20.0).await?;
+    r.insert("counts".into(), json!(counts));
+    let stop = click_button(&rp, "stop", 8.0).await?;
+    r.insert("stop_clicked".into(), json!(stop));
+    // it STOPS only if it counted first — holding still never started is no stop
+    r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
+    say(&rp, CHANGE, 0).await?;
+    let done2 = wait_quiet(&rp, rig.budget(p2, 45.0), quiet, 0).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let start2 = click_button(&rp, "start", 8.0).await?;
+    r.insert("start2_clicked".into(), json!(start2));
+    r.insert("counts_by_10".into(), json!(start2 && by_ten(&rp, 30.0).await?));
+    r.insert("big_value".into(), json!(big(&rp).await?));
+    click_button(&rp, "stop", 8.0).await?;
+    rig.close_page(rp).await?;
+    let info = json!({"pass1_quiet": done1, "pass2_quiet": done2, "scripts": scripts,
+        "execs": execs.iter().map(|e| json!({"id": e["id"], "allowed": e["allowed"]})).collect::<Vec<_>>(), "answer1": said1});
+    Ok((r, info))
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, true)?;
+    if let Some(why) = rig.plug_or_refusal()? {
+        return Ok(rig.finish(false, &why));
+    }
+    rig.build(&[], None).await?;
+    let record = rig.plug_record();
+    rig.make_home(Some(&record), "plug")?;
+    rig.init(&[], &[], false).await?;
+    let t0 = SystemTime::now();
+    let res = drive(&mut rig, t0).await;
+    rig.stop().await;
+    let (checks, info) = res?;
+    rig.summary.insert("checks".into(), Value::Object(checks.clone()));
+    for (k, v) in info.as_object().into_iter().flatten() {
+        rig.summary.insert(k.clone(), v.clone());
+    }
+    println!("info: {info}");
+    let ok = checks.values().all(fantastic_e2e::value::truthy);
+    let marks: Vec<String> = checks.iter().map(|(k, v)| format!("{k}={}", if fantastic_e2e::value::truthy(v) { "✓" } else { "✗" })).collect();
+    Ok(rig.finish(ok, &marks.join(" ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_standalone_runs_of_up_to_seven_digits() {
+        assert_eq!(numbers("tick 10, 20.\n30"), vec![10, 30]);
+        assert_eq!(numbers("v1.2 x5 a_7 12345678 1234567 (8)"), vec![1_234_567, 8]);
+        assert_eq!(numbers("3.5"), Vec::<i64>::new());
+        assert_eq!(numbers("7"), vec![7]);
+    }
+
+    #[test]
+    fn allowed_is_searched_unescaped() {
+        let e = json!({"allowed": ["^python ticker\\.py$"]});
+        assert!(allowed_text(&e).replace('\\', "").contains("ticker.py"));
+    }
+}

@@ -1,0 +1,167 @@
+//! E63 prompt_file — `prompt.md` in the `prompt_file` bridge's own folder
+//! (`.fantastic/agents/user/agents/prompt_file/`), the project's system block:
+//!
+//! a) a fresh project SEEDS it with ai_core's default block as placeholders
+//!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
+//!    pass's system block is the default one (who it is, the tree, the how-tos)
+//!    and the rules;
+//! b) a canvas AI names it (`system_prompt_file: {bridge: prompt_file, path:
+//!    prompt.md}`) and reads it through the bridge, as itself;
+//! c) an EDIT of the file is the block from the next pass on — no restart; the
+//!    placeholders are still filled (its own id), the replaced default is gone.
+//!
+//! The model is the shared vLLM mock (`mocks::Mock`): it records each request and answers
+//! "ok" to everything in plain text (a pass ends).
+//!
+//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
+//! until the canvas phase validates this one; run it by hand with
+//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E63_prompt_file`.
+
+use fantastic_e2e::browser::canvas::yaml_or_empty;
+use fantastic_e2e::browser::rig::{open_chat, say, Rig};
+use fantastic_e2e::mocks::{Mock, Request};
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::value::truthy;
+use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::time::Duration;
+
+pub const PROBE: Probe = Probe { id: "prompt_file", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const MARK: &str = "CUSTOM-SYS-63";
+
+fn as_text(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// What the mock saw, per pass: the request's system block and its newest message beside it
+/// (a plain answer starts the runtime's no-call reminders, passes of their own, so "the
+/// next request" may be one of those — a pass is found by what it answers).
+fn seen(mock: &Mock) -> Vec<(String, String)> {
+    pairs(&mock.passes())
+}
+
+fn pairs(passes: &[Request]) -> Vec<(String, String)> {
+    passes
+        .iter()
+        .filter_map(|p| {
+            let msgs = p.body_or_empty()["messages"].as_array().cloned().unwrap_or_default();
+            let (first, last) = (msgs.first()?, msgs.last()?);
+            (first["role"] == "system").then(|| (as_text(&first["content"]), as_text(&last["content"])))
+        })
+        .collect()
+}
+
+async fn passes(mock: &Mock, secs: f64, n: usize) -> bool {
+    for _ in 0..((secs * 2.0) as u64) {
+        if seen(mock).len() >= n {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    false
+}
+
+/// The index of the first request from `start` on answering `words`.
+async fn pass_of(mock: &Mock, secs: f64, words: &str, start: usize) -> Option<usize> {
+    for _ in 0..((secs * 2.0) as u64) {
+        let hit = {
+            let s = seen(mock);
+            (start..s.len()).find(|i| s[*i].1.contains(words))
+        };
+        if hit.is_some() {
+            return hit;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    None
+}
+
+fn head(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
+    let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
+    let prompt = rig.proj.join(".fantastic/agents/user/agents/prompt_file/prompt.md");
+    let rp = rig.page(1600, 1000, &[]).await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // a) seeded, the default layout
+    let seeded = if prompt.exists() { std::fs::read_to_string(&prompt)? } else { String::new() };
+    r.insert("seeded".into(), json!(seeded.starts_with("{self}\n\n{howto}\n\n## Building here\n") && seeded.contains("create_agent")));
+    open_chat(rig, &rp, 400, 300).await?;
+    say(&rp, "hello", 0).await?;
+    r.insert("pass1".into(), json!(passes(mock, secs, 1).await));
+    let s1 = seen(mock).first().map(|p| p.0.clone()).unwrap_or_default();
+    info.insert("pass1".into(), json!(head(&s1, 300)));
+    r.insert("pass1_default".into(), json!(s1.contains("You are `") && s1.contains("## Reaching other agents") && !s1.contains("{self}") && s1.contains("## Building here")));
+    // b) the AI names the file
+    let rec = fantastic_e2e::oslayer::walk(&rig.proj.join(".fantastic").join("agents"))
+        .into_iter()
+        .filter(|f| f.file_name().is_some_and(|n| n == "agent.yaml"))
+        .map(|f| yaml_or_empty(&f))
+        .find(|x| x["handler_module"] == "ai_chat.tools") // the chat names the file; its provider is another agent (#615)
+        .unwrap_or_else(|| json!({}));
+    info.insert("ai".into(), rec["id"].clone());
+    r.insert("ai_names_file".into(), json!(rec["file_bridge_id"] == "prompt_file" && rec["system_prompt_file"] == "prompt.md"));
+    let klog = std::fs::read(rig.proj.join(".fantastic").join("cli").join("kernel.log"))?;
+    r.insert("records_persist".into(), json!(!String::from_utf8_lossy(&klog).contains("persist through 'prompt_file' failed")));
+    // c) an edit is the block on the next pass: the pass that answers "again"
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let before = seen(mock).len();
+    std::fs::write(&prompt, format!("{MARK} — you are on a test canvas.\n\n{{self}}\n"))?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    say(&rp, "again", 0).await?;
+    let at = pass_of(mock, secs, "again", before).await;
+    r.insert("pass2".into(), json!(at.is_some()));
+    let s2 = at.map(|i| seen(mock)[i].0.clone()).unwrap_or_default();
+    info.insert("pass2".into(), json!(head(&s2, 300)));
+    let id = rec["id"].as_str().unwrap_or("?");
+    r.insert("pass2_edited".into(), json!(s2.starts_with(MARK) && s2.contains(&format!("You are `{id}`")) && !s2.contains("## Reaching other agents")));
+    rig.close_page(rp).await?;
+    Ok(())
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.build(&["vllm"], None).await?;
+    // the model: the shared vLLM mock, answering "ok" to everything (a pass ends)
+    let mock = Mock::vllm("stub").await?;
+    mock.set_responder(|_| Some("ok".to_string()));
+    // the saved set-up: every count named, so nothing is read from the (stub) server
+    let record = json!({"handler_module": "vllm_backend.tools", "endpoint": mock.url(), "model": "stub",
+                        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    rig.make_home(Some(&record), "plug")?;
+    rig.init(&[], &[], false).await?;
+    let (mut r, mut info) = (Map::new(), Map::new());
+    let res = drive(&mut rig, &mock, &mut r, &mut info).await;
+    rig.stop().await;
+    res?;
+    let ok = r.values().all(truthy);
+    let failed: Vec<&str> = r.iter().filter(|(_, v)| !truthy(v)).map(|(k, _)| k.as_str()).collect();
+    rig.summary.insert("checks".into(), Value::Object(r.clone()));
+    rig.summary.insert("info".into(), Value::Object(info));
+    let note = if ok { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) };
+    Ok(rig.finish(ok, &note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fantastic_e2e::mocks::Kind;
+
+    fn pass(body: Value) -> Request {
+        Request { method: "POST".into(), path: "/v1/chat/completions".into(), headers: Default::default(), body: Some(body), raw: Vec::new(), key: None, kind: Kind::Pass, answered: 200, reply: None }
+    }
+
+    #[test]
+    fn a_pass_is_kept_by_its_system_block_and_newest_message() {
+        let got = pairs(&[
+            pass(json!({"messages": [{"role": "system", "content": "SYS"}, {"role": "user", "content": "hi"}, {"role": "user", "content": [{"type": "text", "text": "x"}]}]})),
+            pass(json!({"messages": [{"role": "user", "content": "no system"}]})),
+            pass(json!("not a map")),
+        ]);
+        assert_eq!(got, vec![("SYS".to_string(), json!([{"type": "text", "text": "x"}]).to_string())]);
+    }
+}

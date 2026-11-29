@@ -211,9 +211,9 @@ async fn operator_checks(spec: &KernelSpec, work: &Path, name: &str, c: &mut Che
     let order: Vec<&String> = rf.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| ["runtime", "env", "version"].contains(&k.as_str())).collect();
     c.need(order == ["runtime", "env", "version"], format!("key order runtime → env → version: {order:?}"));
     c.need(rf["runtime"] == name, format!("runtime = {name}: {}", rf["runtime"]));
-    let want_env = std::env::var("FANTASTIC_ENV").unwrap_or_else(|_| "host".into());
+    let want_env = fantastic_e2e::probe::knob("FANTASTIC_ENV").unwrap_or_else(|| "host".into());
     c.need(rf["env"] == want_env.as_str(), format!("env from $FANTASTIC_ENV (default host): {}", rf["env"]));
-    let want_ver = std::env::var("FANTASTIC_VERSION").map_or(Value::Null, Value::from);
+    let want_ver = fantastic_e2e::probe::knob("FANTASTIC_VERSION").map_or(Value::Null, Value::from);
     c.need(rf["version"] == want_ver, format!("version from $FANTASTIC_VERSION (default null): {}", rf["version"]));
     c.need(rf["persistence"] == json!({"provider": "records"}), format!("persistence names the seeded record store: {}", rf["persistence"]));
     c.need(rf["guid"].as_str().is_some_and(|g| g.len() >= 16), format!("a guid minted at boot: {}", rf["guid"]));

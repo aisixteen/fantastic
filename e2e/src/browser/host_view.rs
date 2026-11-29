@@ -1,0 +1,58 @@
+//! Read the page's inline read-only views (store, scheduler): their rows as text
+//! (`_lib/host_view.py`).
+//!
+//! The views mount straight into a canvas cell (not an iframe) as `.ro-view.<name> .body`,
+//! one `div` per row; the header carries the `⟳ refresh` button.
+
+use crate::cdp::Page;
+use serde_json::Value;
+use std::time::Duration;
+
+/// The text of every row of the `name` view (`store`, `scheduler`), whitespace trimmed.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn lines(pg: &Page, name: &str) -> crate::Result<Vec<String>> {
+    let got = pg.js(&format!("[...document.querySelectorAll('.ro-view.{name} .body > div')].map(d => d.textContent.trim())")).await?;
+    Ok(got.as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or("").to_string()).collect())
+}
+
+/// Whether some row of the view satisfies `want` (a function of the row's text) within `secs`.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn until_line(pg: &Page, name: &str, want: impl Fn(&str) -> bool, secs: f64) -> crate::Result<bool> {
+    for _ in 0..((secs * 5.0) as u64) {
+        if lines(pg, name).await?.iter().any(|t| want(t)) {
+            return Ok(true);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(false)
+}
+
+/// Press the view's `⟳ refresh`.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn refresh(pg: &Page, name: &str) -> crate::Result<bool> {
+    pg.js_true(&format!("(() => {{ const b = document.querySelector('.ro-view.{name} button.refresh'); if (!b) return false; b.click(); return true; }})()")).await
+}
+
+/// Keep what the view showed in the summary (its first 20 rows).
+pub fn shown(info: &mut serde_json::Map<String, Value>, name: &str, rows: &[String]) {
+    info.insert(name.to_string(), Value::Array(rows.iter().take(20).map(|r| Value::String(r.clone())).collect()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shown_keeps_twenty_rows() {
+        let mut info = serde_json::Map::new();
+        let rows: Vec<String> = (0..30).map(|i| i.to_string()).collect();
+        shown(&mut info, "store", &rows);
+        assert_eq!(info["store"].as_array().unwrap().len(), 20);
+    }
+}
