@@ -2,16 +2,19 @@
 
 Tests that spend **real model passes**. Nothing that spends a pass runs
 automatically and nothing should: no pytest collection, no `npm test`, and CI runs
-only the FREE tests (`costs: free`, no model — `run.py --only-free`, on Linux,
-macOS and Windows; see `.github/workflows/ci.yml`). The paid ones exist to answer
+only the FREE tests (`costs: free`, no model — `--only-free`, on Linux,
+macOS and Windows; see `.github/workflows/build.yml`). The paid ones exist to answer
 one question a unit test cannot — *can a model, given only this substrate's own
 self-description, actually use it?*
 
 ```
 e2e/
-  run.py                the launcher: picks a backend, runs N tests in parallel
+  Cargo.toml, src/      the Rust harness (#779): the launcher `fantastic-e2e` and its lib
+                        (kernel host, ws/REST, mocks, fixtures, meter, AI drive loop, MCP,
+                        TUI, CDP) — DESIGN.md
+  run.py                the Python launcher, kept only for the tests not yet ported
   backends/             THE PLUG — which model, reached how (ollama|responses|vllm|anthropic)
-  helpers/              the shared machinery: bootstrap · proxy reader · AI connector · verdict
+  helpers/              the Python machinery the unported tests still use
   preflight.py          free, instant: would a run fail for a reason that is not the substrate?
   tests/<group>/<id>/   one folder per test
   runs/<stamp>/         per-test logs (gitignored — they carry model output)
@@ -24,15 +27,28 @@ Every test owns its directory, and every directory has the same shape:
 | file | what it is |
 |---|---|
 | `README.md` | what this test proves, and how to run it alone |
-| `kernel.yaml` | the agent roster it builds — **checked against `probe.py` before every run** |
-| `test.yaml` | limits and knobs; backend-agnostic by construction |
-| `probe.py` | the runner |
-| `probe.rs` | *(a test ported to Rust, #779: `runner: probe.rs` in its `test.yaml`)* the runner, compiled into the Rust launcher — [`DESIGN.md`](DESIGN.md) |
+| `kernel.yaml` | the agent roster it builds — **checked against the probe's declared roster before every run** |
+| `test.yaml` | limits and knobs; backend-agnostic by construction; `runner: probe.rs` for a ported test |
+| `probe.rs` | the runner, compiled into the Rust launcher by its directory — [`DESIGN.md`](DESIGN.md) |
+| `probe.py` | *(a test not yet ported)* the Python runner, run by `run.py` |
 | `selftest.py` | *(where it exists)* the same fixture driven by a scripted actor, no model |
 
-Adding a test is adding a directory. There is no central list to forget. While the
-port runs, `run.py` runs the `probe.py` tests and skips the `probe.rs` ones; the Rust
-launcher runs those: `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free`.
+Adding a test is adding a directory. There is no central list to forget.
+
+**The port (#779) is in progress.** Each launcher runs only its own tests and skips
+the other's:
+
+| launcher | runs | command (from the repo root) |
+|---|---|---|
+| Rust `fantastic-e2e` | every test with `runner: probe.rs` | `cargo run --manifest-path e2e/Cargo.toml --locked -- [flags]` |
+| Python `run.py` | the `probe.py` tests not yet ported | `cd src/lib/python && uv run python ../../../e2e/run.py [flags]` |
+
+Both take the same flags (`--group`, `--id`, `--only-free`, `--lanes`, `--shard i/n`)
+and the same environment (`BACKEND`, the plug variables below, `E2E_METER`), and both
+write the same `runs/<stamp>/` layout, verdict lines and `SUMMARY.txt`. Run one
+launcher at a time on a machine: each stops stray kernels it finds, including the
+other's. The commands below show `run.py`; for a ported test, use the Rust form with
+the same flags and env. Done when `run.py` and `helpers/` are gone.
 
 ## The two axes: what is measured vs. what answers
 
@@ -173,7 +189,14 @@ CI builds them once per OS and runs the free suite on exactly those:
 cd src/lib/python
 uv run python ../../../e2e/build.py --out /tmp/e2e-art --profile release
 E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release uv run python ../../../e2e/run.py --only-free
+E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path ../../../e2e/Cargo.toml --locked -- --only-free
 ```
+
+The kernels are staged under `e2e/dist/` with the `scenario-probes` feature (the
+probe bundles such as `user_probe.tools` live only there), and a stamp newer than the
+sources skips restaging. A kernel built by hand (`scripts/build/rust.sh` without that
+feature) and left there fails every probe-bundle test with "not installed in this
+kernel": delete `e2e/dist` and the next run restages.
 
 ## No guessed defaults
 
