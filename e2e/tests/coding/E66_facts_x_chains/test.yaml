@@ -11,6 +11,4 @@ limits:
   idle_seconds: 60
   max_passes: 100
   no_progress_passes: 32
-  pass_chars: 60000
-  pass_seconds: 300
 env: {E2E_WINDOW: "32000"}  # 32k ONLY: a multi-root test needs room; at 12k the model loses every deliverable

@@ -12,6 +12,4 @@ limits:
   idle_seconds: 120
   max_passes: 120
   no_progress_passes: 0
-  pass_chars: 120000
-  pass_seconds: 600
 env: {FANTASTIC_AI_SEND_TIMEOUT: "600"}

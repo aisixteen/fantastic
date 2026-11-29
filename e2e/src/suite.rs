@@ -13,18 +13,17 @@ use std::path::{Path, PathBuf};
 pub const ROOTS: [&str; 2] = ["e2e/tests", "src/tui/e2e/tests"];
 /// The runner a ported test declares.
 pub const RUST_RUNNER: &str = "probe.rs";
-/// The think budget every test runs with (`backends.THINK_BUDGET`); an explicit
-/// `MAX_TOKENS` in the environment wins.
+/// The think budget every test runs with — the suite's ONE constant: `ai::backends`
+/// builds its records from this, never from a copy. An explicit `MAX_TOKENS` in the
+/// environment wins.
 pub const THINK_BUDGET: u64 = 65_536;
 /// Groups whose tests drive a headless Chrome.
 pub const CHROME_GROUPS: [&str; 3] = ["canvas", "home", "canvas_user"];
 /// A test's declared limits → the env its probe reads.
-pub const LIMIT_ENV: [(&str, &str); 5] = [
+pub const LIMIT_ENV: [(&str, &str); 3] = [
     ("idle_seconds", "IDLE"),
     ("max_passes", "MAX_PASSES"),
     ("no_progress_passes", "NO_PROGRESS"),
-    ("pass_chars", "PASS_CHARS"),
-    ("pass_seconds", "PASS_SECONDS"),
 ];
 
 /// One runnable cell of the suite.
@@ -383,12 +382,12 @@ mod tests {
 
     #[test]
     fn limits_become_env() {
-        let t = case("t", json!({"limits": {"idle_seconds": 60, "pass_seconds": 180, "other": 1}, "env": {}}));
+        let t = case("t", json!({"limits": {"idle_seconds": 60, "max_passes": 7, "other": 1}, "env": {}}));
         let e = t.limit_env();
         assert_eq!(e["IDLE"], "60");
-        assert_eq!(e["PASS_SECONDS"], "180");
+        assert_eq!(e["MAX_PASSES"], "7");
         assert!(e.contains_key("MAX_TOKENS"));
-        assert!(!e.contains_key("MAX_PASSES"));
+        assert!(!e.contains_key("NO_PROGRESS"));
         assert_eq!(t.hard_stop_secs(), 900);
         assert_eq!(case("t", json!({"hard_stop_minutes": 2})).hard_stop_secs(), 120);
     }

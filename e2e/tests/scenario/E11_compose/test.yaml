@@ -1,0 +1,14 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key or a
+# backend name — those live in e2e/backends/. The scenario itself (task, roster,
+# grants, what must become true) is DATA, beside this file: `scenario.yaml`.
+id: compose
+group: scenario
+title: composed + computed + stored — the answer cannot come from weights
+runner: probe.rs
+runtimes: [rust]
+costs: passes
+# `compute` is `exec_bridge` on every runtime: start a background job, then poll
+# `status` until it ends and `tail` its output — that takes more passes than a single call.
+limits:
+  max_passes: 24
+  idle_seconds: 240

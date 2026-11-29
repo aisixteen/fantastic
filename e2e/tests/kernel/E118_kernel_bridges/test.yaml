@@ -10,4 +10,3 @@ muted: "#763: cross-kernel peers wait for the peer design"
 costs: free
 limits:
   idle_seconds: 120
-  pass_seconds: 300

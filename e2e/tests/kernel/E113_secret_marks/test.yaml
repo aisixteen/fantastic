@@ -8,4 +8,3 @@ runtimes: [rust]
 costs: free
 limits:
   idle_seconds: 60
-  pass_seconds: 180

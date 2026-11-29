@@ -1,0 +1,12 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key or a
+# backend name — those live in e2e/backends/. The scenario itself (task, roster,
+# grants, what must become true) is DATA, beside this file: `scenario.yaml`.
+id: dialog
+group: scenario
+title: it DISCOVERS an unnamed peer from the tree and really acts on it
+runner: probe.rs
+runtimes: [rust]
+costs: passes
+limits:
+  max_passes: 10
+  idle_seconds: 100

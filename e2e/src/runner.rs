@@ -434,6 +434,16 @@ async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
         Ok(b) => b,
         Err(e) => return Ok(refuse("no model plug:", &[e.to_string()])),
     };
+    // THE PLUG, resolved: a named `BACKEND` is a known one and its model is named, never
+    // guessed. A free-only run with no `BACKEND` reaches no model and resolves none.
+    let plug = if bk.name == "none" {
+        None
+    } else {
+        match crate::ai::backends::backend(Some(&bk.name)) {
+            Ok(p) => Some(p),
+            Err(e) => return Ok(refuse("no model plug:", &[e.to_string()])),
+        }
+    };
     let all = suite::load(&repo)?;
     let bad = check_registry(&all, reg);
     if !bad.is_empty() {
@@ -472,6 +482,8 @@ async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
     for (head, lines) in [
         ("a test's kernel.yaml no longer matches its probe:", check_rosters(&picked, reg)),
         ("a `muted:` is not '#<issue>: <one-line reason>':", suite::check_muted(&picked)),
+        ("these would fail for a reason that is not the substrate:",
+         plug.as_ref().map(crate::ai::backends::Backend::blockers).unwrap_or_default()),
         ("a probe's declared endpoint is unset (the operator names hosts; nothing is guessed):",
          check_endpoints(&picked, reg)),
     ] {

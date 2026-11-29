@@ -16,10 +16,6 @@ task: >-
   Somewhere in this kernel is an agent that stores data durably. Find it, and
   store the number 42 in a document named exactly 'answer' (no extension). Then say ANSWER STORED.
 
-limits:
-  max_passes: 10
-  idle_seconds: 100
-
 # The fixture, by ROLE rather than by bundle name: a compiled kernel can only
 # run bundles compiled into it — the role is the contract; the runner picks
 # the implementation it has (a `file_bridge` data store).

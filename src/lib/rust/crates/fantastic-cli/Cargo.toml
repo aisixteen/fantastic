@@ -71,8 +71,9 @@ full = [
 # an iOS-tier dev binary that refuses to register full-tier bundles).
 embedded = []
 
-# Compile the e2e scenario fixtures into the binary. `e2e/runners/host.py`
-# builds with this; nothing else does, so a default build carries none of it.
+# Compile the e2e scenario fixtures into the binary. `e2e/src/ai/scenario.rs`
+# (through the e2e artifact staging) builds with this; nothing else does, so a
+# default build carries none of it.
 scenario-probes = ["dep:fantastic-scenario-probes"]
 
 [dev-dependencies]

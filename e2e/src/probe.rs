@@ -94,6 +94,20 @@ impl Ctx {
     }
 }
 
+/// A variable the operator names (a key, a name): the value, or an error naming the
+/// variable when it is unset or empty. THE ONLY way a probe reads the environment — no
+/// default is possible, so no host or key can be guessed (`clippy.toml` bans `env::var`
+/// in the probe crate). A URL is read through [`Ctx::endpoint`] instead.
+///
+/// # Errors
+/// The variable is unset or empty.
+pub fn require_env(var: &str) -> crate::Result<String> {
+    match std::env::var(var) {
+        Ok(v) if !v.is_empty() => Ok(v),
+        _ => Err(format!("{var} is unset: the operator names it, nothing is guessed").into()),
+    }
+}
+
 /// The probe PROCESS: run `probe` on a fresh runtime, print its verdict, and
 /// return the exit code. Asked to stop (the launcher's hard stop), it stops every
 /// kernel it booted and exits 143.

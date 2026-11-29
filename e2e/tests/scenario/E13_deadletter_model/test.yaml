@@ -1,0 +1,12 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key or a
+# backend name — those live in e2e/backends/. The scenario itself (task, roster,
+# grants, what must become true) is DATA, beside this file: `scenario.yaml`.
+id: deadletter
+group: scenario
+title: a flaky call is retried by the kernel and mourned by the ledger
+runner: probe.rs
+runtimes: [rust]
+costs: passes
+limits:
+  max_passes: 14
+  idle_seconds: 150

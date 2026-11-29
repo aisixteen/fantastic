@@ -1,0 +1,8 @@
+# NO GUESSED ENDPOINTS, BY CONSTRUCTION. A probe reads a host or a key only through
+# `Ctx::endpoint` (declared in its `Probe`) or `probe::require_env`: both refuse a
+# missing variable and neither takes a default. Raw `env::var` is therefore banned; the
+# lib (`src/lib.rs`) allows it for its own plumbing (limits, paths, the launcher).
+disallowed-methods = [
+    { path = "std::env::var", reason = "read the environment through Ctx::endpoint or probe::require_env (no default can be written)" },
+    { path = "std::env::var_os", reason = "read the environment through Ctx::endpoint or probe::require_env (no default can be written)" },
+]

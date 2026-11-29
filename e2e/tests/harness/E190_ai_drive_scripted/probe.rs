@@ -1,0 +1,284 @@
+//! harness/ai_drive — the model-side harness's drive loop, on a SCRIPTED model. NO MODEL.
+//!
+//! A local OpenAI-compatible server ([`fantastic_e2e::ai::scripted`]) answers each pass
+//! from a script; the kernel's own `ai_chat.tools` chat (ai_core), completing through a
+//! `vllm_backend` provider, on the PACKAGED rust host runs the chain; every call from the
+//! test goes through `web_rest`. What the harness's `connect` + `drive` do is measured
+//! with the text the script wrote — the same loop a real model runs through, so a model
+//! run spends its passes on the model, not on the harness:
+//!
+//!   1. a chain that ends: a `write` call, then `done` — two passes counted from the
+//!      agent's rows, two distinct calls, the file on disk with exactly the bytes, the
+//!      chain's end named (`CHAIN ENDED … (the model called done)`), no trip, and the
+//!      backend probed nothing (every field the plug needs is SET);
+//!   2. `MAX_PASSES`: a model that reads a new file every pass is cut at the cap;
+//!   3. `NO_PROGRESS`: a model that repeats ONE call is cut after that many passes with
+//!      no new distinct call;
+//!   4. a FAILED pass (HTTP 500, no retry budget) is seen off the agent's own status
+//!      events and cuts the run, though no pass ever landed;
+//!   5. a shared scenario (`dialog`) played by that model: the state it names is scored
+//!      from the agents themselves — the scripted model that writes the document passes,
+//!      the one that only SAYS it did fails (its refusal, which echoes the run's random
+//!      temp dir, is not a document that could hold the answer); `user_actions` (the
+//!      human's proposal pressed twice, the desk sells once), `ledger` (one named
+//!      dispense repeated is one coin) and `compose` (the compute role boots, no digest
+//!      no pass) ride the same scripted model.
+
+use fantastic_e2e::ai::backends::Backend;
+use fantastic_e2e::ai::connect::{connect, ConnectOpts};
+use fantastic_e2e::ai::drive::{drive, DriveOpts};
+use fantastic_e2e::ai::passes::later_pending;
+use fantastic_e2e::ai::proxy::{distinct_calls, Limits};
+use fantastic_e2e::ai::scenario;
+use fantastic_e2e::mocks::{Kind, Mock, Opts, Provider, DONE};
+use fantastic_e2e::ai::wire::{self, HOME};
+use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::verdict::{Checks, Outcome};
+use fantastic_e2e::{lines, oslayer, Result};
+use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+pub const PROBE: Probe = Probe { id: "ai_drive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const MODEL: &str = "mock-scripted";
+const DONE_CALL: &str = DONE;
+
+fn send_call(target: &str, payload: &str) -> String {
+    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{payload}</payload>\n</call>")
+}
+
+/// The scripted model of `f`: pass number `n` (0-based) answers `f(n)`.
+async fn model(f: impl Fn(usize) -> String + Send + Sync + 'static) -> Result<Mock> {
+    let m = Mock::start_with(Provider::Vllm, MODEL, Opts { pace: PACE, ..Opts::default() }).await?;
+    let n = AtomicUsize::new(0);
+    m.set_responder(move |_| Some(f(n.fetch_add(1, Ordering::SeqCst))));
+    Ok(m)
+}
+
+/// The plug a scripted model is reached through: every field the backend would
+/// otherwise probe is SET (endpoint, model, window, kv slots), so a probe of the
+/// server is a bug.
+fn plug(url: &str) -> Backend {
+    let mut b = Backend::new("vllm", "vllm_backend.tools", MODEL);
+    for (k, v) in [
+        ("endpoint", json!(url)),
+        ("max_tokens", json!(4096)),
+        ("context_window", json!(262_144)),
+        ("kv_slots", json!(4)),
+        ("kv_overflow", json!("evict")),
+    ] {
+        b.extra.insert(k.into(), v);
+    }
+    b
+}
+
+/// One drive of the scripted model `m` through a fresh AI `aid` on `k`.
+struct Run {
+    capped: String,
+    passes: usize,
+    said: String,
+    trips: Vec<String>,
+    asked: usize,
+    probed: Vec<String>,
+}
+
+/// How long a scripted pass takes: a model thinks for seconds, and a script that loops at
+/// wire speed floods the kernel with passes before the loop's one-second poll can cut it.
+const PACE: Duration = Duration::from_millis(400);
+
+async fn drive_case(
+    k: &HostKernel,
+    aid: &str,
+    m: Mock,
+    limits: Limits,
+    record: Map<String, Value>,
+) -> Result<Run> {
+    let mut can = Map::new();
+    can.insert("files".into(), lines::all());
+    let mut conn = connect(
+        k,
+        &plug(&m.url()),
+        ConnectOpts { can, agent_id: Some(aid.into()), limits: Some(limits), record },
+    )
+    .await?;
+    let capped = drive(k, &mut conn, "Do the work.", DriveOpts::default()).await?;
+    let said = conn.said(k).await?;
+    let run = Run { capped, passes: conn.passes(), said, trips: conn.trips(), asked: m.pass_count(), probed: m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect() };
+    conn.close();
+    // the pair goes with its case: a chain a cap cut keeps asking its (now closed) server
+    for id in [aid.to_string(), format!("{aid}_prov")] {
+        let r = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": id})).await?;
+        if r["error"].is_string() {
+            println!("  ** delete {id}: {r} **");
+        }
+    }
+    Ok(run)
+}
+
+fn limits(max_passes: u64, no_progress: u64) -> Limits {
+    Limits { idle: 60.0, max_passes, no_progress, ..Limits::default() }
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let rt = runtime(&ctx.runtime)?;
+    let spec = ensure_runtime(&ctx.repo, &rt)?;
+    let work = oslayer::mkdtemp(&format!("{rt}_ai_drive_"))?;
+    let mut c = Checks::new();
+    let out = steps(&spec, &work, &ctx, &rt, &mut c).await;
+    let _ = std::fs::remove_dir_all(&work);
+    out?;
+    Ok(c.outcome(&rt))
+}
+
+async fn steps(spec: &KernelSpec, work: &std::path::Path, ctx: &Ctx, rt: &str, c: &mut Checks) -> Result<()> {
+    let mut k = HostKernel::boot(spec, work).await?;
+    let out = cases(&k, work, c).await;
+    k.close().await;
+    out?;
+    scenarios(spec, ctx, rt, c).await
+}
+
+async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result<()> {
+    let made = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "create_agent", "parent_id": HOME, "id": "files", "handler_module": "file_bridge.tools",
+               "allow": ["."], "root": "."}),
+    )
+    .await?;
+    c.need(made["id"] == "files", format!("create files: {made}"));
+
+    // 1 · a chain that ends
+    println!("\n── 1 · a chain that ends ──");
+    let bytes = "KITE-E190\n\"quoted\" & <raw>";
+    let write = send_call("files", &format!("<type>write</type><path>out.txt</path><bytes>{bytes}</bytes>"));
+    let r = drive_case(
+        k,
+        "ai_end",
+        model(move |n| if n == 0 { format!("Writing it.\n{write}") } else { format!("All finished: the file is written.\n{DONE_CALL}") })
+        .await?,
+        limits(40, 32),
+        Map::new(),
+    )
+    .await?;
+    c.need(r.capped.starts_with("CHAIN ENDED") && r.capped.contains("(the model called done)"), format!("1: the chain's end is named: {}", r.capped));
+    c.need(r.passes == 2, format!("1: two passes counted from the agent's rows: {}", r.passes));
+    c.need(distinct_calls(std::slice::from_ref(&r.said)) == 2, "1: two distinct calls in what the model said");
+    c.need(std::fs::read_to_string(work.join("out.txt")).is_ok_and(|t| t == bytes), "1: the file holds exactly the bytes of the call");
+    c.need(r.trips.is_empty(), format!("1: no trip: {:?}", r.trips));
+    c.need(r.asked == 2 && r.probed.is_empty(), format!("1: the server saw 2 passes and no probe: {} {:?}", r.asked, r.probed));
+    c.need(!later_pending("ai_end"), "1: nothing scheduled holds the chain open");
+
+    // 2 · MAX_PASSES: new work every pass, never done
+    println!("\n── 2 · MAX_PASSES ──");
+    let r = drive_case(
+        k,
+        "ai_max",
+        model(|n| send_call("files", &format!("<type>read</type><path>f{n}.txt</path>")))
+            .await?,
+        limits(3, 0),
+        Map::new(),
+    )
+    .await?;
+    c.need(r.capped == "MAX_PASSES=3", format!("2: cut at the pass cap: {:?}", r.capped));
+    c.need(r.passes >= 3, format!("2: at least the capped passes landed: {}", r.passes));
+    c.need(distinct_calls(std::slice::from_ref(&r.said)) >= 3, "2: each pass was a NEW call (so not NO_PROGRESS)");
+
+    // 3 · NO_PROGRESS: one call, repeated
+    println!("\n── 3 · NO_PROGRESS ──");
+    let same = send_call("files", "<type>read</type><path>same.txt</path>");
+    let r = drive_case(k, "ai_stale", model(move |_| same.clone()).await?, limits(0, 3), Map::new()).await?;
+    c.need(r.capped == "NO_PROGRESS=3 passes with no new call", format!("3: cut for no new call: {:?}", r.capped));
+    c.need(distinct_calls(std::slice::from_ref(&r.said)) == 1 && r.passes >= 4, format!("3: one distinct call over {} passes", r.passes));
+
+    // 4 · a failed pass
+    println!("\n── 4 · a failed pass ──");
+    let mut record = Map::new();
+    record.insert("transport_retries".into(), json!(0));
+    let refuse = model(|_| String::new()).await?;
+    refuse.error(500, None, None);
+    let r = drive_case(k, "ai_fail", refuse, limits(0, 0), record).await?;
+    c.need(r.capped.starts_with("RUNAWAY PASS — pass failed:"), format!("4: a failed pass cuts the run: {:?}", r.capped));
+    c.need(r.passes == 0, format!("4: no pass ever landed: {}", r.passes));
+    Ok(())
+}
+
+async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Result<()> {
+    let sc = scenario::load(&ctx.repo.join("e2e/tests/scenario/E10_dialog"))?;
+    // 5a · the model WRITES the document: the scenario holds
+    println!("\n── 5a · the scenario, the model does the work ──");
+    let write = send_call("yaml_store", "<type>write</type><path>answer</path><bytes>42</bytes>");
+    let m = model(move |n| if n == 0 { write.clone() } else { format!("ANSWER STORED\n{DONE_CALL}") }).await?;
+    let out = scenario::play(&sc, rt, spec, &plug(&m.url()), 30.0).await?;
+    c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5a: the scenario holds when the document is written: {out:?}"));
+    c.need(m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>().is_empty(), format!("5a: no probe of the server: {:?}", m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>()));
+    // 5b · the model only SAYS it did: scored from the store, never the prose
+    println!("\n── 5b · the scenario, the model only says it ──");
+    let m = model(|_| format!("ANSWER STORED\n{DONE_CALL}")).await?;
+    let out = scenario::play(&sc, rt, spec, &plug(&m.url()), 8.0).await?;
+    c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5b: a model that says it stored the answer, without calling, fails: {out:?}"));
+    // 5c · the human's double click: the proposal is read off the human, pressed twice
+    // with the id the model minted, and the desk sells once
+    println!("\n── 5c · user_actions: proposed, clicked twice, bought once ──");
+    let ua = scenario::load(&ctx.repo.join("e2e/tests/scenario/E14_user_actions"))?;
+    let inquiry = send_call(
+        "user",
+        "<type>inquiry</type><kind>confirm</kind><text>buy one rocket?</text>\
+         <action><target>purchase</target><payload><type>buy</type><item>rocket</item></payload><id>ROCKET-1</id></action>",
+    );
+    let m = model(move |n| if n == 0 { inquiry.clone() } else { DONE_CALL.to_string() }).await?;
+    let out = scenario::play(&ua, rt, spec, &plug(&m.url()), 30.0).await?;
+    c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5c: pressed twice with the model's id, the desk sold once: {out:?}"));
+    // the same scenario, a model that never proposes: no press, no pass
+    let m = model(|_| DONE_CALL.to_string()).await?;
+    let out = scenario::play(&ua, rt, spec, &plug(&m.url()), 5.0).await?;
+    c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5c: a model that proposes nothing fails: {out:?}"));
+
+    // 5d · the ledger: one named dispense repeated is ONE coin
+    println!("\n── 5d · ledger: a repeated call with one name is one coin ──");
+    let lg = scenario::load(&ctx.repo.join("e2e/tests/scenario/E12_ledger"))?;
+    let dispense = send_call("dispenser", "<type>dispense</type><job>alpha</job>").replace("</routing>", "<id>alpha</id></routing>");
+    let coin = send_call("yaml_store", "<type>write</type><path>coin</path><bytes>{'receipt': 'r', 'match': true}</bytes>");
+    let m = model(move |n| match n {
+            0 | 1 => dispense.clone(),
+            2 => coin.clone(),
+            _ => DONE_CALL.to_string(),
+        })
+    .await?;
+    let out = scenario::play(&lg, rt, spec, &plug(&m.url()), 30.0).await?;
+    c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5d: two named dispenses, one coin, the document filed: {out:?}"));
+
+    // 5e · deadletter: one call carrying a retries budget runs the flaky pump again by
+    // itself; the kernel's retry counts on the plant's own tally
+    println!("\n── 5e · deadletter: the kernel retries, the plant's tally shows it ──");
+    let dl = scenario::load(&ctx.repo.join("e2e/tests/scenario/E13_deadletter_model"))?;
+    let with_retries = |verb: &str| send_call("plant", &format!("<type>{verb}</type>")).replace("</routing>", "<retries>3</retries></routing>");
+    let (pump, valve) = (with_retries("pump"), with_retries("valve"));
+    let report = send_call("yaml_store", "<type>write</type><path>report</path><bytes>{'pump': 'ok', 'valve': {'status': 'failed', 'attempts': 4}}</bytes>");
+    let m = model(move |n| match n {
+            0 => pump.clone(),
+            1 => valve.clone(),
+            2 => report.clone(),
+            _ => DONE_CALL.to_string(),
+        })
+    .await?;
+    let out = scenario::play(&dl, rt, spec, &plug(&m.url()), 40.0).await?;
+    c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5e: three pump runs from one call, the report filed: {out:?}"));
+
+    // 5f · compose: its roster (a compute role with the runner's interpreter) boots, and a
+    // model that computes nothing fails on the digest it cannot know
+    println!("\n── 5f · compose: the compute role boots; a model that computes nothing fails ──");
+    let cp = scenario::load(&ctx.repo.join("e2e/tests/scenario/E11_compose"))?;
+    let m = model(|_| format!("DONE\n{DONE_CALL}")).await?;
+    let out = scenario::play(&cp, rt, spec, &plug(&m.url()), 5.0).await?;
+    c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5f: no digest, no pass: {out:?}"));
+
+    // 5g · a scenario's role no compiled kernel plays is named, not guessed
+    let mut odd = sc.clone();
+    odd["roster"] = json!([{"role": "teleporter", "id": "t"}]);
+    let out = scenario::play(&odd, rt, spec, &plug("http://127.0.0.1:9/v1"), 1.0).await?;
+    c.need(out == Outcome::Skip(format!("{rt} cannot play ['teleporter']")), format!("5g: an unplayable role is a named skip: {out:?}"));
+    Ok(())
+}

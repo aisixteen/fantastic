@@ -6,7 +6,7 @@
 //! `finish_reason:"stop"` and an empty delta, with `stream_options.include_usage` a
 //! usage-only chunk (`choices: []`), then `data: [DONE]`.
 
-use super::{halves, split_think, sse, Inner, Probed, Wire};
+use super::{frames, halves, split_think, sse, Inner, Probed, Wire};
 use super::hex;
 use serde_json::{json, Value};
 
@@ -79,7 +79,7 @@ pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64, thinki
     let (think, answer) = if thinking { split_think(text) } else { (String::new(), text.to_string()) };
     let mut out = vec![chunk(json!({"role": "assistant", "content": ""}), Value::Null)];
     out.extend(halves(&think).into_iter().map(|t| chunk(json!({"reasoning_content": t}), Value::Null)));
-    out.extend(halves(&answer).into_iter().map(|t| chunk(json!({"content": t}), Value::Null)));
+    out.extend(frames(&answer, m.opts.frame_chars).into_iter().map(|t| chunk(json!({"content": t}), Value::Null)));
     out.push(chunk(json!({}), json!("stop")));
     if req["stream_options"]["include_usage"].as_bool().unwrap_or(false) {
         // the usage-only final chunk: EMPTY choices, then `usage`

@@ -1,0 +1,13 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key or a
+# backend name — those live in e2e/backends/. The scenario itself (task, roster,
+# grants, what must become true) is DATA, beside this file: `scenario.yaml`.
+id: ledger
+group: scenario
+title: the double-fire trap — one coin, proven twice
+runner: probe.rs
+runtimes: [rust]
+costs: passes
+muted: "#722: no pre-minted ids — a double spend is guarded only by an id the model writes and reuses exactly, which a model cannot be trusted to do (TBD)"
+limits:
+  max_passes: 14
+  idle_seconds: 150

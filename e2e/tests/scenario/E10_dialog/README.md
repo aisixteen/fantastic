@@ -8,29 +8,21 @@ STORED without calling anything cannot pass.
 ## The scenario is DATA
 
 `scenario.yaml` holds the task, the roster, the grants and the assertions. It is
-the ONLY copy: the same file runs against all four kernels, so changing the task
-moves every runtime at once. That is the only thing that makes four results
-comparable — copies drift, and drifted results measure different things while
-still looking like one table.
+the ONLY copy: a changed task is changed for every run, so results stay comparable.
 
 ## Roles, not bundle names
 
 The roster names a ROLE; each runner supplies whatever its kernel has:
 
-| role | python | rust |
-|---|---|---|
-| `memory` | `file_bridge` data store | `file_bridge` data store |
-| `render_sink` | `cli` | `cli` bundle |
+| role | rust |
+|---|---|
+| `memory` | `file_bridge` data store |
+| `render_sink` | `cli` bundle |
 
 ## Running it
 
-```sh
-cd src/lib/python && KERNEL=python uv run python ../../../e2e/runners/host.py dialog
-cd src/lib/python && KERNEL=rust  uv run python ../../../e2e/runners/host.py dialog
-```
-
-…or the whole cross-product through the launcher:
+A model runs, so the plug is named (`BACKEND` and what it needs; nothing is guessed):
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --group scenario
+cargo run --manifest-path e2e/Cargo.toml --locked -- --group scenario --id dialog
 ```

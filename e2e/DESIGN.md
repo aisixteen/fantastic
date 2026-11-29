@@ -40,6 +40,47 @@ Every wait is bounded: one deadline covers a whole call (the POST and its settle
 a watch read takes its own bound. A kernel is stopped with `HostKernel::close().await`;
 `Drop` does the same stop off the runtime's workers.
 
+## The model side (`src/ai/`, wave 3a)
+
+What a probe needs to put a MODEL in the loop of a spawned kernel, and to score it. The
+Python helpers it replaces stay until the last unported test stops importing them.
+
+| module | what | Python twin |
+|---|---|---|
+| `backends` | the plug: `backend(name)`, the record, `blockers()` (what an unset variable would break), `anthropic_endpoint_problem`; the think budget is `suite::THINK_BUDGET`, the one constant | `backends/__init__.py` |
+| `connect` | the AI PAIR (provider + chat), its lines, the dead-chain watch; the human, a hand, a relay | `helpers/ai.py` |
+| `drive` | send the task, follow the chain to its end: `MAX_PASSES`, `NO_PROGRESS`, the cancel of what is live | `helpers/ai.py:drive` |
+| `passes` | an AI's passes off its own `status` events (never polled), `ChainEnd`, `QuietWatch`, `at_work` | `helpers/ai.py` |
+| `transcript` / `memstore` / `wire` | what the model said, from the agent's rows in the memory store; the leg's reads | `helpers/transcript.py`, `helpers/memory.py`, `helpers/host/wire.py` |
+| `proxy` | the limits, distinct-call progress, the box print | `helpers/proxy.py` |
+| `toolparse` / `grammar` | the kernel's call grammar, to read what the model called (the harness never links the product; cases copied from `fantastic-ai-core/src/tool_parse`) | `ai_core/tool_parse.py`, `grammar.py` |
+| `ctx_score` / `mem_probe` | scoring a run by what the MODEL did; the memory group's fixture | `helpers/ctx_score.py`, `helpers/mem_probe.py` |
+| `scenario` | a shared scenario (`scenario.yaml` beside its `probe.rs`) played against the kernel | `runners/host.py` |
+| `sse` | a raw wire to an operator-named endpoint (TLS: rustls) | `helpers/sse.py` |
+
+One owner each: the scripted model is `mocks` (`Opts::pace` makes a pass take time), a
+chat's lines on its provider and on `creds` are `fixtures::provider` / `fixtures::get`, a
+nonce is `fixtures::token_hex`, an agent's events are `fixtures::passes::Watch` (a
+`Passes` follower taps it), the interpreter is `pyexec::python`.
+
+Over a wire there is no provider to wrap, so the numbers come from the agent's rows. The
+Python per-pass caps (`pass_chars`, `pass_seconds`, the `Watch` tripwires) never fired on a
+spawned kernel and are gone; the kernel's own limits stay. A poll (`dump`, `ps`) is bounded
+at 30 s and a failed one counts as nothing seen.
+
+NO GUESSED ENDPOINTS, BY CONSTRUCTION. A probe reads a host only through `Ctx::endpoint`
+(declared in its `Probe`, refused when unset) and a key or name only through
+`probe::require_env`; neither takes a default. `clippy.toml` bans `env::var` in the probe
+crate (the bin), so a fallback cannot be written; the lib allows it for its own plumbing.
+
+Dependencies added for it (patch versions as in `src/Cargo.lock`): `tokio-rustls` 0.26.5 and
+`webpki-roots` 1.0.10 (`ai::sse`, the one client that reaches a host the harness did not
+spawn, https included), `sha2` 0.10.9 (the digest of a scenario's per-run nonce).
+
+`harness/ai_drive` is the free measure of all of it: a scripted model through the
+PACKAGED kernel (pass counting, the chain's end after `done`, the caps, a failed pass, and
+the shared scenarios scored from the agents' own state).
+
 ## Kept byte-compatible (the rig's scripts read these)
 
 - The verdict line `\nE2E-VERDICT: PASS|FAIL — note`, `E2E-SKIP: reason`. A probe that
@@ -73,7 +114,7 @@ a watch read takes its own bound. A kernel is stopped with `HostKernel::close().
   - Ctrl-C stops every lane.
 - The env it sets:
   - per test: the yaml `env:`, `RUNTIME=<rt>` per runtime cell, the limits table
-    (`IDLE`, `MAX_PASSES`, `NO_PROGRESS`, `PASS_CHARS`, `PASS_SECONDS`), `MAX_TOKENS`,
+    (`IDLE`, `MAX_PASSES`, `NO_PROGRESS`), `MAX_TOKENS`,
     `E2E_RUN_DIR`;
   - per run: `E2E_EXCLUDE_RUNTIME`, `E2E_METER_URL`;
   - from `E2E_ARTIFACTS`: `FANTASTIC_BIN`, `FANTASTIC_TUI_RIG`, `FANTASTIC_HOME_HOST`,

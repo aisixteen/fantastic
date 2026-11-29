@@ -6,6 +6,9 @@
 //! its `test.yaml` id; the runner checks the two agree before anything runs.
 //! Nothing here reads a probe's source: the file's PRESENCE is the registration.
 
+// the build script reads cargo's own variables
+#![allow(clippy::disallowed_methods)]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

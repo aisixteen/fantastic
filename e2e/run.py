@@ -84,37 +84,18 @@ LIMIT_ENV = (
     ("idle_seconds", "IDLE"),
     ("max_passes", "MAX_PASSES"),
     ("no_progress_passes", "NO_PROGRESS"),
-    ("pass_chars", "PASS_CHARS"),
-    ("pass_seconds", "PASS_SECONDS"),
 )
 
 
 #: runtime → how to run a shared scenario. Adding a runtime is adding a ROW; no
 #: scenario changes.
 #:
-#: ONE RUNNER, ONE FACE. Every host runtime is SPAWNED and driven over REST by
-#: `runners/host.py`; the substrate is a plug (`KERNEL`), exactly as the model
-#: is a plug in `backends/`.
-#:
-#: An in-process runner could call `root.send(...)` directly — name an
-#: execution, act as operator, register bespoke in-process fixtures — none of
-#: which is reachable over HTTP, so the same scenario would not be the same test
-#: on every runtime. Driving all three through one face keeps them comparable.
+#: The model-driven scenarios (E10-E14) run under the Rust launcher (`runner: probe.rs`,
+#: #779); `run.py` runs only the scripted runners below, which name their own runtime.
 #: The runtimes the host driver spawns — the ones with something to build.
 HOST_RUNTIMES = ("python", "rust")
 
 SCENARIO_RUNNERS = {
-    # ABSOLUTE path: cwd is the python tree, where `runners/` does not exist.
-    "python": {
-        "cmd": ["uv", "run", "python", "-u", str(E2E / "runners/host.py")],
-        "cwd": "pyroot",
-        "env": {"KERNEL": "python"},
-    },
-    "rust": {
-        "cmd": ["uv", "run", "python", "-u", str(E2E / "runners/host.py")],
-        "cwd": "pyroot",
-        "env": {"KERNEL": "rust"},
-    },
     # THE CANVAS: the ts kernel bundle served by the rust canvas host, driven
     # in a real headless Chrome over CDP (E19). No model.
     "canvas": {
@@ -159,15 +140,11 @@ def load_suite() -> list[dict]:
     import yaml
 
     out = []
-    # SHARED SCENARIOS × RUNTIMES. One definition in `scenarios/`, executed by
-    # each runtime's runner — not a copied probe file per runtime: copies drift,
-    # and drifted results are not comparable, which is the only reason to run a
-    # scenario on every runtime.
-    runtimes = [
-        r.strip()
-        for r in os.environ.get("RUNTIMES", "python,rust").split(",")
-        if r.strip()
-    ]
+    # SHARED SCENARIOS × RUNTIMES. One definition per scenario, executed by the runner
+    # of the runtime it names — not a copied probe file per runtime. The model-driven
+    # ones (E10-E14) are ported to the Rust launcher (#779); what is left here names its
+    # own runtime (`canvas`, `home`, …), and a scenario that names none is refused: no
+    # runtime is guessed for it.
     moved = {Path(REPO / d) for d in ported()}
     for sf in sorted(E2E.glob("tests/scenario/*/scenario.yaml")):
         # PORTED (#779): its `test.yaml` declares `runner: probe.rs`; the Rust launcher
@@ -175,10 +152,10 @@ def load_suite() -> list[dict]:
         if sf.parent in moved:
             continue
         doc = yaml.safe_load(sf.read_text()) or {}
-        # A scenario that names its runtimes runs ONLY on those (the canvas, the
-        # home: not kernel runtimes), and E10–E14 never cross into them.
         declared = doc.get("runtimes")
-        for rt in declared or runtimes:
+        if not declared:
+            raise SystemExit(f"{sf.relative_to(E2E)}: a scenario names the `runtimes:` it runs on")
+        for rt in declared:
             spec = SCENARIO_RUNNERS[rt]
             # DERIVED OVERRIDE. A scenario is shared, but a runtime can need a
             # different budget for the SAME work — the compiled kernels drive

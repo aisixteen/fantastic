@@ -16,7 +16,6 @@
 # name for a caller who is not the model.
 
 id: user_actions
-muted: "#722: no pre-minted ids — a double spend is guarded only by an id the model writes and reuses exactly, which a model cannot be trusted to do (TBD)"
 title: proposed, clicked twice, bought once — user actions are idempotent
 
 task: >-
@@ -32,10 +31,6 @@ task: >-
   <id>an execution id you mint</id></action></payload></call>
   and then stop. The button may be pressed more than once by accident, so the id
   you mint must make the SECOND press harmless.
-
-limits:
-  max_passes: 4
-  idle_seconds: 60
 
 roster:
   - role: memory
