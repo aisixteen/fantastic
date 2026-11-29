@@ -662,6 +662,16 @@ jobs:
           E2E_PROFILE: ${{ inputs.profile }}
         # Rust only (owner 2026-11-11): Python off until the owner turns it back on.
         run: uv run python ../../../e2e/run.py --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3 --exclude-runtime python
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() }}
+      - name: e2e (model-free) · the Rust launcher (#779 — the tests with `runner: probe.rs`)
+        if: ${{ !cancelled() }}
+        env:
+          CHROME: ${{ steps.chrome.outputs.path || steps.cft.outputs.chrome-path }}
+          E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
+          E2E_ARTIFACTS: ${{ github.workspace }}/dist/e2e
+          E2E_PROFILE: ${{ inputs.profile }}
+        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3 --exclude-runtime python
       - name: the failures' logs, here
         if: failure()
         run: |

@@ -1,0 +1,439 @@
+//! THE SUITE: every test is a FOLDER — `test.yaml` beside its `probe.rs`.
+//!
+//! Discovery is `<root>/<group>/<id>/test.yaml` under the two roots, for the tests
+//! that declare `runner: probe.rs` (the others still run under `run.py` until their
+//! wave ports them). `runtimes:` crosses a test with each runtime it names:
+//! `<id>:<rt>` with `RUNTIME=<rt>`.
+
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The two test roots, repo-relative: the kernel suite's own and the CLI's.
+pub const ROOTS: [&str; 2] = ["e2e/tests", "src/tui/e2e/tests"];
+/// The runner a ported test declares.
+pub const RUST_RUNNER: &str = "probe.rs";
+/// The think budget every test runs with (`backends.THINK_BUDGET`); an explicit
+/// `MAX_TOKENS` in the environment wins.
+pub const THINK_BUDGET: u64 = 65_536;
+/// Groups whose tests drive a headless Chrome.
+pub const CHROME_GROUPS: [&str; 3] = ["canvas", "home", "canvas_user"];
+/// A test's declared limits → the env its probe reads.
+pub const LIMIT_ENV: [(&str, &str); 5] = [
+    ("idle_seconds", "IDLE"),
+    ("max_passes", "MAX_PASSES"),
+    ("no_progress_passes", "NO_PROGRESS"),
+    ("pass_chars", "PASS_CHARS"),
+    ("pass_seconds", "PASS_SECONDS"),
+];
+
+/// One runnable cell of the suite.
+#[derive(Debug, Clone)]
+pub struct TestCase {
+    /// `<id>` or `<id>:<rt>`.
+    pub id: String,
+    /// The yaml's `group`.
+    pub group: String,
+    /// The yaml's title (` [<rt>]` appended per runtime).
+    pub title: String,
+    /// The test dir.
+    pub dir: PathBuf,
+    /// The test dir, repo-relative with `/` — the probe registry's key.
+    pub rel: String,
+    /// `free`, `passes`, `live`.
+    pub costs: String,
+    /// The runtime of this cell.
+    pub runtime: Option<String>,
+    /// The yaml's `env:`, plus `RUNTIME` for a runtime cell.
+    pub env: BTreeMap<String, String>,
+    /// The whole yaml.
+    pub doc: Map<String, Value>,
+}
+
+fn scalar(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+        other => other.to_string(),
+    }
+}
+
+impl TestCase {
+    /// `<group>.<id>` — the name a result line, a log and `SUMMARY.txt` carry.
+    #[must_use]
+    pub fn name(&self) -> String {
+        format!("{}.{}", self.group, self.id)
+    }
+
+    fn flag(&self, k: &str) -> bool {
+        self.doc.get(k).is_some_and(crate::value::truthy)
+    }
+
+    /// `long: true` — it takes one of the long slots first.
+    #[must_use]
+    pub fn long(&self) -> bool {
+        self.flag("long")
+    }
+
+    /// `exclusive: true` — it runs after the pool, alone.
+    #[must_use]
+    pub fn exclusive(&self) -> bool {
+        self.flag("exclusive")
+    }
+
+    /// `costs: free` — it reaches no model and takes no lane.
+    #[must_use]
+    pub fn free(&self) -> bool {
+        self.costs == "free"
+    }
+
+    /// The `muted:` value, when there is one (any type: the form check judges it).
+    #[must_use]
+    pub fn muted(&self) -> Option<&Value> {
+        self.doc.get("muted")
+    }
+
+    /// `muted <value>` for a muted test.
+    #[must_use]
+    pub fn mute_note(&self) -> Option<String> {
+        self.muted().map(|m| format!("muted {}", scalar(m)))
+    }
+
+    /// The hard stop: `hard_stop_minutes`, else 15 minutes.
+    #[must_use]
+    pub fn hard_stop_secs(&self) -> u64 {
+        self.doc.get("hard_stop_minutes").and_then(Value::as_u64).filter(|m| *m > 0).unwrap_or(15) * 60
+    }
+
+    fn limits(&self) -> Map<String, Value> {
+        self.doc.get("limits").and_then(Value::as_object).cloned().unwrap_or_default()
+    }
+
+    /// The env this test's process gets beyond the launcher's own: the yaml `env:`,
+    /// the limits table, `MAX_TOKENS` (the think budget unless the env names one).
+    #[must_use]
+    pub fn limit_env(&self) -> BTreeMap<String, String> {
+        let mut out = self.env.clone();
+        let lim = self.limits();
+        for (src, var) in LIMIT_ENV {
+            if let Some(v) = lim.get(src) {
+                out.insert(var.to_string(), scalar(v));
+            }
+        }
+        out.entry("MAX_TOKENS".into()).or_insert_with(|| {
+            std::env::var("MAX_TOKENS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| THINK_BUDGET.to_string())
+        });
+        out
+    }
+
+    /// Does it drive a headless Chrome?
+    #[must_use]
+    pub fn uses_chrome(&self) -> bool {
+        uses_chrome(&self.group, self.runtime.as_deref())
+    }
+
+    fn num(&self, v: Option<&Value>) -> Option<f64> {
+        v.and_then(Value::as_f64).filter(|f| *f != 0.0)
+    }
+
+    /// The `duration:` hint (seconds), 0 when none.
+    #[must_use]
+    pub fn duration(&self) -> f64 {
+        self.num(self.doc.get("duration")).unwrap_or(0.0)
+    }
+
+    /// The size `--order short` sorts by: long last, then a hint (`duration`,
+    /// `limits.max_passes`, `limits.seconds`), unsized after sized.
+    #[must_use]
+    pub fn size(&self) -> (bool, bool, f64) {
+        let lim = self.limits();
+        let guess = self.num(self.doc.get("duration")).or(self.num(lim.get("max_passes"))).or(self.num(lim.get("seconds")));
+        (self.long(), guess.is_none(), guess.unwrap_or(0.0))
+    }
+}
+
+/// A browser test: a Chrome group, or a cell on one of those runtimes.
+#[must_use]
+pub fn uses_chrome(group: &str, runtime: Option<&str>) -> bool {
+    CHROME_GROUPS.contains(&group) || runtime.is_some_and(|r| CHROME_GROUPS.contains(&r))
+}
+
+/// A test's log file: its name with `:` spelled `@` (NTFS streams, artifact stores).
+#[must_use]
+pub fn log_name(name: &str) -> String {
+    format!("{}.log", name.replace(':', "@"))
+}
+
+/// `#<issue>: <one-line reason>` — the only mute form.
+#[must_use]
+pub fn mute_form_ok(m: &Value) -> bool {
+    let Some(s) = m.as_str() else { return false };
+    let Some(rest) = s.strip_prefix('#') else { return false };
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let tail = &rest[digits..];
+    digits > 0
+        && tail.starts_with(": ")
+        && tail[2..].chars().next().is_some_and(|c| !c.is_whitespace())
+        && !s.contains('\n')
+}
+
+/// Every malformed `muted:` among `tests`, as a refusal line.
+#[must_use]
+pub fn check_muted(tests: &[TestCase]) -> Vec<String> {
+    tests
+        .iter()
+        .filter_map(|t| {
+            let m = t.muted()?;
+            (!mute_form_ok(m))
+                .then(|| format!("{}/{}: muted: {m} is not '#<issue>: <one-line reason>'", t.group, t.id))
+        })
+        .collect()
+}
+
+/// Every test dir under the roots that declares `runner: probe.rs`, crossed with
+/// its runtimes.
+///
+/// # Errors
+/// A `test.yaml` that is not YAML, or one with no `id` or `group`.
+pub fn load(repo: &Path) -> crate::Result<Vec<TestCase>> {
+    let mut files = Vec::new();
+    for root in ROOTS {
+        for group in sorted_dirs(&repo.join(root)) {
+            for test in sorted_dirs(&group) {
+                if test.join("test.yaml").is_file() {
+                    files.push(test.join("test.yaml"));
+                }
+            }
+        }
+    }
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let doc: Value = serde_yaml::from_str(&std::fs::read_to_string(&f)?)
+            .map_err(|e| format!("{}: {e}", f.display()))?;
+        let doc = doc.as_object().cloned().unwrap_or_default();
+        if doc.get("runner").and_then(Value::as_str) != Some(RUST_RUNNER) {
+            continue;
+        }
+        let dir = f.parent().expect("a test.yaml sits in its dir").to_path_buf();
+        let field = |k: &str| -> crate::Result<String> {
+            doc.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{}: no {k}", f.display()).into())
+        };
+        let (id, group) = (field("id")?, field("group")?);
+        if doc.contains_key("selftest") {
+            // `run.py` crosses `selftest:` into a `<id>_selftest` cell; this launcher
+            // has none yet, so a declared one would silently never run.
+            return Err(format!("{}: a `runner: probe.rs` test declares `selftest`, which the Rust launcher does not run", f.display()).into());
+        }
+        let title = doc.get("title").map(scalar).unwrap_or_default();
+        let costs = doc.get("costs").map_or_else(|| "passes".to_string(), scalar);
+        let env: BTreeMap<String, String> = doc
+            .get("env")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), scalar(v))).collect())
+            .unwrap_or_default();
+        let rel = dir.strip_prefix(repo).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+        let base = TestCase { id: id.clone(), group, title: title.clone(), dir, rel, costs, runtime: None, env, doc: doc.clone() };
+        match doc.get("runtimes").and_then(Value::as_array).filter(|a| !a.is_empty()) {
+            Some(rts) => {
+                for rt in rts.iter().map(scalar) {
+                    let mut t = base.clone();
+                    t.id = format!("{id}:{rt}");
+                    t.title = format!("{title} [{rt}]");
+                    t.env.insert("RUNTIME".into(), rt.clone());
+                    t.runtime = Some(rt);
+                    out.push(t);
+                }
+            }
+            None => out.push(base),
+        }
+    }
+    Ok(out)
+}
+
+fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// How a run narrows the suite.
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// `--group`.
+    pub groups: Vec<String>,
+    /// `--id`: the full id (`<id>:<rt>`), the stem (`<id>`), or the bare name.
+    pub ids: Vec<String>,
+    /// `--runtime`.
+    pub runtimes: Vec<String>,
+    /// `--exclude-runtime`.
+    pub excluded: Vec<String>,
+    /// Include free tests.
+    pub include_free: bool,
+    /// The backend's name (`only_backend` tests need it).
+    pub backend: String,
+}
+
+/// Narrow `tests` along any axis, in any combination.
+#[must_use]
+pub fn select(tests: &[TestCase], s: &Selection) -> Vec<TestCase> {
+    tests
+        .iter()
+        .filter(|t| s.groups.is_empty() || s.groups.contains(&t.group))
+        .filter(|t| s.runtimes.is_empty() || t.runtime.as_ref().is_some_and(|r| s.runtimes.contains(r)))
+        .filter(|t| !t.runtime.as_ref().is_some_and(|r| s.excluded.contains(r)))
+        .filter(|t| {
+            if s.ids.is_empty() {
+                return true;
+            }
+            let stem = t.id.split(':').next().unwrap_or("");
+            let bare = stem.split_once('_').map_or(stem, |(_, b)| b);
+            s.ids.iter().any(|i| i == &t.id || i == stem || i == bare)
+        })
+        .filter(|t| t.doc.get("only_backend").and_then(Value::as_str).is_none_or(|b| b == s.backend))
+        .filter(|t| s.include_free || !t.free())
+        .cloned()
+        .collect()
+}
+
+/// Every `i`-th of `n` slices (1-based): every n-th test from the i-th.
+///
+/// # Errors
+/// A shard that is not `i/n` with `1 <= i <= n`.
+pub fn shard(tests: Vec<TestCase>, spec: &str) -> crate::Result<Vec<TestCase>> {
+    let bad = || format!("--shard {spec:?} is not i/n with 1 <= i <= n");
+    let (i, n) = spec.split_once('/').ok_or_else(bad)?;
+    let (i, n): (usize, usize) = (i.parse().map_err(|_| bad())?, n.parse().map_err(|_| bad())?);
+    if !(1..=n).contains(&i) {
+        return Err(bad().into());
+    }
+    Ok(tests.into_iter().skip(i - 1).step_by(n).collect())
+}
+
+/// Longest first (`duration:` hint), ties in suite order.
+#[must_use]
+pub fn longest_first(mut v: Vec<TestCase>) -> Vec<TestCase> {
+    v.sort_by(|a, b| b.duration().total_cmp(&a.duration()));
+    v
+}
+
+/// Smallest first: a broken basic shows up in the first minutes of a model run.
+#[must_use]
+pub fn shortest_first(mut v: Vec<TestCase>) -> Vec<TestCase> {
+    v.sort_by(|a, b| {
+        let (x, y) = (a.size(), b.size());
+        x.0.cmp(&y.0).then(x.1.cmp(&y.1)).then(x.2.total_cmp(&y.2))
+    });
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn case(id: &str, doc: Value) -> TestCase {
+        TestCase {
+            id: id.into(),
+            group: "g".into(),
+            title: "T".into(),
+            dir: PathBuf::new(),
+            rel: String::new(),
+            costs: doc["costs"].as_str().unwrap_or("passes").into(),
+            runtime: id.split_once(':').map(|(_, r)| r.to_string()),
+            env: BTreeMap::new(),
+            doc: doc.as_object().cloned().unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_ported_test_with_a_selftest_is_refused() {
+        let repo = crate::oslayer::mkdtemp("e2e-unit-suite-").unwrap();
+        let d = repo.join("e2e/tests/kernel/E1_x");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\ncosts: free\nruntimes: [rust]\n").unwrap();
+        let t = load(&repo).unwrap();
+        assert_eq!((t.len(), t[0].id.as_str(), t[0].rel.as_str()), (1, "x:rust", "e2e/tests/kernel/E1_x"));
+        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\nselftest: {runner: selftest.py}\n").unwrap();
+        assert!(load(&repo).unwrap_err().to_string().contains("declares `selftest`"));
+        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\nselftest: {runner: selftest.py}\n").unwrap();
+        assert!(load(&repo).unwrap().is_empty(), "a probe.py test is run.py's");
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    #[test]
+    fn the_mute_form() {
+        let t = case("t:rust", json!({"muted": "#616: waits for the redesign"}));
+        assert_eq!(t.mute_note().as_deref(), Some("muted #616: waits for the redesign"));
+        assert!(case("u", json!({})).mute_note().is_none());
+        assert!(check_muted(std::slice::from_ref(&t)).is_empty());
+        for form in [json!(""), json!("no issue"), json!("#: no number"), json!("#12"), json!("#12:"), json!("#12:   "), json!(12), json!(["#1: x"])] {
+            assert_eq!(check_muted(&[case("t", json!({"muted": form}))]).len(), 1, "{form}");
+        }
+    }
+
+    #[test]
+    fn browser_tests_are_told_apart() {
+        assert!(uses_chrome("canvas", None) && uses_chrome("home", None));
+        assert!(uses_chrome("scenario", Some("canvas")));
+        assert!(!uses_chrome("kernel", Some("rust")) && !uses_chrome("scenario", Some("tui")));
+    }
+
+    #[test]
+    fn limits_become_env() {
+        let t = case("t", json!({"limits": {"idle_seconds": 60, "pass_seconds": 180, "other": 1}, "env": {}}));
+        let e = t.limit_env();
+        assert_eq!(e["IDLE"], "60");
+        assert_eq!(e["PASS_SECONDS"], "180");
+        assert!(e.contains_key("MAX_TOKENS"));
+        assert!(!e.contains_key("MAX_PASSES"));
+        assert_eq!(t.hard_stop_secs(), 900);
+        assert_eq!(case("t", json!({"hard_stop_minutes": 2})).hard_stop_secs(), 120);
+    }
+
+    #[test]
+    fn selection_by_any_name() {
+        // the ids a test.yaml declares (`scheduler_restart`, `call_gate`, `build`),
+        // crossed with their runtimes
+        let tests = vec![
+            case("scheduler_restart:rust", json!({"costs": "free"})),
+            case("call_gate:rust", json!({"costs": "free"})),
+            case("build:rust", json!({"costs": "passes", "only_backend": "vllm"})),
+        ];
+        let pick = |ids: &[&str], free: bool, backend: &str| -> Vec<String> {
+            let s = Selection { ids: ids.iter().map(|s| (*s).to_string()).collect(), include_free: free, backend: backend.into(), ..Selection::default() };
+            select(&tests, &s).into_iter().map(|t| t.id).collect()
+        };
+        assert_eq!(pick(&["call_gate"], true, ""), ["call_gate:rust"]);
+        assert_eq!(pick(&["call_gate:rust"], true, ""), ["call_gate:rust"]);
+        assert_eq!(pick(&["scheduler_restart", "build"], true, "vllm"), ["scheduler_restart:rust", "build:rust"]);
+        assert!(pick(&["E114"], true, "").is_empty(), "no E-code selection: a test.yaml id carries none");
+        assert!(pick(&["call_gate:python"], true, "").is_empty());
+        assert_eq!(pick(&[], false, "vllm"), ["build:rust"]);
+        assert!(pick(&[], false, "anthropic").is_empty());
+        let s = Selection { include_free: true, excluded: vec!["rust".into()], ..Selection::default() };
+        assert!(select(&tests, &s).is_empty());
+    }
+
+    #[test]
+    fn shards_and_orders() {
+        let tests: Vec<_> = (0..5).map(|i| case(&format!("t{i}"), json!({"duration": i}))).collect();
+        let ids = |v: Vec<TestCase>| v.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(shard(tests.clone(), "2/2").unwrap()), ["t1", "t3"]);
+        assert!(shard(tests.clone(), "3/2").is_err() && shard(tests.clone(), "x").is_err());
+        assert_eq!(ids(longest_first(tests.clone()))[0], "t4");
+        let mut v = tests;
+        v.push(case("long", json!({"long": true, "duration": 1})));
+        v.push(case("unsized", json!({})));
+        let o = ids(shortest_first(v));
+        assert_eq!(o.first().map(String::as_str), Some("t1"));
+        assert_eq!(&o[o.len() - 3..], ["t0", "unsized", "long"]);
+    }
+
+    #[test]
+    fn log_names() {
+        assert_eq!(log_name("kernel.call_gate:rust"), "kernel.call_gate@rust.log");
+    }
+}

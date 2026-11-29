@@ -150,6 +150,21 @@ SCENARIO_RUNNERS = {
 }
 
 
+#: The runner a test ported to the Rust launcher declares in its `test.yaml` (#779).
+RUST_RUNNER = "probe.rs"
+
+
+def ported() -> list[str]:
+    """The test dirs that declare `runner: probe.rs` — run by the Rust launcher."""
+    import yaml
+
+    return [
+        str(f.parent.relative_to(REPO))
+        for f in sorted([*E2E.glob("tests/*/*/test.yaml"), *CLI_TESTS.glob("*/*/test.yaml")])
+        if (yaml.safe_load(f.read_text()) or {}).get("runner") == RUST_RUNNER
+    ]
+
+
 def load_suite() -> list[dict]:
     """Every test is a FOLDER: its own md, its own kernel roster, its own knobs.
 
@@ -220,6 +235,10 @@ def load_suite() -> list[dict]:
     for f in sorted([*E2E.glob("tests/*/*/test.yaml"), *CLI_TESTS.glob("*/*/test.yaml")]):
         doc = yaml.safe_load(f.read_text()) or {}
         d = f.parent
+        # PORTED (#779): a test that declares `runner: probe.rs` runs under the Rust
+        # launcher (`e2e/DESIGN.md`), not here.
+        if doc.get("runner") == RUST_RUNNER:
+            continue
         # A probe that declares `runtimes:` is run ONCE PER RUNTIME, the same
         # cross-product the scenarios get. `RUNTIME` is the plug the probe reads
         # (`helpers.kernel.open_kernel`): in process for python, spawned and
@@ -826,6 +845,9 @@ async def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     logdir = E2E / "runs" / stamp
     logdir.mkdir(parents=True, exist_ok=True)
+    if moved := ported():
+        print(f"═══ {len(moved)} tests ported to the Rust launcher (runner: probe.rs), not run here:"
+              f" {' '.join(moved)}")
     print(f"═══ {len(picked)} tests · {a.lanes} lanes · {bk.name}/{bk.model}")
     print(f"═══ logs: {logdir}\n", flush=True)
 

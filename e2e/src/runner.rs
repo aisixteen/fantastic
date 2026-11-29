@@ -1,0 +1,736 @@
+//! THE LAUNCHER — run the suite, N at a time, every test its own process.
+//!
+//! The properties the Python `run.py` stated, kept:
+//!
+//! * ONE VERDICT TOKEN. A probe prints `E2E-VERDICT: PASS|FAIL`; one that prints
+//!   none is `no verdict` — never guessed into a pass.
+//! * LANES ARE A SHARED RESOURCE, for MODEL tests only: a free test (`costs: free`)
+//!   takes no lane and starts at once. `long: true` takes one of two long slots
+//!   first; a browser test one of `E2E_CHROME_LANES` slots; `exclusive: true` runs
+//!   after the pool, alone.
+//! * EVERY RUN KEEPS ITS LOG: `e2e/runs/<stamp>/<group>.<id>.log` (`:` as `@`), a
+//!   result line per test, the final table, and `SUMMARY.txt`
+//!   (`state\tname\tnote`) — the forms the rig's watchers read.
+//! * THE HARD STOP: 15 minutes (or `hard_stop_minutes`), then the lane's group is
+//!   stopped, killed 20 s later, and scored `FAIL — HARD STOP`.
+
+use crate::probe::Probe;
+use crate::suite::{self, Selection, TestCase};
+use crate::verdict::MARKER;
+use crate::{artifacts, oslayer, Result};
+use regex::Regex;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
+
+/// The probe registry: `(repo-relative test dir, its probe)`.
+pub type Registry = [(&'static str, &'static Probe)];
+
+/// Long tests share the model: at most two at once.
+pub const LONG_LANES: usize = 2;
+/// The plugs the meter can front, and the variable each reads its endpoint from.
+pub const METERED_ENDPOINT: [(&str, &str); 2] = [("vllm", "VLLM_ENDPOINT"), ("anthropic", "ANTHROPIC_ENDPOINT")];
+/// The prebuilt binaries `E2E_ARTIFACTS` hands a run, and the variable each lands in.
+pub const PREBUILT_BINS: [(&str, &str); 4] = [
+    ("FANTASTIC_BIN", "fantastic"),
+    ("FANTASTIC_TUI_RIG", "screenshot"),
+    ("FANTASTIC_HOME_HOST", "fantastic-home-host"),
+    ("FANTASTIC_EMBEDDER", "embedder"),
+];
+
+/// The command line.
+#[derive(Debug, Clone, Default)]
+pub struct Args {
+    /// `--lanes` (default `LANES`, else 6).
+    pub lanes: usize,
+    /// `--group`.
+    pub groups: Vec<String>,
+    /// `--id`.
+    pub ids: Vec<String>,
+    /// `--runtime`.
+    pub runtimes: Vec<String>,
+    /// `--exclude-runtime`.
+    pub excluded: Vec<String>,
+    /// `--free`: include free tests.
+    pub free: bool,
+    /// `--only-free`.
+    pub only_free: bool,
+    /// `--shard i/n`.
+    pub shard: Option<String>,
+    /// `--list`.
+    pub list: bool,
+    /// `--order short`.
+    pub short_first: bool,
+    /// `--dry-run`.
+    pub dry_run: bool,
+}
+
+/// The flags, as `run.py` took them.
+pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
+[--exclude-runtime R]… [--free] [--only-free] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
+       fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
+
+/// Parse the launcher's flags.
+///
+/// # Errors
+/// An unknown flag or a missing value.
+pub fn parse_args(argv: &[String]) -> Result<Args> {
+    let lanes = std::env::var("LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let mut a = Args { lanes, ..Args::default() };
+    let mut it = argv.iter();
+    while let Some(flag) = it.next() {
+        let mut val = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--lanes" => a.lanes = val()?.parse().map_err(|_| "--lanes takes a number")?,
+            "--group" => a.groups.push(val()?),
+            "--id" => a.ids.push(val()?),
+            "--runtime" => a.runtimes.push(val()?),
+            "--exclude-runtime" => a.excluded.push(val()?),
+            "--free" => a.free = true,
+            "--only-free" => a.only_free = true,
+            "--shard" => a.shard = Some(val()?),
+            "--list" => a.list = true,
+            "--dry-run" => a.dry_run = true,
+            "--order" => match val()?.as_str() {
+                "long" => a.short_first = false,
+                "short" => a.short_first = true,
+                o => return Err(format!("--order long|short, got {o:?}").into()),
+            },
+            "-h" | "--help" => return Err(USAGE.into()),
+            other => return Err(format!("unknown flag {other:?}\n{USAGE}").into()),
+        }
+    }
+    if a.lanes == 0 {
+        return Err("--lanes must be at least 1".into());
+    }
+    Ok(a)
+}
+
+/// The model plug as the launcher names it in a log head.
+#[derive(Debug, Clone)]
+pub struct Backend {
+    /// `BACKEND`, or `none` for a free-only run.
+    pub name: String,
+    /// `FANTASTIC_AI_MODEL`, or `-`.
+    pub model: String,
+}
+
+/// The plug for this run: a free-only run with no `BACKEND` names none; any run
+/// that can select a paid test must name it.
+///
+/// # Errors
+/// A run that can select a paid test with no `BACKEND`.
+pub fn backend(only_free: bool) -> Result<Backend> {
+    let name = std::env::var("BACKEND").ok().filter(|b| !b.is_empty());
+    match name {
+        None if only_free => Ok(Backend { name: "none".into(), model: "-".into() }),
+        None => Err("BACKEND must be named (or run --only-free)".into()),
+        Some(name) => Ok(Backend {
+            name,
+            model: std::env::var("FANTASTIC_AI_MODEL").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "-".into()),
+        }),
+    }
+}
+
+/// The registry and the suite agree: every `runner: probe.rs` test dir has a
+/// registered probe declaring its `test.yaml` id, and every probe's dir declares
+/// `runner: probe.rs`. (The successor of the `verdict(` grep: a probe returns its
+/// verdict by type, so the check left is that each probe plays the test it sits in.)
+#[must_use]
+pub fn check_registry(all: &[TestCase], reg: &Registry) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dirs = HashSet::new();
+    for t in all {
+        dirs.insert(t.rel.as_str());
+        let stem = t.id.split(':').next().unwrap_or("");
+        match reg.iter().find(|(rel, _)| *rel == t.rel) {
+            None => out.push(format!("{}: test.yaml declares runner: probe.rs, but no probe.rs is compiled in", t.rel)),
+            Some((_, p)) if p.id != stem => {
+                out.push(format!("{}: probe.rs plays id {:?}, test.yaml declares {stem:?}", t.rel, p.id));
+            }
+            Some(_) => {}
+        }
+    }
+    for (rel, _) in reg {
+        if !dirs.contains(rel) {
+            out.push(format!("{rel}: probe.rs, but its test.yaml does not declare runner: probe.rs"));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `kernel.yaml` still describes what the probe declares it builds.
+#[must_use]
+pub fn check_rosters(picked: &[TestCase], reg: &Registry) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for t in picked {
+        if !seen.insert(t.rel.clone()) {
+            continue;
+        }
+        let kf = t.dir.join("kernel.yaml");
+        let Some((_, p)) = reg.iter().find(|(rel, _)| *rel == t.rel) else { continue };
+        let Ok(text) = std::fs::read_to_string(&kf) else { continue };
+        let doc: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
+        let declared: Vec<(String, String, String)> = doc["roster"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|r| {
+                        let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
+                        (s("id"), s("handler_module"), s("parent_id"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let actual: Vec<(String, String, String)> =
+            p.roster.iter().map(|a| (a.id.into(), a.handler_module.into(), a.parent_id.into())).collect();
+        if declared != actual {
+            out.push(format!(
+                "{}/{}: kernel.yaml declares {} agents, probe.rs declares {}{}",
+                t.group,
+                t.id,
+                declared.len(),
+                actual.len(),
+                if declared.len() == actual.len() { " (they differ)" } else { "" }
+            ));
+        }
+    }
+    out
+}
+
+/// The declared endpoints a selection needs, unset.
+#[must_use]
+pub fn check_endpoints(picked: &[TestCase], reg: &Registry) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in picked.iter().filter(|t| t.muted().is_none()) {
+        if let Some((_, p)) = reg.iter().find(|(rel, _)| *rel == t.rel) {
+            for var in p.endpoints {
+                if !std::env::var(var).is_ok_and(|v| !v.is_empty()) {
+                    out.push(format!("{}/{}: needs {var}", t.group, t.id));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A test's endpoint through the meter: `<meter>/m/<name>` plus the endpoint's
+/// own path.
+#[must_use]
+pub fn metered_endpoint(meter: &str, name: &str, upstream: &str) -> String {
+    let after = upstream.split_once("://").map_or(upstream, |(_, r)| r);
+    let path = after.find('/').map_or("", |i| &after[i..]);
+    let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    format!("{meter}/m/{name}{path}")
+}
+
+fn origin(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    format!("{scheme}://{host}")
+}
+
+/// How one test ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdict {
+    /// `pass`, `fail`, `skip`, `no verdict`.
+    pub state: &'static str,
+    /// The verdict's note.
+    pub note: String,
+}
+
+/// Read a finished log: an `E2E-SKIP:` line is a skip; else the LAST verdict line
+/// decides; none is `no verdict` (`exit=<rc>`), which is not a fail.
+#[must_use]
+pub fn read_verdict(body: &str, rc: i32) -> Verdict {
+    let skip = Regex::new(r"(?m)^E2E-SKIP:\s*(.+)$").expect("skip pattern");
+    if let Some(c) = skip.captures(body) {
+        return Verdict { state: "skip", note: crate::value::cut(&c[1], 120) };
+    }
+    let pat = format!(r"(?m)^{}\s*(PASS|FAIL)(?:\s+—\s+(.*))?$", regex::escape(MARKER));
+    let re = Regex::new(&pat).expect("verdict pattern");
+    match re.captures_iter(body).last() {
+        Some(c) => Verdict {
+            state: if &c[1] == "PASS" { "pass" } else { "fail" },
+            note: c.get(2).map(|m| m.as_str().to_string()).unwrap_or_default(),
+        },
+        None => Verdict { state: "no verdict", note: format!("exit={rc}") },
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Done {
+    state: &'static str,
+    note: String,
+    took: f64,
+    muted: bool,
+}
+
+struct Run {
+    logdir: PathBuf,
+    e2e: PathBuf,
+    exe: PathBuf,
+    bk: Backend,
+    meter: Option<String>,
+    lanes: Semaphore,
+    long: Semaphore,
+    chrome: Semaphore,
+    results: Mutex<BTreeMap<String, Done>>,
+    running: Mutex<HashSet<u32>>,
+}
+
+fn mark(state: &str) -> &'static str {
+    match state {
+        "pass" => "PASS",
+        "fail" => "FAIL",
+        "skip" => "SKIP",
+        _ => "????",
+    }
+}
+
+async fn run_one(t: TestCase, run: Arc<Run>) {
+    let name = t.name();
+    let _long = if t.long() { Some(run.long.acquire().await.expect("long slots")) } else { None };
+    let _chrome = if t.uses_chrome() && t.muted().is_none() { Some(run.chrome.acquire().await.expect("chrome slots")) } else { None };
+    let log = run.logdir.join(suite::log_name(&name));
+    if let Some(note) = t.mute_note() {
+        let _ = std::fs::write(&log, format!("# {name} · {}\n\n{note}\n", t.title));
+        println!("  SKIP  {name:<34} {:6.0}s  {note}", 0.0);
+        run.results.lock().expect("results").insert(name, Done { state: "skip", note, took: 0.0, muted: true });
+        return;
+    }
+    // A FREE TEST TAKES NO LANE: lanes guard the model endpoint only.
+    let _lane = if t.free() { None } else { Some(run.lanes.acquire().await.expect("lanes")) };
+    let began = Instant::now();
+    let (state, note) = match spawn_and_wait(&t, &name, &log, &run).await {
+        Ok(rc) => {
+            let body = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).to_string();
+            let v = read_verdict(&body, rc);
+            (v.state, v.note)
+        }
+        Err(e) => ("no verdict", format!("launch failed: {e}")),
+    };
+    let took = began.elapsed().as_secs_f64();
+    let shown = if state == "skip" { crate::value::cut(&note, 80) } else { note.clone() };
+    println!("  {}  {name:<34} {took:6.0}s  {shown}", mark(state));
+    let _ = std::io::stdout().flush();
+    run.results.lock().expect("results").insert(name, Done { state, note, took, muted: false });
+}
+
+async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Result<i32> {
+    let mut fh = std::fs::File::create(log)?;
+    write!(fh, "# {name} · {}\n# backend={} model={}\n\n", t.title, run.bk.name, run.bk.model)?;
+    fh.flush()?;
+    let mut cmd = tokio::process::Command::new(&run.exe);
+    cmd.arg("probe")
+        .arg(&t.rel)
+        .current_dir(&run.e2e)
+        .envs(t.limit_env())
+        .env("E2E_RUN_DIR", &run.logdir)
+        .stdin(Stdio::null())
+        .stdout(fh.try_clone()?)
+        .stderr(fh.try_clone()?)
+        .kill_on_drop(false);
+    if let Some(meter) = &run.meter {
+        if let Some((_, var)) = METERED_ENDPOINT.iter().find(|(b, _)| *b == run.bk.name) {
+            if let Ok(up) = std::env::var(var) {
+                cmd.env(var, metered_endpoint(meter, name, &up));
+            }
+        }
+    }
+    let mut child = oslayer::group_tokio(&mut cmd).spawn()?;
+    let pid = child.id().ok_or("the probe exited at spawn")?;
+    run.running.lock().expect("running").insert(pid);
+    let stop_s = t.hard_stop_secs();
+    let rc = match tokio::time::timeout(Duration::from_secs(stop_s), child.wait()).await {
+        Ok(st) => st?.code().unwrap_or(-1),
+        Err(_) => {
+            oslayer::stop_group(pid);
+            let st = match tokio::time::timeout(Duration::from_secs(20), child.wait()).await {
+                Ok(st) => st?,
+                Err(_) => {
+                    oslayer::kill_group(pid);
+                    child.wait().await?
+                }
+            };
+            writeln!(fh, "\n{MARKER} FAIL — HARD STOP: still running after {} min", stop_s / 60)?;
+            fh.flush()?;
+            st.code().unwrap_or(-1)
+        }
+    };
+    run.running.lock().expect("running").remove(&pid);
+    Ok(rc)
+}
+
+async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio::process::Child, String)> {
+    let var = METERED_ENDPOINT
+        .iter()
+        .find(|(b, _)| *b == bk.name)
+        .map(|(_, v)| *v)
+        .ok_or_else(|| format!("E2E_METER=1 has no endpoint to front for BACKEND={}", bk.name))?;
+    let full = std::env::var(var).ok().filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("E2E_METER=1 needs {var} — the meter forwards to it"))?;
+    let port = crate::host::free_port()?;
+    let mut cmd = tokio::process::Command::new("uv");
+    cmd.args(["run", "python", "-u"])
+        .arg(repo.join("e2e/helpers/meter.py"))
+        .args(["--port", &port.to_string(), "--upstream", &origin(&full), "--out"])
+        .arg(logdir.join("meter.jsonl"))
+        .current_dir(repo.join("src/lib/python"));
+    let mut child = cmd.spawn()?;
+    for _ in 0..100 {
+        let ok = crate::http::request(port, "GET", "/health", &[], b"", Duration::from_secs(1)).await;
+        if ok.is_ok_and(|r| r.status < 400) {
+            let url = format!("http://127.0.0.1:{port}");
+            println!("═══ meter: {url} → {}", logdir.join("meter.jsonl").display());
+            return Ok((child, url));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let _ = child.kill().await;
+    Err("meter did not come up".into())
+}
+
+fn refuse(head: &str, lines: &[String]) -> i32 {
+    println!("REFUSING TO RUN — {head}");
+    for l in lines {
+        println!("  · {l}");
+    }
+    1
+}
+
+/// The launcher. Returns the process exit code: 0 iff no fail and no `no verdict`.
+pub async fn main(argv: &[String], reg: &'static Registry) -> i32 {
+    match launch(argv, reg).await {
+        Ok(code) => code,
+        Err(e) => {
+            println!("{e}");
+            1
+        }
+    }
+}
+
+async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
+    let a = parse_args(argv)?;
+    let repo = crate::repo_root();
+    let e2e = crate::e2e_root();
+    if let Some(dir) = artifacts::prebuilt_dir() {
+        for (var, bin) in PREBUILT_BINS {
+            let p = oslayer::exe(&dir.join(bin));
+            if !p.is_file() {
+                println!("REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})", p.display(), dir.display());
+                return Ok(1);
+            }
+            std::env::set_var(var, &p);
+        }
+    }
+    let bk = match backend(a.only_free) {
+        Ok(b) => b,
+        Err(e) => return Ok(refuse("no model plug:", &[e.to_string()])),
+    };
+    let all = suite::load(&repo)?;
+    let bad = check_registry(&all, reg);
+    if !bad.is_empty() {
+        return Ok(refuse("the probe registry and the suite disagree:", &bad));
+    }
+    let base: Vec<TestCase> = if a.only_free { all.iter().filter(|t| t.free()).cloned().collect() } else { all.clone() };
+    let sel = Selection {
+        groups: a.groups.clone(),
+        ids: a.ids.clone(),
+        runtimes: a.runtimes.clone(),
+        excluded: a.excluded.clone(),
+        include_free: a.free || a.only_free,
+        backend: bk.name.clone(),
+    };
+    let mut picked = suite::select(&base, &sel);
+    std::env::set_var("E2E_EXCLUDE_RUNTIME", a.excluded.join(","));
+    if let Some(s) = &a.shard {
+        picked = match suite::shard(picked, s) {
+            Ok(p) => p,
+            Err(e) => {
+                println!("REFUSING TO RUN — {e}");
+                return Ok(1);
+            }
+        };
+    }
+    let order = |v: Vec<TestCase>| if a.short_first { suite::shortest_first(v) } else { suite::longest_first(v) };
+    let pool: Vec<TestCase> = order(picked.iter().filter(|t| !t.exclusive()).cloned().collect());
+    let alone: Vec<TestCase> = order(picked.iter().filter(|t| t.exclusive()).cloned().collect());
+    if a.list {
+        for t in pool.iter().chain(&alone) {
+            let m = t.mute_note().map(|n| format!("  [{n}]")).unwrap_or_default();
+            println!("{:<18} {:<20} {:<6} {}{m}", t.group, t.id, t.costs, t.title);
+        }
+        return Ok(0);
+    }
+    for (head, lines) in [
+        ("a test's kernel.yaml no longer matches its probe:", check_rosters(&picked, reg)),
+        ("a `muted:` is not '#<issue>: <one-line reason>':", suite::check_muted(&picked)),
+        ("a probe's declared endpoint is unset (the operator names hosts; nothing is guessed):",
+         check_endpoints(&picked, reg)),
+    ] {
+        if !lines.is_empty() {
+            return Ok(refuse(head, &lines));
+        }
+    }
+    if picked.is_empty() {
+        // A SHARD THAT HOLDS NONE of a small suite is a slice with nothing in it, not
+        // a mis-typed selector: the run says so and passes (CI runs every slice).
+        if a.shard.is_some() {
+            println!("shard selects nothing");
+            return Ok(0);
+        }
+        println!("nothing selected");
+        return Ok(1);
+    }
+    if a.dry_run {
+        println!("═══ VIRTUAL RUN · {} tests · {} lanes · {}/{}\n", picked.len(), a.lanes, bk.name, bk.model);
+        for t in &picked {
+            println!("  {}", t.name());
+            println!("      fantastic-e2e probe {}", t.rel);
+            let env = t.limit_env();
+            if !env.is_empty() {
+                let kv: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                println!("      env: {}", kv.join(" "));
+            }
+            println!("      log: runs/<stamp>/{}", suite::log_name(&t.name()));
+        }
+        println!("\n  nothing was run · {} tests would spend model passes", picked.len());
+        return Ok(0);
+    }
+
+    let logdir = e2e.join("runs").join(oslayer::stamp());
+    std::fs::create_dir_all(&logdir)?;
+    println!("═══ {} tests · {} lanes · {}/{}", picked.len(), a.lanes, bk.name, bk.model);
+    println!("═══ logs: {}\n", logdir.display());
+    // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
+    // serialise on the toolchain's lock and charge that time to the tests.
+    let mut prebuilt: Vec<String> = picked.iter().filter_map(|t| t.runtime.clone())
+        .filter(|r| crate::host::RUNTIMES.contains(&r.as_str())).collect();
+    prebuilt.sort();
+    prebuilt.dedup();
+    for rt in &prebuilt {
+        let t0 = Instant::now();
+        let r2 = repo.clone();
+        let rt2 = rt.clone();
+        tokio::task::spawn_blocking(move || artifacts::stage(&r2, &rt2)).await??;
+        println!("═══ built {rt} in {:.1}s", t0.elapsed().as_secs_f64());
+    }
+    let mut meter = None;
+    if std::env::var("E2E_METER").as_deref() == Ok("1") {
+        let (child, url) = start_meter(&logdir, &bk, &repo).await?;
+        std::env::set_var("E2E_METER_URL", &url);
+        meter = Some((child, url));
+    }
+    if !prebuilt.is_empty() {
+        println!();
+    }
+    let chrome = std::env::var("E2E_CHROME_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(12usize);
+    let run = Arc::new(Run {
+        logdir: logdir.clone(),
+        e2e,
+        exe: std::env::current_exe()?,
+        bk,
+        meter: meter.as_ref().map(|(_, u)| u.clone()),
+        lanes: Semaphore::new(a.lanes),
+        long: Semaphore::new(LONG_LANES.min(a.lanes)),
+        chrome: Semaphore::new(chrome.min(a.lanes)),
+        results: Mutex::new(BTreeMap::new()),
+        running: Mutex::new(HashSet::new()),
+    });
+    let began = Instant::now();
+    let work = {
+        let run = run.clone();
+        async move {
+            futures_util::future::join_all(pool.into_iter().map(|t| run_one(t, run.clone()))).await;
+            // EXCLUSIVE: a test that takes every model slot itself runs after the
+            // pool, one at a time, nothing beside it.
+            for t in alone {
+                run_one(t, run.clone()).await;
+            }
+        }
+    };
+    let interrupted = tokio::select! {
+        () = work => false,
+        _ = tokio::signal::ctrl_c() => true,
+        () = oslayer::stop_requested() => true,
+    };
+    if interrupted {
+        // THE LANES DIE WITH THE RUN: no probe (and no kernel it spawned) outlives it.
+        let pids: Vec<u32> = run.running.lock().expect("running").iter().copied().collect();
+        for p in &pids {
+            oslayer::stop_group(*p);
+        }
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        for p in &pids {
+            oslayer::kill_group(*p);
+        }
+        println!("\n═══ interrupted: {} lanes stopped", pids.len());
+        return Ok(130);
+    }
+    if let Some((mut child, _)) = meter {
+        if let Some(pid) = child.id() {
+            #[cfg(unix)]
+            {
+                // SAFETY: SIGTERM to the meter we spawned.
+                if let Ok(p) = libc::pid_t::try_from(pid) {
+                    unsafe {
+                        libc::kill(p, libc::SIGTERM);
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                let _ = pid;
+                let _ = child.start_kill();
+            }
+        }
+        let _ = child.wait().await;
+    }
+    let results = run.results.lock().expect("results").clone();
+    report(&results, &logdir, began.elapsed().as_secs_f64())
+}
+
+fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<i32> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in results.values() {
+        *counts.entry(r.state).or_default() += 1;
+    }
+    let bar = "═".repeat(72);
+    println!("\n{bar}");
+    for (name, r) in results {
+        println!("  {:<10} {name:<34} {:6.0}s  {}", r.state, r.took, r.note);
+    }
+    println!("{bar}");
+    let muted: Vec<(&String, &Done)> = results.iter().filter(|(_, r)| r.muted).collect();
+    if !muted.is_empty() {
+        println!("  MUTED ({}, counted with the skips):", muted.len());
+        for (n, r) in &muted {
+            println!("    {n}  {}", r.note);
+        }
+        println!("{bar}");
+    }
+    let tally: Vec<String> = counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    println!("  {}  ·  {wall:.0}s wall", tally.join(" · "));
+    let summary: String = results.iter().map(|(n, r)| format!("{}\t{n}\t{}\n", r.state, r.note)).collect();
+    std::fs::write(logdir.join("SUMMARY.txt"), summary)?;
+    let failed = counts.get("fail").copied().unwrap_or(0) + counts.get("no verdict").copied().unwrap_or(0);
+    Ok(i32::from(failed != 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::probe::{Ctx, ProbeFuture, RosterAgent};
+    use crate::verdict::Outcome;
+
+    #[test]
+    fn verdicts_are_read_as_run_py_read_them() {
+        assert_eq!(read_verdict("x\nE2E-VERDICT: PASS — rust: 0 failed\n", 0), Verdict { state: "pass", note: "rust: 0 failed".into() });
+        assert_eq!(
+            read_verdict("E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — HARD STOP: still running after 15 min\n", -1),
+            Verdict { state: "fail", note: "HARD STOP: still running after 15 min".into() }
+        );
+        assert_eq!(read_verdict("E2E-VERDICT: PASS\n", 0).note, "");
+        assert_eq!(read_verdict("E2E-SKIP: needs python\nE2E-VERDICT: PASS\n", 0).state, "skip");
+        assert_eq!(read_verdict("  E2E-VERDICT: PASS\nboom\n", 101), Verdict { state: "no verdict", note: "exit=101".into() });
+    }
+
+    #[test]
+    fn flags() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--only-free", "--order", "short"])).unwrap();
+        assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.only_free, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
+        assert!(parse_args(&s(&["--bogus"])).is_err());
+        assert!(parse_args(&s(&["--lanes"])).is_err());
+    }
+
+    #[test]
+    fn the_meter_rewrites_the_endpoint() {
+        assert_eq!(
+            metered_endpoint("http://127.0.0.1:9", "agentic.plan:rust", "https://api.example/v1/messages/"),
+            "http://127.0.0.1:9/m/agentic.plan:rust/v1/messages"
+        );
+        assert_eq!(origin("https://api.example:8443/v1/x?q"), "https://api.example:8443");
+    }
+
+    fn nothing(_: Ctx) -> ProbeFuture {
+        Box::pin(async { Ok(Outcome::Pass(String::new())) })
+    }
+
+    static P_OK: Probe = Probe { id: "call_gate", endpoints: &[], roster: &[], run: nothing };
+    static P_WRONG: Probe = Probe { id: "other", endpoints: &["E2E_UNIT_UNSET_EP"], roster: &[], run: nothing };
+    static P_ROSTER: Probe = Probe {
+        id: "x",
+        endpoints: &[],
+        roster: &[RosterAgent { id: "a", handler_module: "user_probe.tools", parent_id: "rest" }],
+        run: nothing,
+    };
+
+    fn case(rel: &str, id: &str) -> TestCase {
+        TestCase {
+            id: id.into(),
+            group: "kernel".into(),
+            title: String::new(),
+            dir: PathBuf::from("/nonexistent"),
+            rel: rel.into(),
+            costs: "free".into(),
+            runtime: None,
+            env: BTreeMap::new(),
+            doc: serde_json::Map::new(),
+        }
+    }
+
+    #[test]
+    fn the_registry_and_the_suite_agree() {
+        static REG: [(&str, &Probe); 2] = [("e2e/tests/kernel/A", &P_OK), ("e2e/tests/kernel/B", &P_WRONG)];
+        let all = vec![case("e2e/tests/kernel/A", "call_gate:rust"), case("e2e/tests/kernel/B", "b"), case("e2e/tests/kernel/C", "c")];
+        let bad = check_registry(&all, &REG);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(bad.iter().any(|b| b.contains("plays id \"other\"")));
+        assert!(bad.iter().any(|b| b.contains("kernel/C") && b.contains("no probe.rs")));
+        assert_eq!(check_registry(&all[..1], &REG[..1]), Vec::<String>::new());
+        let orphan = check_registry(&[], &REG[..1]);
+        assert!(orphan[0].contains("does not declare runner: probe.rs"));
+        assert_eq!(check_endpoints(&all[1..2], &REG).len(), 1);
+    }
+
+    #[test]
+    fn a_roster_is_checked_against_kernel_yaml() {
+        let d = oslayer::mkdtemp("e2e-unit-roster-").unwrap();
+        static REG: [(&str, &Probe); 1] = [("t", &P_ROSTER)];
+        let mut t = case("t", "x");
+        t.dir = d.clone();
+        assert!(check_rosters(std::slice::from_ref(&t), &REG).is_empty(), "no kernel.yaml, nothing to check");
+        std::fs::write(d.join("kernel.yaml"), "roster:\n- id: a\n  handler_module: user_probe.tools\n  parent_id: rest\n").unwrap();
+        assert!(check_rosters(std::slice::from_ref(&t), &REG).is_empty());
+        std::fs::write(d.join("kernel.yaml"), "roster:\n- id: a\n  handler_module: file_bridge.tools\n  parent_id: rest\n").unwrap();
+        assert_eq!(check_rosters(&[t], &REG).len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_summary_is_tab_separated_and_sorted() {
+        let d = oslayer::mkdtemp("e2e-unit-summary-").unwrap();
+        let mut r = BTreeMap::new();
+        r.insert("kernel.b:rust".to_string(), Done { state: "fail", note: "rust: 1 failed".into(), took: 1.0, muted: false });
+        r.insert("kernel.a:rust".to_string(), Done { state: "pass", note: "rust: 0 failed".into(), took: 2.0, muted: false });
+        r.insert("kernel.m".to_string(), Done { state: "skip", note: "muted #1: x".into(), took: 0.0, muted: true });
+        assert_eq!(report(&r, &d, 3.0).unwrap(), 1);
+        assert_eq!(
+            std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap(),
+            "pass\tkernel.a:rust\trust: 0 failed\nfail\tkernel.b:rust\trust: 1 failed\nskip\tkernel.m\tmuted #1: x\n"
+        );
+        r.remove("kernel.b:rust");
+        assert_eq!(report(&r, &d, 3.0).unwrap(), 0, "a skip does not fail the run");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

@@ -3,7 +3,7 @@
 id: call_gate
 group: kernel
 title: "call gate over the wire: the caller's can plus every ancestor's cap, position, $parent, levels, the writer subset, never upward, the unknown answer, ids reusable"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

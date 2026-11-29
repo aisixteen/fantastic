@@ -4,7 +4,7 @@ Free: no model. The kernel's own `file_bridge` (root `box/`, `allow: [pub, bin]`
 the packaged host of `RUNTIME`, every call over `web_rest`, its `changed` events watched
 over the `ws` face.
 
-What it proves (details in `probe.py`'s docstring):
+What it proves (details in `probe.rs`'s doc comment):
 
 - `..` out of the root, `..` to an unexposed sibling, and absolute paths are refused
   for read, read_stream and write, and no refused reply leaks the file's content;
@@ -22,6 +22,5 @@ What it proves (details in `probe.py`'s docstring):
   disk holds exactly them; `read` refuses a binary file.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id file_clamp --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id file_clamp --lanes 999
 ```

@@ -1,0 +1,52 @@
+//! THE E2E HARNESS — the helpers every probe and the launcher share (#779).
+//!
+//! * [`verdict`] — the ONE machine verdict line, and [`verdict::Checks`];
+//! * [`probe`] — what a probe declares ([`probe::Probe`]) and what it is handed;
+//! * [`suite`] — `test.yaml` discovery, selection, order, mutes, the limit env;
+//! * [`runner`] — the launcher: lanes, hard stops, run dirs, `SUMMARY.txt`;
+//! * [`host`] — a spawned kernel ([`host::HostKernel`]): seed, boot, REST, settles;
+//! * [`http`] / [`ws`] — the REST and ws clients the driver speaks;
+//! * [`artifacts`] — build + package the kernel the way the release does;
+//! * [`oslayer`] — the OS boundary: process groups, locks, temp dirs;
+//! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
+//! * [`value`] — python-equality and truthiness over JSON values.
+
+pub mod artifacts;
+pub mod host;
+pub mod http;
+pub mod lines;
+pub mod oslayer;
+pub mod probe;
+pub mod runner;
+pub mod stores;
+pub mod suite;
+pub mod value;
+pub mod verdict;
+pub mod ws;
+
+/// One error type for the harness: a probe or the launcher that cannot go on
+/// says why, and the probe then prints no verdict (`no verdict`, never a fail).
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+/// [`Error`]'s result.
+pub type Result<T> = std::result::Result<T, Error>;
+
+use std::path::PathBuf;
+
+/// The `e2e/` dir this binary was built from, checked by its `.e2e-root` marker. A
+/// probe is compiled in, so the tree it runs against is the tree it was built from.
+///
+/// # Panics
+/// When the marker is gone (the build tree moved): nothing could run correctly.
+#[must_use]
+pub fn e2e_root() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let d = d.canonicalize().unwrap_or(d);
+    assert!(d.join(".e2e-root").is_file(), "no .e2e-root in {}", d.display());
+    d
+}
+
+/// The repo root (`e2e/..`).
+#[must_use]
+pub fn repo_root() -> PathBuf {
+    e2e_root().parent().expect("e2e/ sits in the repo").to_path_buf()
+}
