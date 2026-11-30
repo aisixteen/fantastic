@@ -41,7 +41,7 @@ pub struct Chrome {
 pub fn chrome_path() -> crate::Result<String> {
     let exe = std::env::var("CHROME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MAC_CHROME.to_string());
     if !Path::new(&exe).exists() {
-        return Err(format!("no Chrome at {exe}: set CHROME").into());
+        return Err(format!("{exe} is missing; set CHROME").into());
     }
     Ok(exe)
 }

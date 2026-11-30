@@ -83,5 +83,5 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64) -> Wire {
         json!({"delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": c}}),
     ));
     out.push(ev("message_stop", json!({})));
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out }
+    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at: None }
 }

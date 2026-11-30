@@ -425,43 +425,10 @@ pub async fn cpu_percent(needles: &[&str]) -> f64 {
     }
 }
 
-/// A spawned group leader that is killed WHOLE (then reaped) when this guard is dropped
-/// before [`GroupGuard::release`]: a host that never announces, or a start that errors
-/// or is cancelled, leaves no process behind.
-pub struct GroupGuard(Option<std::process::Child>);
-
-impl GroupGuard {
-    /// Guard `child` (spawned with [`group_std`]).
-    #[must_use]
-    pub fn new(child: std::process::Child) -> Self {
-        Self(Some(child))
-    }
-
-    /// The child, to poll.
-    ///
-    /// # Panics
-    /// After [`GroupGuard::release`].
-    pub fn child(&mut self) -> &mut std::process::Child {
-        self.0.as_mut().expect("a guarded child")
-    }
-
-    /// Hand the child over: it is no longer killed on drop.
-    ///
-    /// # Panics
-    /// When already released.
-    #[must_use]
-    pub fn release(mut self) -> std::process::Child {
-        self.0.take().expect("a guarded child")
-    }
-}
-
-impl Drop for GroupGuard {
-    fn drop(&mut self) {
-        if let Some(mut c) = self.0.take() {
-            kill_group(c.id());
-            let _ = c.wait();
-        }
-    }
+/// Every one of `rels` is a file under `state`.
+#[must_use]
+pub fn has_all(state: &Path, rels: &[&str]) -> bool {
+    rels.iter().all(|r| state.join(r).is_file())
 }
 
 #[cfg(test)]
@@ -506,26 +473,6 @@ mod tests {
         assert!(std::fs::read_to_string(f).unwrap().contains("echo MARK"));
         assert_eq!(read_lossy(&d.join("none")), "");
         let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_guarded_child_is_killed_on_drop_unless_released() {
-        let mut cmd = std::process::Command::new("sleep");
-        cmd.arg("30");
-        let g = GroupGuard::new(group_std(&mut cmd).spawn().unwrap());
-        let mut g = g;
-        let pid = g.child().id();
-        assert!(pid_alive(pid));
-        drop(g);
-        assert!(!pid_alive(pid));
-        let mut cmd = std::process::Command::new("sleep");
-        cmd.arg("30");
-        let kept = GroupGuard::new(group_std(&mut cmd).spawn().unwrap()).release();
-        assert!(pid_alive(kept.id()));
-        kill_group(kept.id());
-        let mut kept = kept;
-        let _ = kept.wait();
     }
 
     #[cfg(unix)]

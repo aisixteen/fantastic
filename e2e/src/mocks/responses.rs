@@ -75,5 +75,5 @@ pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64) -> Wir
     out.push(ev("response.content_part.done", with(json!({"part": part}))));
     out.push(ev("response.output_item.done", json!({"output_index": 0, "item": msg})));
     out.push(ev("response.completed", json!({"response": response("completed", json!([msg]), usage)})));
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out }
+    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at: None }
 }

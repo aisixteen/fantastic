@@ -12,6 +12,7 @@
 //! `/user/ws`), on the state stream (`/home/ws`), and on disk.
 
 use super::builds;
+use super::host_proc::Proc;
 use super::canvas::{host_call, tail_of};
 use super::home_live::{canonical, lock_pid, registry_files_of, start_host, state_of, stop_fantastic, stop_host, yaml_of, StateLog};
 use crate::oslayer::read_lossy;
@@ -20,7 +21,7 @@ use crate::oslayer;
 use crate::verdict::Outcome;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 /// What the canvas prints when it serves.
@@ -52,7 +53,7 @@ pub struct Outside {
     /// Its log.
     pub log: PathBuf,
     /// The process.
-    pub proc: Option<Child>,
+    pub proc: Option<Proc>,
 }
 
 impl Outside {
@@ -74,22 +75,21 @@ impl Outside {
         }
         let out = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
         let err = out.try_clone()?;
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = tokio::process::Command::new(&self.binary);
         cmd.arg("canvas");
         if first {
             cmd.args(["--port", &self.port.to_string()]);
         }
         cmd.current_dir(&self.folder).stdin(Stdio::null()).stdout(out).stderr(err);
-        oslayer::group_std(&mut cmd);
-        let mut child = oslayer::GroupGuard::new(cmd.spawn()?);
+        let mut child = Proc::spawn(&mut cmd)?;
         let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
-            if let Some(st) = child.child().try_wait()? {
-                return Err(format!("fantastic canvas in {} exited {}:\n{}", self.folder.display(), st.code().unwrap_or(-1), tail_of(&read_lossy(&self.log), 2000)).into());
+            if let Some(code) = child.exited() {
+                return Err(format!("fantastic canvas in {} exited {code}:\n{}", self.folder.display(), tail_of(&read_lossy(&self.log), 2000)).into());
             }
             let text = read_lossy(&self.log);
             if text.rsplit("=== start").next().unwrap_or("").lines().any(|l| l.starts_with(CANVAS_ANNOUNCE)) {
-                self.proc = Some(child.release());
+                self.proc = Some(child);
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -99,20 +99,15 @@ impl Outside {
 
     /// Wait for it to exit, at most `secs`; whether it did.
     pub async fn wait(&mut self, secs: u64) -> bool {
-        let end = Instant::now() + Duration::from_secs(secs);
-        let Some(p) = self.proc.as_mut() else { return true };
-        while p.try_wait().ok().flatten().is_none() {
-            if Instant::now() > end {
-                return false;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        match self.proc.as_mut() {
+            Some(p) => p.wait(secs as f64).await.is_some(),
+            None => true,
         }
-        true
     }
 
     /// Its exit code when it has exited (`proc.poll()`).
     pub fn exited(&mut self) -> Option<i32> {
-        self.proc.as_mut()?.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1))
+        self.proc.as_mut()?.exited()
     }
 }
 
@@ -472,7 +467,7 @@ impl Run {
             bad.push(format!("B stopped running ({code}) when it was removed"));
         }
         if let Some(p) = &self.outside.proc {
-            stop_fantastic(&self.bin, p.id());
+            stop_fantastic(&self.bin, p.pid());
         }
         if !self.outside.wait(20).await {
             bad.push("B did not stop when asked".into());
@@ -552,7 +547,7 @@ impl Run {
         }
         if self.outside.proc.is_some() && self.outside.exited().is_none() {
             if let Some(p) = &self.outside.proc {
-                stop_fantastic(&self.bin, p.id());
+                stop_fantastic(&self.bin, p.pid());
             }
         }
         let pids: Vec<u32> = [lock_pid(&self.a), lock_pid(&self.b)].into_iter().flatten().collect();

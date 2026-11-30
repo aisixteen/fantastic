@@ -17,6 +17,7 @@ use super::builds;
 use super::canvas::{host_call, tail_of};
 use super::dev_surface::{frame_eval, py};
 use crate::ai::backends::{backend, Backend};
+use super::host_proc::Proc;
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::{attach, Chrome, Page, MAC_CHROME};
 use crate::host::free_port;
@@ -25,7 +26,7 @@ use crate::verdict::Outcome;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// The backends the CLI links, and the cargo feature that links each.
@@ -214,7 +215,7 @@ pub struct Rig {
     pub binary: PathBuf,
     /// The copied cargo example (an embedder), when asked for.
     pub example: Option<PathBuf>,
-    host: Option<Child>,
+    host: Option<Proc>,
     warm: Option<Chrome>,
     /// The canvas url.
     pub url: String,
@@ -379,23 +380,33 @@ impl Rig {
         if first {
             args.extend(["--port".into(), self.port.to_string()]);
         }
+        self.host = Some(self.launch(&args).await?);
+        Ok(())
+    }
+
+    /// Start `fantastic <args>` in the project over the host log and hand the process
+    /// back: waits for the canvas url and the send channel. A probe that reads the host's
+    /// exit code (or runs several) holds the [`Proc`] itself; [`Rig::start`] keeps it.
+    ///
+    /// # Errors
+    /// The host exited, or never announced the canvas or opened its channel.
+    pub async fn launch(&mut self, args: &[String]) -> crate::Result<Proc> {
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
-            writeln!(f, "\n=== start {}", super::dev_surface::shlex_join(&args))?;
+            writeln!(f, "\n=== start {}", super::dev_surface::shlex_join(args))?;
         }
         let out = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
         let err = out.try_clone()?;
-        let mut cmd = Command::new(&self.binary);
-        cmd.args(&args).current_dir(&self.proj).envs(self.env()).stdin(Stdio::null()).stdout(out).stderr(err);
-        oslayer::group_std(&mut cmd);
+        let mut cmd = tokio::process::Command::new(&self.binary);
+        cmd.args(args).current_dir(&self.proj).envs(self.env()).stdin(Stdio::null()).stdout(out).stderr(err);
         // guarded from the spawn: an error, a cancel or no announcement kills the group
-        let mut host = oslayer::GroupGuard::new(cmd.spawn()?);
+        let mut host = Proc::spawn(&mut cmd)?;
         let announce = Regex::new(r"(?m)^fantastic: the canvas: (\S+)")?;
         let mut found = None;
         for _ in 0..600 {
-            if let Some(st) = host.child().try_wait()? {
-                return Err(format!("the host exited {}: {}", st.code().unwrap_or(-1), tail_of(&read_lossy(&self.log), 800)).into());
+            if let Some(code) = host.exited() {
+                return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
             }
             let log = read_lossy(&self.log);
             let run = log.rsplit("=== start").next().unwrap_or("");
@@ -413,12 +424,11 @@ impl Rig {
         // the URL is printed before the kernel's send channel opens: wait for it
         let mcp = self.proj.join(".fantastic").join("cli").join("mcp.yaml");
         for _ in 0..600 {
-            if let Some(st) = host.child().try_wait()? {
-                return Err(format!("the host exited {}: {}", st.code().unwrap_or(-1), tail_of(&read_lossy(&self.log), 800)).into());
+            if let Some(code) = host.exited() {
+                return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
             }
             if mcp.exists() {
-                self.host = Some(host.release());
-                return Ok(());
+                return Ok(host);
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -428,25 +438,13 @@ impl Rig {
     /// The running host's pid, when it is up.
     #[must_use]
     pub fn host_pid(&self) -> Option<u32> {
-        self.host.as_ref().map(Child::id)
+        self.host.as_ref().map(Proc::pid)
     }
 
     /// Stop the host, the whole group: a child of the host that outlives it keeps the state folder's lock.
     pub async fn stop(&mut self) {
         let Some(mut host) = self.host.take() else { return };
-        oslayer::stop_group(host.id());
-        let end = Instant::now() + Duration::from_secs(30);
-        loop {
-            if matches!(host.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            if Instant::now() > end {
-                oslayer::kill_group(host.id());
-                let _ = host.wait();
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        host.stop().await;
     }
 
     /// A fresh project, then SEEDED the way the product stores it: first boot (inits the
@@ -860,9 +858,7 @@ impl Drop for Rig {
         if let Some(mut w) = self.warm.take() {
             w.terminate(); // a probe that dies before its page() leaves no Chrome
         }
-        if let Some(h) = self.host.take() {
-            oslayer::stop_group(h.id());
-        }
+        // the `Proc` kills its group as it drops
     }
 }
 

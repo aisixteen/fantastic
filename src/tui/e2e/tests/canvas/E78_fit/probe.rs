@@ -1,0 +1,133 @@
+//! E78 fit — the view's `fit {id}` sizes an html cell to what it draws.
+//!
+//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
+//! until the canvas phase validates this one; run it by hand with
+//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E78_fit`.
+
+use fantastic_e2e::browser::rig::{html_cell, with, Rig};
+use fantastic_e2e::mcp::session::result_of;
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::time::Duration;
+
+pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const BOX: &str = "<div style='width:640px;height:360px;background:#246'>box</div>";
+// the frame's size on the page, and (a trusted panel: same-origin) whether its document still overflows
+const FRAME: &str = "(id)=>{const f=document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+']'); return f?[f.offsetWidth,f.offsetHeight]:null}";
+const OVER: &str = "(id)=>{const d=document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] iframe')?.contentDocument?.documentElement; return d?[d.scrollWidth>d.clientWidth+1, d.scrollHeight>d.clientHeight+1]:null}";
+
+fn text() -> String {
+    format!("<p style='margin:0;font:16px sans-serif'>{}</p>", "fit to content wraps this paragraph at the width it is given. ".repeat(12))
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 4.0
+}
+
+fn num(v: &Value, k: &str, default: f64) -> f64 {
+    v.get(k).and_then(Value::as_f64).unwrap_or(default)
+}
+
+async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
+    // the ack, then the result from the session's settle notification (#795)
+    result_of(&rig.proj.join(".fantastic"), target, payload, 60.0).await
+}
+
+fn held(rig: &Rig, info: &Map<String, Value>) -> bool {
+    let rs = rig.rects("canvas");
+    ["sb", "tb", "tx"].iter().all(|k| near(rs.get(*k).map_or(0.0, |r| num(r, "width", 0.0)), num(&info[&format!("{k}_reply")], "width", -99.0)))
+}
+
+async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let pg = rig.page(1800, 1100, &[]).await?;
+    pg.until("document.querySelectorAll('.agent-frame iframe').length === 3", 20.0).await?;
+    let mut guid = String::new();
+    for _ in 0..100 {
+        guid = rig.page_guid();
+        if !guid.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let view = format!("{guid}|view_root");
+    for cid in ["sb", "tb"] {
+        let rep = send(rig, &view, json!({"type": "fit", "id": cid})).await;
+        info.insert(format!("{cid}_reply"), rep.clone());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let fr = pg.js(&format!("({FRAME})({})", json!(cid))).await?;
+        let fr = if fr.is_null() { json!([0, 0]) } else { fr };
+        info.insert(format!("{cid}_frame"), fr.clone());
+        let (w, h) = (num(&rep, "width", 0.0), num(&rep, "height", 0.0));
+        // the box plus the panel body's default 8px margins
+        r.push((format!("{cid}: fitted to the 640×360 box"), near(w, 656.0) && near(h, 376.0) && rep.get("overflowed") == Some(&json!(false))));
+        let (fw, fh) = (fr[0].as_f64().unwrap_or(0.0), fr[1].as_f64().unwrap_or(0.0));
+        r.push((format!("{cid}: the frame on the page is that size"), near(fw, num(&rep, "width", -99.0)) && near(fh, num(&rep, "height", -99.0))));
+    }
+    info.insert("tb_overflow".into(), pg.js(&format!("({OVER})('tb')")).await?);
+    r.push(("tb: its document no longer overflows".into(), info["tb_overflow"] == json!([false, false])));
+    let rep = send(rig, &view, json!({"type": "fit", "id": "tx", "max_width": 400})).await;
+    info.insert("tx_reply".into(), rep.clone());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    info.insert("tx_overflow".into(), pg.js(&format!("({OVER})('tx')")).await?);
+    r.push((
+        "tx: the paragraph wraps at the max width, its height fitted".into(),
+        rep.get("width").and_then(Value::as_f64) == Some(400.0) && num(&rep, "height", 0.0) > 120.0 && rep.get("overflowed") == Some(&json!(false)),
+    ));
+    r.push(("tx: nothing overflows at that size".into(), info["tx_overflow"] == json!([false, false])));
+    r.push(("fit refuses what is not its cell".into(), send(rig, &view, json!({"type": "fit", "id": "nope"})).await.get("reason") == Some(&json!("not_found"))));
+    // the layout holds it (a reload keeps it)
+    for _ in 0..40 {
+        if held(rig, info) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let rects = rig.rects("canvas");
+    info.insert("rects".into(), Value::Object(["sb", "tb", "tx"].iter().map(|k| ((*k).to_string(), rects.get(*k).cloned().unwrap_or(Value::Null))).collect()));
+    r.push(("the layout holds the fitted rects".into(), held(rig, info)));
+    rig.close_page(pg).await
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.build(&[], None).await?;
+    rig.make_home(None, "plug")?;
+    let mut r: Vec<(String, bool)> = Vec::new();
+    let mut info: Map<String, Value> = Map::new();
+    let res: Result<()> = async {
+        let cells = vec![
+            with(html_cell("sb", "Sandboxed box", 100, 100, BOX, 200, 120), json!({"trusted": false})),
+            html_cell("tb", "Trusted box", 100, 600, BOX, 200, 120),
+            html_cell("tx", "Text", 900, 100, &text(), 200, 120),
+        ];
+        rig.init(&cells, &[], false).await?;
+        run(&mut rig, &mut r, &mut info).await
+    }
+    .await;
+    rig.stop().await;
+    res?;
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
+    rig.summary.insert("info".into(), Value::Object(info.clone()));
+    println!("{}", serde_json::to_string_pretty(&info)?.chars().take(2000).collect::<String>());
+    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
+    let note = format!("{}/{} pass{}", r.len() - failed.len(), r.len(), if failed.is_empty() { String::new() } else { format!(" — failed: {}", failed.join("; ")) });
+    Ok(rig.finish(failed.is_empty(), &note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn near_is_four_pixels() {
+        assert!(near(656.0, 660.0) && !near(656.0, 661.0));
+    }
+
+    #[test]
+    fn the_paragraph_is_twelve_sentences() {
+        assert_eq!(text().matches("fit to content").count(), 12);
+    }
+}

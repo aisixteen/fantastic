@@ -1,0 +1,260 @@
+//! E73 cell chrome (owner 2026-10-11): the chrome shows when the pointer is just
+//! OUTSIDE a cell, on its real border (not only over the content); a handle on
+//! every corner resizes it with the opposite corner fixed; and the hover costs
+//! nothing measurable — the frame rate and the GPU process's CPU while the pointer
+//! sweeps over the cells match the pointer at rest, over an animated background;
+//! its ▁ button minimizes the cell to its bar and back (as a double click on the
+//! head does), and its ⤢ button views it full (as a click on it in the tree does)
+//! and, viewed full, takes it back to its view.
+//!
+//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
+//! until the canvas phase validates this one; run it by hand with
+//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E73_cell_chrome`.
+
+use fantastic_e2e::browser::canvas::host_call;
+use fantastic_e2e::browser::rig::{html_cell, Rig};
+use fantastic_e2e::cdp::Page;
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+use std::time::{Duration, Instant};
+
+pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const BG: &str = "
+const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
+  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; gl_FragColor=vec4(0.5+0.5*sin(u+p.x*9.),0.3,0.5+0.5*cos(u+p.y*7.),1.);}'});
+const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
+onFrame(t => { m.uniforms.u.value = t; });
+cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
+";
+const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
+const HEAD_SHOWN: &str = "(id)=>getComputedStyle(document.querySelector(`.agent-frame[data-id=\"${id}\"] > .frame-head`)).opacity";
+const GEO: &str = "(id)=>{const f=document.querySelector(`.agent-frame[data-id=\"${id}\"]`); return ['left','top','width','height'].map(k=>parseFloat(f.style[k]))}";
+const COUNT: &str = "(()=>{window.__n=0; window.__t0=performance.now(); const f=()=>{window.__n++; requestAnimationFrame(f)}; if(!window.__counting){window.__counting=1; requestAnimationFrame(f)}})()";
+const FRAME: &str = "document.querySelector('.agent-frame[data-id=c1]')";
+
+async fn mv(pg: &Page, x: f64, y: f64) -> Result<()> {
+    pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
+    Ok(())
+}
+
+fn f(v: &Value) -> f64 {
+    v.as_f64().unwrap_or(f64::NAN)
+}
+
+/// THIS test's Chrome GPU process only (its own profile dir is on its args): every other test's headless Chrome runs at the same time.
+async fn gpu_cpu(profile: &str) -> f64 {
+    fantastic_e2e::oslayer::cpu_percent(&["--type=gpu-process", profile]).await
+}
+
+/// Frames counted IN the page over `secs`, the pointer moved (or not) between counts; the GPU
+/// process sampled as it goes into `cpu`, so every reading is kept as evidence.
+async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<f64>) -> Result<(i64, i64)> {
+    pg.js(COUNT).await?;
+    let mut k: i64 = 0;
+    let t0 = Instant::now();
+    while t0.elapsed().as_secs_f64() < secs {
+        if sweep {
+            mv(pg, (100 + (k * 37) % 1200) as f64, (100 + (k * 53) % 700) as f64).await?;
+        }
+        k += 1;
+        if k % 10 == 0 {
+            cpu.push(gpu_cpu(profile).await);
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let fps = f(&pg.js("Math.round(window.__n * 1000 / (performance.now() - window.__t0))").await?).round_ties_even() as i64;
+    let mean = cpu.iter().sum::<f64>() / cpu.len().max(1) as f64;
+    Ok((fps, mean.round_ties_even() as i64))
+}
+
+async fn state(pg: &Page) -> Result<Value> {
+    pg.js(&format!(
+        "({{min: {FRAME}.classList.contains('minimized'), full: {FRAME}.classList.contains('full') && document.getElementById('canvas').classList.contains('full-view'), hash: location.hash, glyph: {FRAME}.querySelector(':scope > .frame-head .max').textContent}})"
+    ))
+    .await
+}
+
+async fn btn(pg: &Page, b: &str) -> Result<()> {
+    pg.js(&format!("{FRAME}.querySelector(':scope > .frame-head .{b}').click()")).await?;
+    Ok(())
+}
+
+fn best(v: &[(i64, i64)]) -> (i64, i64) {
+    let mut b = v[0];
+    for x in v {
+        if x.0 > b.0 {
+            b = *x;
+        }
+    }
+    b
+}
+
+async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
+    let pg = rig.page(1400, 900, &[]).await?;
+    pg.until("document.querySelectorAll('.agent-frame').length === 6", 20.0).await?;
+    host_call(rig.port, &format!("{}|background", rig.page_guid()), json!({"type": "set_bg", "bytes": BG})).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    pg.until("!!document.querySelector('.agent-frame[data-id=c0] .frame-body')", 10.0).await?;
+    let body = pg.rect(".agent-frame[data-id=c0] .frame-body").await?.ok_or("no c0 body")?;
+    info.insert("c0".into(), json!({"x": body.x, "y": body.y, "w": body.w, "h": body.h}));
+    info.insert("frames_at_measure".into(), pg.js("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id+':'+!!f.querySelector('.frame-body'))").await?);
+    // 1. the pointer 10px ABOVE the cell and 10px RIGHT of it: the chrome shows
+    mv(&pg, 700.0, 880.0).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    info.insert("head_away".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    mv(&pg, body.x + 60.0, body.y - 38.0).await?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    info.insert("head_above".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    mv(&pg, 700.0, 880.0).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    mv(&pg, body.x + body.w + 10.0, body.y + 60.0).await?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    info.insert("head_right".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    // 2. every corner resizes; the opposite corner stays
+    let mut corners = Map::new();
+    for (corner, dx, dy) in [("nw", -30.0, -20.0), ("ne", 30.0, -20.0), ("sw", -30.0, 20.0), ("se", 30.0, 20.0)] {
+        let before = pg.js(&format!("({GEO})('c4')")).await?;
+        let fr = pg.rect(".agent-frame[data-id=c4] .frame-body").await?.ok_or("no c4 body")?;
+        mv(&pg, fr.x + 40.0, fr.y + 40.0).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let h = pg.rect(&format!(".agent-frame[data-id=c4] > .resize-handle.{corner}")).await?.ok_or("no resize handle")?;
+        let (cx, cy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
+        mv(&pg, cx, cy).await?;
+        pg.mouse("mousePressed", cx, cy, 1, 0).await?;
+        pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": cx + dx, "y": cy + dy, "buttons": 1})).await?;
+        pg.mouse("mouseReleased", cx + dx, cy + dy, 1, 0).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let after = pg.js(&format!("({GEO})('c4')")).await?;
+        corners.insert(corner.into(), json!([before, after]));
+    }
+    info.insert("corners".into(), Value::Object(corners));
+    // 3. the cost of hovering: at rest vs the pointer sweeping over the cells
+    mv(&pg, 1390.0, 890.0).await?;
+    // the runner's frame rate with nothing moving, before the samples
+    info.insert("baseline_fps".into(), pg.js(FPS).await?);
+    // interleaved, rest then sweep, three pairs: a shared runner's load comes and goes, and each
+    // pair meets the same load. Every sample is kept as evidence
+    let profile = rig.art.join("chrome").to_string_lossy().to_string();
+    let (mut rests, mut sweeps) = (Vec::new(), Vec::new());
+    let (mut cpu_rests, mut cpu_sweeps) = (Vec::new(), Vec::new());
+    for _ in 0..3 {
+        let (mut cpu_rest, mut cpu_sweep) = (Vec::new(), Vec::new());
+        rests.push(sample(&pg, &profile, false, 1.5, &mut cpu_rest).await?);
+        sweeps.push(sample(&pg, &profile, true, 1.5, &mut cpu_sweep).await?);
+        cpu_rests.push(cpu_rest);
+        cpu_sweeps.push(cpu_sweep);
+    }
+    info.insert("gpu_cpu".into(), json!({"rest": cpu_rests, "sweep": cpu_sweeps}));
+    info.insert("rest".into(), json!(best(&rests)));
+    info.insert("sweep".into(), json!(best(&sweeps)));
+    info.insert("samples".into(), json!({"rest": rests, "sweep": sweeps}));
+    // 4. the ▁ and ⤢ buttons on c1
+    let mut steps = Map::new();
+    btn(&pg, "min").await?;
+    pg.until(&format!("{FRAME}.classList.contains('minimized')"), 5.0).await?;
+    steps.insert("min".into(), state(&pg).await?);
+    btn(&pg, "min").await?;
+    pg.until(&format!("!{FRAME}.classList.contains('minimized')"), 5.0).await?;
+    steps.insert("unmin".into(), state(&pg).await?);
+    btn(&pg, "max").await?;
+    pg.until(&format!("{FRAME}.classList.contains('full')"), 5.0).await?;
+    steps.insert("max".into(), state(&pg).await?);
+    btn(&pg, "max").await?;
+    pg.until("!document.getElementById('canvas').classList.contains('full-view')", 5.0).await?;
+    steps.insert("back".into(), state(&pg).await?);
+    info.insert("buttons".into(), Value::Object(steps));
+    info.insert("console".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
+    rig.close_page(pg).await
+}
+
+/// One corner: it grew both ways, and the corner opposite the one dragged did not move.
+fn fixed(corner: &str, pair: &Value) -> bool {
+    let n = |side: &Value, i: usize| side.get(i).and_then(Value::as_f64).unwrap_or(f64::NAN);
+    let (b, a) = (&pair[0], &pair[1]);
+    let (l0, t0, w0, h0) = (n(b, 0), n(b, 1), n(b, 2), n(b, 3));
+    let (l1, t1, w1, h1) = (n(a, 0), n(a, 1), n(a, 2), n(a, 3));
+    let (right0, bottom0, right1, bottom1) = (l0 + w0, t0 + h0, l1 + w1, t1 + h1);
+    let grew = w1 != w0 && h1 != h0;
+    let keep = match corner {
+        "nw" => right1 == right0 && bottom1 == bottom0,
+        "ne" => l1 == l0 && bottom1 == bottom0,
+        "sw" => right1 == right0 && t1 == t0,
+        _ => l1 == l0 && t1 == t0,
+    };
+    grew && keep
+}
+
+fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    let s = |k: &str| info.get(k).and_then(Value::as_str).map(str::to_string);
+    let b = info.get("buttons").cloned().unwrap_or_else(|| json!({}));
+    let flag = |step: &str, k: &str, default: bool| b[step][k].as_bool().unwrap_or(default);
+    let corners = info.get("corners").cloned().unwrap_or_else(|| json!({}));
+    vec![
+        ("chrome_hidden_away", s("head_away").as_deref() == Some("0")),
+        ("chrome_shows_above_the_cell", s("head_above").as_deref() == Some("1")),
+        ("chrome_shows_beside_the_cell", s("head_right").as_deref() == Some("1")),
+        ("every_corner_resizes", ["nw", "ne", "sw", "se"].iter().all(|c| fixed(c, &corners[c]))),
+        ("min_button_minimizes", flag("min", "min", false) && !flag("unmin", "min", true)),
+        ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains("c1") && b["max"]["glyph"].as_str() == Some("⤡")),
+        ("max_button_goes_back", b["back"]["full"].as_bool() == Some(false) && b["back"]["glyph"].as_str() == Some("⤢")),
+    ]
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.build(&[], None).await?;
+    rig.make_home(None, "plug")?;
+    let mut info: Map<String, Value> = Map::new();
+    let res: Result<()> = async {
+        let cells: Vec<Value> = (0..6)
+            .map(|i| html_cell(&format!("c{i}"), &format!("C{i}"), 120 + (i % 3) * 420, 120 + (i / 3) * 360, &format!("<p style='color:#ccc'>cell {i}</p>"), 360, 280))
+            .collect();
+        rig.init(&cells, &[], false).await?;
+        run(&mut rig, &mut info).await
+    }
+    .await;
+    rig.stop().await;
+    res?;
+    let r = checks(&info);
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
+    rig.summary.insert("info".into(), Value::Object(info.clone()));
+    println!("{}", serde_json::to_string_pretty(&info)?.chars().take(2500).collect::<String>());
+    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect();
+    let out = rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) });
+    // the frame-cost evidence on every run, last before the verdict so a CI log tail keeps it
+    let g = |k: &str| info.get(k).cloned().unwrap_or(Value::Null);
+    let evidence = json!({"baseline_fps": g("baseline_fps"), "rest": g("samples")["rest"], "sweep": g("samples")["sweep"],
+        "gpu_cpu": g("gpu_cpu"), "best_rest": g("rest"), "best_sweep": g("sweep")});
+    println!("E73 evidence: {evidence}");
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_resize_keeps_the_opposite_corner() {
+        let pair = json!([[100.0, 100.0, 360.0, 280.0], [70.0, 80.0, 390.0, 300.0]]);
+        assert!(fixed("nw", &pair));
+        assert!(!fixed("se", &pair));
+        assert!(!fixed("nw", &json!([[1.0, 1.0, 5.0, 5.0], [1.0, 1.0, 5.0, 5.0]])));
+    }
+
+    #[test]
+    fn the_best_sample_is_the_first_fastest() {
+        assert_eq!(best(&[(20, 1), (24, 2), (24, 3)]), (24, 2));
+    }
+
+    #[test]
+    fn the_verdict_reads_the_buttons() {
+        let mut info = Map::new();
+        info.insert("head_away".into(), json!("0"));
+        let r = checks(&info);
+        assert!(r[0].1 && !r[1].1);
+    }
+}

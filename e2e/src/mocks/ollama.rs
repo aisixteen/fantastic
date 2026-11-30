@@ -33,5 +33,5 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64) -> Wire {
     out.push(line(&json!({"model": m.model, "created_at": now(), "message": {"role": "assistant", "content": ""},
                           "done": true, "done_reason": "stop", "total_duration": 1_000_000, "load_duration": 1000,
                           "prompt_eval_count": p, "prompt_eval_duration": 100_000, "eval_count": c, "eval_duration": 100_000})));
-    Wire { content_type: "application/x-ndjson", chunks: out }
+    Wire { content_type: "application/x-ndjson", chunks: out, pause_at: None }
 }

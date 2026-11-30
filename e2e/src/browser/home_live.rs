@@ -177,6 +177,19 @@ pub async fn stop_host(child: &mut Child) -> crate::Result<i32> {
     }
 }
 
+/// The state a probe waited for did not come in time (the one error of [`HomeRig::until_state`]
+/// a probe may take as a failed check; a refused call is another error).
+#[derive(Debug)]
+pub struct StateTimeout(pub String);
+
+impl std::fmt::Display for StateTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StateTimeout {}
+
 /// One test's world, with the home host in it.
 pub struct HomeRig {
     /// The canvas rig underneath.
@@ -245,6 +258,12 @@ impl HomeRig {
         Ok(())
     }
 
+    /// The running host's pid, when it is up.
+    #[must_use]
+    pub fn home_pid(&self) -> Option<u32> {
+        self.home_proc.as_ref().map(Child::id)
+    }
+
     /// Stop the host; an error when it would not stop or exited non-zero.
     ///
     /// # Errors
@@ -289,7 +308,7 @@ impl HomeRig {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err(format!("{what}: not within {timeout:.0} s — last state {}", state.to_string().chars().take(1500).collect::<String>()).into())
+        Err(Box::new(StateTimeout(format!("{what}: not within {timeout:.0} s — last state {}", state.to_string().chars().take(1500).collect::<String>()))))
     }
 
     // ── fantastics ──────────────────────────────────────────────────────────
@@ -622,6 +641,13 @@ impl StateLog {
     #[must_use]
     pub fn states(&self) -> Vec<Value> {
         self.states.lock().expect("states").clone()
+    }
+}
+
+impl Drop for StateLog {
+    fn drop(&mut self) {
+        // a log dropped without `close` (an error path) still stops its reader
+        self.task.abort();
     }
 }
 

@@ -38,6 +38,19 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// The NEWEST message of a chat body as a scripted model reads it: the text with the
+/// local-time head (#653) cut off, or the message's JSON when it is not a string.
+#[must_use]
+pub fn newest_message(req: &Value) -> String {
+    static HEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let head = HEAD.get_or_init(|| regex::Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("a valid pattern"));
+    let Some(last) = req["messages"].as_array().and_then(|m| m.last()) else { return String::new() };
+    match &last["content"] {
+        Value::String(s) => head.replace(s, "").into_owned(),
+        other => other.to_string(),
+    }
+}
+
 /// What a pass with nothing queued answers: a `done` call.
 pub const DONE: &str = r#"<call name="done"></call>"#;
 
@@ -134,9 +147,45 @@ impl Default for Opts {
     }
 }
 
+/// How ONE pass is held back or cut (vLLM only; a plan names no text, the reply does): the
+/// stall before the first byte, the pause between the first answer line and the rest, a
+/// stream that ends with no finish and no `[DONE]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Plan {
+    /// Held open before the first byte.
+    pub stall: std::time::Duration,
+    /// Held between the first line of the answer and the rest.
+    pub stall_mid: std::time::Duration,
+    /// The stream dies without a finish.
+    pub cut: bool,
+}
+
+impl Plan {
+    /// A pass held `secs` before its first byte.
+    #[must_use]
+    pub fn stalled(secs: f64) -> Self {
+        Self { stall: std::time::Duration::from_secs_f64(secs), ..Self::default() }
+    }
+
+    /// A pass whose rest comes `secs` after its first line.
+    #[must_use]
+    pub fn stalled_mid(secs: f64) -> Self {
+        Self { stall_mid: std::time::Duration::from_secs_f64(secs), ..Self::default() }
+    }
+
+    /// A stream that dies.
+    #[must_use]
+    pub fn cut() -> Self {
+        Self { cut: true, ..Self::default() }
+    }
+}
+
 /// `responder(request body) -> Some(text)` answers a pass before the queue; `None` falls
 /// through to the queue.
 pub type Responder = Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>;
+
+/// `script(request body) -> (text, plan)`: what a pass answers and how it is held back or cut.
+pub type Script = Arc<dyn Fn(&Value) -> (String, Plan) + Send + Sync>;
 
 struct Fail {
     status: u16,
@@ -151,6 +200,7 @@ struct State {
     error: Option<Fail>,
     key: Option<String>,
     responder: Option<Responder>,
+    script: Option<Script>,
     prompt_tokens: u64,
     completion_tokens: Option<u64>,
 }
@@ -168,6 +218,8 @@ pub(crate) struct Inner {
 pub(crate) struct Wire {
     content_type: &'static str,
     chunks: Vec<Vec<u8>>,
+    /// Hold the stream this long before the chunk at this index.
+    pause_at: Option<(usize, std::time::Duration)>,
 }
 
 /// What a probe answers.
@@ -289,6 +341,31 @@ impl Mock {
         self
     }
 
+    /// Answer each pass by `f(request body) -> (text, plan)` before the responder and the
+    /// queue: the text, and how the pass is held back or cut (vLLM: [`Plan`]).
+    pub fn set_script(&self, f: impl Fn(&Value) -> (String, Plan) + Send + Sync + 'static) -> &Self {
+        self.st().script = Some(Arc::new(f));
+        self
+    }
+
+    /// Write every POST so far under `dir`: `req_NNN.bin` (the raw body, whole) and
+    /// `requests.json` (n, path, headers, body_len, answered).
+    ///
+    /// # Errors
+    /// A file cannot be written.
+    pub fn write_requests(&self, dir: &std::path::Path) -> crate::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut index = Vec::new();
+        for (n, r) in self.requests().iter().filter(|r| r.method == "POST").enumerate() {
+            let n = n + 1;
+            std::fs::write(dir.join(format!("req_{n:03}.bin")), &r.raw)?;
+            let headers: Vec<Value> = r.headers.iter().map(|(k, v)| json!([k, v])).collect();
+            index.push(json!({"n": n, "path": r.path, "headers": headers, "body_len": r.raw.len(), "answered": r.answered}));
+        }
+        std::fs::write(dir.join("requests.json"), serde_json::to_string(&index)?)?;
+        Ok(())
+    }
+
     /// Drop the responder.
     pub fn clear_responder(&self) -> &Self {
         self.st().responder = None;
@@ -354,6 +431,12 @@ impl Mock {
     #[must_use]
     pub fn pass_count(&self) -> usize {
         self.st().requests.iter().filter(|r| r.kind == Kind::Pass).count()
+    }
+
+    /// How many POSTs have arrived (a pass is counted when it arrives, held or not).
+    #[must_use]
+    pub fn posts(&self) -> usize {
+        self.st().requests.iter().filter(|r| r.method == "POST").count()
     }
 
     /// The key each request carried (`None` = none).
@@ -465,10 +548,10 @@ fn extra_headers(i: &Inner) -> Vec<(String, String)> {
     }
 }
 
-fn on_pass(i: &Inner, req: &Value, text: &str, p: u64, c: u64) -> Wire {
+fn on_pass(i: &Inner, req: &Value, text: &str, p: u64, c: u64, plan: Plan) -> Wire {
     match i.provider {
-        Provider::Vllm => vllm::on_pass(i, req, text, p, c, false),
-        Provider::VllmThinking => vllm::on_pass(i, req, text, p, c, true),
+        Provider::Vllm => vllm::on_pass(i, req, text, p, c, false, plan),
+        Provider::VllmThinking => vllm::on_pass(i, req, text, p, c, true, plan),
         Provider::Ollama => ollama::on_pass(i, text, p, c),
         Provider::Responses => responses::on_pass(i, req, text, p, c),
         Provider::Anthropic => anthropic::on_pass(i, text, p, c),
@@ -568,7 +651,11 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         return;
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let text = next_text(i, &reqbody);
+    let script = i.state.lock().expect("mock state").script.clone();
+    let (text, plan) = match script {
+        Some(f) => f(&reqbody),
+        None => (next_text(i, &reqbody), Plan::default()),
+    };
     done(200, Kind::Pass);
     if let Some(e) = i.state.lock().expect("mock state").requests.get_mut(idx) {
         e.reply = Some(text.clone());
@@ -580,11 +667,19 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         i.state.lock().expect("mock state").prompt_tokens = (n as u64).max(1);
     }
     let (p, c) = usage(i, &text);
-    let wire = on_pass(i, &reqbody, &text, p, c);
+    if !plan.stall.is_zero() {
+        tokio::time::sleep(plan.stall).await;
+    }
+    let wire = on_pass(i, &reqbody, &text, p, c, plan);
     if conn.stream_head(wire.content_type, &extra).await.is_err() {
         return;
     }
-    for chunk in wire.chunks {
+    for (n, chunk) in wire.chunks.into_iter().enumerate() {
+        if let Some((at, hold)) = wire.pause_at {
+            if n == at {
+                tokio::time::sleep(hold).await;
+            }
+        }
         tokio::time::sleep(i.opts.gap).await;
         if conn.write(&chunk).await.is_err() {
             return;
@@ -617,6 +712,24 @@ mod tests {
         assert!(t0.elapsed() >= Duration::from_millis(600), "role + 4 content + stop + done, 100 ms apart");
         assert_eq!(frames("abcde", 2), ["ab", "cd", "e"]);
         assert_eq!(frames("abcd", 0), ["ab", "cd"]);
+    }
+
+    #[test]
+    fn the_newest_message_loses_its_time_head() {
+        let req = json!({"messages": [{"content": "old"}, {"content": "[2026-11-11 10:20 +02:00]\nhello there"}]});
+        assert_eq!(newest_message(&req), "hello there");
+        assert_eq!(newest_message(&json!({})), "");
+    }
+
+    #[tokio::test]
+    async fn the_requests_are_written_whole() {
+        let m = Mock::vllm("m").await.unwrap();
+        call(&m, "POST", "/v1/chat/completions", &[], &json!({"a": 1})).await;
+        let d = crate::oslayer::mkdtemp("e2e-unit-req-").unwrap();
+        m.write_requests(&d).unwrap();
+        assert_eq!(std::fs::read(d.join("req_001.bin")).unwrap(), br#"{"a":1}"#);
+        assert!(std::fs::read_to_string(d.join("requests.json")).unwrap().contains("\"body_len\":7"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -670,6 +783,33 @@ mod tests {
         assert_eq!(kinds, [Kind::Refused, Kind::Probe, Kind::Pass, Kind::Pass, Kind::Pass, Kind::Other]);
         assert!(m.keys()[1..].iter().all(|k| k.as_deref() == Some("k")));
         assert_eq!(m.model(), "mm");
+    }
+
+    #[tokio::test]
+    async fn a_plan_stalls_pauses_or_cuts_one_pass() {
+        let m = Mock::vllm("m").await.unwrap();
+        m.set_script(|req| match req["n"].as_i64() {
+            Some(1) => ("a".into(), Plan::stalled(0.3)),
+            Some(2) => ("head\nrest".into(), Plan::stalled_mid(0.3)),
+            Some(3) => ("half".into(), Plan::cut()),
+            _ => ("whole".into(), Plan::default()),
+        });
+        let run = |n: i64| {
+            let m = &m;
+            async move {
+                let t0 = std::time::Instant::now();
+                let r = call(m, "POST", "/v1/chat/completions", &[], &json!({"n": n})).await;
+                (String::from_utf8(r.body).unwrap(), t0.elapsed())
+            }
+        };
+        let (_, took) = run(1).await;
+        assert!(took >= Duration::from_millis(300));
+        let (text, took) = run(2).await;
+        assert!(took >= Duration::from_millis(300) && text.contains("head\\n") && text.contains("rest") && text.contains("[DONE]"), "{text}");
+        let (text, _) = run(3).await;
+        assert!(text.contains("\"ha\"") && !text.contains("[DONE]") && !text.contains("finish_reason\":\"stop"), "{text}");
+        let (text, took) = run(4).await;
+        assert!(took < Duration::from_millis(300) && text.contains("[DONE]"), "{text}");
     }
 
     #[tokio::test]
