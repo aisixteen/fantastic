@@ -43,8 +43,8 @@ pub struct Transcript {
     seen_user: usize,
     /// Rows the agent held before this watch began (a PLANTED past, a kept store): not
     /// the model's passes, so never counted, scored or printed as such.
-    skip_user: usize,
-    skip_pass: usize,
+    base_id: i64,
+    past_pass: bool,
     last_poll: Option<Instant>,
     /// Appended by whatever notices a runaway; non-empty aborts the run. Shared with
     /// the connection's own tripwires (a failed pass, a context too small).
@@ -61,8 +61,8 @@ impl Transcript {
             n: 0,
             transcript: Vec::new(),
             seen_user: 0,
-            skip_user: 0,
-            skip_pass: 0,
+            base_id: 0,
+            past_pass: false,
             last_poll: None,
             trips: Arc::default(),
         }
@@ -93,8 +93,8 @@ impl Transcript {
     /// assistant rows must not count toward `MAX_PASSES` or the no-progress cap.
     pub fn baseline(&mut self, rows: &[Value]) {
         let msgs = rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)));
-        self.skip_user = msgs.clone().filter(|m| m["role"] == "user").count();
-        self.skip_pass = msgs.filter(|m| m["role"] == "assistant").count();
+        self.base_id = msgs.clone().filter_map(|m| m["id"].as_i64()).max().unwrap_or(0);
+        self.past_pass = msgs.into_iter().any(|m| m["role"] == "assistant");
     }
 
     /// Did the agent hold a past of its own passes when the watch began? Over a planted
@@ -102,24 +102,29 @@ impl Transcript {
     /// this run has landed: the chain is already live.
     #[must_use]
     pub fn has_past(&self) -> bool {
-        self.skip_pass > 0
+        self.past_pass
     }
 
     /// Fold `rows` (the agent's rows, oldest first) into the transcript.
     pub fn take(&mut self, rows: &[Value]) {
-        let msgs: Vec<&Value> =
-            rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k))).collect();
+        // the past is skipped by the highest row id it held, not by count: a row of the
+        // past that is folded away later cannot shift what counts as this run's
+        let msgs: Vec<&Value> = rows
+            .iter()
+            .filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)))
+            .filter(|m| m["id"].as_i64().is_none_or(|i| i > self.base_id))
+            .collect();
         // PRINT BOTH SIDES, count ONE: a routed reply arrives as a USER message, and
         // without showing it there is no way to tell "the model got its answer and chose
         // to stop" from "the answer never came back".
-        let incoming: Vec<String> = msgs.iter().filter(|m| m["role"] == "user").skip(self.skip_user).map(|m| text_of(&m["content"])).collect();
+        let incoming: Vec<String> = msgs.iter().filter(|m| m["role"] == "user").map(|m| text_of(&m["content"])).collect();
         if incoming.len() > self.seen_user {
             for t in &incoming[self.seen_user..] {
                 boxed("-- USER ->", t, "<");
             }
             self.seen_user = incoming.len();
         }
-        let passes: Vec<String> = msgs.iter().filter(|m| m["role"] == "assistant").skip(self.skip_pass).map(|m| text_of(&m["content"])).collect();
+        let passes: Vec<String> = msgs.iter().filter(|m| m["role"] == "assistant").map(|m| text_of(&m["content"])).collect();
         if passes.len() > self.transcript.len() {
             let first = self.transcript.len();
             for (i, t) in passes[first..].iter().enumerate() {
@@ -162,8 +167,8 @@ mod tests {
     fn rows(passes: &[&str]) -> Vec<Value> {
         let mut out = vec![json!({"id": 1, "role": "user", "content": "task"}), json!({"id": 2, "kind": "view", "ids": []})];
         for (i, p) in passes.iter().enumerate() {
-            out.push(json!({"id": 10 + i, "role": "assistant", "content": p}));
-            out.push(json!({"id": 20 + i, "role": "user", "content": format!("[reply to {i}]")}));
+            out.push(json!({"id": 10 + 2 * i, "role": "assistant", "content": p}));
+            out.push(json!({"id": 11 + 2 * i, "role": "user", "content": format!("[reply to {i}]")}));
         }
         out
     }

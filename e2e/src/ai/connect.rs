@@ -372,7 +372,12 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     register(&aid, &pass_watch);
     let mut transcript = Transcript::new(&aid);
     // what the agent already holds (a planted past, a kept store) is not this run's passes
-    transcript.baseline(&memstore::rows_of(k, &aid, false).await?);
+    // BOUNDED; a dump that fails or stalls is an empty baseline
+    match tokio::time::timeout(super::transcript::POLL_BOUND, memstore::rows_of(k, &aid, false)).await {
+        Ok(Ok(rows)) => transcript.baseline(&rows),
+        Ok(Err(e)) => println!("  ** baseline dump failed (empty baseline): {e} **"),
+        Err(_) => println!("  ** baseline dump took over {}s (empty baseline) **", super::transcript::POLL_BOUND.as_secs()),
+    }
     let trips = transcript.trips.clone();
     let compactions: Arc<Mutex<Vec<Value>>> = Arc::default();
     let mut conn = Connected { id: aid.clone(), limits, trips, compactions, pass_watch, transcript, spy: None };

@@ -205,7 +205,9 @@ impl Passes {
     /// # Errors
     /// A failed store dump.
     pub async fn refresh_calls(&self, k: &HostKernel, aid: &str) -> Result<()> {
-        let tables = crate::ai::memstore::dump(k).await?;
+        let tables = tokio::time::timeout(POLL_BOUND, crate::ai::memstore::dump(k))
+            .await
+            .map_err(|_| format!("the store dump took over {}s", POLL_BOUND.as_secs()))??;
         self.file_calls(aid, &tables);
         Ok(())
     }
@@ -343,7 +345,10 @@ pub async fn at_work(k: &HostKernel, aid: &str) -> Result<bool> {
         return Ok(true);
     }
     match p {
-        Some(p) => p.owns_now(k, aid, &rows).await,
+        Some(p) => Ok(p.owns_now(k, aid, &rows).await.unwrap_or_else(|e| {
+            println!("  ** store dump failed (nothing seen): {e} **");
+            false
+        })),
         None => Ok(false),
     }
 }
@@ -487,7 +492,10 @@ impl ChainEnd {
             }
         };
         let owned = match &self.passes {
-            Some(p) => p.owns_now(k, &self.aid, &rows).await.unwrap_or(false),
+            Some(p) => p.owns_now(k, &self.aid, &rows).await.unwrap_or_else(|e| {
+                println!("  ** store dump failed (nothing seen): {e} **");
+                false
+            }),
             None => false,
         };
         match hold(&rows, &self.aid, owned, idle, waiting) {
@@ -525,18 +533,16 @@ pub fn errored_status(ev: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_providers_model_call_is_its_ais_own_work() {
-        use super::owns;
-        use serde_json::json;
         assert!(owns(&json!("ai_fold"), "ai_fold"));
         // the model call of a boot recall or a pass runs as a task of the provider
         assert!(owns(&json!("ai_fold_prov"), "ai_fold"));
         assert!(!owns(&json!("ai_recency_prov"), "ai_fold"));
         assert!(!owns(&json!("notes"), "ai_fold") && !owns(&json!(null), "ai_fold"));
     }
-
-    use super::*;
 
     fn status(phase: &str) -> Value {
         json!({"type": "status", "phase": phase})
@@ -546,8 +552,8 @@ mod tests {
         json!({"id": id, "agent": agent, "verb": verb})
     }
 
-    #[tokio::test]
-    async fn a_peer_task_the_ai_started_holds_the_chain_at_any_idle() {
+    #[test]
+    fn a_peer_task_the_ai_started_holds_the_chain_at_any_idle() {
         let p = Passes::new();
         p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "ai", "verb": "start"}}]}));
         let rows = vec![row(7, "job_runner", "start"), row(9, "job_runner", "relay")];
@@ -557,8 +563,8 @@ mod tests {
         assert_eq!(hold(&rows, "ai", owned, 40.0, true), Hold::Busy);
     }
 
-    #[tokio::test]
-    async fn an_unrelated_peer_does_not_hold_an_idle_chain() {
+    #[test]
+    fn an_unrelated_peer_does_not_hold_an_idle_chain() {
         let p = Passes::new();
         p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "other", "verb": "start"}}]}));
         let rows = vec![row(7, "job_runner", "start")];
