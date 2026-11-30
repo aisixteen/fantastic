@@ -17,7 +17,7 @@ use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::coding::arm::{connect_arm, fixture, fold_arms, read_view, reboot_agent, store_rows, Fillers};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{file_reads, plant_store, planted_reads, PlantOpts};
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;

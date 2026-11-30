@@ -4,7 +4,7 @@
 id: docs_mechanics
 group: agentic
 title: it finds a deep agent and learns how to call it from a reflect's `tier`/`verb`/`part`, cutting the tree as it goes
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

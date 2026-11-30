@@ -8,7 +8,7 @@
 //! LAST reply is delivered live, as the reply a live run would have received.
 //!
 //! Over the wire the harness cannot mint a row id, so a planted row carries a
-//! PLACEHOLDER ([`super::rig::Rig::mint_id`]); the leg appends one throwaway row per
+//! PLACEHOLDER ([`crate::agentic::common::Rig::mint_id`]); the leg appends one throwaway row per
 //! row under its own key (the kernel stays the only allocator), the tables are dumped,
 //! those throwaways dropped, the rows added under `<guid>|<agent>` with the minted ids
 //! and every reference remapped ([`remap_row`]), and the tables injected — ONE round per
@@ -17,7 +17,7 @@
 
 use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_AT, NOTICE_ENVELOPE_RESERVE};
 use super::arm::{arm_can, record_of, ArmDef};
-use super::rig::Rig;
+use crate::agentic::common::Rig;
 use crate::ai::memstore;
 use crate::Result;
 use serde_json::{json, Value};

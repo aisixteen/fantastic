@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible mocks play the
+# model(s) of the agentic_advanced tests new_tool (E160) and self_managed_groups (E124)
+# through the PACKAGED rust kernel (`fantastic_e2e::agentic::{new_tool, self_managed}::play`).
+id: agentic_new_tool
+group: harness
+title: "the agentic model tests on scripted models: new_tool (E160) passes a perfect actor and fails a model that guesses the digest and one that never answers with it; self_managed_groups (E124) passes a perfect master running one group and fails a master that exceeds its bound and leaves its groups behind"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 240

@@ -9,7 +9,7 @@ use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::coding::arm::{alongside, base_checks, conclude, fixture, fold_arms, report, rules_for, rules_md, run_arm, score_rules, store_rows, window, without, Fillers, RunOpts};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{file_reads, plant_store, planted_reads, read_reply, PlantOpts};
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::DONE;
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};

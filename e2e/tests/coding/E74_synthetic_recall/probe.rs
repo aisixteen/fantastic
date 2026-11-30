@@ -14,7 +14,7 @@ use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::coding::arm::{connect_arm, fixture, fold_arms, read_view, store_rows, Fillers};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{make_fold, plant_store, FoldSpec, PlantOpts};
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};

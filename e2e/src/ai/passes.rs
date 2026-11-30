@@ -144,6 +144,19 @@ impl Passes {
         self.inner.changed.send_modify(|v| *v += 1);
     }
 
+    /// What the watcher holds, for a log line: the phase, its age, the starts and ends.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let st = self.inner.st.lock().expect("passes");
+        format!(
+            "phase={:?} age={:.0}s starts={} ends={}",
+            st.phase,
+            st.at.map_or(-1.0, |t| t.elapsed().as_secs_f64()),
+            st.starts,
+            st.ends
+        )
+    }
+
     /// Is a pass in flight now (its start seen, its end not yet)?
     #[must_use]
     pub fn live(&self) -> bool {

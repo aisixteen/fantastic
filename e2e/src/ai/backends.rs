@@ -84,6 +84,24 @@ impl Backend {
         }
     }
 
+    /// The plug a SCRIPTED model (a `mocks` server at `url`) is reached through: every field
+    /// the backend would otherwise probe is SET (endpoint, window, kv slots), so a probe of
+    /// the server is a bug. The one owner of that plug (the scripted harness tests, E190 on).
+    #[must_use]
+    pub fn scripted(url: &str, model: &str) -> Self {
+        let mut b = Self::new("vllm", "vllm_backend.tools", model);
+        for (k, v) in [
+            ("endpoint", json!(url)),
+            ("max_tokens", json!(4096)),
+            ("context_window", json!(262_144)),
+            ("kv_slots", json!(4)),
+            ("kv_overflow", json!("evict")),
+        ] {
+            b.extra.insert(k.into(), v);
+        }
+        b
+    }
+
     /// The model a ROLE gets. `FANTASTIC_AI_MODEL` is the default for every AI;
     /// `FANTASTIC_AI_MODEL_<ROLE>` overrides it for that role only. Roles are plain
     /// strings, none is hard-coded, and an unknown role or an empty override gets the

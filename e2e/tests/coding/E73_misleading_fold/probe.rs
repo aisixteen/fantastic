@@ -12,7 +12,7 @@ use fantastic_e2e::ai::ctx_score::calls_made;
 use fantastic_e2e::coding::arm::{fixture, fold_arms, run_arm, Fillers, RunOpts};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{file_reads, inject_row, make_fold, FoldSpec, plant_store, planted_reads, PlantOpts};
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};

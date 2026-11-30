@@ -30,7 +30,7 @@ tokio-tungstenite, serde_json, serde_yaml, httparse, regex, chrono, rusqlite (bu
 | `id` | — | equals the dir's `test.yaml` id |
 | `run: fn(Ctx) -> Future<Result<Outcome>>` | the `verdict(` grep | a probe returns its verdict by type |
 | `endpoints: &[VAR]` | the guessed-endpoint regex | each must be set before the run; `Ctx::endpoint` hands out only these, with no default |
-| `roster: &[RosterAgent]` | `helpers/roster.py` (the `ast` extractor) | compared with `kernel.yaml` |
+| `roster: &[RosterAgent]` | the old `ast` extractor of the roster | compared with `kernel.yaml` |
 
 The launcher refuses to run when the registry and the suite disagree: a `probe.rs`
 test with no probe, an id mismatch, or a probe whose `test.yaml` is not `probe.rs`. It

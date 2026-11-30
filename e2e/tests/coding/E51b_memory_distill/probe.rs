@@ -10,7 +10,7 @@ use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::connect::{connect, human, human_line, probe_agent, relay, ConnectOpts, HumanOpts};
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::proxy::Limits;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::lines::{self, is_unknown};

@@ -21,9 +21,11 @@
 pub mod arm;
 pub mod measure;
 pub mod plant;
-pub mod rig;
 
-pub use rig::{Rig, Solo, DONE};
+/// How the tasks end: the model closes its run with `done`.
+pub const DONE: &str = "end your run by calling done — emit <call name=\"done\"></call>";
+
+pub use crate::agentic::common::{Rig, Solo};
 
 /// Print each check as `  [ok] name` / `  [XX] name` and the verdict they make: the
 /// ok note when every one holds, the fail note otherwise.

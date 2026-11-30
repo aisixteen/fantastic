@@ -1,0 +1,12 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server plays the
+# model of an AI chat (the kernel's own `ai_chat.tools` over a `vllm_backend` provider) on the
+# packaged rust host, and `agentic::{build,plan,docs}::play` (the logic of the model tests
+# `build`, `graph_shape`, `plan`, `docs_mechanics`) runs against it.
+id: agentic_build
+group: harness
+title: "the agentic fixtures (build, graph_shape, plan, docs_mechanics) on a scripted model: a perfect actor passes each (build both through its own worker and the operator's leg), and the wrong actors fail on the check that carries the teeth (said-only, a hardcoded total on the canary, a posture opened on everything, a vault opened before its docs were read)"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

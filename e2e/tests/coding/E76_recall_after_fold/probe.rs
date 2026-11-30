@@ -12,7 +12,7 @@ use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::coding::arm::{fixture, fold_arms, run_planted, Fillers, PlantedRun};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{file_reads, FIT_ONE};
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{Ctx, Probe};

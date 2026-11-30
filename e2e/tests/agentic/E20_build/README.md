@@ -2,7 +2,7 @@
 
 LIVE TEST 4 — plan, BUILD a program, and have it actually run.
 
-    cd src/lib/python && uv run python -u ../../../e2e/run.py --group agentic --id build --lanes 1
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 
 Harder than `live_plan.py` in the direction that matters: `live_plan` asked for a
 CHANGE (a record edit the model could make with one verb). This asks for an
@@ -41,25 +41,25 @@ language showed up, and whether the last pass reported back in prose.
 
 | file | what it is |
 |---|---|
-| `probe.py` | the runner — builds the tree, drives the model, scores it |
+| `probe.rs` | the thin probe over `e2e/src/agentic/build.rs` (the fixture, the drive and the scoring, shared with `graph_shape`) |
 | `kernel.yaml` | the agent roster this test builds, declared |
 | `test.yaml` | limits and knobs; **backend-agnostic by construction** |
-| `selftest.py` | drives the SAME fixture with a scripted actor — proves the probe is passable at all |
+| `harness/E260_agentic_build` | the free scripted validation: a perfect actor (its own worker, and the operator's leg) passes the SAME scorer, a model that only says it built it and a hardcoded total fail |
 
 Run it alone:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic/E20_build/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 ```
 
 …or through the launcher, which picks the backend and the lanes:
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --id build
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 ```
 
-The self-test costs no model passes:
+The scripted validation costs no model passes:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic/E20_build/selftest.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --only-free
 ```

@@ -1,0 +1,12 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play
+# the builder and the sub-AI it makes, on the packaged rust host; `agentic::subai`'s
+# fixture, task and scorer (E30 / E31) run unchanged.
+id: agentic_subai
+group: harness
+title: "the sub-agentic routine's fixture and scorer (E30 subai, E31 subai_graph) on scripted models: a builder that makes the pair, the code agent and the clock wire passes all five checks; one that only talks, aims the clock at a fixture, writes the wrong multiplier or leaks a key line fails on exactly the check that carries it"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+hard_stop_minutes: 20
+limits:
+  idle_seconds: 180

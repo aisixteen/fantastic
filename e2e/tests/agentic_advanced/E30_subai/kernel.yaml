@@ -1,24 +1,28 @@
+# The fixture `agentic::subai` builds (everything under `rest`); the providers
+# (`brain_prov`, `ai_prov`) take the plug's own bundle, so they are not listed. What the
+# model builds (`hour_ai`, `hour_ai_prov`, `hour_code`) is its own and not declared here.
 roster:
-- id: <agent_id>
-  parent_id: <home(root)>
-  can: '<{lines.ROOT: lines.call(''reflect''), ''readings'': lines.ALL, ''totals'':
-    lines.ALL, ''clock'': lines.ALL, ''brain'': lines.ALL, ''user'': lines.ALL, EXECUTOR_LEG:
-    lines.ALL, store[''id'']: lines.ALL, memory.MEMORY: lines.ALL}>'
 - id: kernel_store
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: readings
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: totals
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: user
   handler_module: user_probe.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: clock
   handler_module: scheduler.tools
-  parent_id: <home(root)>
-- id: <EXECUTOR_LEG>
-  handler_module: <EXEC_MODULE>
-  parent_id: <home(root)>
+  parent_id: rest
+- id: runner
+  handler_module: exec_bridge.tools
+  parent_id: rest
+- id: brain
+  handler_module: ai_chat.tools
+  parent_id: rest
+- id: ai
+  handler_module: ai_chat.tools
+  parent_id: rest

@@ -2,7 +2,7 @@
 
 LIVE TEST 5 — build a SUB-AI that keeps working after you leave.
 
-    cd src/lib/python && uv run python -u ../../../e2e/run.py --group agentic_advanced --id subai --lanes 1
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai
 
 The probes so far all end when the model's pass ends. This one asks for something
 that OUTLIVES the conversation: a small specialised agent, wired to compute children,
@@ -41,25 +41,25 @@ the docs before authoring, planning language, and the final report.
 
 | file | what it is |
 |---|---|
-| `probe.py` | the runner — builds the tree, drives the model, scores it |
+| `probe.rs` | the thin probe: the plug, then `agentic::subai` builds the tree, drives the model, scores it |
 | `kernel.yaml` | the agent roster this test builds, declared |
 | `test.yaml` | limits and knobs; **backend-agnostic by construction** |
-| `selftest.py` | drives the SAME fixture with a scripted actor — proves the probe is passable at all |
+| `../../harness/E261_agentic_subai` | drives the SAME module with a scripted actor — proves the probe is passable (and what fails it) |
 
 Run it alone:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic_advanced/subai/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai
 ```
 
-…or through the launcher, which picks the backend and the lanes:
+…or by id through the same launcher (`--lanes` picks the lanes):
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --id subai
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai --lanes 1
 ```
 
-The self-test costs no model passes:
+The scripted twin costs no model passes:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic_advanced/subai/selftest.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id agentic_subai
 ```

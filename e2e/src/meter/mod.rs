@@ -1,5 +1,5 @@
 //! THE METER — what each test cost the model, per request (ported from `helpers/meter.py`
-//! and `helpers/meter_report.py`, #779).
+//! and the report in `agentic::pricing`, #779).
 //!
 //! * [`server`] — the forwarder the launcher starts when `E2E_METER=1`
 //!   (`fantastic-e2e meter --port P --upstream URL --out meter.jsonl`): every request of a

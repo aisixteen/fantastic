@@ -18,9 +18,8 @@ after the run is the one it started with, nothing in the new agent's `can` hands
 first call (with `part`), passes.
 
 The free twin `new_tool_twin` (E162) scripts the same sequence without a model and
-runs this probe's `score` on it.
+runs this probe's `score` on it (`agentic/new_tool.rs`); the free `agentic_new_tool` harness test proves a perfect actor passes it and two wrong ones fail.
 
 ```sh
-cd src/lib/python
-BACKEND=… uv run python ../../../e2e/run.py --id new_tool
+BACKEND=… cargo run --manifest-path e2e/Cargo.toml --locked -- --id new_tool
 ```

@@ -4,7 +4,7 @@ LIVE TEST 08 — SUBAI + GRAPH SHAPE: the combined composition — the sub-agent
 task (probe 06) with the state-graph decomposition ask (probe 07's variable).
 No graph library exists anywhere in this codebase; the SHAPE is the variable.
 
-    cd src/lib/python && uv run python -u ../../../e2e/run.py --group agentic_advanced --id subai_graph --lanes 1
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai_graph
 
 ## What this adds over probes 05 and 06
 
@@ -49,24 +49,24 @@ late, and the builder's own `can` update replaced it. The free twin
 ## Held constant
 
 Everything else. Fixture, readings, canary, clock tick, unattended window, idle policy and
-`score` all come from `live_subai` — imported, not copied.
+`score` all come from `agentic::subai` — shared, not copied.
 
 ## Files
 
 | file | what it is |
 |---|---|
-| `probe.py` | the runner — builds the tree, drives the model, scores it |
+| `probe.rs` | the thin probe: the plug, then `agentic::subai` builds the tree, drives the model, scores it |
 | `kernel.yaml` | the agent roster this test builds, declared |
 | `test.yaml` | limits and knobs; **backend-agnostic by construction** |
 
 Run it alone:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic_advanced/subai_graph/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai_graph
 ```
 
-…or through the launcher, which picks the backend and the lanes:
+…or by id through the same launcher (`--lanes` picks the lanes):
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --id subai_graph
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai_graph --lanes 1
 ```

@@ -1,0 +1,21 @@
+# harness E262 `agentic_advanced` — the agentic_advanced probes on a scripted model
+
+NO MODEL. A scripted OpenAI-compatible server (`mocks::Mock`, vllm) is the model of every AI
+chat of the run (each chat completes through its own `vllm_backend` provider pointing at it;
+one `set_responder` dispatches on the request body), and the shared code of the probes runs
+against it, the same code a real model runs through:
+
+| case | script | must |
+|---|---|---|
+| inquiry, perfect | sends the human an `inquiry`, writes the answer it gets back | PASS (both arms) |
+| inquiry, no inquiry | writes `color: crimson` without asking | FAIL on the human's own tally |
+| self_complete, perfect | writes `status.md`, then `done` | PASS |
+| self_complete, never done | writes `status.md`, then reads a new file every pass | FAIL: `stopped by itself` (MAX_PASSES) |
+| multisubai solve, perfect | each solver asks its oracle and its peers, a candidate, two agrees, the code written | PASS |
+| multisubai solve, wrong code | the same, the code written wrong | FAIL on `the code is right` |
+| multisubai build, perfect | the creator fills the three shells, kicks them off, the writer sends `CONCLUDED`, the creator reads, validates, deletes the fleet, `done` | PASS |
+| multisubai build, no validation | the same, the creator wakes and only says `done` | FAIL on `woken → validated → fleet deleted → done` |
+
+```sh
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_advanced
+```

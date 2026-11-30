@@ -2,7 +2,7 @@
 
 LIVE TEST 3 — plan, change, report.
 
-    cd src/lib/python && uv run python ../../../e2e/run.py --group agentic --id plan --lanes 1
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --id plan
 
 Harder than `live_compose.py` in a different direction: there is no single right
 action, there is a right SET of actions, and which ones they are has to be worked
@@ -31,18 +31,18 @@ SCORING is split, deliberately:
 
 | file | what it is |
 |---|---|
-| `probe.py` | the runner — builds the tree, drives the model, scores it |
+| `probe.rs` | the thin probe over `e2e/src/agentic/plan.rs` (the fixture, the drive and the scoring) |
 | `kernel.yaml` | the agent roster this test builds, declared |
 | `test.yaml` | limits and knobs; **backend-agnostic by construction** |
 
 Run it alone:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic/plan/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id plan
 ```
 
 …or through the launcher, which picks the backend and the lanes:
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --id plan
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id plan
 ```

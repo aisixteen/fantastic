@@ -10,7 +10,7 @@
 
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::browser::dev_surface::re_escape;
-use fantastic_e2e::coding::rig::{map, Rig, Solo};
+use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::lines;

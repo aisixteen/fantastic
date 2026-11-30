@@ -23,7 +23,7 @@ use fantastic_e2e::ai::connect::{add_lines, connect, human_line, probe_agent, re
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::proxy::{py_repr, Limits};
 use fantastic_e2e::coding::arm::store_rows;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
 use fantastic_e2e::lines::{self, is_not_allowed};
 use fantastic_e2e::probe::{Ctx, Probe};

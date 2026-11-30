@@ -22,7 +22,7 @@ use fantastic_e2e::ai::passes::follow;
 use fantastic_e2e::ai::proxy::{py_repr, Limits};
 use fantastic_e2e::coding::arm::{fold_arms, window, Fillers};
 use fantastic_e2e::coding::check;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::host::HostKernel;

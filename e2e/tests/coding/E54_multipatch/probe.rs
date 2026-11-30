@@ -6,7 +6,7 @@
 //! transcript showing a single transactional call, not two independent edits.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
-use fantastic_e2e::coding::rig::{map, Rig, Solo};
+use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::lines;
 use fantastic_e2e::probe::{Ctx, Probe};

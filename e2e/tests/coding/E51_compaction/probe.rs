@@ -12,7 +12,7 @@ use fantastic_e2e::ai::ctx_score::{dropped_total, fired, recalled};
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::coding::arm::store_rows;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::lines;
