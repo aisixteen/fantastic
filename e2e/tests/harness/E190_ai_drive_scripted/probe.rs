@@ -185,6 +185,28 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     let r = drive_case(k, "ai_fail", refuse, limits(0, 0), record).await?;
     c.need(r.capped.starts_with("RUNAWAY PASS — pass failed:"), format!("4: a failed pass cuts the run: {:?}", r.capped));
     c.need(r.passes == 0, format!("4: no pass ever landed: {}", r.passes));
+
+    // 6 · a job the AI started holds the chain: `start` settles when the job exits, so
+    // the AI's pass ends with its job still in `ps`, and 30 s of idle must not end it
+    println!("\n── 6 · a job the AI started holds the chain ──");
+    let start = send_call("job_runner", "<type>start</type><command>sleep</command><args><item>40</item></args>");
+    let m = model(move |n| if n == 0 { start.clone() } else { DONE_CALL.to_string() }).await?;
+    let mut can = Map::new();
+    can.insert("files".into(), lines::all());
+    let mut conn = connect(k, &Backend::scripted(&m.url(), MODEL), ConnectOpts { can, agent_id: Some("ai_job".into()), limits: Some(limits(40, 32)), record: Map::new() }).await?;
+    let made = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "create_agent", "parent_id": "ai_job", "id": "job_runner", "handler_module": "exec_bridge.tools",
+               "cwd": ".", "inherit_env": ["PATH"], "allowed": ["sleep .*"], "description": "runs sleep"}),
+    )
+    .await?;
+    c.need(made["id"] == "job_runner", format!("create job_runner: {made}"));
+    let t = std::time::Instant::now();
+    let capped = drive(k, &mut conn, "Start the job.", DriveOpts::default()).await?;
+    conn.close();
+    c.need(t.elapsed().as_secs() >= 40, format!("6: the chain outlived its job ({}s): {capped}", t.elapsed().as_secs()));
+    c.need(capped.starts_with("CHAIN ENDED") && capped.contains("(the model called done)"), format!("6: it ended on done: {capped}"));
     Ok(())
 }
 

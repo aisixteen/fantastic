@@ -10,7 +10,7 @@
 //! Every wait is bounded: the loop ends on the chain's end, `idle`, a cap or a trip.
 
 use super::connect::Connected;
-use super::passes::{live_tasks, ChainEnd, SEND_CEILING, TICK};
+use super::passes::{at_work, live_tasks, ps_rows, ChainEnd, SEND_CEILING, TICK};
 use super::proxy::distinct_calls;
 use super::wire;
 use crate::host::HostKernel;
@@ -109,7 +109,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         // CHAIN DEATH. The per-pass tripwires only fire when a pass LANDS, so a model
         // that simply stops producing passes evades all of them and the run sits out the
         // full idle window before scoring. See `ChainEnd`.
-        if n == last && last > 0 {
+        if n == last && (last > 0 || conn.transcript.has_past()) {
             let (cap, busy) = ender.check(k, &conn.transcript.transcript, idle).await?;
             if !cap.is_empty() {
                 capped = cap;
@@ -145,7 +145,14 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         if !capped.is_empty() {
             // Cancel through the TASK TABLE — the same ps/cancel an operator would use,
             // addressed to the ROOT because they are kernel verbs.
-            for t in live_tasks(k, &aid).await? {
+            let mut tasks = live_tasks(k, &aid).await?;
+            // and what the AI started elsewhere (a job): the rows its calls own
+            let _ = conn.pass_watch.refresh_calls(k, &aid).await;
+            let all = ps_rows(k).await?;
+            let own: Vec<Value> = all.into_iter().filter(|t| conn.pass_watch.owns(std::slice::from_ref(t))).collect();
+            let fresh: Vec<Value> = own.into_iter().filter(|t| !tasks.iter().any(|u| u["id"] == t["id"])).collect();
+            tasks.extend(fresh);
+            for t in tasks {
                 let c = k.send("kernel", json!({"type": "cancel", "task_id": t["id"]})).await?;
                 if let Some(e) = c["error"].as_str().filter(|e| !e.is_empty()) {
                     println!("  ** CANCEL REFUSED: {e} **");
@@ -167,7 +174,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
             // mid-generation would score FAIL while the model is still working. A wedged
             // pass is still bounded by the per-send ceiling (`Passes::live` ends at it)
             // and by the kernel's own timeout.
-            if conn.pass_watch.live() || !live_tasks(k, &aid).await?.is_empty() {
+            if conn.pass_watch.live() || at_work(k, &aid).await? {
                 println!("  … idle {idle:.0}s but a pass is STILL GENERATING — waiting on");
                 idle = 0.0;
                 held_since.get_or_insert_with(Instant::now);

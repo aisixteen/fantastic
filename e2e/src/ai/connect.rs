@@ -29,7 +29,7 @@
 //! [`make_chat`] is the ONE place the suite builds an AI.
 
 use super::backends::Backend;
-use super::memstore::ai_memory_meta;
+use super::memstore::{self, ai_memory_meta};
 use super::passes::{errored_status, register, Passes};
 use super::proxy::{py_repr, Limits};
 use super::transcript::Transcript;
@@ -370,7 +370,14 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
 
     let pass_watch = Passes::new();
     register(&aid, &pass_watch);
-    let transcript = Transcript::new(&aid);
+    let mut transcript = Transcript::new(&aid);
+    // what the agent already holds (a planted past, a kept store) is not this run's passes
+    // BOUNDED; a dump that fails or stalls is an empty baseline
+    match tokio::time::timeout(super::transcript::POLL_BOUND, memstore::rows_of(k, &aid, false)).await {
+        Ok(Ok(rows)) => transcript.baseline(&rows),
+        Ok(Err(e)) => println!("  ** baseline dump failed (empty baseline): {e} **"),
+        Err(_) => println!("  ** baseline dump took over {}s (empty baseline) **", super::transcript::POLL_BOUND.as_secs()),
+    }
     let trips = transcript.trips.clone();
     let compactions: Arc<Mutex<Vec<Value>>> = Arc::default();
     let mut conn = Connected { id: aid.clone(), limits, trips, compactions, pass_watch, transcript, spy: None };

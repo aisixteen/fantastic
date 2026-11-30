@@ -41,6 +41,10 @@ pub struct Transcript {
     /// is never trimmed, so what is recorded cannot change under a reader.
     pub transcript: Vec<String>,
     seen_user: usize,
+    /// Rows the agent held before this watch began (a PLANTED past, a kept store): not
+    /// the model's passes, so never counted, scored or printed as such.
+    base_id: i64,
+    past_pass: bool,
     last_poll: Option<Instant>,
     /// Appended by whatever notices a runaway; non-empty aborts the run. Shared with
     /// the connection's own tripwires (a failed pass, a context too small).
@@ -57,6 +61,8 @@ impl Transcript {
             n: 0,
             transcript: Vec::new(),
             seen_user: 0,
+            base_id: 0,
+            past_pass: false,
             last_poll: None,
             trips: Arc::default(),
         }
@@ -82,10 +88,32 @@ impl Transcript {
         Ok(())
     }
 
+    /// Take `rows` as the agent's past: what it holds when the watch begins. Passes and
+    /// messages among them are not the model's work of this run — a planted history's
+    /// assistant rows must not count toward `MAX_PASSES` or the no-progress cap.
+    pub fn baseline(&mut self, rows: &[Value]) {
+        let msgs = rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)));
+        self.base_id = msgs.clone().filter_map(|m| m["id"].as_i64()).max().unwrap_or(0);
+        self.past_pass = msgs.into_iter().any(|m| m["role"] == "assistant");
+    }
+
+    /// Did the agent hold a past of its own passes when the watch began? Over a planted
+    /// past the work begins with the agent's boot (a context rebuild), before any pass of
+    /// this run has landed: the chain is already live.
+    #[must_use]
+    pub fn has_past(&self) -> bool {
+        self.past_pass
+    }
+
     /// Fold `rows` (the agent's rows, oldest first) into the transcript.
     pub fn take(&mut self, rows: &[Value]) {
-        let msgs: Vec<&Value> =
-            rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k))).collect();
+        // the past is skipped by the highest row id it held, not by count: a row of the
+        // past that is folded away later cannot shift what counts as this run's
+        let msgs: Vec<&Value> = rows
+            .iter()
+            .filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)))
+            .filter(|m| m["id"].as_i64().is_none_or(|i| i > self.base_id))
+            .collect();
         // PRINT BOTH SIDES, count ONE: a routed reply arrives as a USER message, and
         // without showing it there is no way to tell "the model got its answer and chose
         // to stop" from "the answer never came back".
@@ -139,10 +167,22 @@ mod tests {
     fn rows(passes: &[&str]) -> Vec<Value> {
         let mut out = vec![json!({"id": 1, "role": "user", "content": "task"}), json!({"id": 2, "kind": "view", "ids": []})];
         for (i, p) in passes.iter().enumerate() {
-            out.push(json!({"id": 10 + i, "role": "assistant", "content": p}));
-            out.push(json!({"id": 20 + i, "role": "user", "content": format!("[reply to {i}]")}));
+            out.push(json!({"id": 10 + 2 * i, "role": "assistant", "content": p}));
+            out.push(json!({"id": 11 + 2 * i, "role": "user", "content": format!("[reply to {i}]")}));
         }
         out
+    }
+
+    #[test]
+    fn a_planted_past_is_not_the_models_passes() {
+        let mut t = Transcript::new("ai");
+        // a planted past: four assistant rows and their replies, before the watch begins
+        t.baseline(&rows(&["p1", "p2", "p3", "p4"]));
+        t.take(&rows(&["p1", "p2", "p3", "p4"]));
+        assert_eq!((t.n, t.text()), (0, String::new()), "the past is no pass of this run");
+        // the model's own pass lands after it
+        t.take(&rows(&["p1", "p2", "p3", "p4", "mine"]));
+        assert_eq!((t.n, t.text()), (1, "mine".to_string()));
     }
 
     #[test]
