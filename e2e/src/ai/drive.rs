@@ -10,7 +10,7 @@
 //! Every wait is bounded: the loop ends on the chain's end, `idle`, a cap or a trip.
 
 use super::connect::Connected;
-use super::passes::{live_tasks, ChainEnd, SEND_CEILING, TICK};
+use super::passes::{at_work, live_tasks, ChainEnd, SEND_CEILING, TICK};
 use super::proxy::distinct_calls;
 use super::wire;
 use crate::host::HostKernel;
@@ -167,7 +167,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
             // mid-generation would score FAIL while the model is still working. A wedged
             // pass is still bounded by the per-send ceiling (`Passes::live` ends at it)
             // and by the kernel's own timeout.
-            if conn.pass_watch.live() || !live_tasks(k, &aid).await?.is_empty() {
+            if conn.pass_watch.live() || at_work(k, &aid).await? {
                 println!("  … idle {idle:.0}s but a pass is STILL GENERATING — waiting on");
                 idle = 0.0;
                 held_since.get_or_insert_with(Instant::now);

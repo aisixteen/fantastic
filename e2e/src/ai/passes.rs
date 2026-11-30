@@ -59,6 +59,10 @@ struct Inner {
     changed: watch::Sender<u64>,
     on_end: Mutex<Vec<EndCallback>>,
     watch: Mutex<Option<Watch>>,
+    /// The ids of the calls the AI MADE (state `row` events of kind `call` whose `caller`
+    /// is it). A task's id is its call's id, so a `ps` row with one of these ids is a
+    /// task the AI started — a job whose `start` settles only when it exits.
+    calls: Mutex<HashSet<i64>>,
 }
 
 /// An AI's passes, followed off its own `status` events. Cheap to clone: every clone
@@ -85,6 +89,7 @@ impl Passes {
                 changed,
                 on_end: Mutex::new(Vec::new()),
                 watch: Mutex::new(None),
+                calls: Mutex::new(HashSet::new()),
             }),
         }
     }
@@ -194,6 +199,49 @@ impl Passes {
         }
     }
 
+    /// File the ids of the calls `aid` made, read off the kernel's memory store (the
+    /// kernel flushes every `call` row there with its `caller`).
+    ///
+    /// # Errors
+    /// A failed store dump.
+    pub async fn refresh_calls(&self, k: &HostKernel, aid: &str) -> Result<()> {
+        let tables = crate::ai::memstore::dump(k).await?;
+        self.file_calls(aid, &tables);
+        Ok(())
+    }
+
+    /// File the `call` rows of `tables` whose caller is `aid`.
+    pub fn file_calls(&self, aid: &str, tables: &Value) {
+        let mut calls = self.inner.calls.lock().expect("calls");
+        for x in tables["rows"].as_array().into_iter().flatten() {
+            let row = &x["row"];
+            if row["kind"] == "call" && row["caller"] == aid {
+                if let Some(id) = row["id"].as_i64() {
+                    calls.insert(id);
+                }
+            }
+        }
+    }
+
+    /// [`Passes::owns`], after a refresh from the store.
+    ///
+    /// # Errors
+    /// A failed store dump.
+    pub async fn owns_now(&self, k: &HostKernel, aid: &str, rows: &[Value]) -> Result<bool> {
+        if rows.iter().all(|t| t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v))) {
+            return Ok(false);
+        }
+        self.refresh_calls(k, aid).await?;
+        Ok(self.owns(rows))
+    }
+
+    /// Does a `ps` row (not `ps` itself) belong to a call the AI made?
+    #[must_use]
+    pub fn owns(&self, rows: &[Value]) -> bool {
+        let calls = self.inner.calls.lock().expect("calls");
+        rows.iter().any(|t| t["verb"] != "ps" && t["id"].as_i64().is_some_and(|i| calls.contains(&i)))
+    }
+
     /// Stop following.
     pub fn close(&self) {
         self.inner.watch.lock().expect("watch").take();
@@ -287,10 +335,17 @@ pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
 /// A transport failure.
 pub async fn at_work(k: &HostKernel, aid: &str) -> Result<bool> {
     let p = registry().lock().expect("passes registry").get(aid).cloned();
-    if p.is_some_and(|p| p.live()) {
+    if p.as_ref().is_some_and(Passes::live) {
         return Ok(true);
     }
-    Ok(!live_tasks(k, aid).await?.is_empty())
+    let rows = ps_rows(k).await?;
+    if rows.iter().any(|t| owns(&t["agent"], aid) && t["verb"] != "ps") {
+        return Ok(true);
+    }
+    match p {
+        Some(p) => p.owns_now(k, aid, &rows).await,
+        None => Ok(false),
+    }
 }
 
 /// `(agent, verb)` of the work in flight anywhere — every `ps` row but kernel service
@@ -372,6 +427,26 @@ pub struct ChainEnd {
     ps_at: Option<Instant>,
 }
 
+/// What `ps` says of a chain at the end check.
+#[derive(Debug, PartialEq, Eq)]
+enum Hold {
+    /// The AI has work in flight: its own task, or a call it made still unsettled
+    /// (`owned`), whatever the idle time.
+    Busy,
+    /// A peer works and the chain is not yet old enough, or said done.
+    Peers,
+    /// Nothing holds the chain.
+    Over,
+}
+
+fn hold(rows: &[Value], aid: &str, owned: bool, idle: f64, waiting: bool) -> Hold {
+    if owned || rows.iter().any(|t| owns(&t["agent"], aid) && t["verb"] != "ps") {
+        return Hold::Busy;
+    }
+    let peers = rows.iter().any(|t| !owns(&t["agent"], aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
+    if (idle < 30.0 || waiting) && peers { Hold::Peers } else { Hold::Over }
+}
+
 impl ChainEnd {
     /// A check of `aid`'s chain.
     #[must_use]
@@ -411,14 +486,14 @@ impl ChainEnd {
                 return Ok((String::new(), false));
             }
         };
-        if rows.iter().any(|t| owns(&t["agent"], &self.aid) && t["verb"] != "ps") {
-            return Ok((String::new(), true));
-        }
-        let peers = rows
-            .iter()
-            .any(|t| !owns(&t["agent"], &self.aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
-        if (idle < 30.0 || waiting) && peers {
-            return Ok((String::new(), false)); // said done, and a peer is still working
+        let owned = match &self.passes {
+            Some(p) => p.owns_now(k, &self.aid, &rows).await.unwrap_or(false),
+            None => false,
+        };
+        match hold(&rows, &self.aid, owned, idle, waiting) {
+            Hold::Busy => return Ok((String::new(), true)),
+            Hold::Peers => return Ok((String::new(), false)), // said done, and a peer is still working
+            Hold::Over => {}
         }
         // DUMP THE TABLE. "no pass and nothing in flight" is a conclusion; the rows are
         // the evidence: a chain that ended and a detector that fired too early look
@@ -465,6 +540,33 @@ mod tests {
 
     fn status(phase: &str) -> Value {
         json!({"type": "status", "phase": phase})
+    }
+
+    fn row(id: i64, agent: &str, verb: &str) -> Value {
+        json!({"id": id, "agent": agent, "verb": verb})
+    }
+
+    #[tokio::test]
+    async fn a_peer_task_the_ai_started_holds_the_chain_at_any_idle() {
+        let p = Passes::new();
+        p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "ai", "verb": "start"}}]}));
+        let rows = vec![row(7, "job_runner", "start"), row(9, "job_runner", "relay")];
+        let owned = p.owns(&rows);
+        assert!(owned);
+        assert_eq!(hold(&rows, "ai", owned, 40.0, false), Hold::Busy);
+        assert_eq!(hold(&rows, "ai", owned, 40.0, true), Hold::Busy);
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_peer_does_not_hold_an_idle_chain() {
+        let p = Passes::new();
+        p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "other", "verb": "start"}}]}));
+        let rows = vec![row(7, "job_runner", "start")];
+        let owned = p.owns(&rows);
+        assert!(!owned);
+        assert_eq!(hold(&rows, "ai", owned, 40.0, false), Hold::Over);
+        assert_eq!(hold(&rows, "ai", owned, 10.0, false), Hold::Peers);
+        assert_eq!(hold(&rows, "ai", owned, 40.0, true), Hold::Peers);
     }
 
     #[tokio::test]
