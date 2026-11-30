@@ -23,6 +23,21 @@ pub fn exe(path: &Path) -> PathBuf {
     }
 }
 
+/// `program` on the `PATH`, by its full path (`.exe` on Windows) — the one lookup.
+#[must_use]
+pub fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| exe(&d.join(program))).find(|p| p.is_file())
+}
+
+/// `p` as an absolute path, links resolved on POSIX; on Windows only made absolute, never the
+/// `\\?\` form `canonicalize` gives (a child's `current_dir()` and a kernel's registry say it plain).
+#[must_use]
+pub fn absolute(p: &Path) -> PathBuf {
+    let r = if cfg!(windows) { std::path::absolute(p).ok() } else { p.canonicalize().ok() };
+    r.unwrap_or_else(|| p.to_path_buf())
+}
+
 #[cfg(windows)]
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
@@ -55,6 +70,9 @@ pub fn group_tokio(cmd: &mut tokio::process::Command) -> &mut tokio::process::Co
 /// Ask the group `pid` leads to stop: SIGTERM, or CTRL_BREAK on Windows. A group
 /// already gone is not an error.
 pub fn stop_group(pid: u32) {
+    if pid == 0 {
+        return; // a reaped leader: killpg(0) would take this process's own group
+    }
     #[cfg(unix)]
     {
         if let Ok(p) = libc::pid_t::try_from(pid) {
@@ -78,6 +96,9 @@ pub fn stop_group(pid: u32) {
 
 /// Kill the group `pid` leads — and every process under it — now.
 pub fn kill_group(pid: u32) {
+    if pid == 0 {
+        return;
+    }
     #[cfg(unix)]
     {
         if let Ok(p) = libc::pid_t::try_from(pid) {
@@ -365,6 +386,31 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 #[must_use]
 pub fn read_lossy(path: &Path) -> String {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// Kill ONE process (not its group, not its tree) now: SIGKILL, or `TerminateProcess` on
+/// Windows (`taskkill /F` with no `/T`). Pid 0 and a process already gone are no-ops.
+pub fn kill_one(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(p) = libc::pid_t::try_from(pid) {
+            // SAFETY: SIGKILL to one pid; no memory involved.
+            unsafe {
+                libc::kill(p, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 /// Ask ONE process (not its group) to stop cleanly: its SIGTERM.

@@ -12,7 +12,7 @@
 #              ships — each OS's suite as three parallel jobs (`--shard i/3`).
 #              Its own call may come after the `binaries` call and the units
 #              (`ci.yml`): it takes the `e2e-<os>` artifacts of the same run.
-#              And the desktop app's e2e (`src/app/e2e/run.py`) on the `app-*`
+#              And the desktop app's e2e (`fantastic-e2e app-e2e`) on the `app-*`
 #              and `release-*` artifacts of the same run.
 #   debs       the app's `.deb` from `scripts/build/deb.sh` on the Linux
 #              `app-*` and `release-*` artifacts of the same run, installed on
@@ -505,7 +505,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The app's e2e (`src/app/e2e/run.py`) on exactly the app and CLI just built.
+  # The app's e2e (`fantastic-e2e app-e2e`) on exactly the app and CLI just built.
   # Linux drives the window through tauri-driver (WebKitWebDriver). macOS and
   # Windows launch the app and ask it through the home's socket: macOS has no
   # WKWebView driver, and msedgedriver can't reach the app's WebView2.
@@ -521,13 +521,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.0
-        with:
-          enable-cache: true
-          prune-cache: ${{ inputs.cleanup }}
-          cache-dependency-glob: src/lib/python/uv.lock
-      - name: the e2e's python (websockets)
-        run: (cd src/lib/python && uv sync --locked)
       - uses: actions/download-artifact@v7
         with:
           name: app-${{ matrix.app }}
@@ -559,30 +552,34 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev webkit2gtk-driver xvfb
       # WebDriver on Linux only: macOS has no WKWebView driver, and msedgedriver
-      # can't reach the app's WebView2 (src/app/e2e/run.py's module docs)
+      # can't reach the app's WebView2 (e2e/src/app/e2e.rs's module docs)
       - uses: dtolnay/rust-toolchain@stable
-        if: runner.os == 'Linux'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: e2e-runner
       - name: tauri-driver
         if: runner.os == 'Linux'
         run: cargo install tauri-driver --version 2.1.0 --locked
+      - name: the e2e runner (`fantastic-e2e`)
+        run: cargo build --locked --manifest-path e2e/Cargo.toml
       - name: app e2e (Linux)
         if: runner.os == 'Linux'
-        working-directory: src/lib/python
-        run: xvfb-run -a -s "-screen 0 1280x800x24" uv run python ../../app/e2e/run.py --app ../../../dist/app/fantastic-app
+        run: xvfb-run -a -s "-screen 0 1280x800x24" e2e/target/debug/fantastic-e2e app-e2e --app dist/app/fantastic-app
       - name: app e2e (macOS)
         if: runner.os == 'macOS'
-        working-directory: src/lib/python
-        run: uv run python ../../app/e2e/run.py --app ../../../dist/app/fantastic-app
+        run: e2e/target/debug/fantastic-e2e app-e2e --app dist/app/fantastic-app
       - name: app e2e (Windows)
         if: runner.os == 'Windows'
-        working-directory: src/lib/python
-        run: uv run python ../../app/e2e/run.py --app ../../../dist/app/fantastic-app.exe
+        shell: pwsh
+        run: e2e/target/debug/fantastic-e2e.exe app-e2e --app dist/app/fantastic-app.exe
       - name: keep the run
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: app-e2e-runs-${{ matrix.app }}
-          path: src/app/e2e/runs/
+          path: e2e/runs/app-e2e/
           retention-days: 14
 
   # ── the model-free e2e, on the binaries just built ───────────────────────
@@ -636,10 +633,10 @@ jobs:
       - uses: browser-actions/setup-chrome@v2
         if: runner.os == 'Windows'
         id: cft
-      - name: apt packages (ffmpeg; WebKitGTK for E88)
+      - name: apt packages (ffmpeg; WebKitGTK for E88: gi for its Python probe, webkit2gtk-driver for its Rust twin)
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg python3-gi gir1.2-webkit2-4.1 xvfb ;;
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg python3-gi gir1.2-webkit2-4.1 webkit2gtk-driver xvfb ;;
             macOS) brew install ffmpeg ;;
             Windows) choco install ffmpeg --no-progress -y ;;
           esac
