@@ -3,7 +3,7 @@
 id: job_mail
 group: coding
 title: the model steers a RUNNING job by mail mid-run
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

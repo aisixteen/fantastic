@@ -3,7 +3,7 @@
 id: multiline_edit
 group: coding
 title: a MULTILINE, multi-hunk edit — whole blocks move, the rest byte-identical
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

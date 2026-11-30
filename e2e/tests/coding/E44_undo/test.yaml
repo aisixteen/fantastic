@@ -3,7 +3,7 @@
 id: undo
 group: coding
 title: the model edits, then takes it back with undo
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

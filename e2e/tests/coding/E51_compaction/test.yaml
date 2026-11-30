@@ -3,7 +3,7 @@
 id: compaction
 group: coding
 title: the early fact survives compaction — recall pages it back
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

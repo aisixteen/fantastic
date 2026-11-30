@@ -3,7 +3,7 @@
 id: context_clear
 group: coding
 title: "context_clear is a BOUNDARY, not a deletion: chat/clear/chat, chat/fold/clear/chat, and a clear that survives a kernel restart"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

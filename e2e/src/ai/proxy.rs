@@ -67,11 +67,26 @@ pub fn boxed(title: &str, body: &str, mark: &str) {
 pub fn py_repr(v: &Value) -> String {
     match v {
         Value::String(s) => {
-            if s.contains('\'') && !s.contains('"') {
-                format!("\"{s}\"")
-            } else {
-                format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+            // `repr(str)`: single quotes unless the text holds a `'` and no `"`; the quote,
+            // the backslash and the control characters escaped; printable text as it is
+            let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+            let mut out = String::from(q);
+            for c in s.chars() {
+                match c {
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if c == q => {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+                    c => out.push(c),
+                }
             }
+            out.push(q);
+            out
         }
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
@@ -174,6 +189,9 @@ mod tests {
         use serde_json::json;
         assert_eq!(py_repr(&json!("a")), "'a'");
         assert_eq!(py_repr(&json!("it's")), "\"it's\"");
+        assert_eq!(py_repr(&json!("a\nb\\")), "'a\\nb\\\\'");
+        assert_eq!(py_repr(&json!("open('x', \"y\")")), "'open(\\'x\\', \"y\")'");
+        assert_eq!(py_repr(&json!("\u{1}é")), "'\\x01é'");
         assert_eq!(py_repr(&json!(null)), "None");
         assert_eq!(py_repr(&json!([true, 1, "x", null])), "[True, 1, 'x', None]");
         assert_eq!(py_repr(&json!({"a": [1.5]})), "{'a': [1.5]}");

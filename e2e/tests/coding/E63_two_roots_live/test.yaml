@@ -3,7 +3,7 @@
 id: two_roots_live
 group: coding
 title: "the human sends a second task mid-run — two chains interleave, two reports, no cross-talk"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 long: true  # many lanes push passes past the 180 s proxy limit; at most 2 long run at once

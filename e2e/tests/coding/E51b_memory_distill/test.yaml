@@ -3,7 +3,7 @@
 id: memory_distill
 group: coding
 title: salient facts distilled to a file survive a COLD session
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

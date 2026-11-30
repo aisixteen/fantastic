@@ -1,7 +1,7 @@
 id: search
 group: coding
 title: the model FINDS a fact with the search organ and stores it
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:
