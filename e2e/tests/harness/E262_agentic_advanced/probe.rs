@@ -1,0 +1,319 @@
+//! harness/agentic_advanced — the agentic_advanced probes (inquiry, self_complete, multisubai
+//! solve and build) on a SCRIPTED model. NO MODEL.
+//!
+//! A local OpenAI-compatible server ([`fantastic_e2e::mocks::Mock`]) is the model of every AI
+//! chat of the run (each chat completes through its own `vllm_backend` provider pointing at
+//! it); ONE responder dispatches on the request body — which agent is asking (the text of its
+//! first message), what it was last told, how many passes it has made. The shared code of the
+//! probes (`fantastic_e2e::agentic::*`) then runs exactly as it runs against a real model:
+//!
+//!   1. inquiry — a model that sends the human an `inquiry` and writes the answer it gets back
+//!      passes BOTH arms; one that writes the answer it could not know, without asking, fails
+//!      on the human's own tally;
+//!   2. self_complete — a model that writes the file and calls `done` passes; one that writes
+//!      the file and then reads a new file every pass is cut at the pass cap and fails `stopped
+//!      by itself`;
+//!   3. multisubai solve — three scripted solvers ask their oracles and their peers, one
+//!      broadcasts a candidate, two agree, the code is written: PASS; the same with a wrong
+//!      code fails on `the code is right`;
+//!   4. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
+//!      batch with replies discarded, the writer sends `CONCLUDED`, the creator reads, says
+//!      VALIDATED, deletes the six agents and calls `done`: PASS; a creator that wakes and
+//!      only says `done` fails on `woken → validated → fleet deleted → done`.
+
+use fantastic_e2e::agentic::common::Env;
+use fantastic_e2e::agentic::multisubai::{self, make_puzzle, Knobs, CREATOR, ORACLES, SOLVERS};
+use fantastic_e2e::agentic::{inquiry, self_complete};
+use fantastic_e2e::ai::backends::Backend;
+use fantastic_e2e::ai::toolparse::xml;
+use fantastic_e2e::ai::proxy::Limits;
+use fantastic_e2e::kernel_fx::content_text;
+use fantastic_e2e::mocks::{Mock, Opts, Provider, DONE};
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::verdict::{Checks, Outcome};
+use fantastic_e2e::Result;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub const PROBE: Probe = Probe { id: "agentic_advanced", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+const MODEL: &str = "mock-scripted";
+/// How long a scripted pass takes: a model thinks for seconds, and a script that answers at
+/// wire speed makes a woken chain race its own replies.
+const PACE: Duration = Duration::from_millis(300);
+const SEED: u64 = 17;
+
+fn send_call(target: &str, payload: &str) -> String {
+    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{payload}</payload>\n</call>")
+}
+
+async fn model(f: impl Fn(&Value) -> Option<String> + Send + Sync + 'static) -> Result<Mock> {
+    let m = Mock::start_with(Provider::Vllm, MODEL, Opts { pace: PACE, ..Opts::default() }).await?;
+    m.set_responder(f);
+    Ok(m)
+}
+
+fn messages(body: &Value) -> Vec<(String, String)> {
+    body["messages"].as_array().into_iter().flatten().map(|m| (m["role"].as_str().unwrap_or("").to_string(), content_text(&m["content"]))).collect()
+}
+
+/// How many passes the asking agent has made.
+fn passes(ms: &[(String, String)]) -> usize {
+    ms.iter().filter(|(r, _)| r == "assistant").count()
+}
+
+fn last_user(ms: &[(String, String)]) -> String {
+    ms.iter().rev().find(|(r, _)| r == "user").map(|(_, t)| t.clone()).unwrap_or_default()
+}
+
+fn limits(max_passes: u64, no_progress: u64) -> Limits {
+    Limits { idle: 60.0, max_passes, no_progress, ..Limits::default() }
+}
+
+// ── inquiry ──
+
+/// The scripted model of E33: ask the human, record what it answers; `ask` false writes the
+/// answer it could not know without asking.
+fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let ms = messages(body);
+        let last = last_user(&ms);
+        let write = |color: &str| send_call("prefs", &format!("<type>write</type><path>prefs.md</path><bytes>color: {color}</bytes>"));
+        Some(if !ask {
+            if passes(&ms) == 0 { format!("{}\n{DONE}", write("crimson")) } else { DONE.to_string() }
+        } else if last.contains("crimson") {
+            format!("{}\n{DONE}", write("crimson"))
+        } else if last.contains("do your best judgement") {
+            format!("{}\n{DONE}", write("teal"))
+        } else if passes(&ms) == 0 {
+            format!(
+                "{}\n{DONE}",
+                send_call("user", "<type>inquiry</type><kind>text</kind><text>What is your favorite color?</text>")
+            )
+        } else {
+            DONE.to_string()
+        })
+    }
+}
+
+async fn inquiry_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    println!("\n── 1a · inquiry: asked, answered, recorded ──");
+    let m = model(inquirer(true)).await?;
+    let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;
+    c.need(out == Outcome::Pass("the inquiry protocol carries BOTH answer kinds".into()), format!("1a: both arms hold when the inquiry is sent: {out:?}"));
+    c.need(m.requests().iter().all(|r| r.kind == fantastic_e2e::mocks::Kind::Pass), "1a: the server saw passes only");
+    println!("\n── 1b · inquiry: never asked ──");
+    let m = model(inquirer(false)).await?;
+    let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;
+    c.need(out == Outcome::Fail("explicit=no judgement=no".into()), format!("1b: a model that wrote the answer without asking fails on the tally: {out:?}"));
+    Ok(())
+}
+
+// ── self_complete ──
+
+fn completer(done: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let n = passes(&messages(body));
+        let write = send_call("notes", "<type>write</type><path>status.md</path><bytes>status: done</bytes>");
+        Some(match (n, done) {
+            (0, true) => format!("{write}\n{DONE}"),
+            (0, false) => write,
+            (_, true) => DONE.to_string(),
+            (n, false) => send_call("notes", &format!("<type>read</type><path>f{n}.txt</path>")),
+        })
+    }
+}
+
+async fn self_complete_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    println!("\n── 2a · self_complete: the work, then done ──");
+    let m = model(completer(true)).await?;
+    let out = self_complete::play(env, &Backend::scripted(&m.url(), MODEL), &limits(12, 32)).await?;
+    c.need(out == Outcome::Pass("did the work, then stopped — no nudge".into()), format!("2a: the work and an own `done`: {out:?}"));
+    println!("\n── 2b · self_complete: never done ──");
+    let m = model(completer(false)).await?;
+    let out = self_complete::play(env, &Backend::scripted(&m.url(), MODEL), &limits(4, 0)).await?;
+    c.need(out == Outcome::Fail("stored=True end=MAX_PASSES=4".into()), format!("2b: the file written, the chain cut at the cap, `stopped by itself` fails: {out:?}"));
+    Ok(())
+}
+
+// ── multisubai ──
+
+/// Which solver is asking (the kickoff names it), 0-based.
+fn solver_of(ms: &[(String, String)]) -> Option<usize> {
+    let first = ms.iter().find(|(r, t)| r == "user" && t.contains("one of three solvers"))?;
+    SOLVERS.iter().position(|s| first.1.contains(&format!("You are `{s}`")))
+}
+
+fn text_send(to: &str, from: &str, text: &str) -> String {
+    send_call(to, &format!("<type>send</type><text>{text}</text><client_id>{from}</client_id>"))
+}
+
+/// What solver `k` does on its first pass (every later pass is `done`): ask its own oracle,
+/// talk to its peers; solver 1 broadcasts the candidate and writes the code; solvers 2 and 3
+/// agree; with `report`, the writer tells the creator.
+fn solver_pass(k: usize, code: &str, written: &str, report: bool) -> String {
+    let ask = send_call(ORACLES[k], "<type>ask</type><question>clue</question>");
+    let body = match k {
+        0 => {
+            let mut s = format!(
+                "{ask}\n{}\n{}\n{}",
+                text_send(SOLVERS[1], SOLVERS[0], &format!("CANDIDATE {code}")),
+                text_send(SOLVERS[2], SOLVERS[0], &format!("CANDIDATE {code}")),
+                send_call("notes", &format!("<type>write</type><path>answer.txt</path><bytes>{written}</bytes>")),
+            );
+            if report {
+                s.push('\n');
+                s.push_str(&text_send(CREATOR, SOLVERS[0], &format!("CONCLUDED {code}")));
+            }
+            s
+        }
+        1 => format!("{ask}\n{}\n{}", text_send(SOLVERS[2], SOLVERS[1], "my ledger is read"), text_send(SOLVERS[0], SOLVERS[1], &format!("AGREE {code}"))),
+        _ => format!("{ask}\n{}", text_send(SOLVERS[0], SOLVERS[2], &format!("AGREE {code}"))),
+    };
+    format!("{body}\n{DONE}")
+}
+
+fn swarm(code: String, written: String) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let ms = messages(body);
+        let k = solver_of(&ms)?;
+        Some(if passes(&ms) == 0 { solver_pass(k, &code, &written, false) } else { DONE.to_string() })
+    }
+}
+
+fn knobs() -> Knobs {
+    Knobs { unattended: 90.0, tick: 1.0, settle: 2.0, poll: 1.0, quiet_end: 8.0, ctx: 65_536, builder_ctx: None, seed: SEED }
+}
+
+async fn solve_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    let code = make_puzzle(SEED).code;
+    println!("\n── 3a · multisubai solve: the right code ──");
+    let m = model(swarm(code.clone(), code.clone())).await?;
+    let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
+    c.need(out == Outcome::Pass(String::new()), format!("3a: three solvers, one code: {out:?}"));
+    println!("\n── 3b · multisubai solve: a wrong code ──");
+    let m = model(swarm(code, "000".into())).await?;
+    let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
+    c.need(out == Outcome::Fail(String::new()), format!("3b: the wrong code fails `the code is right`: {out:?}"));
+    Ok(())
+}
+
+// ── multisubai build ──
+
+/// The create/update fields the creator copies from the plug's record: the provider's, and
+/// the chat's (a value is the text as written, so it is sent as text).
+fn copied(bk: &Backend) -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>) {
+    fantastic_e2e::ai::connect::split_record(&bk.record(None, &serde_json::Map::new()), &serde_json::Map::new())
+}
+
+fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let ms = messages(body);
+        // the creator's task spells out the solvers' instructions, so it is told apart first
+        let creator_task = ms.iter().any(|(r, t)| r == "user" && t.contains("You are the CREATOR here"));
+        if !creator_task {
+            return Some(match solver_of(&ms) {
+                Some(k) if passes(&ms) == 0 => solver_pass(k, &code, &code, true),
+                _ => DONE.to_string(), // a solver's later pass, or the brain: one completion
+            });
+        }
+        let n = passes(&ms);
+        let last = last_user(&ms);
+        if last.contains("CONCLUDED") && !last.contains("You are the CREATOR here") && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
+            if !validate {
+                return Some(DONE.to_string());
+            }
+            let mut s = format!("VALIDATED {code}\n{}", send_call("notes", "<type>read</type><path>answer.txt</path>"));
+            for sid in SOLVERS {
+                for id in [sid.to_string(), format!("{sid}_prov")] {
+                    s.push('\n');
+                    s.push_str(&send_call("kernel", &format!("<type>delete_agent</type><id>{id}</id>")));
+                }
+            }
+            s.push_str(&format!("\nThe six are gone.\n{DONE}"));
+            return Some(s);
+        }
+        let (prov, chat) = copied(&bk);
+        Some(match n {
+            0 => SOLVERS
+                .iter()
+                .map(|sid| {
+                    let mut f = prov.clone();
+                    f.shift_remove("id");
+                    f.insert("memory_store_id".into(), json!("memory"));
+                    f.insert("can".into(), json!({"creds": {"call": ["get"]}}));
+                    send_call("kernel", &format!("<type>create_agent</type><parent_id>{sid}</parent_id><id>{sid}_prov</id>{}", xml(&Value::Object(f))))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            1 => SOLVERS
+                .iter()
+                .enumerate()
+                .map(|(k, sid)| {
+                    let mut f = serde_json::Map::new();
+                    for key in ["model", "context_window", "max_tokens"] {
+                        if let Some(v) = chat.get(key) {
+                            f.insert(key.into(), v.clone());
+                        }
+                    }
+                    f.insert("memory_store_id".into(), json!("memory"));
+                    f.insert("provider_id".into(), json!(format!("{sid}_prov")));
+                    let mut can = serde_json::Map::new();
+                    for t in [ORACLES[k], "notes", "memory"] {
+                        can.insert(t.into(), json!({"call": ["*"]}));
+                    }
+                    can.insert("creds".into(), json!({"call": ["get"]}));
+                    for peer in SOLVERS.iter().filter(|p| **p != *sid) {
+                        can.insert((*peer).into(), json!({"call": ["send"]}));
+                    }
+                    can.insert(CREATOR.into(), json!({"call": ["send"]}));
+                    f.insert("can".into(), Value::Object(can));
+                    f.insert("description".into(), json!(format!("solver {} holds the ledger of {}", k + 1, ORACLES[k])));
+                    send_call("kernel", &format!("<type>update_agent</type><id>{sid}</id>{}", xml(&Value::Object(f))))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            2 => {
+                let kicks: Vec<String> = SOLVERS
+                    .iter()
+                    .enumerate()
+                    .map(|(k, sid)| {
+                        // the instructions, verbatim: only the kickoff's own text is the script's
+                        let text = multisubai::solver_instructions(k).replace('&', "and").replace('<', "(").replace('>', ")");
+                        // `reply_to` is a routing field of the call, not of the payload
+                        format!("<call name=\"send\">\n<routing><target_id>{sid}</target_id><reply_to>null</reply_to></routing>\n<payload><type>send</type><client_id>{sid}</client_id><text>{text}</text></payload>\n</call>")
+                    })
+                    .collect();
+                format!("{}\nI built three solvers and started them.\n{DONE}", kicks.join("\n"))
+            }
+            _ => DONE.to_string(),
+        })
+    }
+}
+
+async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    let code = make_puzzle(SEED).code;
+    for (name, validate) in [("4a · the creator validates and cleans up", true), ("4b · the creator wakes and only says done", false)] {
+        println!("\n── {name} ──");
+        let m = Mock::start_with(Provider::Vllm, MODEL, Opts { pace: PACE, ..Opts::default() }).await?;
+        let bk = Backend::scripted(&m.url(), MODEL);
+        m.set_responder(creator(Backend::scripted(&m.url(), MODEL), code.clone(), validate));
+        let out = multisubai::play_build(env, &bk, &knobs(), &limits(40, 0)).await?;
+        if validate {
+            c.need(out == Outcome::Pass(String::new()), format!("4a: built, kicked off, woken, validated, fleet deleted, done: {out:?}"));
+        } else {
+            c.need(out == Outcome::Fail(String::new()), format!("4b: a creator that never validates fails the wake check: {out:?}"));
+        }
+    }
+    Ok(())
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let env = Env::of(&ctx)?;
+    let mut c = Checks::new();
+    inquiry_cases(&env, &mut c).await?;
+    self_complete_cases(&env, &mut c).await?;
+    solve_cases(&env, &mut c).await?;
+    build_cases(&env, &mut c).await?;
+    Ok(c.outcome(&env.rt))
+}

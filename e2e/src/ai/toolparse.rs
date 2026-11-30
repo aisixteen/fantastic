@@ -299,6 +299,20 @@ fn routed(mut fields: Map<String, Value>) -> Result<Call, Malformed> {
     )
 }
 
+/// A value in the call grammar: a map's keys are tags, a list is `<item>`s, a bool and a
+/// null the way Python prints them. What a scripted model writes its payloads with.
+#[must_use]
+pub fn xml(v: &Value) -> String {
+    match v {
+        Value::Object(m) => m.iter().map(|(k, x)| format!("<{k}>{}</{k}>", xml(x))).collect(),
+        Value::Array(a) => a.iter().map(|x| format!("<item>{}</item>", xml(x))).collect(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+        Value::Null => "None".to_string(),
+        Value::Number(n) => n.to_string(),
+    }
+}
+
 /// `{name, arguments}` as the ONE grammar's text (what a signature compares, and what
 /// anything that shows a call prints).
 #[must_use]
@@ -389,6 +403,11 @@ mod tests {
     //! Cases copied from the kernel's own reader (`fantastic-ai-core/src/tool_parse`
     //! `tests_grammar.rs`, `tests_malformed.rs`): what the dispatcher reads, this reads.
     use super::*;
+
+    #[test]
+    fn the_call_grammar_nests_maps_and_lists() {
+        assert_eq!(xml(&json!({"a": [1, "b"], "c": {"d": true}})), "<a><item>1</item><item>b</item></a><c><d>True</d></c>");
+    }
     use serde_json::json;
 
     fn send(inner: &str) -> String {

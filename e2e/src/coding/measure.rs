@@ -209,22 +209,6 @@ pub struct Sys {
     pub output_reserve: i64,
 }
 
-/// The plug a scripted model is reached through: every field the backend would
-/// otherwise probe is SET.
-fn plug(url: &str) -> Backend {
-    let mut b = Backend::new("vllm", "vllm_backend.tools", MODEL);
-    for (k, v) in [
-        ("endpoint", json!(url)),
-        ("max_tokens", json!(4096)),
-        ("context_window", json!(262_144)),
-        ("kv_slots", json!(4)),
-        ("kv_overflow", json!("evict")),
-    ] {
-        b.extra.insert(k.into(), v);
-    }
-    b
-}
-
 /// The system text of a pass request body (a string, or the text parts of a list).
 #[must_use]
 pub fn system_text(body: &Value) -> Option<String> {
@@ -246,7 +230,7 @@ pub fn system_text(body: &Value) -> Option<String> {
 pub async fn measure_system(k: &HostKernel, aid: &str, can: &Map<String, Value>, record: Map<String, Value>) -> Result<Sys> {
     let mock = Mock::start_with(Provider::Vllm, MODEL, Opts::default()).await?;
     let limits = Limits { idle: 60.0, max_passes: 4, no_progress: 8, ..Limits::default() };
-    let mut conn = connect(k, &plug(&mock.url()), ConnectOpts { can: can.clone(), agent_id: Some(aid.into()), limits: Some(limits), record }).await?;
+    let mut conn = connect(k, &Backend::scripted(&mock.url(), MODEL), ConnectOpts { can: can.clone(), agent_id: Some(aid.into()), limits: Some(limits), record }).await?;
     let out = run_pass(k, aid, json!({"type": "send", "text": "measure", "client_id": "fit"}), 60.0).await;
     let status = wire::send(k, aid, json!({"type": "context_status"})).await;
     conn.close();

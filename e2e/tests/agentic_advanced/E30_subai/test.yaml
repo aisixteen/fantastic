@@ -4,7 +4,7 @@
 id: subai
 group: agentic_advanced
 title: a sub-agentic ROUTINE — a new AI, a new code agent, the clock at the AI, the multiplier in code
-runner: probe.py
+runner: probe.rs
 # `RUNTIME` is the plug the probe reads: the rust host, spawned and driven over
 # REST. The Python product keeps the old grant model (#170).
 runtimes: [rust]
@@ -19,5 +19,5 @@ limits:
   max_passes: 50
   no_progress_passes: 0   # disabled: planning-heavy — repeated reflects are not "no progress"; max_passes is the backstop
 env: {FANTASTIC_AI_SEND_TIMEOUT: "420", UNATTENDED: "240"}  # the first planning passes run long thinking; 180 s can cut a progressing run
-# No free selftest: a perfect actor for this task needs a live sub-AI pass (costs passes).
+# Free scripted twin: agentic_subai (E261) plays the same module against a scripted model.
 exclusive: true   # runs a team of AIs that takes every model slot: alone, after the pool (e2e/run.py)

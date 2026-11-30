@@ -1,0 +1,12 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# plays the model of the AI chats (the kernel's own `ai_chat.tools` over `vllm_backend`
+# providers) on the packaged rust host, and the shared code of the agentic_advanced
+# probes (inquiry, self_complete, multisubai) runs against it.
+id: agentic_advanced
+group: harness
+title: "the agentic_advanced probes on a scripted model: the inquiry arms (an inquiry that really reached the human, and one that was never sent), self_complete (a chain that ends by `done`, one cut at the pass cap), multisubai solve (three solvers, the code written, and a wrong code), multisubai build (a creator that fills, kicks off, is woken, validates, deletes the fleet, and one that never wakes to validate)"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 300

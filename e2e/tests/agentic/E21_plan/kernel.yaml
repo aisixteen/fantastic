@@ -1,23 +1,30 @@
+# The agents `probe.rs` builds, in creation order. The AI's provider (`ai_prov`) is the plug's:
+# its bundle is the backend's. The three guards are the AI's CHILDREN.
 roster:
 - id: kernel_store
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: user
   handler_module: user_probe.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: yaml_store
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: shell
   handler_module: exec_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: probe_web
   handler_module: web.tools
-  parent_id: <home(root)>
-- id: <gid>
-  handler_module: file_bridge.tools
-  parent_id: <parent>
+  parent_id: rest
 - id: ai
-  created_by: helpers.ai.connect
-  can: '<{''user'': lines.ALL, mem[''id'']: lines.ALL, store[''id'']: lines.ALL, ''yaml_store'':
-    lines.ALL, ''shell'': lines.ALL, ''probe_web'': {''update'': [''can'']}}>'
+  handler_module: ai_chat.tools
+  parent_id: rest
+- id: assets
+  handler_module: file_bridge.tools
+  parent_id: ai
+- id: transcripts
+  handler_module: file_bridge.tools
+  parent_id: ai
+- id: secrets
+  handler_module: file_bridge.tools
+  parent_id: ai

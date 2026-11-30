@@ -7,7 +7,7 @@
 //! must also show an `edit` call — the organ, not a bypass).
 
 use fantastic_e2e::ai::backends::{backend, Backend};
-use fantastic_e2e::coding::rig::{map, Rig, Solo};
+use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::lines;
 use fantastic_e2e::probe::{Ctx, Probe};

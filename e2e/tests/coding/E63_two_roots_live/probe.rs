@@ -8,7 +8,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::coding::arm::{after_replies, base_checks, chains, conclude, fixture, fold_arms, report, run_arm, send_when, with_pending, without, ArmRun, Fillers, RunOpts};
 use fantastic_e2e::coding::check;
-use fantastic_e2e::coding::rig::Rig;
+use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::DONE;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;

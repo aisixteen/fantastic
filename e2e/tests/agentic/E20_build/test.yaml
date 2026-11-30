@@ -4,7 +4,7 @@
 id: build
 group: agentic
 title: it builds a program that actually runs
-runner: probe.py
+runner: probe.rs
 # `RUNTIME` is the plug the probe reads: the rust host, spawned and driven over
 # REST. The Python product keeps the old grant model (#170).
 runtimes: [rust]
@@ -16,7 +16,3 @@ limits:
   max_passes: 40
   no_progress_passes: 32
 env: {}
-selftest:
-  runner: selftest.py
-  costs: free
-  title: the build fixture is passable by a perfect actor

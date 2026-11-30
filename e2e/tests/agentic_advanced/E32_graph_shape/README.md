@@ -4,8 +4,8 @@ LIVE TEST 07 — GRAPH SHAPE, an A/B: does a FAMILIAR DECOMPOSITION make a weak
 model succeed? (Named after the state-graph SHAPE it asks for. No graph library
 exists anywhere in this codebase — see "Why no graph library".)
 
-    cd src/lib/python && ARM=bare  uv run python -u ../../../tmp/live_graph_shape.py
-    cd src/lib/python && ARM=graph uv run python -u ../../../tmp/live_graph_shape.py
+    ARM=bare  cargo run --manifest-path e2e/Cargo.toml --locked -- --id graph_shape
+    ARM=graph cargo run --manifest-path e2e/Cargo.toml --locked -- --id graph_shape
 
 ## The question
 
@@ -49,18 +49,18 @@ one library's API. So the model writes the runner, and both arms run identically
 
 | file | what it is |
 |---|---|
-| `probe.py` | the runner — builds the tree, drives the model, scores it |
+| `probe.rs` | the thin probe over `agentic::build` (`e2e/src/agentic/build.rs`) |
 | `kernel.yaml` | the agent roster this test builds, declared |
 | `test.yaml` | limits and knobs; **backend-agnostic by construction** |
 
 Run it alone:
 
 ```sh
-cd src/lib/python && uv run python -u ../../../e2e/tests/agentic_advanced/graph_shape/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id graph_shape
 ```
 
 …or through the launcher, which picks the backend and the lanes:
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --id graph_shape
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id graph_shape
 ```

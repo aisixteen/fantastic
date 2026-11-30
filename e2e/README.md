@@ -140,7 +140,7 @@ uv run python ../../../e2e/run.py --group agentic --lanes 1
   `ANTHROPIC_PRICE_INPUT_LONG_PER_MTOK` / `ANTHROPIC_PRICE_OUTPUT_LONG_PER_MTOK`.
 - `MAX_TOKENS` overrides the output cap (default 32000 in `backends/__init__.py`).
 - `E2E_METER=1` writes `meter.jsonl` and `passes/` beside the run's logs; the key is
-  forwarded as a header and never written there. `helpers/meter_report.py` prints the
+  forwarded as a header and never written there. `fantastic-e2e meter-report <run dir>` prints the
   per-test tokens and dollars.
 - The key is read by the `creds` store under the ref `anthropic`, bound to the host of
   `ANTHROPIC_ENDPOINT`; the record names `credentials: {store: creds, ref: anthropic}`
@@ -150,7 +150,7 @@ uv run python ../../../e2e/run.py --group agentic --lanes 1
 
 > **PLACEHOLDER — not measured yet.** Fill this in from one paid smoke run on the
 > maintainer's key: run one `agentic/` test with `BACKEND=anthropic` and `E2E_METER=1`,
-> then read the `usd` column of `helpers/meter_report.py`, and record the model, the
+> then read the `usd` column of `fantastic-e2e meter-report`, and record the model, the
 > test, the tokens and the dollars here.
 
 | model | test | requests | prompt tokens | completion tokens | USD |

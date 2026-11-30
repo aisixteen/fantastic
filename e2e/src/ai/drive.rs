@@ -10,13 +10,13 @@
 //! Every wait is bounded: the loop ends on the chain's end, `idle`, a cap or a trip.
 
 use super::connect::Connected;
-use super::passes::{live_tasks, ChainEnd, TICK};
+use super::passes::{live_tasks, ChainEnd, SEND_CEILING, TICK};
 use super::proxy::distinct_calls;
 use super::wire;
 use crate::host::HostKernel;
 use crate::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What [`drive`] takes beyond the task.
 #[derive(Debug, Clone)]
@@ -91,6 +91,8 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
 
     let (mut idle, mut last, mut stale, mut seen_calls) = (0.0f64, 0usize, 0u64, None::<usize>);
     let mut capped = String::new();
+    let mut held_at: Option<Instant> = None;
+    let mut held_since: Option<Instant> = None;
     let mut ender = ChainEnd::new(&aid, Some(conn.pass_watch.clone()));
     while idle < limits.idle {
         tokio::time::sleep(Duration::from_secs_f64(TICK)).await;
@@ -118,9 +120,22 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
                 // at 28 so the in-flight check re-runs; a truly hung task still ends via
                 // the provider/kernel timeout, after which the cap above fires normally.
                 idle = 28.0;
+                held_since.get_or_insert_with(Instant::now);
+                if held_at.is_none_or(|t: Instant| t.elapsed().as_secs_f64() >= 30.0) {
+                    held_at = Some(Instant::now());
+                    let rows = live_tasks(k, &aid).await.unwrap_or_default();
+                    let rows: Vec<String> = rows.iter().map(|t| format!("({}, {})", t["agent"], t["verb"])).collect();
+                    println!("  … held open (not idle): {} · own ps rows=[{}]", conn.pass_watch.describe(), rows.join(", "));
+                }
             }
         }
 
+        // THE HOLD IS BOUNDED: a pass or task that stays live with no new pass for a whole
+        // per-send ceiling is a wedged call, not work (the kernel's own ceiling is the
+        // same bound); the run is cut and says so, never held to the hard stop.
+        if let Some(t) = held_since.filter(|t| t.elapsed().as_secs_f64() >= SEND_CEILING) {
+            capped = format!("HELD OPEN {:.0}s: a pass or task stayed live and no new pass landed", t.elapsed().as_secs_f64());
+        }
         let trips = conn.trips();
         let why = cap_reason(&trips, stale, n, limits.no_progress, limits.max_passes);
         if !why.is_empty() {
@@ -142,8 +157,21 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         if n != last {
             last = n;
             idle = 0.0;
+            held_since = None;
         } else {
             idle += TICK;
+        }
+        if idle >= limits.idle && capped.is_empty() {
+            // AN IN-FLIGHT GENERATION IS NOT IDLE: a long first pass (a cold model, a
+            // big write) can outlive the window with no pass landed yet, and walking away
+            // mid-generation would score FAIL while the model is still working. A wedged
+            // pass is still bounded by the per-send ceiling (`Passes::live` ends at it)
+            // and by the kernel's own timeout.
+            if conn.pass_watch.live() || !live_tasks(k, &aid).await?.is_empty() {
+                println!("  … idle {idle:.0}s but a pass is STILL GENERATING — waiting on");
+                idle = 0.0;
+                held_since.get_or_insert_with(Instant::now);
+            }
         }
     }
     // the passes that landed in the last tick are part of the count the cap names

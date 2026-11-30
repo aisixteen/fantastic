@@ -1,7 +1,7 @@
 # `subai_key_twin` (E167) — the key line a builder hands its new chat, scripted
 
 Free: no model. The twin of the key wiring in `subai_graph` (E31). Two local
-OpenAI-compatible servers (`e2e/mocks/vllm.py`) answer from a fixed script: `B` plays
+OpenAI-compatible servers (`e2e/src/mocks`) answer from a fixed script: `B` plays
 the builder `ai`, `H` plays the new chat `hour_ai` and refuses a request without the
 key. The packaged rust host runs the chain, driven over `web_rest`.
 
@@ -19,7 +19,5 @@ a model-made agent: a `can` the builder writes replaces the whole field.
 3. the builder rewrites it with the line kept; a tick completes on `H` with the key.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id subai_key_twin
-RUNTIME=rust uv run python ../../../e2e/tests/agentic_advanced/E167_subai_key_twin/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id subai_key_twin
 ```

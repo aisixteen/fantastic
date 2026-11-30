@@ -30,7 +30,7 @@ use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::passes::at_work;
 use fantastic_e2e::ai::proxy::{py_repr, Limits};
 use fantastic_e2e::browser::dev_surface::re_escape;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::host::HostKernel;
 use fantastic_e2e::lines;

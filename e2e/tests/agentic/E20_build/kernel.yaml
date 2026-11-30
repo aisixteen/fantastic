@@ -1,21 +1,21 @@
+# The agents `probe.rs` builds, in creation order (a test of `build` and of E32, which plays the
+# same fixture). The AI's provider (`ai_prov`) is the plug's: its bundle is the backend's.
 roster:
-- id: <agent_id>
-  handler_module: exec_bridge.tools
-  parent_id: <home(root)>
-  can: '<{''totals'': lines.call(''write'', ''read'')}>'
 - id: kernel_store
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: readings
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: user
   handler_module: user_probe.tools
-  parent_id: <home(root)>
+  parent_id: rest
 - id: totals
   handler_module: file_bridge.tools
-  parent_id: <home(root)>
+  parent_id: rest
+- id: runner
+  handler_module: exec_bridge.tools
+  parent_id: rest
 - id: ai
-  created_by: helpers.ai.connect
-  can: '<{''readings'': lines.ALL, ''totals'': lines.ALL, ''user'': lines.call(''inquiry'',
-    ''send''), EXECUTOR_LEG: lines.ALL, store[''id'']: lines.ALL, ''memory'': lines.ALL}>'
+  handler_module: ai_chat.tools
+  parent_id: rest

@@ -2,7 +2,7 @@
 
 Free: no model. The twin of `new_tool` (E160, #727): the same mechanics, driven by a
 scripted model, so they are covered on every free run. A local OpenAI-compatible
-server (`e2e/mocks/vllm.py`) answers from a fixed script; the kernel's own
+server (`e2e/src/mocks`) answers from a fixed script; the kernel's own
 `ai_chat.tools` chat, completing through a `vllm_backend` provider, runs the chain
 on the packaged rust host, driven over `web_rest`.
 
@@ -32,7 +32,5 @@ lines are exact (E160's `grant_faults`: the AI's `can` is unchanged, the new age
 run, so the model test's scoring is proven passable by a perfect actor.
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id new_tool_twin
-RUNTIME=rust uv run python ../../../e2e/tests/agentic_advanced/E162_new_tool_twin/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id new_tool_twin
 ```

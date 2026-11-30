@@ -12,7 +12,7 @@
 //! strategy carries the dumps.
 
 use super::plant::{arm_window, lorem, planted_reads, plant_store, read_reply, PlantOpts};
-use super::rig::Rig;
+use crate::agentic::common::Rig;
 use crate::ai::backends::Backend;
 use crate::ai::connect::{connect, human, human_line, ConnectOpts, Connected, HumanOpts};
 use crate::ai::ctx_score::{calls_made, dropped_total};

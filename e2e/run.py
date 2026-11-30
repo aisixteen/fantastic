@@ -233,17 +233,6 @@ def load_suite() -> list[dict]:
                     "costs": doc.get("costs", "passes"),
                 }
             )
-        if st := doc.get("selftest"):
-            out.append(
-                {
-                    **doc,
-                    **st,
-                    "dir": d,
-                    "id": f"{doc['id']}_selftest",
-                    "module": d / st.get("runner", "selftest.py"),
-                    "costs": st.get("costs", "free"),
-                }
-            )
     return out
 
 
@@ -264,41 +253,6 @@ def check_no_guessed_endpoints() -> list[str]:
                 if _GUESSED_ENDPOINT.search(line):
                     out.append(f"{f.relative_to(E2E)}:{n}: {line.strip()[:90]}")
     return out
-
-
-def check_rosters(tests) -> list[str]:
-    """`kernel.yaml` must still describe what `probe.py` builds.
-
-    A declared roster nobody verifies drifts the first time a fixture changes, and
-    then it is worse than no document: it is a confident wrong answer to "what does
-    this test wire up". Re-extracted from the source every run, using the SAME
-    extractor that wrote it (helpers/roster.py) — a second copy here would drift
-    against the generator and report mismatches that exist only in the reader.
-    """
-    import yaml
-
-    from helpers.roster import roster
-
-    drift = []
-    for t in tests:
-        if t.get("cmd"):
-            continue  # a native suite owns its own fixture; no probe.py to diff
-        kf = t["dir"] / "kernel.yaml"
-        pf = t["dir"] / "probe.py"
-        # A js probe builds its tree in process and has no python source to
-        # extract from; its kernel.yaml says so in prose instead.
-        if not kf.exists() or not pf.exists():
-            continue
-        declared = (yaml.safe_load(kf.read_text()) or {}).get("roster") or []
-        actual = roster(pf)
-        if declared != actual:
-            drift.append(
-                f"{t['group']}/{t['id']}: kernel.yaml declares "
-                f"{len(declared)} agents, probe.py builds {len(actual)}"
-                if len(declared) != len(actual)
-                else f"{t['group']}/{t['id']}: kernel.yaml no longer matches probe.py"
-            )
-    return drift
 
 
 def select(tests, groups, ids, backend_name, include_free, runtimes=(), excluded=()):
@@ -758,13 +712,6 @@ async def main() -> int:
             "  network measures the wrong thing. Remove the default, require the var."
         )
         return 1
-    if drift := check_rosters(picked):
-        print("REFUSING TO RUN — a test's kernel.yaml no longer matches its probe:")
-        for d in drift:
-            print("  · " + d)
-        print("  regenerate the roster, or fix the probe, then re-run.")
-        return 1
-
     if badmute := check_muted(picked):
         print("REFUSING TO RUN — a `muted:` is not '#<issue>: <one-line reason>':")
         for b in badmute:

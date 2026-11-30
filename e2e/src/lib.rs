@@ -15,12 +15,14 @@
 //! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
 //! * [`value`] — python-equality and truthiness over JSON values;
 //! * [`ai`] — the model side: the plug, the AI connector, the drive loop, scoring.
+//! * [`agentic`] — the shared code of the `agentic` and `agentic_advanced` groups.
 
 // The lib is the one place the environment is read (limits, the staged binaries, the
 // operator's variables behind `Ctx::endpoint` / `probe::require_env`); `clippy.toml` bans
 // it in the probes, which live in the bin crate.
 #![allow(clippy::disallowed_methods)]
 
+pub mod agentic;
 pub mod ai;
 pub mod artifacts;
 pub mod coding;

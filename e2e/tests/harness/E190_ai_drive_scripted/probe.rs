@@ -57,23 +57,6 @@ async fn model(f: impl Fn(usize) -> String + Send + Sync + 'static) -> Result<Mo
     Ok(m)
 }
 
-/// The plug a scripted model is reached through: every field the backend would
-/// otherwise probe is SET (endpoint, model, window, kv slots), so a probe of the
-/// server is a bug.
-fn plug(url: &str) -> Backend {
-    let mut b = Backend::new("vllm", "vllm_backend.tools", MODEL);
-    for (k, v) in [
-        ("endpoint", json!(url)),
-        ("max_tokens", json!(4096)),
-        ("context_window", json!(262_144)),
-        ("kv_slots", json!(4)),
-        ("kv_overflow", json!("evict")),
-    ] {
-        b.extra.insert(k.into(), v);
-    }
-    b
-}
-
 /// One drive of the scripted model `m` through a fresh AI `aid` on `k`.
 struct Run {
     capped: String,
@@ -99,7 +82,7 @@ async fn drive_case(
     can.insert("files".into(), lines::all());
     let mut conn = connect(
         k,
-        &plug(&m.url()),
+        &Backend::scripted(&m.url(), MODEL),
         ConnectOpts { can, agent_id: Some(aid.into()), limits: Some(limits), record },
     )
     .await?;
@@ -211,13 +194,13 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     println!("\n── 5a · the scenario, the model does the work ──");
     let write = send_call("yaml_store", "<type>write</type><path>answer</path><bytes>42</bytes>");
     let m = model(move |n| if n == 0 { write.clone() } else { format!("ANSWER STORED\n{DONE_CALL}") }).await?;
-    let out = scenario::play(&sc, rt, spec, &plug(&m.url()), 30.0).await?;
+    let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5a: the scenario holds when the document is written: {out:?}"));
     c.need(m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>().is_empty(), format!("5a: no probe of the server: {:?}", m.requests().iter().filter(|r| r.kind != Kind::Pass).map(|r| r.path.clone()).collect::<Vec<_>>()));
     // 5b · the model only SAYS it did: scored from the store, never the prose
     println!("\n── 5b · the scenario, the model only says it ──");
     let m = model(|_| format!("ANSWER STORED\n{DONE_CALL}")).await?;
-    let out = scenario::play(&sc, rt, spec, &plug(&m.url()), 8.0).await?;
+    let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 8.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5b: a model that says it stored the answer, without calling, fails: {out:?}"));
     // 5c · the human's double click: the proposal is read off the human, pressed twice
     // with the id the model minted, and the desk sells once
@@ -229,11 +212,11 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
          <action><target>purchase</target><payload><type>buy</type><item>rocket</item></payload><id>ROCKET-1</id></action>",
     );
     let m = model(move |n| if n == 0 { inquiry.clone() } else { DONE_CALL.to_string() }).await?;
-    let out = scenario::play(&ua, rt, spec, &plug(&m.url()), 30.0).await?;
+    let out = scenario::play(&ua, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5c: pressed twice with the model's id, the desk sold once: {out:?}"));
     // the same scenario, a model that never proposes: no press, no pass
     let m = model(|_| DONE_CALL.to_string()).await?;
-    let out = scenario::play(&ua, rt, spec, &plug(&m.url()), 5.0).await?;
+    let out = scenario::play(&ua, rt, spec, &Backend::scripted(&m.url(), MODEL), 5.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5c: a model that proposes nothing fails: {out:?}"));
 
     // 5d · the ledger: one named dispense repeated is ONE coin
@@ -247,7 +230,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
             _ => DONE_CALL.to_string(),
         })
     .await?;
-    let out = scenario::play(&lg, rt, spec, &plug(&m.url()), 30.0).await?;
+    let out = scenario::play(&lg, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5d: two named dispenses, one coin, the document filed: {out:?}"));
 
     // 5e · deadletter: one call carrying a retries budget runs the flaky pump again by
@@ -264,7 +247,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
             _ => DONE_CALL.to_string(),
         })
     .await?;
-    let out = scenario::play(&dl, rt, spec, &plug(&m.url()), 40.0).await?;
+    let out = scenario::play(&dl, rt, spec, &Backend::scripted(&m.url(), MODEL), 40.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5e: three pump runs from one call, the report filed: {out:?}"));
 
     // 5f · compose: its roster (a compute role with the runner's interpreter) boots, and a
@@ -272,13 +255,13 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     println!("\n── 5f · compose: the compute role boots; a model that computes nothing fails ──");
     let cp = scenario::load(&ctx.repo.join("e2e/tests/scenario/E11_compose"))?;
     let m = model(|_| format!("DONE\n{DONE_CALL}")).await?;
-    let out = scenario::play(&cp, rt, spec, &plug(&m.url()), 5.0).await?;
+    let out = scenario::play(&cp, rt, spec, &Backend::scripted(&m.url(), MODEL), 5.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5f: no digest, no pass: {out:?}"));
 
     // 5g · a scenario's role no compiled kernel plays is named, not guessed
     let mut odd = sc.clone();
     odd["roster"] = json!([{"role": "teleporter", "id": "t"}]);
-    let out = scenario::play(&odd, rt, spec, &plug("http://127.0.0.1:9/v1"), 1.0).await?;
+    let out = scenario::play(&odd, rt, spec, &Backend::scripted("http://127.0.0.1:9/v1", MODEL), 1.0).await?;
     c.need(out == Outcome::Skip(format!("{rt} cannot play ['teleporter']")), format!("5g: an unplayable role is a named skip: {out:?}"));
     Ok(())
 }

@@ -3,7 +3,7 @@
 id: subai_key_twin
 group: agentic_advanced
 title: "a scripted builder hands its new chat the key store line in the create, before the provider exists: the provider's first completion carries the key; a `can` rewrite without the line refuses the key; the rewrite that keeps it restores it"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

@@ -19,7 +19,7 @@ use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::ai::wire;
 use fantastic_e2e::coding::arm::{fold_arms, read_view, store_rows, window, Fillers};
 use fantastic_e2e::coding::check;
-use fantastic_e2e::coding::rig::{map, Rig};
+use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::lines;

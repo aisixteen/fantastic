@@ -9,7 +9,7 @@ over the task's folder) and `g<k>_runner` (an `exec_bridge` that may start the
 task's suite), E43's runner trio — with the kernel verbs every AI already has
 (`create_agent`, `send`, `delete_agent`), and deletes once the task is checked (the
 worker, its subtree with it). The recipe is the master's `pre_system_prompt`
-(`helpers/groups.py` `master_prompt`); the task list is not in it, so the prompt does
+(`agentic/groups.rs` `master_prompt`); the task list is not in it, so the prompt does
 not grow with the queue.
 
 **The harness creates no groups.** It copies the exercises into `queue/<task>/`
@@ -39,17 +39,20 @@ meter tags per test, not per agent).
 same queue, as two separate runs (each its own kernel and log):
 
 ```sh
-cd src/lib/python
 export BACKEND=anthropic ANTHROPIC_ENDPOINT=<…/v1/messages> ANTHROPIC_API_KEY=<key> \
        FANTASTIC_AI_MODEL=<worker model> FANTASTIC_AI_MODEL_MASTER=<master model> E2E_METER=1
-MAX_GROUPS=1 uv run python ../../../e2e/run.py --id self_managed_groups
-MAX_GROUPS=3 uv run python ../../../e2e/run.py --id self_managed_groups
+MAX_GROUPS=1 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
+MAX_GROUPS=3 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
 ```
 
 The exercises come from the gym's clone at `tmp/repos/polyglot-benchmark` (see
 `tests/coding_exercism/README.md`); `EXERCISES` and `QUEUE_SIZE` pick the queue.
-`helpers/groups.py` `compare(wall_1, wall_3)` gives the speedup from the two walls.
+`agentic/groups.rs` `compare(wall_1, wall_3)` gives the speedup from the two walls.
 
 Without a key (or a ready backend) or without the polyglot clone, the probe prints
-`E2E-SKIP: <reason>` and exits 0, and run.py reports SKIP. An unset `MAX_GROUPS`
+`E2E-SKIP: <reason>` and the runner reports SKIP. An unset `MAX_GROUPS`
 with a ready backend still fails loud.
+
+The metered cost report is `agentic/pricing.rs` (`report_main`, for a `meter-report <run dir>`
+subcommand). The scripted proof of the probe (a perfect master, and one that breaks its
+bound) is the free `agentic_new_tool` harness test.

@@ -3,7 +3,7 @@
 id: multisubai
 group: agentic_advanced
 title: three solvers, three oracles, one code — the harness builds and kicks off; the swarm solves
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 # THREE LANES inside one test: the solvers share the proxy. Run alone.
