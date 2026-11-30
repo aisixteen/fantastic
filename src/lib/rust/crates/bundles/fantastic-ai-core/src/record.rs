@@ -82,13 +82,13 @@ pub struct AiRecord {
     /// How many times a pass whose link dropped is retried before it fails, with a 2 s, 4 s, 8 s backoff; 0 = off.
     #[schemars(range(min = 0, max = 5), default = "default_transport_retries")]
     pub transport_retries: Option<i64>,
-    /// A system block that REPLACES the default one on every pass; null = the default.
+    /// A system block that REPLACES the whole default one on every pass, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default.
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub system_prompt: Option<String>,
     /// The file_bridge this agent reads files THROUGH; null = none.
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub file_bridge_id: Option<String>,
-    /// The path of the file view `file_bridge_id` names, read through that view as the system block; null = none.
+    /// The path of the file view `file_bridge_id` names, read through that view as the system block (it REPLACES the default one: write `{howto}` in it to keep the call grammar); null = none.
     #[schemars(length(min = 1), regex(pattern = r"\S"))]
     pub system_prompt_file: Option<String>,
     /// Text placed BEFORE the system block on every pass; null = nothing.
