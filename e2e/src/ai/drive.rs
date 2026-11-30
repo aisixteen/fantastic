@@ -109,7 +109,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         // CHAIN DEATH. The per-pass tripwires only fire when a pass LANDS, so a model
         // that simply stops producing passes evades all of them and the run sits out the
         // full idle window before scoring. See `ChainEnd`.
-        if n == last && last > 0 {
+        if n == last && (last > 0 || conn.transcript.has_past()) {
             let (cap, busy) = ender.check(k, &conn.transcript.transcript, idle).await?;
             if !cap.is_empty() {
                 capped = cap;

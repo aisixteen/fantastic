@@ -263,12 +263,21 @@ pub async fn ps_rows(k: &HostKernel) -> Result<Vec<Value>> {
     Ok(r["tasks"].as_array().cloned().unwrap_or_default())
 }
 
+/// Is the task of agent `agent` the AI `aid`'s own work: its own, or its PROVIDER's (`<aid>_prov`:
+/// the model call a boot recall or a pass makes runs as a task of the provider, so a model call
+/// that takes a minute — a 47k-token prefill, the context rebuild — is the AI at work, not a
+/// peer's).
+#[must_use]
+pub fn owns(agent: &Value, aid: &str) -> bool {
+    agent.as_str().is_some_and(|a| a == aid || a.strip_suffix("_prov") == Some(aid))
+}
+
 /// The AI's in-flight rows, read from the ROOT — `ps` is a kernel verb.
 ///
 /// # Errors
 /// A transport failure.
 pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
-    Ok(ps_rows(k).await?.into_iter().filter(|t| t["agent"] == aid && t["verb"] != "ps").collect())
+    Ok(ps_rows(k).await?.into_iter().filter(|t| owns(&t["agent"], aid) && t["verb"] != "ps").collect())
 }
 
 /// Has `aid` work in flight NOW: a pass (off its own events) or a task of its own in
@@ -402,12 +411,12 @@ impl ChainEnd {
                 return Ok((String::new(), false));
             }
         };
-        if rows.iter().any(|t| t["agent"] == self.aid.as_str() && t["verb"] != "ps") {
+        if rows.iter().any(|t| owns(&t["agent"], &self.aid) && t["verb"] != "ps") {
             return Ok((String::new(), true));
         }
         let peers = rows
             .iter()
-            .any(|t| t["agent"] != self.aid.as_str() && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
+            .any(|t| !owns(&t["agent"], &self.aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
         if (idle < 30.0 || waiting) && peers {
             return Ok((String::new(), false)); // said done, and a peer is still working
         }
@@ -441,6 +450,17 @@ pub fn errored_status(ev: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_providers_model_call_is_its_ais_own_work() {
+        use super::owns;
+        use serde_json::json;
+        assert!(owns(&json!("ai_fold"), "ai_fold"));
+        // the model call of a boot recall or a pass runs as a task of the provider
+        assert!(owns(&json!("ai_fold_prov"), "ai_fold"));
+        assert!(!owns(&json!("ai_recency_prov"), "ai_fold"));
+        assert!(!owns(&json!("notes"), "ai_fold") && !owns(&json!(null), "ai_fold"));
+    }
+
     use super::*;
 
     fn status(phase: &str) -> Value {
