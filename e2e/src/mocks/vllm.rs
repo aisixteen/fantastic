@@ -8,6 +8,7 @@
 
 use super::{frames, halves, split_think, sse, Inner, Probed, Wire};
 use super::hex;
+use super::Plan;
 use serde_json::{json, Value};
 
 /// The prefix of a scripted answer whose stream is cut at `max_tokens`.
@@ -60,7 +61,7 @@ pub(super) fn probe(m: &Inner, path: &str) -> Option<Probed> {
     }
 }
 
-pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64, thinking: bool) -> Wire {
+pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64, thinking: bool, plan: Plan) -> Wire {
     let cid = format!("chatcmpl-{}", hex(32));
     let created = m.created;
     let chunk = |delta: Value, finish: Value| {
@@ -74,12 +75,26 @@ pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64, thinki
         out.extend(halves(rest).into_iter().map(|t| chunk(json!({"content": t}), Value::Null)));
         out.push(chunk(json!({}), json!("length")));
         out.push(b"data: [DONE]\n\n".to_vec());
-        return Wire { content_type: "text/event-stream; charset=utf-8", chunks: out };
+        return Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at: None };
     }
     let (think, answer) = if thinking { split_think(text) } else { (String::new(), text.to_string()) };
     let mut out = vec![chunk(json!({"role": "assistant", "content": ""}), Value::Null)];
     out.extend(halves(&think).into_iter().map(|t| chunk(json!({"reasoning_content": t}), Value::Null)));
-    out.extend(frames(&answer, m.opts.frame_chars).into_iter().map(|t| chunk(json!({"content": t}), Value::Null)));
+    // a held answer: its first line, then (after the pause) the rest
+    let held = !plan.stall_mid.is_zero();
+    let parts = if held {
+        match answer.split_once('\n') {
+            Some((h, t)) => vec![format!("{h}\n"), t.to_string()],
+            None => vec![answer.clone(), String::new()],
+        }
+    } else {
+        frames(&answer, m.opts.frame_chars)
+    };
+    let pause_at = held.then(|| (out.len() + 1, plan.stall_mid));
+    out.extend(parts.into_iter().filter(|t| !held || !t.is_empty()).map(|t| chunk(json!({"content": t}), Value::Null)));
+    if plan.cut {
+        return Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at };
+    }
     out.push(chunk(json!({}), json!("stop")));
     if req["stream_options"]["include_usage"].as_bool().unwrap_or(false) {
         // the usage-only final chunk: EMPTY choices, then `usage`
@@ -90,5 +105,5 @@ pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64, thinki
         ));
     }
     out.push(b"data: [DONE]\n\n".to_vec());
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out }
+    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at }
 }

@@ -18,6 +18,7 @@
 //! Chrome is required (`CHROME` or the macOS app path); a missing one fails loud.
 
 use super::builds;
+use super::host_proc::Proc;
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::{attach, Chrome, Page};
 use crate::host::free_port;
@@ -26,7 +27,7 @@ use crate::verdict::Outcome;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
@@ -54,7 +55,7 @@ pub struct Host {
     pub cwd: PathBuf,
     /// The port named on its first run.
     pub port: u16,
-    child: Option<Child>,
+    child: Option<Proc>,
     /// Its output.
     pub log: PathBuf,
     /// The canvas url it announced.
@@ -87,19 +88,18 @@ impl Host {
         }
         let out = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
         let err = out.try_clone()?;
-        let mut cmd = Command::new(&self.binary);
+        let mut cmd = tokio::process::Command::new(&self.binary);
         cmd.args(&args).current_dir(&self.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
-        oslayer::group_std(&mut cmd);
         // guarded from the spawn: an error, a cancel or no announcement kills the group
-        let mut child = oslayer::GroupGuard::new(cmd.spawn()?);
+        let mut child = Proc::spawn(&mut cmd)?;
         let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
-            if let Some(st) = child.child().try_wait()? {
-                return Err(format!("host exited {}:\n{}", st.code().unwrap_or(-1), tail_of(&oslayer::read_lossy(&self.log), 2000)).into());
+            if let Some(code) = child.exited() {
+                return Err(format!("host exited {code}:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into());
             }
             if let Some(u) = announced(&oslayer::read_lossy(&self.log)) {
                 self.url = Some(u);
-                self.child = Some(child.release());
+                self.child = Some(child);
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -113,18 +113,10 @@ impl Host {
     /// It did not stop in 20 s.
     pub async fn stop(&mut self) -> crate::Result<i32> {
         let Some(mut child) = self.child.take() else { return Ok(0) };
-        oslayer::stop_one(child.id());
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(st) = child.try_wait()? {
-                return Ok(st.code().unwrap_or(-1));
-            }
-            if Instant::now() > end {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("host did not stop on SIGTERM".into());
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        child.term();
+        match child.wait(20.0).await {
+            Some(code) => Ok(code),
+            None => Err("host did not stop on SIGTERM".into()), // the guard kills the group as it drops
         }
     }
 
@@ -138,16 +130,6 @@ impl Host {
     #[must_use]
     pub fn last_run(&self) -> String {
         last_run(&oslayer::read_lossy(&self.log)).to_string()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            oslayer::stop_group(c.id());
-            let _ = c.kill();
-            let _ = c.wait();
-        }
     }
 }
 
@@ -170,29 +152,24 @@ pub fn tail_of(s: &str, n: usize) -> String {
     c[c.len().saturating_sub(n)..].iter().collect()
 }
 
-/// A host call the way a canvas tab makes one: through `user` — `forward` to `target`,
-/// or `user`'s own verb when `target` is `user`.
+/// ONE call on a socket of the host: connect to `path` (with `origin` as the `Origin`
+/// header, or none for a native client), send `frame` and return the answer to THIS frame's
+/// `id` (a connect-time frame is not it). The `reply` is the ACK (#795); the answer is the
+/// `settle` event after it, or a refusal at launch. The upgrade is bounded at 30 s, each
+/// read at `per_read`.
 ///
 /// # Errors
-/// The socket refused, or no answer in 10 s.
-pub async fn host_call(port: u16, target: &str, payload: Value) -> crate::Result<Value> {
-    let body = if target == "user" { payload } else { json!({"type": "forward", "target": target, "payload": payload}) };
-    let fid = Value::String(crate::ws::token("host-call"));
-    let frame = json!({"type": "call", "target": "user", "payload": body, "id": fid});
-    let mut req = format!("ws://127.0.0.1:{port}/user/ws").into_client_request()?;
-    req.headers_mut().insert("Origin", format!("http://127.0.0.1:{port}").parse()?);
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(req))
-        .await
-        .map_err(|_| "host_call: no upgrade in 30 s")??;
+/// The socket refused or closed, or no answer within `per_read`.
+pub async fn call_on(port: u16, path: &str, frame: Value, origin: Option<&str>, per_read: Duration) -> crate::Result<Value> {
+    let fid = frame["id"].clone();
+    let mut req = format!("ws://127.0.0.1:{port}{path}").into_client_request()?;
+    if let Some(origin) = origin {
+        req.headers_mut().insert("Origin", origin.parse()?);
+    }
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(req)).await.map_err(|_| "call_on: no upgrade in 30 s")??;
     ws.send(Message::Text(frame.to_string())).await?;
-    // only the answer to THIS frame: a connect-time frame (the socket's refused auto-watch
-    // of `user`) is not it. The `reply` is the ACK (#795); the answer is the `settle` event
-    // after it, or a refusal at launch.
     loop {
-        let m = tokio::time::timeout(Duration::from_secs(10), ws.next())
-            .await
-            .map_err(|_| "host_call: no answer in 10 s")?
-            .ok_or("host_call: the socket closed")??;
+        let m = tokio::time::timeout(per_read, ws.next()).await.map_err(|_| format!("call_on: no answer in {} s", per_read.as_secs()))?.ok_or("call_on: the socket closed")??;
         let Message::Text(t) = m else { continue };
         let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
         if let Some(answer) = crate::ws::call_answer(&v, &fid) {
@@ -200,6 +177,30 @@ pub async fn host_call(port: u16, target: &str, payload: Value) -> crate::Result
             return Ok(answer);
         }
     }
+}
+
+/// The frame of a call through `user` (as a canvas tab makes one): `forward` to `target`,
+/// or `user`'s own verb when `target` is `user`.
+#[must_use]
+pub fn user_frame(target: &str, payload: Value) -> Value {
+    let body = if target == "user" { payload } else { json!({"type": "forward", "target": target, "payload": payload}) };
+    json!({"type": "call", "target": "user", "payload": body, "id": crate::ws::token("host-call")})
+}
+
+/// A host call the way a canvas tab makes one (see [`user_frame`]).
+///
+/// # Errors
+/// The socket refused, or no answer in 10 s.
+pub async fn host_call(port: u16, target: &str, payload: Value) -> crate::Result<Value> {
+    fire(port, target, payload, 10.0).await
+}
+
+/// [`host_call`] for a call that may take a whole call to answer: each read waits `secs`.
+///
+/// # Errors
+/// The socket refused, or no answer within `secs`.
+pub async fn fire(port: u16, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
+    call_on(port, "/user/ws", user_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
 }
 
 // ── disk ──────────────────────────────────────────────────────────────────────
