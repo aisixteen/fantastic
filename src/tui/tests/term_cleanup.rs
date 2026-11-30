@@ -112,7 +112,7 @@ async fn shell_with_children(tag: &str) -> (std::sync::Arc<Kernel>, std::path::P
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(id.clone(), json!({"type":"boot"}))]).await;
     }
     let sh = std::env::var("SHELL").expect("SHELL is set");
-    // `start` settles when its job EXITS (#795): the shell's job is the one it announced
+    // `start` acks at once with its job (#839)
     let started = fantastic_exec_bridge::test_support::started(
         &kernel,
         &AgentId::from("exec"),

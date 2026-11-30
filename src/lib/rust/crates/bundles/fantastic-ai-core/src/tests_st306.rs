@@ -1,6 +1,6 @@
 //! #306: an agent that starts an exec job ends its answer with `done` (#795), and the
-//! job's end wakes its owner once: the `start` call settles when its job exits, and that
-//! settle is delivered to the starter as its reply. Self-contained like `tests_pause.rs`.
+//! job's end wakes its owner once: the `run` call settles when its job exits, and that
+//! settle is delivered to its caller as its reply. Self-contained like `tests_pause.rs`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -39,9 +39,9 @@ fn served_for(agent: &str) -> Arc<Served> {
     Arc::clone(map.lock().unwrap().entry(agent.to_string()).or_default())
 }
 
-/// A fake exec job: running until released, then ended. A `start` that found it
+/// A fake exec job: running until released, then ended. A `run` that found it
 /// running deferred its settle here, and the release settles it (as the exec bridge's
-/// pump settles a `start` or a `run` at its job's exit).
+/// pump settles a `run` at its job's exit).
 #[derive(Default)]
 struct FakeJob {
     released: bool,
@@ -54,7 +54,7 @@ fn jobs() -> &'static Mutex<HashMap<String, FakeJob>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The job's end, as its `start` is answered: its exit code and its last lines.
+/// The job's end, as its `run` is answered: its exit code and its last lines.
 fn ended() -> Value {
     json!({
         "job_id": 1,
@@ -65,7 +65,7 @@ fn ended() -> Value {
     })
 }
 
-/// The job of `exec` ends: a `start` waiting for it settles now.
+/// The job of `exec` ends: a `run` waiting for it settles now.
 fn release(exec: &str) {
     let waiting = {
         let mut g = jobs().lock().unwrap();
@@ -118,7 +118,7 @@ fn first_pass(agent: &str) -> String {
         Some(base) => {
             let mut args = Map::new();
             args.insert("target_id".into(), json!(format!("{base}_exec")));
-            args.insert("payload".into(), json!({"type": "start", "command": "job"}));
+            args.insert("payload".into(), json!({"type": "run", "command": "job"}));
             format!(
                 "{}<call name=\"done\"></call>",
                 crate::tool_parse::render_call("send", &args)
@@ -162,14 +162,14 @@ impl Handler for MockBundle {
     }
 }
 
-/// The fake exec agent. `start` runs job 1 and settles when it ends (at once when it
+/// The fake exec agent. `run` runs job 1 and settles when it ends (at once when it
 /// was released already); `status` and `tail` are snapshots.
 struct FakeExec;
 
-/// `start` of the fake exec agent: a command to run.
+/// `run` of the fake exec agent: a command to run.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[allow(dead_code)]
-struct StartJob {
+struct RunJob {
     /// What to run.
     command: String,
 }
@@ -191,8 +191,8 @@ struct TailJob {
 }
 
 mod exec_verbs {
-    use super::{JobStatus, StartJob, TailJob};
-    fantastic_kernel::verbs! { "start" => StartJob, "status" => JobStatus, "tail" => TailJob }
+    use super::{JobStatus, RunJob, TailJob};
+    fantastic_kernel::verbs! { "run" => RunJob, "status" => JobStatus, "tail" => TailJob }
 }
 
 #[async_trait]
@@ -224,8 +224,8 @@ impl Handler for FakeExec {
         let done = jobs().lock().unwrap().get(&id).is_some_and(|j| j.released);
         let reply = match call {
             Call::Reflect(_) => json!({"id": id}),
-            Call::StartJob(_) if done => ended(),
-            Call::StartJob(_) => {
+            Call::RunJob(_) if done => ended(),
+            Call::RunJob(_) => {
                 let d = kernel.defer().map_err(|e| format!("defer: {e}"))?;
                 jobs().lock().unwrap().entry(id).or_default().waiting =
                     Some((d.pid(), Arc::clone(kernel)));
@@ -365,8 +365,8 @@ fn last_request_with(served: &Arc<Served>, needle: &str) -> Option<String> {
         .find(|s| s.contains(needle))
 }
 
-/// The wake a job's end delivers: the reply of the `start` that started it.
-const WAKE: &str = "_exec start";
+/// The wake a job's end delivers: the reply of the `run` that started it.
+const WAKE: &str = "_exec run";
 
 fn wakes(served: &Arc<Served>) -> usize {
     served
@@ -379,7 +379,7 @@ fn wakes(served: &Arc<Served>) -> usize {
         .unwrap_or(0)
 }
 
-/// The agent owes a call whose reply has not come: its job's `start` is open.
+/// The agent owes a call whose reply has not come: its job's `run` is open.
 fn owes(owner: &str) -> bool {
     let state = crate::state::state_for(&AgentId::from(owner));
     let open = state.life.lock().unwrap().open;
@@ -398,10 +398,10 @@ fn ended_done(seen: &[Value]) -> bool {
     seen.iter().any(|e| status_is(e, "done", "ok"))
 }
 
-/// `done` with a job running: the pass ends, the `start` stays open (owed), and nothing
+/// `done` with a job running: the pass ends, the `run` stays open (owed), and nothing
 /// wakes the owner before the job ends.
 #[tokio::test]
-async fn done_with_a_running_job_ends_and_its_start_stays_open() {
+async fn done_with_a_running_job_ends_and_its_run_stays_open() {
     let tmp = TempDir::new().unwrap();
     let (owner, exec) = ("st306_w1_job", "st306_w1_exec");
     let kernel = setup(&tmp, &[owner], exec).await;
@@ -420,7 +420,7 @@ async fn done_with_a_running_job_ends_and_its_start_stays_open() {
     .await;
     assert!(
         waiting,
-        "the pass did not end with the start open: owed={} events={seen:?}",
+        "the pass did not end with the run open: owed={} events={seen:?}",
         owes(owner)
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -451,7 +451,7 @@ async fn a_finished_job_wakes_its_owner_once() {
         woken.contains("exit_code"),
         "no exit code in the wake: {woken}"
     );
-    assert!(woken.contains("[reply to "), "the job's end is not the start's reply: {woken}");
+    assert!(woken.contains("[reply to "), "the job's end is not the run's reply: {woken}");
     assert!(
         woken.contains("hello from the job"),
         "no tail in the wake: {woken}"
@@ -460,10 +460,10 @@ async fn a_finished_job_wakes_its_owner_once() {
     assert!(woken.contains("printed") && woken.contains("39"), "no line total in the wake: {woken}");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
-    assert!(!owes(owner), "a finished job's start is still owed");
+    assert!(!owes(owner), "a finished job's run is still owed");
 }
 
-/// The job ends AFTER the owner's pass ended with `done`: its `start` settles then, and
+/// The job ends AFTER the owner's pass ended with `done`: its `run` settles then, and
 /// that settle wakes the idle owner once (#795: no watcher, no poll).
 #[tokio::test]
 async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
@@ -481,7 +481,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     .await;
     assert!(
         poll_events(&mut rx, &mut seen, |seen| owes(owner) && ended_done(seen)).await,
-        "the pass did not end with the start open: {seen:?}"
+        "the pass did not end with the run open: {seen:?}"
     );
     assert_eq!(served.requests.lock().unwrap().len(), 1);
     release(exec);
@@ -490,7 +490,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert_eq!(served.requests.lock().unwrap().len(), 2, "one pass per job end");
-    assert!(!owes(owner), "a finished job's start is still owed");
+    assert!(!owes(owner), "a finished job's run is still owed");
 }
 
 /// `done` with nothing running ends visibly, and nothing wakes the agent again.
@@ -554,7 +554,7 @@ async fn a_job_started_by_another_agent_does_not_wake_this_one() {
     assert!(!owes(other), "the bystander owes a call");
 }
 
-/// A deleted owner is not woken by its job's end: the `start` it made settles to no one.
+/// A deleted owner is not woken by its job's end: the `run` it made settles to no one.
 #[tokio::test]
 async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
     let tmp = TempDir::new().unwrap();
@@ -572,7 +572,7 @@ async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
         owes(owner) && ended_done(seen)
     })
     .await;
-    assert!(waiting, "the start was never open: {seen:?}");
+    assert!(waiting, "the run was never open: {seen:?}");
     let served = served_for(owner);
     let _ = send(
         &kernel,

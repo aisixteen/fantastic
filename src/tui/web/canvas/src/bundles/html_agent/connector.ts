@@ -10,7 +10,7 @@
 // host directly — never again.)
 //
 //   fantastic.watch("exec_bridge_x", (ev) => render(ev));                 // live progress (job_started, progress, job_done)
-//   const end = await fantastic.send("exec_bridge_x", { type:"start", command:"python3", args:["-c","print(1+1)"] }); // answered when it EXITS
+//   const job = await fantastic.send("exec_bridge_x", { type:"start", command:"python3", args:["-c","print(1+1)"] }); // acks at once with {job_id}; the exit comes later as a message (job_done on the watch)
 //   fantastic.emit("panel2", { type:"value", value });                     // → another agent
 //   const off = fantastic.watch("exec_bridge_x", (ev) => …);            // ← agent events
 //   fantastic.onMessage((p) => …);                                         // ← messages sent to ME

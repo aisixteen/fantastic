@@ -36,8 +36,15 @@ pub const IDLE_END: f64 = 30.0;
 pub const SEND_CEILING: f64 = 600.0;
 /// A status poll (`ps`) past this counts as nothing seen.
 pub const POLL_BOUND: Duration = Duration::from_secs(30);
-/// Kernel service work and the driver's own calls — never a peer still working.
-pub const QUIET_VERBS: [&str; 5] = ["ps", "persist_writer", "flush_executions", "ws_drain", "inbound_call"];
+/// Kernel service work and the driver's own calls — never a peer still working. A
+/// `reflect` is a read the driver and the probes poll with, so it is never work in
+/// flight, the AI's own row included: counted, a poll's own call would hold the chain.
+pub const QUIET_VERBS: [&str; 6] = ["ps", "reflect", "persist_writer", "flush_executions", "ws_drain", "inbound_call"];
+
+/// Is a `ps` row work in flight (not a status poll or service work)?
+fn is_work(t: &Value) -> bool {
+    !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v))
+}
 /// An AI's `status` phases while one of its passes runs, and the two that end it.
 pub const PASS_ON: [&str; 3] = ["thinking", "streaming", "retrying"];
 /// The phases that end a pass.
@@ -60,8 +67,11 @@ struct Inner {
     on_end: Mutex<Vec<EndCallback>>,
     watch: Mutex<Option<Watch>>,
     /// The ids of the calls the AI MADE (state `row` events of kind `call` whose `caller`
-    /// is it). A task's id is its call's id, so a `ps` row with one of these ids is a
-    /// task the AI started — a job whose `start` settles only when it exits.
+    /// is it). A task's id is its call's id, and a task a call spawned names that call as
+    /// its `parent`: so a `ps` row with one of these ids, or whose parent is one, is work
+    /// the AI started — a call still open, or a job its `start` acked and left running (an
+    /// exec job's pump is a task of the runner whose `parent` is the `start`, its id the
+    /// job id; the job's exit then arrives as a message that wakes the AI).
     calls: Mutex<HashSet<i64>>,
 }
 
@@ -237,11 +247,16 @@ impl Passes {
         Ok(self.owns(rows))
     }
 
-    /// Does a `ps` row (not `ps` itself) belong to a call the AI made?
+    /// Does a `ps` row (not `ps` itself) belong to a call the AI made: that call still
+    /// open, or a job it started (its `parent`) still running?
     #[must_use]
     pub fn owns(&self, rows: &[Value]) -> bool {
         let calls = self.inner.calls.lock().expect("calls");
-        rows.iter().any(|t| t["verb"] != "ps" && t["id"].as_i64().is_some_and(|i| calls.contains(&i)))
+        let mine = |t: &Value, key: &str| t[key].as_i64().is_some_and(|i| calls.contains(&i));
+        // a job is the one child that counts: its pump is a task named `start`. Other
+        // children of a call the AI made (a clock's schedule loop, a relay, a monitor) run
+        // for as long as the thing they serve, and are not the AI's work in flight.
+        rows.iter().any(|t| is_work(t) && (mine(t, "id") || (t["verb"] == "start" && mine(t, "parent"))))
     }
 
     /// Stop following.
@@ -327,7 +342,7 @@ pub fn owns(agent: &Value, aid: &str) -> bool {
 /// # Errors
 /// A transport failure.
 pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
-    Ok(ps_rows(k).await?.into_iter().filter(|t| owns(&t["agent"], aid) && t["verb"] != "ps").collect())
+    Ok(ps_rows(k).await?.into_iter().filter(|t| owns(&t["agent"], aid) && is_work(t)).collect())
 }
 
 /// Has `aid` work in flight NOW: a pass (off its own events) or a task of its own in
@@ -341,7 +356,7 @@ pub async fn at_work(k: &HostKernel, aid: &str) -> Result<bool> {
         return Ok(true);
     }
     let rows = ps_rows(k).await?;
-    if rows.iter().any(|t| owns(&t["agent"], aid) && t["verb"] != "ps") {
+    if rows.iter().any(|t| owns(&t["agent"], aid) && is_work(t)) {
         return Ok(true);
     }
     match p {
@@ -445,7 +460,7 @@ enum Hold {
 }
 
 fn hold(rows: &[Value], aid: &str, owned: bool, idle: f64, waiting: bool) -> Hold {
-    if owned || rows.iter().any(|t| owns(&t["agent"], aid) && t["verb"] != "ps") {
+    if owned || rows.iter().any(|t| owns(&t["agent"], aid) && is_work(t)) {
         return Hold::Busy;
     }
     let peers = rows.iter().any(|t| !owns(&t["agent"], aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
@@ -553,6 +568,22 @@ mod tests {
     }
 
     #[test]
+    fn a_job_the_ai_started_holds_the_chain_while_it_runs() {
+        let p = Passes::new();
+        p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "ai", "verb": "start"}}]}));
+        // the `start` settled at once; its job's pump runs on, a task whose parent is the start
+        let rows = vec![json!({"id": 8, "agent": "job_runner", "verb": "start", "parent": 7})];
+        let owned = p.owns(&rows);
+        assert!(owned);
+        assert_eq!(hold(&rows, "ai", owned, 40.0, false), Hold::Busy);
+        // the job ended: nothing holds the chain
+        assert!(!p.owns(&[]));
+        // a long-lived child of a call the AI made (a clock's loop) is not a job
+        let clock = vec![json!({"id": 9, "agent": "clock", "verb": "schedule_loop", "parent": 7})];
+        assert!(!p.owns(&clock));
+    }
+
+    #[test]
     fn a_peer_task_the_ai_started_holds_the_chain_at_any_idle() {
         let p = Passes::new();
         p.file_calls("ai", &json!({"rows": [{"owner": "g|job_runner", "row": {"id": 7, "kind": "call", "caller": "ai", "verb": "start"}}]}));
@@ -561,6 +592,15 @@ mod tests {
         assert!(owned);
         assert_eq!(hold(&rows, "ai", owned, 40.0, false), Hold::Busy);
         assert_eq!(hold(&rows, "ai", owned, 40.0, true), Hold::Busy);
+    }
+
+    #[test]
+    fn a_reflect_poll_on_the_ai_is_not_work_in_flight() {
+        // a probe or the driver polls the AI with `reflect`: its own row must not hold the chain
+        let rows = vec![row(11, "ai", "reflect")];
+        assert_eq!(hold(&rows, "ai", false, 40.0, false), Hold::Over);
+        assert!(!is_work(&rows[0]));
+        assert!(is_work(&row(12, "ai", "send")));
     }
 
     #[test]

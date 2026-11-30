@@ -31,6 +31,7 @@ use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use regex::Regex;
 use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "agentic_new_tool", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
@@ -186,6 +187,7 @@ fn master_perfect(
     test_cmd: Vec<String>,
 ) -> impl Fn(usize, &Value) -> Option<String> + Send + Sync + 'static {
     let dir_re = Regex::new(r"under `([^`]+)`").expect("the queue regex");
+    let late = AtomicUsize::new(0);
     move |i, req| {
         let queue_dir = dir_re.captures(&texts(req, "system"))?[1].to_string();
         Some(match i {
@@ -204,22 +206,45 @@ fn master_perfect(
             ),
             // the send's ack wakes nobody: the worker's `DONE addone` message does
             4 => call("g1_runner", "start", &start_args(&test_cmd)),
-            5 => call("kernel", "delete_agent", &[("id", json!("g1_worker"))]),
-            6 => format!("ALL DONE\n{DONE}"),
-            _ => return None,
+            // `start` acks at once (#839): the group goes only once the run's exit message is in
+            _ => match late.load(Ordering::SeqCst) {
+                0 if exited(req) => {
+                    late.store(1, Ordering::SeqCst);
+                    call("kernel", "delete_agent", &[("id", json!("g1_worker"))])
+                }
+                0 => DONE.to_string(),
+                1 => {
+                    late.store(2, Ordering::SeqCst);
+                    format!("ALL DONE\n{DONE}")
+                }
+                _ => return None,
+            },
         })
     }
 }
 
+/// Has a job's exit message reached the model (`[exec job N ended] {…}`)?
+fn exited(req: &Value) -> bool {
+    texts(req, "user").contains("[exec job")
+}
+
 /// The scripted worker of group 1.
 fn worker_perfect(test_cmd: Vec<String>) -> impl Fn(usize, &Value) -> Option<String> + Send + Sync + 'static {
-    move |i, _| {
-        Some(match i {
+    let stage = AtomicUsize::new(0);
+    move |_, req| {
+        // each step advances only when it is emitted; `start` acks at once (#839), so the
+        // step after it waits (an answer that ends the pass) for the run's exit message
+        let at = stage.load(Ordering::SeqCst);
+        Some(match at {
             0 => call("g1_editor", "write", &[("path", json!("addone.py")), ("bytes", json!("def add_one(n):\n    return n + 1\n"))]),
             1 => call("g1_runner", "start", &start_args(&test_cmd)),
+            2 if !exited(req) => return Some(DONE.to_string()),
             2 => call("queue", "write", &[("path", json!("addone/DONE.md")), ("bytes", json!("DONE addone"))]),
             3 => call("ai", "send", &[("text", json!("DONE addone"))]),
             _ => return None,
+        })
+        .inspect(|_| {
+            stage.fetch_add(1, Ordering::SeqCst);
         })
     }
 }
@@ -326,7 +351,8 @@ async fn cases(env: &Env, practice: &std::path::Path, c: &mut Checks) -> Result<
     c.need(matches!(p.outcome, Outcome::Pass(_)) && p.checks == [true; 4], format!("D: the four checks hold: {:?} {:?}", p.outcome, p.checks));
     c.need(p.finished && p.max_live == 1 && p.orphans.is_empty(), format!("D: finished, one group at most, none left: finished={} max_live={} orphans={:?}", p.finished, p.max_live, p.orphans));
     c.need(p.results.len() == 1 && p.results[0].1, format!("D: the suite passes, tests untouched: {:?}", p.results));
-    c.need(m_served == 7 && w_served == 4, format!("D: every scripted answer was asked for: master {m_served}/7, worker {w_served}/4"));
+    // a pass that waits for a run's exit message answers `done`, so the counts are floors
+    c.need(m_served >= 7 && w_served >= 4, format!("D: every scripted answer was asked for: master {m_served}/7+, worker {w_served}/4+"));
 
     // E · E124, a master that exceeds its bound and leaves its groups behind
     println!("\n── E · self_managed_groups: a master over its bound that cleans nothing ──");

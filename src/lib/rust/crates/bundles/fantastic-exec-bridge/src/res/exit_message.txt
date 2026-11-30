@@ -1,0 +1,1 @@
+[exec job {job_id} ended] {result}

@@ -180,7 +180,7 @@ async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
     } else {
         "/bin/cat".to_string()
     };
-    // `start` settles when its job EXITS (#795): the job is the one it announced
+    // `start` acks at once with its job (#839)
     let start = || {
         let k = Arc::clone(&kernel);
         let waiter = waiter.clone();

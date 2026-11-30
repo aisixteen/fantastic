@@ -79,6 +79,19 @@ pub struct Job {
     /// A `run` whose reply is the job's END: its deferred settle, taken once when
     /// the job ends ([`settle_run`]).
     pub run_end: Option<RunEnd>,
+    /// A `start` whose caller is told the job's END as one message ([`mail_exit`]),
+    /// taken once when the job ends.
+    pub exit_mail: Option<ExitMail>,
+}
+
+/// The `start` caller waiting to hear the job end: who to tell (sent FOR it, as its own
+/// call, so the runner needs no line on its caller), how many of the last
+/// lines the message carries, and the kernel it goes out on.
+pub struct ExitMail {
+    pub(crate) asker: fantastic_kernel::Asker,
+    pub(crate) starter: AgentId,
+    pub(crate) tail: u64,
+    pub(crate) kernel: Arc<Kernel>,
 }
 
 /// The `run` call waiting for its job's end: the execution that settles then, how
@@ -108,6 +121,8 @@ pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value 
 /// THE JOB ENDED: a `run` waiting for it settles now with its output, as a message
 /// to its caller (the kernel delivers it). No lock is held while it settles.
 pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
+    // a `start`'s caller is told too
+    mail_exit(owner, job_id);
     let waiting = jobs()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.run_end.take());
@@ -120,6 +135,40 @@ pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
     );
     end.kernel.settle_deferred(end.pid, out);
 }
+
+/// THE JOB ENDED: the caller that started it hears it as ONE message — a `send` made as
+/// that caller's own call, whose text is `res/exit_message.txt` over what a `run` settles
+/// with (`{job_id, status, exit_code, lines}`, the last `tail` lines). A caller with no
+/// `send` verb gets none (the refusal is logged); an operator has no inbox and gets none.
+pub(crate) fn mail_exit(owner: &AgentId, job_id: TaskId) {
+    let waiting = jobs()
+        .get_mut(&(owner.clone(), job_id))
+        .and_then(|j| j.exit_mail.take());
+    let Some(mail) = waiting else { return };
+    send_exit(owner, job_id, mail);
+}
+
+/// Send the exit message of a job already ended.
+pub(crate) fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
+    let reply = run_reply_of(owner, job_id, mail.tail);
+    let text = EXIT_MESSAGE
+        .replace("{job_id}", &job_id.get().to_string())
+        .replace("{result}", &reply.to_string());
+    let item = fantastic_kernel::Item::new(mail.starter.clone(), json!({"type": "send", "text": text}));
+    let k = Arc::clone(&mail.kernel);
+    let (asker, starter, owner_id) = (mail.asker, mail.starter, owner.clone());
+    mail.kernel.spawn_task(owner, "exec_exit_mail", async move {
+        k.call_for_then(&asker, item, move |out| async move {
+            if out.status != fantastic_kernel::Status::Completed {
+                eprintln!("  [exec_bridge] {owner_id}: the exit of job {} was not taken by {starter}: {}", job_id.get(), out.result);
+            }
+        })
+        .await;
+    });
+}
+
+/// The exit message's text: the model reads it, so it lives in a resource (#760).
+const EXIT_MESSAGE: &str = include_str!("res/exit_message.txt");
 
 /// A job's key: its OWNER and its id (the pump's kernel task id).
 ///

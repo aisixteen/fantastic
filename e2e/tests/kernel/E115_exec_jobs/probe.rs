@@ -7,8 +7,8 @@
 //!   1. the allowlist: an allow-listed command runs as a job; a line that matches no
 //!      pattern is refused `unauthorized` and starts nothing; a record whose only
 //!      pattern is a BROKEN regex permits nothing; `update_agent` refuses a broken one;
-//!      `start`'s reply is the job's END (#795): it settles when the job exits, and a
-//!      `job_started` event named the job while it ran;
+//!      `start` acks at once with the job id and `running` (#839), the end is read
+//!      from `status`/`job_done`, and a `job_started` event named the job while it ran;
 //!   2. `job_done` is exactly {type, job_id, exit_code, ok, lines, last_line} — no
 //!      stdout/stderr — for a clean exit and a failing one;
 //!   3. `tail`/`grep` on a job that printed > 256 KiB: the ring keeps the newest
@@ -102,31 +102,6 @@ where
     Ok(v)
 }
 
-/// Background tasks, aborted when this goes out of scope (an early `?` included).
-#[derive(Default)]
-struct Tasks(Vec<tokio::task::JoinHandle<()>>);
-
-impl std::ops::Deref for Tasks {
-    type Target = Vec<tokio::task::JoinHandle<()>>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for Tasks {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Drop for Tasks {
-    fn drop(&mut self) {
-        for t in &self.0 {
-            t.abort();
-        }
-    }
-}
-
 struct Fx {
     hk: Arc<HostKernel>,
     py: String,
@@ -147,9 +122,26 @@ impl Fx {
         p
     }
 
-    /// A job to its END: `start` settles when its job exits (#795).
-    async fn start(&self, program: &str, kw: Value) -> Result<Value> {
+    /// `start` acks at once with the job (#839): its id and `running`.
+    async fn ack(&self, program: &str, kw: Value) -> Result<Value> {
         self.ex(self.start_payload(program, &kw), "ex").await
+    }
+
+    /// A job to its END: acked, then `status` until it stops running, then its lines.
+    async fn start(&self, program: &str, kw: Value) -> Result<Value> {
+        let ack = self.ack(program, kw).await?;
+        if !ack["job_id"].is_i64() {
+            return Ok(ack);
+        }
+        let jid = ack["job_id"].clone();
+        let end = pollv("the job to end", 60.0, || async {
+            let s = self.status(&jid).await?;
+            Ok((s["status"] != "running").then_some(s))
+        })
+        .await?
+        .unwrap_or(json!({}));
+        let t = self.ex(json!({"type": "tail", "job_id": jid, "lines": 200}), "ex").await?;
+        Ok(json!({"job_id": jid, "status": end["status"], "exit_code": end["exit_code"], "lines": t["lines"]}))
     }
 
     fn started_event(&self, jid: &Value) -> Option<Value> {
@@ -160,19 +152,9 @@ impl Fx {
         self.seen.snapshot().into_iter().find(|e| e["type"] == "job_done" && &e["job_id"] == jid)
     }
 
-    /// A job that RUNS ON: its `start` (the reply comes when it exits) goes out in a
-    /// task, and the job is named by the `job_started` the ws watch sees.
-    async fn started(&self, program: &str, kw: Value, tasks: &mut Vec<tokio::task::JoinHandle<()>>) -> Result<Value> {
-        let mark = self.seen.snapshot().len();
-        let (hk, payload) = (self.hk.clone(), self.start_payload(program, &kw));
-        tasks.push(tokio::spawn(async move {
-            let _ = hk.send_timeout("ex", payload, Duration::from_secs(60)).await;
-        }));
-        let ev = pollv("job_started", 30.0, || async {
-            Ok(self.seen.snapshot().into_iter().skip(mark).find(|e| e["type"] == "job_started"))
-        })
-        .await?;
-        Ok(ev.map_or(Value::Null, |e| e["job_id"].clone()))
+    /// A job that RUNS ON: its ack names it.
+    async fn started(&self, program: &str, kw: Value) -> Result<Value> {
+        Ok(self.ack(program, kw).await?["job_id"].clone())
     }
 
     async fn status(&self, jid: &Value) -> Result<Value> {
@@ -225,7 +207,6 @@ async fn steps(
 ) -> Result<()> {
     let hk = Arc::new(HostKernel::boot(spec, work).await?);
     let root = hk.root_id.clone();
-    let mut tasks = Tasks::default();
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "exec_bridge.tools", "id": "ex",
                        "cwd": run_dir.to_string_lossy(), "env": child_env(), "allowed": [format!("{py_line} -c .*")]}))
@@ -236,11 +217,13 @@ async fn steps(
 
     // 1 · the allowlist. The first job doubles as the watcher's barrier: its
     // job_done arriving proves the ws watch is live.
+    let ack = fx.ack("import time; time.sleep(0.5)", json!({})).await?;
+    c.need(ack["job_id"].is_i64() && ack["status"] == "running", format!("start acks at once with the job id: {ack}"));
     let s = fx.start(ONE_TWO, json!({})).await?;
     let mut jid = s["job_id"].clone();
     c.need(
         jid.is_i64() && s["status"] == "done" && s["exit_code"] == 0 && line_list(&s) == vec![json!("one"), json!("two")],
-        format!("an allow-listed line runs a job, and its start's reply is the job's end: {s}"),
+        format!("an allow-listed line runs a job, and its end reads from status and tail: {s}"),
     );
     let mut ev = pollv("job_done of the first job", 5.0, || async { Ok(fx.done_event(&jid)) }).await?;
     if ev.is_none() {
@@ -348,7 +331,7 @@ async fn steps(
     c.need(r["reason"] == "bad_arg", format!("grep with a broken regex refused: {}", short(&r, 120)));
 
     // 4 · a PTY job
-    let jp = fx.started("x = input(); print('got:' + x)", json!({"pty": {"cols": 100, "rows": 30}}), &mut tasks).await?;
+    let jp = fx.started("x = input(); print('got:' + x)", json!({"pty": {"cols": 100, "rows": 30}})).await?;
     c.need(jp.is_i64(), format!("a PTY start names its job: {jp}"));
     let sj = fx.status(&jp).await?;
     c.need(sj["pty"] == true && sj["cols"] == 100 && sj["rows"] == 30, format!("PTY status carries cols/rows: {sj}"));
@@ -377,7 +360,6 @@ async fn steps(
         .started(
             "import os, sys, time\nsys.stdout.buffer.write(b'%d\\n' % os.getpid()); sys.stdout.flush()\ntime.sleep(60)",
             json!({}),
-            &mut tasks,
         )
         .await?;
     let pid_line = pollv("the sleeper's pid", 30.0, || async {

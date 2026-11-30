@@ -769,11 +769,11 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
     assert!(r["error"].as_str().unwrap().contains("No such file"), "{r}");
 }
 
-/// `start` announces its job AT ONCE (`job_started`; its settle is the job's end). It
+/// `start` acks AT ONCE with its job (#839; its end is a later message). It
 /// also RECORDS what ran: `command`/`args` surface in `status` so a caller can re-issue
 /// verbatim.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_start_announces_its_job_at_once_and_records_the_invocation() {
+async fn a_start_acks_its_job_at_once_and_records_the_invocation() {
     let Some(py) = find_real_python() else {
         return;
     };
@@ -1801,7 +1801,7 @@ async fn job_started_comes_before_the_jobs_first_output() {
         until(&mut rx, |v| v["type"] == "job_done" && v["job_id"] == jid, 20)
             .await
             .expect("its job_done");
-        settle.await.expect("the start settled");
+        settle.await.expect("the start acked");
     }
 }
 
@@ -2742,35 +2742,6 @@ async fn tail_and_grep_read_a_running_job() {
 
 /// A broken `allowed` pattern permits nothing, even one the fullmatch wrapper
 /// would balance into match-everything (python `re.fullmatch` raises).
-/// `start` SETTLES WHEN ITS JOB EXITS (#795), as `run` does: the job is announced
-/// (`job_started`) while it runs, and the call's settle is its end — not `running`,
-/// with its exit code and its last lines.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn start_settles_when_its_job_exits() {
-    let Some(py) = find_real_python() else {
-        return;
-    };
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp).await;
-    let mut rx = inbox(&kernel, &a);
-    let program = format!("{LF_STDIO}import time, sys; time.sleep(0.5); print('bye'); sys.exit(4)");
-    let (k, item) = (
-        Arc::clone(&kernel),
-        Item::new(a.clone(), json!({"type": "start", "command": py.to_string_lossy(), "args": ["-u", "-c", program]})),
-    );
-    let settle = tokio::spawn(async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0).result });
-    let ann = until(&mut rx, |v| v["type"] == "job_started", 10).await.expect("no job_started");
-    assert!(!settle.is_finished(), "the start settled before its job ended");
-    let r = tokio::time::timeout(Duration::from_secs(20), settle)
-        .await
-        .expect("the start never settled")
-        .expect("the start panicked");
-    assert_eq!(r["job_id"], ann["job_id"], "{r}");
-    assert_ne!(r["status"], "running", "{r}");
-    assert_eq!(r["exit_code"], 4, "{r}");
-    assert!(r["lines"].to_string().contains("bye"), "{r}");
-}
-
 /// `status` is a SNAPSHOT: on a running job it answers at once, the job still running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_is_a_snapshot_of_a_running_job() {
@@ -2808,29 +2779,6 @@ async fn status_of_an_unknown_job_answers_at_once() {
     let took = t0.elapsed();
     assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
     assert_eq!(st["reason"], "not_found", "{st}");
-}
-
-/// A STOPPED job ends its `start`: the call settles with the job's end, so a starter
-/// never waits on a job that is gone.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stopped_job_settles_its_start() {
-    let Some(py) = find_real_python() else {
-        return;
-    };
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp).await;
-    let mut rx = inbox(&kernel, &a);
-    let (k, item) = (Arc::clone(&kernel), Item::new(a.clone(), py_start(&py, "import time; time.sleep(30)", false)));
-    let settle = tokio::spawn(async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0).result });
-    let ann = until(&mut rx, |v| v["type"] == "job_started", 10).await.expect("no job_started");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop", "job_id": ann["job_id"]}))])
-        .await;
-    let r = tokio::time::timeout(Duration::from_secs(10), settle)
-        .await
-        .expect("a stopped job's start never settled")
-        .expect("the start panicked");
-    assert_eq!(r["job_id"], ann["job_id"], "{r}");
-    assert_ne!(r["status"], "running", "{r}");
 }
 
 #[test]
