@@ -94,6 +94,19 @@ on the rig.
 | `plant` | a past written into an agent's memory store (placeholder-id remap, `plant_store`, fold rows), fitted to the fold trigger | `helpers/memory.py:plant`, `facts_arm.fit_planted` |
 | `measure` | the fit's numbers: the system block read off a throwaway AI of the arm's own record on a scripted model; the view arithmetic copied from the product | `ai_core` (`context`, `folds`) |
 
+## The webview, the app and the gym (`src/webdriver.rs`, `src/app/`, `src/gym.rs`, wave 6)
+
+| module | what | Python twin |
+|---|---|---|
+| `webdriver` | the one W3C WebDriver client over `http.rs`: `Driver` (a group-leader process), `Session`, and `WebKitGtk` (WebKitWebDriver under xvfb) with the `js` / `until` of the CDP `Page` | `_lib/webkitgtk.py`, `_lib/webkitgtk_host.py`, run.py's `WebDriver` |
+| `app::e2e` | `fantastic-e2e app-e2e --app <fantastic-app>`: the built app on a throwaway home (Linux through `tauri-driver`, macOS and Windows as a plain process) | `src/app/e2e/run.py` |
+| `app::smoke` | `fantastic-e2e app-smoke --root <dir> -- <cmd>`: an installed app boots and its sidecar starts a canvas | `src/app/e2e/smoke.py` |
+| `gym` | `fantastic-e2e gym`: the Exercism benchmark (a benchmark, not a suite test) | `tests/coding_exercism/gym.py` |
+
+The app drivers and the gym are runner subcommands, not probes: CI runs the first two on the app it just built
+or installed, and the gym is a paid benchmark with its own flags and campaign log. `windows-sys` gains the
+`Win32_UI_WindowsAndMessaging` feature (WM_CLOSE, the title bar's close) and no crate is added.
+
 ## Kept byte-compatible (the rig's scripts read these)
 
 - The verdict line `\nE2E-VERDICT: PASS|FAIL — note`, `E2E-SKIP: reason`. A probe that

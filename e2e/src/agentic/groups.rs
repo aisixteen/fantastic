@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Folders that leak the reference solution or are pure docs — never copied into a
-/// workdir. The same set as `tests/coding_exercism/gym.py` (`EXCLUDE`).
+/// workdir. The gym (`crate::gym`) copies with the same set.
 pub const EXCLUDE: [&str; 7] = [".meta", ".docs", ".approaches", ".git", "node_modules", "build", "target"];
 
 /// Where the gym's clone of the polyglot benchmark lives (`gym.BENCH`).

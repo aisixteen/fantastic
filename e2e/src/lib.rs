@@ -24,9 +24,11 @@
 
 pub mod agentic;
 pub mod ai;
+pub mod app;
 pub mod artifacts;
 pub mod coding;
 pub mod fixtures;
+pub mod gym;
 pub mod browser;
 pub mod cdp;
 pub mod host;
@@ -45,6 +47,7 @@ pub mod suite;
 pub mod tui;
 pub mod value;
 pub mod verdict;
+pub mod webdriver;
 pub mod ws;
 
 /// One error type for the harness: a probe or the launcher that cannot go on
@@ -63,7 +66,7 @@ use std::path::PathBuf;
 #[must_use]
 pub fn e2e_root() -> PathBuf {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let d = d.canonicalize().unwrap_or(d);
+    let d = oslayer::absolute(&d);
     assert!(d.join(".e2e-root").is_file(), "no .e2e-root in {}", d.display());
     d
 }

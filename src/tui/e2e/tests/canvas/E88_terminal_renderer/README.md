@@ -77,3 +77,37 @@ the maintainer's call.
 
 `E2E_SYSTEM_PYTHON` names the WebKitGTK host's python, for a machine whose
 `/usr/bin/python3` is not the distro's (its python3-gi would not load).
+
+## The Rust twin (`probe.rs`, #779 wave 6)
+
+`probe.rs` plays the same checks as `probe.py` (`test.yaml` still runs the Python probe until the
+canvas phase validates it; run the twin by hand with
+`fantastic-e2e probe src/tui/e2e/tests/canvas/E88_terminal_renderer`). The Chrome lane is the
+shared CDP client. THE WEBKITGTK LANE NOW RUNS UNDER WEBKITWEBDRIVER (`fantastic_e2e::webdriver`, one
+W3C client over `http.rs`, shared with the Linux app e2e): `WebKitWebDriver` (under `xvfb-run -a -s
+"-screen 0 1600x1200x24"` when there is no display) opens WebKitGTK's `MiniBrowser` in automation
+mode, the window is set to 1400 x 900, and a script is `execute/async` of `return await (expr)`. No
+python3-gi: install `webkit2gtk-driver xvfb` (the lane FAILS naming that when they are missing).
+
+What differs from the `gi` window the Python twin opens (`_lib/webkitgtk_host.py`, a bare `Gtk.Window`
+with `enable-webgl` on and no `WEBKIT_*` variables):
+
+* the window is MiniBrowser's, in automation mode, not a bare `WebKitWebView` (not measured: any difference in its settings beyond the two below);
+* the viewport is smaller than the window: a 1000 x 700 window measured `innerWidth` x `innerHeight` =
+  1000 x 662 (38 px of the window is MiniBrowser's own chrome), so a 1400 x 900 window gives about
+  1400 x 862 where the bare `gi` window's page filled it. The probe records the page's real
+  `[innerWidth, innerHeight]` as `info.webkitgtk_viewport`;
+* the user agent seen on the rig (WebKitGTK 2.52.6) is `Mozilla/5.0 (X11; Ubuntu; Linux x86_64)
+  AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15`; the `gi` window's was not
+  measured; the probe reports the one it sees as `info.webkitgtk_ua`, and step 7 checks `auto` takes it for WebKitGTK's;
+* WebGL is on by default in MiniBrowser (measured: the renderer string is `WebKit WebGL`), as the
+  `enable-webgl` of the Python host made it; step 9's information-only WebGL measurement is
+  unchanged in meaning;
+* the X screen is 1600 x 1200 where `xvfb-run -a` gave 1280 x 1024, so the 1400 x 900 window fits it;
+* the `WEBKIT_*` variables are still dropped from the driver's environment, and `NO_AT_BRIDGE=1` set.
+
+The README's list of latency bounds above is what the checks were meant to be; neither probe computes
+them (both only report the numbers in the verdict line), and the Rust twin does the same.
+
+The Python host and client (`_lib/webkitgtk.py`, `_lib/webkitgtk_host.py`) stay with `probe.py` and
+go with it when the Python twin is deleted.

@@ -40,7 +40,7 @@
 #   linux-bytes    the .deb's two binaries must be the CI run's, byte for byte
 #   verify-*       a FRESH runner per OS: install and launch — the app boots its
 #                  kernel and its bundled sidecar starts a canvas
-#                  (src/app/e2e/smoke.py); verify-trixie installs the .deb on a
+#                  (`fantastic-e2e app-smoke`); verify-trixie installs the .deb on a
 #                  minimal Debian 13, and runs
 #                  `fantastic-app --fullscreen`
 
@@ -577,8 +577,16 @@ jobs:
               || { echo "::error::$b has no hardened runtime"; exit 1; }
           done
           xcrun stapler validate "$APP"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: e2e-runner
+      - name: the e2e runner (`fantastic-e2e`)
+        run: cargo build --locked --manifest-path e2e/Cargo.toml
       - name: launch smoke
-        run: python3 src/app/e2e/smoke.py --root "$RUNNER_TEMP/smoke" -- "$APP/Contents/MacOS/fantastic-app"
+        run: e2e/target/debug/fantastic-e2e app-smoke --root "$RUNNER_TEMP/smoke" -- "$APP/Contents/MacOS/fantastic-app"
 
   verify-windows:
     needs: [guard, windows]
@@ -641,8 +649,17 @@ jobs:
             }
           }
           exit $bad
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: e2e-runner
+      - name: the e2e runner (`fantastic-e2e`)
+        shell: pwsh
+        run: cargo build --locked --manifest-path e2e/Cargo.toml
       - name: launch smoke
-        run: python src/app/e2e/smoke.py --root "$env:RUNNER_TEMP\smoke" -- "$env:LOCALAPPDATA\Aisixteen Fantastic\fantastic-app.exe"
+        run: e2e/target/debug/fantastic-e2e.exe app-smoke --root "$env:RUNNER_TEMP\smoke" -- "$env:LOCALAPPDATA\Aisixteen Fantastic\fantastic-app.exe"
       - name: uninstall silently
         run: |
           $d = "$env:LOCALAPPDATA\Aisixteen Fantastic"
@@ -698,8 +715,16 @@ jobs:
           sudo apt-get install -y -q "./$DEB" xvfb
           dpkg -s aisixteen-fantastic | grep -E '^(Package|Version|Depends|Recommends):'
           ls -l /usr/bin/fantastic-app /usr/bin/fantastic
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: e2e-runner
+      - name: the e2e runner (`fantastic-e2e`)
+        run: cargo build --locked --manifest-path e2e/Cargo.toml
       - name: launch smoke
-        run: python3 src/app/e2e/smoke.py --root "$RUNNER_TEMP/deb" -- xvfb-run -a /usr/bin/fantastic-app
+        run: e2e/target/debug/fantastic-e2e app-smoke --root "$RUNNER_TEMP/deb" -- xvfb-run -a /usr/bin/fantastic-app
       - name: remove the .deb
         run: |
           sudo apt-get remove -y -q aisixteen-fantastic
@@ -731,6 +756,14 @@ jobs:
           gh release download "$CHECK" -R "$GITHUB_REPOSITORY" -D dist/installers \
             -p fantastic-app-x86_64-unknown-linux-gnu.deb -p SHA256SUMS-app
           cd dist/installers && grep '  fantastic-app-x86_64-unknown-linux-gnu.deb$' SHA256SUMS-app | sha256sum -c -
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: e2e-runner
+      - name: the e2e runner (`fantastic-e2e`)
+        run: cargo build --locked --manifest-path e2e/Cargo.toml
       - name: install and launch on debian:trixie-slim
         run: |
           mkdir -p "$RUNNER_TEMP/out"
@@ -749,16 +782,14 @@ jobs:
             exit 1
           fi
           dpkg -s aisixteen-fantastic | grep -E '^(Depends|Recommends):' | tee /out/deps.txt
-          # the smoke's interpreter, only after the library check
-          apt-get install -y -q --no-install-recommends python3
           # A login session sets SHELL (under a compositor too); a bare
           # `docker run` does not. The home starts each canvas in the login
           # environment its SHELL prints.
           export SHELL=/bin/bash
-          python3 /e2e/smoke.py --root /tmp/smoke -- xvfb-run -a fantastic-app --fullscreen
+          /e2e/fantastic-e2e app-smoke --root /tmp/smoke -- xvfb-run -a fantastic-app --fullscreen
           SH
           docker run --rm --init \
-            -v "$PWD/dist/installers:/w:ro" -v "$PWD/src/app/e2e:/e2e:ro" \
+            -v "$PWD/dist/installers:/w:ro" -v "$PWD/e2e/target/debug/fantastic-e2e:/e2e/fantastic-e2e:ro" \
             -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/trixie.sh:/trixie.sh:ro" \
             "$IMAGE" sh /trixie.sh
           {
