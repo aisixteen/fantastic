@@ -3,7 +3,7 @@
 id: gated_write
 group: coding
 title: denied, the writer asks a PEER agent who opens the gate
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

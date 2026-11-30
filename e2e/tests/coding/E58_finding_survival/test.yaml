@@ -3,7 +3,7 @@
 id: finding_survival
 group: coding
 title: a FINDING the model must notice, checkpoint unprompted, and report after its read is gone
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

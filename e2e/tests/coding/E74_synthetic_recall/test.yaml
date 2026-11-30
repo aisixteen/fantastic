@@ -3,7 +3,7 @@
 id: synthetic_recall
 group: coding
 title: "a store planted from above; the agent boots, recalls its own view, and works from it"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

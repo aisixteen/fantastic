@@ -3,7 +3,7 @@
 id: fold_descent
 group: coding
 title: "after folds fire, the answer lives inside a folded chain — go in and get it"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

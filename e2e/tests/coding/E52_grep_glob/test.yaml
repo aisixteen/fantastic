@@ -3,7 +3,7 @@
 id: grep_glob
 group: coding
 title: glob-filtered search — the marker hides among decoys, only *.cfg counts
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

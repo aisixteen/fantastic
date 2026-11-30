@@ -3,7 +3,7 @@
 id: multipatch
 group: coding
 title: ONE edit transaction edits TWO files — coordinated, atomic, self-cleaning
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

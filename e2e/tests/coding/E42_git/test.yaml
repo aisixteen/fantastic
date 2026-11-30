@@ -1,7 +1,7 @@
 id: git_ops
 group: coding
 title: the model COMMITS with the git organ — repo state is the score
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 limits:

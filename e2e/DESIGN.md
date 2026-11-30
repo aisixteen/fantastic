@@ -81,6 +81,19 @@ spawn, https included), `sha2` 0.10.9 (the digest of a scenario's per-run nonce)
 PACKAGED kernel (pass counting, the chain's end after `done`, the caps, a failed pass, and
 the shared scenarios scored from the agents' own state).
 
+## The coding group (`src/coding/`, wave 3c)
+
+What `tests/coding/` shares. The exercises the models work on (sources, pytest files, worker
+scripts) are embedded in their probes byte for byte; the exec bridge runs `python -m pytest`
+on the rig.
+
+| module | what | Python twin |
+|---|---|---|
+| `rig` | a spawned kernel in a throwaway dir; the one-task run through the human (`solo`); restart on the same dir (returns the stop's exit code) | `helpers/kernel.py:open_kernel`, `restart` |
+| `arm` | the two-arm fact-survival harness: arms, `run_arm`, `both_arms`, `reboot_agent`, scoring, the messages a human sends mid-run (`Pending`, `with_pending`) | `helpers/facts_arm.py` |
+| `plant` | a past written into an agent's memory store (placeholder-id remap, `plant_store`, fold rows), fitted to the fold trigger | `helpers/memory.py:plant`, `facts_arm.fit_planted` |
+| `measure` | the fit's numbers: the system block read off a throwaway AI of the arm's own record on a scripted model; the view arithmetic copied from the product | `ai_core` (`context`, `folds`) |
+
 ## Kept byte-compatible (the rig's scripts read these)
 
 - The verdict line `\nE2E-VERDICT: PASS|FAIL — note`, `E2E-SKIP: reason`. A probe that

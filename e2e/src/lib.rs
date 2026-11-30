@@ -23,6 +23,7 @@
 
 pub mod ai;
 pub mod artifacts;
+pub mod coding;
 pub mod fixtures;
 pub mod browser;
 pub mod cdp;

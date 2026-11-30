@@ -3,7 +3,7 @@
 id: nested_folds
 group: coding
 title: "long enough for folds of folds — every level summarized, grep finds a grandchild"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: passes
 long: true  # the live version runs > 8 min; the past is planted — re-measure before dropping this
