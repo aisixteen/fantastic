@@ -22,7 +22,7 @@
 #   binaries  release  every release target's archive (`release-<target>`),
 #                      per OS the binaries the e2e runs, and the desktop app
 #                      (`app-<triple>`) — side by side with units (full runs only)
-#   e2e       release  the model-free e2e (`e2e/run.py --only-free`, no model
+#   e2e       release  the model-free e2e (`fantastic-e2e --only-free`, no model
 #                      passes), and the desktop app's e2e, on exactly those
 #                      binaries — ONLY once every unit
 #                      suite passed and every binary built: a red unit test stops
@@ -32,7 +32,7 @@
 #                      gates them nor waits for them (full runs only)
 #   container release  the fantastic server's image (Phase 12, #158), amd64 and
 #                      arm64 on native runners, smoke-tested under Docker and
-#                      rootless Podman (`container/server/container_check.py`). Beside the
+#                      rootless Podman (`fantastic-e2e container-check`). Beside the
 #                      e2e, the same way: full runs only
 #
 # The run's title says which it was (`ci · units` / `ci · full`; a full run of
@@ -61,7 +61,7 @@ on:
         options: [all, linux, macos, windows]
         default: all
       cleanup:
-        description: "Run the optional cleanup steps (rust-cache target clean and cache save; the cache is also saved on main runs, uv cache prune, image removal). Off: skipped, the runner is thrown away."
+        description: "Run the optional cleanup steps (rust-cache target clean and cache save; the cache is also saved on main runs, image removal). Off: skipped, the runner is thrown away."
         type: boolean
         default: false
       flatpak:
@@ -138,13 +138,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # container.sh reads the version from the last tag
-      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: dtolnay/rust-toolchain@stable # the check is `fantastic-e2e container-check`
+      - uses: Swatinem/rust-cache@v2
         with:
-          enable-cache: true
-          prune-cache: ${{ inputs.cleanup }}
-          cache-dependency-glob: src/lib/python/uv.lock
-      - name: the check's python (websockets)
-        run: (cd src/lib/python && uv sync --locked)
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: container-check
       - uses: actions/download-artifact@v7
         with:
           name: release-${{ matrix.target }}
@@ -172,14 +171,14 @@ jobs:
           docker save -o container-image/image.tar fantastic-server:ci
           ls -l container-image
       - name: smoke test, Docker
-        run: uv run --project src/lib/python python container/server/container_check.py --engine docker --image fantastic-server:ci --arch ${{ matrix.arch }} --out container-check/docker
+        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- container-check --engine docker --image fantastic-server:ci --arch ${{ matrix.arch }} --out container-check/docker
       - name: the image into Podman
         # not `docker save | podman load`: Docker's containerd image store saves an OCI
         # image, whose config Podman reads without the HEALTHCHECK ("no defined
         # healthcheck"). Podman builds the same staged binary in docker's format.
         run: ENGINE=podman sh scripts/build/container.sh --arch ${{ matrix.arch }} --tag fantastic-server:ci
       - name: smoke test, rootless Podman
-        run: uv run --project src/lib/python python container/server/container_check.py --engine podman --image fantastic-server:ci --arch ${{ matrix.arch }} --out container-check/podman
+        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- container-check --engine podman --image fantastic-server:ci --arch ${{ matrix.arch }} --out container-check/podman
       - name: keep the checks (logs)
         if: always()
         uses: actions/upload-artifact@v7

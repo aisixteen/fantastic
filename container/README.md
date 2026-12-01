@@ -5,7 +5,7 @@ a `container`-backend node. Same recipe under **podman and docker**, shipped as
 **two separate per-arch image tags** (`:amd64` + `:arm64`) — pick the one for your
 machine (no merged manifest).
 
-- **Two execution runtimes:** `python` (canonical) + `rust` (prebuilt binary).
+- **One execution runtime:** `rust` (the prebuilt kernel binary).
 - **One bundled runtime:** the static `js_kernel.zip` (the browser frontend),
   copied prebuilt from `ts/` and discovered at runtime — **no JS engine** runs it
   (no node/bun/deno, by security decision).
@@ -29,8 +29,7 @@ one matching `uname -m` (`x86_64`→`:amd64`, `arm64`/`aarch64`→`:arm64`). The
 1. **Image tag — choose by arch:** `:amd64` (Intel/AMD x86-64) or `:arm64` (Apple
    silicon / ARM). `uname -m` → `x86_64`/`amd64` ⇒ `:amd64`; `arm64`/`aarch64` ⇒
    `:arm64`.
-2. **Run it** (defaults to the `python` kernel; set `-e FANTASTIC_RUNTIME=rust` for
-   the rust host). The kernel can bind any unprivileged port; `8088` is the
+2. **Run it** (the `rust` kernel). The kernel can bind any unprivileged port; `8088` is the
    documented suggestion:
    ```sh
    podman|docker run -d --name fantastic -p 127.0.0.1:8088:8088 -v "$PWD":/work \
@@ -81,9 +80,8 @@ Each arch is built (natively where the host matches, emulated otherwise) and
 pushed under its own tag with the `PUSH=1 ARCH=…` commands above.
 
 > **Per-arch tags, not a merged manifest.** The image is published as **`:amd64`**
-> and **`:arm64`** (+ `:vX.Y.Z-<arch>`) — pick one explicitly. `python` / `rust` are
-> **runtime modes** chosen at launch via `FANTASTIC_RUNTIME`, **not** separate tags
-> (and the head page is on by default in every mode). No `-head` / `-gpu` variants.
+> and **`:arm64`** (+ `:vX.Y.Z-<arch>`) — pick one explicitly. The image runs the
+> rust kernel. No `-head` / `-gpu` variants.
 
 `build.sh` first ensures `ts/dist/js_kernel.zip` exists (runs `ts/scripts/pack.sh`
 if missing) — the image **copies** that prebuilt bundle, it does not build JS.
@@ -96,12 +94,11 @@ podman|docker run -d --name fantastic-<nodeId> \
   [--userns=keep-id] \              # podman rootless; docker omits
   -p 127.0.0.1:8088:8088 \          # host loopback :8088 → container :8088
   -v <hostWorkdir>:/work[:Z] \      # :Z = SELinux relabel (podman on RHEL/Fedora)
-  -e FANTASTIC_RUNTIME=python \     # python (default) | rust | ts
   -e FANTASTIC_WORKDIR=/work \
   ghcr.io/aisixteen/fantastic:arm64   # or :amd64 — pick your arch
 ```
 
-- **Env:** `FANTASTIC_RUNTIME` (default `python`), `FANTASTIC_PORT` (default
+- **Env:** `FANTASTIC_PORT` (default
   **8088**, bound inside the container), `FANTASTIC_WORKDIR`
   (default `/work`), `FANTASTIC_JS_KERNEL_ZIP` (default
   `/opt/fantastic/js_kernel.zip` — always exported for discovery). (`/` is always
@@ -160,7 +157,7 @@ upgrade.
 Read the kernel's runtime in one round-trip (send the JSON content-type — rust's
 REST surface requires it): `curl -s -X POST -H 'Content-Type: application/json'
 http://127.0.0.1:8088/rest/kernel -d '{"type":"reflect"}'` →
-`{… "runtime": "python"|"rust"|"ts", …}` — gate the app's create-type chooser on it.
+`{… "runtime": "rust", …}` — gate the app's create-type chooser on it.
 
 ## Headless + headful — both, on one port (they do NOT dim each other)
 
@@ -181,12 +178,9 @@ bundles=all` returns the full root readme + bundle catalog) from the same origin
 enough to figure out the whole system unaided. Neither mode is a separate
 build/flag; one running container serves both.
 
-## Runtimes
+## Runtime
 
-| `FANTASTIC_RUNTIME` | what runs |
-|---|---|
-| `python` (default) | the canonical python kernel daemon |
-| `rust` | the prebuilt rust kernel daemon (same CLI surface, same `.fantastic`) |
+The image runs the prebuilt rust kernel daemon (the entrypoint execs it).
 
 The frontend is not a runtime — it is the copy-from-zip JS bundle you serve. The
 embedded JS bundle is at `$FANTASTIC_JS_KERNEL_ZIP`; pull its guide
@@ -197,10 +191,10 @@ is not a CDN).
 ## The head — served through the gated file route (no env back-channel)
 
 The **descriptive head** is the all-readmes page (main → kernels → containers + the
-GitHub URL), baked at `/opt/fantastic/head/index.html`. On EVERY runtime the web's
+GitHub URL), baked at `/opt/fantastic/head/index.html` (`fantastic-e2e gen-head` renders it). The web's
 `/` is a **404** — the kernel's own web renders nothing and owns no `fs` surface, so
 there is no `FANTASTIC_WEB_INDEX`/`FANTASTIC_HEAD` env that reads a landing file off
-disk (deleted to match Python; what Python deletes, rust deletes). To show
+disk. To show
 the head, serve it the one gated way — a read-only `file_bridge`. The fs edge clamps
 every root INSIDE the running dir, so copy the baked head into the workdir first,
 then root the bridge at the relative dir:
@@ -209,7 +203,6 @@ then root the bridge at the relative dir:
 cp /opt/fantastic/head/index.html "$FANTASTIC_WORKDIR/head/"     # into the workdir
 $BIN <web> create_agent handler_module=file_bridge.tools id=head \
      root=head readonly=true allow='["index.html"]'
-# (python keeps the old model, #170: add ingress_rule=allow_all_ingress there)
 # → http://<host>:8088/head/file/index.html  (piped via read_stream, chunked)
 ```
 

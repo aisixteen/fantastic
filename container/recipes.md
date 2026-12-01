@@ -23,7 +23,7 @@ pipelines, generative **audio-visual** panels, dev terminals).
 Fantastic is **two cooperating kernels**, and recipes always split across them:
 
 ```text
-HOST kernel (this container: python or rust)         FRONTEND kernel (browser, ts/)
+HOST kernel (this container: rust)         FRONTEND kernel (browser, ts/)
   data · compute · transport · memory                  the VIEW lives here
   kernel_state(root) web web_ws web_rest file_bridge             canvas · *_view · *content
   exec_bridge ai_* ram_store                           (federates to the host over

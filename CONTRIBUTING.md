@@ -1,7 +1,7 @@
 # Contributing to Aisixteen Fantastic (`fantastic-canvas`)
 
 This repo is the **open core** of Aisixteen Fantastic — the host kernels
-(`python/`, `rust/`) plus the browser frontend (`ts/`). It is
+(`rust/`) plus the browser frontend (`ts/`). It is
 **AGPL-3.0-or-later** and part of one product family with the Apple client (in
 development), same author.
 
@@ -31,9 +31,8 @@ the code only, so a **fork must rename**.
 
 ## The one rule that matters: cross-runtime parity
 
-There are **two host runtimes** (python, rust) plus the **ts** frontend,
-and they share one wire contract. **Python is the canonical reference** — when
-implementations disagree, Python is right.
+There is **one host runtime** (rust) plus the **ts** frontend, and they share one
+wire contract. **Rust is the reference** — when implementations disagree, Rust is right.
 
 **Any change that affects the protocol surface MUST land in every host:**
 
@@ -42,9 +41,8 @@ implementations disagree, Python is right.
 - the on-disk `.fantastic/` format.
 
 A protocol change to only one runtime is a bug. The parity is checked
-mechanically by the shared `contract/` corpus (python and rust run `agentic/`;
-python, rust and ts replay `conformance/cases.json`) and by the
-`integration_tests/` bridge matrix. Bundle-local changes
+mechanically by the shared `contract/` corpus (the TS kernel runs `agentic/`;
+rust and ts replay `conformance/cases.json`) and by the Rust e2e suite (`e2e/`). Bundle-local changes
 (one bundle's internals, no wire impact) don't need this.
 
 ## Build, test, lint — per runtime
@@ -54,7 +52,6 @@ the full detail.
 
 | runtime | build / run | test | lint / format |
 |---|---|---|---|
-| **python** (`python/`) | `uv sync` · `uv run fantastic` | `uv run pytest -n auto` | `uvx ruff check .` · `uvx ruff format --check .` |
 | **rust** (`rust/`) | `cargo build` · `cargo run` (on macOS the build also runs `swift build` for the Foundation Models bridge: Xcode with a macOS 26+ SDK) | `cargo test` | `cargo fmt --check` · `cargo clippy` · `cargo deny check` |
 | **ts** (`ts/`) | `npm run build` · pack: `sh scripts/pack.sh` | `node --test "tests/**/*.test.ts"` | `tsc` (typecheck via `npm run build`) |
 

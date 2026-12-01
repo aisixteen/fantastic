@@ -11,10 +11,9 @@ body:
     id: runtime
     attributes:
       label: Runtime(s)
-      description: Which kernel / surface is affected? (Python is the canonical reference.)
+      description: Which kernel / surface is affected?
       multiple: true
       options:
-        - python
         - rust
         - ts (browser frontend)
         - container image

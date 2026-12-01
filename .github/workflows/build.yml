@@ -7,7 +7,7 @@
 #              the tagged commit), and per OS the kernels and rig the e2e runs
 #              (`e2e-<os>`)
 #              and the desktop app per OS (`app-<triple>`, built from those CLIs)
-#   e2e        the model-free e2e (`e2e/run.py --only-free`) on EXACTLY the
+#   e2e        the model-free e2e (`fantastic-e2e --only-free`) on EXACTLY the
 #              binaries this run built (`E2E_ARTIFACTS`) — the e2e runs what
 #              ships — each OS's suite as three parallel jobs (`--shard i/3`).
 #              Its own call may come after the `binaries` call and the units
@@ -130,38 +130,6 @@ jobs:
             {"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","app":"x86_64-unknown-linux-gnu","deb":"amd64","kind":"linux"},
             {"os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl","app":"aarch64-unknown-linux-gnu","deb":"arm64","kind":"linux"}]'
   # ── units ────────────────────────────────────────────────────────────────
-  python:
-    # Rust only (owner 2026-11-11): Python off until the owner turns it back on.
-    if: false
-    needs: plan
-    name: python · ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.units).*.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: src/lib/python
-    steps:
-      - uses: actions/checkout@v7
-      - name: trust roots (#280)
-        # fails if a lockfile brings back a bundle that trusts the compromised
-        # emSign root (webpki-roots < 1.0.10, certifi < 2026.10.19)
-        working-directory: .
-        shell: bash
-        run: sh scripts/check-trust-roots.sh
-      - uses: astral-sh/setup-uv@v10.3.0
-        with:
-          enable-cache: true
-          prune-cache: ${{ inputs.cleanup }}
-          cache-dependency-glob: src/lib/python/uv.lock
-      - name: build
-        run: uv sync --locked
-      - name: unit tests
-        run: uv run pytest -n auto -q --no-header
-
   rust:
     if: inputs.units
     needs: plan
@@ -343,22 +311,16 @@ jobs:
           workspaces: |
             src/lib/rust
             src
+            e2e
           key: ${{ matrix.target }}-${{ inputs.profile }}
-      - uses: astral-sh/setup-uv@v10.3.0
-        if: matrix.e2e != ''
-        with:
-          enable-cache: true
-          prune-cache: ${{ inputs.cleanup }}
-          cache-dependency-glob: src/lib/python/uv.lock
       - name: the CLI + the e2e's kernels and rig
         if: matrix.e2e != ''
-        working-directory: src/lib/python
+        working-directory: .
         run: |
-          # Rust only (owner 2026-11-11): Python off until the owner turns it back on.
-          uv run python ../../../e2e/build.py --out ../../../dist/e2e \
-            --profile ${{ inputs.profile }} --target ${{ matrix.target }} --exclude-runtime python
+          cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- build --out dist/e2e \
+            --profile ${{ inputs.profile }} --target ${{ matrix.target }}
           # one tar: upload-artifact drops the executable bit
-          tar -cf ../../../dist/e2e.tar -C ../../../dist/e2e .
+          tar -cf dist/e2e.tar -C dist/e2e .
       - name: the CLI
         if: matrix.e2e == ''
         run: sh scripts/build/cli.sh --profile ${{ inputs.profile }} --target ${{ matrix.target }}
@@ -605,11 +567,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
-      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: actions/setup-python@v6
         with:
-          enable-cache: true
-          prune-cache: ${{ inputs.cleanup }}
-          cache-dependency-glob: src/lib/python/uv.lock
+          python-version: "3.12"
+      - name: pytest (the coding exercises' suites run python3 -m pytest)
+        run: python3 -m pip install --quiet pytest
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -633,10 +595,10 @@ jobs:
       - uses: browser-actions/setup-chrome@v2
         if: runner.os == 'Windows'
         id: cft
-      - name: apt packages (ffmpeg; WebKitGTK for E88: gi for its Python probe, webkit2gtk-driver for its Rust twin)
+      - name: apt packages (ffmpeg; WebKitGTK's driver for E88)
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg python3-gi gir1.2-webkit2-4.1 webkit2gtk-driver xvfb ;;
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q ffmpeg webkit2gtk-driver xvfb ;;
             macOS) brew install ffmpeg ;;
             Windows) choco install ffmpeg --no-progress -y ;;
           esac
@@ -648,27 +610,16 @@ jobs:
         run: |
           mkdir -p dist/e2e && tar -xf dist/e2e.tar -C dist/e2e
           ls -l dist/e2e
-          (cd src/lib/python && uv sync --locked)
-      - name: e2e (model-free)
-        working-directory: src/lib/python
-        env:
-          CHROME: ${{ steps.chrome.outputs.path || steps.cft.outputs.chrome-path }}
-          # the shell's frames, kept with the run's logs
-          E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
-          E2E_ARTIFACTS: ${{ github.workspace }}/dist/e2e
-          E2E_PROFILE: ${{ inputs.profile }}
-        # Rust only (owner 2026-11-11): Python off until the owner turns it back on.
-        run: uv run python ../../../e2e/run.py --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3 --exclude-runtime python
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !cancelled() }}
-      - name: e2e (model-free) · the Rust launcher (#779 — the tests with `runner: probe.rs`)
+      - name: e2e (model-free)
         if: ${{ !cancelled() }}
         env:
           CHROME: ${{ steps.chrome.outputs.path || steps.cft.outputs.chrome-path }}
           E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
           E2E_ARTIFACTS: ${{ github.workspace }}/dist/e2e
           E2E_PROFILE: ${{ inputs.profile }}
-        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3 --exclude-runtime python
+        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3
       - name: the failures' logs, here
         if: failure()
         run: |
@@ -714,6 +665,11 @@ jobs:
         with:
           fetch-depth: 0 # deb.sh reads the version from the last tag
       - uses: dtolnay/rust-toolchain@stable # `tauri bundle` runs `cargo metadata`
+      - uses: Swatinem/rust-cache@v2 # the CI files' unit tests are the e2e crate's
+        with:
+          save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: debs
       - name: the tauri CLI (the crates.io one, no npm)
         run: cargo install tauri-cli --version 2.12.1 --locked
       - uses: actions/download-artifact@v7
@@ -761,8 +717,7 @@ jobs:
           exit $bad
       - name: unit tests of the CI files
         run: |
-          python3 -m unittest discover -s scripts/ci -p 'test_*.py'
-          python3 -m unittest discover -s container/server -p 'test_*.py'
+          cargo test --manifest-path e2e/Cargo.toml --locked --lib ci::
       # the host is not touched: a container
       - name: install on stock Debian 13, no recommends
         run: |

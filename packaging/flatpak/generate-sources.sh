@@ -7,18 +7,11 @@
 #   cargo-sources.json      the crates of src/app/Cargo.lock   (the desktop app)
 #   cargo-sources-cli.json  the crates of src/Cargo.lock       (the canvas sidecar `fantastic`)
 #
-# Uses flatpak-cargo-generator.py and flatpak-node-generator from
-# https://github.com/flatpak/flatpak-builder-tools, installed into a throwaway venv
-# (needs uv, git and network). Nothing is installed system-wide.
+# Uses `fantastic-e2e flatpak-sources` (e2e/src/ci/flatpak.rs): the crate archives and
+# their sha256 from the lockfile, in flatpak-builder's format. Needs cargo only.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-git clone -q --depth 1 https://github.com/flatpak/flatpak-builder-tools.git "$TMP/tools"
-uv venv -q "$TMP/venv"
-uv pip install -q --python "$TMP/venv/bin/python" aiohttp PyYAML tomlkit
-
-"$TMP/venv/bin/python" "$TMP/tools/cargo/flatpak-cargo-generator.py" "$REPO/src/app/Cargo.lock" -o "$HERE/cargo-sources.json"
-"$TMP/venv/bin/python" "$TMP/tools/cargo/flatpak-cargo-generator.py" "$REPO/src/Cargo.lock" -o "$HERE/cargo-sources-cli.json"
+gen() { cargo run --manifest-path "$REPO/e2e/Cargo.toml" --locked --quiet -- flatpak-sources "$1" -o "$2"; }
+gen "$REPO/src/app/Cargo.lock" "$HERE/cargo-sources.json"
+gen "$REPO/src/Cargo.lock" "$HERE/cargo-sources-cli.json"

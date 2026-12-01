@@ -34,7 +34,7 @@ crates, its record format, an agent record's `view`) and changes no base source 
    (Node 22+ with type stripping).
    E91 (`e2e/tests/canvas/E91_system_views`) drives the six cells in a real browser against
    the kiosk binary: `FANTASTIC_BIN=$PWD/target/debug/fantastic-kiosk CHROME=<chrome>
-   cargo run --manifest-path ../e2e/Cargo.toml --locked -- --id system_views` from `kiosk/`.
+   cargo run --manifest-path e2e/Cargo.toml --locked -- --id system_views` from the repo root.
 
 ## Build
 
@@ -63,7 +63,7 @@ The image installs the binary as `/usr/bin/fantastic` (the app's sidecar path).
 | `os/` (session, mkosi, QEMU checks), `scripts/build/os.sh`, the session half of `scripts/build/deb.sh` | `os/` (`os/build/debs.sh` builds the packages; `os/build/os.sh` the image) |
 | `docs/system.md` (`fantastic readme system`) | `docs/system.md` |
 | E91 `system_views`, E92 `lock_overlay` | `e2e/tests/` |
-| CI job "system agents (fake bus)", the `debs`/`os` jobs of `build.yml` | `.github/workflows/kiosk.yml` (`session-package`, `image`) (checked by `ci/test_kiosk_workflow.py`) |
+| CI job "system agents (fake bus)", the `debs`/`os` jobs of `build.yml` | `.github/workflows/kiosk.yml` (`session-package`, `image`) (checked by `e2e/src/ci/workflows.rs`) |
 
 ## Open steps (what the base has to give first)
 

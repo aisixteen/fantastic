@@ -15,6 +15,7 @@
 //! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
 //! * [`value`] — python-equality and truthiness over JSON values;
 //! * [`ai`] — the model side: the plug, the AI connector, the drive loop, scoring.
+//! * [`ci`] — the CI checks that drive a built image or OS from outside (container, QEMU);
 //! * [`agentic`] — the shared code of the `agentic` and `agentic_advanced` groups.
 
 // The lib is the one place the environment is read (limits, the staged binaries, the
@@ -31,6 +32,7 @@ pub mod fixtures;
 pub mod gym;
 pub mod browser;
 pub mod build_out;
+pub mod ci;
 pub mod cdp;
 pub mod host;
 pub mod http;
