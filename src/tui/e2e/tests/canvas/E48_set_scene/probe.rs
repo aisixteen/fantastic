@@ -1,6 +1,4 @@
-//! E48 set_scene — the background singleton, as dara's sunset / unified_vis's motif. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E48_set_scene`.
+//! E48 set_scene — the background singleton, as dara's sunset / unified_vis's motif.
 
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};

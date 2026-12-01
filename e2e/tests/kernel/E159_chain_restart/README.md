@@ -1,6 +1,6 @@
 # `chain_restart` (E159) — a chain in flight survives a kernel kill (#726, #733)
 
-Free: no model. Two local OpenAI-compatible servers (`e2e/mocks/vllm.py`) play the model
+Free: no model. Two local OpenAI-compatible servers (`e2e/src/mocks/vllm.rs`) play the model
 of a LEAD and a WORKER; the agents are the kernel's own `vllm_backend` chats (ai_core) on
 the PACKAGED rust host, driven over `web_rest`. An `exec_bridge` agent `ex` runs the
 slow job. The kernel's memory store (its ledger and the AIs' rows) is a `sqlite_store`
@@ -20,8 +20,8 @@ concern is told once, at its boot, in one notice pass:
   the same pid.
 
 The lead's chain goes on: it resends the job and reads its reply. The checks are listed
-in `probe.py`'s docstring.
+in `probe.rs`'s header.
 
 ```sh
-cd src/lib/python && uv run python ../../../e2e/run.py --only-free --exclude-runtime python --id chain_restart
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --exclude-runtime python --id chain_restart
 ```

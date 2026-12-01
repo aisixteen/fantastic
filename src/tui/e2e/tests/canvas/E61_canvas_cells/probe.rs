@@ -15,10 +15,6 @@
 //!    its bundle.yaml re-renders it live;
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
 //!    directory untouched — no `.fantastic`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E61_canvas_cells`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};

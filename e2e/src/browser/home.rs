@@ -1,5 +1,5 @@
 //! Run the home scenario (E24) — the home kernel, in-process in its test host, managing real
-//! `fantastic canvas` processes. No model, no browser (`runners/home.py`).
+//! `fantastic canvas` processes. No model, no browser 
 //!
 //! The host is `fantastic-home-host --fantastic <bin> --port P` (test-only: the desktop app is
 //! the home's only real host). Every fantastic of the run — the ones the home starts, and the

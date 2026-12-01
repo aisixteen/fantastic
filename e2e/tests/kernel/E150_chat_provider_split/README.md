@@ -1,6 +1,6 @@
 # `chat_provider_split` (E150) — a chat and its provider apart
 
-Free: no model. Scripted OpenAI-compatible servers (`e2e/mocks/vllm.py`) answer for
+Free: no model. Scripted OpenAI-compatible servers (`e2e/src/mocks/vllm.rs`) answer for
 `vllm_backend` PROVIDERS; the chat is `ai_chat.tools`, its `provider_id` naming one. Rust lane
 only (`runtimes: [rust]`), driven over `web_rest` on the packaged host.
 
@@ -18,5 +18,5 @@ only (`runtimes: [rust]`), driven over `web_rest` on the packaged host.
    completes there.
 
 ```sh
-RUNTIME=rust uv run python e2e/tests/kernel/E150_chat_provider_split/probe.py
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E150_chat_provider_split
 ```

@@ -3,7 +3,7 @@
 id: run_service
 group: canvas
 title: "an AI starts a server through an exec agent, reports its port, stops it"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

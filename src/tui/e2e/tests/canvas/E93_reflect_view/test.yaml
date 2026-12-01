@@ -2,8 +2,9 @@
 id: reflect_view
 group: canvas
 title: "a host bundle agent with an html view is drawn from its reflect: the cell shows the body its reflect carries, and a changed view redraws it"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 300
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

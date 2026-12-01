@@ -2,7 +2,7 @@
 id: import_cli
 group: home
 title: "fantastic import <folder> --parent <id>: attach-only (no kernel, no start), usage on a bad line, a preview off a terminal that creates nothing, a y/N question on a terminal, --approve with --bind that imports and names the new ids, and refusals that exit 1"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 240

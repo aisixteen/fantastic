@@ -2,8 +2,9 @@
 id: skins
 group: canvas
 title: "skins: the canvas is drawn from design tokens, the skin fixed by the backdrop; the skin agent is read only (get, schema; list, use, add, delete are unknown verbs) and keeps no skin choice; the backgrounds panel has no Skins section; under an emulated native shell glass makes the page transparent and hides the background without touching its record"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 180
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

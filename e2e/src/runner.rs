@@ -1,6 +1,6 @@
 //! THE LAUNCHER — run the suite, N at a time, every test its own process.
 //!
-//! The properties the Python `run.py` stated, kept:
+//! The properties of the old Python launcher, kept:
 //!
 //! * ONE VERDICT TOKEN. A probe prints `E2E-VERDICT: PASS|FAIL`; one that prints
 //!   none is `no verdict` — never guessed into a pass.
@@ -70,7 +70,7 @@ pub struct Args {
     pub dry_run: bool,
 }
 
-/// The flags, as `run.py` took them.
+/// The flags.
 pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
 [--exclude-runtime R]… [--free] [--only-free] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
        fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
@@ -157,23 +157,13 @@ pub fn check_registry(all: &[TestCase], reg: &Registry) -> Vec<String> {
         }
     }
     for (rel, _) in reg {
-        if !dirs.contains(rel) && !is_python_twin(&crate::repo_root().join(rel)) {
+        if !dirs.contains(rel) {
             out.push(format!("{rel}: probe.rs, but its test.yaml does not declare runner: probe.rs"));
         }
     }
     out.sort();
     out.dedup();
     out
-}
-
-/// A probe that is the Rust TWIN of a test still run by `run.py`: its dir keeps a
-/// `test.yaml` / `scenario.yaml` pointing at the Python runner, until the twin is validated
-/// (the canvas phase) and the Python goes. The launcher does not run it (only
-/// `runner: probe.rs` tests are loaded); `fantastic-e2e probe <dir>` does.
-/// A dir is a twin only when its Python is still beside the `probe.rs`: a `probe.py`
-/// (with its `test.yaml`) or a scenario (`scenario.yaml`, run by `runners/*.py`).
-fn is_python_twin(d: &std::path::Path) -> bool {
-    (d.join("test.yaml").is_file() && d.join("probe.py").is_file()) || d.join("scenario.yaml").is_file()
 }
 
 /// `kernel.yaml` still describes what the probe declares it builds.
@@ -653,7 +643,7 @@ mod tests {
     use crate::verdict::Outcome;
 
     #[test]
-    fn verdicts_are_read_as_run_py_read_them() {
+    fn verdicts_are_read_as_the_launcher_reads_them() {
         assert_eq!(read_verdict("x\nE2E-VERDICT: PASS — rust: 0 failed\n", 0), Verdict { state: "pass", note: "rust: 0 failed".into() });
         assert_eq!(
             read_verdict("E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — HARD STOP: still running after 15 min\n", -1),
@@ -721,20 +711,6 @@ mod tests {
         let orphan = check_registry(&[], &REG[..1]);
         assert!(orphan[0].contains("does not declare runner: probe.rs"));
         assert_eq!(check_endpoints(&all[1..2], &REG).len(), 1);
-    }
-
-    #[test]
-    fn a_twin_needs_its_python_beside_it() {
-        let d = oslayer::mkdtemp("e2e-unit-twin-").unwrap();
-        assert!(!is_python_twin(&d));
-        std::fs::write(d.join("test.yaml"), "id: x\n").unwrap();
-        assert!(!is_python_twin(&d), "a test.yaml alone is no twin");
-        std::fs::write(d.join("probe.py"), "").unwrap();
-        assert!(is_python_twin(&d));
-        let s = oslayer::mkdtemp("e2e-unit-twin-").unwrap();
-        std::fs::write(s.join("scenario.yaml"), "id: x\n").unwrap();
-        assert!(is_python_twin(&s));
-        let _ = (std::fs::remove_dir_all(d), std::fs::remove_dir_all(s));
     }
 
     #[test]

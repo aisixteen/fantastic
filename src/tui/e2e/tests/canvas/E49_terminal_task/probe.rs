@@ -1,6 +1,4 @@
-//! E49 terminal_task — a real task through the canvas terminal. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E49_terminal_task`.
+//! E49 terminal_task — a real task through the canvas terminal.
 
 use fantastic_e2e::browser::rig::{ask, spot, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};

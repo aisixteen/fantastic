@@ -1,6 +1,6 @@
 # `peer_ring` (E169) — three peers ask each other in a ring, with no deadlock
 
-Free: no model. Three local OpenAI-compatible servers (`e2e/mocks/vllm.py`) play the
+Free: no model. Three local OpenAI-compatible servers (`e2e/src/mocks/vllm.rs`) play the
 models of three peers `ring_a`, `ring_b`, `ring_c` — the kernel's own `ai_chat.tools`
 chats, each completing through its own `vllm_backend` provider — on the PACKAGED host of
 `RUNTIME`, driven over `web_rest`. The memory store is a `sqlite_store`, so the rows
@@ -24,5 +24,5 @@ lost), and nothing else of B runs.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id peer_ring --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id peer_ring --lanes 3
 ```

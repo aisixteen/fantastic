@@ -4,7 +4,7 @@
 id: deadletter_deadline
 group: scenario
 title: "a call past its sender's deadline (root send_timeout) goes to the dead letter: the sender is told its id, resends and drops it, and the resend's reply reaches it once; a message to a busy AI is acked at once, never held, and read by one pass after the busy one (#795); on the Rust lane the ledger store is then a sqlite_store, a second dead letter is formed, the kernel is stopped and a new one booted on the same folder, and the lead finds it in its ledger (timed_out, same id) and resends it"
-runner: probe.py
+runner: probe.rs
 runtimes: [rust]
 costs: free
 limits:

@@ -1,4 +1,4 @@
-//! THE APP E2E: the built desktop app, on a throwaway home, end to end (`run.py`).
+//! THE APP E2E: the built desktop app, on a throwaway home, end to end (`fantastic-e2e app-e2e`).
 //!
 //!     fantastic-e2e app-e2e --app <fantastic-app[.exe]>
 //!

@@ -9,7 +9,7 @@ project files, no exec agent seeded. One AI cell, two passes.
    script's lines — wired by the AI itself, nothing built or bundled.
 2. **Change:** count by 10, and show the last value big in its own panel.
 
-Scored by clicking, not by the AI's words (`_lib/dev_surface` frame helpers):
+Scored by clicking, not by the AI's words (`browser::dev_surface` frame helpers):
 
 - pass 1: a script file on disk · an exec agent whose `allowed` names it ·
   Start → the counter grows on the page · Stop → it stops growing;

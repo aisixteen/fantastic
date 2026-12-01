@@ -6,7 +6,7 @@ title: "four roots sent over time, four clean reports, a question about an early
 runner: probe.rs
 runtimes: [rust]
 costs: passes
-long: true  # > 8 min measured; at most 2 run at once (run.py LONG_LANES)
+long: true  # > 8 min measured; at most 2 run at once (`runner::LONG_LANES`)
 limits:
   idle_seconds: 60
   max_passes: 100

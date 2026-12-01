@@ -8,8 +8,8 @@
 //!
 //! Artifacts land under `e2e/dist/<runtime>/`, restaged only when a watched source
 //! is newer than the stamp — a no-op run costs a stat walk. The stamp (`.staged`,
-//! first line the tarball it came from) is the one the Python harness writes, so
-//! both launchers share one staging while the port runs.
+//! first line the tarball it came from) names the staged tarball: a debug staging is never
+//! taken for a release run, nor a local build for a prebuilt one.
 //!
 //! BUILD OR USE BUILT — `E2E_ARTIFACTS=<dir>`: nothing is built; the tarball
 //! `fantastic-<runtime>-<profile>.tar.gz` there is staged as it is.

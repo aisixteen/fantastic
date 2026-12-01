@@ -43,7 +43,7 @@ implementations disagree, Python is right.
 
 A protocol change to only one runtime is a bug. The parity is checked
 mechanically by the shared `contract/` corpus (python and rust run `agentic/`;
-python, rust and ts replay `conformance/cases.json`), by `e2e/parity` and by the
+python, rust and ts replay `conformance/cases.json`) and by the
 `integration_tests/` bridge matrix. Bundle-local changes
 (one bundle's internals, no wire impact) don't need this.
 
@@ -63,7 +63,7 @@ Container changes: `sh container/build.sh` then `sh container/test/build_smoke.s
 CI (`.github/workflows/ci.yml`) builds every runtime and runs its unit tests on
 Linux, macOS and Windows. `-f os=<all|linux|macos|windows>` picks the OS set of
 the whole run (default all; the Linux-only jobs skip on macos and windows). A full run adds every release
-binary and the model-free e2e (`e2e/run.py --only-free`) on them. Every run is
+binary and the model-free e2e (`fantastic-e2e --only-free`) on them. Every run is
 started by hand, never on a push or a PR; ready branches are batched into one
 temporary `ci/batch-<n>` branch and run once. A bug fix gets the units
 (`gh workflow run ci.yml --ref <branch>`), a completed phase or a release the

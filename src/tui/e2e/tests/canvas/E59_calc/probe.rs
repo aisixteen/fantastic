@@ -1,10 +1,6 @@
 //! E59 calc — behind a SEEDED six-button panel an AI writes a multi-function
 //! math module and its own tests; the harness runs both, its hidden vectors, and
 //! every button.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E59_calc`.
 
 use fantastic_e2e::browser::dev_surface::{click_button, frame_eval};
 use fantastic_e2e::mcp::session::result_of;

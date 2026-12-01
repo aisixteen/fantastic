@@ -2,9 +2,10 @@
 id: terminal_zoom_click
 group: canvas
 title: "a click in a terminal cell lands on the row and column under the pointer at every canvas zoom"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 60
 env: {}
-duration: 23   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 23   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

@@ -12,4 +12,4 @@ costs: free
 hard_stop_minutes: 120
 limits:
   idle_seconds: 1800
-duration: 100   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 100   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)

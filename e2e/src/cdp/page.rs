@@ -1,4 +1,4 @@
-//! One CDP page: `Page` and `attach` of `runners/canvas.py`, over tokio-tungstenite.
+//! One CDP page: `Page` and `attach` of the canvas rig, over tokio-tungstenite.
 //!
 //! Every call waits for its own reply (and no call waits unbounded: Chrome must send
 //! ANYTHING — a reply or an event — within [`REPLY_S`] seconds); console errors and

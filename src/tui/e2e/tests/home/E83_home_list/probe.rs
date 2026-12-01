@@ -8,10 +8,6 @@
 //! (running / stopped / missing, labelled), beta's last seen — with the buttons its
 //! actions offer (open is the row's own click). A plain tab (no native shell) has a
 //! path field, and the page stored its root `home_page` through `web_loader`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E83_home_list`.
 
 use fantastic_e2e::browser::home_live::{page_errors, q, state_of, HomeRig};
 use fantastic_e2e::probe::{Ctx, Probe};

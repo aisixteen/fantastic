@@ -1,8 +1,4 @@
 //! E53 panel_types — html, GL, terminal, stream, set-up: render + survive reloads.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E53_panel_types`.
 
 use fantastic_e2e::browser::rig::{html_cell_default, spot, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

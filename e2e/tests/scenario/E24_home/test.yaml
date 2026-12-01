@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. The script — every call or key, every
+# expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
+id: home
+group: scenario
+title: "the home kernel — list, open, stop, start, an outside fantastic, remove, pages kept, canvases left running"
+runner: probe.rs
+runtimes: [home]
+costs: free
+muted: "#764: home kernel is still on the old grant model"

@@ -3,7 +3,7 @@
 id: remember
 group: canvas
 title: "a dialog remembers across a host restart and a reopen"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

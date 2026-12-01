@@ -11,10 +11,6 @@
 //! c) after each reload the exec agent's count (`ack chars:0`) is polled: the first read (the peak)
 //!    stays under BOUND, the job is never paused on any poll, and the count then settles under SETTLED;
 //! d) after the last reload the terminal still draws new lines.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E82_reload_backlog`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::Rig;

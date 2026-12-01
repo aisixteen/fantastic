@@ -1,8 +1,4 @@
 //! E87 skins — the one skin per backdrop and the read-only skin agent (phase 4, #49): see README.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E87_skins`.
 
 use fantastic_e2e::browser::canvas::{host_call, yaml_or_empty};
 use fantastic_e2e::browser::ordered_checks::Checks;

@@ -16,4 +16,4 @@ b) `import_subtree` under `newparent` without `approve` asks for approval and cr
 
 Every call is `host_call`, the way a canvas tab reaches the host.
 
-Run: `cd src/lib/python && uv run python ../../../e2e/run.py --id export_import` (scripted, free).
+Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_import` (scripted, free).

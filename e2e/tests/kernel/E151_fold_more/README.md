@@ -1,6 +1,6 @@
 # `fold_more` (E151) — the rest of the fold cycle: a thought by id, other verbs, caching none, a person's fold (#556, #532)
 
-Free, Rust lane: no model. Scripted vllm plugs (`e2e/mocks/vllm.py` `ThinkingVllmMock`, vLLM's
+Free, Rust lane: no model. Scripted vllm plugs (`e2e/src/mocks/vllm.rs` `ThinkingVllmMock`, vLLM's
 `reasoning_content` channel) play the model for four `ai_chat.tools` chats on the PACKAGED host,
 each with its own `vllm_backend` provider, next to a `file_bridge` agent (`files`: an 80 kB
 file and a folder of 350 files) and an `exec_bridge` agent (`ex`). `context_window` is 262144, so

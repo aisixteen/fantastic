@@ -12,10 +12,6 @@
 //!    copy 1 leaves copy 2 as it was (two independent copies);
 //! e) with `bind` omitted the call is refused `unbound_ports`, naming `@memory (memory)` and
 //!    `pass bind`; nothing is created.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E130_import_twice`.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, exists, importing, record, send, world, write_team, PARENT, STORE};
 use fantastic_e2e::browser::rig::Rig;

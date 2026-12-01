@@ -13,10 +13,6 @@
 //!    ones; the agents are under the parent;
 //! f) a refusal prints `refused (unbound_ports): … pass bind` and exits 1; a folder with code is
 //!    `refused (code_not_allowed)` until `--allow-code`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E132_import_cli`.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, record, world, write_blueprint, write_team, PARENT, PLAIN, STORE};
 use fantastic_e2e::browser::home_native::{cli, ids_in, on_terminal};

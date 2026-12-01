@@ -7,9 +7,6 @@
 //! same canvas in a real WebKitGTK webview, where auto is DOM by the user agent, and
 //! measures it again.
 //!
-//! The Rust twin of `probe.py` (#779 wave 6). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E88_terminal_renderer`. The WebKitGTK
 //! lane runs through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says what
 //! that changes against the `gi` window the Python twin opens.
 

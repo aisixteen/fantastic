@@ -5,10 +5,6 @@
 //! a) SIGTERM: the kernel's clean stop runs (waits the quiet period), exits 0 inside
 //!    the 15 s grace, the lock and the run file gone.
 //! b) SIGTERM, then SIGTERM again: the second exits 1 at once, lock and run file gone.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E142_bounded_stop`.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::host_proc::Proc;

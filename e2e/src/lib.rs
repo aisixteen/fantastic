@@ -30,6 +30,7 @@ pub mod coding;
 pub mod fixtures;
 pub mod gym;
 pub mod browser;
+pub mod build_out;
 pub mod cdp;
 pub mod host;
 pub mod http;

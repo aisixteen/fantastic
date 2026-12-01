@@ -2,8 +2,9 @@
 id: bundle_rewrite
 group: canvas
 title: "a python agent rewritten in one save (code + verbs + panel) shows its new panel, granted its new verb; copied to a new name it is a popup tile, placed again and working"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 180
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

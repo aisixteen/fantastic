@@ -9,10 +9,6 @@
 //!    embedder's record are in the state folder and in the kernel's live `list_agents`; nothing is
 //!    written in the cwd or the work folder (the check fails when the blueprint pass is skipped or the seed
 //!    goes to the cwd).
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E153_launcher_seed`.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::host_proc::Proc;

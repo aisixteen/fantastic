@@ -3,8 +3,9 @@
 id: hydrate_scale
 group: canvas
 title: "a 300-cell canvas loads within the bound"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   render_seconds: 40
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

@@ -23,4 +23,4 @@ page's socket frames are read over CDP (Network enabled before the page opens).
 | 9 | no cell was made for it (layout and page) |
 | 10 | no page error |
 
-    cd src/lib/python && uv run python ../../../e2e/run.py --only-free --id typed_peer_call
+    cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id typed_peer_call

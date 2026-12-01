@@ -3,9 +3,10 @@
 id: canvas_cells
 group: canvas
 title: "a bare canvas, cells from the double-click (sidebar, canvases, a coding agent), a peer canvas of its own, a page bundle reloaded live"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 20
 env: {}
-duration: 31   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 31   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

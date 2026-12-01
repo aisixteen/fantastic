@@ -9,10 +9,10 @@ onward call and the leg's `inbound_call`, marked under `item.payload.`), the
 state stream (`payload`, `summary`) and the inbox mirror to a watcher show
 `[secret]`; a mark naming nothing is skipped; a malformed field or a `type` mark
 is `bad_arg` `secret` and the refused write never runs. The checks are listed in
-`probe.py`'s docstring.
+`probe.rs`'s header.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id secret_marks
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E113_secret_marks/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id secret_marks
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E113_secret_marks
 ```

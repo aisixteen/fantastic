@@ -6,10 +6,6 @@
 //! `docs {of: view_root, verb: place, part: schema}` first, then reads the text by it. The
 //! evidence is what the page RECEIVED (its socket's frames, read over CDP), the layout record
 //! on disk and the cell's frame on the page.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E161_typed_peer_call`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};

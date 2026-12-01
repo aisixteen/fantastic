@@ -6,7 +6,7 @@ title: "one chain, 40 reads at a 12k window — it folds its own past in spans a
 runner: probe.rs
 runtimes: [rust]
 costs: passes
-long: true  # > 8 min measured; at most 2 run at once (run.py LONG_LANES)
+long: true  # > 8 min measured; at most 2 run at once (`runner::LONG_LANES`)
 limits:
   idle_seconds: 60
   max_passes: 120

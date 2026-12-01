@@ -1,6 +1,4 @@
-//! E51 inventory — self-description of a big canvas (dara-sized). Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E51_inventory`.
+//! E51 inventory — self-description of a big canvas (dara-sized).
 
 use fantastic_e2e::browser::rig::{ask, html_cell, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

@@ -12,10 +12,6 @@
 //! e) that tile places `dash_release_1`, its panel the new one, its button working;
 //! f) panel.html ALONE rewritten (code and verbs unchanged): the placed panel
 //!    re-renders to that body — a view whose record is unchanged still redraws.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E67_bundle_rewrite`.
 
 use fantastic_e2e::browser::dev_surface::py;
 use fantastic_e2e::oslayer::read_lossy;

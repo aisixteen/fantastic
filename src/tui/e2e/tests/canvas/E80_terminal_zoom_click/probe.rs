@@ -8,10 +8,6 @@
 //! b) at zoom 1, zoomed in and zoomed out (the wheel on the background), the probe
 //!    presses the centre of the grid cell (col 6, row 4) as the screen draws it;
 //! c) each press reached CLICKS as `6 4`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E80_terminal_zoom_click`.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, screen_head, term_cell};

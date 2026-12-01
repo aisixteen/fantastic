@@ -2,10 +2,6 @@
 //! the double-click, edited live, kept across a restart, bundled into a release that
 //! lives on its own, and updated by an AI — which must tell the BUNDLE (code, every
 //! instance) from the AGENT (an instance).
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E60_bundle_flow`.
 
 use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::mcp::session::result_of;

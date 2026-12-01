@@ -1,8 +1,4 @@
 //! E55 dev_surface — the AI builds the reflective surface; E56's check scores it.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E55_dev_surface`.
 
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, reactive_check, run_argv, shlex_join, write_project};
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};

@@ -3,7 +3,7 @@
 id: bus_wire
 group: canvas
 title: "an AI wires instrument panels to a mixer — and leaves one unwired"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

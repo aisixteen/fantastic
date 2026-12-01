@@ -22,10 +22,6 @@
 //!
 //! Every page call below is `host_call` to `<page guid>|<cell>` or to `view_root`,
 //! the way an AI reaches a cell.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E90_tree_drag`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::Checks;

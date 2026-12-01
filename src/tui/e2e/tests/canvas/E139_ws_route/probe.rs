@@ -5,10 +5,6 @@
 //! is seeded under the same `web`. `fantastic --headless` mounts both on one host:
 //! the canvas's socket still connects and calls, and the literal route answers as
 //! its own leg.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E139_ws_route`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_probe::{after_mark, leg_call, Headless};

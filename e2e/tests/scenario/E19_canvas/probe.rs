@@ -1,8 +1,4 @@
 //! E19 canvas — the canvas, a thin web UI, end to end: a REAL headless Chrome over CDP, no model.
-//!
-//! The Rust twin of `runners/canvas.py` playing `scenario.yaml` (#779 wave 5a). The scenario
-//! still runs under `run.py` until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe e2e/tests/scenario/E19_canvas`.
 
 use fantastic_e2e::browser::canvas::run_scenario;
 use fantastic_e2e::probe::{Ctx, Probe};
