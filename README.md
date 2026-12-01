@@ -171,8 +171,8 @@ The archives are `fantastic-<target>.tar.gz` for `aarch64-apple-darwin`,
 
 ### Desktop app
 
-The desktop app (`fantastic-app`) hosts the home kernel and shows your
-fantastics in one window; the `fantastic` CLI ships inside it. Its installers are
+The desktop app (`fantastic-app`) is one window on a running canvas: it opens a
+URL, or a folder's running canvas; the `fantastic` CLI ships inside it. Its installers are
 on the same [release](https://github.com/aisixteen/fantastic/releases/latest),
 beside `SHA256SUMS-app`:
 
@@ -353,11 +353,6 @@ Each project keeps its own state in its own `.fantastic/`.
 
 ```
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
-├─ app/                          the desktop app's home kernel, its state dir
-│   ├─ lock.yaml  agent.yaml     one host per home; guid, next_id
-│   ├─ home.db                   its sqlite store
-│   ├─ home.yaml                 run file {pid, port, url}
-│   └─ agents/…                  host records
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
 │   ├─ setups/ai_agent/…         saved AI set-ups

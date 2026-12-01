@@ -1142,10 +1142,16 @@ impl Kernel {
             // `flags_done` stays set for the retries.
             //
             // A renderer's `web_call {type: reflect}` is the same read: its reply is
-            // composed the same way, cut by the same caller.
+            // composed the same way, cut by the same caller. ONLY when the handler
+            // answered it (no refusal) and the payload is the plain reflect form: a
+            // bundle whose own web `reflect` takes other fields keeps its own answer.
+            // (Open point: the kernel reads inside a web payload here.)
+            let web_reflect = verb == "web_call"
+                && payload["payload"]["type"] == "reflect"
+                && !error_shaped(&reply);
             let reflect_args = if verb == "reflect" {
                 Some(&payload)
-            } else if verb == "web_call" && payload["payload"]["type"] == "reflect" {
+            } else if web_reflect {
                 Some(&payload["payload"])
             } else {
                 None
@@ -1157,6 +1163,8 @@ impl Kernel {
                 // form is decoded, not judged again.
                 match crate::verbs::decode::<crate::declared::common::Reflect>("reflect", reflect_args)
                 {
+                    // a web payload that is not the reflect form: the handler's answer stands
+                    Err(_) if web_reflect => {}
                     Err(refused) => {
                         reply = refused;
                         status = Status::Errored;
