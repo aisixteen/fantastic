@@ -1,12 +1,9 @@
 #!/bin/sh
-# Universal entrypoint — pick a runtime at launch, then exec the kernel as the
-# (tini-supervised) daemon. It performs NO agent autocreation: the kernel boots
+# Universal entrypoint — exec the rust kernel as the (tini-supervised) daemon. It performs NO agent autocreation: the kernel boots
 # exactly what the bind-mounted workdir already contains. Composition is the
 # operator's job (a project that carries its own web stack, or an LLM driving the
 # kernel) — see the note printed when no web host is found.
 #
-#   FANTASTIC_RUNTIME = python (default) | rust — both are full runtimes
-#                       that serve HTTP + WS on Linux
 #   FANTASTIC_PORT    = suggested port for a web you compose (default 8088); used
 #                       only in the "compose a web" hint, not bound by the entrypoint
 #   FANTASTIC_WORKDIR = /work (bind-mounted; holds .fantastic/lock.json)
@@ -16,7 +13,7 @@
 # /opt/fantastic/head/index.html) is served the one gated way: create a read-only
 # `file_bridge` over that dir and let `/<file_bridge>/file/index.html` serve it.
 # There is no `FANTASTIC_WEB_INDEX` env back-channel any more (deleted to match
-# Python — no host reads a landing file off disk behind the gate). No web →
+# the other kernels — no host reads a landing file off disk behind the gate). No web →
 # nothing serves.
 #
 # The frontend is the prebuilt zip at $FANTASTIC_JS_KERNEL_ZIP — the image only
@@ -25,7 +22,6 @@
 #
 set -eu
 
-RUNTIME="${FANTASTIC_RUNTIME:-python}"
 WORKDIR="${FANTASTIC_WORKDIR:-/work}"
 # Bind :8088 INSIDE the container by default — an unprivileged port, so uid 1000
 # binds it with no caps / no root. The host maps it wherever; the documented
@@ -33,16 +29,10 @@ WORKDIR="${FANTASTIC_WORKDIR:-/work}"
 PORT="${FANTASTIC_PORT:-8088}"
 export FANTASTIC_JS_KERNEL_ZIP="${FANTASTIC_JS_KERNEL_ZIP:-/opt/fantastic/js_kernel.zip}"
 
-PY="${FANTASTIC_PY:-/opt/fantastic/venv/bin/fantastic_kernel}"
 RUST="${FANTASTIC_RUST:-/opt/fantastic/bin/fantastic-rust}"
 
-# Runtime → (binary, root id). python root = kernel_state; rust root = core.
-case "$RUNTIME" in
-  python) BIN="$PY";    ROOT="kernel_state" ;;
-  rust)   BIN="$RUST";  ROOT="core" ;;
-  *) echo "entrypoint: unknown FANTASTIC_RUNTIME='$RUNTIME' (use python|rust)" >&2
-     exit 2 ;;
-esac
+BIN="$RUST"
+ROOT="core" # the rust kernel's root agent
 
 cd "$WORKDIR"
 
@@ -80,7 +70,7 @@ if ! has_web; then
   echo "  (without a web host the kernel boots, has nothing to serve, and exits.)" >&2
 fi
 
-echo "entrypoint: exec $RUNTIME kernel — workdir $WORKDIR (binds the port of the web you composed)"
+echo "entrypoint: exec the rust kernel — workdir $WORKDIR (binds the port of the web you composed)"
 # exec → the kernel becomes the process tini supervises; SIGTERM reaches it for
 # graceful shutdown (release .fantastic/lock.json, drain uvicorn/axum).
 exec "$BIN"

@@ -59,7 +59,7 @@ on:
         type: string
         default: ""
       cleanup:
-        description: "Run the optional cleanup steps (rust-cache target clean and cache save, uv cache prune). Off: skipped, the runner is thrown away."
+        description: "Run the optional cleanup steps (rust-cache target clean and cache save). Off: skipped, the runner is thrown away."
         type: boolean
         default: false
 

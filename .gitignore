@@ -1,6 +1,5 @@
 # Project-root ignores. Per-tree ignores live alongside the tree
-# (rust/.gitignore for the cargo target dir, python/.gitignore for
-# venv + caches).
+# (rust/.gitignore for the cargo target dir).
 
 # Scratch / temporary working dir for one-off dumps, notes, traces.
 tmp/
@@ -9,8 +8,8 @@ tmp/
 .DS_Store
 
 # Kernel workdir state — created when running fantastic from the
-# repo root for dev/testing. Per-tree clones live under rust/ and
-# python/ but the root convenience here gets its own ignore.
+# repo root for dev/testing. Per-tree clones live under rust/
+# but the root convenience here gets its own ignore.
 .fantastic/
 
 # Claude Code harness state (scheduled tasks, etc.)
@@ -18,7 +17,7 @@ tmp/
 
 .env
 
-# Generated container head page (built from readmes by container/head/gen_head.py)
+# Generated container head page (built from readmes by `fantastic-e2e gen-head`)
 container/head/index.html
 e2e/backends/sampling.json
 e2e/backends/connection.local.env
@@ -35,7 +34,6 @@ dist/
 
 # the canvas e2e artifacts (host logs, project dirs, page DOMs) — wipe: src/tui/e2e/wipe.sh
 src/tui/e2e/runs/
-src/tui/e2e/tests/**/__pycache__/
 
 # the paper drafts — local only
 /paper/

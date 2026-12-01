@@ -72,7 +72,7 @@ podman run … --userns=keep-id -v "$PWD/state:/home/fantastic/.fantastic" -v "$
 The image's build is `scripts/build/container.sh` (`--arch amd64|arm64`, one
 image, loaded locally; `--arch all --push`, the manifest). CI builds both
 architectures and smoke-tests them under Docker and rootless Podman
-(`container/server/container_check.py`: starts, answers, a canvas page loads, a terminal runs
+(`fantastic-e2e container-check`, `e2e/src/ci/container.rs`: starts, answers, a canvas page loads, a terminal runs
 a command, stops with SIGTERM, restarts on the same volumes with its state kept).
 The image is pushed only by `publish-container.yml`, by hand, from a green full
 run. That workflow rebuilds the image from the run's archives rather than pushing
@@ -88,10 +88,10 @@ image has no debugging surface: no WebKit inspector, no WebDriver and no forward
 ## CI
 
 `ci.yml` job `container` (amd64 and arm64 on the native free runners; Docker and
-rootless Podman): `container.sh` builds the image for the arch, and `container_check.py`
+rootless Podman): `container.sh` builds the image for the arch, and `fantastic-e2e container-check`
 runs the smoke test under each engine (the container starts and reports healthy, the
 kernel answers, a canvas page loads, a terminal runs a command, SIGTERM exits 0, and
 a restart on the same volumes keeps the state). It keeps `container-check-<arch>`
 (`container_check-<engine>-<arch>.log` and each container's log) for 14 days. The
-check's socket helpers are `kernel_client.py`; its unit tests are `test_container_check.py`
-(`python3 -m unittest discover -s container/server`).
+check's socket helpers are `e2e/src/ci/kclient.rs`; its unit tests run with
+`cargo test --manifest-path e2e/Cargo.toml --lib ci::`.

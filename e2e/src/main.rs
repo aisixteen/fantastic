@@ -9,6 +9,8 @@
 //! `fantastic-e2e meter-report <run dir>…` prints the per-test tokens and dollars of a metered run.
 //! `fantastic-e2e gym …` is the Exercism benchmark (`gym --help` for the flags).
 //! `fantastic-e2e app-e2e --app <fantastic-app>` and `app-smoke --root <dir> -- <cmd>` are the desktop app's CI drivers.
+//! `fantastic-e2e container-check`, `boot-check`, `e2e-system` drive a built image (container, QEMU) from outside;
+//! `gen-head` prints the container's head page (see `ci/mod.rs`).
 
 mod registry {
     include!(concat!(env!("OUT_DIR"), "/probes.rs"));
@@ -28,6 +30,13 @@ fn main() {
         Some("gym") => std::process::exit(fantastic_e2e::gym::main(&argv[1..])),
         Some("app-e2e") => std::process::exit(fantastic_e2e::app::e2e::main(&argv[1..])),
         Some("app-smoke") => std::process::exit(fantastic_e2e::app::smoke::main(&argv[1..])),
+        Some("container-check") => std::process::exit(fantastic_e2e::ci::container::main(&argv[1..])),
+        Some("flatpak-sources") => std::process::exit(fantastic_e2e::ci::flatpak::main(&argv[1..])),
+        Some("gen-head") => std::process::exit(fantastic_e2e::ci::head::main(&argv[1..])),
+        #[cfg(unix)]
+        Some("boot-check") => std::process::exit(fantastic_e2e::ci::boot::main(&argv[1..])),
+        #[cfg(unix)]
+        Some("e2e-system") => std::process::exit(fantastic_e2e::ci::system::main(&argv[1..])),
         _ => {}
     }
     if argv.first().map(String::as_str) == Some("probe") {

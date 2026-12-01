@@ -74,11 +74,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable # the unit tests are the e2e crate's `ci::` ones
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: session-package
       - name: shellcheck and unit tests
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q shellcheck
           shellcheck -s sh kiosk/os/session/DEBIAN/postinst kiosk/os/session/DEBIAN/prerm kiosk/os/session/DEBIAN/postrm kiosk/os/build/debs.sh kiosk/os/build/os.sh
-          python3 -m unittest discover -s kiosk/os/ci -p 'test_*.py'
+          cargo test --manifest-path e2e/Cargo.toml --locked --lib ci::
 
   # The image: the kiosk binary as the app .deb's sidecar, the session package, the
   # mkosi image of exactly those, booted in QEMU. The app .deb is the base's, built
@@ -192,17 +198,17 @@ jobs:
           ls -l dist/kiosk/os
       - name: qemu
         run: sudo apt-get update -q && sudo apt-get install -y -q ${{ matrix.qemu }}
-      - uses: astral-sh/setup-uv@v10.3.0
+      - uses: dtolnay/rust-toolchain@stable # the checks are `fantastic-e2e boot-check` and `e2e-system`
+      - uses: Swatinem/rust-cache@v2
         with:
-          enable-cache: true
-          cache-dependency-glob: src/lib/python/uv.lock
-      - name: the check's python (websockets)
-        run: (cd src/lib/python && uv sync --locked)
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: e2e
+          key: image-check
       - name: boot it, and check the kiosk
         run: |
           raw=dist/kiosk/os/fantastic-os_${FANTASTIC_VERSION}.raw
           echo "the raw image: $(du -h "$raw" | cut -f1) ($(stat -c %s "$raw") bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
-          uv run --project src/lib/python python kiosk/os/ci/boot_check.py \
+          cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- boot-check \
             --image "$raw" --arch ${{ matrix.arch }} --out os-check ${{ matrix.boot }}
       - name: keep the check (screenshots, logs)
         if: always()
@@ -214,7 +220,7 @@ jobs:
       - name: the system agents
         run: |
           raw=dist/kiosk/os/fantastic-os_${FANTASTIC_VERSION}.raw
-          uv run --project src/lib/python python kiosk/os/ci/e2e_system.py \
+          cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- e2e-system \
             --image "$raw" --arch ${{ matrix.arch }} --out os-e2e-system ${{ matrix.boot }}
       - name: keep the system agents' check (logs)
         if: always()

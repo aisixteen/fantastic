@@ -9,7 +9,6 @@ maintainer's consent (project convention) — open from a branch/fork for review
 
 ## Runtime(s) touched
 
-- [ ] python
 - [ ] rust
 - [ ] ts (frontend)
 - [ ] container
@@ -19,14 +18,14 @@ maintainer's consent (project convention) — open from a branch/fork for review
 
 - [ ] This change does **not** touch the protocol surface (HTTP/WS/REST shapes,
       system verbs, the `reflect` contract, or the on-disk `.fantastic/` format), **or**
-- [ ] It does, and it has landed in **every host** (python is canonical) with the
+- [ ] It does, and it has landed in **every host** with the
       parity / bridge tests updated.
 
 ## Checks (for each runtime you touched)
 
 - [ ] builds
-- [ ] tests pass (`pytest` / `cargo test` / `node --test`)
-- [ ] lint + format clean (`ruff` / `cargo fmt` + `clippy` + `deny` / `tsc`)
+- [ ] tests pass (`cargo test` / `node --test`)
+- [ ] lint + format clean (`cargo fmt` + `clippy` + `deny` / `tsc`)
 
 ## Legal
 
