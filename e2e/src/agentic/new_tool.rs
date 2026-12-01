@@ -601,7 +601,7 @@ fa.serve({{\"{VERB}\": {VERB}}})
 /// # Errors
 /// An unreadable helper, or no interpreter on the `PATH`.
 pub fn bundle_files(env: &Env) -> Result<Vec<(String, String)>> {
-    let helper_path = env.repo.join("src/lib/python/bundled_agents/io/py_agent/src/py_agent/fantastic_agent.py");
+    let helper_path = env.repo.join("src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py");
     let helper = std::fs::read_to_string(&helper_path).map_err(|e| format!("{}: {e}", helper_path.display()))?;
     let py = crate::pyexec::python()?.display().to_string();
     Ok(vec![

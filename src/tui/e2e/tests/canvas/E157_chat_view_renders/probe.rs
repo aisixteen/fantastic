@@ -10,10 +10,6 @@
 //! d) a page reload: the cell draws the same history again.
 //!
 //! The model is the parity chat stub: each request's newest message picks the pass.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E157_chat_view_renders`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};

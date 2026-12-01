@@ -14,10 +14,6 @@
 //! d) a non-root agent does not answer it as the root (the refusal names the root).
 //!
 //! Every call is `host_call`, the way a canvas tab reaches the host.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E126_export_root_verb`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_live::{check_folder, team_agents, OUTSIDE, TEAM};

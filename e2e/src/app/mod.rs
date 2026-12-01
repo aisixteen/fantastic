@@ -3,7 +3,7 @@
 //! just built or installed, on every OS):
 //!
 //! * [`e2e`] — `app-e2e --app <fantastic-app>`: the built app on a throwaway home, end to
-//!   end (`src/app/e2e/run.py`). Linux drives the window with WebDriver (`tauri-driver`
+//!   end. Linux drives the window with WebDriver (`tauri-driver`
 //!   over WebKitWebDriver, [`crate::webdriver`]); macOS and Windows launch the app as a
 //!   plain process and ask the home through its socket;
 //! * [`smoke`] — `app-smoke --root <dir> -- <command>`: an INSTALLED app boots its

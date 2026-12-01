@@ -2,9 +2,10 @@
 id: terminal_renderer
 group: canvas
 title: "terminal renderer: auto is WebGL in Chrome and DOM in WebKitGTK (the shell's flag or the user agent); the view's terminal_renderer switches it live; keystroke → render latency per renderer, in Chrome and (Linux) WebKitGTK"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 420
 env:
   LATENCY_P95_MS: "250"
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

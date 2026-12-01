@@ -9,10 +9,6 @@
 //! c) PAINTER painted again (its counter rose) and its paint is on screen — two
 //!    resizes landing before the program reads the size would leave it unchanged
 //!    and nothing repainted.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E79_reload_repaint`.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;

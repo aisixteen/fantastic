@@ -11,10 +11,6 @@
 //!
 //! The server is the lib's fake (`mocks::mcp`, shared with E95: protocol 2026-07-28, it
 //! refuses a request without the key).
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E62_mcp_server`.
 
 use fantastic_e2e::mcp::session::result_of;
 use fantastic_e2e::mocks::mcp::Fake;

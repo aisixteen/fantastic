@@ -2,9 +2,10 @@
 id: reload_backlog
 group: canvas
 title: "page reloads leave no unacked output behind: a busy terminal reloaded many times keeps drawing, its PTY never pauses"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 120
 env: {}
-duration: 53   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 53   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

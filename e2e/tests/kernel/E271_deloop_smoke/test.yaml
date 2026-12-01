@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: the packaged kernel, the conversational AI
+# agent and a backend created but never called, and a durable authored agent on exec_bridge.
+id: deloop_smoke
+group: kernel
+title: "the shipped kernel loads the de-looped AI agent (context verbs, no tool-loop menu), carries every backend and the script executor, and a durable authored agent boots and is addressable"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

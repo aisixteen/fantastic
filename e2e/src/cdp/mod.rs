@@ -1,7 +1,7 @@
 //! THE CHROME DEVTOOLS CLIENT (#779 wave 5a): our own small CDP client over
 //! tokio-tungstenite — no browser crate (owner decision). It ports `helpers/chrome.py`
 //! (the launcher with its failure evidence) and the `Page` / `attach` pair of
-//! `runners/canvas.py`.
+//! the canvas rig.
 //!
 //! * [`chrome`] — [`chrome::Chrome`]: one Chrome the harness started, its debugging
 //!   port, and the file that keeps its output;

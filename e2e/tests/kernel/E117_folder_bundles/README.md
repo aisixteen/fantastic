@@ -28,6 +28,6 @@ program using `fantastic_agent.py`) on the packaged rust host, every call over
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id folder_bundles --lanes 3
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E117_folder_bundles/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id folder_bundles --lanes 3
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E117_folder_bundles
 ```

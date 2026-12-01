@@ -23,10 +23,10 @@ kiosk/os/
   build/debs.sh     the app .deb (the base's, its sidecar replaced by fantastic-kiosk)
                     and fantastic-session into dist/kiosk/deb/
   build/os.sh       the image into dist/kiosk/os/
-  ci/               qemu.py: QEMU and the guest agent (the /user/ws client is the
-                    base's container/server/kernel_client.py);
-                    boot_check.py: boots the image in QEMU and checks the kiosk;
-                    e2e_system.py: the system agents on the booted image
+                    (the image's checks are the base's `fantastic-e2e` subcommands,
+                    `boot-check` (boots the image in QEMU and checks the kiosk) and
+                    `e2e-system` (the system agents on the booted image); their code is
+                    `e2e/src/ci/`)
 ```
 
 ## On an existing Debian 13
@@ -86,17 +86,17 @@ needs: `cage`, `libgl1-mesa-dri` (WebKit's EGL) and `fonts-dejavu-core`.
 
 ## Boot it in QEMU
 
-The checked path is the CI one: `kiosk/os/ci/boot_check.py` boots the `ci` profile
+The checked path is the CI one: `fantastic-e2e boot-check` boots the `ci` profile
 image, drives it through QMP and the guest agent, and writes screenshots and
 logs:
 
 ```sh
-uv run --project src/lib/python python kiosk/os/ci/boot_check.py \
+cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- boot-check \
   --image dist/kiosk/os/fantastic-os_<version>.raw --arch x86-64 --out os-check
 ```
 
 The system canvas (power, network, audio, displays, notifications, lock) is checked
-on the same image by `kiosk/os/ci/e2e_system.py` (same arguments, plus `--only` to pick
+on the same image by `fantastic-e2e e2e-system` (same arguments, plus `--only` to pick
 steps); it prints `SKIP` and exits 0 when QEMU or the image is missing.
 
 It needs `qemu-system-x86` and `ovmf` (arm64: `qemu-system-arm`,
@@ -259,17 +259,17 @@ is out of scope for this image.
   screen's and tile size's TypeScript tests.
 - `system-agents`: the six agents on a fake D-Bus (`cargo test -- --ignored`).
 - `session-package`: `shellcheck -s sh` of the maintainer scripts and the unit
-  tests of `kiosk/os/ci` (`python3 -m unittest discover -s kiosk/os/ci`).
+  tests of the image's checks (`cargo test --manifest-path e2e/Cargo.toml --lib ci::`).
 - `image` (push to main, or by hand): the `fantastic-kiosk` binary, the latest
   Release's app `.deb` with that binary as its sidecar plus `fantastic-session`
   (`debs.sh`), an install on a stock `debian:trixie-slim` container without
   Recommends (remove masks the unit, purge leaves no link and no PAM file, the
-  user stays), the mkosi image of exactly those packages, `boot_check.py` and
-  `e2e_system.py` in QEMU (x86-64 on KVM; arm64 on TCG, not a gate yet). It keeps
+  user stays), the mkosi image of exactly those packages, `boot-check` and
+  `e2e-system` in QEMU (x86-64 on KVM; arm64 on TCG, not a gate yet). It keeps
   `os-check-<arch>` (screenshots, `boot_check.log`, `serial.log`, and on failure the
   journal and the kiosk's status) and `os-e2e-system-<arch>` for 14 days.
 
-`boot_check.py` checks, in the booted image: the run file names a live
+`boot-check` checks, in the booted image: the run file names a live
 `fantastic-app` with `SHELL` set; the logind session is `wayland` on seat0/tty1
 and active; the app announced its home; `home` `list` answers over `/user/ws`;
 Ctrl+0, sent through QEMU, reaches `home` as the Home page's `select {id: null}`;

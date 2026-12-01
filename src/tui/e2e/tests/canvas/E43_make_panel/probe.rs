@@ -1,6 +1,4 @@
-//! E43 make_panel — the AI makes a calculator panel; it computes. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E43_make_panel`.
+//! E43 make_panel — the AI makes a calculator panel; it computes.
 
 use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};

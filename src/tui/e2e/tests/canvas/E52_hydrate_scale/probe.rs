@@ -1,8 +1,4 @@
 //! E52 hydrate_scale — the dara-sized load regression (55 s → 5 s), at 300 cells.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E52_hydrate_scale`.
 
 use fantastic_e2e::browser::rig::{html_cell, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

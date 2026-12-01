@@ -5,10 +5,6 @@
 //! Part 8 (#714) drives two AI chats over a scripted model (the parity OpenAI chat stub, no GPU)
 //! through the design's agent states on their real paths, and checks each chat row's badge in
 //! the tree; each state's tree cell and row are screenshot next to the mock's "Agent state".
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E158_sidebar_render`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::dev_surface::frame_eval;

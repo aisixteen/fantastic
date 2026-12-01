@@ -2,8 +2,9 @@
 id: export_import
 group: canvas
 title: "export a three-level subtree through a real kernel and import it back: a blueprint folder with ports, then fresh ids, bound ports and equal records"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 120
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

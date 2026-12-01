@@ -3,7 +3,7 @@
 id: set_scene
 group: canvas
 title: "an AI changes the canvas background (the singleton)"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

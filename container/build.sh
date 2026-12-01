@@ -34,7 +34,7 @@ if [ ! -f "$REPO/src/lib/ts/dist/js_kernel.zip" ]; then
 fi
 
 # ── prereq: generate the descriptive head page from the repo readmes ───────
-python3 "$HERE/head/gen_head.py" > "$HERE/head/index.html"
+cargo run --manifest-path "$REPO/e2e/Cargo.toml" --locked --quiet -- gen-head > "$HERE/head/index.html"
 echo "build.sh: generated container/head/index.html ($(wc -c < "$HERE/head/index.html" | tr -d ' ')B)"
 
 # ── pick an engine ─────────────────────────────────────────────────────────
@@ -68,7 +68,7 @@ echo "build.sh: $ENGINE build $TAG (platform='${PLATFORM:-host}', push=$PUSH)"
 if [ -z "$PLATFORM" ]; then
   # Single-arch host build — fast path, loaded into the local store. Pin the
   # platform to the host arch EXPLICITLY: otherwise a stale wrong-arch base
-  # image already in the local store (e.g. an amd64 python:slim left by a prior
+  # image already in the local store (e.g. an amd64 base image left by a prior
   # multi-arch/QEMU build) gets reused, silently producing a cross-arch image
   # that then runs under emulation. Deriving it from `uname -m` keeps the build
   # native on both Apple-silicon and x86 hosts.

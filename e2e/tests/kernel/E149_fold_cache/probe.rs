@@ -46,7 +46,7 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "fold_cache", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const HELPER: &str = "src/lib/python/bundled_agents/io/py_agent/src/py_agent/fantastic_agent.py";
+const HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
 const AI_A: &str = "ai_a";
 const AI_B: &str = "ai_b";
 const FILES: &str = "files";

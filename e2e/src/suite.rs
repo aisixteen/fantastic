@@ -1,16 +1,15 @@
 //! THE SUITE: every test is a FOLDER — `test.yaml` beside its `probe.rs`.
 //!
-//! Discovery is `<root>/<group>/<id>/test.yaml` under the two roots, for the tests
-//! that declare `runner: probe.rs` (the others still run under `run.py` until their
-//! wave ports them). `runtimes:` crosses a test with each runtime it names:
+//! Discovery is `<root>/<group>/<id>/test.yaml` under the roots; every test declares
+//! `runner: probe.rs` (anything else is refused). `runtimes:` crosses a test with each runtime it names:
 //! `<id>:<rt>` with `RUNTIME=<rt>`.
 
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The two test roots, repo-relative: the kernel suite's own and the CLI's.
-pub const ROOTS: [&str; 2] = ["e2e/tests", "src/tui/e2e/tests"];
+/// The test roots, repo-relative: the kernel suite's own, the CLI's and the kiosk's.
+pub const ROOTS: [&str; 3] = ["e2e/tests", "src/tui/e2e/tests", "kiosk/e2e/tests"];
 /// The runner a ported test declares.
 pub const RUST_RUNNER: &str = "probe.rs";
 /// The think budget every test runs with — the suite's ONE constant: `ai::backends`
@@ -212,7 +211,7 @@ pub fn load(repo: &Path) -> crate::Result<Vec<TestCase>> {
             .map_err(|e| format!("{}: {e}", f.display()))?;
         let doc = doc.as_object().cloned().unwrap_or_default();
         if doc.get("runner").and_then(Value::as_str) != Some(RUST_RUNNER) {
-            continue;
+            return Err(format!("{}: every test declares `runner: {RUST_RUNNER}`", f.display()).into());
         }
         let dir = f.parent().expect("a test.yaml sits in its dir").to_path_buf();
         let field = |k: &str| -> crate::Result<String> {
@@ -220,8 +219,7 @@ pub fn load(repo: &Path) -> crate::Result<Vec<TestCase>> {
         };
         let (id, group) = (field("id")?, field("group")?);
         if doc.contains_key("selftest") {
-            // `run.py` crosses `selftest:` into a `<id>_selftest` cell; this launcher
-            // has none yet, so a declared one would silently never run.
+            // this launcher has no selftest cell, so a declared one would silently never run.
             return Err(format!("{}: a `runner: probe.rs` test declares `selftest`, which the Rust launcher does not run", f.display()).into());
         }
         let title = doc.get("title").map(scalar).unwrap_or_default();
@@ -357,8 +355,8 @@ mod tests {
         assert_eq!((t.len(), t[0].id.as_str(), t[0].rel.as_str()), (1, "x:rust", "e2e/tests/kernel/E1_x"));
         std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\nselftest: {runner: selftest.py}\n").unwrap();
         assert!(load(&repo).unwrap_err().to_string().contains("declares `selftest`"));
-        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\nselftest: {runner: selftest.py}\n").unwrap();
-        assert!(load(&repo).unwrap().is_empty(), "a probe.py test is run.py's");
+        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\n").unwrap();
+        assert!(load(&repo).unwrap_err().to_string().contains("every test declares"));
         std::fs::remove_dir_all(&repo).unwrap();
     }
 

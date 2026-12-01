@@ -7,10 +7,8 @@ use fantastic_kernel::{Agent, Item};
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// The canonical reference helper a program imports (python's own file).
-const HELPER: &str = include_str!(
-    "../../../../../python/bundled_agents/io/py_agent/src/py_agent/fantastic_agent.py"
-);
+/// The canonical reference helper a program imports (the bundle's own file).
+const HELPER: &str = include_str!("../res/fantastic_agent.py");
 
 const ECHO: &str = r#"import os, sys, time
 import fantastic_agent as fa

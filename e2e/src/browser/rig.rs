@@ -1,4 +1,4 @@
-//! THE CANVAS TEST FIXTURE — one rig every CLI canvas test shares (`_lib/canvas_live.py`;
+//! THE CANVAS TEST FIXTURE — one rig every CLI canvas test shares (the canvas rig;
 //! E40 is its base).
 //!
 //! The fixture is the PRODUCT: the `fantastic-tui` binary, `fantastic canvas` in a fresh
@@ -43,7 +43,7 @@ pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses",
 pub const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
 /// The main canvas's folder on the host (`canvas_root`, under `user`): a cell's backend lives here.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
-/// The runner's hard stop per test (`e2e/run.py` HARD_STOP_S), less a margin for teardown and the verdict line.
+/// The runner's hard stop per test (the old launcher's hard stop), less a margin for teardown and the verdict line.
 pub const HARD_STOP_S: f64 = 15.0 * 60.0 - 30.0;
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
 pub const DEFAULT_SIZE: (u32, u32) = (1500, 950);
@@ -331,7 +331,7 @@ impl Rig {
         self.binary = oslayer::exe(&self.art.join("fantastic"));
         builds::private_copy(&src, &self.binary)?; // a private copy: another build cannot swap it mid-run
         if let Some(ex) = example {
-            // the run's prebuilt embedder (e2e/build.py), else built here
+            // the run's prebuilt embedder (`fantastic-e2e build`), else built here
             let ex_src = match builds::prebuilt("FANTASTIC_EMBEDDER") {
                 Some(p) => p,
                 None => {

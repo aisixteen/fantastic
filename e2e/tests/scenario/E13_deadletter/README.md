@@ -5,11 +5,11 @@ ledger, driven by a MODEL) lives in `../E13_deadletter_model/`.
 
 ## The deadline case (free, scripted)
 
-`test.yaml` + `probe.py` run with NO MODEL: two
+`test.yaml` + `probe.rs` run with NO MODEL: two
 scripted OpenAI-compatible servers play a lead and a worker (the kernel's own
 `ai_chat.tools` chats over `vllm_backend` providers), and the root record carries `send_timeout: 3`. The worker
 is busy on a slow answer; the lead's message to it is HELD, then passes its 3 s
-deadline. The probe proves, on python and rust alike:
+deadline. The probe proves, on the Rust kernel:
 
 - `status` answers at once on a busy agent;
 - the message is withdrawn into a dead letter: the lead is told
@@ -22,5 +22,5 @@ deadline. The probe proves, on python and rust alike:
 - the resend's answer reaches the lead once, under `<response>` (#510).
 
 ```sh
-cd src/lib/python && CARGO_HOME=/Volumes/Warehouse/tmp/cargo-home uv run python ../../../e2e/run.py --only-free --id deadletter_deadline
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id deadletter_deadline
 ```

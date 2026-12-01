@@ -54,8 +54,7 @@ use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-/// The child-side connector, VENDORED VERBATIM from python's
-/// `exec_bridge/_connector.py`.
+/// The child-side connector (`connector.py` beside this file).
 ///
 /// It is pure-stdlib Python (`os, json, socket, struct, threading, queue, sys`) with
 /// zero dependency on the python kernel. A program that wants a `kernel` global
@@ -64,11 +63,6 @@ use std::sync::Arc;
 /// than by discipline: `[4-byte BE length | kind | rest]` (T = JSON, B = the io_bridge
 /// binary frame for raw bytes), with `FANTASTIC_CTRL_FD` /
 /// `FANTASTIC_SELF_ID` in the child env.
-///
-/// It is VENDORED rather than `include_str!`d across the tree because the container's
-/// rust stage copies only `src/lib/rust/` — a cross-tree include is a hard build break
-/// there. `connector_matches_python_source` in `tests.rs` is what keeps the copy honest:
-/// drift fails a test rather than corrupting a run.
 pub const CONNECTOR_SRC: &str = include_str!("connector.py");
 
 /// `handler_module` key under which this bundle registers.

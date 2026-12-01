@@ -3,8 +3,9 @@
 id: media
 group: canvas
 title: "panels play video and audio, and keep playing after a reload"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 25
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

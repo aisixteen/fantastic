@@ -3,10 +3,6 @@
 //! burst. The frame rate and the host's call lines per second must hold — no
 //! slowdown as the scrolling goes on (owner 2026-10-11: "typed 5 lines, scrolled —
 //! it began to slow down").
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E70_mobile_scroll`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::oslayer::read_lossy;

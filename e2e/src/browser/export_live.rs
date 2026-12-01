@@ -1,6 +1,6 @@
 //! Shared pieces of the export/import e2e tests (#268): a three-level team of real, key-free
 //! host agents seeded under the root view's backend folder, the checks every export folder
-//! must pass, and the record comparison a round trip needs (`_lib/export_live.py`).
+//! must pass, and the record comparison a round trip needs 
 //!
 //! The team is `lead` > `mid` > `leaf` (exec bridges: they load without a model):
 //!   - `lead` holds one line, OUTSIDE the subtree, on `files` (it must become a port);

@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: two packaged kernels with a relay_connector
+# each, wired through the REAL relay kernel (`relayd`, named by RELAYD), over web_rest.
+id: real_relay
+group: kernel
+title: "kernels through the real relay: any-to-any forward, an outsider's wrong password refused at the dial, a sealed leg refusing one direction, and both legs back after the relay restarts"
+runner: probe.rs
+runtimes: [rust]
+muted: "#763: cross-kernel peers wait for the peer design"
+costs: free
+limits:
+  idle_seconds: 180

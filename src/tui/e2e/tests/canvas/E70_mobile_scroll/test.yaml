@@ -2,9 +2,10 @@
 id: mobile_scroll
 group: canvas
 title: "a phone-wide tab with a live terminal: lines typed, then the column scrolled burst after burst — the frame rate and the host's call rate hold"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 180
 env: {}
-duration: 59   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 59   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

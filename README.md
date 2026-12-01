@@ -90,7 +90,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Protocols**: MCP client (universal), MCP server, A2A, AG-UI, ACP | MCP client (2026-07-28; each remote tool becomes a verb), an MCP server face for coding CLIs (`fantastic mcp`, stdio), its own WebSocket and REST wire, and kernel-to-kernel bridges, direct or through a relay. No A2A, AG-UI or ACP |
 | **Observability**: OpenTelemetry traces, hosted tracing, eval suites, visual debuggers | A live state stream of who sent what to whom, the ledger, the task table, and the canvas views over them. No OpenTelemetry export; evaluation is the e2e suites and an Exercism benchmark |
 | **Background work**: hosted agent runtimes, cron triggers, cloud background agents | A scheduler (interval-based, persisted, fires under its own grants), command and terminal jobs as kernel tasks, folder-bundle programs as agents. No cron expressions, no hosted platform |
-| **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Python and Rust plus a browser kernel in TypeScript; a single static binary; a contract corpus pins identical behaviour across them |
+| **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust plus a browser kernel in TypeScript; a single static binary; a contract corpus pins identical behaviour across them |
 | **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API, Anthropic, and Apple's on-device model — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
 | **Extensibility**: plugins, skill files, tools written in code | Folder bundles — a `bundle.yaml` plus a program becomes a new kind of agent, hot-reloaded, self-describing like every other |
@@ -242,11 +242,10 @@ cargo run --release -p fantastic-tui --features vllm,ollama,responses,anthropic 
 ```
 
 Everything after `--` goes to `fantastic` (same requirements as `cargo install`).
-The kernel hosts run on their own too:
+The kernel host runs on its own too:
 
 ```sh
-cd src/lib/python && uv sync && uv run fantastic_kernel   # the Python reference kernel
-cd src/lib/rust   && cargo run --bin fantastic_kernel      # the Rust kernel host
+cd src/lib/rust && cargo run --bin fantastic_kernel      # the Rust kernel host
 ```
 
 Each runtime's build, test and lint commands are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -388,10 +387,9 @@ itself: its `.fantastic` would be the home, and every runtime refuses that.
 
 ## Runtimes
 
-Three interchangeable hosts share one wire protocol and one `.fantastic/` workdir
-(one active per workdir), plus a browser frontend:
+The Rust host and the browser frontend share one wire protocol and one `.fantastic/`
+workdir (one active per workdir):
 
-- [`src/lib/python/`](src/lib/python/): the reference; when runtimes disagree, Python is right
 - [`src/lib/rust/`](src/lib/rust/): server and CLI host
 - [`src/lib/ts/`](src/lib/ts/): the browser frontend kernel, served by any host
 
@@ -420,8 +418,6 @@ Public, on [the board](https://github.com/orgs/aisixteen/projects/1) and in
 
 ## Read more
 
-- [`src/lib/python/CLAUDE.md`](src/lib/python/CLAUDE.md) — the protocol reference:
-  architecture, every bundle, the universal patterns, storage
 - [`THESIS.md`](THESIS.md) and [`paper/`](paper/00_index.md) — the why
 - [`docs/`](docs/) — the IO bridge specs
 - [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) ·

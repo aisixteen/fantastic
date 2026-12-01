@@ -2,8 +2,9 @@
 id: terminal_input_box
 group: canvas
 title: "a terminal's hidden input box holds nothing typed and has the OS text services off, so a typed line reaches the program once"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 60
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

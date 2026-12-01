@@ -20,4 +20,4 @@ c) importing without `allow_code` is refused (`code_not_allowed`, the code named
 is documented as "not yet" in docs/subtrees.md, so the files compared are the
 export folder's.)
 
-Run: `cd src/lib/python && uv run python ../../../e2e/run.py --id export_owned_files` (scripted, free).
+Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_owned_files` (scripted, free).

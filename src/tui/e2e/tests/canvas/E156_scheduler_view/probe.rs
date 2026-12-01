@@ -2,10 +2,6 @@
 //!
 //! Create, schedule, tick, unschedule on the fantastic binary's own scheduler; the view
 //! lists the job and its last result, and a fire reaches it through `schedule_fired`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E156_scheduler_view`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};

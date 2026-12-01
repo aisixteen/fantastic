@@ -9,10 +9,6 @@
 //! 4. a second tab under a native shell's flag (`__FANTASTIC_SHELL__`, defined
 //!    before load) has Open Folder: it goes through the flag's `pickFolder`, and the
 //!    folder it names is added and reaches `running` within 30 s.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E84_home_start_stop`.
 
 use fantastic_e2e::browser::home_live::{click, key, os_shell, page_errors, q, state_of, HomeRig, StateTimeout};
 use fantastic_e2e::probe::{Ctx, Probe};

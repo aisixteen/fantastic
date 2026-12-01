@@ -1,6 +1,6 @@
 # `reports_reach_lead` (E128) — reports reach a lead, each read once
 
-Free: no model. Four local OpenAI-compatible servers (`e2e/mocks/vllm.py`) play the model
+Free: no model. Four local OpenAI-compatible servers (`e2e/src/mocks/vllm.rs`) play the model
 of a LEAD and of three WORKERS (the kernel's own AI agents, `ai_chat.tools` chats each
 naming its own `vllm_backend` provider, #521), driven over `web_rest`.
 
@@ -20,6 +20,6 @@ ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id reports_reach_lead --lanes 999
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E128_reports_reach_lead/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id reports_reach_lead --lanes 999
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E128_reports_reach_lead
 ```

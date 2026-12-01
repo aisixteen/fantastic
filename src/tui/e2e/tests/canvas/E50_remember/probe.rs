@@ -1,7 +1,4 @@
 //! E50 remember — a dialog survives a closed cell and a host restart, and is reopened to recall.
-//! Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E50_remember`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::{answer, open_chat, say, wait_quiet, Rig, DEFAULT_SIZE};

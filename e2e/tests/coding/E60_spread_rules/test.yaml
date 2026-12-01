@@ -6,7 +6,7 @@ title: rules arriving in THREE files across a 12-filler run — checkpointing mu
 runner: probe.rs
 runtimes: [rust]
 costs: passes
-long: true  # > 8 min measured; at most 2 run at once (run.py LONG_LANES)
+long: true  # > 8 min measured; at most 2 run at once (`runner::LONG_LANES`)
 limits:
   idle_seconds: 60
   max_passes: 50

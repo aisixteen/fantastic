@@ -1,7 +1,7 @@
 # `e2e/` — the live suite
 
 Tests that spend **real model passes**. Nothing that spends a pass runs
-automatically and nothing should: no pytest collection, no `npm test`, and CI runs
+automatically and nothing should: no `cargo test` collection, no `npm test`, and CI runs
 only the FREE tests (`costs: free`, no model — `--only-free`, on Linux,
 macOS and Windows; see `.github/workflows/build.yml`). The paid ones exist to answer
 one question a unit test cannot — *can a model, given only this substrate's own
@@ -12,10 +12,7 @@ e2e/
   Cargo.toml, src/      the Rust harness (#779): the launcher `fantastic-e2e` and its lib
                         (kernel host, ws/REST, mocks, fixtures, meter, AI drive loop, MCP,
                         TUI, CDP) — DESIGN.md
-  run.py                the Python launcher, kept only for the tests not yet ported
-  backends/             THE PLUG — which model, reached how (ollama|responses|vllm|anthropic)
-  helpers/              the Python machinery the unported tests still use
-  preflight.py          free, instant: would a run fail for a reason that is not the substrate?
+  backends/             THE PLUG's data: `sampling.default.json`, `foundation_models.prompt.md` (the plug itself is `src/ai/backends.rs`)
   tests/<group>/<id>/   one folder per test
   runs/<stamp>/         per-test logs (gitignored — they carry model output)
 ```
@@ -28,27 +25,22 @@ Every test owns its directory, and every directory has the same shape:
 |---|---|
 | `README.md` | what this test proves, and how to run it alone |
 | `kernel.yaml` | the agent roster it builds — **checked against the probe's declared roster before every run** |
-| `test.yaml` | limits and knobs; backend-agnostic by construction; `runner: probe.rs` for a ported test |
+| `test.yaml` | limits and knobs; backend-agnostic by construction; `runner: probe.rs` |
 | `probe.rs` | the runner, compiled into the Rust launcher by its directory — [`DESIGN.md`](DESIGN.md) |
-| `probe.py` | *(a test not yet ported)* the Python runner, run by `run.py` |
-| `selftest.py` | *(where it exists)* the same fixture driven by a scripted actor, no model |
 
 Adding a test is adding a directory. There is no central list to forget.
 
-**The port (#779) is in progress.** Each launcher runs only its own tests and skips
-the other's:
+There is ONE launcher, the Rust `fantastic-e2e` (#779, #822), and every test declares
+`runner: probe.rs` (the launcher refuses anything else):
 
-| launcher | runs | command (from the repo root) |
-|---|---|---|
-| Rust `fantastic-e2e` | every test with `runner: probe.rs` | `cargo run --manifest-path e2e/Cargo.toml --locked -- [flags]` |
-| Python `run.py` | the `probe.py` tests not yet ported | `cd src/lib/python && uv run python ../../../e2e/run.py [flags]` |
+```sh
+cargo run --manifest-path e2e/Cargo.toml --locked -- [flags]
+```
 
-Both take the same flags (`--group`, `--id`, `--only-free`, `--lanes`, `--shard i/n`)
-and the same environment (`BACKEND`, the plug variables below, `E2E_METER`), and both
-write the same `runs/<stamp>/` layout, verdict lines and `SUMMARY.txt`. Run one
-launcher at a time on a machine: each stops stray kernels it finds, including the
-other's. The commands below show `run.py`; for a ported test, use the Rust form with
-the same flags and env. Done when `run.py` and `helpers/` are gone.
+Flags: `--group`, `--id`, `--only-free`, `--lanes`, `--shard i/n`; the environment:
+`BACKEND`, the plug variables below, `E2E_METER`. Each run writes `runs/<stamp>/`
+(verdict lines and `SUMMARY.txt`). Run one launcher at a time on a machine: it stops
+stray kernels it finds.
 
 ## The two axes: what is measured vs. what answers
 
@@ -73,7 +65,7 @@ plug.
 | `agentic/` | a model doing real work in the substrate — building a program, planning posture, learning a deep agent's verbs from `docs` |
 | `agentic_advanced/` | the hard end: structures that OUTLIVE the conversation — durable sub-agents, wired graphs, A/B on whether naming the graph changes its shape, a master that runs its own worker groups within a bound (`self_managed_groups`, E124), and pause/resume across a restart (`pause_resume`, E126; free, no model) |
 | `coding/` | the coder organs, model-driven — file edits, search, git, tests, cancel, job mail, peer review, gated writes — and the context protocol over long runs (folds, recall, restarts, `context_clear`), plus exec_bridge monitors |
-| `memory/` | what survives compaction and restarts in the memory store; the free ones (graceful stop, clean start, rehydrate, growth, the line-summary folds) need no model; `unfold` (E168) is the model-driven one: a folded reply is unfolded by `recall` |
+| `memory/` | what survives compaction and restarts in the memory store; the free ones (the line-summary folds) need no model; `unfold` (E168) is the model-driven one: a folded reply is unfolded by `recall` |
 | `scenario/` | shared scenarios as DATA (`scenario.yaml`), one runner per runtime over `web_rest` — dialog, compose, and the kernel contracts measured *through* a model (ledger, dead letters, user actions); plus scripted runs of the CLI's MCP leg, shell, set-up and canvas |
 | `backends/` | the inference plug itself — the Responses wire measured raw (`wire_responses`) and the provider contract ai_core relies on, through a live agent (`provider_contract`, any `BACKEND`) |
 | `kernel/` | the kernel's own contracts on every host runtime, NO model (`costs: free`) — reboot continuity, drain and the pid lock, the scheduler across a restart, an AI chain in flight across a kernel kill (`chain_restart`, E159), secret marks, the call gate, exec jobs, the file clamp, folder bundles, kernel-to-kernel bridges and a stub relay, a scripted AI on a mock backend, load (`kernel_load`), the packaged artifact's smoke |
@@ -84,22 +76,15 @@ test, and a non-LLM group should not have to pretend to be one.
 
 ## Running it
 
-Preflight first — it is free and it names the fix:
-
-```sh
-cd src/lib/python && uv run python ../../../e2e/preflight.py
-```
-
-Then the launcher. Against a vLLM server, `BACKEND=vllm` names the server and the
+Against a vLLM server, `BACKEND=vllm` names the server and the
 KV-cache table's policy — all required, nothing guessed:
 
 ```sh
-cd src/lib/python && \
 BACKEND=vllm \
 VLLM_ENDPOINT=http://127.0.0.1:18000/v1 \
 FANTASTIC_AI_MODEL=qwen3.8-27b \
 VLLM_KV_SLOTS=7 VLLM_KV_OVERFLOW=evict \
-uv run python ../../../e2e/run.py --lanes 1
+cargo run --manifest-path e2e/Cargo.toml --locked -- --lanes 1
 ```
 
 It sends the repetition knobs in `sampling.default.json` as record fields and leaves
@@ -120,7 +105,6 @@ GPU. Nothing is guessed: name the full `…/v1/messages` URL, the model, and the
 store reads:
 
 ```sh
-cd src/lib/python && \
 BACKEND=anthropic \
 ANTHROPIC_ENDPOINT=https://api.anthropic.com/v1/messages \
 ANTHROPIC_API_KEY=… \
@@ -129,7 +113,7 @@ ANTHROPIC_CACHING=provider_cache \
 ANTHROPIC_PRICE_INPUT_PER_MTOK=<USD per MTok in> \
 ANTHROPIC_PRICE_OUTPUT_PER_MTOK=<USD per MTok out> \
 E2E_METER=1 \
-uv run python ../../../e2e/run.py --group agentic --lanes 1
+cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 ```
 
 - `ANTHROPIC_CACHING` is `none` or `provider_cache` (default
@@ -138,7 +122,7 @@ uv run python ../../../e2e/run.py --group agentic --lanes 1
   `ANTHROPIC_PRICE_CACHE_READ_PER_MTOK`, `ANTHROPIC_PRICE_CACHE_WRITE_PER_MTOK` and,
   for a model with a long-context tier, `ANTHROPIC_LONG_CONTEXT_THRESHOLD_TOKENS` with
   `ANTHROPIC_PRICE_INPUT_LONG_PER_MTOK` / `ANTHROPIC_PRICE_OUTPUT_LONG_PER_MTOK`.
-- `MAX_TOKENS` overrides the output cap (default 32000 in `backends/__init__.py`).
+- `MAX_TOKENS` overrides the output cap (default 32000 in `src/ai/backends.rs`).
 - `E2E_METER=1` writes `meter.jsonl` and `passes/` beside the run's logs; the key is
   forwarded as a header and never written there. `fantastic-e2e meter-report <run dir>` prints the
   per-test tokens and dollars.
@@ -158,7 +142,7 @@ uv run python ../../../e2e/run.py --group agentic --lanes 1
 | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
 
 **Keys never reach a backend from the environment.** Every e2e kernel carries a
-`creds` credential_store with the `env` backend (`helpers/creds.py`): the key
+`creds` credential_store with the `env` backend (`src/fixtures`): the key
 variable you export is read BY THE STORE, one ref per keyed plug (`responses`,
 `vllm`, `anthropic`) bound to that plug's endpoint host, and every keyed AI record names
 `credentials: {store: creds, ref: <plug>}`. The root holds a heritable `get` grant
@@ -181,15 +165,16 @@ about that, not a throughput dial.
 By default a run builds what it tests from source (`E2E_PROFILE`, `debug` unless
 set): each kernel through `scripts/build/<runtime>.sh`, the CLI with cargo.
 `E2E_ARTIFACTS=<dir>` makes it build nothing and test the binaries in `<dir>`
-instead — what `e2e/build.py --out <dir>` writes (the kernels' tarballs with the
-probe switches, the `fantastic` CLI a release ships, its PTY rig `screenshot`).
-CI builds them once per OS and runs the free suite on exactly those:
+instead — what `fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]`
+writes: the kernel tarball with the probe switches (`fantastic-rust-<profile>.tar.gz`), the
+`fantastic` CLI a release ships, its PTY rig `screenshot`, the `embedder` example, the
+home kernel's test host `fantastic-home-host`, and one `fantastic-tui-<features|none>` shell
+per feature set a tui scenario names. CI builds them once per OS and runs the free suite
+on exactly those:
 
 ```sh
-cd src/lib/python
-uv run python ../../../e2e/build.py --out /tmp/e2e-art --profile release
-E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release uv run python ../../../e2e/run.py --only-free
-E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path ../../../e2e/Cargo.toml --locked -- --only-free
+cargo run --manifest-path e2e/Cargo.toml --locked -- build --out /tmp/e2e-art --profile release
+E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free
 ```
 
 The kernels are staged under `e2e/dist/` with the `scenario-probes` feature (the
@@ -240,8 +225,7 @@ BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> FANTASTIC_AI_MODEL_REVIEWER=<sonnet
 ```
 
 The model names are the operator's to give; none is guessed. The rule is unit-tested
-without a model in `src/lib/python/tests/e2e_harness/test_model_roles.py`, and the
-coder+reviewer wiring in `test_review_lane_roles.py` next to it.
+without a model in the crate (`cargo test --manifest-path e2e/Cargo.toml`).
 
 ## Reading a result
 
@@ -252,14 +236,6 @@ said no" are different facts, and collapsing them invents a result.
 
 Every run keeps its full transcripts under `runs/<stamp>/`. These cost passes —
 re-running to look again is not free.
-
-## The self-tests exist because a fixture lied
-
-`selftest.py` drives a probe's fixture with a *perfect scripted actor* and asserts
-it passes. That sounds redundant until it isn't: `subai`'s fixture withheld the
-grants its own task required, so the task was unpassable, and every run scored a
-model failure that had never happened. The self-test found it in seconds and costs
-nothing. Run them whenever a probe starts failing in a way that smells structural.
 
 ## Thinking, and its budget
 
@@ -272,6 +248,6 @@ and streaming them beside the answer. Nothing in this suite turns thinking off.
 What does need attention is the **budget**. A reasoning model can spend an entire
 turn thinking and come back cut at `max_tokens` — thought present, answer empty.
 That is a budget problem wearing a model failure's clothes. `max_tokens` is ONE
-constant for every test (`backends.THINK_BUDGET`); `MAX_TOKENS=…` overrides it for
+constant for every test (`suite::THINK_BUDGET`); `MAX_TOKENS=…` overrides it for
 one deliberate run. Every pass also carries the chat's thinking cap,
 `thinking_token_budget` (8192 by default, below `max_tokens`; #782).

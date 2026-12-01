@@ -6,10 +6,6 @@
 //!    other server (and its key order) untouched;
 //! b) a second boot leaves the file byte-identical (written only when it changed);
 //! c) the leg reports no `mcp_config_error`; the bridge (root `@self`) exposes only `.mcp.json`; no `.mcp.json` at the root.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E64_mcp_config`.
 
 use fantastic_e2e::mcp::session::result_of;
 use fantastic_e2e::browser::rig::Rig;

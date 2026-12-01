@@ -36,7 +36,7 @@
 //!      `unauthorized`, live; reopening it serves again.
 
 use fantastic_e2e::host::{ensure_runtime, excluded, free_port, runtime, Faces, HostKernel, KernelSpec};
-use fantastic_e2e::kernel_fx::poll;
+use fantastic_e2e::kernel_fx::{poll, relay};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{short as vshort, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -439,26 +439,11 @@ async fn relay_checks(k: &HostKernel, p: &HostKernel, pblob: &[u8], rt: &str, pw
 #[allow(clippy::too_many_lines)]
 async fn relay_body(k: &HostKernel, p: &HostKernel, pblob: &[u8], rt: &str, _pw: &str, relay: &StubRelay, c: &mut Checks) -> Result<()> {
     for (kk, me, other) in [(k, "g-rt", "g-peer"), (p, "g-peer", "g-rt")] {
-        let mut cb = open();
-        cb["rly"] = json!(["get"]);
-        let u = send(kk, &kk.root_id.clone(), json!({"type": "update_agent", "id": "creds",
-            "refs": {"relay": {"host": format!("127.0.0.1:{}", relay.port), "env": {"password": PW_VAR}}}, "callable_by": cb})).await?;
-        c.need(u["updated"] == true, format!(":{} relay ref on creds: {}", kk.port, short(&u)));
-        let rec = create_raw(kk, json!({"parent_id": "rest", "handler_module": "relay_connector.tools", "id": "rly",
-            "relay_url": format!("ws://127.0.0.1:{}", relay.port), "guid": me, "partner_guid": other,
-            "credentials": {"store": "creds", "ref": "relay"}, "heartbeat": 0, "reconnect": 1,
-            "ingress_rule": "allow_all_ingress", "can_call": {"$self": "*", "creds": ["get"], "fb": "*"},
-            "callable_by": open()})).await?;
-        c.need(rec["id"] == "rly", format!(":{} create rly ({me}): {}", kk.port, short(&rec)));
-        let b = send(kk, "rly", json!({"type": "boot"})).await?;
-        c.need(!truthy(&b["error"]), format!(":{} rly boot: {}", kk.port, short(&b)));
+        relay::attach_leg(kk, relay.port, me, other, PW_VAR, c).await?;
     }
     for (kk, tag) in [(k, rt), (p, rt)] {
-        let up = poll(Duration::from_secs(15), Duration::from_millis(200), || async {
-            Ok((send(kk, "rly", json!({"type": "reflect"})).await?["connected"] == true).then_some(()))
-        }).await?;
-        let rf = send(kk, "rly", json!({"type": "reflect"})).await?;
-        c.need(up.is_some(), format!("{tag} · relay connector connected: {}", short(&rf)));
+        let (up, rf) = relay::leg_is(kk, true, Duration::from_secs(15)).await?;
+        c.need(up, format!("{tag} · relay connector connected: {}", short(&rf)));
     }
     let dials = relay.dials();
     for g in ["g-rt", "g-peer"] {

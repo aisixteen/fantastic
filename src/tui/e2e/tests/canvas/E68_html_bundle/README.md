@@ -8,4 +8,4 @@ c) the body (`get_html` gives back what (b) set) as `.fantastic/web/bundles/card
 d) that tile places an instance showing `HTML-E68-A`;
 e) the edited cell of (b) keeps its own body.
 
-Run: `python3 e2e/run.py canvas/E68_html_bundle` (or the probe directly).
+Run: `fantastic-e2e --id html_bundle`.

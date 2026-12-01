@@ -9,10 +9,6 @@
 //! c) the box carries `writingsuggestions="false"` and `autocomplete="off"`;
 //! d) an input method's composition, then its commit, reaches REC once, and the
 //!    box is empty after it.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E81_terminal_input_box`.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, screen_head, term_cell};

@@ -184,6 +184,44 @@ pub struct Call<'a> {
 }
 
 impl HostKernel {
+    /// A kernel handle with nothing running yet.
+    fn unbooted(spec: &KernelSpec, workdir: &Path, faces: Faces, klog_path: PathBuf) -> Self {
+        Self {
+            cmd: spec.cmd.clone(),
+            root_id: spec.root_id.clone(),
+            env: spec.env.clone(),
+            workdir: workdir.to_path_buf(),
+            reach: faces.reach,
+            root_verbs: faces.root_verbs,
+            watch_root: faces.watch_root,
+            port: 0,
+            fixed_port: faces.port,
+            child: None,
+            klog_path,
+            dumped: false,
+            settles: OnceCell::new(),
+        }
+    }
+
+    /// Write the seed [`HostKernel::boot_with`] would, and spawn nothing: for a kernel that runs
+    /// somewhere this driver does not spawn it (a container on the same tree). Returns the REST
+    /// port (`faces.port`, else a free one).
+    ///
+    /// # Errors
+    /// A seed that cannot be written.
+    pub fn seed_tree(spec: &KernelSpec, workdir: &Path, faces: Faces) -> Result<u16> {
+        Self::unbooted(spec, workdir, faces, PathBuf::new()).seed()
+    }
+
+    /// A handle on a kernel somebody else runs, reachable over REST on `port` (its tree was
+    /// seeded by [`HostKernel::seed_tree`]). It spawns and stops nothing.
+    #[must_use]
+    pub fn attach(spec: &KernelSpec, workdir: &Path, port: u16) -> Self {
+        let mut k = Self::unbooted(spec, workdir, Faces::default(), PathBuf::new());
+        k.port = port;
+        k
+    }
+
     /// Seed `workdir`, spawn the kernel, wait on its port.
     ///
     /// # Errors
@@ -198,21 +236,7 @@ impl HostKernel {
     /// As [`HostKernel::boot`].
     pub async fn boot_with(spec: &KernelSpec, workdir: &Path, faces: Faces) -> Result<Self> {
         let out_dir = oslayer::mkdtemp("fantastic-kernel-out-")?;
-        let mut k = Self {
-            cmd: spec.cmd.clone(),
-            root_id: spec.root_id.clone(),
-            env: spec.env.clone(),
-            workdir: workdir.to_path_buf(),
-            reach: faces.reach,
-            root_verbs: faces.root_verbs,
-            watch_root: faces.watch_root,
-            port: 0,
-            fixed_port: faces.port,
-            child: None,
-            klog_path: out_dir.join("kernel.out"),
-            dumped: false,
-            settles: OnceCell::new(),
-        };
+        let mut k = Self::unbooted(spec, workdir, faces, out_dir.join("kernel.out"));
         k.port = k.seed()?;
         let log = std::fs::File::create(&k.klog_path)?;
         let mut cmd = std::process::Command::new(&k.cmd[0]);

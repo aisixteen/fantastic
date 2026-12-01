@@ -20,10 +20,6 @@
 //!    leg's create line is on `canvas_root` only, and the import is checked as the leg
 //!    (Q39), so the create is refused by the grant check (#792: the leg sees `files`, so
 //!    the refusal names the create it lacks there) and nothing is kept.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E131_import_refusals`.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, importing, record_ids, world, write_blueprint, PARENT};
 use fantastic_e2e::browser::rig::Rig;

@@ -1,9 +1,5 @@
 //! E58 prototype — from an empty canvas an AI makes a script, the exec agent that
 //! runs it and the UI wired both ways; then changes it. Scored by clicking.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E58_prototype`.
 
 use fantastic_e2e::browser::dev_surface::{click_button, frame_eval, texts};
 use fantastic_e2e::browser::rig::{ask, say, wait_quiet, Rig};

@@ -1,6 +1,4 @@
-//! E44 bus_wire — the AI wires cells over the message bus (the generic outputs=>inputs surface); noise stays unwired. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E44_bus_wire`.
+//! E44 bus_wire — the AI wires cells over the message bus (the generic outputs=>inputs surface); noise stays unwired.
 
 use fantastic_e2e::browser::rig::{ask, html_cell, in_frame, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

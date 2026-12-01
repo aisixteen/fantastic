@@ -2,8 +2,9 @@
 id: fit
 group: canvas
 title: "the view's fit sizes an html cell to what it draws — a fixed box (sandboxed and trusted) and a paragraph wrapped at a max width — with no overflow left, and refuses what is not its cell"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 150
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

@@ -1,5 +1,5 @@
 //! Run the canvas scenario (E19) — a REAL headless Chrome over CDP, no model
-//! (`runners/canvas.py`).
+//! 
 //!
 //! The canvas is a thin web UI: the page holds no store and no AI, and its thin agents
 //! are records the host's page loader (`web_loader`, under the host's `canvas_root`

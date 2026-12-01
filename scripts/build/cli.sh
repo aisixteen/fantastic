@@ -6,7 +6,7 @@
 #
 # `--target` defaults to the host's. The archive is `dist/fantastic-<target>.tar.gz`
 # (`.zip` for a Windows target), the binary at its root. The binary itself stays
-# at `src/target/<target>/<profile>/fantastic`, where `e2e/build.py` takes it from.
+# at `src/target/<target>/<profile>/fantastic`, where `fantastic-e2e build` takes it from.
 . "$(dirname "$0")/common.sh"
 parse_args "$@"
 

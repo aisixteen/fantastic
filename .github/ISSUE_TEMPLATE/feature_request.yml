@@ -30,7 +30,7 @@ body:
       description: HTTP/WS/REST shapes, system verbs, the reflect contract, or the on-disk `.fantastic/` format must land in EVERY host runtime (see CONTRIBUTING).
       options:
         - "No — a single bundle / runtime, no wire impact"
-        - "Yes — cross-runtime protocol change (python canonical + all hosts)"
+        - "Yes — cross-runtime protocol change (all hosts)"
         - "Not sure"
     validations:
       required: true

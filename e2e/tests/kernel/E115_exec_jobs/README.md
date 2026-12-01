@@ -3,7 +3,7 @@
 Free: no model. The kernel's own `exec_bridge` on the packaged host of `RUNTIME`,
 every call over `web_rest`, the agent's events (`job_done`) watched over the `ws` face.
 
-What it proves (details in `probe.py`'s docstring):
+What it proves (details in `probe.rs`'s header):
 
 - an allow-listed line runs as a job; an unmatched line is refused `unauthorized` and
   starts nothing; a record (seeded on disk) whose only pattern is a broken regex
@@ -23,6 +23,6 @@ What it proves (details in `probe.py`'s docstring):
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id exec_jobs --lanes 3
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E115_exec_jobs/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id exec_jobs --lanes 3
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E115_exec_jobs
 ```

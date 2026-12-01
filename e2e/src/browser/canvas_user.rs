@@ -1,5 +1,5 @@
 //! Run the canvas user scenario (E21) — headless Chromes over CDP, no model
-//! (`runners/canvas_user.py`).
+//! 
 //!
 //! One host, ONE user: a tab gets in through `user`, and `around` reads the page records.
 

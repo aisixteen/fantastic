@@ -3,7 +3,7 @@
 id: prototype
 group: canvas
 title: "an AI prototypes back end + front end from an empty canvas, wired both ways, then changes it"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   # each pass's time; both cut to fit the runner's 15-minute hard stop

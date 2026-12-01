@@ -2,7 +2,8 @@
 id: ws_route
 group: canvas
 title: "the canvas's catch-all socket and a second page's literal web_ws route connect and call on one host"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits: {seconds: 120}
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

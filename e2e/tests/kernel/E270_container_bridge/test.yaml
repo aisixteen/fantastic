@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: two kernel CONTAINERS of the shipped image,
+# each published on the host, A's ws_bridge dialling B through the host-gateway name.
+id: container_bridge
+group: kernel
+title: "container to container: A's ws_bridge dials B at host.containers.internal:<port> (each container a unit at host:port, no shared network) and a forwarded reflect returns B's root"
+runner: probe.rs
+runtimes: [rust]
+muted: "#763: cross-kernel peers wait for the peer design"
+costs: free
+limits:
+  idle_seconds: 300

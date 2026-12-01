@@ -1,9 +1,6 @@
 //! E66 render_fidelity — the shared-WebGL terminal renderer, CHECKED FRAME BY
 //! FRAME (owner 2026-10-09: "catch atlas + what rendered to confirm each frame").
 //!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E66_render_fidelity`.
 //!
 //! K terminals (FIDELITY_K, default 12) on the patched addon (one WebGL context for the
 //! page, one shared glyph atlas). Each round every terminal runs a SEEDED glyph/colour
@@ -209,6 +206,9 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
     Ok(())
 }
 
+/// The sweep the shells run: task data, embedded byte for byte and written into the project.
+const GLYPHS: &str = include_str!("glyphs.py");
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let k: usize = env_or("FIDELITY_K", 12);
     let rounds: usize = env_or("FIDELITY_ROUNDS", 6);
@@ -216,7 +216,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
-    std::fs::copy(ctx.dir.join("glyphs.py"), rig.proj.join("glyphs.py"))?;
+    std::fs::write(rig.proj.join("glyphs.py"), GLYPHS)?;
     let (cells, hosts) = seeds(k);
     let mut r = Map::new();
     let mut info = Map::new();

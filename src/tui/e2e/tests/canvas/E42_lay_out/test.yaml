@@ -3,7 +3,7 @@
 id: lay_out
 group: canvas
 title: "an AI arranges scattered slides into one ordered row"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

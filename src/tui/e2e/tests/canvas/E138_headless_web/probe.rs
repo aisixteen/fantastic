@@ -3,10 +3,6 @@
 //! After one `canvas` run (which records `web`, the canvas page and its socket leg),
 //! `fantastic --headless` in the same folder serves them: the canvas page, a host call
 //! through the socket, and a second agent's route (`static_files`) on the one host.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E138_headless_web`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_probe::{after_mark, Headless};

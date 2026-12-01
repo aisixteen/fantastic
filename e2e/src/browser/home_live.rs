@@ -2,7 +2,7 @@
 //! artifacts dir, its private copy of `fantastic`, its throwaway home) with the HOME in it:
 //! the test-only host `fantastic-home-host` (the home kernel, in-process — the desktop app
 //! is its only real host), the `fantastic canvas` processes it lists, and headless Chrome
-//! tabs on the Home page (`_lib/home_live.py`).
+//! tabs on the Home page 
 //!
 //! Every process of a run shares ONE home dir, `<art>/home`, so every fantastic writes the
 //! registry the home reads. The home kernel creates that dir itself (`ensure_private_dir`),

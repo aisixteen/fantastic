@@ -1,9 +1,6 @@
 //! E65 load — a canvas under load, MEASURED (owner 2026-10-09: input and visual lag
 //! minimal, the PTY fit right, disk use minimal).
 //!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E65_load`.
 //!
 //! N terminal cells (LOAD_N, default 10; step 10 → 100 → 1000), each a login shell on its
 //! own exec_bridge, every one streaming a line every 200 ms (output) while keystrokes are

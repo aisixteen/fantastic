@@ -13,10 +13,6 @@
 //! c) the page-only cell's menu "Export…" toasts "has no host agent", asks the host
 //!    nothing more and writes no folder;
 //! d) a prompt answered with nothing writes nothing; no page error is logged.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E127_export_cell_menu`.
 
 use fantastic_e2e::browser::export_live::{check_folder, team_agents, OUTSIDE, TEAM};
 use fantastic_e2e::browser::ordered_checks::Checks;

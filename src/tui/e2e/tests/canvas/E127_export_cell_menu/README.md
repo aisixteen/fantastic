@@ -14,4 +14,4 @@ c) the page-only cell's menu "Export…" toasts "has no host agent", asks the ho
    nothing more and writes no folder;
 d) a prompt answered with nothing writes nothing; no page error is logged.
 
-Run: `cd src/lib/python && uv run python ../../../e2e/run.py --id export_cell_menu` (scripted, free).
+Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_cell_menu` (scripted, free).

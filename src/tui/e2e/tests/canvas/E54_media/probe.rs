@@ -1,8 +1,4 @@
 //! E54 media — a served video and an AudioContext, as gaus_arta's final cuts and dawee's instruments.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E54_media`.
 
 use fantastic_e2e::browser::rig::{html_cell, in_frame, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

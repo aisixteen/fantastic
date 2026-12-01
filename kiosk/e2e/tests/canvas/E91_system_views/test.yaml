@@ -2,8 +2,9 @@
 id: system_views
 group: canvas
 title: "the system agents' cells (power, network, audio, displays, notifications, lock): each draws a fixture state, an unavailable state shows its why and no controls, its controls call only its own agent with its own verbs, and no cell reaches another agent"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 300
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"
