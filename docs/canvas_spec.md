@@ -128,8 +128,9 @@
 
 ## Grants for the page (owner decisions)
 
-- The page is an extension of the opened canvas's `can`: it may `web_call` everything the canvas can.
-- An agent shown in a canvas is already callable from that canvas. Each canvas is seeded with `web_call` on its own subtree, nested canvases included.
-- There is no JS isolation, so any renderer can send any `web_call` the page can. The kernel gate keys only on the opened canvas, never on which renderer sent the call.
-- Upward stays closed: an opened nested canvas reaches only its own subtree. It reaches a parent only through a line granted explicitly (hierarchical, non-elevating).
+- **No canvas isolation for pages (owner, 2026-12-02: "What if we dont need canvas isolation" → "Do").**
+  - `web` stays where it is (`user/web`), with every canvas page connecting through the one `canvas_ws`.
+  - `canvas_ws` is seeded with one line: `web_call` on the `canvas_root` subtree. Any canvas page may `web_call` any agent in any canvas.
+  - No `call_as`/`watch_as`, no forwarding through the canvas, no move of `web`. Open point O1 is closed.
+- There is no JS isolation either, so any renderer can send any `web_call` the page can.
 - Owner: "Let it be on users responsibility." What runs inside one page is trusted. The docs say this, and that a `web_call` handler validates its own payload.
