@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: the packaged kernel, a file_bridge over a
+# plain directory, the sovereign frontend artifact's own bundle served through it.
+id: serve_frontend
+group: kernel
+title: "a host with no view bundles serves the real frontend artifact (js_kernel.zip) through a file_bridge: the served bytes match the sha256 in the artifact's own readme"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

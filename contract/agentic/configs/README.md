@@ -189,7 +189,7 @@ verdicts between them (`ok`, `boot_error` — an unreadable manifest and a bad
 entry); no shipped fixture declares `refused_at_write`.
 
 Every other config is a SCENARIO, run by the one general runner
-(`src/lib/python/tests/agentic/test_agentic.py`, and each port's corpus runner)
+(each runtime's corpus runner)
 against its spec in `../specs/`.
 
 | config | pins |

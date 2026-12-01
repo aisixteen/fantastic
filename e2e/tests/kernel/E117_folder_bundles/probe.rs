@@ -64,7 +64,7 @@ impl Default for Bundle<'_> {
 }
 
 fn bundle(repo: &Path, root: &Path, name: &str, b: Bundle<'_>) -> Result<PathBuf> {
-    let helper = repo.join("src/lib/python/bundled_agents/io/py_agent/src/py_agent/fantastic_agent.py");
+    let helper = repo.join("src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py");
     let folder = root.join(".fantastic/bundles").join(name);
     std::fs::create_dir_all(&folder)?;
     std::fs::copy(helper, folder.join("fantastic_agent.py"))?;

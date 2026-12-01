@@ -3,6 +3,7 @@
 //! own helpers live in its `probe.rs`; a piece two probes need lives here.
 
 pub mod pyexec;
+pub mod relay;
 pub mod sqlite_kill;
 
 use crate::host::HostKernel;

@@ -648,7 +648,7 @@ async fn ws_boot_fails_cleanly_on_unreachable_host() {
 // relay_connector transport framing (wrap/unwrap) is unit-tested in
 // `transport::relay`'s own `#[cfg(test)] mod tests`; the engine forward/reply +
 // symmetric-serving path it reuses is covered by the memory-transport tests
-// above; the full live path is the `integration_tests/relay_e2e` matrix.
+// above; the full live path is e2e `kernel/real_relay` (E274).
 
 // ── authorization seam (ingress/egress rules) ───────────────────────
 

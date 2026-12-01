@@ -2,9 +2,8 @@
 //
 // `contract/` states what this substrate claims as DATA — `requirements.yaml`
 // (the registry), `agentic/configs` (deployable kernel shapes) and
-// `agentic/specs` (ordered steps). Python and rust each run it with their
-// own runner; this is the ts one, a port of python's reference
-// (`src/lib/python/tests/agentic/{_engine,_core}.py`). The files are READ at
+// `agentic/specs` (ordered steps). Rust has its own corpus runner; this is the
+// ts one, written from the same step DSL (`contract/README.md`). The files are READ at
 // test time and never edited here.
 //
 // The six per-runtime primitives, in ts:
@@ -967,7 +966,7 @@ const EXPECTED = {
   // Registry rows whose evidence is NOT in the data corpus: the registry itself
   // points at host test files (C1, C12, C24) or at conformance/cases.json (C21, which
   // `c21_conformance.test.ts` replays against this kernel).
-  elsewhere: { C1: "python tests/conformance/test_c1_suspend_resume + tests/kernel/test_inquiry_plumbed — no corpus data to replay", C12: "python tests/kernel/test_execution_ledger + test_memory_store + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C24: "python tests/conformance + test_stream_semantics — no corpus data to replay" } as { [k: string]: string },
+  elsewhere: { C1: "the rust kernel tests (suspend/resume, inquiry) — no corpus data to replay", C12: "the rust kernel execution-ledger and memory-store tests + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C24: "the rust conformance and stream-semantics tests — no corpus data to replay" } as { [k: string]: string },
 };
 
 test("coverage matrix — N of M requirements, and every exclusion with its reason", (t) => {

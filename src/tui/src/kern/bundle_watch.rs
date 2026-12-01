@@ -393,7 +393,7 @@ pub const STARTERS: &[(&str, &[(&str, &str)])] = &[(
         (
             "fantastic_agent.py",
             include_str!(
-                "../../../lib/python/bundled_agents/io/py_agent/src/py_agent/fantastic_agent.py"
+                "../../../lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py"
             ),
         ),
     ],

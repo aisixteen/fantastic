@@ -36,7 +36,7 @@ invisible behind the first.
 
 | verb | meaning |
 |---|---|
-| `reach {from,to,send}` | send AS an agent — GATED. The only evidence about reach. The runner stands in for that agent's handler: identity comes only from dispatch, so the send is made where the agent's own code would make it (python: `Agent._as_self`, the dispatch identity). |
+| `reach {from,to,send}` | send AS an agent — GATED. The only evidence about reach. The runner stands in for that agent's handler: identity comes only from dispatch, so the send is made where the agent's own code would make it (the dispatch identity). |
 | `operator {to,send,id?}` | send with operator authority — setup, and side-effect reads. Also the only way to ask about EXISTENCE, since target resolution runs before the gate. `id` rides on the batch item, beside `payload`. |
 | `grant`/`revoke {agent,field,to,verbs}` | sugar over an operator `update_agent`. Merges, because `update_agent` REPLACES a field and a bare write would drop every other grant. |
 | `reboot {}` | persist + rehydrate |
@@ -61,8 +61,7 @@ Six primitives, and nothing else is per-runtime:
 `load_spec` · `hydrate` · `reboot` · `dehydrate` · `reach` · `denied`/`denial_side`
 
 plus the step executor and one probe bundle for the scenarios that need a
-cancellable in-flight dispatch. Python's implementation is the reference:
-`src/lib/python/tests/agentic/{_engine,_core}.py`.
+cancellable in-flight dispatch.
 
 Two phases run per scenario:
 
@@ -86,7 +85,7 @@ advertising a surface that does not exist. Anything not named must pass.
 
 ## The agentic corpus is HOST-RUNTIMES-ONLY
 
-Python and rust run `agentic/`. The ts kernel does not, and that is a
+Rust runs `agentic/` with its own corpus runner; the ts test reads the files here. The ts kernel does not, and that is a
 decision, not a gap.
 
 **No scenario applies to it.** Every config builds its roster from
@@ -111,7 +110,6 @@ outside tests.
 
 ## Root ids differ, deliberately
 
-`$root` in a conformance expectation means THAT RUNTIME'S root — python
-`kernel_state`, rust `core`. Parity asserts the per-runtime value,
+`$root` in a conformance expectation means THAT RUNTIME'S root (rust `core`). Parity asserts the per-runtime value,
 never equality. The target `kernel` is the alias every runtime resolves to its
 own root.

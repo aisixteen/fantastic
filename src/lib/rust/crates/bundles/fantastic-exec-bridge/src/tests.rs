@@ -531,39 +531,7 @@ async fn stop_sigkills_the_job() {
 
 // ─── the vendored connector ─────────────────────────────────────
 
-/// The vendored copy must be byte-identical to python's. A copy without this test
-/// is worse than no copy: drift would surface as a program that runs on one kernel
-/// and mysteriously fails on another.
-///
-/// Skips (loudly) when the python tree is absent — the container's rust stage copies
-/// only `src/lib/rust/`. A full checkout runs it.
-#[test]
-fn connector_matches_python_source() {
-    let py = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4) // src/lib above crates/bundles/<crate>
-        .expect("src/lib above the crate")
-        .join("python/bundled_agents/io/exec_bridge/src/exec_bridge/_connector.py");
-    let Ok(src) = std::fs::read_to_string(&py) else {
-        eprintln!("skipping: python tree not present at {}", py.display());
-        return;
-    };
-    let open = "CONNECTOR_SRC = r\"\"\"";
-    let i = src
-        .find(open)
-        .expect("python _connector.py has no CONNECTOR_SRC")
-        + open.len();
-    let j = src.rfind("\"\"\"").expect("unterminated CONNECTOR_SRC");
-    assert_eq!(
-        &src[i..j],
-        CONNECTOR_SRC,
-        "vendored connector has drifted from {}. Re-vendor it: the child half of the \
-         wire is shared by every runtime and must not fork.",
-        py.display()
-    );
-}
-
-/// Runs everywhere, including a rust-only checkout where the test above skips.
+/// The connector carries the wire contract the child half shares with the kernel.
 #[test]
 fn connector_carries_the_wire_contract() {
     for needle in [
