@@ -9,7 +9,6 @@
 src/lib/rust/target
 **/node_modules
 **/.fantastic
-integration_tests/tmp
 # the CLI's and the app's build trees (a laptop's are large); the server image
 # copies one binary, staged at dist/container/ by scripts/build/container.sh
 src/target
