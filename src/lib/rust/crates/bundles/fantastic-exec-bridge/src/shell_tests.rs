@@ -76,7 +76,7 @@ async fn call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
         .result
 }
 
-/// `start` acks and settles when its job exits (#795): the job it started, as
+/// `start` acks at once with its job (#839): the job it started, as
 /// [`crate::tests::started`] reads it.
 async fn start_call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
     crate::tests::started(kernel, &AgentId::from(id), p).await
@@ -135,12 +135,8 @@ async fn a_pty_start_without_command_runs_the_childs_shell() {
     );
     let jid = r["job_id"].as_i64().unwrap();
     events_until(&mut rx, |t| t.contains("SHELL_UP")).await;
-    // The announcement names the RESOLVED shell, so a client that let the kernel
-    // pick it can show it and re-issue it.
-    assert_eq!(
-        r["announced"],
-        json!({"type": "job_started", "job_id": jid, "command": sh, "args": []})
-    );
+    // `status` names the RESOLVED shell, so a client that let the kernel pick it can
+    // show it and re-issue it.
     let snap = &call(&k, "sh_run", json!({"type": "status", "job_id": jid})).await["jobs"][0];
     assert_eq!(
         (&snap["command"], &snap["args"], &snap["pty"]),

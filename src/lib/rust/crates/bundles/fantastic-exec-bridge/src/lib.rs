@@ -19,8 +19,9 @@
 //! The bridge publishes a WIRE — the inherited `FANTASTIC_CTRL_FD`, framed
 //! `[4-byte BE length | kind | rest]` (T = JSON, B = raw bytes) — and nothing else. A program that wants a
 //! `kernel` global includes the reference wire client ([`CONNECTOR_SRC`]) in its
-//! own source; the bridge prepends nothing. `start` spawns in the BACKGROUND and its
-//! call settles when the job EXITS, as `run`'s does, streaming `progress` / `job_done`;
+//! own source; the bridge prepends nothing. `start` spawns in the BACKGROUND and
+//! acks at once with `{job_id, status:"running"}`; the job's exit reaches the starter later as
+//! ONE message (`send`, carrying `run`'s settle), streaming `progress` / `job_done`;
 //! `boot` is a no-op (nothing auto-restarts — a command is started by a caller,
 //! not the record). A verb the running program declared is MAIL for it
 //! (`{queued:true}`); jobs are kernel TASKS (`ps`/`cancel`, `on_cancel`
@@ -52,8 +53,6 @@ use fantastic_kernel::refusal::{
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-
-pub use started::start_announced;
 
 /// The child-side connector, VENDORED VERBATIM from python's
 /// `exec_bridge/_connector.py`.
@@ -314,7 +313,7 @@ impl Handler for ExecBridgeBundle {
             Call::Shutdown(_) => Value::Null,
             Call::Start(a) => {
                 let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
-                reply_at_exit(agent_id, started, verbs::RUN_TAIL, kernel)
+                start_reply(agent_id, started, kernel)
             }
             Call::Run(a) => {
                 let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
@@ -462,7 +461,6 @@ pub mod pty;
 pub mod record;
 pub mod relay;
 pub mod spawn;
-mod started;
 mod sys;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -856,6 +854,7 @@ async fn start_job(
             pty: pty_state.clone(),
             monitors_closed: false,
             run_end: None,
+            exit_mail: None,
         },
     );
     // The row exists: the pump's end guard covers it from here.
@@ -922,7 +921,8 @@ pub fn child_env(meta: &Map<String, Value>) -> Map<String, Value> {
 }
 
 /// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A
-/// job's end is the settle of the `start` or `run` that started it.
+/// job's end is the settle of the `run` that started it, or the exit message a `start`'s
+/// caller gets.
 fn status_reply(agent_id: &AgentId, a: &verbs::Status) -> Value {
     let want = a.job_id.map(JobRef::of);
     let g = jobs::jobs();
@@ -948,7 +948,40 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status) -> Value {
     }
 }
 
-/// `start` and `run` — the job started, and the call answered when the job ENDS (#795).
+/// `start` — ACKED AT ONCE with the job's id; the job's end reaches the caller later as
+/// its own message ([`jobs::mail_exit`]). A refusal from the start (no command, not
+/// allowed, no cwd) is the answer. A caller that is the operator has no inbox: it
+/// watches `job_done`. A job that ended before the registration is mailed now.
+fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kernel: &Arc<Kernel>) -> Value {
+    let (job_id, is_pty) = match started {
+        Ok(s) => s,
+        Err(refused) => return refused,
+    };
+    let asker = fantastic_kernel::Asker::current();
+    if let Some((asker, starter)) = asker.and_then(|a| a.id().cloned().map(|s| (a, s))) {
+        let mail = jobs::ExitMail { asker, starter, tail: verbs::RUN_TAIL, kernel: Arc::clone(kernel) };
+        let ended = {
+            let mut g = jobs::jobs();
+            match g.get_mut(&(agent_id.clone(), job_id)) {
+                Some(j) if jobs::alive(j) => {
+                    j.exit_mail = Some(mail);
+                    None
+                }
+                _ => Some(mail),
+            }
+        };
+        if let Some(mail) = ended {
+            jobs::send_exit(agent_id, job_id, mail);
+        }
+    }
+    // a job that ended before this ack says so: its status, not `running`
+    let status = jobs::jobs()
+        .get(&(agent_id.clone(), job_id))
+        .map_or_else(|| "running".to_string(), |j| j.status.clone());
+    json!({"job_id": job_id.get(), "status": status, "pty": is_pty})
+}
+
+/// `run` — the job started, and the call answered when the job ENDS (#795).
 ///
 /// The reply is the job's end: the handler defers its settle and returns, and the
 /// job's pump settles it when the process exits — `{job_id, status, exit_code,

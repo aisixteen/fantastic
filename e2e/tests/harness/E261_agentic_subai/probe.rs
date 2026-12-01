@@ -85,25 +85,43 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
     ]
 }
 
-/// The text of the last message of a request body (a string, or the text parts of a list).
-fn last_text(body: &Value) -> String {
+/// The user messages the model has not answered yet: every message after its last
+/// reply, oldest first. A message that arrives WHILE a pass runs lands above that pass's
+/// reply, and the next request ends with the trailer `[N message(s) arrived while you
+/// were working — they are above.]`: then the news is what sits above the reply before
+/// the trailer too.
+fn unanswered(body: &Value) -> String {
     let msgs = body["messages"].as_array().cloned().unwrap_or_default();
-    let Some(last) = msgs.last() else { return String::new() };
-    match &last["content"] {
+    let text = |m: &Value| match &m["content"] {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
         other => other.to_string(),
+    };
+    let mut replies_to_pass = usize::from(msgs.last().is_some_and(|m| text(m).contains("arrived while you were working")));
+    let mut news = Vec::new();
+    for m in msgs.iter().rev() {
+        if m["role"] == "assistant" {
+            if replies_to_pass == 0 {
+                break;
+            }
+            replies_to_pass -= 1;
+            continue;
+        }
+        news.push(text(m));
     }
+    news.reverse();
+    news.join("\n")
 }
 
-/// What `hour_ai` answers: read the message it was handed.
+/// What `hour_ai` answers: a job's exit message carries the printed number (stored);
+/// a tick starts the program.
 fn sub_ai_step(body: &Value, py: &str, number: &Regex) -> String {
-    let last = last_text(body);
-    if last.contains("[from clock") {
-        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": [".fantastic/hour.py"]}));
-    }
-    if let Some(m) = number.captures(&last) {
+    let news = unanswered(body);
+    if let Some(m) = number.captures(&news) {
         return call("totals", &json!({"type": "write", "path": "total.txt", "bytes": format!("{}\n", &m[1])}));
+    }
+    if news.contains("[from clock") {
+        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": [".fantastic/hour.py"]}));
     }
     DONE.to_string()
 }
@@ -141,7 +159,8 @@ async fn run_case(env: &Env, case: &Case) -> Result<Ran> {
             Some(steps.get(i).cloned().unwrap_or_else(|| DONE.to_string()))
         });
     }
-    let number = Regex::new(r"<line>(\d{1,3})</line>")?;
+    // the job's output arrives in its exit message (#839): `[exec job N ended] {..., "lines": [{"line": "14", ...}]}`
+    let number = Regex::new(r#"\[exec job \d+ ended\].*?"line":"(\d{1,3})""#)?;
     {
         let py = py.clone();
         h.set_responder(move |body| Some(sub_ai_step(body, &py, &number)));

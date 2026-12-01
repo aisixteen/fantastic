@@ -68,7 +68,7 @@ async fn call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
         .result
 }
 
-/// `start` acks and settles when its job exits (#795): the job it started, as
+/// `start` acks at once with its job (#839): the job it started, as
 /// [`crate::tests::started`] reads it.
 async fn start_call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
     crate::tests::started(kernel, &AgentId::from(id), p).await

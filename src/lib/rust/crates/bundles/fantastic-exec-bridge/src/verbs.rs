@@ -128,7 +128,7 @@ fn both() -> Stream {
 #[serde(deny_unknown_fields)]
 pub struct Shutdown {}
 
-/// Spawn a command in the BACKGROUND; its reply comes when it EXITS, as run's: {job_id, status, exit_code, lines}, the last 200 lines. While it runs, status lists it (its job_id for write, stop, tail). The call's own deadline bounds it. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.
+/// Spawn a command in the BACKGROUND and ack at once with {job_id, status: running, pty}. When the job EXITS the caller gets ONE message, `[exec job N ended]` and run's result {job_id, status, exit_code, lines}, the last 200 lines; a caller with no `send` verb, or the operator, gets none. While it runs, use its job_id with status, tail, grep, write, stop, or cancel. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Start {
@@ -156,7 +156,7 @@ impl JsonSchema for Start {
         props.insert("args".into(), serde_json::json!({
             "type": "array", "items": {"type": "string"}, "description": "Its arguments, one item each.",
         }));
-        command_or_pty(gen, "Spawn a command in the BACKGROUND; its reply comes when it EXITS, as run's: {job_id, status, exit_code, lines}, the last 200 lines. While it runs, status lists it (its job_id for write, stop, tail). The call's own deadline bounds it. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.", props)
+        command_or_pty(gen, "Spawn a command in the BACKGROUND and ack at once with {job_id, status: running, pty}. When the job EXITS the caller gets ONE message, `[exec job N ended]` and run's result {job_id, status, exit_code, lines}, the last 200 lines; a caller with no `send` verb, or the operator, gets none. While it runs, use its job_id with status, tail, grep, write, stop, or cancel. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.", props)
     }
 }
 

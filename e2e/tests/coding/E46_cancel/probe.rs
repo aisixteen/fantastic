@@ -74,23 +74,9 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     // cancel as itself: an honest `{cancelled: false}`, not a refusal, and the job runs
     // on; `rest`, whose tree holds it, cancels it.
     rig.exec_agent("bg_runner", &rig.cwd(), &[allowed], &description, None).await?;
-    // `start` settles when its job EXITS (#795): it goes out as a task, and the job is the
-    // one `status` lists
-    let start = rig.call("bg_runner", json!({"type": "start", "command": interp, "args": ["-c", "import time; time.sleep(60)"]}));
-    tokio::pin!(start);
-    let (mut job, mut start_done) = (None, None);
-    for _ in 0..100 {
-        tokio::select! {
-            r = &mut start, if start_done.is_none() => { start_done = Some(r); }
-            () = tokio::time::sleep(Duration::from_millis(50)) => {}
-        }
-        let jobs = rig.call("bg_runner", json!({"type": "status"})).await?["jobs"].as_array().cloned().unwrap_or_default();
-        if !jobs.is_empty() || start_done.is_some() {
-            job = jobs.first().map(|j| j["job_id"].clone());
-            break;
-        }
-    }
-    let job = job.ok_or_else(|| format!("bg_runner start: {}", start_done.map_or_else(|| "no job listed".to_string(), |r| format!("{r:?}"))))?;
+    // `start` acks at once with the job id (#839)
+    let started = rig.call("bg_runner", json!({"type": "start", "command": interp, "args": ["-c", "import time; time.sleep(60)"]})).await?;
+    let job = started.get("job_id").cloned().ok_or_else(|| format!("bg_runner start: {started}"))?;
     probe_agent(k, "ai_hand", None, Some(&conn.id)).await?;
     let out = relay(k, "ai_hand", "kernel", json!({"type": "cancel", "task_id": job})).await?;
     if out != json!({"cancelled": false, "killed": []}) {

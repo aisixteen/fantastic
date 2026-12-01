@@ -38,6 +38,7 @@ use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{lines, oslayer, Result};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "ai_drive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
@@ -186,11 +187,19 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     c.need(r.capped.starts_with("RUNAWAY PASS — pass failed:"), format!("4: a failed pass cuts the run: {:?}", r.capped));
     c.need(r.passes == 0, format!("4: no pass ever landed: {}", r.passes));
 
-    // 6 · a job the AI started holds the chain: `start` settles when the job exits, so
-    // the AI's pass ends with its job still in `ps`, and 30 s of idle must not end it
+    // 6 · a job the AI started holds the chain: `start` acks at once, so the AI's pass
+    // ends with its job still in `ps` (a task of the runner, parent the `start`), and 30 s
+    // of idle must not end it; the job's exit then arrives as a message that wakes the AI
     println!("\n── 6 · a job the AI started holds the chain ──");
     let start = send_call("job_runner", "<type>start</type><command>sleep</command><args><item>40</item></args>");
-    let m = model(move |n| if n == 0 { start.clone() } else { DONE_CALL.to_string() }).await?;
+    // when each model call was made: the second is the ack's wake, the third the exit message's
+    let asked: Arc<Mutex<Vec<std::time::Instant>>> = Arc::default();
+    let log = Arc::clone(&asked);
+    let m = model(move |n| {
+        log.lock().expect("asked").push(std::time::Instant::now());
+        if n == 0 { start.clone() } else { DONE_CALL.to_string() }
+    })
+    .await?;
     let mut can = Map::new();
     can.insert("files".into(), lines::all());
     let mut conn = connect(k, &Backend::scripted(&m.url(), MODEL), ConnectOpts { can, agent_id: Some("ai_job".into()), limits: Some(limits(40, 32)), record: Map::new() }).await?;
@@ -207,6 +216,12 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     conn.close();
     c.need(t.elapsed().as_secs() >= 40, format!("6: the chain outlived its job ({}s): {capped}", t.elapsed().as_secs()));
     c.need(capped.starts_with("CHAIN ENDED") && capped.contains("(the model called done)"), format!("6: it ended on done: {capped}"));
+    // the ack wakes the AI at once (its next pass, long before the 40 s job ends); the exit
+    // message wakes it again once the job is over
+    let at = asked.lock().expect("asked").clone();
+    let gap = |i: usize| at.get(i).map(|x| x.duration_since(at[0]).as_secs_f64());
+    c.need(gap(1).is_some_and(|g| g < 15.0), format!("6: the ack woke the AI before the job ended: second model call at {:?}s", gap(1)));
+    c.need(gap(2).is_some_and(|g| g >= 38.0), format!("6: the exit message woke the AI after the job ended: third model call at {:?}s", gap(2)));
     Ok(())
 }
 
