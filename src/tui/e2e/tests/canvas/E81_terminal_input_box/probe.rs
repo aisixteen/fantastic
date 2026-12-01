@@ -29,12 +29,11 @@ while True:
         f.write(b)
 "#;
 const CELL: &str = "cell_rec";
-const BACKEND: &str = "exec_bridge_rec";
 const TYPED: &str = "MACHINE AGAIN TWO";
 const COMMIT: &str = "SEVEN EIGHT";
 
 fn boxsel() -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .xterm-helper-textarea')")
+    format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .frame-body').shadowRoot.querySelector('.xterm-helper-textarea')")
 }
 
 fn ready() -> String {
@@ -88,18 +87,21 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     rig.close_page(pg).await
 }
 
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("rec.py"), format!("{}{REC_BODY}", raw_tty_py()))?;
-    let (cell, hosts) = term_cell(CELL, BACKEND, "rec.py", [40, 40, 600, 300]);
     let log = rig.proj.join("keys.log");
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[cell], &hosts, false).await?;
+        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
+        let (cell, argv) = term_cell(CELL, "rec.py", [40, 40, 600, 300]);
+        rig.init(&[cell], &[], false).await?;
+        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &log, &mut r, &mut info).await
     }
     .await;

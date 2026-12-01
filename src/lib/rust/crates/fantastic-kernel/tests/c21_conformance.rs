@@ -6,9 +6,9 @@
 //! wire-visible contract is decidable from outside, so asserting it once as
 //! DATA beats asserting it four times in four languages.
 //!
-//! The corpus is JSON so every runtime reads it with what it already has (the
-//! ts kernel ships zero runtime deps); JSON is also valid YAML, so a yaml
-//! parser reads it unchanged.
+//! The corpus is JSON so every runtime reads it with what it already has
+//! (serde_json in Rust); JSON is also valid YAML, so a yaml parser reads it
+//! unchanged.
 
 use async_trait::async_trait;
 use fantastic_kernel::{Agent, AgentId, Handler, Item, Kernel, Reply};

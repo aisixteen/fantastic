@@ -412,14 +412,11 @@ fn the_scan_finds_keys_rows_and_absolute_paths() {
 
 // ---- OWNED FILES BEYOND THE DIRECTIVE (#268) ----
 
-fn folder_tree(view: Value) -> Vec<AgentRecord> {
+fn folder_tree() -> Vec<AgentRecord> {
     let mut recs = tree(json!({}), json!({}), json!({}));
     for r in &mut recs {
         if r.id == "a" || r.id == "b" {
             r.handler_module = Some("py_ab12".into());
-        }
-        if r.id == "a" {
-            r.meta.insert("view".into(), view.clone());
         }
     }
     recs
@@ -435,7 +432,7 @@ fn py_files(hm: &str) -> Vec<BundleFile> {
             "bundle.yaml".into(),
             Ok("base: py_agent\nsentence: x\n".into()),
         ),
-        ("panel.html".into(), Ok("<p>panel</p>".into())),
+        ("renderer.js".into(), Ok("export function mount(ctx) {}\n".into())),
     ]
 }
 
@@ -444,29 +441,11 @@ fn export_with(recs: &[AgentRecord], rb: &dyn Fn(&str) -> Vec<BundleFile>) -> Ex
 }
 
 #[test]
-fn view_bytes_body_is_exported_beside_the_blueprint() {
-    let recs = folder_tree(json!({"kind": "html", "bytes": "<p>hi</p>", "calls": ["a"]}));
-    let ex = export_with(&recs, &no_bundle);
-    assert!(
-        ex.files
-            .contains(&("a/view.html".to_string(), "<p>hi</p>".to_string())),
-        "{:?}",
-        ex.files
-    );
-    let d = doc(&ex);
-    let v = &find(&d, "a").unwrap()["view"];
-    assert_eq!(v["bytes_file"], "a/view.html");
-    assert!(v.get("bytes").is_none(), "no inline body: {}", ex.yaml);
-    assert_eq!(v["calls"], json!(["a"]));
-    assert_eq!(v["kind"], "html");
-}
-
-#[test]
 fn folder_bundle_files_are_exported_once_per_bundle_and_marked_as_code() {
-    let recs = folder_tree(json!({}));
+    let recs = folder_tree();
     let ex = export_with(&recs, &py_files);
     let paths: Vec<&str> = ex.files.iter().map(|(p, _)| p.as_str()).collect();
-    for f in ["agent.py", "bundle.yaml", "panel.html"] {
+    for f in ["agent.py", "bundle.yaml", "renderer.js"] {
         let want = format!("bundles/py_ab12/{f}");
         assert_eq!(paths.iter().filter(|p| **p == want).count(), 1, "{paths:?}");
         assert!(ex.code.contains(&want), "{:?}", ex.code);
@@ -482,16 +461,8 @@ fn folder_bundle_files_are_exported_once_per_bundle_and_marked_as_code() {
 }
 
 #[test]
-fn view_file_is_code_and_listed_in_code() {
-    let recs = folder_tree(json!({"kind": "html", "bytes": "<b>x</b>"}));
-    let ex = export_with(&recs, &no_bundle);
-    assert_eq!(ex.code, vec!["a/view.html".to_string()]);
-    assert!(ex.yaml.contains("# code: a/view.html\n"), "{}", ex.yaml);
-}
-
-#[test]
 fn unreadable_or_oversized_bundle_files_are_noted_not_written() {
-    let recs = folder_tree(json!({}));
+    let recs = folder_tree();
     let big = "x".repeat(MAX_FILE + 1);
     let rb = move |hm: &str| -> Vec<BundleFile> {
         if hm != "py_ab12" {
@@ -526,7 +497,7 @@ fn unreadable_or_oversized_bundle_files_are_noted_not_written() {
 
 #[test]
 fn owned_files_leave_the_blueprint_free_of_secrets_and_absolute_paths() {
-    let recs = folder_tree(json!({"kind": "html", "bytes": "<p>hi</p>"}));
+    let recs = folder_tree();
     let ex = export_with(&recs, &py_files);
     let d = std::env::temp_dir().join(format!("fu-owned-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -538,17 +509,12 @@ fn owned_files_leave_the_blueprint_free_of_secrets_and_absolute_paths() {
         std::fs::write(p, text).unwrap();
     }
     assert!(scan_secrets(&d).is_empty(), "{:?}", scan_secrets(&d));
-    assert!(
-        !ex.yaml.contains("<p>hi</p>"),
-        "no inline body: {}",
-        ex.yaml
-    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
 fn an_sk_token_inside_an_exported_code_file_is_found_by_the_scan() {
-    let recs = folder_tree(json!({}));
+    let recs = folder_tree();
     let rb = |hm: &str| -> Vec<BundleFile> {
         if hm != "py_ab12" {
             return Vec::new();

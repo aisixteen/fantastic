@@ -136,14 +136,20 @@ impl Handler for FileBundle {
         verbs::VERBS
     }
 
-    /// A VIEW answers verbs of its own beside the bridge's (`watch`, and for a
-    /// folder `reveal`); every other record has none.
+    /// A VIEW answers verbs of its own beside the bridge's (`watch`, for a folder
+    /// `reveal`, and `web_call`); every other record has none.
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
         views::dynamic_verbs(&agent.record().meta)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// A VIEW is drawn by its renderer (`file_renderer.js`, for its kind and path); a
+    /// bridge has none (the canvas shows its name).
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        views::renderer(record)
     }
 
     async fn handle(

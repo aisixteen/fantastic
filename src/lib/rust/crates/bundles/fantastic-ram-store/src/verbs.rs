@@ -188,6 +188,9 @@ pub struct CopyRows {
     pub ids: Option<Vec<i64>>,
 }
 
+/// The web side: its renderer's `agent.call(payload)`.
+pub use fantastic_kernel::declared::web::WebCall;
+
 fantastic_kernel::verbs! {
     "append" => Append,
     "read" => Read,
@@ -198,4 +201,5 @@ fantastic_kernel::verbs! {
     "put_bytes" => PutBytes,
     "get_bytes" => GetBytes,
     "copy" => CopyRows,
+    "web_call" => WebCall,
 }

@@ -11,7 +11,7 @@ use serde::Deserialize;
 pub struct Record {
     /// A SESSION loader serves a sub-namespace: its disk folder (`@state`, `@self`, or a path); absent, its own address.
     pub root: Option<String>,
-    /// `false` runs no auto-flush loop: the loader serves only the verbs (a page kernel's loader).
+    /// `false` runs no auto-flush loop: the loader serves only the verbs.
     pub watch: Option<bool>,
 }
 

@@ -1,31 +1,29 @@
-import { Host } from "../../lib.ts";
-import type { Kernel, Payload } from "../../lib.ts";
 import { skinNow } from "../skin/apply.ts";
 import type { ColorValue } from "../skin/tokens.ts";
 import { worldAt } from "../files/drag.ts";
 import type { ViewPose } from "../files/drag.ts";
 
-// The canvas WebGL host — ported from canvas_webapp/index.html's GL scaffolding.
-// A shared THREE renderer/scene/camera (locked to the canvas pan/zoom) hosting
-// one THREE.Group per GL member. Each member's `get_gl_view` source runs in its
-// own group via new Function(THREE, scene, t, onFrame, cleanup) — `scene` is
-// the per-view group (the GL analogue of an iframe), so a view can be disposed +
-// recompiled in place without touching siblings. The source `t` is a shim over
-// the bridge (call/emit/subscribeState) so backend GL sources (telemetry_pane,
-// operator gl_agents) run unchanged. three is vendored + lazily imported.
-//
-// Each view's `t` is ITS OWN, like an html panel's connector: `t.agent_id` is
-// the view's id, `t.emit(target, payload)` goes out AS THE VIEW (a local agent
-// gets it through the page kernel, gated by the view's `can_call` and the
-// target's `callable_by`; anything else crosses the bridge), and
-// `t.onMessage(cb)` receives what is emitted TO the view.
+// The canvas WebGL host: a shared THREE renderer/scene/camera (locked to the
+// canvas pan/zoom) hosting one THREE.Group per GL part. The canvas's background
+// is one part (its source, the canvas state's `bg.source`, runs as
+// new Function(THREE, scene, t, onFrame, cleanup)); a renderer adds its own part
+// with `ctx.page.gl(ctx, fn)` — `fn` runs with the same five arguments, `scene`
+// being its own group, so a part is disposed and remade in place without touching
+// the others. `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its
+// `web_call`), `t.on(fn)` (its events) and `t.bus` (the page bus). three is
+// vendored and lazily imported.
 
 export interface GlView {
   source: string;
 }
+/** A part's code: what a `source` string compiles to, or a renderer's own function. */
+export type GlPart = (three: unknown, scene: unknown, t: unknown, onFrame: (cb: (time: number) => void, opt?: { hz?: number }) => void, cleanup: Array<() => void>) => void;
+
 export interface GlHost {
+  /** a part from source text (the background) */
   installView(agentId: string, view: GlView): void;
-  updateView(agentId: string): Promise<void>;
+  /** a renderer's part: `fn` with its own `t` */
+  installPart(key: string, fn: GlPart, t: Record<string, unknown>): void;
   removeView(agentId: string): void;
   hasView(agentId: string): boolean;
   /** remove every GL view whose id isn't in `keep`. */
@@ -61,13 +59,8 @@ export async function createGlHost(opts: {
   view: { z: number; ox: number; oy: number };
   /** the canvas element's box, read at each camera change: the world starts at its top-left corner */
   box: () => { left: number; top: number };
-  host: Host;
-  /** the page kernel: each view emits as itself and hears its own inbox */
-  kernel: Kernel;
-  selfId: string;
-  fetchSource: (agentId: string) => Promise<GlView | null>;
 }): Promise<GlHost> {
-  const { bg, view, box, host, kernel, selfId, fetchSource } = opts;
+  const { bg, view, box } = opts;
   const THREE = (await import("three")) as Record<string, unknown> & {
     WebGLRenderer: new (o: unknown) => any;
     Scene: new () => any;
@@ -107,30 +100,6 @@ export async function createGlHost(opts: {
     if (raf === 0) raf = requestAnimationFrame(frame);
   }
 
-  // a minimal transport shim for GL sources (call/emit/subscribeState + a
-  // local bus). The old `t.on`/`t.watch` global-dispatch isn't used by the
-  // backend GL sources (telemetry drives off subscribeState); covered if needed.
-  const localBusListeners = new Map<string, Set<(d: unknown) => void>>();
-  const sourceT = {
-    agent_id: selfId,
-    call: (target: string, payload: Record<string, unknown>) => host.call(target, payload as never),
-    emit: (target: string, payload: Record<string, unknown>) => host.emit(target, payload as never),
-    subscribeState: (handler: (frame: Record<string, unknown>) => void) => host.subscribeState(handler),
-    bus: {
-      broadcast: (d: { type?: string }) => {
-        const ls = d.type ? localBusListeners.get(d.type) : undefined;
-        if (ls) for (const l of ls) l(d);
-      },
-      send: (_target: string, d: { type?: string }) => sourceT.bus.broadcast(d),
-      on: (type: string, handler: (d: unknown) => void) => {
-        const set = localBusListeners.get(type) ?? new Set();
-        set.add(handler);
-        localBusListeners.set(type, set);
-        return () => set.delete(handler);
-      },
-    },
-  };
-
   function disposeObject3D(o: any): void {
     o.traverse((n: any) => {
       if (n.geometry) {
@@ -162,35 +131,13 @@ export async function createGlHost(opts: {
     });
   }
 
-  function mountSource(agentId: string, gv: GlView): ViewEntry | null {
+  function mountPart(agentId: string, fn: GlPart, t: Record<string, unknown>): ViewEntry | null {
     const group = new THREE.Group();
     scene.add(group);
     const cleanup: Array<() => void> = [];
     const cbs = new Set<FrameCb>();
     frameCbs.set(agentId, cbs);
     try {
-      // eslint-disable-next-line @typescript-eslint/no-implied-eval
-      const fn = new Function("THREE", "scene", "t", "onFrame", "cleanup", gv.source) as (
-        three: unknown,
-        sceneGroup: unknown,
-        t: unknown,
-        onFrame: (cb: (time: number) => void, opt?: { hz?: number }) => void,
-        cleanupArr: Array<() => void>,
-      ) => void;
-      const t = {
-        ...sourceT,
-        agent_id: agentId,
-        // AS THE AGENT: through its own handler (`panel_relay.ts`) — gated by
-        // its `can_call`, dropped when denied
-        emit: (target: string, payload: Record<string, unknown>): void => {
-          void kernel.send([{ target: agentId, payload: { type: "panel_emit", target, payload } as unknown as Payload }]);
-        },
-        onMessage: (cb: (payload: Payload) => void): (() => void) => {
-          const off = kernel.onInbox(agentId, cb);
-          cleanup.push(off);
-          return off;
-        },
-      };
       fn(THREE, group, t, (cb, opt) => {
         const hz = typeof opt?.hz === "number" && opt.hz > 0 ? opt.hz : undefined;
         cbs.add({ fn: cb, hz, last: -Infinity });
@@ -202,9 +149,26 @@ export async function createGlHost(opts: {
       return entry;
     } catch (e) {
       console.error("[gl] mount failed for", agentId, ":", e);
+      for (const c of cleanup) {
+        try {
+          c();
+        } catch {
+          /* best effort */
+        }
+      }
       scene.remove(group);
       disposeObject3D(group);
       frameCbs.delete(agentId);
+      return null;
+    }
+  }
+
+  function compile(gv: GlView): GlPart | null {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      return new Function("THREE", "scene", "t", "onFrame", "cleanup", gv.source) as GlPart;
+    } catch (e) {
+      console.error("[gl] a source did not compile:", e);
       return null;
     }
   }
@@ -283,27 +247,18 @@ export async function createGlHost(opts: {
     installView(agentId, gv) {
       if (views.has(agentId)) return;
       if (!gv || typeof gv.source !== "string" || !gv.source) return;
-      if (mountSource(agentId, gv)) host.on(agentId, "gl_source_changed", () => void api.updateView(agentId));
+      const fn = compile(gv);
+      if (fn !== null) mountPart(agentId, fn, { agent_id: agentId });
     },
-    async updateView(agentId) {
-      if (!views.has(agentId)) return;
-      const gv = await fetchSource(agentId);
-      if (!gv || typeof gv.source !== "string" || !gv.source) return;
-      teardown(agentId);
-      mountSource(agentId, gv);
+    installPart(key, fn, t) {
+      if (views.has(key)) teardown(key);
+      mountPart(key, fn, t);
     },
     removeView(agentId) {
-      if (!views.has(agentId)) return;
       teardown(agentId);
-      host.unwatch(agentId);
     },
     prune(keep) {
-      for (const id of [...views.keys()]) {
-        if (!keep.has(id)) {
-          teardown(id);
-          host.unwatch(id);
-        }
-      }
+      for (const id of [...views.keys()]) if (!keep.has(id)) teardown(id);
     },
     applyCamera,
     rendered: () =>

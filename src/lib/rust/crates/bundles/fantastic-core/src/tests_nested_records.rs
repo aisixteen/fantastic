@@ -78,17 +78,17 @@ async fn call_as(k: &Arc<Kernel>, who: &str, target: &str, payload: Value) -> Va
     .result
 }
 
-/// `wws` (the owning leg) with the session loader `web_loader` under it, and a
+/// `wws` (the owning leg) with the loader `sub_loader` under it, and a
 /// sibling leg `rest_leg` granted to call the loader.
 async fn setup(k: &Arc<Kernel>, tmp: &TempDir) {
     let root = k.root().expect("root").id.0.clone();
     for rec in [
         // the loader is the owning leg's child (by position); the line names its verbs
         json!({"id": "wws", "handler_module": LEG, "parent_id": root,
-               "can": {"web_loader": {"call": ["persist_record", "forget_record", "load_tree"]}}}),
+               "can": {"sub_loader": {"call": ["persist_record", "forget_record", "load_tree"]}}}),
         json!({"id": "rest_leg", "handler_module": LEG, "parent_id": root,
-               "can": {"web_loader": {"call": ["*"]}}}),
-        json!({"id": "web_loader", "handler_module": HANDLER_MODULE, "parent_id": "wws",
+               "can": {"sub_loader": {"call": ["*"]}}}),
+        json!({"id": "sub_loader", "handler_module": HANDLER_MODULE, "parent_id": "wws",
                "root": web_root(tmp).to_string_lossy(), "watch": false}),
     ] {
         let mut p = json!({"type": "create_agent"});
@@ -104,7 +104,7 @@ async fn persist(k: &Arc<Kernel>, who: &str, rid: &str, parent: &str) -> Value {
     call_as(
         k,
         who,
-        "web_loader",
+        "sub_loader",
         json!({"type": "persist_record", "record": {"id": rid, "parent_id": parent}}),
     )
     .await
@@ -116,7 +116,7 @@ async fn the_owning_leg_persists_records_nested_under_a_federated_record() {
     let k = booted_with_legs(&tmp);
     setup(&k, &tmp).await;
     assert_eq!(
-        persist(&k, "wws", "canvas", "web_loader").await,
+        persist(&k, "wws", "canvas", "sub_loader").await,
         json!({"ok": true})
     );
     assert_eq!(
@@ -133,7 +133,7 @@ async fn the_owning_leg_persists_records_nested_under_a_federated_record() {
             .is_file(),
         "a 2-level nested record lands under its real parents"
     );
-    let tree = call(&k, "web_loader", json!({"type": "load_tree"})).await;
+    let tree = call(&k, "sub_loader", json!({"type": "load_tree"})).await;
     let parents: HashMap<String, Value> = tree["records"]
         .as_array()
         .expect("records")
@@ -156,7 +156,7 @@ async fn a_granted_sibling_writes_the_nested_records() {
     let tmp = TempDir::new().unwrap();
     let k = booted_with_legs(&tmp);
     setup(&k, &tmp).await;
-    persist(&k, "wws", "canvas", "web_loader").await;
+    persist(&k, "wws", "canvas", "sub_loader").await;
     persist(&k, "wws", "terminal_view", "canvas").await;
     let r = persist(&k, "rest_leg", "extra", "terminal_view").await;
     assert_eq!(r, json!({"ok": true}), "{r}");
@@ -166,7 +166,7 @@ async fn a_granted_sibling_writes_the_nested_records() {
     let r = call_as(
         &k,
         "rest_leg",
-        "web_loader",
+        "sub_loader",
         json!({"type": "forget_record", "id": "terminal_view", "parent_id": "canvas"}),
     )
     .await;
@@ -183,7 +183,7 @@ async fn an_existing_record_is_placed_by_its_position_not_the_payload() {
     let tmp = TempDir::new().unwrap();
     let k = booted_with_legs(&tmp);
     setup(&k, &tmp).await;
-    persist(&k, "wws", "canvas", "web_loader").await;
+    persist(&k, "wws", "canvas", "sub_loader").await;
     persist(&k, "wws", "terminal_view", "canvas").await;
     let r = persist(&k, "rest_leg", "terminal_view", "rest_leg").await;
     assert_eq!(r, json!({"ok": true}), "{r}");
@@ -198,13 +198,13 @@ async fn forget_record_removes_a_nested_record_where_it_is() {
     let tmp = TempDir::new().unwrap();
     let k = booted_with_legs(&tmp);
     setup(&k, &tmp).await;
-    persist(&k, "wws", "canvas", "web_loader").await;
+    persist(&k, "wws", "canvas", "sub_loader").await;
     persist(&k, "wws", "terminal_view", "canvas").await;
     persist(&k, "wws", "deep", "terminal_view").await;
     let r = call_as(
         &k,
         "wws",
-        "web_loader",
+        "sub_loader",
         json!({"type": "forget_record", "id": "deep"}),
     )
     .await;

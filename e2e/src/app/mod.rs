@@ -2,25 +2,62 @@
 //! `fantastic-e2e` subcommands (they are not suite tests: CI runs them on the app it
 //! just built or installed, on every OS):
 //!
-//! * [`e2e`] — `app-e2e --app <fantastic-app>`: the built app on a throwaway home, end to
-//!   end. Linux drives the window with WebDriver (`tauri-driver`
-//!   over WebKitWebDriver, [`crate::webdriver`]); macOS and Windows launch the app as a
-//!   plain process and ask the home through its socket;
-//! * [`smoke`] — `app-smoke --root <dir> -- <command>`: an INSTALLED app boots its
-//!   kernel and its bundled sidecar starts a canvas (`src/app/e2e/smoke.py`).
+//! * [`e2e`] — `app-e2e --app <fantastic-app>`: the built app on a canvas the driver
+//!   starts with the CLI beside it, end to end. Linux drives the window with WebDriver
+//!   (`tauri-driver` over WebKitWebDriver, [`crate::webdriver`]); macOS and Windows
+//!   launch the app as a plain process and read its stderr;
+//! * [`smoke`] — `app-smoke --root <dir> -- <command>`: an INSTALLED app opens a canvas
+//!   its bundled CLI serves.
 //!
-//! What both share: the run-file reader, the process helpers (a zombie is not alive), a
-//! bounded `until`, and the loopback `http_ok`.
+//! The app starts no canvas: it opens the one a folder's run file
+//! (`<folder>/.fantastic/cli/canvas.yaml`) names. What both drivers share: the run-file
+//! reader, the canvas start ([`start_canvas`]), the process helpers (a zombie is not
+//! alive), a bounded `until`, and the loopback `http_ok`.
 
 pub mod e2e;
 pub mod smoke;
-
-pub use crate::browser::home_live::{canonical, state_of};
 
 use serde_json::{Map, Value};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// `folder`'s canvas run file (`<folder>/.fantastic/cli/canvas.yaml`), or `None`.
+#[must_use]
+pub fn canvas_run(folder: &Path) -> Option<Map<String, Value>> {
+    flat_yaml(&folder.join(".fantastic").join("cli").join("canvas.yaml"))
+}
+
+/// Start `fantastic canvas` (the CLI `cli`) in `folder` with `FANTASTIC_HOME=home`, its
+/// output in `log`, and wait until its run file names a live pid whose `url` answers 200:
+/// the process and that run file.
+///
+/// # Errors
+/// The spawn failed, or the canvas did not serve within 60 s (the log's tail is in the error).
+pub async fn start_canvas(cli: &Path, folder: &Path, home: &Path, log: &Path) -> crate::Result<(crate::browser::host_proc::Proc, Map<String, Value>)> {
+    let out = std::fs::File::create(log)?;
+    let mut c = tokio::process::Command::new(cli);
+    c.arg("canvas").arg("--statedir").arg(folder.join(".fantastic")).current_dir(folder).env("FANTASTIC_HOME", home);
+    c.stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out);
+    let mut p = crate::browser::host_proc::Proc::spawn(&mut c)?;
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let cell = std::cell::RefCell::new(&mut p);
+    let run = until(
+        &format!("{name}'s canvas run file"),
+        || async {
+            if let Some(code) = cell.borrow_mut().exited() {
+                let text = String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
+                return Err(format!("`fantastic canvas` in {name} exited {code}: {}", text.chars().rev().take(2000).collect::<String>().chars().rev().collect::<String>()).into());
+            }
+            Ok(canvas_run(folder).filter(|r| r.get("pid").and_then(Value::as_u64).is_some_and(|p| u32::try_from(p).is_ok_and(pid_alive))))
+        },
+        60.0,
+    )
+    .await?;
+    let url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    until(&format!("{name}'s canvas {url} answers 200"), || async { Ok(http_ok(&url).await.then_some(())) }, 30.0).await?;
+    Ok((p, run))
+}
 
 /// A flat `key: value` YAML file (a run file), or `None` while it is absent. A value of
 /// digits is a number, a quoted one is unquoted; indented, comment and list lines are skipped.

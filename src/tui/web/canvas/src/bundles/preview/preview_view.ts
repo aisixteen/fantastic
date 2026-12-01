@@ -1,24 +1,28 @@
 import { agentChain, kindOf, metaOf, noViewHandler, trail } from "./header_model.ts";
-import type { Payload } from "../../lib.ts";
-import type { ViewBundle, ViewContext, ViewHandle } from "../view.ts";
 import { onMac } from "../canvas/viewer.ts";
-import { bindCellToView, fileGrant, readBytes, release, routedBridge, said, sharedHub } from "../files/file_bridge.ts";
+import { WatchHub, agentBridge, agentChanges, readBytes, said } from "../files/file_bridge.ts";
 import { agentIndex, ensureWalker, filesDeps, onRender, onSelection, selection } from "../files/files_deps.ts";
+import type { Mounted } from "../files/files_deps.ts";
+import type { RendererCtx, ServiceOptions, Unmount } from "../../client/renderers.ts";
 import { extOf, HIGHLIGHT_MAX, human, PAGE } from "./preview_model.ts";
 import { lineDiff } from "./diff.ts";
 import { langOf, tokens } from "./highlight.ts";
 import { dirOf, parseMarkdown, renderMarkdown } from "./markdown.ts";
-import { PreviewController, previews } from "./preview_controller.ts";
+import { PreviewController } from "./preview_controller.ts";
 import type { PreviewMeta } from "./preview_controller.ts";
 import { ensurePreviewStyle } from "./styles.ts";
 
-// THE PREVIEWER, as a cell (#106): a file or the live agent. It follows the file
-// tree's selection or is pinned to one path, shows text highlighted (and live from
-// disk), Markdown rendered, images and PDF drawn, and edits text through the file
-// bridge with the conflict made loud. `preview_controller.ts` holds the state and
-// the verbs; this draws them.
-
-export const PREVIEW_VIEW = "preview_view.ts";
+// THE PREVIEWER as a page service (`ctx.page.preview(ctx, o)`, waves §7): a file
+// agent's renderer (`file_bridge.tools`, `view: file`) gets a file or the live agent
+// drawn in its shadow root. It follows the file tree's selection or is pinned to
+// one path, shows text highlighted (and live from disk), Markdown rendered, images
+// and PDF drawn, and edits text with the conflict made loud. Every read, write and
+// watch is the renderer's own agent's `web_call`. `preview_controller.ts` holds the
+// state; this draws it.
+//
+//   o.pinned    the path it shows (absent: it follows the file tree's selection)
+//   o.state     a {follow, pinned, mode, path} to bring back
+//   o.persist   called with that state whenever it changes (the renderer keeps it)
 
 const MIME: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
@@ -49,35 +53,29 @@ function highlighted(src: string, name: string, into: HTMLElement): void {
 
 const gutterOf = (text: string): string => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
 
-export const previewView: ViewBundle = {
-  handles: [PREVIEW_VIEW],
-  grants: () => fileGrant(),
-  mount(ctx: ViewContext): ViewHandle {
+export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount {
     const d = filesDeps("preview_view");
-    ensurePreviewStyle();
-    const bridge = routedBridge(ctx.kernel);
+    ensurePreviewStyle(ctx.body);
+    const bridge = agentBridge(ctx.agent);
     ensureWalker(bridge);
-    // a preview opened on a file agent (#150) is that agent's view: its file is served by it
-    const fileAgent = (ctx.record ?? {})["view_agent"];
-    const pinnedPath = (ctx.record ?? {})["pinned"];
+    const saved = (o["state"] ?? {}) as Partial<PreviewMeta>;
+    const pinnedPath = typeof o["pinned"] === "string" ? o["pinned"] : saved.pinned;
+    const persist = typeof o["persist"] === "function" ? (o["persist"] as (m: PreviewMeta) => void) : () => {};
     const mac = onMac();
     const ctl = new PreviewController({
       bridge,
-      hub: sharedHub(ctx.kernel),
-      selfId: ctx.selfId,
+      hub: new WatchHub(bridge, agentChanges(ctx.agent)),
+      selfId: ctx.id,
       index: agentIndex,
-      persist: (m) => {
-        ctx.kernel.updateMeta(ctx.selfId, m as unknown as Payload);
-      },
+      persist,
       selection,
     });
-    previews.set(ctx.selfId, ctl);
-    ctl.restore((ctx.record ?? {}) as Partial<PreviewMeta>);
+    ctl.restore({ ...saved, ...(typeof pinnedPath === "string" ? { pinned: pinnedPath } : {}) });
 
     const el = document.createElement("div");
     el.className = "preview-view";
     el.innerHTML = `<div class="pv-bar"><span class="pv-title"></span><span class="pv-kind"></span></div><div class="pv-head"><span class="pv-glyph" aria-hidden="true"></span><h1 class="pv-name"></h1><span class="pv-meta"></span></div><div class="pv-note" role="status" hidden></div><div class="pv-conflict" role="alert" hidden></div><div class="pv-body"></div>`;
-    ctx.mount.appendChild(el);
+    ctx.body.appendChild(el);
     const bar = el.querySelector(".pv-bar") as HTMLElement;
     const title = el.querySelector(".pv-title") as HTMLElement;
     const kind = el.querySelector(".pv-kind") as HTMLElement;
@@ -91,7 +89,7 @@ export const previewView: ViewBundle = {
 
     let localNote: string | null = null;
     let blobUrls: string[] = [];
-    let agentHandle: ViewHandle | null = null;
+    let agentHandle: Mounted | null = null;
     let bodyKey = "";
     let input: HTMLTextAreaElement | null = null;
     let rePaint: (() => void) | null = null;
@@ -458,7 +456,7 @@ export const previewView: ViewBundle = {
           body.replaceChildren(host);
           // the preview moved on while it mounted
           const moved = () => ctl.content.k !== "agent" || ctl.agent !== mine || !host.isConnected;
-          void d.mountAgentView(mine, host, `${ctx.selfId}:${mine}`).then(
+          void d.mountAgentView(mine, host, `${ctx.id}:${mine}`).then(
             (h) => {
               if (moved()) h.unmount();
               else agentHandle = h;
@@ -515,36 +513,19 @@ export const previewView: ViewBundle = {
       } else rePaint?.();
     };
 
-    // A pinned preview is its file's view: bound now (a saved `view_agent` serves it again;
-    // one saved before views gets the view of its file). Its first read waits for that, and a
-    // refusal is said in the cell, which stays open.
-    const bound =
-      typeof pinnedPath === "string"
-        ? bindCellToView(ctx.kernel, "file", pinnedPath, typeof fileAgent === "string" ? fileAgent : undefined, (view) => {
-            ctx.kernel.updateMeta(ctx.selfId, { view_agent: view } as unknown as Payload);
-          }, ctx.selfId).then((b) => {
-            if (!b.ok) say(`${said(b.refusal)} — this preview is not its file's view`);
-          })
-        : Promise.resolve();
-
     ctl.onChange(draw);
     const offRender = onRender(draw);
     const offSel = onSelection(() => {
       if ("follow" in ctl.binding) void ctl.refresh();
     });
     draw();
-    void bound.then(() => ctl.refresh());
+    void ctl.refresh();
 
-    return {
-      unmount(): void {
-        offSel();
-        offRender();
-        ctl.dispose();
-        if (typeof pinnedPath === "string") release(ctx.kernel, pinnedPath, ctx.selfId);
-        previews.delete(ctx.selfId);
-        freeBody();
-        el.remove();
-      },
+    return () => {
+      offSel();
+      offRender();
+      ctl.dispose();
+      freeBody();
+      el.remove();
     };
-  },
-};
+}

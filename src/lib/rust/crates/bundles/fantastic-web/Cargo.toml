@@ -47,8 +47,7 @@ fantastic-web-rest = { path = "../fantastic-web-rest" }
 fantastic-file = { path = "../fantastic-file" }
 # `paste_image` over the binary channel, end to end on both wire legs.
 fantastic-exec-bridge = { path = "../fantastic-exec-bridge", features = ["test-support"] }
-# Calls across the legs: a ws_bridge dialing web_ws (and a page kernel's bridge
-# end), the memory store every record lands in, and a credential store.
+# Calls across the legs: a ws_bridge dialing web_ws, the memory store every record lands in, and a credential store.
 fantastic-ram-store = { path = "../fantastic-ram-store" }
 # The two-way bridge (#476): a scripted AI agent — the real ai_core verb table, a
 # canned provider — whose stream a connected kernel watches.

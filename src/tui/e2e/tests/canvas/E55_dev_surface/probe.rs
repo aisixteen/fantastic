@@ -11,6 +11,23 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "dev_surface", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
+/// The chat's own handler: the AI's cell is not one it made.
+const CHAT: &str = "ai_chat.tools";
+/// The seeded exec agent: on the canvas before the AI.
+const SEEDED: &str = "dev";
+
+/// The cells the AI made: the canvas's children that draw with a renderer, the chat and
+/// the seeded `dev` aside (`canvas_state` cells).
+fn made_cells(state: &Value) -> Vec<String> {
+    state["cells"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["has_renderer"] == true && c["handler_module"] != CHAT && c["id"] != SEEDED)
+        .map(|c| c["id"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
 async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<String>, Map<String, Value>)> {
     let rp = rig.page(1900, 1100, &[]).await?;
     // the AI's time: its limit, less what the reactive checks need (≈130 s)
@@ -18,12 +35,7 @@ async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, ask_text, total, quiet).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let made: Vec<String> = rig
-        .cells()
-        .iter()
-        .filter(|c| ["html_agent.ts", "agent_view.ts", "terminal_view.ts"].contains(&c["handler_module"].as_str().unwrap_or("")))
-        .map(|c| c["id"].as_str().unwrap_or("").to_string())
-        .collect();
+    let made = made_cells(&rig.canvas_state("canvas_root").await?);
     let checks = reactive_check(&rp, &rig.proj, port).await?;
     rig.close_page(rp).await?;
     Ok((said, made, checks))
@@ -59,4 +71,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let ok = made.len() >= 2 && checks.values().all(fantastic_e2e::value::truthy);
     let marks: Vec<String> = checks.iter().map(|(k, v)| format!("{k}={}", if fantastic_e2e::value::truthy(v) { "✓" } else { "✗" })).collect();
     Ok(rig.finish(ok, &format!("{} cells · {}", made.len(), marks.join(" "))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_made_cell_draws_and_is_neither_the_chat_nor_dev() {
+        let st = json!({"cells": [{"id": "ctl", "has_renderer": true, "handler_module": "controls"}, {"id": "dev", "has_renderer": true, "handler_module": "exec_bridge.tools"},
+                                  {"id": "ai", "has_renderer": true, "handler_module": CHAT}, {"id": "x", "has_renderer": false, "handler_module": "y"}]});
+        assert_eq!(made_cells(&st), vec!["ctl".to_string()]);
+    }
 }

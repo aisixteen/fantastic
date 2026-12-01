@@ -230,3 +230,33 @@ async fn deleting_the_agent_stops_its_loop() {
     }
     panic!("the loop kept running after on_delete");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_call_suspend_answers_like_suspend() {
+    let fake = Fake::new(Ok(read(81.0)));
+    let k = kernel(&fake).await;
+    settled(&k, true).await;
+    let r = op(&k, "power", json!({"type": "web_call", "payload": {"type": "suspend"}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(r["available"], json!(true), "the state, as `suspend` replies it: {r}");
+    assert_eq!(*fake.calls.lock().unwrap(), vec![Call::Suspend]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn web_call_unknown_type_is_refused() {
+    let fake = Fake::new(Ok(read(81.0)));
+    let k = kernel(&fake).await;
+    settled(&k, true).await;
+    for ty in ["boot", "web_call", "nope"] {
+        let r = op(&k, "power", json!({"type": "web_call", "payload": {"type": ty}})).await;
+        assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
+    }
+    assert!(fake.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_renderer_is_an_es_module_calling_its_own_agent() {
+    let js = fantastic_system_agents::renderer("power").expect("a renderer");
+    assert!(js.contains("export function mount(ctx)") && js.contains("ctx.agent.call(") && js.contains("ctx.agent.on("));
+    assert!(!js.contains("fantastic."));
+}

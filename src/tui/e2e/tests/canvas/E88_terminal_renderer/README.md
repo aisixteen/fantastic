@@ -4,12 +4,15 @@ Phase 7 (#52): a view's terminals draw with the shared WebGL renderer, except
 in WebKitGTK (the app on Linux, GNOME Web), where `auto` uses xterm's DOM
 renderer. WebKitGTK can back WebGL with a slow path that reports no error, so
 it is known by the webview: by the shell's flag
-(`__FANTASTIC_SHELL__.webview`), or else by the user agent. The view's
-`terminal_renderer {name?: auto | webgl | dom}` switches them live.
+(`__FANTASTIC_SHELL__.webview`), or else by the user agent. The canvas's
+`web_call terminal_renderer {value: auto | webgl | dom}` switches them live; the
+choice is the canvas state's `terminal_renderer`, and what draws (`in_use`) is each
+frame body's `dataset.renderer`. The `why` of each answer is open point O10 (kept
+here as written, read from the canvas's answer).
 
-Seeded: 4 terminal cells with their exec agents (E65's `seeds(4)`), each
-running E65's `ticker.py` through its backend's `write`, so 4 terminals stream
-5 lines/s. The host-side jobs are shared by every lane.
+Seeded: 4 terminals, each an exec agent placed under the canvas (E65's `seeds(4)`),
+its login shell started by the operator, each running E65's `ticker.py` through its
+own `write`, so 4 terminals stream 5 lines/s. The host-side jobs are shared by every lane.
 
 THE MEASUREMENT, the same in every lane: `window.__measure(cid, mk)` types
 `: <mk>\r` through xterm's `input` (its `onData`, as typed). Each sample has

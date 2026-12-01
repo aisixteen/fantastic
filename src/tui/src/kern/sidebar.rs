@@ -1,17 +1,21 @@
 //! THE SIDEBAR's agent (`sidebar`): the canvas's left column — the kernels, the agent
-//! tree with each chat's state, what waits for the person, and the project's files — as
-//! ONE html view its `reflect` returns (compiled in, no record field).
+//! tree with each chat's state, what waits for the person, and the project's files — drawn
+//! by ONE renderer (`sidebar_renderer.js`, compiled in, no record field).
 //! THE AGENT IS THE MODEL: from its `boot` it follows the kernel and publishes every
-//! change its tree shows on its own inbox ([`follow`]); its view watches it alone. The
-//! view's other calls are READ verbs on the agents it draws (the `calls` object). Made
-//! under the root by the first-run seed (`blueprint.yaml`).
+//! change its tree shows on its own inbox ([`follow`]); its renderer hears it alone. The
+//! renderer's reads go through the sidebar's `web_call` ([`WEB_TYPES`]), which the sidebar
+//! sends on AS ITSELF, under its own lines: the kernel's reflect, the person's open
+//! questions (`user`), the project's files (`files`). Made under the root by the first-run
+//! seed (`blueprint.yaml`).
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use fantastic_kernel::{AgentId, Kernel};
-use serde_json::{json, Value};
+use fantastic_kernel::declared::web::unknown_web;
+use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG};
+use fantastic_kernel::{AgentId, Item, Kernel};
+use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "sidebar.tools";
@@ -22,22 +26,45 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The canvas's left column as one html view its `reflect` returns: the kernels, the agent tree with each chat's state, what waits for the person, and the project's files. It follows the kernel and publishes each change on its own inbox: tree_changed, status_changed {agent, phase}, line_summary_changed {agent, text, ts}, inquiries_changed {open}, files_changed {path, change}.";
+const MAN: &str = "The canvas's left column, drawn by its renderer: the kernels, the agent tree with each chat's state, what waits for the person, and the project's files. It follows the kernel and publishes each change on its own inbox: tree_changed, status_changed {agent, phase}, line_summary_changed {agent, text, ts}, inquiries_changed {open}, files_changed {path, change}.";
 
-const VIEW: &str = include_str!("sidebar_view.html");
+/// THE RENDERER: the ES module the page mounts in the sidebar's frame.
+const RENDERER: &str = include_str!("sidebar_renderer.js");
 
-/// What the view calls: the root's reflect (its listing folded in), the person's open inquiries, the
-/// project's files (a listing, and a watch on each folder it shows, held by the files agent),
-/// and its OWN agent: its `reflect` (each chat's last phase and latest line, and the files'
-/// root, the project's name) and its events (`watch`) —
-/// the one agent it watches. It reads again only on what the agent publishes, never on a
-/// timer.
-fn calls(id: &str) -> Value {
-    json!({
-        "kernel": ["reflect"],
-        "user": ["inquiries"],
-        "files": ["list", "watch_path", "unwatch_path", "open_view"],
-        id: ["reflect", "watch"],
+/// What the renderer asks through `web_call`, each answered AS THE SIDEBAR: `reflect` (its
+/// own: each chat's last phase and latest line, the files' root), `tree` (the kernel's
+/// `reflect {detail: full}`), `chats` (the kernel's `reflect` of its AI chats' ids),
+/// `inquiries` (the person's open questions, `user`), and `list`, `watch_path`,
+/// `unwatch_path {path}` (the project's files, `files`, which holds one watch per folder
+/// shown). The renderer reads again only on what the sidebar publishes, never on a timer.
+pub const WEB_TYPES: [&str; 7] = ["reflect", "tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
+
+/// Where a renderer's `web_call` of type `ty` goes on, as the sidebar: `(target, payload)`;
+/// `Err` is the refusal (an unknown type, a field the type does not take, a missing `path`).
+/// `reflect` is the sidebar's own and never goes on.
+fn web_target(me: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
+    let takes: &[&str] = match ty {
+        "list" | "watch_path" | "unwatch_path" => &["path"],
+        "tree" | "chats" | "inquiries" => &[],
+        _ => return Err(unknown_web(me.as_str(), ty, &WEB_TYPES)),
+    };
+    if let Some(k) = args.keys().find(|k| !takes.contains(&k.as_str())) {
+        let mut r = refusal_hint(BAD_ARG, format!("web_call {ty}: unknown field {k:?}"), format!("{ty} takes: {}", takes.join(", ")));
+        with(&mut r, "arg", json!(k));
+        return Err(r);
+    }
+    Ok(match ty {
+        "tree" => (AgentId::from("kernel"), json!({"type": "reflect", "detail": "full"})),
+        "chats" => (AgentId::from("kernel"), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})),
+        "inquiries" => (AgentId::from(follow::PERSON), json!({"type": "inquiries"})),
+        _ => {
+            let Some(path) = args.get("path").and_then(Value::as_str) else {
+                let mut r = refusal_hint(MISSING_ARG, format!("web_call {ty}: path is required"), format!("send {{type:'{ty}', path}}"));
+                with(&mut r, "arg", json!("path"));
+                return Err(r);
+            };
+            (AgentId::from(follow::FILES), json!({"type": ty, "path": path}))
+        }
     })
 }
 
@@ -55,10 +82,39 @@ where
         return then(String::new()).await;
     }
     kernel
-        .call_then(fantastic_kernel::Item::new(files, json!({"type": "reflect"})), move |out| async move {
+        .call_then(Item::new(files, json!({"type": "reflect"})), move |out| async move {
             then(out.result.get("root").and_then(Value::as_str).unwrap_or_default().to_string()).await;
         })
         .await;
+}
+
+/// The sidebar's `reflect` (and its renderer's `web_call reflect`): the files agent's root
+/// comes from its own reflect, so this answers when that settles (it defers its settle). The
+/// kernel's own roster read of this agent is a bookkeeping run with no settle to defer: it is
+/// answered at once, with no root (it takes the sentence only).
+async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
+    let answer = |k: &Arc<Kernel>, me: &AgentId, root: String| {
+        json!({
+            "id": me.as_str(),
+            "handler_module": HANDLER_MODULE,
+            "sentence": MAN,
+            "phases": follow::phases(k, me),
+            "line_summaries": follow::lines(k, me),
+            "open": follow::open_questions(k),
+            "files_root": root,
+        })
+    };
+    let (k2, me2) = (Arc::clone(&k), me.clone());
+    let reply = crate::kern::cps::reply_later(kernel, |done| async move {
+        files_root(&k.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
+    })
+    .await;
+    if fantastic_kernel::is_refused(&reply) {
+        answer(kernel, agent_id, String::new())
+    } else {
+        reply
+    }
 }
 
 /// The bundle.
@@ -88,6 +144,11 @@ impl Handler for SidebarBundle {
         &record::RECORD
     }
 
+    /// Drawn by its renderer, compiled in.
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -99,31 +160,30 @@ impl Handler for SidebarBundle {
                 follow::start(kernel, agent_id);
                 Ok(Some(json!({"following": true})))
             }
-            // the files agent's root comes from its own reflect: this one answers
-            // when that settles (it defers its settle). The kernel's own roster read of
-            // this agent is a bookkeeping run with no settle to defer: it is answered at
-            // once, with no root (it takes the sentence only).
-            verbs::Call::Reflect(_) => {
-                let (k, me) = (Arc::clone(kernel), agent_id.clone());
-                let answer = |k: &Arc<Kernel>, me: &AgentId, root: String| {
-                    let id = me.as_str();
-                    json!({
-                        "id": id,
-                        "handler_module": HANDLER_MODULE,
-                        "sentence": MAN,
-                        "phases": follow::phases(k, me),
-                        "line_summaries": follow::lines(k, me),
-                        "open": follow::open_questions(k),
-                        "files_root": root,
-                        "view": {"kind": "html", "bytes": VIEW.replace("{{agent}}", id), "calls": calls(id)},
-                    })
+            verbs::Call::Reflect(_) => Ok(Some(reflect(agent_id, kernel).await)),
+            // THE WEB SIDE: the renderer's reads, its own reflect or sent on as the sidebar;
+            // the onward call's settle answers (#795)
+            verbs::Call::WebCall(w) => {
+                let ty = w.payload.r#type;
+                if ty == "reflect" {
+                    if let Some(k) = w.payload.rest.keys().next() {
+                        let mut r = refusal_hint(BAD_ARG, format!("web_call reflect: unknown field {k:?}"), "reflect takes no field");
+                        with(&mut r, "arg", json!(k));
+                        return Ok(Some(r));
+                    }
+                    return Ok(Some(reflect(agent_id, kernel).await));
+                }
+                let (target, payload) = match web_target(agent_id, &ty, &w.payload.rest) {
+                    Ok(t) => t,
+                    Err(refused) => return Ok(Some(refused)),
                 };
-                let (k2, me2) = (Arc::clone(&k), me.clone());
-                let reply = crate::kern::cps::reply_later(kernel, |done| async move {
-                    files_root(&k.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
-                })
-                .await;
-                Ok(Some(if fantastic_kernel::is_refused(&reply) { answer(kernel, agent_id, String::new()) } else { reply }))
+                let k = Arc::clone(kernel);
+                Ok(Some(
+                    crate::kern::cps::reply_later(kernel, |done| async move {
+                        k.call_then(Item::new(target, payload), move |out| async move { done(out.result).await }).await;
+                    })
+                    .await,
+                ))
             }
         }
     }
@@ -193,7 +253,7 @@ mod tests {
             assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
         }
         let r = reflect(&host).await;
-        assert_eq!(r["view"]["kind"], "html", "{r}");
+        assert_eq!(r["sentence"], MAN, "{r}");
     }
 
     /// The kernel's own roster read of the sidebar (a bookkeeping run, nothing to defer) still
@@ -223,7 +283,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reflect_carries_the_html_view_and_exactly_its_calls() {
+    async fn reflect_has_no_view() {
         let (kernel, host) = world();
         fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
             AgentId::from("sidebar"),
@@ -234,27 +294,125 @@ mod tests {
             false,
         ));
         let r = reflect(&host).await;
-        let view = &r["view"];
-        assert_eq!(view["kind"], "html");
-        assert!(
-            view["bytes"]
-                .as_str()
-                .is_some_and(|b| b.contains("fantastic.send")),
-            "the body is there"
-        );
-        assert_eq!(
-            view["calls"],
-            json!({
-                "kernel": ["reflect"],
-                "user": ["inquiries"],
-                "files": ["list", "watch_path", "unwatch_path", "open_view"],
-                "sidebar": ["reflect", "watch"],
-            })
-        );
+        assert!(r.get("view").is_none(), "the sidebar is drawn by its renderer: {r}");
         assert_eq!(r["phases"], json!({}), "no chat has moved");
         assert_eq!(r["line_summaries"], json!({}), "no chat has written a line");
         assert_eq!(r["open"], json!(0));
         assert_eq!(r["files_root"], "", "no files agent: no root");
+    }
+
+    /// The sidebar's renderer: an ES module the page mounts, keeping the DOM the twins read.
+    #[test]
+    fn renderer_is_declared() {
+        let source = Handler::renderer(&SidebarBundle, &Map::new()).expect("the sidebar has a renderer");
+        assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
+        for kept in ["id=\"tree\"", "id=\"strip\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\"", "ctx.agent.call", "ctx.agent.on", "ctx.bus.post"] {
+            assert!(source.contains(kept), "the renderer keeps {kept}");
+        }
+        assert!(!source.contains("fantastic."), "no page global: only ctx");
+        assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
+        // every type the renderer asks is one the sidebar answers
+        for ty in WEB_TYPES {
+            assert!(source.contains(&format!("type: \"{ty}\"")), "the renderer asks {ty}");
+        }
+    }
+
+    /// A kernel whose `sidebar` holds the lines its renderer's reads go on under: the root's
+    /// reflect, the person's questions, the files agent's listing and watches.
+    fn web_world() -> (Arc<Kernel>, Host) {
+        let (kernel, host) = world();
+        for id in ["files", "user"] {
+            agent(&kernel, id);
+        }
+        let can = json!({
+            "$parent": {"call": ["reflect"]},
+            "user": {"call": ["inquiries"]},
+            "files": {"call": ["list", "watch_path", "unwatch_path"]},
+        });
+        let mut meta = Map::new();
+        meta.insert("can".to_string(), can);
+        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
+            AgentId::from("sidebar"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(AgentId::from("root")),
+            meta,
+            std::path::PathBuf::new(),
+            false,
+        ));
+        (kernel, host)
+    }
+
+    async fn web(host: &Host, payload: Value) -> Value {
+        crate::kern::cps::op(host, "sidebar", json!({"type": "web_call", "payload": payload})).await.result
+    }
+
+    #[tokio::test]
+    async fn web_call_unknown_type_is_refused() {
+        let (_kernel, host) = web_world();
+        let r = web(&host, json!({"type": "launch"})).await;
+        assert_eq!(r["reason"], "unhandled", "{r}");
+        for ty in WEB_TYPES {
+            assert!(r["hint"].as_str().unwrap_or_default().contains(ty), "the hint lists {ty}: {r}");
+        }
+        // a field a type does not take, a listing with no path
+        let r = web(&host, json!({"type": "tree", "detail": "ids"})).await;
+        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
+        let r = web(&host, json!({"type": "reflect", "x": 1})).await;
+        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("x")), "{r}");
+        let r = web(&host, json!({"type": "list"})).await;
+        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
+    }
+
+    #[tokio::test]
+    async fn web_call_reflect_answers_like_reflect() {
+        let (_kernel, host) = web_world();
+        assert_eq!(web(&host, json!({"type": "reflect"})).await, reflect(&host).await);
+    }
+
+    /// The sidebar's own call `payload` to `target`, as the sidebar: what its web_call forwards.
+    async fn as_sidebar(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        fantastic_kernel::test_support::as_agent(
+            "sidebar",
+            kernel.call_then(Item::new(AgentId::from(target), payload), move |out| async move {
+                let _ = tx.send(out.result);
+            }),
+        )
+        .await;
+        rx.await.expect("the call settled")
+    }
+
+    #[tokio::test]
+    async fn web_call_tree_and_chats_answer_like_the_kernels_reflect() {
+        let (kernel, host) = web_world();
+        let tree = web(&host, json!({"type": "tree"})).await;
+        assert_eq!(tree, as_sidebar(&kernel, "kernel", json!({"type": "reflect", "detail": "full"})).await);
+        let chats = web(&host, json!({"type": "chats"})).await;
+        assert_eq!(
+            chats,
+            as_sidebar(&kernel, "kernel", json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})).await
+        );
+    }
+
+    #[tokio::test]
+    async fn web_call_inquiries_answers_like_users_inquiries() {
+        let (kernel, host) = web_world();
+        assert_eq!(
+            web(&host, json!({"type": "inquiries"})).await,
+            as_sidebar(&kernel, "user", json!({"type": "inquiries"})).await
+        );
+    }
+
+    #[tokio::test]
+    async fn web_call_list_watch_path_unwatch_path_answer_like_the_files_verbs() {
+        let (kernel, host) = web_world();
+        for ty in ["list", "watch_path", "unwatch_path"] {
+            assert_eq!(
+                web(&host, json!({"type": ty, "path": "."})).await,
+                as_sidebar(&kernel, "files", json!({"type": ty, "path": "."})).await,
+                "{ty}"
+            );
+        }
     }
 
     fn agent(kernel: &Arc<Kernel>, id: &str) {

@@ -2023,7 +2023,7 @@ async fn reflect_sentence_and_verbs_match_python() {
     // The bundle's own frame, in python's key order; the kernel then appends
     // its reflect decoration (can / kernel_verbs / tree).
     assert_eq!(
-        obj.keys().map(String::as_str).take(13).collect::<Vec<_>>(),
+        obj.keys().map(String::as_str).take(12).collect::<Vec<_>>(),
         vec![
             "id",
             "sentence",
@@ -2037,7 +2037,6 @@ async fn reflect_sentence_and_verbs_match_python() {
             "request_allow",
             "request_credentials",
             "recent_requests",
-            "view",
         ]
     );
     assert_eq!(
@@ -2069,12 +2068,13 @@ async fn reflect_sentence_and_verbs_match_python() {
             "mount",
             "unmount",
             "fetch_file",
-            "request"
+            "request",
+            "web_call"
         ]
     );
     let verbs = reply["verbs"].as_object().expect("a verbs block");
     // `reflect` is the common verb every agent answers: its rendered line
-    assert_eq!(verbs["reflect"], json!("args: detail:'distilled'|'full'?, tree:'all'|'ids'|'none'?, show_subtrees:list[string]?, ignore_subtrees:list[string]?, handler_modules:list[string]?, bundles:'all'|'ids'?, bundle_names:list[string]?, limit:int >= 1?, after:string?, tier:'oneliners'|'detailed'?, verb:string?, part:'docs'|'schema'|'all'? — What this agent IS: identity, sentence, state, grants, the verbs it answers (one line each) — and, by flags, its subtree, the installable bundles and HOW TO CALL it: `tier`, `verb` or `part` adds the verb docs, `detailed` the full text with every argument, `part` the text (`docs`), each verb's JSON schema (`schema`) or both (`all`, the default once any of the three is given); without `verb` they carry the bundle's short `man` text"));
+    assert_eq!(verbs["reflect"], json!("args: detail:'distilled'|'full'?, tree:'all'|'ids'|'none'?, show_subtrees:list[string]?, ignore_subtrees:list[string]?, handler_modules:list[string]?, bundles:'all'|'ids'?, bundle_names:list[string]?, limit:int >= 1?, after:string?, tier:'oneliners'|'detailed'?, verb:string?, part:'docs'|'schema'|'all'?, meta:object? — What this agent IS: identity, sentence, state, grants, the verbs it answers (one line each) — and, by flags, its subtree, the installable bundles and HOW TO CALL it: `tier`, `verb` or `part` adds the verb docs, `detailed` the full text with every argument, `part` the text (`docs`), each verb's JSON schema (`schema`) or both (`all`, the default once any of the three is given); without `verb` they carry the bundle's short `man` text"));
     for name in ["boot", "stop", "mount", "unmount", "fetch_file"] {
         assert!(verbs[name].is_string(), "{name}: {verbs:?}");
     }
@@ -3309,10 +3309,10 @@ mod route_order;
 #[path = "tests_duplicate_route.rs"]
 mod duplicate_route;
 
-/// The ws leg as the transport of cross-kernel addressing (python
-/// `web_ws/tests/test_peer_calls.py`).
-#[path = "tests_peer_calls.rs"]
-mod peer_calls;
+/// The canvas socket: only `web_call`, sent as the opened canvas; watches as the
+/// canvas; `emit`/`state_subscribe`/`hello` dropped (`ws.rs` module doc).
+#[path = "tests_canvas_socket.rs"]
+mod canvas_socket;
 
 /// A raw body reaches its handler at the field the wire named (python's
 /// `_binary_path` / `X-Fantastic-Bytes-Field`), `paste_image` included.

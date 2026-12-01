@@ -1,21 +1,31 @@
 //! E87 skins — the one skin per backdrop and the read-only skin agent (phase 4, #49): see README.
 
-use fantastic_e2e::browser::canvas::{host_call, yaml_or_empty};
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{html_cell, spot, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{spot, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "skins", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const TERM_VERBS: [&str; 8] = ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"];
-const CELL: &str = "cell_skin0000";
-const BACKEND: &str = "exec_bridge_skin0000";
+/// A panel program with no verbs of its own: the renderer is the point.
+const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+const CELL: &str = "exec_bridge_skin0000";
+const CANVAS: &str = "canvas_root";
+// the canvas's background scene (`web_call bg`): a full-screen fragment shader
+const BG: &str = "
+const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
+  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; gl_FragColor=vec4(0.5+0.5*sin(u+p.x*9.),0.3,0.5+0.5*cos(u+p.y*7.),1.);}'});
+const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
+onFrame(t => { m.uniforms.u.value = t; });
+cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
+";
+const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A</p>';\n  return () => {};\n}\n";
 
 const FRAME: &str = "document.querySelector('.agent-frame[data-id=\"a\"]')";
 const BODY: &str = "getComputedStyle(document.body).backgroundColor";
@@ -33,26 +43,10 @@ fn term_fg() -> String {
     format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .frame-body')?.xterm?.options?.theme?.foreground")
 }
 
-/// One terminal cell and its exec agent, as E65 `seeds(1)` makes them.
-fn terminal_pair() -> (Value, (String, Value)) {
-    let cell = json!({"id": CELL, "handler_module": "terminal_view.ts", "backend_id": BACKEND, "owns_backend": false,
-        "can_call": {"$self": "*", BACKEND: TERM_VERBS}, "callable_by": {"$self": "*"},
-        "x": 520, "y": 120, "width": 360, "height": 220});
-    let host = json!({"id": BACKEND, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "can_call": {"$self": "*"},
-        "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}});
-    (cell, (FOLDER.to_string(), host))
-}
-
-/// The record once `ok(record)` holds — the loader's write landed — or the last one read
-/// when it never does.
-async fn disk_until(p: &Path, ok: impl Fn(&Value) -> bool, timeout: f64) -> Value {
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-    let mut d = yaml_or_empty(p);
-    while !ok(&d) && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        d = yaml_or_empty(p);
-    }
-    d
+/// The one terminal, as E65 `seeds(1)` makes it: an exec agent placed under the canvas
+/// with `meta`, its login shell started on a terminal by the operator.
+fn terminal() -> Value {
+    json!({"id": CELL, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login"})
 }
 
 fn alpha(c: &Value) -> f64 {
@@ -69,17 +63,10 @@ fn g<'a>(info: &'a Map<String, Value>, k: &str) -> &'a Value {
 }
 
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
-    let web = rig.proj.join(".fantastic/web/agents/canvas/agents");
-    let skin_yaml = web.join("skin/agent.yaml");
-    let bg_yaml = web.join("view_root/agents/background/agent.yaml");
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
-        // the page's guid is read once the page is open, as the Python lambda reads it per call
-        let (guid, port) = (rig.page_guid(), rig.port);
-        let call = |payload: Value| {
-            let target = format!("{guid}|skin");
-            async move { host_call(port, &target, payload).await }
-        };
+        // the skin is the canvas's state now: its own web_call, as the page sends it
+        let call = |payload: Value| rig.web_call(CANVAS, CANVAS, payload);
         pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
         pg.until(&format!("!!{}", term_fg()), 20.0).await?;
         // 1-2: dark, the web default
@@ -91,9 +78,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         pg.until(&format!("{DRAWN} === 'drawn'"), 10.0).await?;
         info.insert("2_drawn".into(), pg.js(DRAWN).await?);
         info.insert("2_term_fg".into(), pg.js(&term_fg()).await?);
-        // 3: the skin agent is read only: get and schema answer; list, use, add, delete are unknown verbs
-        info.insert("3_get".into(), call(json!({"type": "get", "name": "day"})).await?);
-        info.insert("3_schema".into(), call(json!({"type": "schema"})).await?);
+        // 3: the canvas state answers its skin; list, use, add, delete are not web_call types of the canvas
+        info.insert("3_get".into(), rig.canvas_state(CANVAS).await?);
         let mut refused = Map::new();
         for v in ["list", "use", "add", "delete"] {
             let reply = call(json!({"type": v, "name": "glass"})).await?;
@@ -102,8 +88,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         info.insert("3_refused".into(), Value::Object(refused));
         tokio::time::sleep(Duration::from_millis(500)).await;
         info.insert("3_unchanged".into(), pg.js(&format!("{SKIN} === 'dark' && {} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?);
-        // 4: the record holds no skin choice
-        info.insert("4_record".into(), disk_until(&skin_yaml, |d| d["handler_module"] == "skin.ts", 10.0).await);
+        // 4: the canvas state holds no skin choice (a plain tab writes none)
+        info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);
         // 5: the backgrounds panel has no Skins or Themes section
         spot(&pg, 900.0, 600.0, "backgrounds").await?;
         pg.until("[...document.querySelectorAll('.bgs h2')].length >= 1", 15.0).await?;
@@ -123,7 +109,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         info.insert("6_body".into(), pg.js(BODY).await?);
         info.insert("6_bezel".into(), pg.js(&bezel()).await?);
         info.insert("6_drawn".into(), pg.js(DRAWN).await?);
-        let src = yaml_or_empty(&bg_yaml)["bg_source"].clone();
+        let src = rig.canvas_state(CANVAS).await?["bg"]["source"].clone();
         let src_len = match &src {
             Value::String(s) => s.chars().count(),
             v if truthy(v) => v.to_string().chars().count(),
@@ -152,14 +138,13 @@ fn score(info: &Map<String, Value>, r: &mut Checks) {
     let refused = g(info, "3_refused").as_object().cloned().unwrap_or_default();
     r.set(
         "3 get and schema answer; list, use, add and delete are unknown verbs; nothing changes",
-        g(info, "3_get")["backdrop"] == "web"
-            && truthy(&g(info, "3_schema")["tokens"])
+        g(info, "3_get").get("skin").is_some()
             && refused.len() == 4
             && refused.values().all(|v| v == "unhandled")
             && g(info, "3_unchanged") == &json!(true),
     );
     let rec = g(info, "4_record");
-    r.set("4 the skin record holds no skin choice", rec.get("skins").is_none() && rec.get("user_skins").is_none());
+    r.set("4 the skin record holds no skin choice", rec.get("skin").is_some_and(Value::is_null));
     r.set("5 the backgrounds panel has no Skins or Themes section", g(info, "5_headings") == &json!(["Backgrounds"]) && g(info, "5_skin_rows") == &json!(0));
     r.set(
         "6 native: glass, a transparent page, translucent bezels, no background drawn, its record kept, the terminal's glass fg",
@@ -179,8 +164,13 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        let (cell, host) = terminal_pair();
-        rig.init(&[html_cell("a", "A", 120, 120, "<p>A</p>", 320, 200), cell], &[host], false).await?;
+        rig.init(&[], &[], false).await?;
+        rig.panel("a", "e87_a", [120, 120, 320, 200], PANEL, "", IDLE, &json!({})).await?;
+        rig.place(CANVAS, &terminal(), 520, 120, 360, 220).await?;
+        let start = rig.op(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+        info.insert("start".into(), start);
+        // the background's source is the canvas's state: check 6 reads it back
+        info.insert("bg_set".into(), rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
         run(&mut rig, &mut info).await
     }
     .await;
@@ -231,10 +221,11 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_pair_is_wired_to_its_backend() {
-        let (cell, (parent, host)) = terminal_pair();
-        assert_eq!(cell["backend_id"], host["id"]);
-        assert_eq!(parent, FOLDER);
-        assert_eq!(cell["can_call"][BACKEND].as_array().unwrap().len(), 8);
+    fn the_terminal_is_one_exec_agent_with_no_grant_fields() {
+        let t = terminal();
+        assert_eq!(t["id"], CELL);
+        assert_eq!(t["handler_module"], "exec_bridge.tools");
+        assert!(t.get("can_call").is_none() && t.get("callable_by").is_none());
+        assert!(PANEL.starts_with("export function mount(ctx)"));
     }
 }

@@ -363,9 +363,9 @@ fn wire(v: &Value) -> String {
 /// store lists differ between the two bundles (`boot` is sqlite's own).
 async fn s_unknown_type_is_coded_unhandled_with_the_raw_verb(t: &mut T) {
     let verbs = if t.h == SQL {
-        "boot, append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, query, reflect"
+        "boot, append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, query, web_call, reflect"
     } else {
-        "append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, reflect"
+        "append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, web_call, reflect"
     };
     for (verb, shown) in [("frob", "'frob'"), ("it's", "\\\"it's\\\"")] {
         let want = format!(
@@ -525,9 +525,9 @@ async fn reflect_names_the_same_verbs_and_says_durable() {
         // the verbs it answers: rendered from the declarations, in declaration order
         let d = fantastic_kernel::test_support::send_settled(&t.k, vec![Item::new(AgentId::from("mem"), json!({"type": "reflect", "tier": "oneliners"}))]).await.remove(0).result;
         let verbs: Vec<&String> = d["verbs"].as_object().unwrap().keys().collect();
-        let mut want = vec!["append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "reflect"];
+        let mut want = vec!["append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "web_call", "reflect"];
         if h == SQL {
-            want = vec!["boot", "append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "query", "reflect"];
+            want = vec!["boot", "append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "query", "web_call", "reflect"];
         }
         assert_eq!(verbs, want);
     }

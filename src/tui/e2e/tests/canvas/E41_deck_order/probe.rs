@@ -1,6 +1,7 @@
 //! E41 deck_order — read a many-panel deck (UA + EN twins), find its order and the gap.
 
-use fantastic_e2e::browser::rig::{ask, html_cell_default, Rig};
+use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool, has_num};
 use fantastic_e2e::verdict::Outcome;
@@ -29,30 +30,33 @@ const SPOTS: [(i64, i64); 14] = [
     (1360, 320),
 ];
 
-/// A received `call` frame's target (its id, without a page guid) and payload.
-fn call_payload(frame: &str) -> Option<(String, Value)> {
-    let m: Value = serde_json::from_str(frame).ok()?; // a binary frame (base64) or not JSON
-    if m["type"] != "call" || !m["payload"].is_object() {
-        return None;
-    }
-    let target = match &m["target"] {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    };
-    Some((target.rsplit('|').next().unwrap_or("").to_string(), m["payload"].clone()))
+/// The slides' folder in the project: the work folder's bridge (`files`) lets the views read only it.
+const DECK: &str = "deck/";
+
+/// A slide: a FILE VIEW agent (`file_bridge view: file`) on `deck/<id>.txt`, placed on the canvas.
+fn slide(id: &str, name: &str, x: i64, y: i64) -> Value {
+    json!({"id": id, "handler_module": "file_bridge.tools", "display_name": name, "view": "file", "bridge": "files",
+           "path": format!("{DECK}{id}.txt"), "can": {"files": {"call": ["read", "watch_path", "unwatch_path"]}},
+           "x": x, "y": y, "w": 340, "h": 240})
 }
 
-async fn drive(rig: &mut Rig) -> Result<(bool, String, Vec<String>)> {
+/// `<target> call <verb>` of every call the host logged to one of `ids` (the AI looking at a slide).
+fn looks_at(log: &str, ids: &[String]) -> Vec<String> {
+    let re = Regex::new(r"^\[\d+\] (\S+) call (\S+)").expect("a valid pattern");
+    log.lines()
+        .filter_map(|l| re.captures(l))
+        .filter(|m| ids.iter().any(|i| *i == m[1]) || (&m[1] == "canvas_root" && &m[2] == "reflect"))
+        .map(|m| format!("{} call {}", &m[1], &m[2]))
+        .collect()
+}
+
+async fn drive(rig: &mut Rig) -> Result<(bool, String)> {
     let rp = rig.page(1800, 1000, &[]).await?;
-    rp.keep_ws_received();
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (done, said) = ask(rig, &rp, 250, 300, "What is this deck? In what order do the slides go, and is anything missing?", total, quiet).await?;
-    rp.js("1").await?; // read the frames still queued
-    let frames = rp.ws_received();
     rig.close_page(rp).await?;
-    Ok((done, said, frames))
+    Ok((done, said))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -66,43 +70,43 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let ua = [(1, "Титр і Земля"), (2, "Болванка"), (3, "Коілган"), (4, "Постріл"), (6, "Енергія"), (7, "Удар"), (8, "Підсумок")];
     let en = [(1, "Title and Earth"), (2, "Penetrator"), (3, "Coilgun"), (4, "Fire"), (6, "Energy"), (7, "Impact"), (8, "Summary")];
+    std::fs::create_dir_all(rig.proj.join(DECK))?;
     let mut cells = Vec::new();
     for (i, (n, t)) in ua.iter().enumerate() {
         let (x, y) = SPOTS[i];
-        cells.push(html_cell_default(&format!("ua_{n}"), &format!("{n}. {t}"), x, y, &format!("<h1>{n}. {t}</h1><p>слайд {n}</p>")));
+        let id = format!("ua_{n}");
+        std::fs::write(rig.proj.join(DECK).join(format!("{id}.txt")), format!("{n}. {t}\nслайд {n}\n"))?;
+        cells.push(slide(&id, &format!("{n}. {t}"), x, y));
     }
     for (i, (n, t)) in en.iter().enumerate() {
         let (x, y) = SPOTS[7 + i];
-        cells.push(html_cell_default(&format!("en_{n}"), &format!("EN:{n}. {t}"), x, y, &format!("<h1>{n}. {t}</h1><p>slide {n}</p>")));
+        let id = format!("en_{n}");
+        std::fs::write(rig.proj.join(DECK).join(format!("{id}.txt")), format!("{n}. {t}\nslide {n}\n"))?;
+        cells.push(slide(&id, &format!("EN:{n}. {t}"), x, y));
     }
+    let ids: Vec<String> = cells.iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
     rig.init(&cells, &[], false).await?;
-
-    // the host's log names a page call's verb, not its payload: the page's received
-    // frames (CDP, Network enabled before the page opens) carry each call whole
-    std::env::set_var("CANVAS_WS_LOG", "1");
+    // the work folder's bridge is deny-all: the views read the deck only
+    rig.stop().await;
+    rig.patch_host_agent("files", &json!({"allow": [DECK]}))?;
+    rig.start().await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
-    let (_done, said, frames) = res?;
-    let looks = rig.looks_since_spawn();
-    // a `reflect` of the root view with the whole tree (`tree` absent or `all`, nothing
-    // cut) lists every cell at once
-    let roots: Vec<Value> =
-        frames.iter().filter_map(|f| call_payload(f)).filter(|(t, p)| t == "view_root" && p["type"] == "reflect").map(|(_, p)| p).collect();
-    let whole_root = roots.iter().any(|p| {
-        p.get("tree").is_none_or(|t| t == "all") && !fantastic_e2e::value::truthy(&p["show_subtrees"]) && !fantastic_e2e::value::truthy(&p["ignore_subtrees"])
-    });
-    let whole = whole_root || looks.iter().any(|x| x.starts_with("web_loader call load_tree")); // every record at once
+    let (_done, said) = res?;
+    // the host's log names every call to an agent: the AI's reads of the slides, and a
+    // `reflect` of the canvas (its children, every slide at once)
+    let looks = looks_at(&read_lossy(&rig.log), &ids);
+    let whole = looks.iter().any(|x| x == "canvas_root call reflect");
     let looked: std::collections::BTreeSet<&str> =
-        looks.iter().filter(|c| c.ends_with(" call reflect") || c.ends_with(" call get_html")).map(|c| c.split(' ').next().unwrap_or("")).collect();
+        looks.iter().filter(|c| c.ends_with(" call reflect") || c.ends_with(" call read")).map(|c| c.split(' ').next().unwrap_or("")).filter(|c| *c != "canvas_root").collect();
     rig.summary.insert("answer".into(), json!(said));
     rig.summary.insert("looks".into(), json!(looks));
-    rig.summary.insert("view_root_reflects".into(), json!(roots));
     println!("looks: {:?} · answer: {}", &looks[..looks.len().min(20)], said.chars().take(500).collect::<String>());
     let gap = has_num(&said, "5");
     let langs = Regex::new(r"(?i)english|\ben\b")?.is_match(&said) && Regex::new(r"(?i)ukrain|україн|\bua\b")?.is_match(&said);
     let ok = (looked.len() >= 8 || whole) && gap && langs;
-    let tree = if whole { format!(" + the whole tree ({})", if whole_root { "view_root reflect tree=all" } else { "load_tree" }) } else { String::new() };
+    let tree = if whole { " + the whole tree (canvas_root reflect)".to_string() } else { String::new() };
     Ok(rig.finish(ok, &format!("looked: {} cells{tree} · names the missing 5: {} · both languages: {}", looked.len(), py_bool(gap), py_bool(langs))))
 }
 
@@ -111,12 +115,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_frame_names_its_target_without_the_guid() {
-        let (t, p) = call_payload(r#"{"type":"call","target":"g1|view_root","payload":{"type":"reflect"}}"#).unwrap();
-        assert_eq!((t.as_str(), p["type"].as_str()), ("view_root", Some("reflect")));
-        assert!(call_payload("not json").is_none());
-        assert!(call_payload(r#"{"type":"reply","payload":{}}"#).is_none());
-        assert!(call_payload(r#"{"type":"call","payload":"x"}"#).is_none());
+    fn a_look_is_a_call_to_a_slide_or_a_reflect_of_the_canvas() {
+        let log = "[1] ua_1 call read · {}\n[2] files call read\n[3] canvas_root call reflect\n[4] canvas_root call web_call\nnoise\n[5] en_8 call reflect";
+        let ids = vec!["ua_1".to_string(), "en_8".to_string()];
+        assert_eq!(looks_at(log, &ids), vec!["ua_1 call read", "canvas_root call reflect", "en_8 call reflect"]);
+    }
+
+    #[test]
+    fn a_slide_is_a_file_view_on_the_deck() {
+        let s = slide("ua_1", "1. A", 700, 60);
+        assert_eq!((s["view"].as_str(), s["bridge"].as_str(), s["path"].as_str()), (Some("file"), Some("files"), Some("deck/ua_1.txt")));
+        assert_eq!(s["can"]["files"]["call"][0], "read");
     }
 
     #[test]

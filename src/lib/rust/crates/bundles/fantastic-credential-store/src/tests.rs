@@ -908,7 +908,7 @@ async fn reflect_is_posture_never_a_value_or_a_ref_name() {
     assert_eq!(r["file"], json!(f.file().to_string_lossy()));
     assert_eq!(
         crate::verbs::VERBS.iter().map(|v| v.name).collect::<Vec<_>>(),
-        ["set", "get", "list", "forget"]
+        ["set", "get", "list", "forget", "web_call"]
     );
     let text = r.to_string();
     assert!(!text.contains(KEY) && !text.contains("openai/main"));
@@ -1102,4 +1102,62 @@ fn the_default_file_is_under_the_homes_user_credentials() {
             )
         ),
     }
+}
+
+// ─── the web side: its renderer and `web_call` ─────────────────────
+
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
+    assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
+    assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
+}
+
+#[tokio::test]
+async fn reflect_has_no_view() {
+    let f = mk(json!({})).await;
+    let r = call(&f.k, json!({"type": "reflect"}), None).await.result;
+    assert!(r.get("view").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn web_call_list_answers_like_list() {
+    let f = mk(json!({})).await;
+    seed(&f.k).await;
+    let direct = call(&f.k, json!({"type": "list"}), Some("alice")).await.result;
+    let web = call(&f.k, json!({"type": "web_call", "payload": {"type": "list"}}), Some("alice")).await.result;
+    assert_eq!(web, direct);
+    assert!(!web.to_string().contains(KEY), "never a value: {web}");
+}
+
+#[tokio::test]
+async fn web_call_reflect_answers_like_reflect() {
+    let f = mk(json!({})).await;
+    seed(&f.k).await;
+    let direct = call(&f.k, json!({"type": "reflect"}), Some("alice")).await.result;
+    let web = call(&f.k, json!({"type": "web_call", "payload": {"type": "reflect"}}), Some("alice")).await.result;
+    assert_eq!(web, direct);
+}
+
+/// The web side never reads a value and never writes: `get`, `set` and `forget` are refused
+/// there, whatever the caller holds on the store.
+#[tokio::test]
+async fn web_call_unknown_type_is_refused() {
+    let f = mk(json!({})).await;
+    seed(&f.k).await;
+    for p in [
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
+        json!({"type": "set", "ref": "openai/main", "fields": {"api_key": KEY2}}),
+        json!({"type": "forget", "ref": "openai/main"}),
+        json!({"type": "web_call"}),
+    ] {
+        let out = call(&f.k, json!({"type": "web_call", "payload": p}), Some("alice")).await.result;
+        assert_eq!(out["reason"], json!("unhandled"), "{p}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("list, reflect"), "{p}: {out}");
+        assert!(!out.to_string().contains(KEY), "{out}");
+    }
+    // nothing was rotated or forgotten
+    let listed = call(&f.k, json!({"type": "list"}), Some("alice")).await.result;
+    assert!(listed.to_string().contains("openai/main"), "{listed}");
 }

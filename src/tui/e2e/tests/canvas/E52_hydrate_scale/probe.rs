@@ -1,13 +1,20 @@
 //! E52 hydrate_scale — the dara-sized load regression (55 s → 5 s), at 300 cells.
 
-use fantastic_e2e::browser::rig::{html_cell, Rig};
+use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "hydrate_scale", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// Cell `n`: a file view agent (`file_bridge view: file`) on `cells/c<n>.txt`, a child of
+/// the canvas with no place yet (the canvas places it at boot).
+fn cell(n: i64) -> Value {
+    json!({"id": format!("c{n}"), "handler_module": "file_bridge.tools", "display_name": format!("Cell {n}"), "view": "file",
+           "bridge": "files", "path": format!("cells/c{n}.txt"), "can": {"files": {"call": ["read", "watch_path", "unwatch_path"]}}})
+}
 
 async fn drive(rig: &mut Rig) -> Result<(bool, f64, serde_json::Value)> {
     let render = rig.limits["render_seconds"].as_f64().unwrap_or(0.0);
@@ -24,9 +31,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
-    let cells: Vec<_> =
-        (0..300_i64).map(|n| html_cell(&format!("c{n}"), &format!("Cell {n}"), 700 + 120 * (n % 20), 40 + 90 * (n / 20), &format!("<p>{n}</p>"), 110, 80)).collect();
-    rig.init(&cells, &[], false).await?;
+    // 300 children on disk in one batch before the boot: the canvas auto-places them
+    std::fs::create_dir_all(rig.proj.join("cells"))?;
+    let mut seeds = Vec::new();
+    for n in 0..300_i64 {
+        std::fs::write(rig.proj.join("cells").join(format!("c{n}.txt")), n.to_string())?;
+        seeds.push((FOLDER.to_string(), cell(n)));
+    }
+    rig.init(&[], &seeds, false).await?;
     let res = drive(&mut rig).await;
     rig.stop().await;
     let (ok, secs, n) = res?;
@@ -34,4 +46,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("seconds".into(), json!((secs * 10.0).round() / 10.0));
     let bound = rig.limits["render_seconds"].clone();
     Ok(rig.finish(ok, &format!("{n} frames in {secs:.1} s (bound {bound} s)")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_is_an_unplaced_file_view() {
+        let c = cell(7);
+        assert_eq!((c["id"].as_str(), c["path"].as_str(), c["view"].as_str()), (Some("c7"), Some("cells/c7.txt"), Some("file")));
+        assert!(c.get("x").is_none() && c.get("meta").is_none());
+    }
 }

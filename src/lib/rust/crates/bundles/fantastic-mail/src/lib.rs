@@ -55,11 +55,27 @@ pub const HANDLER_MODULE: &str = "mail.tools";
 const NAME: &str = "mail";
 const MAN: &str = "A mailbox: it reads mail over IMAP (list, fetch, mark) in the folders its record allows, and sends mail over SMTP only to the recipients its record allows and only after a person answers yes to an inquiry showing what would be sent.";
 
-/// The most recent sends the view shows (kept in memory, since start).
+/// The most recent sends the renderer shows (kept in memory, since start).
 const RECENT: usize = 20;
-const VIEW: &str = include_str!("mail_view.html");
-/// The verbs the view calls on its own agent: reads, and `watch` (it re-reads on what the agent publishes).
-const VIEW_CALLS: [&str; 4] = ["reflect", "list", "inquiries", "watch"];
+/// The agent's renderer (an ES module, `export function mount(ctx)`): the account, its
+/// mailboxes' unseen counts, the sends waiting for the person and the recent sends; it
+/// re-reads on what the agent publishes (`ctx.agent.on`).
+const RENDERER: &str = include_str!("mail_renderer.js");
+/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
+pub const WEB_TYPES: [&str; 3] = ["reflect", "list", "inquiries"];
+
+/// A renderer's `web_call` as the agent's own verb ([`WEB_TYPES`]), parsed and checked
+/// as any call to it is; any other type is refused (`unknown_web`).
+fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
+    use fantastic_kernel::verbs::Parse;
+    let ty = w.payload.r#type;
+    if !WEB_TYPES.contains(&ty.as_str()) {
+        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
+    }
+    let mut args = w.payload.rest;
+    args.insert("type".to_string(), Value::String(ty));
+    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
+}
 
 /// How an account signs in. Only the password (or app password) is built; a provider
 /// token (XOAUTH2) is the second variant, once #690's OAuth piece exists.
@@ -510,11 +526,6 @@ impl MailBundle {
             "send_allow": list_of(&m, "send_allow"),
             "open": inquiry::open_count(kernel, id),
             "recent_sends": recent,
-            "view": {
-                "kind": "html",
-                "bytes": VIEW.replace("{{agent}}", id.as_str()),
-                "calls": {id.as_str(): VIEW_CALLS},
-            },
         })
     }
 }
@@ -572,6 +583,11 @@ impl Handler for MailBundle {
         &record::RECORD
     }
 
+    /// The mailboxes, the waiting sends and the recent ones (`mail_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
+    }
+
     /// A deferred `send` cancelled (its deadline, `cancel`): the person's later
     /// answer finds nothing to send.
     async fn on_cancel(&self, agent_id: &AgentId, task_id: &TaskId, _kernel: &Arc<Kernel>) -> Result<(), BundleError> {
@@ -587,6 +603,14 @@ impl Handler for MailBundle {
         // THE VERBS THAT READ THE LOGIN settle by their steps (#795): the read is a call
         // to the credential store
         let out = match call {
+            // THE WEB SIDE: each type the renderer asks is the verb it names, its other
+            // fields that verb's arguments, answered by that verb's own handler
+            Call::WebCall(w) => {
+                return match web_own(agent_id, w) {
+                    Ok(own) => self.handle(agent_id, own, kernel).await,
+                    Err(refused) => Ok(Some(refused)),
+                }
+            }
             Call::Reflect(_) => {
                 let m = meta(kernel, agent_id);
                 let ep = match (m.get("imap"), m.get("credentials")) {
@@ -606,7 +630,7 @@ impl Handler for MailBundle {
                 return Ok(None);
             }
             // WHAT CHANGED, PUBLISHED on the agent's own inbox: `marked {mailbox, uid}` after a
-            // mark, `sent {message_id, to}` after a sent mail — its view re-reads that box's
+            // mark, `sent {message_id, to}` after a sent mail — its renderer re-reads that box's
             // count and the recent sends on these, never on a copy of a call
             Call::List(a) => Read::List(a),
             Call::Fetch(a) => Read::Fetch(a),

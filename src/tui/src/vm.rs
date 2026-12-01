@@ -271,11 +271,8 @@ async fn run(
                             crate::kern::terminal::canvas_cell(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<Option<String>, String>| async move {
-                                    let result = r.map(|c| match c {
-                                        Some(cell) => format!("`{line}` runs in the canvas cell `{cell}`"),
-                                        None => "the canvas has no view yet — open it once and run again".to_string(),
-                                    });
+                                crate::kern::cps::done(move |r: Result<String, String>| async move {
+                                    let result = r.map(|cell| format!("`{line}` runs in the canvas cell `{cell}`"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),
                             )

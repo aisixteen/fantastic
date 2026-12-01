@@ -21,7 +21,6 @@ use super::Backdrop;
 pub const OS: &str = "macos";
 pub const WEBVIEW: &str = "wkwebview";
 pub const MENU_OS: Os = Os::Macos;
-pub const EXE: &str = "";
 
 /// `MIN_APPKIT_VERSION_LIQUID_GLASS` in window-vibrancy 0.8.1: macOS 26. Deciding
 /// with the number the crate checks means `apply_liquid_glass` cannot answer

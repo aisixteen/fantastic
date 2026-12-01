@@ -687,27 +687,116 @@ async fn a_view_gets_one_relayed_event_per_edit_with_stamp_kinds() {
 
 
 #[tokio::test]
-async fn a_view_reflects_the_html_that_draws_it() {
+async fn reflect_has_no_view() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let r = call(&k, &f, json!({"type": "reflect"})).await;
+    assert_eq!(r["kind"], "file", "{r}");
+    // `view` is the record's own kind field, never an html body
+    assert_eq!(r["view"], json!("file"), "{r}");
+}
+
+#[tokio::test]
+async fn renderer_is_declared() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     std::fs::create_dir(served(&tmp).join("box")).unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
     let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
-    let r = call(&k, &f, json!({"type": "reflect"})).await;
-    let view = &r["view"];
-    assert_eq!(view["kind"], "html", "{r}");
-    assert_eq!(view["calls"], json!({f.as_str(): ["read", "watch"], "kernel": ["reflect"]}));
-    let bytes = view["bytes"].as_str().unwrap();
-    assert!(bytes.contains("PATH = \"a.txt\""), "the path is in the page");
-    assert!(bytes.contains("KIND = \"file\""));
-    assert!(bytes.contains(&format!("AGENT = \"{f}\"")));
-    assert!(bytes.contains("function trail("), "the shared header logic is spliced in");
-    assert!(!bytes.contains("export "), "no module syntax reaches the page");
-    assert!(!bytes.contains("{{"), "every placeholder is filled");
-    let r = call(&k, &d, json!({"type": "reflect"})).await;
-    assert_eq!(r["view"]["calls"], json!({d.as_str(): ["list", "watch"], "kernel": ["reflect"]}));
-    assert!(r["view"]["bytes"].as_str().unwrap().contains("KIND = \"folder\""));
+    let rec = |id: &str| k.resolve_target(id).unwrap().record().meta;
+    let src = Handler::renderer(&FileBundle::default(), &rec(&f)).expect("a file view has a renderer");
+    assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains("const PATH = \"a.txt\""), "the path is in the module");
+    assert!(src.contains("const KIND = \"file\""));
+    assert!(src.contains("function trail("), "the shared header logic is spliced in");
+    assert!(!src.contains("export function trail("), "the spliced head exports nothing");
+    assert!(!src.contains("{{"), "every placeholder is filled");
+    let src = Handler::renderer(&FileBundle::default(), &rec(&d)).expect("a folder view has a renderer");
+    assert!(src.contains("const KIND = \"folder\""));
+    // a bridge has none: the canvas shows its name
+    assert!(Handler::renderer(&FileBundle::default(), &rec("fb")).is_none());
+}
+
+#[tokio::test]
+async fn web_call_read_answers_like_read() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(served(&tmp).join("b.txt"), "secret\n").unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let direct = call(&k, &f, json!({"type": "read", "offset": 0, "limit": 200})).await;
+    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "offset": 0, "limit": 200}})).await;
+    assert_eq!(web, direct);
+    assert_eq!(web["lines"][1]["text"], "two", "{web}");
+    // the view's own scope holds through its web side
+    let other = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "path": "b.txt"}})).await;
+    assert_eq!(other["reason"], "unauthorized", "{other}");
+    assert!(!other.to_string().contains("secret"), "{other}");
+}
+
+#[tokio::test]
+async fn web_call_list_answers_like_list() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
+    let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let direct = call(&k, &d, json!({"type": "list", "path": "."})).await;
+    let web = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "."}})).await;
+    assert_eq!(web, direct);
+    let escape = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "../"}})).await;
+    assert_eq!(escape["reason"], "unauthorized", "{escape}");
+}
+
+#[tokio::test]
+async fn web_call_watch_answers_like_watch() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "watch"}})).await;
+    assert_eq!(web, json!({"watching": "a.txt", "agent": f, "relayed": false}));
+    // the same relay as the verb's: a second watch finds it held
+    let direct = call(&k, &f, json!({"type": "watch"})).await;
+    assert_eq!(direct, json!({"watching": "a.txt", "agent": f, "relayed": true}));
+}
+
+#[tokio::test]
+async fn web_call_kernel_reflect_answers_like_the_kernels_reflect_sent_as_the_view() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "kernel_reflect"}})).await;
+    // the view's own lines judge it: the tree, or the kernel's refusal — never this view's own
+    assert!(web.get("tree").is_some() || web["reason"] != "unhandled", "{web}");
+    let extra = call(&k, &f, json!({"type": "web_call", "payload": {"type": "kernel_reflect", "detail": "x"}})).await;
+    assert_eq!(extra["reason"], "bad_arg", "{extra}");
+}
+
+#[tokio::test]
+async fn web_call_unknown_type_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
+    std::fs::create_dir(served(&tmp).join("box")).unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
+    for ty in ["write", "list", "reflect", "web_call"] {
+        let out = call(&k, &f, json!({"type": "web_call", "payload": {"type": ty}})).await;
+        assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("read, watch, kernel_reflect"), "{ty}: {out}");
+    }
+    for ty in ["read", "reveal", "web_call"] {
+        let out = call(&k, &d, json!({"type": "web_call", "payload": {"type": ty}})).await;
+        assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("list, watch, kernel_reflect"), "{ty}: {out}");
+    }
+    // a bridge has no web side
+    let out = call(&k, "fb", json!({"type": "web_call", "payload": {"type": "list"}})).await;
+    assert!(out.get("reason").is_some(), "{out}");
 }
 
 #[test]

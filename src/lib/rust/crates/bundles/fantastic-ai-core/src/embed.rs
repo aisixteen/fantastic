@@ -11,13 +11,13 @@
 //! ([`cards`]). A `context_clear` starts a new thread, so cards before it are not in
 //! the head — the same as messages.
 //!
-//! Neither verb creates, moves or deletes an agent. `embed` makes the same checks
-//! the canvas's `place {backend_id}` makes: the agent exists and it has a `view`
-//! record. Whether the page may call what the panel calls is the page leg's own
-//! lines (grant model v9: the target keeps no list of callers), judged when it calls.
-//! The Rust side cannot measure pixels: it answers with the
-//! card's box (`width:"100%"`, `max_height`), and the chat page, which draws the
-//! panel, measures it and tells the model when it overflowed.
+//! Neither verb creates, moves or deletes an agent. `embed` checks the agent exists
+//! and its bundle has a renderer ([`fantastic_kernel::bundle::Handler::renderer`]): the
+//! chat's renderer mounts that renderer in the card (`ctx.page.mount`). What the card's
+//! renderer calls is its own agent's `web_call`, judged as the page's opened canvas when
+//! it calls. The Rust side cannot measure pixels: it answers with the card's box
+//! (`width:"100%"`, `max_height`), and the chat page, which draws the card, measures it
+//! and tells the model when it overflowed.
 
 use crate::constants::CHAT_CARD_MAX_HEIGHT;
 use crate::memory::MemResult;
@@ -74,8 +74,7 @@ fn refused(code: &str, msg: String, hint: &str) -> Value {
     r
 }
 
-const MAKE_HINT: &str = "create_agent a host agent with view {kind:html, bytes_file:<panel file>, \
-    calls:[get_html, watch]}, then embed it by id";
+const MAKE_HINT: &str = "create_agent an agent whose bundle has a renderer, then embed it by id";
 
 /// The cards on show, from the head's card rows (since the last clear), read by a
 /// step (#795).
@@ -92,7 +91,7 @@ where
     .await;
 }
 
-/// `embed` verb: store a card row for host agent `id`. See the module doc. The head's
+/// `embed` verb: store a card row for agent `id`, whose bundle has a renderer. See the module doc. The head's
 /// cards and the row's append are steps (#795); `settle` answers the call.
 pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
     let id = id.to_string();
@@ -112,13 +111,13 @@ pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, se
             "reflect the kernel for the agents there",
         )));
     };
-    let Some(view) = rec.meta.get("view").filter(|v| v.is_object()).cloned() else {
+    if !has_renderer(kernel, &rec) {
         return settle.with(Ok::<_, BundleError>(refused(
             BAD_ARG,
-            format!("embed: {id} has no `view` record — a default chat/terminal/stub view is not an embeddable panel"),
+            format!("embed: {id} has no renderer — its bundle draws nothing, the card would show only its name"),
             MAKE_HINT,
         )));
-    };
+    }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     on_show(agent_id, kernel, settle, move |settle, live| async move {
         let live = match live {
@@ -137,11 +136,10 @@ pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, se
                     "embedded": id,
                     "row": ids.first(),
                     "card": card_box(),
-                    "view": view.get("kind").cloned().unwrap_or(Value::Null),
                     "hint": format!(
                         "the card is {CHAT_CARD_MAX_HEIGHT} px tall at most and fills the chat column's width. \
                          If the chat page finds it overflowing or taller than that it tells you — then redo \
-                         the panel. unembed {{id}} takes the card out; the agent stays."
+                         its renderer. unembed {{id}} takes the card out; the agent stays."
                     ),
                 })
             }));
@@ -172,6 +170,14 @@ pub(crate) async fn unembed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, 
         }
     })
     .await;
+}
+
+/// Does `rec`'s bundle draw it: a renderer for this record?
+fn has_renderer(kernel: &Kernel, rec: &fantastic_kernel::AgentRecord) -> bool {
+    rec.handler_module
+        .as_deref()
+        .and_then(|hm| kernel.bundles.get(hm))
+        .is_some_and(|b| b.renderer(&rec.meta).is_some())
 }
 
 /// The box a chat card gets: the column's whole width, at most the cap tall.

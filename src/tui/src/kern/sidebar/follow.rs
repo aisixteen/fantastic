@@ -38,7 +38,7 @@ pub const FILES_CHANGED: &str = "files_changed";
 /// The agent whose folder the tree shows (the view's `files`), and the holder of the
 /// person's questions (the view's `user`).
 pub(super) const FILES: &str = "files";
-const PERSON: &str = "user";
+pub(super) const PERSON: &str = "user";
 
 /// What one published kernel event is to the tree, or nothing.
 #[derive(Debug, PartialEq)]

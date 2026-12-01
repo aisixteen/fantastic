@@ -126,6 +126,17 @@ pub fn ended(events: &[Value]) -> Option<usize> {
     events.iter().position(|e| e["type"] == "status" && (e["phase"] == "done" || e["phase"] == "failed"))
 }
 
+/// [`ended`], of a pass started at or after `t0` (unix seconds): the `done` of a pass
+/// that was already running when the watch came live is not this send's end.
+#[must_use]
+pub fn ended_since(events: &[Value], t0: f64) -> Option<usize> {
+    events.iter().position(|e| {
+        e["type"] == "status"
+            && (e["phase"] == "done" || e["phase"] == "failed")
+            && e["detail"]["started_at"].as_f64().is_none_or(|t| t >= t0)
+    })
+}
+
 /// `payload` sent to `aid`; its pass followed to its end, bounded by `bound` seconds.
 ///
 /// # Errors
@@ -133,14 +144,15 @@ pub fn ended(events: &[Value]) -> Option<usize> {
 pub async fn run_pass(hk: &HostKernel, aid: &str, payload: Value, bound: f64) -> Result<PassOut> {
     // live before the send: a pass that fails at once emits its `failed` right away
     let log = Watch::start(hk.port, aid).await?;
+    let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let ack = hk.send(aid, payload).await?;
     let end = Instant::now() + Duration::from_secs_f64(bound);
-    while Instant::now() < end && ended(&log.snapshot()).is_none() {
+    while Instant::now() < end && ended_since(&log.snapshot(), t0).is_none() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let seen = log.snapshot();
     drop(log);
-    let at = ended(&seen);
+    let at = ended_since(&seen, t0);
     let upto = at.map_or(seen.len(), |i| i + 1);
     let mut out = PassOut { ack: ack.data.clone(), response: None, error: None, events: seen[..upto].to_vec() };
     if ack["accepted"] != true {
@@ -183,6 +195,11 @@ mod tests {
         ];
         assert_eq!(ended(&ev), Some(2));
         assert_eq!(ended(&ev[..2]), None);
+        let late = vec![
+            json!({"type": "status", "phase": "done", "detail": {"started_at": 9.0}}),
+            json!({"type": "status", "phase": "failed", "detail": {"started_at": 11.0}}),
+        ];
+        assert_eq!(ended_since(&late, 10.0), Some(1));
         let out = PassOut { ack: json!({}), response: None, error: Some("e".into()), events: vec![] };
         assert!(out.failed());
     }

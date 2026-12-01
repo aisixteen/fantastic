@@ -303,17 +303,66 @@ async fn the_login_is_never_echoed() {
 }
 
 #[tokio::test]
-async fn reflect_says_how_it_is_set_up_and_carries_an_html_view() {
+async fn reflect_says_how_it_is_set_up() {
     let r = rig().await;
     let v = send(&r.kernel, json!({"type": "reflect"})).await.result;
     assert_eq!(v["account"], json!(fake::USER));
     assert_eq!(v["login"], json!("password"));
     assert_eq!(v["mailboxes"], json!(["INBOX", "Archive"]));
     assert_eq!(v["send_allow"], json!(["friend@example.org", "corp.test"]));
-    assert_eq!(v["view"]["kind"], json!("html"));
-    assert!(v["view"]["bytes"].as_str().unwrap().contains("var AGENT = \"mail\""));
-    // the view reads, and watches what the agent publishes
-    assert_eq!(v["view"]["calls"]["mail"], json!(["reflect", "list", "inquiries", "watch"]));
+}
+
+#[tokio::test]
+async fn reflect_has_no_view() {
+    let r = rig().await;
+    let v = send(&r.kernel, json!({"type": "reflect"})).await.result;
+    assert!(v.get("view").is_none(), "{v}");
+}
+
+#[test]
+fn renderer_is_declared() {
+    use fantastic_kernel::bundle::Handler;
+    let src = Handler::renderer(&MailBundle::default(), &Map::new()).expect("a renderer");
+    assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains("ctx.agent.call(p)"), "it reads through its web_call: {src}");
+}
+
+#[tokio::test]
+async fn web_call_reflect_answers_like_reflect() {
+    let r = rig().await;
+    let direct = send(&r.kernel, json!({"type": "reflect"})).await.result;
+    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "reflect"}})).await.result;
+    assert_eq!(web, direct);
+}
+
+#[tokio::test]
+async fn web_call_list_answers_like_list() {
+    let r = rig().await;
+    let direct = send(&r.kernel, json!({"type": "list", "mailbox": "INBOX", "unseen": true, "limit": 100})).await.result;
+    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "list", "mailbox": "INBOX", "unseen": true, "limit": 100}})).await.result;
+    assert_eq!(web, direct);
+    assert_eq!(web["messages"].as_array().map(Vec::len), Some(2), "{web}");
+    // the list's own gate holds: a mailbox outside the record is refused
+    let out = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "list", "mailbox": "Secret"}})).await.result;
+    assert!(out.get("reason").is_some(), "{out}");
+}
+
+#[tokio::test]
+async fn web_call_inquiries_answers_like_inquiries() {
+    let r = rig().await;
+    let direct = send(&r.kernel, json!({"type": "inquiries"})).await.result;
+    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "inquiries"}})).await.result;
+    assert_eq!(web, direct);
+}
+
+#[tokio::test]
+async fn web_call_unknown_type_is_refused() {
+    let r = rig().await;
+    for ty in ["send", "mark", "fetch", "answer_inquiry", "web_call"] {
+        let out = send(&r.kernel, json!({"type": "web_call", "payload": {"type": ty}})).await.result;
+        assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("reflect, list, inquiries"), "{ty}: {out}");
+    }
 }
 
 #[tokio::test]
@@ -414,7 +463,7 @@ async fn tls_false_is_for_a_loopback_host_only() {
 }
 
 /// WHAT CHANGED, PUBLISHED: a mark is `marked {mailbox, uid}` and a sent mail is
-/// `sent {message_id, to}` on the agent's own inbox, so a view watching it re-reads on
+/// `sent {message_id, to}` on the agent's own inbox, so a renderer listening re-reads on
 /// those only; a refused mark and a send answered no publish nothing.
 #[tokio::test]
 async fn a_mark_and_a_sent_mail_are_published_on_the_agents_inbox() {

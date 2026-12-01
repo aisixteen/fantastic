@@ -10,8 +10,7 @@
 //! lane runs through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says what
 //! that changes against the `gi` window the Python twin opens.
 
-use fantastic_e2e::browser::canvas::{host_call, yaml_or_empty};
-use fantastic_e2e::browser::rig::{py_typed, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{knob, Ctx, Probe};
@@ -28,7 +27,7 @@ const N: usize = 4;
 const ROUNDS: usize = 8;
 const GAP_S: f64 = 0.15;
 const UNANSWERED_MS: f64 = 5000.0;
-const VERBS: [&str; 8] = ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"];
+const CANVAS: &str = "canvas_root";
 const SHELL: &str = r#"window.__FANTASTIC_SHELL__ = Object.freeze({name: "probe", os: "linux", webview: "webkitgtk", backdrop: "web"});"#;
 // E65's stream: a timestamp every 200 ms (~5 lines/s), in any shell — and it READS its
 // input: a Windows console echoes typed keys only to a program reading them (a unix tty
@@ -37,19 +36,16 @@ const TICKER: &str = "import sys, threading, time\n\
 threading.Thread(target=lambda: [None for _ in sys.stdin], daemon=True).start()\n\
 while True:\n    print(f'{time.time():.6f}', flush=True)\n    time.sleep(0.2)\n";
 
-/// E65's `seeds`: n terminal cells, each on its own exec agent.
-fn seeds(n: usize) -> (Vec<Value>, Vec<(String, Value)>) {
+/// E65's `seeds`: n terminals, each its own exec agent (the frame's id), placed under the
+/// canvas at `[x, y, w, h]`.
+fn seeds(n: usize) -> Vec<(Value, [i64; 4])> {
     let cols = (((n as f64).sqrt() + 0.999) as usize).max(1);
-    let (mut cells, mut hosts) = (Vec::new(), Vec::new());
-    for i in 0..n {
-        let (cid, bid) = (format!("cell_load{i:04}"), format!("exec_bridge_load{i:04}"));
-        cells.push(json!({"id": cid, "handler_module": "terminal_view.ts", "backend_id": bid, "owns_backend": false,
-                          "can_call": {"$self": "*", bid.clone(): VERBS}, "callable_by": {"$self": "*"},
-                          "x": 20 + (i % cols) * 250, "y": 20 + (i / cols) * 170, "width": 240, "height": 160}));
-        hosts.push((FOLDER.to_string(), json!({"id": bid, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "can_call": {"$self": "*"},
-                                               "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}})));
-    }
-    (cells, hosts)
+    (0..n)
+        .map(|i| {
+            let rec = json!({"id": format!("cell_load{i:04}"), "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login"});
+            (rec, [20 + (i % cols) as i64 * 250, 20 + (i / cols) as i64 * 170, 240, 160])
+        })
+        .collect()
 }
 
 const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.xterm)";
@@ -93,7 +89,7 @@ fn on(mode: &str) -> String {
 // DOM, completely: no live addon, and xterm's own rows hold the text
 fn dom_complete() -> String {
     format!(
-        "{} && {FRAMES}.every(f=>{{const b=f.querySelector('.frame-body'); return b.webgl === undefined && (b.querySelector('.xterm-rows')?.textContent ?? '').trim().length > 0}})",
+        "{} && {FRAMES}.every(f=>{{const b=f.querySelector('.frame-body'); return b.webgl === undefined && (b.shadowRoot?.querySelector('.xterm-rows')?.textContent ?? '').trim().length > 0}})",
         on("dom")
     )
 }
@@ -101,7 +97,7 @@ fn dom_complete() -> String {
 // per frame, what DOM_COMPLETE looks at (a failure's evidence)
 fn dom_detail() -> String {
     format!(
-        "{FRAMES}.map(f=>{{const b=f.querySelector('.frame-body'); return {{renderer: b.dataset.renderer ?? null, webgl: b.webgl !== undefined, rows: (b.querySelector('.xterm-rows')?.textContent ?? '').trim().length, canvases: b.querySelectorAll('.xterm-screen canvas').length}}}})"
+        "{FRAMES}.map(f=>{{const b=f.querySelector('.frame-body'); return {{renderer: b.dataset.renderer ?? null, webgl: b.webgl !== undefined, rows: (b.shadowRoot?.querySelector('.xterm-rows')?.textContent ?? '').trim().length, canvases: b.shadowRoot?.querySelectorAll('.xterm-screen canvas').length ?? 0}}}})"
     )
 }
 
@@ -212,36 +208,43 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    async fn view(&self, payload: Value) -> Result<Value> {
-        host_call(self.rig.port, &format!("{}|view_root", self.rig.page_guid()), payload).await
-    }
-
-    fn on_disk(&self) -> Value {
-        match self.rig.cells_dir().parent() {
-            Some(d) => yaml_or_empty(&d.join("agent.yaml")),
+    /// The canvas's `terminal_renderer`: set it (`web_call terminal_renderer {value}`) when
+    /// `set` names one, then the canvas state's choice, the set reply's fields over it. What
+    /// draws (`in_use`) is the page's: each caller reads it off the frames' `dataset.renderer`.
+    async fn view(&self, set: Option<&str>) -> Result<Value> {
+        let reply = match set {
+            Some(v) => self.rig.web_call(CANVAS, CANVAS, json!({"type": "terminal_renderer", "value": v})).await?,
             None => json!({}),
+        };
+        let st = self.rig.canvas_state(CANVAS).await?;
+        let mut out = json!({"terminal_renderer": st["terminal_renderer"].clone()});
+        if let Some(why) = st.get("why") {
+            out["why"] = why.clone();
         }
+        for (k, v) in reply.as_object().into_iter().flatten() {
+            out[k] = v.clone();
+        }
+        Ok(out)
     }
 
-    /// The view record's terminal_renderer once it is `want` (the loader's write landed),
-    /// or the last one read.
-    async fn disk_until(&self, want: &str) -> Value {
+    /// The canvas state's terminal_renderer once it is `want` (the save landed), or the last one read.
+    async fn disk_until(&self, want: &str) -> Result<Value> {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut got = self.on_disk()["terminal_renderer"].clone();
+        let mut got = self.rig.canvas_state(CANVAS).await?["terminal_renderer"].clone();
         while got != json!(want) && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            got = self.on_disk()["terminal_renderer"].clone();
+            got = self.rig.canvas_state(CANVAS).await?["terminal_renderer"].clone();
         }
-        got
+        Ok(got)
     }
 
-    /// Through each backend (its live PTY job's `write`), as E65 does.
+    /// Through each exec agent (its live PTY job's `write`), as E65 does: operator calls.
     async fn stream(&self, i: usize) -> Result<bool> {
-        let bid = format!("exec_bridge_load{i:04}");
-        let st = host_call(self.rig.port, &bid, json!({"type": "status"})).await?;
+        let bid = format!("cell_load{i:04}");
+        let st = self.rig.op(&bid, json!({"type": "status"})).await;
         let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| truthy(&j["pty"]) && j["status"] == "running")).map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Ok(false) };
-        let w = host_call(self.rig.port, &bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
+        let w = self.rig.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
         Ok(w.get("error").is_none())
     }
 
@@ -264,10 +267,11 @@ impl Scene<'_> {
         self.set("4 terminals streaming 5 lines/s", started.iter().all(|s| *s));
         tokio::time::sleep(Duration::from_secs(2)).await;
         // 1: auto is webgl
-        let a = self.view(json!({"type": "terminal_renderer"})).await?;
-        self.info.insert("1_auto".into(), a.clone());
+        let mut a = self.view(None).await?;
         lane.until(&on("webgl"), 10.0).await?;
         let rs = lane.js(&renderers()).await?;
+        a["in_use"] = rs[0].clone();
+        self.info.insert("1_auto".into(), a.clone());
         self.info.insert("1_renderers".into(), rs.clone());
         let ok = a["terminal_renderer"] == "auto"
             && a["in_use"] == "webgl"
@@ -280,10 +284,11 @@ impl Scene<'_> {
         chrome.insert("webgl".into(), measure(&mut lane, &cids).await?);
         // 3: the switch to dom, live
         lane.js("window.__rProbe = 1").await?;
-        let set3 = self.view(json!({"type": "terminal_renderer", "name": "dom"})).await?;
-        self.info.insert("3_set".into(), set3.clone());
+        let mut set3 = self.view(Some("dom")).await?;
         let t = Instant::now();
         let complete = lane.until(&dom_complete(), 5.0).await?;
+        set3["in_use"] = lane.js(&renderers()).await?[0].clone();
+        self.info.insert("3_set".into(), set3.clone());
         self.info.insert("3_seconds".into(), json!((t.elapsed().as_secs_f64() * 100.0).round_ties_even() / 100.0));
         let detail = lane.js(&dom_detail()).await?;
         self.info.insert("3_detail".into(), detail);
@@ -293,17 +298,19 @@ impl Scene<'_> {
         self.info.insert("3_webgl_renders_over_1s".into(), json!(g1 - g0));
         let no_reload = lane.js("window.__rProbe === 1").await? == json!(true);
         self.set("the switch to dom is live and complete", complete && g1 == g0 && no_reload && set3["in_use"] == "dom");
-        let disk3 = self.disk_until("dom").await;
+        let disk3 = self.disk_until("dom").await?;
         self.info.insert("3_disk".into(), disk3.clone());
         // 4: dom
         step(self.t0, "chrome: measuring dom");
         chrome.insert("dom".into(), measure(&mut lane, &cids).await?);
         // 5: auto comes back
-        let set5 = self.view(json!({"type": "terminal_renderer", "name": "auto"})).await?;
+        let mut set5 = self.view(Some("auto")).await?;
+        let drawn5 = lane.until(&on("webgl"), 5.0).await?;
+        set5["in_use"] = lane.js(&renderers()).await?[0].clone();
         self.info.insert("5_set".into(), set5.clone());
-        let back = lane.until(&on("webgl"), 5.0).await? && set5["in_use"] == "webgl";
+        let back = drawn5 && set5["in_use"] == "webgl";
         self.set("auto comes back", back);
-        let disk5 = self.disk_until("auto").await;
+        let disk5 = self.disk_until("auto").await?;
         self.info.insert("5_disk".into(), disk5.clone());
         self.set("the setting persists on the view", disk3 == "dom" && disk5 == "auto");
         chrome.insert("auto".into(), chrome["webgl"].clone());
@@ -316,10 +323,11 @@ impl Scene<'_> {
         pg.open(&self.rig.url).await?;
         lane.until("!!document.getElementById('canvas')", 30.0).await?;
         lane.until(&up(), 60.0).await?;
-        let f = self.view(json!({"type": "terminal_renderer"})).await?;
-        self.info.insert("6_flag".into(), f.clone());
+        let mut f = self.view(None).await?;
         let drawn = lane.until(&on("dom"), 10.0).await?;
         let rs6 = lane.js(&renderers()).await?;
+        f["in_use"] = rs6[0].clone();
+        self.info.insert("6_flag".into(), f.clone());
         self.info.insert("6_renderers".into(), rs6);
         self.set("the shell's flag picks dom", drawn && f["in_use"] == "dom" && f["why"] == "auto: the shell's webview is webkitgtk");
         let console: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect();
@@ -352,10 +360,11 @@ impl Scene<'_> {
         let up_ok = lane.until(&up(), 60.0).await?;
         self.set("webkitgtk: 4 terminals up", up_ok);
         // 7: auto is dom by the user agent
-        let a = self.view(json!({"type": "terminal_renderer"})).await?;
-        self.info.insert("7_auto".into(), a.clone());
+        let mut a = self.view(None).await?;
         let drawn = lane.until(&on("dom"), 10.0).await?;
         let rs7 = lane.js(&renderers()).await?;
+        a["in_use"] = rs7[0].clone();
+        self.info.insert("7_auto".into(), a.clone());
         self.info.insert("7_renderers".into(), rs7);
         self.set("auto is dom in WebKitGTK by its user agent", drawn && a["in_use"] == "dom" && a["why"] == "auto: the user agent is WebKitGTK's");
         // 8: dom (auto)
@@ -364,7 +373,7 @@ impl Scene<'_> {
         gtk.insert("dom".into(), measure(&mut lane, cids).await?);
         gtk.insert("auto".into(), gtk["dom"].clone());
         // 9: webgl, information only
-        let set9 = self.view(json!({"type": "terminal_renderer", "name": "webgl"})).await?;
+        let set9 = self.view(Some("webgl")).await?;
         self.info.insert("9_set".into(), set9);
         lane.until(&on("webgl"), 10.0).await?;
         let rs9 = lane.js(&renderers()).await?;
@@ -372,7 +381,7 @@ impl Scene<'_> {
         step(self.t0, "webkitgtk: measuring webgl");
         gtk.insert("webgl".into(), measure(&mut lane, cids).await?);
         self.table.insert("webkitgtk".into(), Value::Object(gtk));
-        let back = self.view(json!({"type": "terminal_renderer", "name": "auto"})).await?;
+        let back = self.view(Some("auto")).await?;
         self.info.insert("9_back".into(), back);
         lane.until(&on("dom"), 10.0).await?;
         if let Lane::Gtk(w) = &lane {
@@ -406,8 +415,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
-    let (cells, hosts) = seeds(N);
-    let cids: Vec<String> = cells.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
+    let terms = seeds(N);
+    let cids: Vec<String> = terms.iter().map(|(c, _)| c["id"].as_str().unwrap_or("").to_string()).collect();
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let mut r = Map::new();
@@ -417,7 +426,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let linux = cfg!(target_os = "linux");
     let t0 = Instant::now();
     let res: Result<()> = async {
-        rig.init(&cells, &hosts, false).await?;
+        rig.init(&[], &[], false).await?;
+        for (rec, [x, y, w, h]) in &terms {
+            rig.place(CANVAS, rec, *x, *y, *w, *h).await?;
+            let id = rec["id"].as_str().unwrap_or("");
+            // the login shell on a terminal: `stream` types the ticker into it
+            let started = rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+            info.insert(format!("start_{id}"), started);
+        }
         let pg = rig.page(1400, 900, &[]).await?;
         let chrome = {
             let mut sc = Scene { rig: &rig, r: &mut r, info: &mut info, table: &mut table, t0, cids: cids.clone() };
@@ -465,13 +481,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn four_terminals_tile_two_by_two_each_on_its_own_exec_agent() {
-        let (cells, hosts) = seeds(4);
-        assert_eq!((cells.len(), hosts.len()), (4, 4));
+    fn four_terminals_tile_two_by_two_each_its_own_exec_agent() {
+        let t = seeds(4);
+        assert_eq!(t.len(), 4);
         // cols = int(4 ** 0.5 + 0.999) = 2
-        assert_eq!((cells[2]["x"].as_i64(), cells[2]["y"].as_i64()), (Some(20), Some(190)));
-        assert_eq!(cells[3]["backend_id"], "exec_bridge_load0003");
-        assert_eq!(cells[3]["can_call"]["exec_bridge_load0003"], json!(VERBS));
+        assert_eq!(t[2].1, [20, 190, 240, 160]);
+        assert_eq!(t[3].0["id"], "cell_load0003");
+        assert_eq!(t[3].0["handler_module"], "exec_bridge.tools");
+        assert!(t[3].0.get("can_call").is_none());
     }
 
     #[test]
@@ -482,7 +499,7 @@ mod tests {
         }
         assert!(dom_complete().starts_with(&on("dom")));
         assert!(dom_complete().ends_with("trim().length > 0})"));
-        assert!(dom_detail().ends_with("length}})"));
+        assert!(dom_detail().ends_with("?? 0}})"));
         assert!(TEXT.contains("+'\\n';}") || TEXT.contains("+'\n';}"));
         assert!(MEASURE.contains("mk + '\\r', true"));
     }

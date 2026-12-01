@@ -39,16 +39,12 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("user"),
             json!({
                 "canvas_root": star.clone(),
-                "files": {"call": ["read", "list", "write"]},
                 "static_files": {"call": ["read", "list"]},
                 "user": {"call": ["import_subtree"]},
             }),
         ),
-        (
-            "canvas_ws",
-            Some("web"),
-            json!({"canvas_root": star.clone(), "files": {"call": ["read", "list", "write"]}}),
-        ),
+        // the page's leg holds no line: a page socket acts as its canvas
+        ("canvas_ws", Some("web"), none.clone()),
         ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
         ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
         ("mcp_config", Some("mcp"), none.clone()),
@@ -56,19 +52,20 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             "canvas_root",
             Some("user"),
             json!({
-                "canvas_root": {"create": {"who": ["*"], "what": {"ai_chat.tools": {"model": "*"}, "canvas.tools": {}}}},
-                "memory": {"call": ["append", "read", "copy"]},
+                "canvas_root": star.clone(),
+                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
+                "user": {"call": ["export_subtree", "import_subtree"]},
             }),
         ),
-        ("web_loader", Some("canvas_root"), none.clone()),
         (
             "canvas_garage",
             Some("canvas_root"),
             json!({
                 "credentials": {"call": ["get"]},
-                "memory": {"call": ["append", "read", "copy"]},
+                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                "user": {"call": ["export_subtree", "import_subtree"]},
                 "canvas_garage": {"create": {"who": ["*"], "what": {
                     "ai_chat.tools": {"model": "*"},
                     "exec_bridge.tools": {"allowed": "*"},
@@ -77,7 +74,6 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 }}},
             }),
         ),
-        ("canvas_garage_loader", Some("canvas_garage"), none),
     ];
     rows.into_iter().map(|(id, p, can)| (id.to_string(), (p.map(str::to_string), can))).collect()
 }

@@ -11,16 +11,63 @@ async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .result
 }
 
-/// A host agent with a panel: a `view` record. It keeps no list of callers.
+/// The bundle of the agents a card shows: a stand-in that its renderer draws.
+const DRAWN: &str = "drawn.tools";
+
+/// A stand-in bundle with a renderer: what `embed` takes. It answers every call with `{}`.
+struct Drawn;
+
+#[async_trait]
+impl Handler for Drawn {
+    chat_decls!();
+    fn name(&self) -> &str {
+        "drawn"
+    }
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some("export function mount(ctx) {}\n".to_string())
+    }
+    async fn handle(&self, _agent_id: &AgentId, _call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        Ok(Some(json!({})))
+    }
+}
+
+/// A bundle with no renderer: an agent of it is drawn as its name only.
+const BARE: &str = "bare.tools";
+
+/// The stand-in with no renderer.
+struct Bare;
+
+#[async_trait]
+impl Handler for Bare {
+    chat_decls!();
+    fn name(&self) -> &str {
+        "bare"
+    }
+    async fn handle(&self, _agent_id: &AgentId, _call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        Ok(Some(json!({})))
+    }
+}
+
+/// [`mk_kernel`] with the [`Drawn`] and [`Bare`] bundles registered.
+async fn embed_kernel(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
+    let kernel = base_kernel(tmp, |k| {
+        k.bundles.register(DRAWN, Drawn);
+        k.bundles.register(BARE, Bare);
+    })
+    .await;
+    let backend_id = id_for(tmp, tag);
+    let file_id = format!("ff_{backend_id}");
+    add_file_bridge(&kernel, &file_id, &tmp.path().join(".fantastic")).await;
+    let backend = add_backend(&kernel, &backend_id, &file_id).await;
+    (kernel, backend)
+}
+
+/// An agent its bundle's renderer draws. It keeps no list of callers.
 async fn panel(kernel: &Arc<Kernel>, id: &str) -> Value {
     call(
         kernel,
         "kernel_state",
-        json!({
-            "type": "create_agent", "parent_id": "kernel", "id": id,
-            "handler_module": fantastic_ram_store::HANDLER_MODULE,
-            "view": {"kind": "html", "bytes_file": "panel.html", "calls": ["get_html", "watch"]},
-        }),
+        json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": DRAWN}),
     )
     .await
 }
@@ -47,7 +94,7 @@ fn the_chat_card_cap_is_1200() {
 #[tokio::test]
 async fn embed_stores_a_row_and_history_replays_it() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "emb_row").await;
+    let (kernel, backend) = embed_kernel(&tmp, "emb_row").await;
     let id = id_for(&tmp, "panel");
     let made = panel(&kernel, &id).await;
     assert!(made.get("error").is_none(), "{made}");
@@ -87,9 +134,9 @@ async fn embed_stores_a_row_and_history_replays_it() {
 }
 
 #[tokio::test]
-async fn embed_refuses_missing_view_missing_agent_and_missing_grants() {
+async fn embed_refuses_no_renderer_missing_agent_and_self() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "emb_refuse").await;
+    let (kernel, backend) = embed_kernel(&tmp, "emb_refuse").await;
     let before = call(&kernel, backend.as_str(), json!({"type": "history"})).await["total"].clone();
 
     let gone = call(
@@ -100,13 +147,12 @@ async fn embed_refuses_missing_view_missing_agent_and_missing_grants() {
     .await;
     assert_eq!(gone["reason"], json!("not_found"), "{gone}");
 
-    // a bare agent: no `view` record
+    // an agent whose bundle has no renderer
     let bare = id_for(&tmp, "bare");
     call(
         &kernel,
         "kernel_state",
-        json!({"type": "create_agent", "parent_id": "kernel", "id": bare,
-            "handler_module": fantastic_ram_store::HANDLER_MODULE}),
+        json!({"type": "create_agent", "parent_id": "kernel", "id": bare, "handler_module": BARE}),
     )
     .await;
     let nv = call(
@@ -116,6 +162,11 @@ async fn embed_refuses_missing_view_missing_agent_and_missing_grants() {
     )
     .await;
     assert_eq!(nv["reason"], json!("bad_arg"), "{nv}");
+    assert_eq!(
+        nv["hint"],
+        json!("create_agent an agent whose bundle has a renderer, then embed it by id"),
+        "{nv}"
+    );
 
     let me = call(
         &kernel,
@@ -132,7 +183,7 @@ async fn embed_refuses_missing_view_missing_agent_and_missing_grants() {
 #[tokio::test]
 async fn unembed_removes_card_live_and_deleted_and_leaves_agent() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "emb_un").await;
+    let (kernel, backend) = embed_kernel(&tmp, "emb_un").await;
     let id = id_for(&tmp, "panel");
     panel(&kernel, &id).await;
     call(
@@ -188,7 +239,7 @@ async fn unembed_removes_card_live_and_deleted_and_leaves_agent() {
 #[tokio::test]
 async fn embed_rows_never_reach_the_prompt() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "emb_prompt").await;
+    let (kernel, backend) = embed_kernel(&tmp, "emb_prompt").await;
     let id = id_for(&tmp, "panel");
     panel(&kernel, &id).await;
     let state = crate::state::state_for(&backend);

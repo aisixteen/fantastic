@@ -1,17 +1,15 @@
-//! E68 html_bundle — an html cell created, edited and bundled the way a coding
-//! agent does it (owner 2026-10-09: "all same with html agent — creation, edit,
-//! bundling"):
+//! E68 html_bundle — a panel created, edited and bundled the way a coding agent does it
+//! (owner 2026-10-09: "all same with html agent — creation, edit, bundling"):
 //!
-//! a) double-click → `html` places an html cell with its starter body;
-//! b) `set_html` sent to `<guid>|<cell>` through the host re-renders it;
-//! c) its body (`get_html` gives back what (b) set) as a page folder bundle
-//!    (`.fantastic/web/bundles/card_e68/`, `base: html_agent`, on disk before the page
-//!    opens: a page loads its folder bundles when it opens) is a tile in the popup's
-//!    `page · bundles` group;
+//! a) double-click → `python agent` places a panel drawn by the starter's renderer;
+//! b) `update_agent {renderer}` sent through the host (as a coding agent's send) points it
+//!    at a new renderer in its bundle folder: the frame redraws with it;
+//! c) its renderer (the canvas's `renderer` gives back what (b) set) as a folder bundle
+//!    (`.fantastic/bundles/card_e68/`, `base: py_agent`, the renderer drawing that body,
+//!    on disk before the page opens) is a tile in the popup's `host · bundles` group;
 //! d) that tile places an instance showing the body;
 //! e) the edited cell of (b) keeps its own body.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::{spot, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -23,49 +21,60 @@ pub const PROBE: Probe = Probe { id: "html_bundle", endpoints: &[], roster: &[],
 
 const NAME: &str = "card_e68";
 const BODY_A: &str = "<div style='font:20px system-ui;color:#cde;padding:14px'>HTML-E68-A</div>";
+/// The renderer file (b) writes into the panel's bundle folder.
+const EDITED: &str = "card.js";
+/// A program with no verbs and no web handlers: the card only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
-fn bundle_yaml(body: &str) -> String {
-    format!("base: html_agent\nsentence: A card (E68).\nhtml: |\n  {body}\n")
+/// A renderer that draws `body` into its frame body.
+fn renderer_js(body: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", q(body))
 }
 
 fn q(s: &str) -> String {
     serde_json::to_string(s).expect("a string is JSON")
 }
 
-/// JS: the cell's rendered body contains `text` (an iframe's srcdoc or the cell's own DOM).
+/// JS: the cell's rendered body contains `text` (its frame body's shadow root, or the frame's own DOM).
 fn has(cell: &str, text: &str) -> String {
     let sel = format!(".agent-frame[data-id={}]", q(cell));
     format!(
-        "(()=>{{const f=document.querySelector({}); if(!f) return false; const i=f.querySelector('iframe'); return ((i?.srcdoc||'')+(i?.contentDocument?.body?.innerHTML||'')+f.innerHTML).includes({})}})()",
+        "(()=>{{const f=document.querySelector({}); if(!f) return false; return ((f.querySelector('.frame-body')?.shadowRoot?.innerHTML||'')+f.innerHTML).includes({})}})()",
         q(&sel),
         q(text)
     )
 }
 
 const CELLS: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id)";
+/// The frame the starter's renderer drew.
+const STARTER: &str = "[...document.querySelectorAll('.agent-frame')].find(f=>(f.querySelector('.frame-body')?.shadowRoot?.textContent||'').includes('python agent'))";
 
 async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
+    let bundles = rig.state().join("bundles");
     // a) created from the popup
-    spot(&pg, 300.0, 260.0, "html").await?;
-    let ok = pg.until(&format!("{CELLS}.some(id=>id.startsWith('html_'))"), 20.0).await?;
-    let cell = pg.js(&format!("{CELLS}.find(id=>id.startsWith('html_'))")).await?.as_str().unwrap_or("").to_string();
+    spot(&pg, 300.0, 260.0, "python agent").await?;
+    let ok = pg.until(&format!("!!{STARTER}"), 20.0).await?;
+    let cell = pg.js(&format!("{STARTER}?.dataset.id")).await?.as_str().unwrap_or("").to_string();
     info.insert("cell".into(), json!(cell));
-    r.push(("created".into(), ok && pg.until(&has(&cell, "an empty html panel"), 10.0).await?));
-    // b) edited through the host, as a coding agent's send
-    let guid = rig.page_guid();
-    info.insert("set_html".into(), host_call(rig.port, &format!("{guid}|{cell}"), json!({"type": "set_html", "bytes": BODY_A})).await?);
-    r.push(("edited".into(), pg.until(&has(&cell, "HTML-E68-A"), 15.0).await?));
-    // c) bundled: the body as a page folder → a popup tile
-    let got = host_call(rig.port, &format!("{guid}|{cell}"), json!({"type": "get_html"})).await?;
-    r.push(("body_round_trips".into(), got.is_object() && got["html"] == BODY_A));
+    r.push(("created".into(), ok && pg.until(&has(&cell, "python agent"), 10.0).await?));
+    // b) edited through the host, as a coding agent's send: its record names a new renderer
+    let folder = rig.host_record(&cell).and_then(|rec| rec["handler_module"].as_str().map(|b| bundles.join(b)));
+    if let Some(f) = &folder {
+        std::fs::write(f.join(EDITED), renderer_js(BODY_A))?;
+    }
+    info.insert("update_agent".into(), rig.op("kernel", json!({"type": "update_agent", "id": cell, "renderer": EDITED})).await);
+    r.push(("edited".into(), folder.is_some() && pg.until(&has(&cell, "HTML-E68-A"), 15.0).await?));
+    // c) bundled: the body as a folder bundle → a popup tile
+    let got = rig.web_call("canvas_root", "canvas_root", json!({"type": "renderer", "id": cell})).await?;
+    r.push(("body_round_trips".into(), got.is_object() && got["source"].as_str().is_some_and(|s| s.contains(BODY_A))));
     for c in [1, 2] {
         pg.mouse("mousePressed", 900.0, 200.0, c, 0).await?;
         pg.mouse("mouseReleased", 900.0, 200.0, c, 0).await?;
     }
     pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
-    let tiles = pg.js("[...document.querySelectorAll('.action-popup .tile[data-section=page_bundles] .lb')].map(e=>e.textContent)").await?;
-    info.insert("page_bundle_tiles".into(), tiles.clone());
+    let tiles = pg.js("[...document.querySelectorAll('.action-popup .tile[data-section=bundles] .lb')].map(e=>e.textContent)").await?;
+    info.insert("bundle_tiles".into(), tiles.clone());
     r.push(("bundle_is_a_tile".into(), tiles.as_array().is_some_and(|a| a.iter().any(|t| t == NAME))));
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -90,11 +99,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;
-        // the page loads its folder bundles when it OPENS (the live page-bundle watch went with
-        // `bundles_watch`, #620): the bundle is on disk before the page opens, with the body (b) sets
-        let folder = rig.proj.join(".fantastic").join("web").join("bundles").join(NAME);
-        std::fs::create_dir_all(&folder)?;
-        std::fs::write(folder.join("bundle.yaml"), bundle_yaml(BODY_A))?;
+        // the bundle is on disk before the page opens, its renderer drawing the body (b) sets
+        rig.panel_bundle(NAME, &renderer_js(BODY_A), "", STILL_PY)?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;
@@ -111,12 +117,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fantastic_e2e::browser::rig::panel_bundle_yaml;
 
     #[test]
-    fn the_bundle_yaml_carries_the_body_as_a_block() {
-        let v: Value = serde_yaml::from_str(&bundle_yaml(BODY_A)).unwrap();
-        assert_eq!(v["base"], "html_agent");
-        assert_eq!(v["html"].as_str().unwrap().trim_end(), BODY_A);
+    fn the_bundle_is_a_py_agent_drawing_the_body() {
+        let v: Value = serde_yaml::from_str(&panel_bundle_yaml(NAME, "").unwrap()).unwrap();
+        assert_eq!(v["base"], "py_agent");
+        assert_eq!(v["record"]["renderer"], "renderer.js");
+        assert!(renderer_js(BODY_A).contains(&q(BODY_A)));
     }
 
     #[test]

@@ -114,7 +114,7 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
         let v = got(r, "instance_made")
             && rp
                 .until(
-                    "[...document.querySelectorAll('.agent-frame')].some(f=>f.dataset.side==='host' && (f.querySelector('iframe')||{}).srcdoc && f.querySelector('iframe').srcdoc.includes('python agent'))",
+                    "[...document.querySelectorAll('.agent-frame')].some(f=>f.dataset.side==='host' && (f.querySelector('.frame-body')?.shadowRoot?.innerHTML||'').includes('python agent'))",
                     20.0,
                 )
                 .await?;
@@ -126,8 +126,9 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
             edit(&bundles.join(&dev).join("agent.py"), "f\"hello, {", "f\"hi there, {")?;
             let v = until(20.0, || async { ctl.hello(&inst).await == "hi there, world" }).await;
             set(r, "logic_live", v);
-            edit(&bundles.join(&dev).join("panel.html"), "<h3>python agent</h3>", "<h3>python agent</h3><p>view-two</p>")?;
-            let v = rp.until("[...document.querySelectorAll('.agent-frame iframe')].some(i=>(i.srcdoc||'').includes('view-two'))", 15.0).await?;
+            edit(&bundles.join(&dev).join("renderer.js"), "<h3>python agent</h3>", "<h3>python agent</h3><p>view-two</p>")?;
+            // the frame redraws with the new renderer (`redraw`), in place
+            let v = rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>(b.shadowRoot?.innerHTML||'').includes('view-two'))", 15.0).await?;
             set(r, "view_live", v);
         }
         // e) bundle it: a release that lives its own life

@@ -160,6 +160,20 @@ impl Kernel {
             .await
     }
 
+    /// Send `item` AS `agent` (its lines judge it), from outside any dispatch: for a
+    /// page transport (a page socket's call); the operator's only, no agent reaches
+    /// it. Sender and origin are both `agent`, as in [`Self::call_for`]; the same
+    /// ack/settle as [`Self::call`].
+    pub async fn call_as<F, Fut>(self: &Arc<Self>, agent: &AgentId, item: Item, then: F) -> Outcome
+    where
+        F: FnOnce(Outcome) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        CURRENT_ORIGIN
+            .scope(Some(agent.clone()), super::as_agent(agent, self.call(item, then)))
+            .await
+    }
+
     /// [`Self::call`], with `then` run EXACTLY ONCE: with the settle when the call was
     /// accepted, or at once with the launch's refusal (a gate denial, a bad item, an
     /// unknown target). Nothing waits for the settle; the step that calls this ends

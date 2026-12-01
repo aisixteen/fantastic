@@ -488,7 +488,7 @@ async fn query_allow_refuses_absolute_and_climbing_paths_and_empty_entries() {
 }
 
 #[tokio::test]
-async fn reflect_lists_the_allowlist_as_file_and_size_rows_with_a_read_only_view() {
+async fn reflect_lists_the_allowlist_as_file_and_size_rows() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = query_kernel(tmp.path(), json!(["data.db", "gone.db"]));
     let out = call(&k, "mem", json!({"type": "reflect"}), None).await;
@@ -496,9 +496,41 @@ async fn reflect_lists_the_allowlist_as_file_and_size_rows_with_a_read_only_view
     assert_eq!(rows[0]["file"], json!("data.db"), "{out}");
     assert!(rows[0]["size"].as_u64().unwrap() > 0, "{out}");
     assert_eq!(rows[1], json!({"file": "gone.db", "size": null}), "{out}");
-    assert_eq!(out["view"]["kind"], json!("html"), "{out}");
-    assert!(out["view"]["bytes"].as_str().unwrap().contains("\"mem\""), "{out}");
-    assert_eq!(out["view"]["calls"], json!({"mem": ["reflect", "watch"]}), "{out}");
+}
+
+#[tokio::test]
+async fn reflect_has_no_view() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["data.db"]));
+    let out = call(&k, "mem", json!({"type": "reflect"}), None).await;
+    assert!(out.get("view").is_none(), "{out}");
+}
+
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&SqliteStoreBundle, &Map::new()).expect("a renderer");
+    assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains(".call({ type: \"reflect\" })"), "it reads through its web_call: {src}");
+}
+
+#[tokio::test]
+async fn web_call_reflect_answers_like_reflect() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["data.db", "gone.db"]));
+    let direct = call(&k, "mem", json!({"type": "reflect"}), None).await;
+    let web = call(&k, "mem", json!({"type": "web_call", "payload": {"type": "reflect"}}), None).await;
+    assert_eq!(web, direct);
+}
+
+#[tokio::test]
+async fn web_call_unknown_type_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["data.db"]));
+    for ty in ["query", "dump", "web_call"] {
+        let out = call(&k, "mem", json!({"type": "web_call", "payload": {"type": ty}}), None).await;
+        assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("reflect"), "{ty}: {out}");
+    }
 }
 
 #[cfg(unix)]

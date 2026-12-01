@@ -9,7 +9,7 @@ import { inRoot, norm } from "./paths.ts";
 export const DRAG_MIME = "application/x-fantastic-tree";
 
 /** One thing dragged out of the tree: an agent (by id), or a project file or folder (by path). */
-export type DragItem = { kind: "agent"; id: string } | { kind: "file" | "dir"; path: string };
+export type DragItem = { kind: "agent"; id: string } | { kind: "file" | "dir"; path: string; blueprint?: true };
 
 export function encodeDrag(items: readonly DragItem[]): string {
   return JSON.stringify({ items });
@@ -29,7 +29,7 @@ export function decodeDrag(text: string): { items: DragItem[] } | { error: strin
   for (const it of list) {
     const o = (it ?? {}) as Record<string, unknown>;
     if (o["kind"] === "agent" && typeof o["id"] === "string" && o["id"] !== "") items.push({ kind: "agent", id: o["id"] });
-    else if ((o["kind"] === "file" || o["kind"] === "dir") && typeof o["path"] === "string") items.push({ kind: o["kind"], path: o["path"] });
+    else if ((o["kind"] === "file" || o["kind"] === "dir") && typeof o["path"] === "string") items.push({ kind: o["kind"], path: o["path"], ...(o["kind"] === "dir" && o["blueprint"] === true ? { blueprint: true as const } : {}) });
     else return { error: `not a file tree item: ${JSON.stringify(it)}` };
   }
   return { items };

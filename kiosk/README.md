@@ -62,7 +62,7 @@ The image installs the binary as `/usr/bin/fantastic` (the app's sidecar path).
 | `action_popup.ts` `systemTileSize` and its test | `src/canvas/` |
 | `os/` (session, mkosi, QEMU checks), `scripts/build/os.sh`, the session half of `scripts/build/deb.sh` | `os/` (`os/build/debs.sh` builds the packages; `os/build/os.sh` the image) |
 | `docs/system.md` (`fantastic readme system`) | `docs/system.md` |
-| E91 `system_views`, E92 `lock_overlay` | `e2e/tests/` |
+| E91 `system_views` | `e2e/tests/` |
 | CI job "system agents (fake bus)", the `debs`/`os` jobs of `build.yml` | `.github/workflows/kiosk.yml` (`session-package`, `image`) (checked by `e2e/src/ci/workflows.rs`) |
 
 ## Open steps (what the base has to give first)

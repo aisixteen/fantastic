@@ -1,8 +1,8 @@
 //! E69 column — the same cells in two layouts (owner 2026-10-11): a phone-wide
 //! tab (under 768px) stacks the canvas's cells in ONE column; a desktop tab keeps
-//! the free canvas rects; the cell records carry no geometry.
+//! the free canvas rects (the canvas's state); the cell records carry no geometry.
 
-use fantastic_e2e::browser::rig::{html_cell, Rig, GEOMETRY};
+use fantastic_e2e::browser::rig::{Rig, GEOMETRY};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -14,6 +14,25 @@ pub const PROBE: Probe = Probe { id: "column", endpoints: &[], roster: &[], run:
 
 const COLUMN_X: f64 = 0.0;
 const COLUMN_W: f64 = 400.0;
+/// The canvas the cells are on.
+const CANVAS: &str = "canvas_root";
+/// A program with no verbs and no web handlers: the panel only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+/// A renderer that draws `html` into its frame body.
+fn html_renderer(html: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(html).expect("a string is JSON"))
+}
+
+/// Where the phone draws cell `cell` in its column (its frame's own style): `{x, y, width, height}`, or `{}`.
+async fn column_rect(pg: &Page, cell: &str) -> Result<Value> {
+    let v = pg
+        .js(&format!(
+            "(()=>{{const e=document.querySelector('.agent-frame[data-id={cell}]'); return e ? {{x: parseFloat(e.style.left), y: parseFloat(e.style.top), width: parseFloat(e.style.width), height: parseFloat(e.style.height)}} : {{}}}})()"
+        ))
+        .await?;
+    Ok(if v.is_object() { v } else { json!({}) })
+}
 
 async fn left_top(pg: &Page, cell: &str) -> Result<Value> {
     let v = pg
@@ -39,6 +58,8 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     tokio::time::sleep(Duration::from_secs(2)).await; // the loader flushes the placed rects
     info.insert("phone_a".into(), left_top(&pg, "a").await?);
     info.insert("phone_b".into(), left_top(&pg, "b").await?);
+    // the column is the phone's own layout: where it draws each cell
+    info.insert("mobile_rects".into(), json!({"a": column_rect(&pg, "a").await?, "b": column_rect(&pg, "b").await?}));
     // the pin: B held on the screen's bottom, still there after the column scrolls
     if let Some(body) = pg.rect(".agent-frame[data-id=b] .frame-body").await? {
         // the head's chrome shows while the cell is pointed at
@@ -94,10 +115,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut r: Vec<(&str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[html_cell("a", "A", 900, 100, "<p>A</p>", 340, 240), html_cell("b", "B", 100, 500, "<p>B</p>", 300, 200)], &[], false).await?;
+        rig.init(&[], &[], false).await?;
+        rig.panel("a", "e69_a", [900, 100, 340, 240], &html_renderer("<p>A</p>"), "", STILL_PY, &json!({"display_name": "A"})).await?;
+        rig.panel("b", "e69_b", [100, 500, 300, 200], &html_renderer("<p>B</p>"), "", STILL_PY, &json!({"display_name": "B"})).await?;
         phone(&mut rig, &mut info).await?;
-        let mobile = rig.rects("mobile");
-        info.insert("mobile_rects".into(), Value::Object(mobile.clone()));
+        let mobile = info["mobile_rects"].as_object().cloned().unwrap_or_default();
         let (a, b) = (mobile.get("a").cloned().unwrap_or(json!({})), mobile.get("b").cloned().unwrap_or(json!({})));
         let has = |v: &Value| fantastic_e2e::value::truthy(v);
         r.push(("mobile_layout_made", has(&a) && has(&b)));
@@ -118,18 +140,21 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         r.push(("chrome_always_shown", info["a_head_opacity"] == "1"));
         r.push(("column_scrolled", info["a_top_after_scroll"].is_number() && info["a_top_after_scroll"].as_f64().unwrap_or(f64::NAN) < 0.0));
         r.push(("pin_holds_while_scrolling", ps == pa));
-        // the layout is written a moment after the pin (the loader's flush): waited for
+        // the pin is the canvas's state (`place.pin`), written a moment after the click: waited for
         for _ in 0..40 {
-            if rig.pinned("mobile").as_deref() == Some("b") {
+            if rig.pinned(CANVAS).await?.as_deref() == Some("b") {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        r.push(("pin_saved_in_layout", rig.pinned("mobile").as_deref() == Some("b")));
+        r.push(("pin_saved_in_layout", rig.pinned(CANVAS).await?.as_deref() == Some("b")));
         desktop(&mut rig, &mut info).await?;
         let desk = nums(&info["desk_a"], 2);
-        r.push(("canvas_kept", desk == [900.0, 100.0] && rig.rects("canvas").get("a").map(|a| num_of(a, "x")) == Some(900.0)));
-        r.push(("cells_carry_no_geometry", rig.cells().iter().all(|c| GEOMETRY.iter().all(|k| c.get(*k).is_none()))));
+        r.push(("canvas_kept", desk == [900.0, 100.0] && rig.rects(CANVAS).await?.get("a").map(|a| num_of(a, "x")) == Some(900.0)));
+        // the records carry no geometry (neither the seed's keys nor the old ones)
+        let records: Vec<Value> = ["a", "b"].iter().map(|id| rig.host_record(id).unwrap_or_else(|| json!({}))).collect();
+        info.insert("records".into(), json!(records));
+        r.push(("cells_carry_no_geometry", records.iter().all(|c| c.get("id").is_some() && GEOMETRY.iter().chain(&["width", "height"]).all(|k| c.get(*k).is_none()))));
         Ok(())
     }
     .await;

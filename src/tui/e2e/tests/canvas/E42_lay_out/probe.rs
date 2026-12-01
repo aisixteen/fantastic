@@ -1,23 +1,33 @@
 //! E42 lay_out — move cells spatially: slides into one row, in order.
 
-use fantastic_e2e::browser::rig::{ask, html_cell, Rig};
+use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "lay_out", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-async fn drive(rig: &mut Rig) -> Result<(bool, String)> {
+/// A program with no verbs and no web handlers: the panel only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+/// A renderer that draws `html` into its frame body.
+fn html_renderer(html: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(html).expect("a string is JSON"))
+}
+
+async fn drive(rig: &mut Rig) -> Result<((bool, String), Map<String, Value>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let r = ask(rig, &rp, 250, 300, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await; // the loader flushes
+    tokio::time::sleep(Duration::from_secs(2)).await; // the canvas writes its state
+    // where the cells sit: the canvas's own state, read while the host runs
+    let rects = rig.rects("canvas_root").await?;
     rig.close_page(rp).await?;
-    Ok(r)
+    Ok((r, rects))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -31,17 +41,17 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let spots = [(1300, 600), (760, 120), (1120, 380), (820, 700), (1500, 200), (980, 520)];
     let order = [4, 1, 6, 2, 5, 3];
-    let cells: Vec<_> =
-        order.iter().zip(spots).map(|(n, (x, y))| html_cell(&format!("s{n}"), &format!("Slide {n}"), x, y, &format!("<h1>Slide {n}</h1>"), 260, 180)).collect();
-    rig.init(&cells, &[], false).await?;
+    rig.init(&[], &[], false).await?;
+    for (n, (x, y)) in order.iter().zip(spots) {
+        let id = format!("s{n}");
+        rig.panel(&id, &id, [x, y, 260, 180], &html_renderer(&format!("<h1>Slide {n}</h1>")), "", STILL_PY, &json!({"display_name": format!("Slide {n}")})).await?;
+    }
 
     let res = drive(&mut rig).await;
     rig.stop().await;
-    let (_done, said) = res?;
-    let rects = rig.rects("canvas");
+    let ((_done, said), rects) = res?;
     let at = |id: &str, k: &str| rects.get(id).and_then(|r| r[k].as_f64()).unwrap_or(0.0);
-    let pos: Vec<(String, (f64, f64))> =
-        rig.cells().iter().filter_map(|c| c["id"].as_str()).filter(|id| id.starts_with('s')).map(|id| (id.to_string(), (at(id, "x"), at(id, "y")))).collect();
+    let pos: Vec<(String, (f64, f64))> = rects.keys().filter(|id| id.starts_with('s')).map(|id| (id.clone(), (at(id, "x"), at(id, "y")))).collect();
     let get = |n: usize| pos.iter().find(|(id, _)| *id == format!("s{n}")).map_or((0.0, 0.0), |(_, p)| *p);
     let xs: Vec<f64> = (1..=6).map(|n| get(n).0).collect();
     let ys: Vec<f64> = (1..=6).map(|n| get(n).1).collect();
@@ -55,3 +65,12 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(rig.finish(in_order && one_row, &format!("x strictly increasing 1..6: {} · one row (dy {}): {}", py_bool(in_order), spread, py_bool(one_row))))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slide_draws_its_title() {
+        assert!(html_renderer("<h1>a \"b\"</h1>").contains(r#"ctx.body.innerHTML = "<h1>a \"b\"</h1>";"#));
+    }
+}

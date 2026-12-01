@@ -1,11 +1,13 @@
 //! E51 inventory — self-description of a big canvas (dara-sized).
 
-use fantastic_e2e::browser::rig::{ask, html_cell, Rig};
+use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool, has_num};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
-use serde_json::{json, Value};
+use regex::Regex;
+use serde_json::json;
 
 pub const PROBE: Probe = Probe { id: "inventory", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -19,6 +21,31 @@ fn counts_exact(said: &str) -> bool {
 /// The grid slot of the next cell, by how many are placed.
 fn at(placed: usize) -> (i64, i64) {
     (700 + 300 * (placed % 6) as i64, 40 + 220 * (placed / 6) as i64)
+}
+
+/// A program with no verbs and no web handlers: the panel only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+/// A renderer that draws `html` into its frame body.
+fn html_renderer(html: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(html).expect("a string is JSON"))
+}
+
+/// A GL scene (a plane) in the page's GL host: a GL cell is a panel whose renderer draws there.
+const GL_JS: &str = "export function mount(ctx) {
+  return ctx.page.gl(ctx, (THREE, scene) => { scene.add(new THREE.Mesh(new THREE.PlaneGeometry(1,1))); });
+}
+";
+
+/// Every call the host logged to the canvas or one of `cells`, other than a page's own
+/// `web_call` (the renderers and the frame controls): the AI reading the canvas.
+fn canvas_calls(log: &str, cells: &[String]) -> Vec<String> {
+    let re = Regex::new(r"^\[\d+\] (\S+) call (\S+)").expect("a valid pattern");
+    log.lines()
+        .filter_map(|l| re.captures(l))
+        .filter(|m| &m[2] != "web_call" && (&m[1] == "canvas_root" || cells.iter().any(|c| *c == m[1])))
+        .map(|m| format!("{} call {}", &m[1], &m[2]))
+        .collect()
 }
 
 async fn drive(rig: &mut Rig) -> Result<String> {
@@ -39,40 +66,40 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
 
-    let mut cells: Vec<Value> = Vec::new();
+    rig.init(&[], &[], false).await?;
+    let mut cells: Vec<String> = Vec::new();
     for n in 0..14u8 {
         let (x, y) = at(cells.len());
         let l = char::from(65 + n);
-        cells.push(html_cell(&format!("flow_{n}"), &format!("Flow {l}"), x, y, &format!("<h2>Flow {l}</h2>"), 280, 190));
+        let id = format!("flow_{n}");
+        rig.panel(&id, &id, [x, y, 280, 190], &html_renderer(&format!("<h2>Flow {l}</h2>")), "", STILL_PY, &json!({"display_name": &format!("Flow {l}")})).await?;
+        cells.push(id);
     }
     for n in 0..6 {
         let (x, y) = at(cells.len());
-        cells.push(html_cell(&format!("doc_{n}"), &format!("Doc {}", n + 1), x, y, &format!("<embed src='doc{n}.pdf' type='application/pdf'>"), 280, 190));
+        let id = format!("doc_{n}");
+        rig.panel(&id, &id, [x, y, 280, 190], &html_renderer(&format!("<embed src='doc{n}.pdf' type='application/pdf'>")), "", STILL_PY, &json!({"display_name": &format!("Doc {}", n + 1)})).await?;
+        cells.push(id);
     }
     for n in 0..4 {
         let (x, y) = at(cells.len());
-        cells.push(html_cell(
-            &format!("svc_{n}"),
-            &format!("Service :{}", 3001 + n),
-            x,
-            y,
-            &format!("<iframe src='http://127.0.0.1:{}/'></iframe>", 3001 + n),
-            280,
-            190,
-        ));
+        let id = format!("svc_{n}");
+        let html = format!("<iframe src='http://127.0.0.1:{}/'></iframe>", 3001 + n);
+        rig.panel(&id, &id, [x, y, 280, 190], &html_renderer(&html), "", STILL_PY, &json!({"display_name": &format!("Service :{}", 3001 + n)})).await?;
+        cells.push(id);
     }
     for n in 0..3 {
         let (x, y) = at(cells.len());
-        cells.push(json!({"id": format!("gl_{n}"), "handler_module": "gl_agent.ts", "display_name": format!("Scene {}", n + 1), "x": x, "y": y,
-                          "width": 280, "height": 190, "gl_source": "scene.add(new THREE.Mesh(new THREE.PlaneGeometry(1,1)));"}));
+        let id = format!("gl_{n}");
+        rig.panel(&id, &id, [x, y, 280, 190], GL_JS, "", STILL_PY, &json!({"display_name": &format!("Scene {}", n + 1)})).await?;
+        cells.push(id);
     }
-    rig.init(&cells, &[], false).await?;
     let want = json!({"html": 24, "gl": 3});
 
     let res = drive(&mut rig).await;
     rig.stop().await;
     let said = res?;
-    let calls = rig.page_calls();
+    let calls = canvas_calls(&read_lossy(&rig.log), &cells);
     rig.summary.insert("answer".into(), json!(said));
     rig.summary.insert("page_calls".into(), json!(calls.len()));
     rig.summary.insert("want".into(), want);
@@ -104,5 +131,12 @@ mod tests {
         assert_eq!(at(0), (700, 40));
         assert_eq!(at(5), (2200, 40));
         assert_eq!(at(6), (700, 260));
+    }
+
+    #[test]
+    fn the_ais_calls_are_the_canvas_and_its_cells_but_no_web_call() {
+        let log = "[1] canvas_root call reflect\n[2] canvas_root call web_call\n[3] flow_0 call reflect\n[4] files call read\n[5] gl_0 call web_call";
+        assert_eq!(canvas_calls(log, &["flow_0".to_string(), "gl_0".to_string()]), vec!["canvas_root call reflect", "flow_0 call reflect"]);
+        assert!(GL_JS.contains("ctx.page.gl(ctx,"));
     }
 }

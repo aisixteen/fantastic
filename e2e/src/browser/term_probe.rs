@@ -1,9 +1,9 @@
 //! What the terminal and chrome probes of wave 5b share (#779): the raw-tty guest
-//! preamble, a terminal cell with its exec host.
+//! preamble, a terminal cell — an exec agent placed on the canvas — and its program.
 
 use serde_json::{json, Value};
 
-use super::rig::{py_job, FOLDER};
+use super::rig::py_job;
 
 /// Python source a probe's PTY guest program starts with: its terminal (fd 0) in RAW
 /// mode — every key and mouse report reaches `os.read(0, n)` as the bytes the terminal
@@ -18,19 +18,23 @@ pub fn raw_tty_py() -> &'static str {
     }
 }
 
-/// The verbs a terminal cell may call on its exec bridge.
-pub const TERM_VERBS: [&str; 7] = ["watch", "status", "start", "write", "ack", "resize", "output"];
-
-/// The terminal cell record running `script`, and its exec-bridge host record under [`FOLDER`].
+/// A terminal cell running `script`: the exec agent `id`'s record to seed on the canvas
+/// ([`super::rig::Rig::init`] / [`super::rig::Rig::seed`]; its `geometry` `[x, y, w, h]`
+/// becomes the create's `meta`), allowed to run exactly the interpreter on `script`, and
+/// that program's argv. The page starts nothing it did not place: start the program with
+/// [`start_payload`] (operator) once the agent is up; the page attaches to the live job.
 #[must_use]
-pub fn term_cell(cell: &str, backend: &str, script: &str, geometry: [i64; 4]) -> (Value, Vec<(String, Value)>) {
+pub fn term_cell(id: &str, script: &str, geometry: [i64; 4]) -> (Value, Vec<String>) {
     let (argv, allowed) = py_job(&[script]);
-    let cell_rec = json!({"id": cell, "handler_module": "terminal_view.ts", "backend_id": backend, "owns_backend": false,
-        "command": argv, "can_call": {"$self": "*", backend: TERM_VERBS}, "callable_by": {"$self": "*"},
-        "x": geometry[0], "y": geometry[1], "width": geometry[2], "height": geometry[3]});
-    let host = json!({"id": backend, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "allowed": [allowed],
-        "can_call": {"$self": "*"}, "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}});
-    (cell_rec, vec![(FOLDER.to_string(), host)])
+    let rec = json!({"id": id, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "allowed": [allowed],
+        "x": geometry[0], "y": geometry[1], "w": geometry[2], "h": geometry[3]});
+    (rec, argv)
+}
+
+/// The exec agent's `start` of `argv` on a terminal of `cols` x `rows` (the page resizes it on attach).
+#[must_use]
+pub fn start_payload(argv: &[String], cols: u16, rows: u16) -> Value {
+    json!({"type": "start", "command": argv.first().cloned().unwrap_or_default(), "args": argv.iter().skip(1).cloned().collect::<Vec<_>>(), "pty": {"cols": cols, "rows": rows}})
 }
 
 /// The terminal's first `n` lines (or all, `None`) as xterm's own buffer holds them, for the failure evidence.
@@ -47,10 +51,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_terminal_cell_and_its_host_agree_on_the_backend() {
-        let (cell, hosts) = term_cell("c", "b", "x.py", [1, 2, 3, 4]);
-        assert_eq!(cell["backend_id"], hosts[0].1["id"]);
-        assert_eq!(cell["can_call"]["b"].as_array().unwrap().len(), 7);
-        assert_eq!(hosts[0].0, FOLDER);
+    fn a_terminal_cell_is_an_exec_agent_allowed_its_program() {
+        let (rec, argv) = term_cell("c", "x.py", [1, 2, 3, 4]);
+        assert_eq!(rec["handler_module"], "exec_bridge.tools");
+        assert_eq!((rec["x"].clone(), rec["h"].clone()), (json!(1), json!(4)));
+        let line = rec["allowed"][0].as_str().unwrap();
+        assert!(line.starts_with('^') && line.ends_with("x\\.py$"), "{line}");
+        assert_eq!(argv.len(), 2);
+        let st = start_payload(&argv, 80, 24);
+        assert_eq!(st["command"], json!(argv[0]));
+        assert_eq!(st["args"], json!(["x.py"]));
+        assert_eq!(st["pty"], json!({"cols": 80, "rows": 24}));
     }
 }

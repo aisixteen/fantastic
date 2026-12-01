@@ -11,8 +11,9 @@
 # guid. A line that names the root writes `@root`, and the writer substitutes the
 # kernel's own root id (`bootstrap::DEFAULT_ROOT_ID`).
 #
-# EVERY LINE IS HERE. No code writes a `can` line: the tree and its lines are
-# these records. Every agent reaches its own tree by position, which is never
+# EVERY LINE IS HERE. No code writes a `can` line but `new_canvas`, which gives a
+# canvas it makes a canvas's own lines (`kern/web::canvas_lines`): the tree and its
+# lines are these records. Every agent reaches its own tree by position, which is never
 # written into a record; each line below is ONE line in the holder's own `can`.
 #
 #   <root>                       (the kernel's own)
@@ -27,14 +28,15 @@
 #       ├── exec                   exec_bridge — operator power
 #       ├── home                   the user's home store (~/.fantastic)
 #       ├── web                    web host; holds every line its legs hold (the cap)
-#       │   ├── canvas_ws          the page's leg: the person through the page
+#       │   ├── canvas_ws          the page's leg: a page socket acts as its canvas
 #       │   ├── canvas_page        the canvas page
 #       │   └── mcp                the coding CLI's leg
 #       │       └── mcp_config     file_bridge for .mcp.json
-#       └── canvas_root            ===== THE USER SPACE =====
-#           ├── web_loader         the main canvas's page records
+#       └── canvas_root            ===== THE USER SPACE: the main canvas =====
 #           └── canvas_garage      an open sub-canvas: the garage
-#               └── canvas_garage_loader
+#
+# A canvas's children are its cells. Its state (places, hide/min/max/pin, order,
+# background) is its own row in `memory` (`put_bytes`/`get_bytes`, ref `canvas`).
 #
 # `term`, the in-app PTY, is not seeded: the shell creates it under `user` when
 # `t` opens it and deletes it when `t` closes it (`kern/terminal`).
@@ -64,8 +66,6 @@ agents:
 
   - id: user
     handler_module: user.tools
-    # the main canvas's page records
-    page_loader: web_loader
     # the cap chain for `get`: `credentials` is in its own tree as well
     can:
       credentials: {call: [get]}
@@ -145,17 +145,14 @@ agents:
         handler_module: web.tools
         can:
           canvas_root: {create: {who: ["*"], what: "*"}}
-          files: {call: [read, list, write]}
           static_files: {call: [read, list]}
           user: {call: [import_subtree]}
         agents:
-          # THE PAGE'S LEG: the person through the page.
+          # THE PAGE'S LEG. A page socket acts as the canvas it opened and calls
+          # nothing but that canvas's `web_call`: the leg holds no line.
           - id: canvas_ws
             handler_module: web_ws.tools
             ingress_rule: allow_all_ingress
-            can:
-              canvas_root: {create: {who: ["*"], what: "*"}}
-              files: {call: [read, list, write]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -186,26 +183,26 @@ agents:
         handler_module: canvas.tools
         main: true
         can:
-          # the main canvas: chats and sub-canvases
-          canvas_root: {create: {who: ["*"], what: {ai_chat.tools: {model: "*"}, canvas.tools: {}}}}
-          # a chat's store line: its rows, and `copy` of them to a fork it makes
-          memory: {call: [append, read, copy]}
+          # the main canvas: its cells (made, moved, locked, deleted by its page's
+          # frame controls, as the canvas)
+          canvas_root: {create: {who: ["*"], what: "*"}}
+          # a chat's store line (its rows, `copy` of them to a fork it makes) and the
+          # canvas's own state
+          memory: {call: [append, read, copy, put_bytes, get_bytes]}
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
+          # a cell's subtree out and in
+          user: {call: [export_subtree, import_subtree]}
         agents:
-          - id: web_loader
-            handler_module: kernel_state.tools
-            root: "@state/web"
-            watch: false
-
-          # THE GARAGE: a sub-canvas made open, as `new_canvas` makes one.
+          # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage
             handler_module: canvas.tools
             main: false
             can:
               credentials: {call: [get]}
-              memory: {call: [append, read, copy]}
+              memory: {call: [append, read, copy, put_bytes, get_bytes]}
+              user: {call: [export_subtree, import_subtree]}
               canvas_garage:
                 create:
                   who: ["*"]
@@ -214,8 +211,3 @@ agents:
                     exec_bridge.tools: {allowed: "*"}
                     file_bridge.tools: {root: "*"}
                     anthropic_backend.tools: {can: {credentials: {call: [get]}}, endpoint: "*", model: "*"}
-            agents:
-              - id: canvas_garage_loader
-                handler_module: kernel_state.tools
-                root: "@state/web/canvas_garage"
-                watch: false

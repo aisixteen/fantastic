@@ -4,9 +4,8 @@
 //! slowdown as the scrolling goes on (owner 2026-10-11: "typed 5 lines, scrolled —
 //! it began to slow down").
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::oslayer::read_lossy;
-use fantastic_e2e::browser::rig::{html_cell, Rig, FOLDER};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -25,7 +24,10 @@ const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false
 onFrame(t => { m.uniforms.u.value = t; });
 cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
 ";
-const VERBS: [&str; 8] = ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"];
+/// The canvas the cells are on.
+const CANVAS: &str = "canvas_root";
+/// A program with no verbs and no web handlers: the panel only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 // frames per second over a 3 s window, divided by the measured elapsed time: a 1 s count at ~20 fps is quantised and noisy
 const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; const e=performance.now()-t; if(e<3000) requestAnimationFrame(f); else res(n*1000/e)}; requestAnimationFrame(f)})";
 // the same window, started before a burst is dispatched and awaited after it: it samples the wheel work itself
@@ -49,24 +51,19 @@ const BLUR_WALK: &str = "(()=>{
   return out;
 })()";
 
-fn seeds() -> (Vec<Value>, Vec<(String, Value)>) {
-    let (cid, bid) = ("term", "exec_bridge_term");
-    let cells = vec![
-        json!({"id": cid, "handler_module": "terminal_view.ts", "backend_id": bid, "owns_backend": false,
-               "can_call": {"$self": "*", bid: VERBS}, "callable_by": {"$self": "*"}, "x": 100, "y": 100, "width": 480, "height": 320}),
-        html_cell("a", "A", 700, 100, "<p>A</p>", 340, 240),
-        html_cell("b", "B", 100, 500, "<p>B</p>", 300, 200),
-    ];
-    let hosts = vec![(
-        FOLDER.to_string(),
-        json!({"id": bid, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "can_call": {"$self": "*"},
-               "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}}),
-    )];
-    (cells, hosts)
+/// The terminal: an exec agent placed on the canvas, its login shell started once placed.
+fn term() -> Value {
+    json!({"id": "term", "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 100, "y": 100, "w": 480, "h": 320})
+}
+
+/// The two panels beside it: `(id, bundle, display name, rect, renderer)`.
+fn panels() -> Vec<(&'static str, &'static str, &'static str, [i64; 4], String)> {
+    let js = |t: &str| format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<p>{t}</p>\";\n}}\n");
+    vec![("a", "e70_a", "A", [700, 100, 340, 240], js("A")), ("b", "e70_b", "B", [100, 500, 300, 200], js("B"))]
 }
 
 async fn type_line(pg: &Page, text: &str) -> Result<()> {
-    pg.js("document.querySelector('.agent-frame[data-id=\"term\"] .xterm-helper-textarea')?.focus()").await?;
+    pg.js("document.querySelector('.agent-frame[data-id=\"term\"] .frame-body')?.shadowRoot?.querySelector('.xterm-helper-textarea')?.focus()").await?;
     pg.cdp("Input.insertText", json!({"text": text})).await?;
     pg.enter().await
 }
@@ -90,7 +87,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     tokio::time::sleep(Duration::from_secs(1)).await;
     // the GPU process's CPU and the frame rate as shipped vs with every backdrop blur removed,
     // over an animated background
-    host_call(rig.port, &format!("{}|background", rig.page_guid()), json!({"type": "set_bg", "bytes": BG})).await?;
+    rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
@@ -145,8 +142,15 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        let (cells, hosts) = seeds();
-        rig.init(&cells, &hosts, false).await?;
+        rig.init(&[term()], &[], false).await?;
+        // its login shell on a PTY (no command: the record's shell line); the page attaches
+        let st = rig.op("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+        if let Some(e) = st.get("error") {
+            return Err(format!("term: no shell: {e}").into());
+        }
+        for (id, bundle, name, rect, js) in panels() {
+            rig.panel(id, bundle, rect, &js, "", STILL_PY, &json!({"display_name": name})).await?;
+        }
         run(&mut rig, &mut info, width).await
     }
     .await;
@@ -192,10 +196,10 @@ mod tests {
 
     #[test]
     fn the_phone_seeds_are_a_terminal_and_two_cells() {
-        let (cells, hosts) = seeds();
-        assert_eq!(cells.len(), 3);
-        assert_eq!(cells[0]["can_call"]["exec_bridge_term"].as_array().unwrap().len(), 8);
-        assert_eq!(hosts[0].1["id"], "exec_bridge_term");
+        assert_eq!((term()["id"].as_str(), term()["shell"].as_str(), term()["w"].as_i64()), (Some("term"), Some("login"), Some(480)));
+        let p = panels();
+        assert_eq!(p.len(), 2);
+        assert!(p[0].4.contains("<p>A</p>") && p[1].4.contains("<p>B</p>"));
         assert!(FPS_START.contains(FPS.split(';').next().unwrap_or("")));
     }
 }

@@ -1,6 +1,6 @@
 # Aisixteen Fantastic, the desktop app
 
-The Tauri 2 shell around the home kernel. `scripts/build/app.sh` builds it (a plain `cargo build`, no npm; installers need `cargo install tauri-cli --version 2.12.1 --locked`); `SMOKE.md` is
+The Tauri 2 shell: one window on a running canvas, opened by `fantastic-app [--fullscreen] [<folder> | <url>]` (a folder opens the canvas its `.fantastic/cli/canvas.yaml` names; the app starts none). `scripts/build/app.sh` builds it (a plain `cargo build`, no npm; installers need `cargo install tauri-cli --version 2.12.1 --locked`); `SMOKE.md` is
 the by-hand check.
 
 ## Build the Flatpak locally

@@ -2,6 +2,12 @@
 //! (issue #642). A bundle's `bundle.yaml` `record:` lays its own defaults under each
 //! instance, and the program reads them, so the record is OPEN: any field is
 //! accepted.
+//!
+//! `renderer` (no declaration needed, the record is open): the path, relative to
+//! the bundle folder, of the ES module the page mounts for the instance
+//! (`export function mount(ctx)`), e.g. `bundle.yaml` `record: {renderer:
+//! renderer.js}`. A path outside the folder (absolute, or with `..`) or a missing
+//! file is no renderer: the canvas then shows the agent's name.
 
 use schemars::JsonSchema;
 use serde::Deserialize;

@@ -5,18 +5,16 @@ import type { Presets } from "../src/bundles/canvas/action_popup.ts";
 
 const P: Presets = {};
 
-test("empty: two groups — host (terminal, python agent, mcp connector, user store), page (html, stream, file tree, preview, backgrounds, tips)", () => {
+test("empty: one group — host (terminal, python agent, mcp connector); every pick makes an agent", () => {
   const t = tiles("", P);
-  assert.deepEqual(t.map((x) => x.label), ["terminal", "python agent", "mcp connector", "user store", "html", "stream", "file tree", "preview", "backgrounds", "tips"]);
+  assert.deepEqual(t.map((x) => x.label), ["terminal", "python agent", "mcp connector"]);
   assert.deepEqual(t.find((x) => x.label === "python agent")!.pick, { kind: "bundle", starter: "python_agent" });
-  assert.deepEqual([...new Set(t.map((x) => x.section))], ["host", "page"]);
+  assert.deepEqual([...new Set(t.map((x) => x.section))], ["host"]);
 });
 
 test("a kind typed exactly offers only that kind", () => {
   assert.deepEqual(tiles("terminal", P).map((x) => x.pick), [{ kind: "terminal" }]);
-  assert.deepEqual(tiles("file tree", P).map((x) => x.pick), [{ kind: "files" }]);
-  assert.deepEqual(tiles("preview", P).map((x) => x.pick), [{ kind: "preview" }]);
-  assert.deepEqual(tiles("backgrounds", P).map((x) => x.pick), [{ kind: "backgrounds" }]);
+  assert.deepEqual(tiles("mcp connector", P).map((x) => x.pick), [{ kind: "mcp" }]);
 });
 
 test("grid moves: across by 1, down/up by a row, clamped", () => {
@@ -50,7 +48,7 @@ test("coding agents found on PATH: their own group, after host, launching the fu
   assert.deepEqual(coding.map((x) => x.label), ["claude", "aider"]);
   assert.deepEqual(coding[0]!.pick, { kind: "coding", name: "claude", path: "/opt/bin/claude" });
   assert.equal(coding[0]!.icon, "claude");
-  assert.deepEqual([...new Set(t.map((x) => x.section))], ["host", "coding", "page"]);
+  assert.deepEqual([...new Set(t.map((x) => x.section))], ["host", "coding"]);
   assert.deepEqual(tiles("cl", { ...P, coding: [{ name: "claude", path: "/c" }] }).filter((x) => x.section === "coding").map((x) => x.label), ["claude"]);
 });
 
@@ -69,11 +67,4 @@ test("the project's own bundles: their own group after the coding agents, each p
   assert.deepEqual(tiles("proj", { ...P, bundles: [{ name: "project_dashboard", sentence: "" }] }).filter((x) => x.section === "bundles").map((x) => x.label), ["project_dashboard"]);
   // its exact name: that tile alone, so ⏎ places it
   assert.deepEqual(tiles("project_dashboard", { ...P, bundles: [{ name: "project_dashboard", sentence: "" }] }).map((x) => x.pick), [{ kind: "instance", bundle: "project_dashboard" }]);
-});
-
-test("this canvas's page bundles (an html cell bundled): their own group, each placing one more instance", () => {
-  const t = tiles("", { ...P, pageBundles: [{ name: "card", sentence: "a card" }] });
-  const b = t.filter((x) => x.section === "page_bundles");
-  assert.deepEqual(b.map((x) => [x.label, x.pick]), [["card", { kind: "page_instance", bundle: "card" }]]);
-  assert.deepEqual(tiles("card", { ...P, pageBundles: [{ name: "card", sentence: "" }] }).map((x) => x.pick), [{ kind: "page_instance", bundle: "card" }]);
 });

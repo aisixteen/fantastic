@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.90"        # tauri 2.12.1 and its plugins require 1.90
 license = "AGPL-3.0-or-later"
 publish = false
-description = "Aisixteen Fantastic — the desktop app: the home kernel in-process, one window, a backdrop and native menus. Thin: no logic lives here."
+description = "Aisixteen Fantastic — the desktop app: one window on a running canvas, a backdrop and native menus. Thin: no logic lives here."
 
 [[bin]]
 name = "fantastic-app"       # NOT `fantastic`: the canvas sidecar sits beside it as `fantastic`
@@ -20,8 +20,7 @@ tauri-plugin-dialog = "=2.8.1"                   # default feature gtk3: in-proc
 window-vibrancy = "=0.8.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 serde_json = "1"
-fantastic-home = { path = "../tui/crates/fantastic-home" }               # the menu spec types (§8)
-fantastic-home-kernel = { path = "../tui/crates/fantastic-home-kernel" } # the home kernel (Phase 2)
+fantastic-home = { path = "../tui/crates/fantastic-home" }               # the menu spec and the run file
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication"] }  # NSAppKitVersionNumber

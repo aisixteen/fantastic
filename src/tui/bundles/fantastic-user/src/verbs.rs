@@ -14,17 +14,13 @@ pub use fantastic_core::verbs::ExportSubtree;
 #[serde(deny_unknown_fields)]
 pub struct Boot {}
 
-/// The cells of a page view within `radius` of a point, nearest first, from the page records. Only the shell sees them: page lines are parked with the peers, so an agent caller gets no members. Returns {view, members:[{id, kind, title, rect:{x,y,w,h}, distance, backend_id?}]}.
+/// The cells of a canvas within `radius` of a point, nearest first: its children, where its state places them. Returns {canvas, members:[{id, display_name, handler_module, place:{x,y,w,h,hidden,min,max,pin}}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Around {
-    /// A canvas node id; absent, the main canvas (this record's `page_loader`).
+    /// A canvas id; absent, the main canvas (the child of `user` with `main: true`).
     #[schemars(length(min = 1))]
     pub canvas: Option<String>,
-    /// The page view.
-    #[serde(default = "root_view_id")]
-    #[schemars(schema_with = "root_view")]
-    pub view: String,
     /// The point's x.
     pub x: f64,
     /// The point's y.
@@ -49,15 +45,6 @@ fn positive_number(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schem
 pub struct Path {
     /// `true` scans again.
     pub rescan: Option<bool>,
-}
-
-fn root_view_id() -> String {
-    crate::ROOT_VIEW.to_string()
-}
-
-/// A page view id: non-empty, the page's root view by default.
-fn root_view(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    serde_json::from_value(serde_json::json!({"type": "string", "minLength": 1, "default": crate::ROOT_VIEW})).expect("a view schema")
 }
 
 /// A map of port name to a non-empty agent id.

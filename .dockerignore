@@ -17,6 +17,3 @@ src/app/node_modules
 dist/*
 !dist/container
 .claude
-# ts/dist is large + regenerated; the image copies ONLY the prebuilt bundle.
-src/lib/ts/dist/*
-!src/lib/ts/dist/js_kernel.zip

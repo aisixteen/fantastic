@@ -1,8 +1,10 @@
 # E127 `export_cell_menu` — the cell menu's "Export…" writes a blueprint folder (#268)
 
-A real host and a real page. The seeded team (`lead` > `mid` > `leaf`) is shown by
-one cell (`cell_e127`, `backend_id: lead`); a second cell (`cell_e127_page`) has
-no host agent. The page's `prompt` is replaced (a native dialog is not CDP
+A real host and a real page. The seeded team (`lead` > `mid` > `leaf`) sits under the
+canvas: `lead`'s frame (id `lead`) shows it; a second frame (`cell_e127_page`) is a
+py_agent panel. Export is the canvas's own `web_call export`, sent on as `user
+export_subtree`. Open point: the thin client has no cell without a host agent (every
+frame is an agent), so c) is kept as written until the owner rules on it. The page's `prompt` is replaced (a native dialog is not CDP
 friendly) and answers `out/menu`.
 
 a) a right-click (a CDP mouse event, button right) on the cell's head opens the

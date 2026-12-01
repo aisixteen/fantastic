@@ -6,7 +6,7 @@
 //! Each family exports the same names:
 //!
 //! ```text
-//!   OS, WEBVIEW, MENU_OS, EXE
+//!   OS, WEBVIEW, MENU_OS
 //!   backdrop()                 the material behind the window, from the OS version, once
 //!   style(builder)             the windowed
 //!   apply_backdrop(w, b)       on the main thread

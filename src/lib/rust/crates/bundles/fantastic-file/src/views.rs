@@ -27,32 +27,41 @@ pub(crate) const FOLDER: &str = "folder";
 const FILE_GRANTS: [&str; 4] = ["read", "write", "watch_path", "unwatch_path"];
 const FOLDER_GRANTS: [&str; 3] = ["list", "watch_path", "unwatch_path"];
 
-/// The html a view draws itself with: one page for a file and a folder, its pure header logic
-/// (`file_head.mjs`, also the canvas previewer's) spliced in with the `export` keywords dropped.
-const VIEW_HTML: &str = include_str!("file_view.html");
+/// The renderer a view is drawn with (an ES module, `export function mount(ctx)`): one
+/// module for a file and a folder, its pure header logic (`file_head.mjs`) spliced in with
+/// the `export` keywords dropped.
+const RENDERER_JS: &str = include_str!("file_renderer.js");
 const HEAD_JS: &str = include_str!("file_head.mjs");
 
-/// A string as a JS literal inside an html script: JSON, with `<` escaped so no value can end the script.
+/// A string as a JS literal: JSON, with `<` escaped so no value can end a script.
 pub(crate) fn js_string(s: &str) -> String {
     json!(s).to_string().replace('<', "\\u003c")
 }
 
-/// The `view` a view's `reflect` returns, `{kind: html, bytes, calls}`: the page for this view's
-/// kind, id and path, and the calls it makes — read verbs of the view itself (a file reads and
-/// watches its path, a folder lists and watches it) and the kernel's `reflect` for the agent names.
-fn html_view(kind: &str, id: &str, path: &str) -> Value {
-    let bytes = VIEW_HTML
-        .replace("/*{{head}}*/", &HEAD_JS.replace("export ", ""))
-        .replace("{{agent}}", &js_string(id))
-        .replace("{{kind}}", &js_string(kind))
-        .replace("{{path}}", &js_string(path));
-    let own: &[&str] = if kind == FILE { &["read", "watch"] } else { &["list", "watch"] };
-    json!({"kind": "html", "bytes": bytes, "calls": {id: own, "kernel": ["reflect"]}})
+/// THE RENDERER of a view record (`view: file|folder`): the module for this view's kind
+/// and path; `None` for any other record of this bundle (a bridge is shown by its name).
+pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
+    let kind = meta.get("view").and_then(Value::as_str).filter(|k| *k == FILE || *k == FOLDER)?;
+    let path = meta.get("path").and_then(Value::as_str).unwrap_or("");
+    Some(
+        RENDERER_JS
+            .replace("/*{{head}}*/", &HEAD_JS.replace("export ", ""))
+            .replace("{{kind}}", &js_string(kind))
+            .replace("{{path}}", &js_string(path)),
+    )
 }
+
+/// The `payload.type`s a view's `web_call` answers, by kind: its own verbs its renderer
+/// uses, and `kernel_reflect` (the kernel's `reflect {detail: full}`, sent on AS THE VIEW
+/// under its own lines: the agent names of the breadcrumb).
+pub(crate) const FILE_WEB: [&str; 3] = ["read", "watch", KERNEL_REFLECT];
+pub(crate) const FOLDER_WEB: [&str; 3] = ["list", "watch", KERNEL_REFLECT];
+const KERNEL_REFLECT: &str = "kernel_reflect";
 
 /// The verbs only a view answers, declared like any other (`watch`, `reveal`).
 static WATCH: Verb = Verb::of::<verbs::Watch>("watch");
 static REVEAL: Verb = Verb::of::<verbs::Reveal>("reveal");
+static WEB_CALL: Verb = Verb::of::<fantastic_kernel::declared::web::WebCall>("web_call");
 
 fn dynamic(v: &Verb) -> DynVerb {
     DynVerb::new(
@@ -63,12 +72,12 @@ fn dynamic(v: &Verb) -> DynVerb {
 }
 
 /// The verbs a view record answers beside the bridge's (`read`, `write` of a file,
-/// `list` of a folder are the bridge's own, declared once): `watch`, and for a
-/// folder `reveal`. None for any other record.
+/// `list` of a folder are the bridge's own, declared once): `watch`, for a folder
+/// `reveal`, and `web_call` (its renderer's way in). None for any other record.
 pub(crate) fn dynamic_verbs(meta: &Map<String, Value>) -> Vec<DynVerb> {
     match meta.get("view").and_then(Value::as_str) {
-        Some(FILE) => vec![dynamic(&WATCH)],
-        Some(FOLDER) => vec![dynamic(&WATCH), dynamic(&REVEAL)],
+        Some(FILE) => vec![dynamic(&WATCH), dynamic(&WEB_CALL)],
+        Some(FOLDER) => vec![dynamic(&WATCH), dynamic(&REVEAL), dynamic(&WEB_CALL)],
         _ => Vec::new(),
     }
 }
@@ -539,6 +548,17 @@ pub(crate) async fn dispatch(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    // THE WEB SIDE first: a renderer's `web_call` becomes the view's own verb it names
+    // (answered below, as that verb), or is answered here
+    let call = match call {
+        Call::Dynamic(c) if c.name == "web_call" && (kind == FILE || kind == FOLDER) => {
+            match web(kernel, id, kind, &meta, c.args).await {
+                Web::Own(own) => own,
+                Web::Answered(v) => return v,
+            }
+        }
+        other => other,
+    };
     match (kind, call) {
         (_, Call::Reflect(_)) => {
             let watching = relays.held.lock().expect("relays").contains_key(&id.0);
@@ -595,6 +615,45 @@ pub(crate) async fn dispatch(
     }
 }
 
+/// Where a view's `web_call` goes: one of its own verbs ([`dispatch`] answers it as that
+/// verb), or answered here (a refusal, or `Null` once a send on deferred the settle).
+enum Web {
+    Own(verbs::Call),
+    Answered(Value),
+}
+
+/// THE WEB SIDE of a view: one renderer `web_call`. A type that is one of the view's own
+/// verbs ([`FILE_WEB`] / [`FOLDER_WEB`]) is that verb, its other fields its arguments,
+/// parsed and checked as any call to the view is; `kernel_reflect` is the kernel's
+/// `reflect {detail: full}` sent on as the view; any other type is refused (`unknown_web`).
+async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, Value>, args: Value) -> Web {
+    use fantastic_kernel::verbs::Parse;
+    let w = match serde_json::from_value::<fantastic_kernel::declared::web::WebCall>(args) {
+        Ok(w) => w,
+        Err(e) => return Web::Answered(rf::bad("web_call", "payload", &e.to_string())),
+    };
+    let known: &[&str] = if kind == FILE { &FILE_WEB } else { &FOLDER_WEB };
+    let ty = w.payload.r#type;
+    if !known.contains(&ty.as_str()) {
+        return Web::Answered(fantastic_kernel::declared::web::unknown_web(id.as_str(), &ty, known));
+    }
+    let mut args = w.payload.rest;
+    if ty == KERNEL_REFLECT {
+        if let Some(k) = args.keys().next() {
+            return Web::Answered(rf::bad("web_call", k, "absent: kernel_reflect takes no field"));
+        }
+        // SENT ON AS THE VIEW (#795): the reflect's settle answers this call
+        return Web::Answered(
+            send_bridge(kernel, "kernel", "reflect", json!({"type": "reflect", "detail": "full"}), |r| async { r }).await,
+        );
+    }
+    args.insert("type".to_string(), Value::String(ty));
+    match <verbs::Call as Parse>::parse(id.as_str(), &Value::Object(args), &dynamic_verbs(meta)) {
+        Ok(own) => Web::Own(own),
+        Err(refused) => Web::Answered(refused),
+    }
+}
+
 /// python `reflect` of a view: what it IS — its kind, path, bridge, and whether its
 /// change relay is on (`watching`: the relay is held, as python's `RELAYS` has it).
 fn reflect(kind: &str, id: &AgentId, meta: &Map<String, Value>, watching: bool) -> Value {
@@ -610,7 +669,6 @@ fn reflect(kind: &str, id: &AgentId, meta: &Map<String, Value>, watching: bool) 
         "path": meta.get("path").cloned().unwrap_or(Value::Null),
         "bridge": meta.get("bridge").cloned().unwrap_or(Value::Null),
         "watching": watching,
-        "view": html_view(kind, &id.0, meta.get("path").and_then(Value::as_str).unwrap_or("")),
     })
 }
 

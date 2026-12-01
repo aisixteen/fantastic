@@ -48,11 +48,10 @@ export function previewLines(reply: Rec): string[] {
   const out: string[] = [];
   const ids = Object.values((reply["new_ids"] ?? {}) as Rec).map(String);
   out.push(`would create ${String(reply["agents"] ?? ids.length)} agents: ${ids.join(", ")}`);
+  // what each reaches: its `can` lines' targets, as the CLI's preview says them (`src/tui/src/import.rs`)
   for (const r of (Array.isArray(reply["reaches"]) ? reply["reaches"] : []) as Rec[]) {
-    const parts: string[] = [];
-    if (idsOf(r["can_call"]) !== "") parts.push(`calls ${idsOf(r["can_call"])}`);
-    if (idsOf(r["callable_by"]) !== "") parts.push(`called by ${idsOf(r["callable_by"])}`);
-    out.push(`${String(r["id"])} (from ${String(r["from"])}): reaches ${parts.length > 0 ? parts.join("; ") : "nothing outside"}`);
+    const n = idsOf(r["can"]);
+    out.push(`${String(r["id"])} (from ${String(r["from"])}): reaches ${n !== "" ? `calls ${n}` : "nothing outside"}`);
   }
   const ports = Object.entries((reply["ports"] ?? {}) as Rec);
   out.push(ports.length > 0 ? `ports: ${ports.map(([p, i]) => `${p} = ${String(i)}`).join(", ")}` : "ports: none");

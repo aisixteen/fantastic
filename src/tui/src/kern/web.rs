@@ -6,27 +6,24 @@
 //! │   └── static_files    file_bridge view   THE files every view's cells load:
 //! │                                          GET /static_files/file/<path>
 //! ├── web                 web.tools          the HTTP host, loopback, `port` picked once
-//! │   ├── canvas_ws       web_ws.tools       the page's leg: the person through the page
-//! │   ├── canvas_page     canvas_page.tools  THE CANVAS: its page, embedded in the binary
+//! │   ├── canvas_ws       web_ws.tools       the page's leg: a page socket acts as its canvas
+//! │   ├── canvas_page     canvas_page.tools  THE CANVAS PAGE, embedded in the binary
 //! │   └── mcp             web_mcp.tools      the coding CLI's leg
-//! └── canvas_root         canvas.tools       THE USER SPACE: the main canvas's node (`main: true`)
-//!     ├── web_loader      kernel_state       its page records (@state/web)
+//! └── canvas_root         canvas.tools       THE USER SPACE: the main canvas (`main: true`)
 //!     ├── canvas_garage   canvas.tools       the garage, an open sub-canvas
-//!     │   └── canvas_garage_loader
-//!     └── canvas_<name>   canvas.tools       a CHILD canvas (`new_canvas` sent to a canvas):
-//!         │                                  its page records nest under its parent's
-//!         ├── canvas_<name>_loader            its page records
+//!     └── canvas_<name>   canvas.tools       a CHILD canvas (`new_canvas` sent to a canvas)
 //!         └── canvas_<sub>  …                 a canvas it spawned, the same way
-//!
-//! A canvas's CHILDREN are the canvases it spawned: deleting a canvas deletes its
-//! whole subtree, the canvases it spawned with it.
-//!
-//! No host id here is a page id: the page's records (`canvas`, `view_root`, …)
-//! resolve against the host tree in the page loader.
 //! ```
 //!
-//! THE LEG HOLDS ITS OWN LINES: `canvas_ws` creates in the user space and reads the
-//! work folder by the lines in its record, capped by `web`'s. No code writes a line.
+//! A canvas's CHILDREN are its cells, the canvases it spawned among them: deleting a
+//! canvas deletes its whole subtree. Each canvas keeps its own state (places, flags,
+//! order, background) in the memory store (`kern/backend/state`). The page opens ONE
+//! canvas: `/canvas_page/file/index.html?canvas=<id>`, and its socket
+//! (`/<canvas id>/ws`) acts as that canvas, calling nothing but its `web_call`.
+//!
+//! THE PAGE'S LEG HOLDS NO LINE: what a page does is its canvas's, under the canvas's
+//! own lines. No code writes a line: the blueprint seeds them, and a canvas
+//! [`new_canvas`] makes holds its parent's own ([`child_canvas_lines`]).
 //!
 //! `port`: the first boot picks a free port, or takes `--port N`, and records it on
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
@@ -43,11 +40,7 @@ use crate::kern::host::Host;
 pub const WEB_ID: &str = "web";
 pub const CANVAS_PAGE_ID: &str = "canvas_page";
 pub const CANVAS_WS_ID: &str = "canvas_ws";
-/// The canvas page addresses its loader by this id (`src/tui/web/canvas`).
-pub const CANVAS_LOADER_ID: &str = "web_loader";
-/// The canvas's host node, under `user` — NOT `canvas`: a host id the page's
-/// records also use would make the page loader file them under the host agent
-/// (ids resolve against the host tree).
+/// The main canvas, under `user`: the one the page opens with no `?canvas`.
 pub const CANVAS_NODE_ID: &str = "canvas_root";
 /// The canvas's one file view, under `files`: every view's cells load
 /// `GET /static_files/file/<path>` from it.
@@ -59,6 +52,7 @@ fn meta(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 async fn create(h: &Host, spec: Value, done: Done<Result<(), String>>) {
     let id = spec["id"].as_str().unwrap_or("?").to_string();
     h.operator_then("kernel", fantastic_kernel::verbs::call("create_agent", spec), move |out| async move {
@@ -67,84 +61,22 @@ async fn create(h: &Host, spec: Value, done: Done<Result<(), String>>) {
     .await;
 }
 
-/// A CHILD CANVAS (phase 4): a `canvas.tools` node under `parent` (the canvas that
-/// spawned it) — its own page kernel (the page records under `loader`, rooted at
-/// `root`), its own cells' backends as its children. `main` is declarative only:
-/// the page opens the main canvas first and lists it on top. Creates what is
-/// missing (`create_agent` boots each), the loader after the node settled (#795).
-pub async fn ensure_canvas(
-    h: &Host,
-    parent: &str,
-    node: &str,
-    loader: &str,
-    root: &str,
-    main: bool,
-    done: Done<Result<(), String>>,
-) {
-    if !h.kernel.exists(node) {
-        let (h2, loader, node2, root) = (h.clone(), loader.to_string(), node.to_string(), root.to_string());
-        return create(
-            h,
-            json!({"parent_id": parent, "id": node,
-            "handler_module": crate::kern::backend::HANDLER_MODULE, "main": main}),
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
-                match r {
-                    Ok(()) => canvas_loader(h2, node2, loader, root, done).await,
-                    Err(e) => done(Err(e)).await,
-                }
-            }),
-        )
-        .await;
+/// THE LINES A CHILD CANVAS `node` OF `parent` HOLDS: the parent's own lines (its
+/// `can`, as the blueprint or its own parent gave them), its line on itself re-keyed
+/// to `node`. Never more than the parent holds (hierarchical, non-elevating), and no
+/// line is written in code: each is the parent's.
+#[must_use]
+pub fn child_canvas_lines(parent_can: &Value, parent: &str, node: &str) -> Value {
+    let mut out = Map::new();
+    for (k, v) in parent_can.as_object().cloned().unwrap_or_default() {
+        out.insert(if k == parent { node.to_string() } else { k }, v);
     }
-    canvas_loader(h.clone(), node.to_string(), loader.to_string(), root.to_string(), done).await;
+    Value::Object(out)
 }
 
-/// The loader under `node` when missing, then the page bundles folder.
-async fn canvas_loader(h: Host, node: String, loader: String, root: String, done: Done<Result<(), String>>) {
-    if !h.kernel.exists(&loader) {
-        let h2 = h.clone();
-        return create(
-            &h,
-            json!({"parent_id": node, "id": loader, "handler_module": fantastic_core::HANDLER_MODULE,
-            "root": root, "watch": false}),
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
-                match r {
-                    Ok(()) => done(bundles_folder(&h2, &root)).await,
-                    Err(e) => done(Err(e)).await,
-                }
-            }),
-        )
-        .await;
-    }
-    done(bundles_folder(&h, &root)).await;
-}
-
-/// Its page bundles' folder exists (no watching), so the page's bundles
-/// have a place to be put (the folder is the loader's `root` under the kernel's one rule).
-fn bundles_folder(h: &Host, root: &str) -> Result<(), String> {
-    let (base, rel) = h.kernel.record_root(root, std::path::Path::new(""))?;
-    let bundles = base.join(rel).join("bundles");
-    if let Err(e) = std::fs::create_dir_all(&bundles) {
-        return Err(format!("{}: {e}", bundles.display()));
-    }
-    Ok(())
-}
-
-/// `node`'s page loader: its `kernel_state` child.
-fn loader_of(h: &Host, node: &str) -> Option<String> {
-    h.kernel.agent_ids().into_iter().filter_map(|aid| h.kernel.resolve_target(aid.as_str()))
-        .find(|l| {
-            let r = l.record();
-            r.parent_id.as_deref() == Some(node)
-                && r.handler_module.as_deref() == Some(fantastic_core::HANDLER_MODULE)
-        })
-        .map(|l| l.id.0.clone())
-}
-
-/// Every canvas: `(node, loader)` — the main canvas under `user`, and each canvas
-/// nested under a canvas (`new_canvas` on it), at any depth — with its page loader
-/// (its `kernel_state` child).
-pub fn canvases(h: &Host) -> Vec<(String, String)> {
+/// Every canvas: the main canvas under `user`, and each canvas nested under a canvas
+/// (`new_canvas` on it), at any depth. Sorted.
+pub fn canvases(h: &Host) -> Vec<String> {
     let mut out = Vec::new();
     let mut parents = vec![crate::env::HUMAN.to_string()];
     while let Some(parent) = parents.pop() {
@@ -155,62 +87,42 @@ pub fn canvases(h: &Host) -> Vec<(String, String)> {
             {
                 continue;
             }
-            let node = a.id.0.clone();
-            if let Some(loader) = loader_of(h, &node) {
-                out.push((node.clone(), loader));
-            }
-            parents.push(node);
+            out.push(a.id.0.clone());
+            parents.push(a.id.0.clone());
         }
     }
     out.sort();
     out
 }
 
-/// The page records dir of a canvas `node` spawned by a canvas whose own records
-/// dir is `parent_root`: nested under it, `<parent_root>/<node>`.
-pub fn child_records_root(parent_root: &str, node: &str) -> String {
-    format!("{parent_root}/{node}")
-}
-
 /// `new_canvas {name}` (`canvas.tools`, sent to the canvas `parent`): a CHILD
-/// canvas `canvas_<name>` of `parent`, its page records nested under the parent's
-/// records dir. Returns its node id. A name taken anywhere is refused.
-pub async fn new_canvas(h: &Host, parent: &str, name: &str, done: Done<Result<String, String>>) {
-    match canvas_plan(h, parent, name) {
-        Err(e) => done(Err(e)).await,
-        Ok((node, loader, root)) => {
-            // `create_agent` boots each as it makes it
-            let n = node.clone();
-            ensure_canvas(h, parent, &node, &loader, &root, false, crate::kern::cps::done(move |r: Result<(), String>| async move { done(r.map(|()| n)).await })).await;
-        }
-    }
-}
-
-/// The node, loader and records root of the child canvas `canvas_<name>` of `parent`.
-fn canvas_plan(h: &Host, parent: &str, name: &str) -> Result<(String, String, String), String> {
+/// canvas `canvas_<name>` of `parent`, holding [`child_canvas_lines`]. The PARENT
+/// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
+/// child and every line it hands out, so a canvas whose create line does not name
+/// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
+pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: &str, name: &str, done: Done<Result<String, String>>) {
     let canvas_parent = h
-        .kernel.resolve_target(parent)
-        .is_some_and(|a| {
-            a.record().handler_module.as_deref()
-                == Some(crate::kern::backend::HANDLER_MODULE)
-        });
+        .kernel
+        .resolve_target(parent)
+        .is_some_and(|a| a.record().handler_module.as_deref() == Some(crate::kern::backend::HANDLER_MODULE));
     if !canvas_parent {
-        return Err(format!("new_canvas: `{parent}` is not a canvas"));
+        return done(Err(format!("new_canvas: `{parent}` is not a canvas"))).await;
     }
     let node = format!("canvas_{name}");
     if h.kernel.exists(&node) {
-        return Err(format!("a canvas `{node}` already exists"));
+        return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
-    let parent_loader =
-        loader_of(h, parent).ok_or_else(|| format!("new_canvas: `{parent}` has no page loader"))?;
-    let parent_root = meta(h, &parent_loader)
-        .get("root")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| format!("new_canvas: the page loader of `{parent}` has no root"))?;
-    let loader = format!("{node}_loader");
-    let root = child_records_root(&parent_root, &node);
-    Ok((node, loader, root))
+    let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
+    let spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
+        "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false, "can": can});
+    by.own(h, "kernel", spec, move |out| async move {
+        done(match fantastic_kernel::refusal::error_text(&out.result) {
+            Some(e) => Err(format!("could not create `{node}`: {e}")),
+            None => Ok(node),
+        })
+        .await;
+    })
+    .await;
 }
 
 /// A port free on this machine now (the OS picks it), for the first run that names none.
@@ -220,6 +132,12 @@ pub(crate) fn free_port() -> Result<u16, String> {
     l.local_addr()
         .map(|a| a.port())
         .map_err(|e| format!("no free port to pick: {e}"))
+}
+
+/// The page of canvas `canvas` at `authority`: one canvas per tab, by `?canvas`.
+#[must_use]
+pub fn page_url(authority: &str, canvas: &str) -> String {
+    format!("http://{authority}/{CANVAS_PAGE_ID}/file/index.html?canvas={canvas}")
 }
 
 /// What `ensure` serves: the canvas's page, on its port.
@@ -267,9 +185,9 @@ pub fn remove_run_file(state: &std::path::Path) {
 }
 
 /// Check the canvas's agents are in the tree and the `--port`/`--host` asked for are
-/// what `web` holds (`Host::boot` set them before the listener booted), make each
-/// canvas's page bundles folder, and return the page's URL. Creates no agent and
-/// writes no line: they are the blueprint's records.
+/// what `web` holds (`Host::boot` set them before the listener booted), and return the
+/// page's URL: the main canvas. Creates no agent and writes no line: they are the
+/// blueprint's records.
 pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
     let recorded = meta(h, WEB_ID)
         .get("port")
@@ -296,29 +214,12 @@ pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<U
         (Some(r), None) => r,
         (None, None) => return Err("the `web` record has no port".into()),
     };
-    for id in [WEB_ID, CANVAS_PAGE_ID, CANVAS_WS_ID, CANVAS_NODE_ID, CANVAS_LOADER_ID, STATIC_FILES_ID] {
+    for id in [WEB_ID, CANVAS_PAGE_ID, CANVAS_WS_ID, CANVAS_NODE_ID, STATIC_FILES_ID] {
         if !h.kernel.exists(id) {
             return Err(format!("the canvas's `{id}` is not in the tree (the blueprint seeds it)"));
         }
     }
-    // every canvas's page bundles folder exists (no watching), so the page's
-    // bundles have a place to be put
-    for (_, loader) in canvases(h) {
-        if let Some(root) = meta(h, &loader).get("root").and_then(Value::as_str) {
-            let (base, rel) = h.kernel.record_root(root, std::path::Path::new(""))?;
-            let bundles = base.join(rel).join("bundles");
-            if let Err(e) = std::fs::create_dir_all(&bundles) {
-                return Err(format!("{}: {e}", bundles.display()));
-            }
-        }
-    }
-    Ok(Urls {
-        canvas: format!(
-            "http://{}/{CANVAS_PAGE_ID}/file/index.html",
-            canvas_authority(&bound, port)
-        ),
-        port,
-    })
+    Ok(Urls { canvas: page_url(&canvas_authority(&bound, port), CANVAS_NODE_ID), port })
 }
 
 #[cfg(test)]
@@ -326,14 +227,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_child_canvas_records_nest_under_its_parents_records_dir() {
-        // the main canvas's records are `@state/web`: its child's sit inside them
-        let under_main = child_records_root("@state/web", "canvas_child_a");
-        assert_eq!(under_main, "@state/web/canvas_child_a");
-        // a grandchild nests under its parent's, one level deeper
+    fn the_page_url_opens_one_canvas_by_its_query() {
         assert_eq!(
-            child_records_root(&under_main, "canvas_eq"),
-            "@state/web/canvas_child_a/canvas_eq"
+            page_url("127.0.0.1:8123", CANVAS_NODE_ID),
+            "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root"
+        );
+        assert_eq!(
+            page_url("localhost:8088", "canvas_garage"),
+            "http://localhost:8088/canvas_page/file/index.html?canvas=canvas_garage"
         );
     }
 
@@ -355,7 +256,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("fc-runfile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let urls = Urls {
-            canvas: "http://127.0.0.1:8123/canvas_page/file/index.html".into(),
+            canvas: page_url("127.0.0.1:8123", CANVAS_NODE_ID),
             port: 8123,
         };
         write_run_file(&d, &urls).unwrap();
@@ -372,9 +273,8 @@ mod tests {
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
-/// that calls it, its page records under that canvas's records, a taken name is refused
-/// anywhere, deleting a canvas deletes the canvases it spawned, and the listing reaches
-/// nested and flat peer canvases alike.
+/// that calls it, holding its own lines, a taken name is refused anywhere, deleting a
+/// canvas deletes the canvases it spawned, and the listing reaches nested canvases.
 #[cfg(test)]
 pub(crate) mod canvas_tree_tests {
     use super::*;
@@ -383,7 +283,7 @@ pub(crate) mod canvas_tree_tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    /// A scratch project dir for one test (absolute paths: the page records resolve there).
+    /// A scratch project dir for one test.
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("fc-canvas-tree-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -432,7 +332,7 @@ pub(crate) mod canvas_tree_tests {
         }
     }
 
-    /// The main canvas as the blueprint seeds it, under `user`: its records under `dir`.
+    /// The main canvas as the blueprint seeds it, under `user`.
     async fn canvas_world(dir: &Path) -> Host {
         let h = harness(dir);
         for spec in [
@@ -441,18 +341,23 @@ pub(crate) mod canvas_tree_tests {
         ] {
             crate::kern::cps::run(|d| create(&h, spec, d)).await.unwrap();
         }
-        crate::kern::cps::run(|d| ensure_canvas(
-            &h,
-            crate::env::HUMAN,
-            CANVAS_NODE_ID,
-            CANVAS_LOADER_ID,
-            "@state/web",
-            true,
-            d,
-        ))
-        .await
-        .unwrap();
+        let main = json!({"parent_id": crate::env::HUMAN, "id": CANVAS_NODE_ID,
+            "handler_module": crate::kern::backend::HANDLER_MODULE, "main": true, "can": blueprint_lines()});
+        crate::kern::cps::run(|d| create(&h, main, d)).await.unwrap();
         h
+    }
+
+    /// The main canvas's lines, as the blueprint seeds them.
+    fn blueprint_lines() -> Value {
+        json!({
+            CANVAS_NODE_ID: {"create": {"who": ["*"], "what": "*"}},
+            "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+            "user": {"call": ["export_subtree", "import_subtree"]},
+        })
+    }
+
+    async fn new_canvas(h: &Host, parent: &str, name: &str, done: Done<Result<String, String>>) {
+        super::new_canvas(h, &crate::kern::backend::By::Operator, parent, name, done).await;
     }
 
     fn parent_of(h: &Host, id: &str) -> Option<String> {
@@ -460,47 +365,29 @@ pub(crate) mod canvas_tree_tests {
             .and_then(|a| a.record().parent_id.clone())
     }
 
-    fn records_root_of(h: &Host, loader: &str) -> String {
-        meta(h, loader)
-            .get("root")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    }
-
     #[tokio::test]
-    async fn a_canvas_makes_its_new_canvas_as_its_child_with_records_nested_under_its_own() {
+    async fn a_canvas_makes_its_new_canvas_as_its_child_holding_its_own_lines() {
         let dir = scratch("nested");
         let h = canvas_world(&dir).await;
         let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
         assert_eq!(node, "canvas_research");
+        assert_eq!(parent_of(&h, &node).as_deref(), Some(CANVAS_NODE_ID), "a CHILD of the calling canvas");
+        let rec = h.kernel.resolve_target(node.as_str()).unwrap().record();
+        assert_eq!(rec.handler_module.as_deref(), Some(crate::kern::backend::HANDLER_MODULE));
+        // its PARENT's lines, its line on itself re-keyed: never more than the parent holds
         assert_eq!(
-            parent_of(&h, &node).as_deref(),
-            Some(CANVAS_NODE_ID),
-            "a CHILD of the calling canvas"
+            rec.meta["can"],
+            json!({
+                "canvas_research": {"create": {"who": ["*"], "what": "*"}},
+                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                "user": {"call": ["export_subtree", "import_subtree"]},
+            })
         );
-        assert_eq!(
-            h.kernel.resolve_target(node.as_str())
-                .unwrap()
-                .record()
-                .handler_module
-                .as_deref(),
-            Some(crate::kern::backend::HANDLER_MODULE)
-        );
-        let loader = loader_of(&h, &node).expect("its own page loader");
-        assert_eq!(loader, "canvas_research_loader");
-        assert_eq!(records_root_of(&h, &loader), "@state/web/canvas_research");
-        assert!(
-            dir.join(".fantastic/web/canvas_research/bundles").is_dir(),
-            "its bundles folder exists"
-        );
-        // a canvas made by that child nests one level deeper, under the child's records
+        let deeper_lines = child_canvas_lines(&rec.meta["can"], "canvas_research", "canvas_deeper");
+        assert_eq!(deeper_lines["canvas_deeper"], json!({"create": {"who": ["*"], "what": "*"}}));
+        // a canvas made by that child nests one level deeper
         let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));
-        assert_eq!(
-            records_root_of(&h, &loader_of(&h, &deeper).unwrap()),
-            "@state/web/canvas_research/canvas_deeper"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -522,12 +409,8 @@ pub(crate) mod canvas_tree_tests {
             err.contains("canvas_root") && err.contains("already exists"),
             "{err}"
         );
-        assert_eq!(
-            h.kernel.agent_ids().into_iter().filter_map(|aid| h.kernel.resolve_target(aid.as_str()))
-                .filter(|a| a.id.0 == "canvas_research_loader")
-                .count(),
-            1
-        );
+        // sorted
+        assert_eq!(canvases(&h), vec!["canvas_research".to_string(), CANVAS_NODE_ID.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -594,23 +477,13 @@ pub(crate) mod canvas_tree_tests {
         let h = canvas_world(&dir).await;
         let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
         let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
-        let (loader, deeper_loader) = (format!("{node}_loader"), format!("{deeper}_loader"));
         let out = crate::kern::cps::op(&h, "kernel", json!({"type": "delete_agent", "id": node})).await;
         assert!(out.result.get("error").is_none(), "{:?}", out.result);
-        for gone in [&node, &loader, &deeper, &deeper_loader] {
-            assert!(
-                !h.kernel.exists(KernelId::from(gone.as_str()).as_str()),
-                "{gone} is gone"
-            );
+        for gone in [&node, &deeper] {
+            assert!(!h.kernel.exists(KernelId::from(gone.as_str()).as_str()), "{gone} is gone");
         }
-        assert!(
-            h.kernel.exists(KernelId::from(CANVAS_NODE_ID).as_str()),
-            "the main canvas stays"
-        );
-        assert_eq!(
-            canvases(&h),
-            vec![(CANVAS_NODE_ID.to_string(), CANVAS_LOADER_ID.to_string())]
-        );
+        assert!(h.kernel.exists(KernelId::from(CANVAS_NODE_ID).as_str()), "the main canvas stays");
+        assert_eq!(canvases(&h), vec![CANVAS_NODE_ID.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -620,34 +493,9 @@ pub(crate) mod canvas_tree_tests {
         let h = canvas_world(&dir).await;
         let nested = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
         let nested_deeper = crate::kern::cps::run(|d| new_canvas(&h, &nested, "deeper", d)).await.unwrap();
-        let listed = canvases(&h);
-        let expect = vec![
-            (CANVAS_NODE_ID.to_string(), CANVAS_LOADER_ID.to_string()),
-            (nested.clone(), format!("{nested}_loader")),
-            (nested_deeper.clone(), format!("{nested_deeper}_loader")),
-        ];
-        let mut expect = expect;
+        let mut expect = vec![CANVAS_NODE_ID.to_string(), nested, nested_deeper];
         expect.sort();
-        assert_eq!(listed, expect);
-        // every listed canvas is reachable: a canvas node whose loader is its page's
-        for (node, loader) in &listed {
-            let hm = h
-                .kernel.resolve_target(node.as_str())
-                .unwrap()
-                .record()
-                .handler_module
-                .clone();
-            assert_eq!(
-                hm.as_deref(),
-                Some(crate::kern::backend::HANDLER_MODULE),
-                "{node} is a canvas"
-            );
-            assert_eq!(
-                loader_of(&h, node).as_deref(),
-                Some(loader.as_str()),
-                "{node} boots its own loader"
-            );
-        }
+        assert_eq!(canvases(&h), expect);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -655,10 +503,9 @@ pub(crate) mod canvas_tree_tests {
     async fn a_canvas_that_is_not_under_user_is_not_listed() {
         let dir = scratch("unlisted");
         let h = canvas_world(&dir).await;
-        // a canvas.tools node under the operator's own user, not under any canvas
+        // a canvas.tools node under the root, not under `user` or any canvas
         crate::kern::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": crate::kern::backend::HANDLER_MODULE}), d)).await.unwrap();
-        crate::kern::cps::run(|d| create(&h, json!({"parent_id": "stray", "id": "stray_loader", "handler_module": fantastic_core::HANDLER_MODULE, "root": "x", "watch": false}), d)).await.unwrap();
-        assert!(!canvases(&h).iter().any(|(n, _)| n == "stray"));
+        assert!(!canvases(&h).iter().any(|n| n == "stray"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

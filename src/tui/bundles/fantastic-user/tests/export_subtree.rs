@@ -300,7 +300,7 @@ async fn export_subtree_is_in_verbs_and_docs() {
 // ---- OWNED FILES, and the same engine on the root (#268) ----
 
 /// A disk kernel at a fresh workdir whose root is the real `kernel_state`
-/// loader: root ─ user · a (a folder-bundle agent with an html view) {b {c}}.
+/// loader: root ─ user · a (a folder-bundle agent with a renderer) {b {c}}.
 async fn disk_setup(tag: &str, agent_py: &str) -> (Arc<Kernel>, PathBuf) {
     let work = out_dir(tag);
     std::fs::create_dir_all(&work).unwrap();
@@ -327,7 +327,7 @@ async fn disk_setup(tag: &str, agent_py: &str) -> (Arc<Kernel>, PathBuf) {
             "a",
             "user",
             "py_ab12",
-            json!({"view": {"kind": "html", "bytes": "<p>hi</p>", "calls": ["a"]}}),
+            json!({"renderer": "renderer.js"}),
         ),
         ("b", "a", "py_ab12", json!({})),
         ("c", "b", "echo.tools", json!({})),
@@ -344,12 +344,12 @@ async fn disk_setup(tag: &str, agent_py: &str) -> (Arc<Kernel>, PathBuf) {
     std::fs::create_dir_all(&b).unwrap();
     std::fs::write(b.join("bundle.yaml"), "base: py_agent\nsentence: x\n").unwrap();
     std::fs::write(b.join("agent.py"), agent_py).unwrap();
-    std::fs::write(b.join("panel.html"), "<p>panel</p>").unwrap();
+    std::fs::write(b.join("renderer.js"), "export function mount(ctx) { return () => {}; }\n").unwrap();
     (k, work)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn export_subtree_writes_view_and_bundle_files_for_a_folder_bundle_agent() {
+async fn export_subtree_writes_the_bundle_files_of_a_folder_bundle_agent() {
     let (k, work) = disk_setup("owned", "print('hi')\n").await;
     let r = op(
         &k,
@@ -362,39 +362,31 @@ async fn export_subtree_writes_view_and_bundle_files_for_a_folder_bundle_agent()
         r["files"],
         json!([
             "blueprint.yaml",
-            "a/view.html",
             "bundles/py_ab12/agent.py",
             "bundles/py_ab12/bundle.yaml",
-            "bundles/py_ab12/panel.html"
+            "bundles/py_ab12/renderer.js"
         ]),
         "{r}"
     );
     let d = work.join("out_owned");
     assert_eq!(
-        std::fs::read_to_string(d.join("a/view.html")).unwrap(),
-        "<p>hi</p>"
-    );
-    assert_eq!(
         std::fs::read_to_string(d.join("bundles/py_ab12/agent.py")).unwrap(),
         "print('hi')\n"
     );
     let text = std::fs::read_to_string(d.join("blueprint.yaml")).unwrap();
-    assert!(text.contains("# code: a/view.html\n"), "{text}");
     assert!(
-        text.contains("# code: bundles/py_ab12/panel.html\n"),
+        text.contains("# code: bundles/py_ab12/renderer.js\n"),
         "{text}"
     );
     let v: Value = serde_yaml::from_str(&text).unwrap();
-    assert_eq!(v["agents"][0]["view"]["bytes_file"], "a/view.html");
-    assert!(v["agents"][0]["view"].get("bytes").is_none(), "{text}");
+    assert_eq!(v["agents"][0]["renderer"], "renderer.js", "the record names its renderer: {text}");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         for f in [
-            "a/view.html",
             "bundles/py_ab12/agent.py",
-            "bundles/py_ab12/panel.html",
+            "bundles/py_ab12/renderer.js",
         ] {
             assert_eq!(mode(&d.join(f)), 0o600, "{f}");
         }

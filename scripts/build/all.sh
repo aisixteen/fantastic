@@ -4,4 +4,4 @@
 parse_args "$@"
 [ -z "$OUT" ] || { echo "build/all: --out names ONE file; drop it" >&2; exit 2; }
 
-for rt in rust ts; do sh "$REPO/scripts/build/$rt.sh" --profile "$PROFILE"; done
+sh "$REPO/scripts/build/rust.sh" --profile "$PROFILE"

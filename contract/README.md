@@ -11,12 +11,12 @@ contract/
     cases.json             C21: one envelope, many transports, many runtimes
   memory_store/
     cases.json             one answer from every memory store (ram, sqlite) in every runtime
-  home/
-    cases.json             the `home` protocol: the Rust agent and the TS client replay it
-  agentic/
-    configs/*.yaml         DEPLOYABLE kernel shapes — no test metadata, ever
-    specs/*.yaml           what each config must prove, as ordered steps
 ```
+
+The agentic scenarios (a DEPLOYABLE config plus the spec of what it must prove)
+are run by the Rust runner over its own corpus,
+`src/lib/rust/crates/bundles/fantastic-static-loader/tests/agentic_corpus/{configs,specs}`;
+the split and the steps DSL below are its format.
 
 ## The split: config vs spec
 
@@ -78,35 +78,7 @@ deletes an agent cannot make PC-4 fail for the right reason at the wrong target.
 ## Per-runtime exemptions
 
 A runtime that genuinely does not own a verb skips the case BY NAME with the
-reason recorded in its driver — never silently. The ts C21 driver does this for
-the three tree-CRUD cases: the browser kernel's tree is built by its bundles and
-persisted through the host loader, so answering `create_agent` would be
-advertising a surface that does not exist. Anything not named must pass.
-
-## The agentic corpus is HOST-RUNTIMES-ONLY
-
-Rust runs `agentic/` with its own corpus runner; the ts test reads the files here. The ts kernel does not, and that is a
-decision, not a gap.
-
-**No scenario applies to it.** Every config builds its roster from
-`file_bridge` / `exec_bridge`, and the browser kernel has only
-view bundles (canvas, html_agent, terminal_view, gl_agent, ai_view, loader). It
-also owns no tree-CRUD verbs and no manifest loader — its tree is built by its
-bundles and persisted through the HOST loader — so hydrating a declared roster
-is not a thing it does. It has no YAML parser either, and ships zero runtime
-deps on purpose.
-
-What covers it instead:
-
-- `conformance/cases.json` (C21), which it replays like the others — three cases
-  skipped BY NAME, with the reason in the driver.
-- its own native tests for the machinery it does have: the two-sided call gate
-  (including the gated `watch`), the execution ledger, array-only batch send,
-  refusals and paging.
-
-Giving it a `file_bridge` so the existing scenarios would run was considered and
-rejected: it would grow the browser kernel a filesystem it has no use for
-outside tests.
+reason recorded in its driver — never silently. Anything not named must pass.
 
 ## Root ids differ, deliberately
 

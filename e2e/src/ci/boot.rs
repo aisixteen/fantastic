@@ -492,7 +492,6 @@ mod tests {
     #[test]
     fn a_run_file() {
         assert_eq!(parse_run_file("pid: 4242\nport: 8123\nurl: http://127.0.0.1:8123/\n").unwrap(), RunFile { pid: 4242, port: 8123, url: "http://127.0.0.1:8123/".into() });
-        assert_eq!(parse_run_file("pid: '7'\nport: \"9000\"\nurl: \"http://127.0.0.1:9000/home.html\"\n").unwrap(), RunFile { pid: 7, port: 9000, url: "http://127.0.0.1:9000/home.html".into() });
     }
 
     #[test]

@@ -39,6 +39,16 @@ const STOCK: [&str; 5] = [
     "agents/user/agents/memory/agent.yaml",
 ];
 const EXTRA: &str = "agents/user/agents/embedder_store/agent.yaml";
+/// The page-loader records the thin client dropped (canvas spec §6): the stock tree has none.
+const GONE: [&str; 2] = ["web_loader", "canvas_garage_loader"];
+
+/// Whether no record under `state` is one of [`GONE`] (by its folder's name).
+fn no_loaders(state: &Path) -> bool {
+    fantastic_e2e::oslayer::walk(state)
+        .into_iter()
+        .filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml"))
+        .all(|p| !p.parent().and_then(Path::file_name).is_some_and(|n| GONE.iter().any(|g| n == *g)))
+}
 
 fn fresh(rig: &Rig, name: &str) -> Result<PathBuf> {
     let d = rig.art.join(name);
@@ -89,7 +99,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let cwd = fresh(rig, &format!("mode_{kind}"))?;
         let mut proc = start(rig, &binary, &argv, &cwd, &rig.art.join(format!("mode_{kind}.log")))?;
         let state = cwd.join(".fantastic");
-        let seeded = until(|| has_all(&state, &STOCK) && state.join("lock.yaml").is_file(), 60.0, &mut proc).await;
+        let seeded = until(|| has_all(&state, &STOCK) && state.join("lock.yaml").is_file(), 60.0, &mut proc).await && no_loaders(&state);
         proc.stop().await;
         r.set(&format!("a {kind}: a fresh folder gets the stock tree, written by the launcher, and the kernel runs on it"), seeded);
     }
@@ -183,6 +193,18 @@ mod tests {
         std::fs::write(d.join("a"), "").unwrap();
         assert!(has_all(&d, &["a"]));
         assert!(!has_all(&d, &["a", "b"]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_loader_record_anywhere_in_the_tree_is_seen() {
+        let d = fantastic_e2e::oslayer::mkdtemp("e153-loaders-").unwrap();
+        std::fs::create_dir_all(d.join("agents/user/agents/files")).unwrap();
+        std::fs::write(d.join("agents/user/agents/files/agent.yaml"), "id: files\n").unwrap();
+        assert!(no_loaders(&d));
+        std::fs::create_dir_all(d.join("agents/user/agents/canvas_root/agents/web_loader")).unwrap();
+        std::fs::write(d.join("agents/user/agents/canvas_root/agents/web_loader/agent.yaml"), "id: web_loader\n").unwrap();
+        assert!(!no_loaders(&d));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

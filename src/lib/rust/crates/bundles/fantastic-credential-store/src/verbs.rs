@@ -58,9 +58,13 @@ pub struct Forget {
     pub ref_name: String,
 }
 
+/// The web side: its renderer's `agent.call(payload)`.
+pub use fantastic_kernel::declared::web::WebCall;
+
 fantastic_kernel::verbs! {
     "set" => Set,
     "get" => Get,
     "list" => List,
     "forget" => Forget,
+    "web_call" => WebCall,
 }

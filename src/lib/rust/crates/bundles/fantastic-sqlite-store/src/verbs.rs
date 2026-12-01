@@ -10,6 +10,9 @@ pub use fantastic_ram_store::verbs::{
     Append, CopyRows, Dump, GetBytes, Inject, Order, Prune, PutBytes, Read, Search, StoreTables,
 };
 
+/// The web side: its renderer's `agent.call(payload)`.
+pub use fantastic_kernel::declared::web::WebCall;
+
 /// Open the store's database file (the schema ensured): a bad `path` fails here, at boot, not on the first pass. Sent by the kernel at start.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -44,4 +47,5 @@ fantastic_kernel::verbs! {
     "get_bytes" => GetBytes,
     "copy" => CopyRows,
     "query" => Query,
+    "web_call" => WebCall,
 }

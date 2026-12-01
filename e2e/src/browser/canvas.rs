@@ -1,16 +1,16 @@
 //! Run the canvas scenario (E19) — a REAL headless Chrome over CDP, no model
 //! 
 //!
-//! The canvas is a thin web UI: the page holds no store and no AI, and its thin agents
-//! are records the host's page loader (`web_loader`, under the host's `canvas_root`
-//! node, rooted at `.fantastic/web`) writes as folders under the canvas and hands back
-//! on boot; a cell's backend is a direct child of `canvas_root`, beside `static_files`.
+//! The canvas page is a thin client: it holds no store, no agents and no AI. Every cell
+//! is an AGENT, a child of the canvas (`canvas_root`, under `user`); where it sits (and
+//! hidden/min/max/pin) is the canvas's state in `user/memory`, read with the canvas's
+//! `web_call {type: state}`. The page calls nothing but the canvas's `web_call`.
 //! The runner:
 //!
 //! 1. builds the product (`fantastic`, whose build packs the canvas app and embeds
 //!    `canvas.zip` — the `canvas_page` agent serves it);
 //! 2. runs `fantastic canvas --port N` over a fresh directory (it inits from the
-//!    blueprint and creates the canvas's page, leg, loader and backend);
+//!    blueprint);
 //! 3. drives the page in headless Chrome (dblclick, typing, drag, close) and restarts
 //!    the host between runs;
 //! 4. checks every step on the page AND on disk.
@@ -36,15 +36,17 @@ use tokio_tungstenite::tungstenite::Message;
 /// JS: the first terminal's buffer as text.
 pub const XTERM_TEXT: &str = r#"((()=>{const t=[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.xterm).find(Boolean); if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\n';} return s;})())"#;
 
-/// The root view's records, under the page root `canvas`.
-pub const ROOT_VIEW: &str = ".fantastic/web/agents/canvas/agents/view_root/agents";
+/// The main canvas: the page opened without `?canvas`.
+pub const CANVAS: &str = "canvas_root";
 
-/// The host agent whose view a fresh canvas places as a cell at its left (#698):
-/// that tree cell is not this scenario's subject.
-pub const TREE_AGENT: &str = "sidebar";
+/// The tree agent's bundle: a frame showing it is the tree cell, not this scenario's subject.
+pub const TREE_MODULE: &str = "sidebar.tools";
 
-/// The cells' backends on the host: children of `canvas_root`.
-pub const FOLDER: &str = ".fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root";
+/// A canvas's own bundle: a nested canvas (the blueprint's garage) is no scenario cell.
+pub const CANVAS_MODULE: &str = "canvas.tools";
+
+/// The main canvas's folder in a project: its children (the cells) are in `agents/`.
+pub const FOLDER: &str = ".fantastic/agents/user/agents/canvas_root";
 
 // ── the host: the product, headless ───────────────────────────────────────────
 /// `fantastic canvas` over a project dir.
@@ -179,28 +181,35 @@ pub async fn call_on(port: u16, path: &str, frame: Value, origin: Option<&str>, 
     }
 }
 
-/// The frame of a call through `user` (as a canvas tab makes one): `forward` to `target`,
-/// or `user`'s own verb when `target` is `user`.
+/// The frame of a `web_call` the way the canvas page sends one: `call {target, payload:
+/// {type: web_call, payload}}`.
 #[must_use]
-pub fn user_frame(target: &str, payload: Value) -> Value {
-    let body = if target == "user" { payload } else { json!({"type": "forward", "target": target, "payload": payload}) };
-    json!({"type": "call", "target": "user", "payload": body, "id": crate::ws::token("host-call")})
+pub fn web_call_frame(target: &str, payload: Value) -> Value {
+    json!({"type": "call", "target": target, "payload": {"type": "web_call", "payload": payload}, "id": crate::ws::token("web-call")})
 }
 
-/// A host call the way a canvas tab makes one (see [`user_frame`]).
-///
-/// # Errors
-/// The socket refused, or no answer in 10 s.
-pub async fn host_call(port: u16, target: &str, payload: Value) -> crate::Result<Value> {
-    fire(port, target, payload, 10.0).await
-}
-
-/// [`host_call`] for a call that may take a whole call to answer: each read waits `secs`.
+/// A `web_call` as the page of canvas `canvas` makes it: a socket on `/<canvas>/ws` (the
+/// page's origin), the call judged as that canvas; the settle's data (a refusal is data).
+/// Each read waits `secs`.
 ///
 /// # Errors
 /// The socket refused, or no answer within `secs`.
-pub async fn fire(port: u16, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
-    call_on(port, "/user/ws", user_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
+pub async fn web_call(port: u16, canvas: &str, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
+    call_on(port, &format!("/{canvas}/ws"), web_call_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
+}
+
+/// The state of canvas `canvas`: its own `web_call {type: state}`.
+///
+/// # Errors
+/// As [`web_call`].
+pub async fn canvas_state(port: u16, canvas: &str) -> crate::Result<Value> {
+    web_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
+}
+
+/// ONE operator call on the project's running kernel (`fantastic send`'s channel): the
+/// settled result, or `{error}`.
+pub async fn operator(cwd: &Path, target: &str, payload: Value) -> Value {
+    crate::mcp::session::result_of(&cwd.join(".fantastic"), target, payload, 30.0).await
 }
 
 // ── disk ──────────────────────────────────────────────────────────────────────
@@ -219,21 +228,23 @@ pub fn yaml_or_empty(p: &Path) -> Value {
     yaml_of(p).unwrap_or_else(|_| json!({}))
 }
 
-/// Every child record of the root view, with its folder as `_dir`.
+/// Every child record of the main canvas on disk, with its folder as `_dir`.
 #[must_use]
 pub fn records(cwd: &Path) -> Vec<Value> {
-    let d = cwd.join(ROOT_VIEW);
+    let d = cwd.join(FOLDER).join("agents");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&d)
         .map(|rd| rd.flatten().map(|e| e.path().join("agent.yaml")).filter(|p| p.is_file()).collect())
         .unwrap_or_default();
     files.sort();
     let mut every = Vec::new();
     for f in files {
-        // the loader may remove a folder between the listing and the read: a record
-        // gone mid-check is simply not there
+        // a delete may remove a folder between the listing and the read: a record gone
+        // mid-check is simply not there
         if let Ok(mut r) = yaml_of(&f) {
             if let Some(m) = r.as_object_mut() {
-                m.insert("_dir".into(), json!(f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+                let dir = f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                m.entry("id").or_insert(json!(dir.clone()));
+                m.insert("_dir".into(), json!(dir));
                 every.push(r);
             }
         }
@@ -241,63 +252,46 @@ pub fn records(cwd: &Path) -> Vec<Value> {
     every
 }
 
-/// The tree cells: the root view's cells showing the `TREE_AGENT`'s view.
+/// The tree cells: the main canvas's children of the tree bundle.
 #[must_use]
 pub fn tree_cells(cwd: &Path) -> Vec<String> {
-    records(cwd).iter().filter(|m| m["backend_id"] == TREE_AGENT).filter_map(|m| m["_dir"].as_str().map(str::to_string)).collect()
+    records(cwd).iter().filter(|m| m["handler_module"] == TREE_MODULE).filter_map(|m| m["_dir"].as_str().map(str::to_string)).collect()
 }
 
-/// The root view's cells — every child but its singleton background, a double click's
-/// ephemeral selector (the popup's agent, never a cell), its layout and the tree cell.
+/// The scenario's cells: the main canvas's children but the tree cell and a nested canvas.
 #[must_use]
 pub fn members(cwd: &Path) -> Vec<Value> {
-    records(cwd)
-        .into_iter()
-        .filter(|m| !["background.ts", "selector.ts", "layout.ts"].contains(&m["handler_module"].as_str().unwrap_or("")) && m["backend_id"] != TREE_AGENT)
-        .collect()
+    records(cwd).into_iter().filter(|m| ![TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).collect()
 }
 
-/// The page's cell frames but the tree cell's.
+/// The page's cell frames but the tree cell's and a nested canvas's (the scenario's cells: [`members`]).
 #[must_use]
 pub fn cell_sel(cwd: &Path) -> String {
-    format!(".agent-frame{}", tree_cells(cwd).iter().map(|i| format!(":not([data-id=\"{i}\"])")).collect::<String>())
+    let skip = records(cwd).into_iter().filter(|m| [TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).filter_map(|m| m["_dir"].as_str().map(str::to_string));
+    format!(".agent-frame{}", skip.map(|i| format!(":not([data-id=\"{i}\"])")).collect::<String>())
 }
 
-/// Where `cell` sits in the free canvas: the root view's `layout_canvas` agent's rects
-/// (a cell carries no geometry).
-#[must_use]
-pub fn rect_of(cwd: &Path, cell: &str) -> Value {
-    let f = cwd.join(ROOT_VIEW).join("layout_canvas").join("agent.yaml");
-    match yaml_of(&f) {
-        Ok(v) => v["rects"][cell].as_object().cloned().map_or_else(|| json!({}), Value::Object),
-        Err(_) => json!({}),
-    }
+/// Where `cell` sits on the main canvas: its `place` in the canvas's state (`{}` when the
+/// canvas holds none for it or does not answer).
+pub async fn rect_of(port: u16, cell: &str) -> Value {
+    let Ok(st) = canvas_state(port, CANVAS).await else { return json!({}) };
+    st["cells"].as_array().into_iter().flatten().find(|c| c["id"] == cell).map_or_else(|| json!({}), |c| c["place"].clone())
 }
 
-/// The cells' backends: `canvas_root`'s children (a cell names its backend by its own `backend_id`).
+/// The scenario's cells' ids ([`members`]), sorted.
 #[must_use]
 pub fn group_ids(cwd: &Path) -> Vec<String> {
-    let d = cwd.join(FOLDER).join("agents");
-    let Ok(rd) = std::fs::read_dir(&d) else { return Vec::new() };
-    let mut out: Vec<String> = rd
-        .flatten()
-        .map(|e| e.path().join("agent.yaml"))
-        .filter(|f| f.is_file())
-        .filter_map(|f| yaml_of(&f).ok())
-        .filter_map(|r| r["id"].as_str().map(str::to_string))
-        .filter(|id| id != "static_files" && id != "web_loader")
-        .collect();
+    let mut out: Vec<String> = members(cwd).iter().filter_map(|r| r["id"].as_str().map(str::to_string)).collect();
     out.sort();
     out
 }
 
-/// The record file of the host agent `agent_id` (outside the page's own store).
+/// The record file of the host agent `agent_id`.
 #[must_use]
 pub fn host_record(cwd: &Path, agent_id: &str) -> Option<PathBuf> {
     oslayer::walk(&cwd.join(".fantastic")).into_iter().find(|f| {
         f.file_name().is_some_and(|n| n == "agent.yaml")
-            && !f.to_string_lossy().contains(".fantastic/web")
-            && yaml_or_empty(f)["id"] == agent_id
+            && (f.parent().and_then(|p| p.file_name()).is_some_and(|n| n == agent_id) || yaml_or_empty(f)["id"] == agent_id)
     })
 }
 
@@ -311,6 +305,22 @@ pub async fn wait_disk(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     cond()
+}
+
+/// [`wait_disk`] for a condition that asks the host: polled every 200 ms, at most `timeout` s, once more at the deadline.
+pub async fn wait_async<F, Fut>(mut cond: F, timeout: f64) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    while Instant::now() < deadline {
+        if cond().await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    cond().await
 }
 
 /// The shell is up: its prompt is on the screen (a login shell started a moment ago —
@@ -327,9 +337,9 @@ pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
 /// What a scenario's runs carry from one to the next.
 #[derive(Default)]
 pub struct State {
-    /// The file tree row's agent, read before anything is placed.
+    /// The hidden cell's agent, read before anything else is placed.
     pub pick_bid: Option<String>,
-    /// The backend before the last `click`.
+    /// The first cell's agent before the last `click`.
     pub prev_backend: Option<Value>,
     /// The member the last check saw.
     pub member: Option<Value>,
@@ -337,12 +347,12 @@ pub struct State {
     pub rect: Value,
     /// Where the move ended.
     pub moved: Option<(Value, Value)>,
-    /// The backend of the member removed offline.
+    /// The agent of the member removed offline.
     pub orphan: Option<Value>,
-    /// `load_tree`'s `(id, parent_id)` pairs after the last restart.
-    pub tree: Vec<(String, Value)>,
-    /// The layouts among them.
-    pub tree_layouts: Vec<String>,
+    /// The canvas's state cells after the last restart.
+    pub tree: Vec<Value>,
+    /// The canvas the state named.
+    pub tree_canvas: Value,
 }
 
 /// Stop the host, apply an OFFLINE edit to the disk (a crash's leftovers), start it
@@ -373,30 +383,23 @@ pub async fn restart(spec: &Value, page: &Page, host: &mut Host, cwd: &Path, url
     }
     let offline = spec.get("offline").and_then(Value::as_str);
     let ms = members(cwd);
+    // a cell IS its agent: removing either offline removes the agent's folder, and the
+    // canvas's boot drops the entry it held for it
     match offline {
-        Some("remove_backend") => {
-            let bid = ms.first().and_then(|m| m["backend_id"].as_str());
-            match bid.and_then(|b| host_record(cwd, b)) {
-                None => bad.push(format!("no backend record to remove ({})", bid.unwrap_or("None"))),
-                Some(rec) => std::fs::remove_dir_all(rec.parent().expect("a record sits in its folder"))?,
-            }
-        }
-        Some("remove_member") => match ms.first() {
+        Some("remove_backend" | "remove_member") => match ms.first() {
             None => bad.push("no member folder to remove".into()),
             Some(m) => {
-                state.orphan = Some(m["backend_id"].clone());
-                std::fs::remove_dir_all(cwd.join(ROOT_VIEW).join(m["_dir"].as_str().unwrap_or("")))?;
+                state.orphan = Some(m["id"].clone());
+                std::fs::remove_dir_all(cwd.join(FOLDER).join("agents").join(m["_dir"].as_str().unwrap_or("")))?;
             }
         },
         Some(other) => return Err(format!("unknown offline edit {other:?}").into()),
         None => {}
     }
     host.start().await?;
-    let tree = host_call(host.port, "web_loader", json!({"type": "load_tree"})).await?;
-    let recs = tree["records"].as_array().cloned().unwrap_or_default();
-    state.tree = recs.iter().map(|r| (r["id"].as_str().unwrap_or("None").to_string(), r["parent_id"].clone())).collect();
-    // a view's layouts (where its cells sit) are no members
-    state.tree_layouts = recs.iter().filter(|r| r["handler_module"] == "layout.ts").filter_map(|r| r["id"].as_str().map(str::to_string)).collect();
+    let st = canvas_state(host.port, CANVAS).await?;
+    state.tree = st["cells"].as_array().cloned().unwrap_or_default();
+    state.tree_canvas = st["canvas"].clone();
     page.open(url).await
 }
 
@@ -415,6 +418,51 @@ pub async fn click(page: &Page, sel: &str, bad: &mut Vec<String>, shift: bool) -
     let (x, y) = r.center();
     page.mouse("mousePressed", x, y, 1, mods).await?;
     page.mouse("mouseReleased", x, y, 1, mods).await
+}
+
+/// JS: every element matching `inner` inside the frames matching `frames` — in each
+/// frame's light DOM (its head) and in its body's shadow root (what its renderer drew).
+#[must_use]
+pub fn deep_all(frames: &str, inner: &str) -> String {
+    format!(
+        "((f,s)=>[...document.querySelectorAll(f)].flatMap(a=>{{const r=a.querySelector('.frame-body')?.shadowRoot; return [...a.querySelectorAll(s), ...(r?r.querySelectorAll(s):[])];}}))({},{})",
+        js_str(frames),
+        js_str(inner)
+    )
+}
+
+/// The first element [`deep_all`] finds, its box; `None` when there is none.
+///
+/// # Errors
+/// As [`Page::js`].
+pub async fn deep_rect(page: &Page, frames: &str, inner: &str) -> crate::Result<Option<crate::cdp::Rect>> {
+    let v = page.js(&format!("(()=>{{const e={}[0]; if(!e) return null; const r=e.getBoundingClientRect(); return {{x:r.x,y:r.y,w:r.width,h:r.height}};}})()", deep_all(frames, inner))).await?;
+    Ok(crate::cdp::page::rect_of(&v))
+}
+
+/// Click the middle of `inner` inside the frames `frames` (shadow roots included), once it is shown.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn click_in(page: &Page, frames: &str, inner: &str, bad: &mut Vec<String>) -> crate::Result<()> {
+    page.until(&format!("(()=>{{const e={}[0]; if(!e) return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0;}})()", deep_all(frames, inner)), 10.0).await?;
+    let Some(r) = deep_rect(page, frames, inner).await?.filter(crate::cdp::Rect::shown) else {
+        bad.push(format!("nothing shown to click at {frames} {inner}"));
+        return Ok(());
+    };
+    let (x, y) = r.center();
+    page.mouse("mousePressed", x, y, 1, 0).await?;
+    page.mouse("mouseReleased", x, y, 1, 0).await
+}
+
+/// Type `text` into the first terminal (its xterm lives in a frame's shadow root) and press Enter.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn type_term(page: &Page, text: &str) -> crate::Result<()> {
+    page.js(&format!("{}[0]?.focus()", deep_all(".agent-frame", ".xterm-helper-textarea"))).await?;
+    page.cdp("Input.insertText", json!({"text": text})).await?;
+    page.enter().await
 }
 
 /// Right-click a cell's head, then pick `intent` (`hide` | `delete`) from the menu it opens.
@@ -447,7 +495,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     // anything else is placed (a placed file tree is a member too) (#133)
     let pick_hidden = run["pick"] == "hidden";
     if pick_hidden {
-        state.pick_bid = members(cwd).first().and_then(|m| m["backend_id"].as_str().map(str::to_string));
+        state.pick_bid = members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string));
     }
     if crate::value::truthy(&run["restart"]) {
         restart(&run["restart"], page, host, cwd, url, state, &exp, &mut bad).await?;
@@ -456,7 +504,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         // the kind placed from the popup: a terminal (default) or the file tree
         let kind = d["kind"].as_str().unwrap_or("terminal");
         let shown_sel = if kind == "terminal" { ".xterm-helper-textarea" } else { ".files-view" };
-        let before = page.js(&format!("document.querySelectorAll({}).length", js_str(shown_sel))).await?;
+        let before = page.js(&format!("{}.length", deep_all(".agent-frame", shown_sel))).await?;
         let (x, y) = (num(&d["x"]), num(&d["y"]));
         for c in [1, 2] {
             page.mouse("mousePressed", x, y, c, 0).await?;
@@ -483,7 +531,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         } else {
             bad.push(format!("the action popup drew no single `{kind}` tile"));
         }
-        if !page.until(&format!("document.querySelectorAll({}).length > {}", js_str(shown_sel), before), 10.0).await? {
+        if !page.until(&format!("{}.length > {}", deep_all(".agent-frame", shown_sel), before), 10.0).await? {
             bad.push(format!("no {kind} appeared after the double click"));
         }
         wait_disk(|| !members(cwd).is_empty(), 15.0).await;
@@ -517,18 +565,18 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         head_menu(page, cwd, intent, &mut bad).await?;
     }
     if let Some(sel) = run.get("click").and_then(Value::as_str) {
-        state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["backend_id"].clone()));
+        state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["id"].clone()));
         click(page, sel, &mut bad, false).await?;
     }
     if pick_hidden {
-        pick_hidden_step(page, cwd, url, state, &mut bad).await?;
+        pick_hidden_step(page, host.port, cwd, state, &mut bad).await?;
     }
     if let Some(t) = run.get("type") {
-        if !page.until("!!document.querySelector('.xterm-helper-textarea')", 10.0).await? {
+        if !page.until(&format!("{}.length > 0", deep_all(".agent-frame", ".xterm-helper-textarea")), 10.0).await? {
             bad.push("no terminal to type into".into());
         }
         prompt(page, &mut bad).await?;
-        page.type_line(oslayer::for_os(t).as_str().unwrap_or("")).await?;
+        type_term(page, oslayer::for_os(t).as_str().unwrap_or("")).await?;
     }
     if let Some(w) = run.get("before_reload_xterm").and_then(Value::as_str) {
         // a login shell under load can take a while to answer; this returns on the hit
@@ -540,11 +588,11 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         page.open(url).await?;
     }
     if let Some(t) = run.get("type_after") {
-        if !page.until("!!document.querySelector('.xterm-helper-textarea')", 10.0).await? {
+        if !page.until(&format!("{}.length > 0", deep_all(".agent-frame", ".xterm-helper-textarea")), 10.0).await? {
             bad.push("no terminal to type into after the reload".into());
         }
         prompt(page, &mut bad).await?;
-        page.type_line(oslayer::for_os(t).as_str().unwrap_or("")).await?;
+        type_term(page, oslayer::for_os(t).as_str().unwrap_or("")).await?;
     }
     if let Some(spec) = run.get("then_restart") {
         restart(spec, page, host, cwd, url, state, &exp, &mut bad).await?;
@@ -557,49 +605,20 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     Ok(bad)
 }
 
-/// `pick: hidden`: the file tree's row for the hidden cell's agent, revealed and shown.
-async fn pick_hidden_step(page: &Page, cwd: &Path, url: &str, state: &mut State, bad: &mut Vec<String>) -> crate::Result<()> {
+/// `pick: hidden`: the hidden cell shown again — the canvas's own `show` (the page's
+/// control) — its frame back on the page, its terminal taking the keys.
+async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State, bad: &mut Vec<String>) -> crate::Result<()> {
     let bid = state.pick_bid.clone().unwrap_or_default();
-    let row = format!(".files-view .ft-row.agent[data-agent=\"{bid}\"]");
-    // the tree shows the agent's folder through its own verb (`<guid>|<tree>`); the agent
-    // folders are read from disk after the tree mounts, so a first `not_found` is asked
-    // again for at most 10 s
-    // the placed tree's record lands on disk a moment after its frame shows
-    let tree_cell = || -> Option<String> {
-        members(cwd).iter().find(|m| m["handler_module"] == "files_view.ts").map(|m| m["id"].as_str().or_else(|| m["_dir"].as_str()).unwrap_or("").to_string())
-    };
-    wait_disk(|| tree_cell().is_some(), 15.0).await;
-    let tree = tree_cell();
-    if tree.is_none() {
-        bad.push(format!("no file tree cell on disk among the members: {:?}", members(cwd).iter().map(|m| m["handler_module"].clone()).collect::<Vec<_>>()));
+    let answer = web_call(port, CANVAS, CANVAS, json!({"type": "show", "id": bid}), 10.0).await?;
+    if answer.get("error").is_some() || answer.get("place").is_none() {
+        bad.push(format!("the canvas did not show {bid}: {answer}"));
     }
-    let guid = yaml_or_empty(&cwd.join(".fantastic/web/agents/canvas/agent.yaml"))["guid"].clone();
-    let port: u16 = crate::cdp::page::origin_of(url).rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let mut answer = json!({});
-    let end = Instant::now() + Duration::from_secs(10);
-    if let Some(tree) = &tree {
-        while Instant::now() < end {
-            answer = host_call(port, &format!("{}|{tree}", guid.as_str().unwrap_or("")), json!({"type": "reveal", "agent": bid})).await?;
-            if answer.get("revealed").is_some() || answer["reason"] != "not_found" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
+    let frame = format!(".agent-frame[data-id=\"{bid}\"]");
+    if !page.until(&format!("(()=>{{const f=document.querySelector({}); if(!f) return false; const r=f.getBoundingClientRect(); return r.width>0&&r.height>0;}})()", js_str(&frame)), 10.0).await? {
+        bad.push(format!("the frame of {bid} is not shown"));
     }
-    if answer.get("revealed").is_none() {
-        bad.push(format!("the file tree ({}) did not reveal {bid}: {answer}", tree.as_deref().unwrap_or("None")));
-    } else if !page.until(&format!("!!document.querySelector({})", js_str(&format!("{row}.hidden"))), 5.0).await? {
-        bad.push(format!("the file tree's row for {bid} is not marked hidden"));
-    }
-    // the row's ↗ views its cell, showing a hidden one (a click only selects a row, and a
-    // double-click inside a cell also reaches the canvas's spot popup); the ↗ shows on
-    // hover only, so it is clicked in the page
-    let go = format!("{row} .go");
-    if !page.js_true(&format!("(()=>{{const g=document.querySelector({}); g?.click(); return !!g;}})()", js_str(&go))).await? {
-        bad.push(format!("no ↗ on the file tree's row for {bid}"));
-    }
-    // the shown terminal takes the keys (the row's click moved the focus off it)
-    click(page, &format!("{} .xterm-screen", cell_sel(cwd)), bad, false).await
+    // the shown terminal takes the keys
+    click_in(page, &cell_sel(cwd), ".xterm-screen", bad).await
 }
 
 fn matches_stream_line(l: &str) -> bool {
@@ -642,7 +661,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     }
     if let Some(n) = exp.get("canvas_members").and_then(Value::as_u64) {
         if !wait_disk(|| members(cwd).len() as u64 == n, 15.0).await {
-            bad.push(format!("{} members under the root view, want {n}: {:?}", members(cwd).len(), members(cwd).iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>()));
+            bad.push(format!("{} members under the canvas, want {n}: {:?}", members(cwd).len(), members(cwd).iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>()));
         }
     }
     if let Some(want) = exp.get("member").and_then(Value::as_object) {
@@ -661,62 +680,60 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             bad.push(format!("member folder {} holds id {}", m["_dir"].as_str().unwrap_or(""), m["id"]));
         }
         state.member = Some(m.clone());
-        state.rect = rect_of(cwd, m["id"].as_str().unwrap_or(""));
+        state.rect = rect_of(host.port, m["id"].as_str().unwrap_or("")).await;
     }
+    // a cell is its agent, a child of the canvas: never written beside the canvas, under `user`
     if crate::value::truthy(&exp["not_top_level"]) {
         if let Some(m) = m {
-            if cwd.join(".fantastic/web/agents").join(m["id"].as_str().unwrap_or("")).exists() {
-                bad.push(format!("{} also written at the loader's top level", m["id"].as_str().unwrap_or("")));
+            if cwd.join(".fantastic/agents/user/agents").join(m["id"].as_str().unwrap_or("")).exists() {
+                bad.push(format!("{} also written at the top level", m["id"].as_str().unwrap_or("")));
             }
         }
     }
     if crate::value::truthy(&exp["backend_in_group"]) {
         if let Some(m) = m {
-            let bid = m["backend_id"].as_str().unwrap_or("").to_string();
+            let bid = m["id"].as_str().unwrap_or("").to_string();
             if !wait_disk(|| group_ids(cwd).contains(&bid), 15.0).await {
-                bad.push(format!("backend {bid} is not a child of the root view's folder (record at {:?})", host_record(cwd, &bid)));
+                bad.push(format!("agent {bid} is not a child of the canvas's folder (record at {:?})", host_record(cwd, &bid)));
             }
         }
     }
     if crate::value::truthy(&exp["backend_kept"]) {
         if let Some(m) = m {
-            if m["backend_id"] != state.member.as_ref().map_or(Value::Null, |s| s["backend_id"].clone()) {
-                bad.push("the page reload changed the backend".into());
+            if m["id"] != state.member.as_ref().map_or(Value::Null, |s| s["id"].clone()) {
+                bad.push("the page reload changed the agent".into());
             }
         }
     }
+    // a terminal cell is an exec agent placed under the canvas
     if crate::value::truthy(&exp["view_bound"]) {
         if let Some(m) = m {
-            let bid = m["backend_id"].as_str().unwrap_or("").to_string();
-            // the cell's `backend_id` names a backend that is on the host, under `canvas_root`
+            let bid = m["id"].as_str().unwrap_or("").to_string();
             wait_disk(|| group_ids(cwd).contains(&bid), 15.0).await;
             if !group_ids(cwd).contains(&bid) {
-                bad.push(format!("cell {} names backend {bid:?}, not a child of canvas_root: {:?}", m["id"], group_ids(cwd)));
+                bad.push(format!("cell {bid:?} is not a child of canvas_root: {:?}", group_ids(cwd)));
             }
-            // the cell's own grant names its backend, and nothing else (the kernel's own `$self` aside)
-            let cc: Vec<(&String, &Value)> = m["can_call"].as_object().into_iter().flatten().filter(|(k, _)| k.as_str() != "$self").collect();
-            let writes = cc.first().is_some_and(|(_, v)| v.as_array().is_some_and(|a| a.iter().any(|x| x == "write")));
-            if cc.len() != 1 || cc[0].0 != &bid || !writes {
-                bad.push(format!("cell can_call {:?} does not grant exactly its backend {bid}", cc));
+            if m["handler_module"] != "exec_bridge.tools" {
+                bad.push(format!("cell {bid:?} is a {}, not an exec agent", m["handler_module"]));
             }
         }
     }
     if crate::value::truthy(&exp["backend_changed"]) {
         if let Some(m) = m {
-            if Some(&m["backend_id"]) == state.prev_backend.as_ref() {
-                bad.push(format!("the respawn kept backend_id {}", m["backend_id"]));
+            if Some(&m["id"]) == state.prev_backend.as_ref() {
+                bad.push(format!("the respawn kept agent {}", m["id"]));
             }
         }
     }
     if let Some(n) = exp.get("group_size").and_then(Value::as_u64) {
         if !wait_disk(|| group_ids(cwd).len() as u64 == n, 15.0).await {
-            bad.push(format!("{} backends in the root view's folder, want {n}: {:?}", group_ids(cwd).len(), group_ids(cwd)));
+            bad.push(format!("{} agents in the canvas's folder, want {n}: {:?}", group_ids(cwd).len(), group_ids(cwd)));
         }
     }
     if let Some(want) = exp.get("backend_record").map(crate::value::truthy) {
-        let bid = state.member.as_ref().and_then(|s| s["backend_id"].as_str()).unwrap_or("").to_string();
+        let bid = state.member.as_ref().and_then(|s| s["id"].as_str()).unwrap_or("").to_string();
         if bid.is_empty() {
-            bad.push("no backend_id on the member".into());
+            bad.push("no id on the member".into());
         } else if !wait_disk(|| host_record(cwd, &bid).is_some() == want, 15.0).await {
             bad.push(format!("host record of {bid}: {}", if want { "missing" } else { "still there" }));
         }
@@ -725,16 +742,17 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         if let Some(m) = m {
             let cell = m["id"].as_str().unwrap_or("").to_string();
             let before = state.rect.clone();
-            if !wait_disk(|| rect_of(cwd, &cell)["x"] != before["x"], 15.0).await {
-                bad.push(format!("x did not move: {} → {}", before["x"], rect_of(cwd, &cell)["x"]));
+            let port = host.port;
+            if !wait_async(|| { let (c, b) = (cell.clone(), before["x"].clone()); async move { rect_of(port, &c).await["x"] != b } }, 15.0).await {
+                bad.push(format!("x did not move: {} → {}", before["x"], rect_of(port, &cell).await["x"]));
             }
-            let r = rect_of(cwd, &cell);
+            let r = rect_of(port, &cell).await;
             state.moved = Some((r["x"].clone(), r["y"].clone()));
         }
     }
     if crate::value::truthy(&exp["kept_position"]) {
         if let Some(m) = m {
-            let r = rect_of(cwd, m["id"].as_str().unwrap_or(""));
+            let r = rect_of(host.port, m["id"].as_str().unwrap_or("")).await;
             let now = (r["x"].clone(), r["y"].clone());
             if Some(&now) != state.moved.as_ref() {
                 bad.push(format!("position after restart {now:?} != {:?}", state.moved));
@@ -752,34 +770,28 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             bad.push("the headless stream carries escape codes".into());
         }
     }
+    // after a restart: what the canvas holds (its state) — `canvas` = it names itself;
+    // `member_parent` = exactly one cell, under that canvas; else no cell at all
     if let Some(want) = exp.get("load_tree") {
-        let tree: std::collections::HashMap<&str, &Value> = state.tree.iter().map(|(i, p)| (i.as_str(), p)).collect();
         let has = |k: &str| want.as_array().is_some_and(|a| a.iter().any(|x| x == k)) || want.get(k).is_some() || want == k;
-        let shown = format!("{:?}", state.tree);
-        if has("canvas") {
-            if !tree.contains_key("canvas") || tree.get("view_root").copied() != Some(&json!("canvas")) {
-                bad.push(format!("load_tree has no canvas with its root view: {shown}"));
-            }
-            if tree.get("background").copied() != Some(&json!("view_root")) {
-                bad.push(format!("load_tree has no background singleton under the root view: {shown}"));
-            }
-            // the sidebar cell (#608) is seeded under the page root on a first run, like the skin
-            // the page's skin (phase 4, #49): a delete-locked singleton under the page root
-            if tree.get("skin").copied() != Some(&json!("canvas")) {
-                bad.push(format!("load_tree has no skin singleton under the page root: {shown}"));
-            }
+        let shown = format!("{:?}", state.tree.iter().map(|c| c["id"].clone()).collect::<Vec<_>>());
+        if has("canvas") && state.tree_canvas != CANVAS {
+            bad.push(format!("the canvas state names no {CANVAS} ({}): {shown}", state.tree_canvas));
         }
-        let tcs = tree_cells(cwd);
-        let mut others: Vec<&str> =
-            state.tree.iter().map(|(i, _)| i.as_str()).filter(|i| !["canvas", "view_root", "web_loader", "background", "skin"].contains(i) && !state.tree_layouts.iter().any(|l| l == i) && !tcs.iter().any(|t| t == i)).collect();
+        let mut others: Vec<String> = state
+            .tree
+            .iter()
+            .filter(|c| ![TREE_MODULE, CANVAS_MODULE].contains(&c["handler_module"].as_str().unwrap_or("")))
+            .filter_map(|c| c["id"].as_str().map(str::to_string))
+            .collect();
         let mut seen = std::collections::HashSet::new();
-        others.retain(|i| seen.insert(*i));
+        others.retain(|i| seen.insert(i.clone()));
         if let Some(parent) = want.get("member_parent") {
-            if others.len() != 1 || tree[others[0]] != parent {
-                bad.push(format!("load_tree members {:?}, want one under {parent}", others.iter().map(|i| (*i, tree[*i].clone())).collect::<Vec<_>>()));
+            if others.len() != 1 || &state.tree_canvas != parent {
+                bad.push(format!("canvas cells {others:?} under {}, want one under {parent}", state.tree_canvas));
             }
         } else if !others.is_empty() {
-            bad.push(format!("load_tree still has {others:?}"));
+            bad.push(format!("the canvas still has {others:?}"));
         }
     }
     if let Some(n) = exp.get("page_frames") {
@@ -900,32 +912,42 @@ mod tests {
     }
 
     #[test]
-    fn the_disk_readers_follow_the_loader_layout() {
+    fn the_disk_readers_follow_the_canvas_folder() {
         let d = oslayer::mkdtemp("e2e-unit-disk-").unwrap();
-        let cells = d.join(ROOT_VIEW);
+        let kids = d.join(FOLDER).join("agents");
         for (dir, rec) in [
-            ("bg", "id: bg\nhandler_module: background.ts\n"),
-            ("t1", "id: t1\nhandler_module: terminal_view.ts\nbackend_id: tb\n"),
-            ("tree", "id: tree\nhandler_module: files_view.ts\nbackend_id: sidebar\n"),
-            ("layout_canvas", "id: layout_canvas\nhandler_module: layout.ts\nrects: {t1: {x: 5, y: 6}}\n"),
+            ("t1", "id: t1\nhandler_module: exec_bridge.tools\n"),
+            ("tree", "id: tree\nhandler_module: sidebar.tools\n"),
+            ("canvas_garage", "id: canvas_garage\nhandler_module: canvas.tools\n"),
+            ("p2", "handler_module: kick\n"),
         ] {
-            std::fs::create_dir_all(cells.join(dir)).unwrap();
-            std::fs::write(cells.join(dir).join("agent.yaml"), rec).unwrap();
+            std::fs::create_dir_all(kids.join(dir)).unwrap();
+            std::fs::write(kids.join(dir).join("agent.yaml"), rec).unwrap();
         }
-        assert_eq!(members(&d).len(), 1);
-        assert_eq!(members(&d)[0]["_dir"], "t1");
+        assert_eq!(records(&d).len(), 4);
+        let ms = members(&d);
+        assert_eq!(ms.iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>(), vec![json!("p2"), json!("t1")]);
+        assert_eq!(ms[0]["id"], "p2", "an id-less record takes its folder's name");
         assert_eq!(tree_cells(&d), vec!["tree".to_string()]);
-        assert_eq!(cell_sel(&d), ".agent-frame:not([data-id=\"tree\"])");
-        assert_eq!(rect_of(&d, "t1")["x"], 5);
-        assert_eq!(rect_of(&d, "none"), json!({}));
-        let g = d.join(FOLDER).join("agents");
-        for (dir, id) in [("a", "tb"), ("s", "static_files"), ("w", "web_loader")] {
-            std::fs::create_dir_all(g.join(dir)).unwrap();
-            std::fs::write(g.join(dir).join("agent.yaml"), format!("id: {id}\n")).unwrap();
-        }
-        assert_eq!(group_ids(&d), vec!["tb".to_string()]);
-        assert!(host_record(&d, "tb").is_some() && host_record(&d, "zz").is_none());
+        assert_eq!(cell_sel(&d), ".agent-frame:not([data-id=\"canvas_garage\"]):not([data-id=\"tree\"])");
+        assert_eq!(group_ids(&d), vec!["p2".to_string(), "t1".to_string()]);
+        assert!(host_record(&d, "t1").is_some() && host_record(&d, "p2").is_some() && host_record(&d, "zz").is_none());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_web_call_frame_wraps_the_payload() {
+        let f = web_call_frame("canvas_root", json!({"type": "state"}));
+        assert_eq!(f["type"], "call");
+        assert_eq!(f["target"], "canvas_root");
+        assert_eq!(f["payload"], json!({"type": "web_call", "payload": {"type": "state"}}));
+        assert!(f["id"].as_str().is_some_and(|i| !i.is_empty()));
+    }
+
+    #[test]
+    fn deep_queries_reach_into_the_shadow_roots() {
+        let js = deep_all(".agent-frame", ".xterm-helper-textarea");
+        assert!(js.contains("shadowRoot") && js.ends_with("(\".agent-frame\",\".xterm-helper-textarea\")"), "{js}");
     }
 
     #[test]

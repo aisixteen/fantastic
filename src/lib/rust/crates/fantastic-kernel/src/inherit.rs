@@ -35,21 +35,24 @@ pub fn apply_loaded(bundles: &BundleRegistry, handler_module: &str, meta: &mut M
 }
 
 /// What a `create_agent` makes of its arguments once the bundle's fields are under
-/// them: the handler module the agent runs and its record's fields.
+/// them: the handler module the agent runs, its record's fields, and the call's
+/// `meta` — taken out before the fields, so it is never a record field; the kernel
+/// only carries it to the parent's `agent_created`.
 #[must_use]
 pub fn create_args(
     bundles: &BundleRegistry,
     args: crate::declared::kernel::CreateAgent,
-) -> (String, Map<String, Value>) {
+) -> (String, Map<String, Value>, Option<Map<String, Value>>) {
     let crate::declared::kernel::CreateAgent {
         handler_module,
         fields,
+        meta: carried,
         ..
     } = args;
     let mut meta = fields;
     let hm = handler_module;
     apply(bundles, &hm, &mut meta);
-    (hm, meta)
+    (hm, meta, carried)
 }
 
 /// The instances that inherit from bundle `name` (its own and those of every bundle

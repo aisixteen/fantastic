@@ -1,6 +1,6 @@
 //! E44 bus_wire — the AI wires cells over the message bus (the generic outputs=>inputs surface); noise stays unwired.
 
-use fantastic_e2e::browser::rig::{ask, html_cell, in_frame, Rig};
+use fantastic_e2e::browser::rig::{ask, in_frame, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
@@ -20,6 +20,51 @@ fn count(c: &Value, k: &str) -> i64 {
     c.get(k).and_then(Value::as_i64).unwrap_or(0)
 }
 
+/// A source's renderer: its name and a `hit` button; a click asks its own agent to hit.
+fn source_js(name: &str) -> String {
+    format!(
+        "export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n  ctx.root.getElementById('hit').onclick = () => ctx.agent.call({{type: 'hit'}});\n}}\n",
+        serde_json::to_string(&format!("<h2>{name}</h2><button id='hit'>hit</button>")).expect("a string is JSON")
+    )
+}
+
+/// A source's program: its web `hit` sends `hit` to the mixer AS this agent — its own
+/// lines decide (none until the AI wires it).
+fn source_py(cid: &str) -> String {
+    format!("import fantastic_agent as fa\n\n\ndef hit(p):\n    return fa.send(\"mixer\", {{\"type\": \"hit\", \"from\": \"{cid}\"}})\n\n\nfa.serve({{}}, web={{\"hit\": hit}})\n")
+}
+
+/// The mixer's renderer: its counts, redrawn on every count it emits.
+const MIXER_JS: &str = "export function mount(ctx) {
+  ctx.body.innerHTML = \"<h2>Mixer</h2><pre id='c'>{}</pre>\";
+  const c = ctx.root.getElementById('c');
+  ctx.agent.call({type: 'state'}).then((r) => { if (r && r.counts) c.textContent = JSON.stringify(r.counts); });
+  return ctx.agent.on((ev) => { if (ev && ev.type === 'counts') c.textContent = JSON.stringify(ev.counts); });
+}
+";
+
+/// The mixer's verb `hit` (what a wired source calls).
+const MIXER_VERBS: &str = "hit: {doc: \"A hit from a source: counts it. Returns {counts}.\", schema: {type: object, properties: {from: {type: string}}, required: [from]}}";
+
+/// The mixer's program: counts per source; `state` (web) reads them.
+const MIXER_PY: &str = "import fantastic_agent as fa
+
+counts = {}
+
+
+def hit(p):
+    counts[p[\"from\"]] = counts.get(p[\"from\"], 0) + 1
+    fa.emit({\"type\": \"counts\", \"counts\": counts})
+    return {\"counts\": counts}
+
+
+def state(p):
+    return {\"counts\": counts}
+
+
+fa.serve({\"hit\": hit}, web={\"state\": state})
+";
+
 async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
@@ -31,9 +76,10 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    let counts = in_frame(&rp, "mixer", "doc.getElementById('c').textContent").await?;
+    // what reached the mixer: its own count, asked through the canvas
+    let counts = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
     rig.close_page(rp).await?;
-    Ok((said, counts.as_str().map(str::to_string)))
+    Ok((said, counts.get("counts").filter(|c| c.is_object()).map(Value::to_string)))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -45,34 +91,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
 
-    let source = |cid: &str, name: &str, x: i64, y: i64| {
-        html_cell(
-            cid,
-            name,
-            x,
-            y,
-            &format!("<h2>{name}</h2><button id='hit' onclick=\"fantastic.emit('mixer',{{type:'hit',from:'{cid}'}})\">hit</button>"),
-            220,
-            150,
-        )
-    };
-    let mixer = html_cell(
-        "mixer",
-        "Mixer",
-        1150,
-        420,
-        "<h2>Mixer</h2><pre id='c'>{}</pre><script>const c={};fantastic.onMessage(p=>{if(p&&p.type==='hit'){c[p.from]=(c[p.from]||0)+1;document.getElementById('c').textContent=JSON.stringify(c)}})</script>",
-        300,
-        220,
-    );
-    let cells = [
-        source("kick", "Kick", 700, 80),
-        source("snare", "Snare", 950, 80),
-        source("hat", "Hat", 1200, 80),
-        source("noise", "Noise", 1450, 80),
-        mixer,
-    ];
-    rig.init(&cells, &[], false).await?;
+    rig.init(&[], &[], false).await?;
+    for (cid, name, x) in [("kick", "Kick", 700), ("snare", "Snare", 950), ("hat", "Hat", 1200), ("noise", "Noise", 1450)] {
+        rig.panel(cid, cid, [x, 80, 220, 150], &source_js(name), "", &source_py(cid), &json!({"display_name": name})).await?;
+    }
+    rig.panel("mixer", "mixer", [1150, 420, 300, 220], MIXER_JS, MIXER_VERBS, MIXER_PY, &json!({"display_name": "Mixer"})).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
@@ -95,5 +118,14 @@ mod tests {
         assert_eq!(py_dict(&json!({})), "{}");
         assert_eq!(count(&json!({"a": 3}), "a"), 3);
         assert_eq!(count(&json!({}), "a"), 0);
+    }
+
+    #[test]
+    fn a_source_hits_the_mixer_as_itself() {
+        let py = source_py("kick");
+        assert!(py.contains(r#"fa.send("mixer", {"type": "hit", "from": "kick"})"#), "{py}");
+        assert!(py.ends_with("fa.serve({}, web={\"hit\": hit})\n"));
+        assert!(source_js("Kick").contains("<h2>Kick</h2><button id='hit'>hit</button>"));
+        assert!(MIXER_PY.contains("fa.serve({\"hit\": hit}, web={\"state\": state})"));
     }
 }

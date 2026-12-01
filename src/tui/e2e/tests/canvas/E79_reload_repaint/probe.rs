@@ -43,7 +43,6 @@ while True:
     time.sleep(0.05)
 "#;
 const CELL: &str = "cell_paint";
-const BACKEND: &str = "exec_bridge_paint";
 // the terminal's ON-SCREEN text, from xterm's own buffer
 const TERM_TEXT: &str = "(()=>{const f=document.querySelector('.agent-frame[data-id=\"%s\"] .frame-body'); const t=f&&f.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+' ';} return s;})()";
 
@@ -77,17 +76,20 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     rig.close_page(pg).await
 }
 
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("painter.py"), PAINTER)?;
-    let (cell, hosts) = term_cell(CELL, BACKEND, "painter.py", [40, 40, 520, 320]);
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[cell], &hosts, false).await?;
+        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
+        let (cell, argv) = term_cell(CELL, "painter.py", [40, 40, 520, 320]);
+        rig.init(&[cell], &[], false).await?;
+        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &mut r, &mut info).await
     }
     .await;

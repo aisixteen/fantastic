@@ -1,18 +1,19 @@
 //! E158 sidebar_render — the sidebar view as drawn in the canvas's tree cell (#608, #698, #714).
 //!
-//! The cell's iframe is null-origin: its document is read through CDP (`frame_eval`).
+//! The tree cell is the sidebar agent placed under the canvas; its renderer draws in the frame
+//! body's shadow root. The view's own expressions run with `document` bound to that root (a
+//! small shim: its queries, its `body` = the renderer's `.view`, its `documentElement` = the
+//! frame body, the shadow host), so every check reads what it read in the old view's frame.
 //!
 //! Part 8 (#714) drives two AI chats over a scripted model (the parity OpenAI chat stub, no GPU)
 //! through the design's agent states on their real paths, and checks each chat row's badge in
 //! the tree; each state's tree cell and row are screenshot next to the mock's "Agent state".
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::dev_surface::frame_eval;
-use fantastic_e2e::browser::canvas::fire;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::mcp::session::result_of;
 use fantastic_e2e::probe::{knob, Ctx, Probe};
 use fantastic_e2e::value::{b64_decode, truthy};
 use fantastic_e2e::verdict::Outcome;
@@ -23,9 +24,12 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "sidebar_render", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-// the tree cell: the cell whose view draws the tree (the only cell on a fresh canvas)
-const TREE: &str = "(()=>{const f=[...document.querySelectorAll('.agent-frame')].find(f=>f.querySelector('iframe')); return f ? f.dataset.id : null;})()";
-const CELL_IFRAME: &str = ".agent-frame iframe";
+// the tree cell: the cell whose renderer draws the tree (the only cell on a fresh canvas)
+const TREE: &str = "(()=>{const f=[...document.querySelectorAll('.agent-frame')].find(f=>f.querySelector('.frame-body')?.shadowRoot?.getElementById('tree')); return f ? f.dataset.id : null;})()";
+// the frame body (the shadow host) of the tree cell, once its renderer has drawn
+const TREE_BODY: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].find(b=>b.shadowRoot&&b.shadowRoot.getElementById('tree'))";
+// what the view's expressions see as `document`: the tree cell's shadow root R, its host B
+const SHIM: &str = "{getElementById:i=>R.getElementById(i), querySelector:q=>R.querySelector(q), querySelectorAll:q=>R.querySelectorAll(q), createElement:t=>window.document.createElement(t), body:R.querySelector('.view')||R, documentElement:B, get activeElement(){return R.activeElement}}";
 
 const ASK: &str = "<call name=\"send\"><routing><target_id>user</target_id></routing><payload><type>inquiry</type>\
 <text>Which colour?</text><kind>single</kind><options><item>red</item><item>blue</item></options></payload></call>";
@@ -71,14 +75,14 @@ fn responder(req: &Value) -> (String, Plan) {
 
 /// A vllm chat on the stub. `transport_retries` 1: a dropped stream is retried once
 /// (Working, retrying), then the call fails (Failed), so the badge stays to be looked at.
-fn chat_record(cid: &str, stub_url: &str, can_call: &Value) -> Value {
+fn chat_record(cid: &str, stub_url: &str, can: &Value) -> Value {
     json!({"id": cid, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub",
            "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict",
-           "transport_retries": 1, "can_call": can_call})
+           "transport_retries": 1, "can": can})
 }
 
-// every state a chat row has drawn, in order (a MutationObserver in the view's frame; kept on
-// the document, not in the probe's isolated world, which is new on every evaluation)
+// every state a chat row has drawn, in order (a MutationObserver on the view's tree; kept on
+// the frame body's dataset, not in the evaluation, which is new every time)
 const WATCH_ROWS: &str = r##"(()=>{const t=document.getElementById('tree'); if(!t) return false; if(document.documentElement.dataset.seen!==undefined) return true;
 document.documentElement.dataset.seen='[]';
 const note=()=>{const seen=JSON.parse(document.documentElement.dataset.seen);
@@ -116,11 +120,15 @@ fn row_state(id: &str) -> String {
     fill(ROW_STATE, id)
 }
 
-/// `expr` (JS; the view's own document) evaluated in the sidebar view's frame; null while it has not drawn.
+/// `expr` (JS; `document` is the view's: [`SHIM`] over the tree cell's shadow root) evaluated in
+/// the page; null while the view has not drawn.
+fn side_js(expr: &str) -> String {
+    format!("(()=>{{const B={TREE_BODY}; if(!B) return null; const R=B.shadowRoot; return ((document)=>({{v:({expr})}}))({SHIM});}})()")
+}
+
 async fn side(pg: &Page, expr: &str) -> Result<Value> {
-    let wrapped = format!("(()=>{{if(!document.getElementById('tree')) return null; return {{v:({expr})}};}})()");
-    let hits: Vec<Value> = frame_eval(pg, &wrapped, None).await?.into_iter().filter(Value::is_object).collect();
-    Ok(hits.first().map_or(Value::Null, |h| h["v"].clone()))
+    let hit = pg.js(&side_js(expr)).await?;
+    Ok(if hit.is_object() { hit["v"].clone() } else { Value::Null })
 }
 
 async fn side_true(pg: &Page, expr: &str) -> Result<bool> {
@@ -137,16 +145,15 @@ async fn until(pg: &Page, expr: &str, secs: f64) -> Result<bool> {
     Ok(false)
 }
 
-/// A real mouse click at the middle of `sel` (an element of the view), through the column's iframe.
-async fn click(pg: &Page, tree: &str, sel: &str) -> Result<bool> {
+/// A real mouse click at the middle of `sel` (an element of the view). The view is in the page
+/// (a shadow root, no frame of its own): its boxes are the page's, at the canvas's zoom already.
+async fn click(pg: &Page, _tree: &str, sel: &str) -> Result<bool> {
     let sel_js = serde_json::to_string(sel)?;
-    let bx = side(pg, &format!("(()=>{{const e=document.querySelector({sel_js}); if(!e) return null; const r=e.getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2, window.innerWidth];}})()")).await?;
-    let frame = pg.rect(&if tree.is_empty() { CELL_IFRAME.to_string() } else { format!(".agent-frame[data-id={tree}] iframe") }).await?;
-    let (Some(frame), true) = (frame, truthy(&bx)) else { return Ok(false) };
-    // a cell is drawn at the canvas's zoom: the frame's own pixels are scaled to the page's
-    let w = bx[2].as_f64().unwrap_or(0.0);
-    let k = if w != 0.0 { frame.w / w } else { 1.0 };
-    let (x, y) = (frame.x + bx[0].as_f64().unwrap_or(0.0) * k, frame.y + bx[1].as_f64().unwrap_or(0.0) * k);
+    let bx = side(pg, &format!("(()=>{{const e=document.querySelector({sel_js}); if(!e) return null; const r=e.getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2];}})()")).await?;
+    if !truthy(&bx) {
+        return Ok(false);
+    }
+    let (x, y) = (bx[0].as_f64().unwrap_or(0.0), bx[1].as_f64().unwrap_or(0.0));
     pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
     pg.mouse("mousePressed", x, y, 1, 0).await?;
     pg.mouse("mouseReleased", x, y, 1, 0).await?;
@@ -177,7 +184,8 @@ impl Shots {
     async fn shot(&self, pg: &Page, tree: &str, name: &str, info: &mut Map<String, Value>, light: bool) -> Result<()> {
         let Some(dir) = &self.dir else { return Ok(()) };
         self.one(dir, pg, tree, name, info, true).await?;
-        if light {
+        // the light view skin was a page file the thin client deleted: no light shots without it
+        if light && self.light.is_file() {
             let css = std::fs::read_to_string(&self.light)?;
             side(pg, &"(()=>{const s=document.getElementById('fantastic-skin'); document.documentElement.dataset.dark=s.textContent; s.textContent=%s; document.body.style.background='var(--fc-color-page-bg)'; return true;})()".replacen("%s", &serde_json::to_string(&css)?, 1)).await?;
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -189,13 +197,12 @@ impl Shots {
 
     async fn one(&self, dir: &Path, pg: &Page, tree: &str, name: &str, info: &mut Map<String, Value>, cell: bool) -> Result<()> {
         std::fs::create_dir_all(dir)?;
-        let frame = pg.rect(&format!(".agent-frame[data-id={tree}] iframe")).await?;
         side(pg, &format!("(()=>{{document.querySelector('#tree [data-id=\"{A}\"]')?.scrollIntoView({{block:'center'}}); return true;}})()")).await?;
         tokio::time::sleep(Duration::from_millis(150)).await;
         let rows = side(
             pg,
             &format!(
-                "(()=>{{const a=document.querySelector('#tree [data-id=\"{A}\"]'), b=document.querySelector('#tree [data-id=\"{B}\"]'); if(!a) return null; const ra=a.getBoundingClientRect(), rb=(b||a).getBoundingClientRect(); return [Math.min(ra.x,rb.x), Math.min(ra.y,rb.y), Math.max(ra.right,rb.right), Math.max(ra.bottom,rb.bottom), window.innerWidth];}})()"
+                "(()=>{{const a=document.querySelector('#tree [data-id=\"{A}\"]'), b=document.querySelector('#tree [data-id=\"{B}\"]'); if(!a) return null; const ra=a.getBoundingClientRect(), rb=(b||a).getBoundingClientRect(); return [Math.min(ra.x,rb.x), Math.min(ra.y,rb.y), Math.max(ra.right,rb.right), Math.max(ra.bottom,rb.bottom)];}})()"
             ),
         )
         .await?;
@@ -207,11 +214,10 @@ impl Shots {
             std::fs::write(&p, b64_decode(png["data"].as_str().unwrap_or("")).unwrap_or_default())?;
             out.push(p.to_string_lossy().into_owned());
         }
-        if let (Some(f), true) = (frame, truthy(&rows)) {
+        if truthy(&rows) {
+            // the rows' boxes are the page's (the view is in the page's shadow root)
             let n = |i: usize| rows[i].as_f64().unwrap_or(0.0);
-            let k = if n(4) != 0.0 { f.w / n(4) } else { 1.0 };
-            let (x, y) = (f.x + n(0) * k, f.y + n(1) * k);
-            let png = pg.cdp("Page.captureScreenshot", json!({"format": "png", "clip": {"x": x, "y": y, "width": (n(2) - n(0)) * k, "height": (n(3) - n(1)) * k, "scale": 3}})).await?;
+            let png = pg.cdp("Page.captureScreenshot", json!({"format": "png", "clip": {"x": n(0), "y": n(1), "width": n(2) - n(0), "height": n(3) - n(1), "scale": 3}})).await?;
             let p = dir.join(format!("rows-{name}.png"));
             std::fs::write(&p, b64_decode(png["data"].as_str().unwrap_or("")).unwrap_or_default())?;
             out.push(p.to_string_lossy().into_owned());
@@ -295,9 +301,11 @@ async fn joined(h: tokio::task::JoinHandle<Result<Value>>) -> Value {
     }
 }
 
-fn spawn_send(port: u16, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
+/// A `send` to A in the background, an operator call (`state`: the project's `.fantastic`).
+fn spawn_send(state: &Path, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
     let payload = json!({"type": "send", "text": text});
-    tokio::spawn(async move { fire(port, A, payload, 60.0).await })
+    let state = state.to_path_buf();
+    tokio::spawn(async move { Ok(result_of(&state, A, payload, 60.0).await) })
 }
 
 /// Whether `got` holds `marks` in order (a subsequence).
@@ -354,7 +362,7 @@ impl Part8<'_> {
 
 /// Part 8 (#714): the design's agent states on two scripted chats, each drawn as its badge.
 async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let port = rig.port;
+    let state = rig.state();
     let p8 = Part8 { pg, tree, shots };
     side(pg, "(()=>{const i=document.getElementById('filter'); i.value=''; i.dispatchEvent(new Event('input')); return true})()").await?;
     for sw in ["#full", "#sw"] {
@@ -362,10 +370,11 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
             click(pg, tree, sw).await?;
         }
     }
-    // the chats, made as the canvas makes every AI (`canvas_root create`); A may hand B work
+    // the chats, made as the canvas makes every AI (its `create`, the page's web_call); A may hand B work
+    let asks = json!({"call": ["inquiry", "inquiries"]});
     let made = vec![
-        host_call(port, "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": ["inquiry", "inquiries"]}))})).await?,
-        host_call(port, "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": ["inquiry", "inquiries"], B: ["send"]}))})).await?,
+        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?,
+        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))})).await?,
     ];
     info.insert("made".into(), json!(made));
     let row = format!("#tree [data-id=\"{A}\"]");
@@ -383,7 +392,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: thinking while the model has not answered; a second message meanwhile is stored
     // and read by the next pass
-    let slow = spawn_send(port, "S_SLOW");
+    let slow = spawn_send(&state, "S_SLOW");
     r.set("8b Working: the spinner, the word thinking", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='thinking'", 20.0).await?);
     let x = p8.now("thinking", info).await?;
     r.set(
@@ -405,7 +414,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
             && x["ol_img"].as_str().zip(x["tok"]["accent"].as_str()).is_some_and(|(i, a)| i.contains(a)),
     );
     p8.shot("1-working-thinking", info, true).await?;
-    let second = spawn_send(port, "S_AGAIN");
+    let second = spawn_send(&state, "S_AGAIN");
     r.set("8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)", p8.state("!!b && b.classList.contains('active')", 20.0).await?);
     p8.shot("2-working-again", info, false).await?;
     info.insert("slow".into(), joined(slow).await);
@@ -420,7 +429,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: writing while the answer streams
     let n = p8.seen().await?.len();
-    let write = spawn_send(port, "S_WRITE");
+    let write = spawn_send(&state, "S_WRITE");
     r.set("8e Working: the spinner, the word writing (the answer streams)", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='writing'", 20.0).await?);
     p8.shot("4-working-writing", info, false).await?;
     info.insert("write".into(), joined(write).await);
@@ -428,7 +437,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: retrying after a stream that died; then Failed when the retry dies too
     let n = p8.seen().await?.len();
-    let retry = spawn_send(port, "S_RETRY");
+    let retry = spawn_send(&state, "S_RETRY");
     r.set("8f Working: the spinner, the word retrying (a dropped stream)", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='retrying'", 20.0).await?);
     p8.shot("5-working-retrying", info, false).await?;
     // the link retry dies too: the call fails, and nothing re-runs it (#795)
@@ -442,7 +451,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     // An empty answer is no call: re-asked inside its pass (Working, retrying), then the
     // harness stops the pass (Failed, #795)
     let n = p8.seen().await?.len();
-    let dead = spawn_send(port, "S_DEAD");
+    let dead = spawn_send(&state, "S_DEAD");
     r.set(
         "8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)",
         p8.ends(n, &["active:thinking", "active:retrying", "failed:failed"], 30.0).await?,
@@ -452,7 +461,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     // A hands B a slow message and ends its answer with `done` (#795): B thinks meanwhile,
     // A's own call has ended (Done); B's answer wakes A: Working, then Done
     let n = p8.seen().await?.len();
-    let wait = spawn_send(port, "S_HANDOFF");
+    let wait = spawn_send(&state, "S_HANDOFF");
     r.set("8i the chat it handed work to is Working, thinking", until(pg, &format!("document.querySelector('#tree [data-id=\"{B}\"] .sub')?.textContent==='thinking'"), 20.0).await?);
     p8.shot("7-b-thinking", info, false).await?;
     info.insert("handoff".into(), joined(wait).await);
@@ -460,24 +469,24 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Asks you: the chat's question to the person; the answer takes the badge away
     let n = p8.seen().await?.len();
-    let ask = spawn_send(port, "S_ASK");
+    let ask = spawn_send(&state, "S_ASK");
     r.set("8j Asks you: the ? on warn, the word asks you", p8.state("!!b && b.classList.contains('ask')", 30.0).await?);
     tokio::time::sleep(Duration::from_millis(500)).await;
     let x = p8.now("ask", info).await?;
     r.set("8j2 drawn as the design: ? on warn", look(&x, "ask", "?", "warn", "warn_on", "asks you"));
     p8.shot("8-asks-you", info, true).await?;
-    let inq = host_call(port, "user", json!({"type": "inquiries"})).await?["inquiries"].as_array().cloned().unwrap_or_default();
+    let inq = rig.op("user", json!({"type": "inquiries"})).await["inquiries"].as_array().cloned().unwrap_or_default();
     info.insert("inquiries".into(), json!(inq));
     let mine: Vec<&Value> = inq.iter().filter(|q| q["asker"] == A).collect();
     if let Some(q) = mine.first() {
-        info.insert("answered".into(), host_call(port, "user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await?);
+        info.insert("answered".into(), rig.op("user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await);
     }
     r.set("8j3 the answer takes the ? away", p8.state("!b || !b.classList.contains('ask')", 30.0).await?);
     info.insert("ask".into(), joined(ask).await);
     r.set("8j4 the answer wakes it: Done", p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
 
     // Paused: the pause verb; the face greyed. Resume with nothing held: at rest, no badge
-    info.insert("pause".into(), host_call(port, A, json!({"type": "pause"})).await?);
+    info.insert("pause".into(), rig.op(A, json!({"type": "pause"})).await);
     r.set("8k Paused: II on muted", p8.state("!!b && b.classList.contains('paused')", 20.0).await?);
     let x = p8.now("paused", info).await?;
     let face = x["face"].as_str().unwrap_or("");
@@ -516,7 +525,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
             && ringed(&x, "subtle"),
     );
     p8.shot("11-paused-after-restart", info, false).await?;
-    info.insert("resume".into(), host_call(port, A, json!({"type": "resume"})).await?);
+    info.insert("resume".into(), rig.op(A, json!({"type": "resume"})).await);
     r.set(
         "8l resume with nothing held: at rest, no badge, no word, the face in colour",
         p8.state("(!b || getComputedStyle(b).display==='none') && !s && getComputedStyle(r.querySelector('.gl .face')).filter==='none' && !r.querySelector('.gl').classList.contains('ol')", 20.0).await?,
@@ -529,7 +538,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 }
 
 async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let a = pg.until(&format!("!!document.querySelector({})", serde_json::to_string(CELL_IFRAME)?), 30.0).await? && until(pg, "!!document.querySelector('.rail .k')", 40.0).await?;
+    let a = pg.until(&format!("!!({TREE_BODY})"), 30.0).await? && until(pg, "!!document.querySelector('.rail .k')", 40.0).await?;
     r.set("1a the tree cell is drawn on the fresh canvas and the view has drawn in it", a);
     let tree_cell = pg.js(TREE).await?;
     info.insert("tree_cell".into(), tree_cell.clone());
@@ -661,6 +670,14 @@ mod tests {
         assert_eq!(fill("a %s 40%% b", "x"), "a x 40% b");
         assert!(watch_rows().contains("[\"c714a\",\"c714b\"]") && !watch_rows().contains("%%") && watch_rows().contains("40%,var"));
         assert!(row_state(A).contains("data-id=\"c714a\"") && !row_state(A).contains("%s"));
+    }
+
+    #[test]
+    fn the_view_reads_its_shadow_root_as_its_document() {
+        let js = side_js("document.getElementById('tree')");
+        assert!(js.contains("const R=B.shadowRoot;"));
+        assert!(js.contains("((document)=>({v:(document.getElementById('tree'))}))({getElementById:i=>R.getElementById(i)"));
+        assert!(TREE.contains("shadowRoot?.getElementById('tree')"));
     }
 
     #[test]

@@ -76,11 +76,8 @@ export class AgentIndex {
   }
 }
 
-/** The side an agent runs on: a `.ts` handler is a page agent, anything else the host's. */
-export const side = (handler: string): "page" | "host" => (handler.endsWith(".ts") ? "page" : "host");
-
 /** The badge for an agent, by its handler name: ✦ an AI (a backend or `ai_chat`),
- *  ⌨ exec, ▣ a store, ◻ a page (`.ts`) agent, ◇ anything else. */
+ *  ⌨ exec, ▣ a store, ◇ anything else. */
 export function badge(handler: string): string {
   if (
     handler === "anthropic_backend.tools" ||
@@ -100,6 +97,5 @@ export function badge(handler: string): string {
     handler === "user_store.tools"
   )
     return "▣";
-  if (handler.endsWith(".ts")) return "◻";
   return "◇";
 }

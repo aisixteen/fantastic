@@ -719,7 +719,7 @@ async fn loader_verbs_refuse_a_missing_id_by_their_declaration() {
     // a wrongly typed argument is refused, never typed on the caller's behalf
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             root.clone(),
-            json!({"type": "read_bundles", "name": 7}),
+            json!({"type": "reload_bundle", "name": 7}),
         )])
         .await
         .remove(0)
@@ -728,7 +728,7 @@ async fn loader_verbs_refuse_a_missing_id_by_their_declaration() {
     assert!(
         r["error"]
             .as_str()
-            .is_some_and(|e| e.starts_with("read_bundles: argument 'name' must be string") && e.ends_with("got int")),
+            .is_some_and(|e| e.starts_with("reload_bundle: argument 'name' must be string") && e.ends_with("got int")),
         "{r}"
     );
     assert!(!tmp.path().join(".fantastic/agents/note").exists());
@@ -925,7 +925,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     let tmp = TempDir::new().unwrap();
     let kernel = booted(&tmp);
     let answers = "boot, shutdown, load_tree, persist_record, forget_record, persist_blob, \
-                   load_blob, reload_bundle, read_bundles, export_subtree, reflect";
+                   load_blob, reload_bundle, export_subtree, reflect";
     for verb in ["wat", "it's"] {
         let v = root_reflect(&kernel, json!({"type": verb})).await;
         let want = json!({
@@ -944,75 +944,6 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     // `shutdown` is a verb this bundle declares; the record writer lands in its hook
     let v = root_reflect(&kernel, json!({"type": "shutdown"})).await;
     assert!(v.is_null(), "{v}");
-}
-
-async fn ask(kernel: &Arc<Kernel>, target: &str, payload: serde_json::Value) -> serde_json::Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
-}
-
-/// python `test_read_bundles_hands_each_folders_bundle_yaml_raw`: a loader hands
-/// its OWN root's folder bundles as raw text, one by name too.
-#[tokio::test]
-async fn read_bundles_hands_each_folders_bundle_yaml_raw() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = booted(&tmp);
-    let root = kernel.root().expect("root").id.0.clone();
-    let r = ask(
-        &kernel,
-        &root,
-        json!({"type": "create_agent", "parent_id": root, "id": "web_loader",
-               "handler_module": HANDLER_MODULE, "watch": false, "root": ".fantastic/web"}),
-    )
-    .await;
-    assert_eq!(r["id"], "web_loader", "{r}");
-    let text = "base: html_agent\nsentence: A clock.\nhtml: index.html  # not parsed here\n";
-    let b = tmp.path().join(".fantastic/web/bundles");
-    std::fs::create_dir_all(b.join("clock")).unwrap();
-    std::fs::write(b.join("clock/bundle.yaml"), text).unwrap();
-    std::fs::create_dir_all(b.join("empty")).unwrap();
-    std::fs::write(b.join("stray.txt"), "not a folder").unwrap();
-
-    let got = ask(&kernel, "web_loader", json!({"type": "read_bundles"})).await;
-    assert_eq!(
-        got,
-        json!({"bundles": [
-            {"name": "clock", "folder": "web/bundles/clock", "text": text},
-            {"name": "empty", "folder": "web/bundles/empty",
-             "error": "bundles/empty: no bundle.yaml"},
-        ]})
-    );
-    let one = ask(
-        &kernel,
-        "web_loader",
-        json!({"type": "read_bundles", "name": "clock"}),
-    )
-    .await;
-    assert_eq!(one["bundles"], json!([got["bundles"][0]]));
-    let own = ask(&kernel, &root, json!({"type": "read_bundles"})).await;
-    assert_eq!(own, json!({"bundles": []}));
-}
-
-#[tokio::test]
-async fn read_bundles_refuses_what_is_no_folder() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = booted(&tmp);
-    let root = kernel.root().expect("root").id.0.clone();
-    for (name, reason) in [
-        ("nope", "not_found"),
-        ("../x", "bad_arg"),
-        ("", "bad_arg"),
-    ] {
-        let r = ask(
-            &kernel,
-            &root,
-            json!({"type": "read_bundles", "name": name}),
-        )
-        .await;
-        assert_eq!(r["reason"], reason, "{name}: {r}");
-    }
 }
 
 // ─── export_subtree on the ROOT (#268) ───────────────────────────────
@@ -1229,10 +1160,10 @@ fn a_secret_hit_names_the_file_with_slashes_on_every_os() {
     );
 }
 
-/// A page loader whose `root` is `@state/web` keeps its records under the
+/// A loader whose `root` is `@state/sub` keeps its records under the
 /// state folder, wherever that folder is relative to the work folder.
 #[tokio::test]
-async fn a_page_loader_at_state_web_writes_under_the_state_folder() {
+async fn a_loader_at_a_state_subfolder_writes_under_the_state_folder() {
     let tmp = TempDir::new().unwrap();
     let (s, w) = (tmp.path().join("far/s"), tmp.path().join("w"));
     std::fs::create_dir_all(&w).unwrap();
@@ -1245,7 +1176,7 @@ async fn a_page_loader_at_state_web_writes_under_the_state_folder() {
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             root.clone(),
             json!({"type": "create_agent", "parent_id": root.0, "id": "page",
-                   "handler_module": HANDLER_MODULE, "watch": false, "root": "@state/web"}),
+                   "handler_module": HANDLER_MODULE, "watch": false, "root": "@state/sub"}),
         )])
         .await
         .remove(0)
@@ -1261,8 +1192,8 @@ async fn a_page_loader_at_state_web_writes_under_the_state_folder() {
         .remove(0)
         .result;
     assert_eq!(r["ok"], json!(true), "{r}");
-    assert!(s.join("web/agents/canvas/agent.yaml").is_file());
-    assert!(!w.join("web").exists());
+    assert!(s.join("sub/agents/canvas/agent.yaml").is_file());
+    assert!(!w.join("sub").exists());
     kernel.shutdown().await;
     fantastic_kernel::bootstrap::shutdown(&s).unwrap();
 }

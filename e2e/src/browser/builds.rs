@@ -92,25 +92,6 @@ pub async fn build_bin(into: &Path) -> crate::Result<PathBuf> {
     Ok(b)
 }
 
-/// The test-only home host (`fantastic-home-host`, the home kernel hosted in-process):
-/// `FANTASTIC_HOME_HOST` when set, else built into the e2e target.
-///
-/// # Errors
-/// The build or the copy failed.
-pub async fn build_home_host(into: &Path) -> crate::Result<PathBuf> {
-    let _lock = build_lock(&e2e_target()).await?;
-    let src = match prebuilt("FANTASTIC_HOME_HOST") {
-        Some(p) => p,
-        None => {
-            cargo(&["build", "--locked", "-p", "fantastic-home-kernel", "--features", "host", "--bin", "fantastic-home-host"]).await?;
-            oslayer::exe(&e2e_target().join("debug").join("fantastic-home-host"))
-        }
-    };
-    let b = oslayer::exe(&into.join("fantastic-home-host"));
-    private_copy(&src, &b)?;
-    Ok(b)
-}
-
 /// A throwaway `FANTASTIC_HOME` for every binary this process launches (the owner's real
 /// home is never read or written): [`oslayer::throwaway_home`], exported.
 ///

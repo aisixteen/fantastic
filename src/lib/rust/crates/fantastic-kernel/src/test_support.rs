@@ -790,7 +790,6 @@ pub fn v9_tree(kernel: &Kernel) {
                 "github": {"call": ["issues"]},
             }),
         ),
-        ("web_loader", "loader", Some("canvas_root"), Value::Null),
         (
             "chat_a",
             "chat",

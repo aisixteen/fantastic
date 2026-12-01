@@ -14,8 +14,8 @@
 //! the page's final DOM and errors); an error between them leaves the Chrome to its drop.
 
 use super::builds;
-use super::canvas::{host_call, tail_of};
-use super::dev_surface::{frame_eval, py};
+use super::canvas::{tail_of, yaml_of, yaml_or_empty, CANVAS, TREE_MODULE};
+use super::dev_surface::py;
 use crate::ai::backends::{backend, Backend};
 use super::host_proc::Proc;
 use crate::cdp::chrome::{chrome_path, launch_argv};
@@ -39,10 +39,15 @@ pub const FEATURES: [(&str, &str); 5] = [
 ];
 /// Where a run's key comes from, per provider (the plug's own environment).
 pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses", "OPENAI_API_KEY")];
-/// A cell's geometry — kept in its view's layout (`layout.ts`), never on the cell.
-pub const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
-/// The main canvas's folder on the host (`canvas_root`, under `user`): a cell's backend lives here.
+/// A seeded record's geometry keys: taken OFF the record and sent as the create's `meta`
+/// (`{x, y, w, h}`, pixels); the canvas keeps them in its state, never on the record.
+pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
+/// The main canvas's folder on the host (`canvas_root`, under `user`), under `.fantastic`: its children live in `agents/`.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
+/// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
+pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
+/// How long an operator call waits for its settle.
+pub const OP_SECS: f64 = 60.0;
 /// The runner's hard stop per test (the old launcher's hard stop), less a margin for teardown and the verdict line.
 pub const HARD_STOP_S: f64 = 15.0 * 60.0 - 30.0;
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
@@ -149,20 +154,50 @@ pub fn log_at(log: &Path) -> String {
     text.lines().rev().find(|l| l.starts_with('[')).map(|l| l.chars().take(80).collect()).unwrap_or_default()
 }
 
-/// A trusted html panel record, as a ported project holds one.
+/// The `[n] <agent> call <verb>` rows of `log` whose receiver is `agent`, each without its `[n] `.
 #[must_use]
-pub fn html_cell(cid: &str, name: &str, x: i64, y: i64, html: &str, w: i64, h: i64) -> Value {
-    json!({"id": cid, "handler_module": "html_agent.ts", "display_name": name, "trusted": true,
-           "html": html, "x": x, "y": y, "width": w, "height": h})
+pub fn calls_to(log: &str, agent: &str) -> Vec<String> {
+    let re = Regex::new(&format!(r"^\[\d+\] {} call \S+", regex::escape(agent))).expect("a valid pattern");
+    log.lines().filter(|l| re.is_match(l)).map(|l| l.split_once(' ').map_or(String::new(), |x| x.1.to_string())).collect()
 }
 
-/// [`html_cell`] at the default 340 x 240.
+/// A seeded record split for `create_agent`: the record without [`GEOMETRY`], and its
+/// `meta` `{x, y, w, h}` when it named any of them (a missing side is left out: the
+/// canvas fills it). No geometry = no `meta` (the canvas picks free space).
 #[must_use]
-pub fn html_cell_default(cid: &str, name: &str, x: i64, y: i64, html: &str) -> Value {
-    html_cell(cid, name, x, y, html, 340, 240)
+pub fn split_place(rec: &Value) -> (Map<String, Value>, Option<Value>) {
+    let mut out = rec.as_object().cloned().unwrap_or_default();
+    let mut meta = Map::new();
+    for k in GEOMETRY {
+        if let Some(v) = out.shift_remove(k) {
+            meta.insert(k.to_string(), v);
+        }
+    }
+    (out, (!meta.is_empty()).then_some(Value::Object(meta)))
 }
 
-/// A cell record with extra fields merged over (`html_cell(..., **extra)`).
+/// The `bundle.yaml` of a seeded panel: a `py_agent` folder bundle whose renderer is
+/// `renderer.js`, its program `agent.py` under the test's interpreter, its `verbs` the
+/// YAML mapping `verbs_yaml` (empty = none).
+///
+/// # Errors
+/// `verbs_yaml` is not a YAML mapping.
+pub fn panel_bundle_yaml(name: &str, verbs_yaml: &str) -> crate::Result<String> {
+    let verbs: Value = if verbs_yaml.trim().is_empty() { json!({}) } else { serde_yaml::from_str(verbs_yaml)? };
+    if !verbs.is_object() {
+        return Err(format!("panel {name}: verbs_yaml is no mapping").into());
+    }
+    let doc = json!({
+        "base": "py_agent",
+        "sentence": format!("The {name} panel."),
+        "command": [py(), "agent.py"],
+        "verbs": verbs,
+        "record": {"inherit_env": ["PATH"], "renderer": "renderer.js"},
+    });
+    Ok(serde_yaml::to_string(&doc)?)
+}
+
+/// A record with extra fields merged over.
 #[must_use]
 pub fn with(mut cell: Value, extra: Value) -> Value {
     if let (Some(c), Some(e)) = (cell.as_object_mut(), extra.as_object()) {
@@ -217,7 +252,7 @@ pub struct Rig {
     pub example: Option<PathBuf>,
     host: Option<Proc>,
     warm: Option<Chrome>,
-    /// The canvas url.
+    /// The main canvas's page: `http://127.0.0.1:<port>/canvas_page/file/index.html?canvas=canvas_root`.
     pub url: String,
     /// The port the host serves on.
     pub port: u16,
@@ -420,7 +455,7 @@ impl Rig {
             return Err("the host never announced the canvas".into());
         };
         self.port = url.split_once("://").map_or("", |(_, r)| r).split('/').next().unwrap_or("").rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(self.port); // what the host really serves on
-        self.url = url;
+        self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
         let mcp = self.proj.join(".fantastic").join("cli").join("mcp.yaml");
         for _ in 0..600 {
@@ -447,72 +482,241 @@ impl Rig {
         host.stop().await;
     }
 
-    /// A fresh project, then SEEDED the way the product stores it: first boot (inits the
-    /// dir), one page load (the canvas root is made, and the tree cell a fresh canvas
-    /// places), stop, write the seed records, boot again. Without `tree` the tree cell is
-    /// closed before the seeds (a canvas whose person closed it): the scenario's own cells
-    /// are the only ones.
-    ///
-    /// # Errors
-    /// The host or the page failed, or a seed could not be written.
-    pub async fn init(&mut self, cells: &[Value], host_agents: &[(String, Value)], tree: bool) -> crate::Result<()> {
-        self.start().await?;
-        self.touch().await?;
-        self.stop().await;
-        if !tree {
-            self.close_tree()?;
-        }
-        if !cells.is_empty() {
-            self.seed_cells(cells)?;
-        }
-        for (parent, rec) in host_agents {
-            self.seed_host_agent(parent, rec)?;
-        }
-        self.start().await
+    /// The page of canvas `canvas` (one canvas per tab, opened by URL).
+    #[must_use]
+    pub fn url_of(&self, canvas: &str) -> String {
+        format!("http://127.0.0.1:{}/canvas_page/file/index.html?canvas={canvas}", self.port)
     }
 
-    async fn touch(&mut self) -> crate::Result<()> {
-        // until the page has STORED its root view: seeds written before that land under a
-        // view the next boot makes afresh, and never load. The Chrome stays up (self.warm):
-        // `page()` takes it over, so a scenario launches ONE Chrome.
-        let root = self.cells_dir().parent().expect("cells dir has a parent").join("agent.yaml");
+    /// The state folder (`<proj>/.fantastic`): the operator's channel and the records.
+    #[must_use]
+    pub fn state(&self) -> PathBuf {
+        self.proj.join(".fantastic")
+    }
+
+    /// A fresh project, then SEEDED: first boot (inits the dir), the tree cell closed
+    /// unless `tree`; then — when there are any — each of `cells` (a child of the main
+    /// canvas, its [`GEOMETRY`] left out) and the `host_agents` written to disk with the
+    /// host stopped, and a second boot (the canvas places them in free space). A seed's
+    /// `can` lines are records, as the blueprint's are: the operator's leg holds no line
+    /// to hand them out (a file view's line on `files`). Each cell that named a
+    /// [`GEOMETRY`] is then moved there (operator `update_agent {id, meta}`). Last, one
+    /// page load ([`Rig::touch`]) leaves a Chrome up for [`Rig::page`].
+    ///
+    /// # Errors
+    /// The host or the page failed, or a seed could not be written or moved.
+    pub async fn init(&mut self, cells: &[Value], host_agents: &[(String, Value)], tree: bool) -> crate::Result<()> {
+        self.start().await?;
+        if !tree {
+            self.close_tree().await?;
+        }
+        if !cells.is_empty() || !host_agents.is_empty() {
+            self.stop().await;
+            for c in cells {
+                let (fields, _) = split_place(c);
+                self.seed_host_agent(FOLDER, &Value::Object(fields))?;
+            }
+            for (parent, rec) in host_agents {
+                self.seed_host_agent(parent, rec)?;
+            }
+            self.start().await?;
+            for c in cells {
+                if let (fields, Some(meta)) = split_place(c) {
+                    let id = fields.get("id").cloned().unwrap_or(Value::Null);
+                    self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": meta})).await?;
+                }
+            }
+        }
+        self.touch().await
+    }
+
+    /// One page load on the main canvas, until it shows a frame for every child the canvas
+    /// has on disk; the Chrome stays up (self.warm): `page()` takes it over, so a test
+    /// launches ONE Chrome.
+    ///
+    /// # Errors
+    /// Chrome failed, or the frames never showed (the page's DOM and errors are kept).
+    pub async fn touch(&mut self) -> crate::Result<()> {
+        let want = self.children(CANVAS).len();
         let mut chrome = self.launch_chrome(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[])?;
         let pg = self.session(&mut chrome, DEFAULT_SIZE.0, DEFAULT_SIZE.1, false).await?;
-        let mut stored = false;
-        for _ in 0..120 {
-            if root.is_file() {
-                stored = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        if !stored {
+        if !pg.until(&format!("document.querySelectorAll('.agent-frame').length >= {want}"), 30.0).await? {
             std::fs::write(self.art.join("touch_page_errors.json"), serde_json::to_string_pretty(&pg.logs())?)?;
             std::fs::write(self.art.join("touch_page.html"), pg.js("document.documentElement.outerHTML").await?.as_str().unwrap_or(""))?;
-            return Err(format!("the page never stored its root view: {}", root.display()).into());
+            let shown = pg.js("document.querySelectorAll('.agent-frame').length").await?;
+            pg.close().await;
+            chrome.stop().await;
+            return Err(format!("the page shows {shown} frames, want {want} (the canvas's children)").into());
         }
-        // and the tree cell a fresh canvas places (#698), stored like any cell
-        for _ in 0..120 {
-            if !self.tree_cells().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        // the host stops next: this tab must not sit on a dead canvas, retrying
+        // a test may stop the host next: this tab must not sit on a dead canvas, retrying
         pg.cdp("Page.navigate", json!({"url": "about:blank"})).await?;
         pg.close().await;
         self.warm = Some(chrome);
         Ok(())
     }
 
-    // ── the disk: seeding and reading the two trees ─────────────────────────
-    /// The root view's cells folder.
-    #[must_use]
-    pub fn cells_dir(&self) -> PathBuf {
-        self.proj.join(".fantastic/web/agents/canvas/agents/view_root/agents")
+    // ── the operator: the shell's own channel (`fantastic send`) ─────────────
+    /// ONE operator call (the `send` tool on `.fantastic/cli/mcp.yaml`): the settled
+    /// result, or `{error}`.
+    pub async fn op(&self, target: &str, payload: Value) -> Value {
+        crate::mcp::session::result_of(&self.state(), target, payload, OP_SECS).await
     }
 
+    /// [`Rig::op`] that fails on an `{error}` answer.
+    async fn op_ok(&self, target: &str, payload: Value) -> crate::Result<Value> {
+        let r = self.op(target, payload.clone()).await;
+        if r.get("error").is_some() {
+            return Err(format!("{target} {}: {r}", payload["type"].as_str().unwrap_or("?")).into());
+        }
+        Ok(r)
+    }
+
+    /// Create `rec` as a child of `canvas` at (x, y), w x h: operator `create_agent
+    /// {parent_id: canvas, …rec, meta: {x, y, w, h}}` (the canvas reads `meta`).
+    ///
+    /// # Errors
+    /// The create was refused.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn place(&self, canvas: &str, rec: &Value, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
+        let (fields, _) = split_place(rec);
+        self.create_under(canvas, fields, Some(json!({"x": x, "y": y, "w": w, "h": h}))).await
+    }
+
+    /// Create a seeded record as a child of `canvas`: its [`GEOMETRY`] keys become the
+    /// create's `meta`; with none the canvas picks free space at its default size.
+    ///
+    /// # Errors
+    /// The create was refused.
+    pub async fn seed(&self, canvas: &str, rec: &Value) -> crate::Result<Value> {
+        let (fields, meta) = split_place(rec);
+        self.create_under(canvas, fields, meta).await
+    }
+
+    async fn create_under(&self, canvas: &str, fields: Map<String, Value>, meta: Option<Value>) -> crate::Result<Value> {
+        let mut p = Map::new();
+        p.insert("type".into(), json!("create_agent"));
+        p.insert("parent_id".into(), json!(canvas));
+        for (k, v) in fields {
+            if k != "parent_id" {
+                p.insert(k, v);
+            }
+        }
+        if let Some(m) = meta {
+            p.insert("meta".into(), m);
+        }
+        self.op_ok("kernel", Value::Object(p)).await
+    }
+
+    /// Move or resize child `id` of its canvas: operator `update_agent {id, meta}`.
+    ///
+    /// # Errors
+    /// The update was refused.
+    pub async fn move_cell(&self, id: &str, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
+        self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": {"x": x, "y": y, "w": w, "h": h}})).await
+    }
+
+    /// Remove child `id` (its frame goes with it): operator `delete_agent {id}`.
+    ///
+    /// # Errors
+    /// The delete was refused.
+    pub async fn remove_cell(&self, id: &str) -> crate::Result<Value> {
+        self.op_ok("kernel", json!({"type": "delete_agent", "id": id})).await
+    }
+
+    /// Start `argv` on terminal agent `id` (an exec agent placed on a canvas, see
+    /// [`super::term_probe::term_cell`]): operator `start` on an 80 x 24 PTY, its ack.
+    ///
+    /// # Errors
+    /// The start was refused.
+    pub async fn start_term(&self, id: &str, argv: &[String]) -> crate::Result<Value> {
+        self.op_ok(id, super::term_probe::start_payload(argv, 80, 24)).await
+    }
+
+    /// Seed a PANEL: the folder bundle `.fantastic/bundles/<name>/` (`base: py_agent`, its
+    /// renderer `renderer.js`, its program `agent.py`, its `verbs` from `verbs_yaml`, the
+    /// helper `fantastic_agent.py`), then an instance `id` of it placed on the main canvas at
+    /// `rect` (`[x, y, w, h]`), its display name `name`, with `web` merged into its record
+    /// (the lines its web handlers call with). The bundle watcher loads a new folder a moment
+    /// after it lands: the create is retried while it is refused, at most 20 s.
+    ///
+    /// # Errors
+    /// A file cannot be written, or the create was still refused at 20 s.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
+        self.panel_bundle(name, renderer_js, verbs_yaml, program_py)?;
+        let rec = with(json!({"id": id, "handler_module": name, "display_name": name}), web.clone());
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            match self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await {
+                Ok(r) => return Ok(r),
+                Err(e) if Instant::now() >= end => return Err(e),
+                Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+            }
+        }
+    }
+
+    /// Write the panel bundle `.fantastic/bundles/<name>/` (see [`Rig::panel`]); a file
+    /// whose text is already the same is left alone (no reload for nothing).
+    ///
+    /// # Errors
+    /// A file cannot be written, the helper not read, or `verbs_yaml` is no mapping.
+    pub fn panel_bundle(&self, name: &str, renderer_js: &str, verbs_yaml: &str, program_py: &str) -> crate::Result<PathBuf> {
+        let d = self.state().join("bundles").join(name);
+        std::fs::create_dir_all(&d)?;
+        let helper = std::fs::read_to_string(crate::repo_root().join(PY_HELPER))?;
+        for (f, text) in [
+            ("fantastic_agent.py", helper),
+            ("agent.py", program_py.to_string()),
+            ("renderer.js", renderer_js.to_string()),
+            ("bundle.yaml", panel_bundle_yaml(name, verbs_yaml)?),
+        ] {
+            let p = d.join(f);
+            if std::fs::read_to_string(&p).ok().as_deref() != Some(text.as_str()) {
+                std::fs::write(&p, text)?;
+            }
+        }
+        Ok(d)
+    }
+
+    // ── the canvas's own web side (what the page calls) ─────────────────────
+    /// A `web_call` the way the canvas page makes one: a socket on `/<canvas>/ws`, `call
+    /// {target, payload: {type: web_call, payload}}`, the settle's data (a refusal is data).
+    ///
+    /// # Errors
+    /// The socket refused, or no answer in 30 s.
+    pub async fn web_call(&self, canvas: &str, target: &str, payload: Value) -> crate::Result<Value> {
+        super::canvas::web_call(self.port, canvas, target, payload, 30.0).await
+    }
+
+    /// The canvas's state: `{canvas, display_name, cells: [{id, display_name,
+    /// handler_module, has_renderer, delete_lock, place: {x, y, w, h, hidden, min, max,
+    /// pin}}], order, bg, skin, terminal_renderer}`.
+    ///
+    /// # Errors
+    /// As [`Rig::web_call`].
+    pub async fn canvas_state(&self, canvas: &str) -> crate::Result<Value> {
+        self.web_call(canvas, canvas, json!({"type": "state"})).await
+    }
+
+    /// The child the canvas holds pinned (its `place.pin`), when one is.
+    ///
+    /// # Errors
+    /// As [`Rig::canvas_state`].
+    pub async fn pinned(&self, canvas: &str) -> crate::Result<Option<String>> {
+        let st = self.canvas_state(canvas).await?;
+        Ok(st["cells"].as_array().into_iter().flatten().find(|c| c["place"]["pin"] == true).and_then(|c| c["id"].as_str().map(str::to_string)))
+    }
+
+    /// Where the canvas's children sit: id → its `place` `{x, y, w, h, hidden, min, max, pin}`.
+    ///
+    /// # Errors
+    /// As [`Rig::canvas_state`].
+    pub async fn rects(&self, canvas: &str) -> crate::Result<Map<String, Value>> {
+        let st = self.canvas_state(canvas).await?;
+        Ok(st["cells"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(|i| (i.to_string(), c["place"].clone()))).collect())
+    }
+
+    // ── the disk: the records ───────────────────────────────────────────────
     fn agent_files(dir: &Path) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| rd.flatten().map(|e| e.path().join("agent.yaml")).filter(|p| p.is_file()).collect())
@@ -521,116 +725,65 @@ impl Rig {
         v
     }
 
-    /// The root view's cells that show the `sidebar` agent's view (the tree cell).
+    /// The folder agent `canvas`'s children live in (`…/<canvas>/agents`), when it is on disk.
     #[must_use]
-    pub fn tree_cells(&self) -> Vec<String> {
-        Self::agent_files(&self.cells_dir())
+    pub fn children_dir(&self, canvas: &str) -> Option<PathBuf> {
+        if canvas == CANVAS {
+            return Some(self.state().join(FOLDER).join("agents"));
+        }
+        self.host_files(canvas).into_iter().next().and_then(|f| f.parent().map(|p| p.join("agents")))
+    }
+
+    /// The children of `canvas` on disk: their records, each with its `id` (the folder's name when the record names none).
+    #[must_use]
+    pub fn children(&self, canvas: &str) -> Vec<Value> {
+        let Some(d) = self.children_dir(canvas) else { return Vec::new() };
+        Self::agent_files(&d)
             .into_iter()
-            .filter(|f| super::canvas::yaml_or_empty(f)["backend_id"] == "sidebar")
-            .filter_map(|f| f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()))
+            // a child deleted between the listing and the read is no longer one
+            .filter_map(|f| {
+                let mut r = yaml_of(&f).ok()?;
+                let dir = f.parent()?.file_name()?.to_string_lossy().into_owned();
+                if let Some(m) = r.as_object_mut() {
+                    m.entry("id").or_insert(json!(dir));
+                }
+                Some(r)
+            })
             .collect()
     }
 
-    /// Close the tree cell (host stopped): its record and its rects go, as a close leaves them.
+    /// The main canvas's children that show the tree (the `sidebar` bundle's agents).
+    #[must_use]
+    pub fn tree_cells(&self) -> Vec<String> {
+        self.children(CANVAS).into_iter().filter(|r| r["handler_module"] == TREE_MODULE).filter_map(|r| r["id"].as_str().map(str::to_string)).collect()
+    }
+
+    /// Close the tree cell: each tree child of the main canvas deleted (host running).
     ///
     /// # Errors
-    /// A file cannot be changed.
-    pub fn close_tree(&self) -> crate::Result<()> {
-        for cid in self.tree_cells() {
-            std::fs::remove_dir_all(self.cells_dir().join(&cid))?;
-            let Ok(rd) = std::fs::read_dir(self.cells_dir()) else { continue };
-            for d in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("layout_")) {
-                let f = d.path().join("agent.yaml");
-                if !f.is_file() {
-                    continue;
-                }
-                let mut rec = super::canvas::yaml_or_empty(&f);
-                if let Some(rects) = rec.get_mut("rects").and_then(Value::as_object_mut) {
-                    if rects.remove(&cid).is_some() {
-                        std::fs::write(&f, serde_yaml::to_string(&rec)?)?;
-                    }
-                }
-            }
+    /// A delete was refused.
+    pub async fn close_tree(&self) -> crate::Result<()> {
+        for id in self.tree_cells() {
+            self.remove_cell(&id).await?;
         }
         Ok(())
     }
 
-    /// Write page cells into the root view as the page loader stores them (host stopped):
-    /// each cell's x/y/width/height into the view's free-canvas layout, never on the cell.
-    ///
-    /// # Errors
-    /// A file cannot be written.
-    pub fn seed_cells(&self, cells: &[Value]) -> crate::Result<()> {
-        let mut rects = self.rects("canvas");
-        for c in cells {
-            let obj = c.as_object().cloned().unwrap_or_default();
-            let id = obj.get("id").and_then(Value::as_str).ok_or("a seeded cell has an id")?.to_string();
-            let mut rec = Map::new();
-            rec.insert("parent_id".into(), json!("view_root"));
-            for (k, v) in &obj {
-                if !GEOMETRY.contains(&k.as_str()) {
-                    rec.insert(k.clone(), v.clone());
-                }
-            }
-            let g: Vec<(&str, &Value)> = GEOMETRY.iter().filter_map(|k| obj.get(*k).map(|v| (*k, v))).collect();
-            if !g.is_empty() {
-                let mut r = json!({"x": 0, "y": 0, "width": 480, "height": 320});
-                for (k, v) in rects.get(&id).and_then(Value::as_object).into_iter().flatten() {
-                    r[k] = v.clone();
-                }
-                for (k, v) in g {
-                    r[k] = v.clone();
-                }
-                rects.insert(id.clone(), r);
-            }
-            let d = self.cells_dir().join(&id);
-            std::fs::create_dir_all(&d)?;
-            std::fs::write(d.join("agent.yaml"), serde_yaml::to_string(&Value::Object(rec))?)?;
-        }
-        if !rects.is_empty() {
-            let d = self.cells_dir().join("layout_canvas");
-            std::fs::create_dir_all(&d)?;
-            let rec = json!({"id": "layout_canvas", "parent_id": "view_root", "handler_module": "layout.ts", "rects": rects});
-            std::fs::write(d.join("agent.yaml"), serde_yaml::to_string(&rec)?)?;
-        }
-        Ok(())
-    }
-
-    /// The cell pinned in the layout agent `layout_<layout>` (its `pinned`): `mobile` is the column's.
-    #[must_use]
-    pub fn pinned(&self, layout: &str) -> Option<String> {
-        let f = self.cells_dir().join(format!("layout_{layout}")).join("agent.yaml");
-        if !f.exists() {
-            return None;
-        }
-        super::canvas::yaml_or_empty(&f)["pinned"].as_str().map(str::to_string)
-    }
-
-    /// Where the root view's cells sit in the layout agent `layout_<layout>` (its rects): `canvas` is the free canvas, `mobile` the column.
-    #[must_use]
-    pub fn rects(&self, layout: &str) -> Map<String, Value> {
-        let f = self.cells_dir().join(format!("layout_{layout}")).join("agent.yaml");
-        if !f.exists() {
-            return Map::new();
-        }
-        super::canvas::yaml_or_empty(&f)["rects"].as_object().cloned().unwrap_or_default()
-    }
-
-    /// Write a HOST agent record under `parent_path` (e.g. [`FOLDER`], the root view's
-    /// backend folder) — loaded at the next boot.
+    /// Write a HOST agent record under `parent_path` (e.g. [`FOLDER`], the main canvas's
+    /// folder) — loaded at the next boot.
     ///
     /// # Errors
     /// A file cannot be written.
     pub fn seed_host_agent(&self, parent_path: &str, rec: &Value) -> crate::Result<()> {
         let id = rec["id"].as_str().ok_or("a seeded agent has an id")?;
-        let d = self.proj.join(".fantastic").join(parent_path).join("agents").join(id);
+        let d = self.state().join(parent_path).join("agents").join(id);
         std::fs::create_dir_all(&d)?;
         std::fs::write(d.join("agent.yaml"), serde_yaml::to_string(rec)?)?;
         Ok(())
     }
 
     fn host_files(&self, agent_id: &str) -> Vec<PathBuf> {
-        oslayer::walk(&self.proj.join(".fantastic"))
+        oslayer::walk(&self.state())
             .into_iter()
             .filter(|f| f.file_name().is_some_and(|n| n == "agent.yaml") && f.parent().and_then(|p| p.file_name()).is_some_and(|n| n == agent_id))
             .collect()
@@ -644,7 +797,7 @@ impl Rig {
         let Some(f) = self.host_files(agent_id).into_iter().next() else {
             return Err(format!("no host record {agent_id} to patch").into());
         };
-        let mut rec = super::canvas::yaml_or_empty(&f);
+        let mut rec = yaml_or_empty(&f);
         for (k, v) in fields.as_object().into_iter().flatten() {
             rec[k] = v.clone();
         }
@@ -652,31 +805,26 @@ impl Rig {
         Ok(())
     }
 
-    /// The root view's cells (every child but the background and the layouts).
-    #[must_use]
-    pub fn cells(&self) -> Vec<Value> {
-        Self::agent_files(&self.cells_dir())
+    /// The main canvas's cells: its children on disk (the tree cell's left out), each with
+    /// its `place` from the canvas's state when the host answers.
+    pub async fn cells(&self) -> Vec<Value> {
+        let places = self.rects(CANVAS).await.unwrap_or_default();
+        self.children(CANVAS)
             .into_iter()
-            // a cell deleted between the listing and the read is no longer a cell
-            .filter_map(|f| super::canvas::yaml_of(&f).ok())
-            .filter(|r| !["background.ts", "layout.ts"].contains(&r["handler_module"].as_str().unwrap_or("")))
+            .filter(|r| r["handler_module"] != TREE_MODULE)
+            .map(|mut r| {
+                if let Some(p) = r["id"].as_str().and_then(|i| places.get(i)).cloned() {
+                    r["place"] = p;
+                }
+                r
+            })
             .collect()
-    }
-
-    /// The canvas page's guid.
-    #[must_use]
-    pub fn page_guid(&self) -> String {
-        let f = self.proj.join(".fantastic/web/agents/canvas/agent.yaml");
-        if !f.exists() {
-            return String::new();
-        }
-        super::canvas::yaml_or_empty(&f)["guid"].as_str().unwrap_or("").to_string()
     }
 
     /// A HOST agent's record on disk, when there is one.
     #[must_use]
     pub fn host_record(&self, agent_id: &str) -> Option<Value> {
-        self.host_files(agent_id).into_iter().find_map(|f| super::canvas::yaml_of(&f).ok())
+        self.host_files(agent_id).into_iter().find_map(|f| yaml_of(&f).ok())
     }
 
     /// Where the host's log stands: its newest `[n]` line.
@@ -686,35 +834,11 @@ impl Rig {
     }
 
     // ── the evidence: the host's own stream ─────────────────────────────────
-    /// Every call to a PAGE agent, `<page guid>|<agent> call <verb>` (only a cell's AI holds peer grants).
+    /// Every call canvas `canvas` received (`[n] <canvas> call <verb>` rows): its
+    /// `web_call`s from the page, its kernel events, the operator's calls to it.
     #[must_use]
-    pub fn page_calls(&self) -> Vec<String> {
-        let g = self.page_guid();
-        if g.is_empty() {
-            return Vec::new();
-        }
-        let re = Regex::new(&format!(r"^\[\d+\] {}\|\S+ call \S+", regex::escape(&g))).expect("a valid pattern");
-        read_lossy(&self.log).lines().filter(|l| re.is_match(l)).map(|l| l.split_once(' ').map_or(String::new(), |x| x.1.to_string())).collect()
-    }
-
-    /// How the AI LOOKED at the canvas once its cell existed: every call to a page agent,
-    /// and every host-side read of the canvas's records (`web_loader load_tree` — its
-    /// control-plane reach allows it) after its view folder's `spawn`.
-    #[must_use]
-    pub fn looks_since_spawn(&self) -> Vec<String> {
-        let g = self.page_guid();
-        let spawn = Regex::new(r"^\[\d+\] canvas_root call spawn").expect("a valid pattern");
-        let load = Regex::new(r"^\[\d+\] web_loader call load_tree").expect("a valid pattern");
-        let call = (!g.is_empty()).then(|| Regex::new(&format!(r"^\[\d+\] {}\|\S+ call \S+", regex::escape(&g))).expect("a valid pattern"));
-        let (mut out, mut armed) = (Vec::new(), false);
-        for line in read_lossy(&self.log).lines() {
-            if spawn.is_match(line) {
-                armed = true;
-            } else if armed && (load.is_match(line) || call.as_ref().is_some_and(|c| c.is_match(line))) {
-                out.push(line.split_once(' ').map_or(String::new(), |x| x.1.to_string()));
-            }
-        }
-        out
+    pub fn canvas_calls(&self, canvas: &str) -> Vec<String> {
+        calls_to(&read_lossy(&self.log), canvas)
     }
 
     // ── the browser ───────────────────────────────────────────────────────
@@ -835,7 +959,7 @@ impl Rig {
         }
         self.summary.insert("ok".into(), json!(ok));
         self.summary.insert("note".into(), json!(note));
-        self.summary.insert("page_calls".into(), json!(self.page_calls()));
+        self.summary.insert("canvas_calls".into(), json!(self.canvas_calls(CANVAS)));
         let _ = std::fs::write(self.art.join("summary.json"), serde_json::to_string_pretty(&self.summary).unwrap_or_default());
         if !ok && !self.misses.is_empty() {
             // every page wait that ran out, when, and where the host's log stood
@@ -879,43 +1003,43 @@ pub async fn spot(pg: &Page, x: f64, y: f64, text: &str) -> crate::Result<()> {
     Ok(())
 }
 
-/// Place a FILE TREE cell (a `files_view.ts` cell) at empty canvas (x, y) — nothing floats:
-/// it is a cell from the double-click. Returns the cell's id once the project's folder is
-/// listed (`.fantastic` shows), else `None`.
+/// Place a FILE TREE cell (a folder view's renderer, `.files-view` in its shadow root) at
+/// empty canvas (x, y) — nothing floats: it is a cell from the double-click. Returns the
+/// cell's id once the project's folder is listed (`.fantastic` shows), else `None`.
 ///
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn open_tree(pg: &Page, x: f64, y: f64) -> crate::Result<Option<String>> {
-    let frames = "[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.files-view'))";
+    let frames = "[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.shadowRoot?.querySelector('.files-view'))";
     let before = pg.js(&format!("{frames}.length")).await?.as_i64().unwrap_or(0);
     spot(pg, x, y, "file tree").await?;
     if !pg.until(&format!("{frames}.length > {before}"), 10.0).await? {
         return Ok(None);
     }
     // its root is listed from the host (async): ready once `.fantastic` shows
-    if !pg.until("!!document.querySelector('.files-view .ft-row[data-path=\".fantastic\"]')", 15.0).await? {
+    if !pg.until(&format!("{frames}.some(f=>!!f.querySelector('.frame-body').shadowRoot.querySelector('.files-view .ft-row[data-path=\".fantastic\"]'))"), 15.0).await? {
         return Ok(None);
     }
     Ok(pg.js(&format!("{frames}.pop().dataset.id")).await?.as_str().map(str::to_string))
 }
 
-// THE CHAT is the html view its agent's `reflect` returns, drawn in the cell's panel
-// iframe (`fantastic-ai-core/src/chat_view.html`): the dialog `#dialog` (a bubble is
-// `.who.user > .msg` or `.who.assistant > .msg`, a tool-call run `details.tools`, an
-// inquiry `.inq`), the input `#text`, `#send`, and the header state `#state`
-// (`data-state`, `data-phase`, `data-reason`; its text is the label, hidden while idle).
-// `cell` is the chat's frame by order on the page. The panel is SANDBOXED (null origin),
-// so the page cannot look inside it: the chat is read and driven through CDP, in the frame
-// itself (`dev_surface::frame_eval`).
-/// `expr` (JS; `d` is the chat's document) evaluated inside chat cell #cell's panel;
-/// `Null` when that chat has not drawn.
+// THE CHAT is its agent's renderer (`fantastic-ai-core` `chat_renderer.js`), drawn in the
+// shadow root of its frame's body: the dialog `#dialog` (a bubble is `.who.user > .msg` or
+// `.who.assistant > .msg`, a tool-call run `details.tools`, an inquiry `.inq`), the input
+// `#text`, `#send`, and the header state `#state` (`data-state`, `data-phase`,
+// `data-reason`; its text is the label, hidden while idle). `cell` is the chat's frame by
+// order on the page: the frames whose shadow root holds a `#dialog`.
+/// JS: the chat frames' shadow roots, in page order.
+pub const CHAT_ROOTS: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot).filter(r=>r&&r.getElementById('dialog'))";
+
+/// `expr` (JS; `d` is the chat's shadow root) evaluated against chat cell #cell; `Null`
+/// when that chat has not drawn.
 ///
 /// # Errors
-/// As [`frame_eval`].
+/// As [`Page::js`].
 pub async fn chat_eval(pg: &Page, expr: &str, cell: usize) -> crate::Result<Value> {
-    let wrapped = format!("(()=>{{const d=document; if(!d.getElementById('dialog')) return null; return {{v:({expr})}};}})()");
-    let hits: Vec<Value> = frame_eval(pg, &wrapped, None).await?.into_iter().filter(Value::is_object).collect();
-    Ok(hits.get(cell).map_or(Value::Null, |h| h["v"].clone()))
+    let got = pg.js(&format!("(()=>{{const d={CHAT_ROOTS}[{cell}]; if(!d) return null; return {{v:({expr})}};}})()")).await?;
+    Ok(if got.is_object() { got["v"].clone() } else { Value::Null })
 }
 
 /// Until chat cell #cell has drawn its dialog, at most `secs`.
@@ -1029,14 +1153,14 @@ pub async fn chat_rows(pg: &Page, cell: usize) -> crate::Result<Value> {
     Ok(if v.is_null() { json!({}) } else { v })
 }
 
-/// Evaluate `expr` inside cell `cell_id`'s panel iframe (a trusted panel is same-origin;
-/// `doc` is its document).
+/// Evaluate `expr` against cell `cell_id`'s renderer: `doc` is its frame body's shadow
+/// root (`.frame-body.shadowRoot`); `Null` when the cell has no frame or no root.
 ///
 /// # Errors
-/// As [`Page::cdp`].
+/// As [`Page::js`].
 pub async fn in_frame(pg: &Page, cell_id: &str, expr: &str) -> crate::Result<Value> {
     pg.js(&format!(
-        "(()=>{{const f=document.querySelector('.agent-frame[data-id='+JSON.stringify({})+']')?.querySelector('iframe'); const doc=f?.contentDocument; if(!doc) return null; return ({expr});}})()",
+        "(()=>{{const doc=document.querySelector('.agent-frame[data-id='+JSON.stringify({})+'] .frame-body')?.shadowRoot; if(!doc) return null; return ({expr});}})()",
         serde_json::to_string(cell_id)?
     ))
     .await
@@ -1057,64 +1181,17 @@ pub async fn http_get(url: &str, timeout: f64) -> (u16, String) {
     }
 }
 
-/// The verbs an AI's cell may call on the page's agents: the view's control plane.
-pub const VIEW_VERBS: [&str; 11] = ["place", "move", "fit", "update", "wire", "remove", "hide", "show", "open", "terminal_renderer", "reflect"];
-/// The cells' own verbs.
-pub const CELL_VERBS: [&str; 4] = ["reflect", "get_html", "set_html", "emit"];
-/// The backgrounds' verbs.
-pub const BG_VERBS: [&str; 5] = ["set_bg", "default_bg", "clear_bg", "get_bg", "reflect"];
-/// The backgrounds agent's verbs.
-pub const BACKGROUNDS_VERBS: [&str; 9] = ["list", "set", "random", "none", "default", "delete", "restore_stock", "add", "rotate"];
-/// The skin's read.
-pub const SKIN_VERBS: [&str; 2] = ["get", "schema"];
-/// The file tree's verbs.
-pub const FILES_VERBS: [&str; 4] = ["select", "expand", "collapse", "reveal"];
-/// The previewer's verbs.
-pub const PREVIEW_VERBS: [&str; 7] = ["open", "pin", "unpin", "mode", "edit", "save", "revert"];
-
-/// The page reach an AI of the canvas holds: what its cell's view lets it call.
-#[must_use]
-pub fn peer_grants(rig: &Rig) -> Value {
-    let g = rig.page_guid();
-    let mut all: Vec<&str> = [&CELL_VERBS[..], &VIEW_VERBS, &BACKGROUNDS_VERBS, &SKIN_VERBS, &FILES_VERBS, &PREVIEW_VERBS].concat();
-    all.sort_unstable();
-    all.dedup();
-    let mut out = Map::new();
-    out.insert(format!("{g}|view_root"), json!(VIEW_VERBS));
-    out.insert(format!("{g}|skin"), json!(SKIN_VERBS));
-    out.insert(format!("{g}|*"), json!(all));
-    let Ok(rd) = std::fs::read_dir(rig.cells_dir()) else { return Value::Object(out) };
-    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("agent.yaml")).filter(|p| p.is_file()).collect();
-    files.sort();
-    for f in files {
-        let r = super::canvas::yaml_or_empty(&f);
-        if r["handler_module"] == "background.ts" {
-            out.insert(format!("{g}|{}", r["id"].as_str().unwrap_or("")), json!(BG_VERBS));
-        }
-    }
-    Value::Object(out)
-}
-
-/// Make the canvas's AI and show it: the host spawns the AI from the saved set-up
-/// (`canvas_root spawn`, with the canvas's reach), the root view places a cell that shows
-/// it at (x, y) (`place {backend_id}`), and the cell draws the html chat view its
-/// `reflect` returns. Returns the AI's id once the view is up.
+/// Make the canvas's AI and show it: the canvas spawns it from the saved set-up (the
+/// canvas's own `spawn`, through its `web_call` as the page makes it) with `meta` placing
+/// its frame at (x, y), 440 x 520; the frame draws the chat renderer. Returns the AI's id
+/// once the chat is up.
 ///
 /// # Errors
-/// The AI was not made, the cell not placed, or the chat view never drew.
+/// The AI was not made, or the chat never drew.
 pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<String> {
-    let made = host_call(rig.port, "canvas_root", json!({"type": "spawn", "peer_grants": peer_grants(rig)})).await?;
+    let made = rig.web_call(CANVAS, CANVAS, json!({"type": "spawn", "meta": {"x": x, "y": y, "w": 440, "h": 520}})).await?;
     if made.get("id").is_none() {
         return Err(format!("open_chat: the AI was not made: {made}").into());
-    }
-    let placed = host_call(
-        rig.port,
-        &format!("{}|view_root", rig.page_guid()),
-        json!({"type": "place", "backend_id": made["id"], "x": x, "y": y, "width": 440, "height": 520}),
-    )
-    .await?;
-    if placed.get("placed").is_none() {
-        return Err(format!("open_chat: the cell was not placed: {placed}").into());
     }
     if !chat_drawn(pg, 30.0, 0).await? {
         return Err("open_chat: the chat view never drew".into());
@@ -1156,36 +1233,70 @@ mod tests {
     }
 
     #[test]
-    fn seeded_cells_keep_geometry_in_the_layout_not_on_the_cell() {
-        let d = scratch("geometry");
+    fn geometry_leaves_the_record_as_meta() {
+        let (rec, meta) = split_place(&json!({"id": "a", "handler_module": "m", "x": 900, "y": 100, "w": 340, "h": 240}));
+        assert!(GEOMETRY.iter().all(|g| !rec.contains_key(*g)), "{rec:?}");
+        assert_eq!(rec["id"], "a");
+        assert_eq!(meta, Some(json!({"x": 900, "y": 100, "w": 340, "h": 240})));
+        let (_, none) = split_place(&json!({"id": "b"}));
+        assert_eq!(none, None);
+        let (_, part) = split_place(&json!({"id": "c", "x": 5}));
+        assert_eq!(part, Some(json!({"x": 5})));
+    }
+
+    #[test]
+    fn the_canvas_children_are_read_from_its_folder() {
+        let d = scratch("children");
         let mut rig = Rig::new(&d, false).unwrap();
         rig.proj = d.join("proj");
-        std::fs::create_dir_all(rig.cells_dir()).unwrap();
-        rig.seed_cells(&[html_cell("a", "A", 900, 100, "<p>A</p>", 340, 240), json!({"id": "b", "handler_module": "html_agent.ts"})]).unwrap();
-        let cells = rig.cells();
-        assert_eq!(cells.len(), 2);
-        assert!(cells.iter().all(|c| GEOMETRY.iter().all(|g| c.get(*g).is_none())), "{cells:?}");
-        assert_eq!(rig.rects("canvas")["a"], json!({"x": 900, "y": 100, "width": 340, "height": 240}));
-        assert!(rig.rects("canvas").get("b").is_none());
-        assert_eq!(rig.pinned("mobile"), None);
+        let kids = rig.state().join(FOLDER).join("agents");
+        for (dir, rec) in [("t1", "id: t1\nhandler_module: exec_bridge.tools\n"), ("tree", "handler_module: sidebar.tools\n")] {
+            std::fs::create_dir_all(kids.join(dir)).unwrap();
+            std::fs::write(kids.join(dir).join("agent.yaml"), rec).unwrap();
+        }
+        let ch = rig.children(CANVAS);
+        assert_eq!(ch.len(), 2);
+        assert_eq!(ch[1]["id"], "tree", "the folder names an id-less record");
+        assert_eq!(rig.tree_cells(), vec!["tree".to_string()]);
+        // a nested canvas: its children sit in its own folder
+        std::fs::create_dir_all(kids.join("t1").join("agents").join("k")).unwrap();
+        std::fs::write(kids.join("t1/agents/k/agent.yaml"), "id: k\n").unwrap();
+        assert_eq!(rig.children("t1").len(), 1);
+        assert!(rig.children("nope").is_empty());
+        rig.patch_host_agent("nope", &json!({})).unwrap_err();
+        rig.patch_host_agent("t1", &json!({"display_name": "T"})).unwrap();
+        assert_eq!(rig.host_record("t1").unwrap()["display_name"], "T");
         let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn the_tree_cell_is_closed_with_its_rect() {
-        let d = scratch("treecell");
+    fn the_page_of_a_canvas_is_its_query() {
+        let d = scratch("url");
         let mut rig = Rig::new(&d, false).unwrap();
-        rig.proj = d.join("proj");
-        std::fs::create_dir_all(rig.cells_dir()).unwrap();
-        rig.seed_cells(&[json!({"id": "tree", "handler_module": "files_view.ts", "backend_id": "sidebar", "x": 1, "y": 2}), html_cell_default("a", "A", 5, 6, "x")]).unwrap();
-        assert_eq!(rig.tree_cells(), vec!["tree".to_string()]);
-        rig.close_tree().unwrap();
-        assert!(rig.tree_cells().is_empty());
-        assert!(rig.rects("canvas").get("tree").is_none() && rig.rects("canvas").get("a").is_some());
-        rig.patch_host_agent("nope", &json!({})).unwrap_err();
+        rig.port = 4321;
+        assert_eq!(rig.url_of(CANVAS), "http://127.0.0.1:4321/canvas_page/file/index.html?canvas=canvas_root");
+        assert!(rig.url_of("canvas_second").ends_with("?canvas=canvas_second"));
         let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_panel_bundle_is_a_py_agent_with_its_renderer() {
+        let y: Value = serde_yaml::from_str(&panel_bundle_yaml("kick", "hit: {doc: 'Hit.', schema: {type: object}}\n").unwrap()).unwrap();
+        assert_eq!(y["base"], "py_agent");
+        assert_eq!(y["record"]["renderer"], "renderer.js");
+        assert_eq!(y["command"][1], "agent.py");
+        assert!(y["verbs"]["hit"].is_object());
+        let none: Value = serde_yaml::from_str(&panel_bundle_yaml("p", "").unwrap()).unwrap();
+        assert_eq!(none["verbs"], json!({}));
+        assert!(panel_bundle_yaml("p", "- a\n").is_err());
+    }
+
+    #[test]
+    fn calls_to_reads_the_receivers_rows() {
+        let log = "[1] canvas_root call web_call · x\n[2] canvas_rootx call state\n[3] kernel call create_agent\nnoise\n";
+        assert_eq!(calls_to(log, "canvas_root"), vec!["canvas_root call web_call · x".to_string()]);
     }
 
     #[test]
@@ -1207,25 +1318,6 @@ mod tests {
         std::fs::write(d.join("l"), "=== start\n[1] a call x\nnoise\n[2] b call y\nmore\n").unwrap();
         assert_eq!(log_at(&d.join("l")), "[2] b call y");
         assert_eq!(log_at(&d.join("none")), "");
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn peer_grants_name_the_view_the_skin_and_everything_else() {
-        let d = scratch("grants");
-        let mut rig = Rig::new(&d, false).unwrap();
-        rig.proj = d.join("proj");
-        std::fs::create_dir_all(rig.proj.join(".fantastic/web/agents/canvas")).unwrap();
-        std::fs::write(rig.proj.join(".fantastic/web/agents/canvas/agent.yaml"), "guid: G1\n").unwrap();
-        std::fs::create_dir_all(rig.cells_dir().join("bg")).unwrap();
-        std::fs::write(rig.cells_dir().join("bg/agent.yaml"), "id: bg\nhandler_module: background.ts\n").unwrap();
-        let g = peer_grants(&rig);
-        assert_eq!(g["G1|view_root"], json!(VIEW_VERBS));
-        assert_eq!(g["G1|bg"], json!(BG_VERBS));
-        let all = g["G1|*"].as_array().unwrap();
-        assert!(all.iter().any(|v| v == "reveal") && all.iter().any(|v| v == "get_html") && all.iter().any(|v| v == "revert"));
-        assert!(all.windows(2).all(|w| w[0].as_str() < w[1].as_str()), "sorted, unique");
-        let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);
     }
 

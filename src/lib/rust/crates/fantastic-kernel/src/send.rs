@@ -1140,14 +1140,22 @@ impl Kernel {
             // with ITS flags over ITS tree; this kernel has nothing to add to it.
             // NOT after a named `kernel` reflect's first attempt either: python's
             // `flags_done` stays set for the retries.
-            if verb == "reflect"
-                && status == Status::Completed
-                && !target.is_remote()
-                && !named_fast_reflect
-            {
+            //
+            // A renderer's `web_call {type: reflect}` is the same read: its reply is
+            // composed the same way, cut by the same caller.
+            let reflect_args = if verb == "reflect" {
+                Some(&payload)
+            } else if verb == "web_call" && payload["payload"]["type"] == "reflect" {
+                Some(&payload["payload"])
+            } else {
+                None
+            };
+            if let Some(reflect_args) = reflect_args.filter(|_| {
+                status == Status::Completed && !target.is_remote() && !named_fast_reflect
+            }) {
                 // The agent's own entry checked the call before it answered: its typed
                 // form is decoded, not judged again.
-                match crate::verbs::decode::<crate::declared::common::Reflect>("reflect", &payload)
+                match crate::verbs::decode::<crate::declared::common::Reflect>("reflect", reflect_args)
                 {
                     Err(refused) => {
                         reply = refused;
@@ -1797,6 +1805,20 @@ impl Kernel {
             .await;
     }
 
+    /// [`Self::watch`] of `src` for `reader`, judged as `agent` (its lines, sender
+    /// and origin both `agent`), from outside any dispatch: for a page transport;
+    /// the operator's only (no agent reaches it).
+    pub async fn watch_as(
+        self: &Arc<Self>,
+        agent: &AgentId,
+        src: &AgentId,
+        reader: AgentId,
+    ) -> Option<Value> {
+        CURRENT_ORIGIN
+            .scope(Some(agent.clone()), as_agent(agent, self.watch(src, reader)))
+            .await
+    }
+
     /// Register `watcher_id` as an observer of `src_id`'s inbox.
     /// Every subsequent `send`/`emit` targeting `src_id` mirrors the
     /// payload into `watcher_id`'s inbox via [`Self::fanout`].
@@ -2276,7 +2298,7 @@ fn dispatch(
             }
             // The kernel is the agent of its own verbs: `handle_kernel_verb` parses
             // the call through the shared entry and replies with its refusal.
-            return handle_kernel_verb(&kernel, &target, &payload)
+            return handle_kernel_verb(&kernel, &payload)
                 .await
                 .map(|v| (v, None));
         }

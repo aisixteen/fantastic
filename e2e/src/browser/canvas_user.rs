@@ -1,10 +1,11 @@
 //! Run the canvas user scenario (E21) — headless Chromes over CDP, no model
 //! 
 //!
-//! One host, ONE user: a tab gets in through `user`, and `around` reads the page records.
+//! One host, ONE user: a tab opens the canvas, a popup cell is a child of the canvas, and
+//! `user around` finds it from the canvas's children and their placement.
 
 use super::builds;
-use super::canvas::{cell_sel, host_call, Host, TREE_AGENT};
+use super::canvas::{cell_sel, operator, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
@@ -100,20 +101,21 @@ pub async fn place(p: &Page, kind: &str, x: i64, y: i64) -> crate::Result<bool> 
     Ok(true)
 }
 
-/// A cell of this scenario's: not the background, a selector or the tree cell.
+/// A cell of this scenario's: not the tree cell, nor a nested canvas (the blueprint's garage).
 #[must_use]
 pub fn is_cell(rec: &Value) -> bool {
-    !["background.ts", "selector.ts"].contains(&rec["handler_module"].as_str().unwrap_or("")) && rec["backend_id"] != TREE_AGENT
+    ![TREE_MODULE, CANVAS_MODULE].contains(&rec["handler_module"].as_str().unwrap_or(""))
 }
 
-/// The cells of page view `under` (default: the root view, `view_root`) on disk — its
-/// background is not a cell, nor a double click's ephemeral selector.
+/// The cells of canvas `under` (the main canvas, `canvas_root`, or one nested in it) on
+/// disk: its children's folders.
 #[must_use]
 pub fn members(cwd: &Path, under: &str) -> Vec<String> {
-    let mut d = cwd.join(".fantastic/web/agents/canvas/agents/view_root/agents");
-    if under != "view_root" {
-        d = d.join(under).join("agents");
+    let mut d = cwd.join(FOLDER);
+    if under != CANVAS {
+        d = d.join("agents").join(under);
     }
+    let d = d.join("agents");
     let Ok(rd) = std::fs::read_dir(&d) else { return Vec::new() };
     let mut out: Vec<String> = rd
         .flatten()
@@ -175,7 +177,6 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
     let out: crate::Result<()> = async {
         host.start().await?;
         let url = host.url.clone().expect("started");
-        let port = host.port;
         browsers.push(Browser::launch(tmp, "me", &sc["window"])?);
 
         // ── a tab gets in ───────────────────────────────────────────────
@@ -184,21 +185,21 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         if !ready(&a).await? {
             bad.push(format!("tab A never showed the canvas: {}", a.js("document.body.innerText.slice(0,200)").await?));
         }
-        if !place(&a, "html", 500, 300).await? {
+        if !place(&a, "terminal", 500, 300).await? {
             bad.push("no action popup on a dblclick in tab A".into());
         }
         // the tree cell's record reaches the disk a moment after the page: the count is read anew each time
         if !wait_frames(&a, &cwd, 1, 8.0).await? {
             bad.push(format!("tab A shows {} cells, want 1", a.js(&frames(&cwd)).await?));
         }
-        if !wait_for(|| !members(&cwd, "view_root").is_empty(), 8.0).await {
-            bad.push(format!("no cell on disk: {:?}", members(&cwd, "view_root")));
+        if !wait_for(|| !members(&cwd, CANVAS).is_empty(), 8.0).await {
+            bad.push(format!("no cell on disk: {:?}", members(&cwd, CANVAS)));
         }
         results.push(("tab-gets-in".into(), bad));
 
-        // `around` is the host's, from the page records (a tab: as `user`)
+        // `around` is the host's, from the canvas's children and their placement
         let mut bad = Vec::new();
-        let r = host_call(port, "user", json!({"type": "around", "x": 0, "y": 0, "radius": 5000})).await?;
+        let r = operator(&cwd, "user", json!({"type": "around", "x": 0, "y": 0, "radius": 5000})).await;
         if r["members"].as_array().is_none_or(Vec::is_empty) {
             bad.push(format!("around on the root view found nothing: {r}"));
         }
@@ -264,21 +265,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn members_are_cells_not_backgrounds_selectors_or_the_tree() {
+    fn members_are_cells_not_the_tree_or_a_nested_canvas() {
         let d = oslayer::mkdtemp("e2e-unit-user-").unwrap();
-        let base = d.join(".fantastic/web/agents/canvas/agents/view_root/agents");
+        let base = d.join(FOLDER).join("agents");
         for (dir, rec) in [
-            ("bg", "handler_module: background.ts\n"),
-            ("sel", "handler_module: selector.ts\n"),
-            ("tree", "handler_module: files_view.ts\nbackend_id: sidebar\n"),
-            ("c1", "handler_module: html_agent.ts\n"),
+            ("canvas_garage", "handler_module: canvas.tools\n"),
+            ("tree", "handler_module: sidebar.tools\n"),
+            ("c1", "handler_module: exec_bridge.tools\n"),
+            ("canvas_garage/agents/g1", "handler_module: exec_bridge.tools\n"),
         ] {
             std::fs::create_dir_all(base.join(dir)).unwrap();
             std::fs::write(base.join(dir).join("agent.yaml"), rec).unwrap();
         }
-        assert_eq!(members(&d, "view_root"), vec!["c1".to_string()]);
+        assert_eq!(members(&d, CANVAS), vec!["c1".to_string()]);
+        assert_eq!(members(&d, "canvas_garage"), vec!["g1".to_string()]);
         assert!(members(&d, "other").is_empty());
-        assert!(frames(&d).starts_with("document.querySelectorAll(\".agent-frame:not([data-id=\\\"tree\\\"])\").length"), "{}", frames(&d));
+        assert_eq!(frames(&d), "document.querySelectorAll(\".agent-frame:not([data-id=\\\"canvas_garage\\\"]):not([data-id=\\\"tree\\\"])\").length");
         let _ = std::fs::remove_dir_all(d);
     }
 

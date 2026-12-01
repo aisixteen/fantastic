@@ -7,7 +7,10 @@
 //! admitted frame to its LEG as one of these verbs ([`hand_in`]), and the leg's
 //! handler performs the onward call — so that call is the leg's, gated as the leg
 //! (by the leg's own lines). Whoever is on the other end of
-//! the wire is not an identity in this kernel; the leg is.
+//! the wire is not an identity in this kernel; the leg is. The one exception is
+//! the web_ws CANVAS SOCKET (`fantastic-web` `ws.rs`): there the page is the
+//! opened canvas's, and the transport sends its `web_call`s and watches as that
+//! canvas (`Kernel::call_as` / `Kernel::watch_as`) instead of handing them in.
 //!
 //! The leg's `ingress_rule` has already judged the external frame before
 //! the transport hands it in. These verbs are gated like any other: the

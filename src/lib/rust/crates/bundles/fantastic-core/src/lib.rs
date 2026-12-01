@@ -512,7 +512,6 @@ impl Handler for KernelStateBundle {
                 persistence::load_blob(kernel, &agent, &args.agent_id, &args.name).await?
             }
             verbs::Call::ReloadBundle(args) => reload_bundle(&agent, args, kernel).await?,
-            verbs::Call::ReadBundles(args) => read_bundles(&agent, args, kernel)?,
             verbs::Call::ExportSubtree(args) => export_subtree_root(&agent, args, kernel).await,
         };
         if reply.is_null() {
@@ -641,69 +640,6 @@ async fn reload_bundle(
     }
     let ids: Vec<&str> = live.iter().map(|a| a.id.0.as_str()).collect();
     Ok(json!({"reloaded": name, "instances": ids}))
-}
-
-/// `read_bundles {name?}` — python `kernel_state._read_bundles`: the folder
-/// bundles under THIS loader's root as TEXT, each `bundles/<name>/bundle.yaml`
-/// raw (`error` when it has none), for a kernel that loads its own folders
-/// through this loader (a page kernel's proxy_loader). Parses nothing.
-fn read_bundles(
-    agent: &Arc<Agent>,
-    args: verbs::ReadBundles,
-    kernel: &Arc<Kernel>,
-) -> Result<Value, BundleError> {
-    use crate::folders::{BUNDLES_DIR, BUNDLE_FILE};
-    use fantastic_kernel::refusal::{refusal_hint, NOT_FOUND};
-    let root = clamp(kernel, &loader_root(kernel, agent)?)?;
-    let shown = fantastic_fs::file_name(&root);
-    let names: Vec<String> = match args.name.as_deref() {
-        None => {
-            if fantastic_fs::exists(&root, BUNDLES_DIR).map_err(raise_fs)?
-                && fantastic_fs::is_dir(&root, BUNDLES_DIR).map_err(raise_fs)?
-            {
-                let mut ns: Vec<String> = Vec::new();
-                for p in fantastic_fs::list_dir(&root, BUNDLES_DIR).map_err(raise_fs)? {
-                    let n = fantastic_fs::file_name(&p);
-                    if fantastic_fs::is_dir(&root, &format!("{BUNDLES_DIR}/{n}"))
-                        .map_err(raise_fs)?
-                    {
-                        ns.push(n);
-                    }
-                }
-                ns.sort();
-                ns
-            } else {
-                Vec::new()
-            }
-        }
-        Some(n) => {
-            let rel = format!("{BUNDLES_DIR}/{n}");
-            // the declaration made `n` a folder name: it never joins a path as anything else
-            if !(fantastic_fs::exists(&root, &rel).map_err(raise_fs)?
-                && fantastic_fs::is_dir(&root, &rel).map_err(raise_fs)?)
-            {
-                return Ok(refusal_hint(
-                    NOT_FOUND,
-                    format!("read_bundles: no folder {shown}/{rel}"),
-                    format!("a bundle is a folder under {shown}/{BUNDLES_DIR}/ with a bundle.yaml"),
-                ));
-            }
-            vec![n.to_string()]
-        }
-    };
-    let mut out = Vec::with_capacity(names.len());
-    for n in names {
-        let rel = format!("{BUNDLES_DIR}/{n}");
-        let file = format!("{rel}/{BUNDLE_FILE}");
-        let mut row = json!({"name": n, "folder": format!("{shown}/{rel}")});
-        if fantastic_fs::exists(&root, &file).map_err(raise_fs)? {
-            row["text"] = Value::String(fantastic_fs::read_text(&root, &file).map_err(raise_fs)?);
-        } else {
-            row["error"] = Value::String(format!("bundles/{n}: no bundle.yaml"));
-        }
-        out.push(row);
-    }
-    Ok(json!({"bundles": out}))
 }
 
 /// `export_subtree {agent_id, path}` — the ROOT writes an agent and everything

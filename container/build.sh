@@ -12,9 +12,7 @@
 # per-arch release image is built. `PLATFORM` (a list) still does the
 # combined manifest path. All three modes share the same prereqs below.
 #
-# Works with podman OR docker. The prebuilt src/lib/ts/dist/js_kernel.zip (the js
-# kernel LIBRARY — no page) is COPIED into the image (not built there) — this
-# script ensures it exists first.
+# Works with podman OR docker.
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -26,12 +24,6 @@ PUSH="${PUSH:-0}"
 # Baked into the image as FANTASTIC_VERSION → surfaced in the kernel's reflect.
 # Defaults to "dev"; a release build passes the release tag (e.g. v0.5.3).
 VERSION="${FANTASTIC_VERSION:-dev}"
-
-# ── prereq: the bundled js kernel library (copied prebuilt from src/lib/ts) ──
-if [ ! -f "$REPO/src/lib/ts/dist/js_kernel.zip" ]; then
-  echo "build.sh: src/lib/ts/dist/js_kernel.zip missing — building it (scripts/build/ts.sh)"
-  sh "$REPO/scripts/build/ts.sh" --out "$REPO/src/lib/ts/dist/js_kernel.zip"
-fi
 
 # ── prereq: generate the descriptive head page from the repo readmes ───────
 cargo run --manifest-path "$REPO/e2e/Cargo.toml" --locked --quiet -- gen-head > "$HERE/head/index.html"

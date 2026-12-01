@@ -2,7 +2,7 @@
 
 Scripted, no model, with a browser (`costs: free`). #507: the fantastic binary's own `scheduler.tools` (no stand-in), create, schedule, tick, unschedule.
 
-A `ram_store.tools` target `e156_tgt` and a `scheduler.tools` agent `e156_sched` (granted to reach the target's `reflect`) are made and the scheduler is placed (its default view is the scheduler view).
+A `scheduler.tools` agent `e156_sched` is created under the canvas with `meta` (its frame draws the scheduler bundle's renderer), and a `ram_store.tools` target `e156_tgt` as its own child (it reaches the target by position: no grant fields). Every call is an operator call.
 
 | check | what |
 |---|---|

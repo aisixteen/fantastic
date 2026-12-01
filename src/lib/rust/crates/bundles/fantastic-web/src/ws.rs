@@ -13,8 +13,7 @@
 //! C→S {type:"state_subscribe", src}         → watch the state stream of `src`'s
 //!                                               subtree, cut to what the leg covers
 //! C→S {type:"state_unsubscribe"}
-//! C→S {type:"hello", guid, leg?}              → the page kernel (or, with `leg`,
-//!                                               a kernel's dialing leg) becomes
+//! C→S {type:"hello", guid, leg}               → a kernel's dialing leg becomes
 //!                                               the host's peer `<guid>|<agent>`
 //! S→C {type:"watch"|"unwatch", src}            → the host watching a kernel
 //!                                               leg's agent `src`
@@ -34,22 +33,36 @@
 //!                                               (`src` = the name the client watched)
 //! S→C {type:"event", payload}                 → an event emitted to THIS connection
 //! S→C {type:"call", id:"h-<nonce>-<n>", target, payload, caller, secret?}
-//!                                             → the host calling a page agent
+//!                                             → the host calling a dialing kernel's
+//!                                               agent (after `hello {guid, leg}`)
 //! C→S {type:"reply"|"error", id:"h-<nonce>-<n>", data, secret?}
 //!                                             → that call's outcome (the nonce is
 //!                                               the connection's)
-//! S→C {type:"emit", target, payload, caller?}  → a host emit to a page agent
-//!                                               (every tab of the guid)
-//! S→C {type:"reply_mirror", id, data}          → a reply this leg sent ANOTHER
-//!                                               tab of this connection's guid
+//! S→C {type:"emit", target, payload, caller?}  → a host emit to a dialing kernel's
+//!                                               agent
 //! ```
 //!
-//! **CROSS-KERNEL ADDRESSING.** After `hello`, the host
-//! kernel reaches the page's agents as `<guid>|<agent>` with an ordinary `send`;
-//! the call rides this socket as an outbound `call` frame and the page's answer
-//! is its outcome. This leg only carries the frames and registers the peer with
-//! the kernel ([`fantastic_kernel::PeerRoute`]) — the host kernel routes and gates
-//! egress, the page kernel judges its own agents' ingress. See [`peer`].
+//! **CROSS-KERNEL ADDRESSING.** After `hello {guid, leg}`, the host kernel reaches
+//! the dialing kernel's agents as `<guid>|<agent>` with an ordinary `send`; the
+//! call rides this socket as an outbound `call` frame and that kernel's answer is
+//! its outcome. This leg only carries the frames and registers the peer with the
+//! kernel ([`fantastic_kernel::PeerRoute`]) — the host kernel routes and gates
+//! egress, the dialing kernel judges its own agents' ingress. See [`peer`]. A page
+//! is no kernel: it says no hello.
+//!
+//! **THE CANVAS SOCKET.** A socket whose host (`ws://host/<canvas>/ws`) is a
+//! canvas agent (`canvas.tools`) is the page of THAT canvas, and the page is an
+//! extension of the opened canvas's lines:
+//! - a `call` frame passes the leg's ingress gate, then only `web_call` goes on
+//!   (any other verb: `{error, reason:"not_allowed", hint:"the page calls only
+//!   web_call"}` in the reply's `data`), sent AS THE CANVAS
+//!   (`Kernel::call_as`) — the canvas's own lines judge it, so it reaches the
+//!   canvas's subtree and nothing above it; ack then settle, as any call;
+//! - `watch` frames and the connect-time auto-watch of the canvas are judged as
+//!   the canvas (`Kernel::watch_as`);
+//! - `emit`, `state_subscribe` and `hello` are dropped.
+//!
+//! The leg's own `can` lines serve only the other sockets.
 //!
 //! Every server→client TEXT frame leaves through
 //! [`fantastic_io_bridge::codec::encode_frame`] — python's
@@ -57,10 +70,11 @@
 //! `ensure_ascii` — so a `·` or a `↑` in a reply is `·` / `↑` on the
 //! wire exactly as python sends it.
 //!
-//! **IDENTITY.** Every frame runs as the web_ws LEG (`leg_agent_id`), the
-//! child agent whose record carries the `ingress_rule` this face is gated by —
-//! never as the URL host and never as the operator, or a browser would inherit
-//! the origin root of trust. The two tasks the loop registers still belong to
+//! **IDENTITY.** Every frame of a socket that is not a canvas socket runs as the
+//! web_ws LEG (`leg_agent_id`), the child agent whose record carries the
+//! `ingress_rule` this face is gated by — never as the URL host and never as the
+//! operator, or a browser would inherit the origin root of trust. A canvas
+//! socket's calls and watches run as the opened canvas (see above). The two tasks the loop registers still belong to
 //! the HOST (`ws_drain`, `ws_call`), which is what python's
 //! `spawn_task(host_id, …)` does.
 //!
@@ -101,6 +115,29 @@ pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const CLOSE_INTERNAL_ERROR: u16 = 1011;
 /// The close reason websockets sends with it.
 pub(crate) const KEEPALIVE_TIMEOUT_REASON: &str = "keepalive ping timeout";
+
+/// The bundle of a canvas agent (`fantastic-tui`'s canvas): a socket whose host
+/// is one is a CANVAS SOCKET (module doc).
+const CANVAS_HANDLER_MODULE: &str = "canvas.tools";
+
+/// The one verb a canvas socket's `call` frame may carry.
+const WEB_CALL: &str = "web_call";
+
+/// Is the agent `host` a canvas — is a socket on it a canvas socket?
+fn is_canvas(kernel: &Kernel, host: &AgentId) -> bool {
+    kernel
+        .resolve_target(host.as_str())
+        .is_some_and(|a| a.handler_module.as_deref() == Some(CANVAS_HANDLER_MODULE))
+}
+
+/// The answer to a canvas socket's call of any verb but `web_call`.
+fn not_web_call() -> Value {
+    fantastic_kernel::refusal::refusal_hint(
+        fantastic_kernel::refusal::NOT_ALLOWED,
+        "a canvas page calls only web_call",
+        "the page calls only web_call",
+    )
+}
 
 /// The envelope key a reply's body sits under — python's `find_bytes_path` walks
 /// `{type:reply, id, data:{…bytes…}}` and finds the chunk below `data`, at the
@@ -242,7 +279,7 @@ struct Inbound {
     /// body AT that payload path (`Item::with_binary` carries both).
     body: Option<fantastic_kernel::Blob>,
     /// `Some` when `_binary_path` named the frame's `data` or a slot under it — a
-    /// page ANSWERING one of the host's calls with bytes; the path is the
+    /// dialing kernel ANSWERING one of the host's calls with bytes; the path is the
     /// envelope's (`["data", …]`), the answer re-roots it at the reply.
     answer_body: Option<fantastic_kernel::Blob>,
 }
@@ -280,7 +317,7 @@ fn decode_inbound(msg: InboundRaw) -> Result<Inbound, ()> {
     };
     // A body under the frame's `payload` reaches the handler AT ITS PATH there
     // (`Item::with_binary` carries both). One under `data` is the reply body of
-    // a host call into the page. Any other placed path keeps its `null` and the
+    // a host call into a dialing kernel. Any other placed path keeps its `null` and the
     // body is dropped.
     let blob = fantastic_kernel::Blob::new(path, bytes);
     let (body, answer_body) = match blob.path.first() {
@@ -381,6 +418,8 @@ pub(crate) async fn ws_loop(
     leg_agent_id: AgentId,
 ) {
     let client_id = AgentId::from(make_client_id().as_str());
+    // THE CANVAS SOCKET (module doc), decided once at connect.
+    let canvas_socket = is_canvas(&state.kernel, &host_agent_id);
 
     let (mut sink, mut stream) = socket.split();
 
@@ -431,6 +470,7 @@ pub(crate) async fn ws_loop(
         kernel: Arc::clone(&state.kernel),
         leg: leg_agent_id.clone(),
         host: host_agent_id.clone(),
+        canvas: canvas_socket,
         client_id: client_id.clone(),
         out: out_tx.downgrade(),
         readers: Arc::clone(&readers),
@@ -509,7 +549,7 @@ pub(crate) async fn ws_loop(
         order.push(Box::new(move |next| Box::pin(c.watch(src, json!(""), next))));
     }
 
-    // THE PEER HALF — the page kernel's address on the host, once it says hello.
+    // THE PEER HALF — a dialing kernel's address on the host, once it says hello.
     let mut peer = peer::PeerLink::new(&state.kernel, client_id.0.clone());
 
     let mut ping = tokio::time::interval(PING_INTERVAL);
@@ -574,6 +614,11 @@ pub(crate) async fn ws_loop(
         let kernel = Arc::clone(&state.kernel);
         let leg = leg_agent_id.clone();
         let out = out_tx.clone();
+        // A CANVAS SOCKET emits nothing, taps no state stream and is no peer:
+        // those frames are dropped, as an unadmitted frame is.
+        if canvas_socket && matches!(env.ty.as_str(), "emit" | "state_subscribe" | "hello") {
+            continue;
+        }
         match env.ty.as_str() {
             "call" => {
                 let denial = match gate_leg(&kernel, &leg, "call", &env) {
@@ -583,23 +628,54 @@ pub(crate) async fn ws_loop(
                     // open the edge.
                     Decision::Deny(d) => Some(d.to_refusal()),
                 };
+                // the marks are a list of paths: anything else is refused here,
+                // before the call runs
+                let denial = denial.or_else(|| {
+                    secret
+                        .as_ref()
+                        .is_some_and(|m| !m.is_array())
+                        .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"))
+                });
+                // A CANVAS SOCKET CALLS ONLY `web_call`: anything else is refused
+                // at once, before it is sent.
+                let denial = denial.or_else(|| {
+                    let verb = env
+                        .payload
+                        .as_ref()
+                        .and_then(|p| Verbed::deserialize(p).ok())
+                        .and_then(|v| v.verb);
+                    (canvas_socket && verb.as_deref() != Some(WEB_CALL)).then(not_web_call)
+                });
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
                     let _ = out.send(Out::Text(encode_frame(&f))).await;
-                    peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
-                    continue;
-                }
-                // the marks are a list of paths: anything else is refused here,
-                // before the call runs
-                if secret.as_ref().is_some_and(|m| !m.is_array()) {
-                    let data = fantastic_kernel::refusal::bad("secret", "secret", "a list of paths");
-                    let f = json!({"type": "reply", "id": fid, "data": data});
-                    let _ = out.send(Out::Text(encode_frame(&f))).await;
-                    peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
                     continue;
                 }
                 // python `frame.get("payload", {})`.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
+                if canvas_socket {
+                    // SENT AS THE CANVAS (`Kernel::call_as`): the body rides at its
+                    // own path of the payload, where the decode left `null`.
+                    let marks: Vec<String> = match secret.map(serde_json::from_value::<Vec<String>>).transpose() {
+                        Ok(m) => m.unwrap_or_default(),
+                        Err(_) => {
+                            let data = fantastic_kernel::refusal::bad("secret", "secret", "a list of paths");
+                            let f = json!({"type": "reply", "id": fid, "data": data});
+                            let _ = out.send(Out::Text(encode_frame(&f))).await;
+                            continue;
+                        }
+                    };
+                    let mut item = fantastic_kernel::Item::new(target.clone(), payload).with_secret(marks);
+                    if let Some(s) = fid.as_str().filter(|s| !s.is_empty()) {
+                        item = item.with_id(s);
+                    }
+                    if let Some(b) = inbound.body {
+                        item = item.with_binary(b.path, b.bytes);
+                    }
+                    let c = Arc::clone(&conn);
+                    order.push(Box::new(move |next| Box::pin(c.call_as_canvas(fid, item, next))));
+                    continue;
+                }
                 // THE FRAME ID IS THE EXECUTION ID. One id space: the same
                 // id arriving twice — a double-click, a second tab, a
                 // reconnect replaying its queue — is ONE intent, deduped
@@ -630,12 +706,12 @@ pub(crate) async fn ws_loop(
                     path.extend(b.nested_in("payload"));
                     fantastic_kernel::Blob::new(path, b.bytes)
                 });
-                let (c, mirror) = (Arc::clone(&conn), peer.mirror());
+                let c = Arc::clone(&conn);
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
-                order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, mirror, next))));
+                order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, next))));
             }
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
-            // An answer to one of the host's calls INTO the page — never gated:
+            // An answer to one of the host's calls INTO a dialing kernel — never gated:
             // it only settles a call this leg itself sent.
             "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
             // An event a kernel's leg streams for an agent the host watches —
@@ -691,8 +767,8 @@ pub(crate) async fn ws_loop(
     }
 
     // ─── Cleanup on disconnect (python's `finally` block) ──────────
-    // 0. The page is gone: drop its address and settle every host call still
-    //    waiting on it (python does this first, before anything is cancelled).
+    // 0. The dialing kernel is gone: drop its address and settle every host call
+    //    still waiting on it (python does this first, before anything is cancelled).
     let peer_guid = peer.guid();
     peer.close(&state.kernel);
     // 1. Cancel any in-flight `call` so its execution unwinds; its settle then
@@ -843,6 +919,9 @@ struct Conn {
     leg: AgentId,
     /// The endpoint the socket named; the drains are its tasks.
     host: AgentId,
+    /// A CANVAS SOCKET (module doc): `host` is a canvas, and its calls and
+    /// watches go as that canvas.
+    canvas: bool,
     client_id: AgentId,
     /// WEAK: a settle that lands after the socket closed has nowhere to go and
     /// keeps nothing open.
@@ -884,26 +963,61 @@ impl Conn {
         fid: Value,
         hand: Value,
         body: Option<fantastic_kernel::Blob>,
-        mirror: peer::Mirror,
         next: Next,
     ) {
         let gate = Arc::new(std::sync::Mutex::new(AckGate::default()));
-        let (c, g, f, m) = (Arc::clone(&self), Arc::clone(&gate), fid.clone(), mirror.clone());
-        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, move |out| async move {
-            let early = {
-                let mut g = g.lock().expect("ack gate poisoned");
-                if g.sent {
-                    Some(out)
-                } else {
-                    g.early = Some(out);
-                    None
+        let then = self.settle_after_ack(&gate, &fid);
+        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then).await;
+        self.acked(fid, ack, &gate, next).await;
+    }
+
+    /// A CANVAS SOCKET's `web_call` (module doc): sent onward AS THE CANVAS
+    /// (`Kernel::call_as`), judged by the canvas's own lines. Ack, then the
+    /// settle, exactly as [`Self::call`].
+    async fn call_as_canvas(self: Arc<Self>, fid: Value, item: fantastic_kernel::Item, next: Next) {
+        let gate = Arc::new(std::sync::Mutex::new(AckGate::default()));
+        let then = self.settle_after_ack(&gate, &fid);
+        let ack = self.kernel.call_as(&self.host, item, then).await;
+        self.acked(fid, ack, &gate, next).await;
+    }
+
+    /// The continuation of a call: its settle, told once the ack went out (one
+    /// that comes first waits in `gate`).
+    fn settle_after_ack(
+        self: &Arc<Self>,
+        gate: &Arc<std::sync::Mutex<AckGate>>,
+        fid: &Value,
+    ) -> impl FnOnce(fantastic_kernel::Outcome) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+           + Send
+           + 'static {
+        let (c, g, f) = (Arc::clone(self), Arc::clone(gate), fid.clone());
+        move |out| {
+            Box::pin(async move {
+                let early = {
+                    let mut g = g.lock().expect("ack gate poisoned");
+                    if g.sent {
+                        Some(out)
+                    } else {
+                        g.early = Some(out);
+                        None
+                    }
+                };
+                if let Some(out) = early {
+                    c.settled(&f, out).await;
                 }
-            };
-            if let Some(out) = early {
-                c.settled(&f, out, &m).await;
-            }
-        })
-        .await;
+            })
+        }
+    }
+
+    /// A call's ACK, told: the `reply` frame; then the settle that came first, if
+    /// one did. A refusal at launch is the whole answer.
+    async fn acked(
+        &self,
+        fid: Value,
+        ack: fantastic_kernel::Outcome,
+        gate: &std::sync::Mutex<AckGate>,
+        next: Next,
+    ) {
         let accepted = ack.status == fantastic_kernel::Status::Accepted;
         if let (true, Some(pid)) = (accepted, ack.pid) {
             track_call(&self.kernel, &self.pending_calls, pid);
@@ -914,8 +1028,7 @@ impl Conn {
         drop(next);
         if !accepted {
             // refused at launch: the refusal is the answer, and nothing settles
-            // later; the guid's other tabs see it too
-            peer::mirror_reply(mirror.siblings(), &fid, &data, None).await;
+            // later
             return;
         }
         let early = {
@@ -924,16 +1037,15 @@ impl Conn {
             g.early.take()
         };
         if let Some(out) = early {
-            self.settled(&fid, out, &mirror).await;
+            self.settled(&fid, out).await;
         }
     }
 
     /// A call's SETTLE, told to this connection — after every event the watches
     /// of this socket already queued (PYTHON'S ORDER: the watch events a dispatch
     /// produced are flushed under the drains' own locks, so no drain is
-    /// mid-forward, and only then the settle goes out; one sink, one order); then
-    /// the guid's other tabs get the result as `reply_mirror`.
-    async fn settled(&self, fid: &Value, out: fantastic_kernel::Outcome, mirror: &peer::Mirror) {
+    /// mid-forward, and only then the settle goes out; one sink, one order).
+    async fn settled(&self, fid: &Value, out: fantastic_kernel::Outcome) {
         let Some(tx) = self.out() else { return };
         let snapshot: Vec<Reader> = self.readers.lock().expect("readers poisoned").clone();
         let mut held = Vec::with_capacity(snapshot.len());
@@ -944,8 +1056,6 @@ impl Conn {
             }
             held.push(g);
         }
-        let siblings = mirror.siblings();
-        let mirrored = (!siblings.is_empty()).then(|| (out.result.clone(), out.body.clone()));
         let mut payload = fantastic_io_bridge::inbound::settle_payload(fid.clone(), &out);
         // the reply's own secret paths (a credential store's `get` fields), so a
         // calling kernel records them as shown; a plain settle carries no such key
@@ -957,9 +1067,6 @@ impl Conn {
             .map(|b| fantastic_kernel::Blob::new(b.nested_in("data"), b.bytes));
         send_envelope(&tx, json!({"type": "event", "payload": payload}), body, INBOUND_PAYLOAD_KEY).await;
         drop(held);
-        if let Some((data, body)) = mirrored {
-            peer::mirror_reply(siblings, fid, &data, body.as_ref()).await;
-        }
     }
 
     /// An `emit` frame: handed to the leg (`inbound_emit`), which emits AS ITSELF.
@@ -983,7 +1090,9 @@ impl Conn {
     /// id), and the watch is HANDED TO THE LEG (`inbound_watch`), whose handler
     /// asks the kernel as the leg — so the two-sided gate judges the leg. Its
     /// settle (a message to this connection) makes the watch live, or answers its
-    /// refusal; the next frame runs after that.
+    /// refusal; the next frame runs after that. On a CANVAS SOCKET the watch is
+    /// judged as the canvas instead (`Kernel::watch_as`), and is live (or
+    /// refused) before the next frame runs.
     async fn watch(self: Arc<Self>, src: String, fid: Value, next: Next) {
         if src.is_empty() || self.watching.lock().expect("watching poisoned").live.contains_key(&src) {
             return;
@@ -1004,6 +1113,15 @@ impl Conn {
         let reader = AgentId::from(format!("{}>{}", self.client_id, target.id).as_str());
         let rx = Arc::new(tokio::sync::Mutex::new(self.kernel.ensure_inbox(&reader)));
         let ready = self.kernel.ensure_inbox(&reader);
+        if self.canvas {
+            let asked = match self.kernel.watch_as(&self.host, &target.id, reader.clone()).await {
+                Some(denial) => denial,
+                None => json!({"watching": target.id.as_str()}),
+            };
+            self.watched(src, target.id.clone(), reader, rx, ready, &fid, &asked).await;
+            drop(next);
+            return;
+        }
         let hand = json!({"type": "inbound_watch", "src": target.id.as_str(), "reader": reader.as_str()});
         let (c, r, s, f, t) = (Arc::clone(&self), reader.clone(), src.clone(), fid.clone(), target.id.clone());
         let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, None, move |out| async move {

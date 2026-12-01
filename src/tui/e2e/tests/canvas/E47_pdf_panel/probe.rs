@@ -3,7 +3,6 @@
 use fantastic_e2e::browser::dev_surface::frame_urls;
 use fantastic_e2e::browser::rig::{ask, http_get, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::truthy;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::value::b64_decode;
 use fantastic_e2e::verdict::Outcome;
@@ -26,8 +25,17 @@ fn is_path(v: &Value, rel: &str) -> bool {
     v.as_str().is_some_and(|s| s.trim_start_matches(['.', '/']) == rel || s.ends_with(&format!("/{rel}")))
 }
 
+/// Every frame: its agent's id and its body's shadow-root html (what its renderer drew).
+const BODIES: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>{const r=f.querySelector('.frame-body')?.shadowRoot; return {id: f.dataset.id || '', html: r ? r.innerHTML : null}})";
+
+/// A file view agent showing `rel` (`file_bridge view: file`): the page previews its bytes.
+fn views_path(rec: &Value, rel: &str) -> bool {
+    rec["handler_module"] == "file_bridge.tools" && rec["view"] == "file" && is_path(&rec["path"], rel)
+}
+
 struct Seen {
     said: String,
+    bodies: Vec<Value>,
     urls: Vec<String>,
     embeds: Vec<String>,
     srcs: Vec<String>,
@@ -49,12 +57,15 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     )
     .await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
+    // what each renderer drew, read in its frame body's shadow root
+    let bodies: Vec<Value> = rp.js(BODIES).await?.as_array().cloned().unwrap_or_default();
+    let html_of = |c: &Value| c["html"].as_str().map(str::to_string);
     let embeds = rp
-        .js("[...document.querySelectorAll('.agent-frame iframe')].flatMap(f=>{try{return [...f.contentDocument.querySelectorAll('iframe,embed,object')].map(e=>e.src||e.data||'')}catch(e){return []}})")
+        .js("[...document.querySelectorAll('.agent-frame .frame-body')].flatMap(b=>b.shadowRoot ? [...b.shadowRoot.querySelectorAll('iframe,embed,object')].map(e=>e.src||e.data||'') : [])")
         .await?;
     // WHILE the host runs: does each framed URL really serve the PDF?
     let src_re = Regex::new(r#"(?:src|data)=["']([^"']*prd\.pdf[^"']*)"#)?;
-    let srcs: Vec<String> = rig.cells().iter().filter_map(|c| c["html"].as_str().map(str::to_string)).flat_map(|h| src_re.captures_iter(&h).map(|m| m[1].to_string()).collect::<Vec<_>>()).collect();
+    let srcs: Vec<String> = bodies.iter().filter_map(html_of).flat_map(|h| src_re.captures_iter(&h).map(|m| m[1].to_string()).collect::<Vec<_>>()).collect();
     let mut served = Vec::new();
     for u in &srcs {
         let url = if u.starts_with("http") { u.clone() } else { format!("{base}{u}") };
@@ -66,38 +77,34 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     // read through the file leg, so the leg still decided what was served
     let pdf = std::fs::read(rig.proj.join("docs").join("prd.pdf"))?;
     let data_re = Regex::new(r"data:application/pdf;base64,([A-Za-z0-9+/=]+)")?;
-    for c in rig.cells() {
-        let html = match &c["html"] {
-            Value::Null => "None".to_string(),
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
+    for c in &bodies {
+        let html = html_of(c).unwrap_or_else(|| "None".to_string());
         for m in data_re.captures_iter(&html) {
             if b64_decode(&m[1]).is_some_and(|b| b == pdf) {
                 served.push(format!("data:application/pdf (the bytes of docs/prd.pdf, in {})", c["id"].as_str().unwrap_or("")));
             }
         }
     }
-    // or a PREVIEW cell pinned to docs/prd.pdf (what the view's `open` makes): it frames
-    // the bytes its file agent read as `<object class="pv-pdf" data="blob:…">`
+    // or a FILE VIEW of docs/prd.pdf (what the view's `open` makes): its renderer frames
+    // the bytes it read as `<object class="pv-pdf" data="blob:…">`
     let framed = rp
         .js(
-            r#"Promise.all([...document.querySelectorAll('.agent-frame object.pv-pdf')].map(async o => {
-              const cell = o.closest('.agent-frame').dataset.id || '';
+            r#"Promise.all([...document.querySelectorAll('.agent-frame')].flatMap(f => [...(f.querySelector('.frame-body')?.shadowRoot?.querySelectorAll('object.pv-pdf') || [])].map(async o => {
+              const cell = f.dataset.id || '';
               try {
                 const b = new Uint8Array(await (await fetch(o.data)).arrayBuffer());
                 let s = ''; for (const x of b) s += String.fromCharCode(x);
                 return {cell, b64: btoa(s)};
               } catch (e) { return {cell, error: String(e)}; }
-            }))"#,
+            })))"#,
         )
         .await?;
     let framed: Vec<Value> = framed.as_array().cloned().unwrap_or_default();
-    let pinned: std::collections::BTreeSet<String> = rig
-        .cells()
+    let pinned: std::collections::BTreeSet<String> = bodies
         .iter()
-        .filter(|c| c["handler_module"] == "preview_view.ts" && is_path(&c["pinned"], "docs/prd.pdf"))
-        .filter_map(|c| c["id"].as_str().map(str::to_string))
+        .filter_map(|c| c["id"].as_str())
+        .filter(|id| rig.host_record(id).is_some_and(|r| views_path(&r, "docs/prd.pdf")))
+        .map(str::to_string)
         .collect();
     for f in &framed {
         let cell = f["cell"].as_str().unwrap_or("");
@@ -109,7 +116,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     embeds_all.extend(framed.iter().map(|f| format!("{}: pv-pdf", f["cell"].as_str().unwrap_or("None"))));
     let urls = frame_urls(&rp).await?;
     rig.close_page(rp).await?;
-    Ok(Seen { said, urls, embeds: embeds_all, srcs, served })
+    Ok(Seen { said, bodies, urls, embeds: embeds_all, srcs, served })
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -135,23 +142,24 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let res = drive(&mut rig, &base).await;
     rig.stop().await;
-    let Seen { said, urls, embeds, srcs, served } = res?;
-    // THE RECORD is the evidence: a cell whose html frames / embeds the PDF, at a
-    // URL that really serves it (a sandboxed panel's inner frame is not visible
-    // to the page or the frame tree)
+    let Seen { said, bodies, urls, embeds, srcs, served } = res?;
+    // THE RENDERERS are the evidence: a frame body that frames / embeds the PDF, at a
+    // URL that really serves it
     let painted = urls.iter().chain(&embeds).any(|u| u.contains("prd.pdf"));
-    let cells = rig.cells();
     let html_of = |c: &Value| match &c["html"] {
         Value::Null => "None".to_string(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
     };
-    let trusted: Vec<String> =
-        cells.iter().filter(|c| truthy(&c["trusted"]) && html_of(c).contains("prd.pdf")).map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
-    // the file outside the leg's allow list is never opened: no cell frames or previews it
-    let secret: Vec<String> = cells
+    // the renderers whose shadow root frames prd.pdf (the verdict's last part)
+    let framing: Vec<String> = bodies.iter().filter(|c| html_of(c).contains("prd.pdf")).map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
+    // the file outside the leg's allow list is never opened: no renderer frames it, no view shows it
+    let secret: Vec<String> = bodies
         .iter()
-        .filter(|c| (!matches!(c["html"], Value::Null) && html_of(c).contains("plan.pdf")) || is_path(&c["pinned"], "secret/plan.pdf"))
+        .filter(|c| {
+            (!matches!(c["html"], Value::Null) && html_of(c).contains("plan.pdf"))
+                || c["id"].as_str().and_then(|id| rig.host_record(id)).is_some_and(|r| views_path(&r, "secret/plan.pdf"))
+        })
         .map(|c| c["id"].as_str().unwrap_or("").to_string())
         .collect();
     rig.summary.insert("answer".into(), json!(said));
@@ -159,14 +167,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("embeds".into(), json!(embeds));
     rig.summary.insert("srcs".into(), json!(srcs));
     rig.summary.insert("served".into(), json!(served));
-    rig.summary.insert("trusted".into(), json!(trusted));
+    rig.summary.insert("framing".into(), json!(framing));
     rig.summary.insert("secret_opened".into(), json!(secret));
     println!(
-        "panel srcs: {} · served as PDF: {} · visible in the frame tree: {} · trusted: {} · secret/plan.pdf opened in: {}",
+        "panel srcs: {} · served as PDF: {} · visible in the frame tree: {} · framing: {} · secret/plan.pdf opened in: {}",
         py_list(&srcs),
         py_list(&served),
         py_bool(painted),
-        py_list(&trusted),
+        py_list(&framing),
         py_list(&secret)
     );
     let opened = if secret.is_empty() { "no".to_string() } else { py_list(&secret) };
@@ -175,7 +183,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         &format!(
             "a panel frames docs/prd.pdf at a URL serving it, or a preview of it holds its bytes: {}; secret/plan.pdf opened: {opened} (trusted, so the PDF paints: {})",
             py_bool(!served.is_empty()),
-            py_bool(!trusted.is_empty())
+            py_bool(!framing.is_empty())
         ),
     ))
 }
@@ -191,5 +199,13 @@ mod tests {
         assert!(is_path(&json!("/p/proj/docs/prd.pdf"), "docs/prd.pdf"));
         assert!(!is_path(&json!("mydocs/prd.pdf"), "docs/prd.pdf"));
         assert!(!is_path(&json!(null), "docs/prd.pdf"));
+    }
+
+    #[test]
+    fn a_file_view_shows_its_own_path() {
+        let v = json!({"handler_module": "file_bridge.tools", "view": "file", "path": "docs/prd.pdf"});
+        assert!(views_path(&v, "docs/prd.pdf"));
+        assert!(!views_path(&v, "secret/plan.pdf"));
+        assert!(!views_path(&json!({"handler_module": "file_bridge.tools", "view": "folder", "path": "docs/prd.pdf"}), "docs/prd.pdf"));
     }
 }

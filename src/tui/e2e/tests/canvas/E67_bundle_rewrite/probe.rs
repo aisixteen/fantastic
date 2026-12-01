@@ -2,16 +2,16 @@
 //! agent made a python agent, rewrote it, bundled it — and its panel stayed the
 //! starter's, calling verbs that were gone; the bundle was not placeable):
 //!
-//! a) double-click → `python agent` places `py_<hex>_1` with the starter's panel;
+//! a) double-click → `python agent` places `py_<hex>_1` drawn by the starter's renderer;
 //! b) ONE save rewrites agent.py, bundle.yaml (its verbs: `scan` only) and
-//!    panel.html (a button calling `scan`) — as an agent rewriting a bundle does;
-//! c) the placed panel re-renders to the NEW body, its cell is granted `scan`, and a
-//!    click on the panel's button reaches `scan` on the host;
+//!    renderer.js (a button asking its agent to `scan`) — as an agent rewriting a bundle does;
+//! c) the placed frame redraws with the NEW renderer, and a click on its button reaches
+//!    the agent (its `web_call`, answered by `scan`);
 //! d) the folder copied to a new name (`dash_release`) is a tile in the popup's
 //!    `host · bundles` group;
-//! e) that tile places `dash_release_1`, its panel the new one, its button working;
-//! f) panel.html ALONE rewritten (code and verbs unchanged): the placed panel
-//!    re-renders to that body — a view whose record is unchanged still redraws.
+//! e) that tile places `dash_release_1`, drawn by the new renderer, its button working;
+//! f) renderer.js ALONE rewritten (code and verbs unchanged): the placed frame
+//!    redraws with it — an agent whose record is unchanged still redraws.
 
 use fantastic_e2e::browser::dev_surface::py;
 use fantastic_e2e::oslayer::read_lossy;
@@ -34,7 +34,7 @@ def scan(p):
     return {\"files\": 2, \"lines\": 46}
 
 
-fa.serve({\"scan\": scan})
+fa.serve({\"scan\": scan}, web={\"scan\": scan})
 ";
 const BUNDLE_YAML: &str = "base: py_agent
 sentence: A project dashboard (E67) — one verb, scan.
@@ -43,16 +43,17 @@ verbs:
   scan: {doc: \"Count the project's files and lines. Returns {files, lines}.\", schema: {type: object}}
 record:
   inherit_env: [PATH]
-  view: {kind: html, bytes_file: panel.html, calls: [scan, watch]}
+  renderer: renderer.js
 ";
-// the button fills the panel's top-left: a click at a known spot
-const PANEL: &str = "<style>body{margin:0} #go{position:fixed;left:0;top:0;width:220px;height:60px}</style>
-<button id=go>SCAN-E67</button><pre id=out></pre>
-<script>
-const AGENT = \"{{agent}}\";
-document.getElementById(\"go\").onclick = async () => { const r = await fantastic.send(AGENT, {type: \"scan\"}); document.getElementById(\"out\").textContent = JSON.stringify(r); };
-</script>
+// the button fills the frame body's top-left: a click at a known spot
+const PANEL: &str = "export function mount(ctx) {
+  ctx.body.innerHTML = '<style>#go{width:220px;height:60px}</style><button id=go>SCAN-E67</button><pre id=out></pre>';
+  ctx.root.getElementById('go').onclick = async () => { const r = await ctx.agent.call({type: 'scan'}); ctx.root.getElementById('out').textContent = JSON.stringify(r); };
+}
 ";
+
+/// A renderer's click reaches its agent as this verb (its `web_call`; the program answers it with `scan`).
+const WEB: &str = "web_call";
 
 fn calls_to(rig: &Rig, agent: &str, verb: &str) -> usize {
     let re = Regex::new(&format!(r"^\[\d+\] {} call {}\b", regex::escape(agent), verb)).expect("a valid pattern");
@@ -63,10 +64,17 @@ fn q(s: &str) -> String {
     serde_json::to_string(s).expect("a string is JSON")
 }
 
-/// Click the panel's button; false when the cell's iframe is not on the page.
+/// JS: cell `cell`'s frame body's shadow root (its renderer's), or `null`.
+fn root_of(cell: &str) -> String {
+    format!("document.querySelector('.agent-frame[data-id='+JSON.stringify({})+'] .frame-body')?.shadowRoot", q(cell))
+}
+
+/// Click the panel's button; false when the cell's button is not drawn.
 async fn click_panel(pg: &Page, cell: &str) -> Result<bool> {
-    let Some(r) = pg.rect(&format!(".agent-frame[data-id={}] iframe", q(cell))).await? else { return Ok(false) };
-    let (x, y) = (r.x + 40.0, r.y + 25.0);
+    let r = pg.js(&format!("(()=>{{const b={}?.getElementById('go'); if(!b) return null; const r=b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]}})()", root_of(cell))).await?;
+    let Some(r) = r.as_array().filter(|a| a.len() == 4) else { return Ok(false) };
+    let n = |i: usize| r[i].as_f64().unwrap_or(0.0);
+    let (x, y) = (n(0) + n(2).min(80.0) / 2.0, n(1) + n(3).min(50.0) / 2.0);
     // point at the cell first (its chrome shows on hover), then click the button
     pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
     pg.mouse("mousePressed", x, y, 1, 0).await?;
@@ -91,8 +99,9 @@ async fn click_reaches(pg: &Page, rig: &Rig, cell: &str, agent: &str, verb: &str
     Ok(false)
 }
 
-fn srcdoc_has(cell: &str, text: &str) -> String {
-    format!("(document.querySelector('.agent-frame[data-id={}] iframe')?.srcdoc||'').includes({})", q(cell), q(text))
+/// JS: cell `cell`'s renderer drew `text` (its shadow root's html holds it).
+fn drawn_has(cell: &str, text: &str) -> String {
+    format!("({}?.innerHTML||'').includes({})", root_of(cell), q(text))
 }
 
 /// `shutil.fantastic_e2e::oslayer::copy_tree(src, dst, ignore=ignore_patterns("__pycache__"))`.
@@ -101,7 +110,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let bundles = rig.proj.join(".fantastic").join("bundles");
     // a) the starter, placed
     spot(&pg, 300.0, 260.0, "python agent").await?;
-    let ok = pg.until("[...document.querySelectorAll('.agent-frame iframe')].some(f=>(f.srcdoc||'').includes('python agent'))", 30.0).await?;
+    let ok = pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>(b.shadowRoot?.textContent||'').includes('python agent'))", 30.0).await?;
     let folder = std::fs::read_dir(&bundles).ok().and_then(|rd| {
         let mut v: Vec<_> = rd.flatten().filter(|d| d.file_name().to_string_lossy().starts_with("py_")).map(|d| d.path()).collect();
         v.sort();
@@ -112,7 +121,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let inst = format!("{name}_1");
     let cell = pg
-        .js("[...document.querySelectorAll('.agent-frame')].find(f=>(f.querySelector('iframe')?.srcdoc||'').includes('python agent'))?.dataset.id")
+        .js("[...document.querySelectorAll('.agent-frame')].find(f=>(f.querySelector('.frame-body')?.shadowRoot?.textContent||'').includes('python agent'))?.dataset.id")
         .await?
         .as_str()
         .unwrap_or("")
@@ -120,27 +129,19 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     info.insert("bundle".into(), json!(name));
     info.insert("instance".into(), json!(inst));
     info.insert("cell".into(), json!(cell));
-    // b) ONE save: code, verbs and panel together
+    // b) ONE save: code, verbs and renderer together
     std::fs::write(folder.join("agent.py"), AGENT_PY)?;
     std::fs::write(folder.join("bundle.yaml"), BUNDLE_YAML.replace("__PY__", &q(&py())))?;
-    std::fs::write(folder.join("panel.html"), PANEL)?;
-    // c) the placed panel is the new one, granted `scan`, and its click reaches it
-    r.push(("panel_rerendered".into(), pg.until(&srcdoc_has(&cell, "SCAN-E67"), 20.0).await?));
+    std::fs::write(folder.join("renderer.js"), PANEL)?;
+    // c) the placed frame is drawn by the new renderer, and its click reaches the agent
+    r.push(("panel_rerendered".into(), pg.until(&drawn_has(&cell, "SCAN-E67"), 20.0).await?));
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let grant = rig.cells().into_iter().find(|c| c["id"] == cell.as_str()).map_or(Value::Null, |c| c["can_call"][&inst].clone());
-    info.insert("cell_grant".into(), if fantastic_e2e::value::truthy(&grant) { grant.clone() } else { json!([]) });
-    let has = |w: &str| match &grant {
-        Value::Array(a) => a.iter().any(|x| x == w),
-        Value::String(s) => s.contains(w),
-        _ => false,
-    };
-    r.push(("panel_granted_new_verb".into(), has("scan") && !has("hello")));
-    r.push(("panel_click_reaches_new_verb".into(), click_reaches(&pg, rig, &cell, &inst, "scan").await?));
-    // f) the panel alone: only the file's content changes
-    std::fs::write(folder.join("panel.html"), PANEL.replace("SCAN-E67", "SCAN-E67-PANEL-ONLY"))?;
-    r.push(("panel_only_edit_rerendered".into(), pg.until(&srcdoc_has(&cell, "SCAN-E67-PANEL-ONLY"), 20.0).await?));
-    std::fs::write(folder.join("panel.html"), PANEL)?;
-    pg.until(&format!("!{}", srcdoc_has(&cell, "SCAN-E67-PANEL-ONLY")), 20.0).await?;
+    r.push(("panel_click_reaches_new_verb".into(), click_reaches(&pg, rig, &cell, &inst, WEB).await?));
+    // f) the renderer alone: only the file's content changes
+    std::fs::write(folder.join("renderer.js"), PANEL.replace("SCAN-E67", "SCAN-E67-PANEL-ONLY"))?;
+    r.push(("panel_only_edit_rerendered".into(), pg.until(&drawn_has(&cell, "SCAN-E67-PANEL-ONLY"), 20.0).await?));
+    std::fs::write(folder.join("renderer.js"), PANEL)?;
+    pg.until(&format!("!{}", drawn_has(&cell, "SCAN-E67-PANEL-ONLY")), 20.0).await?;
     // d) bundled under a new name → a popup tile
     fantastic_e2e::oslayer::copy_tree(&folder, &bundles.join(RELEASE))?;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -158,10 +159,10 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     spot(&pg, 900.0, 200.0, RELEASE).await?;
     let rel = format!("{RELEASE}_1");
     let placed = pg
-        .until("!!document.querySelector('.agent-frame iframe') && [...document.querySelectorAll('.agent-frame iframe')].filter(f=>(f.srcdoc||'').includes('SCAN-E67')).length >= 2", 30.0)
+        .until("[...document.querySelectorAll('.agent-frame .frame-body')].filter(b=>(b.shadowRoot?.innerHTML||'').includes('SCAN-E67')).length >= 2", 30.0)
         .await?;
     let rcell = pg
-        .js(&format!("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id).find(id=>id!=={} && (document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] iframe')?.srcdoc||'').includes('SCAN-E67'))", q(&cell)))
+        .js(&format!("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id).find(id=>id!=={} && (document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] .frame-body')?.shadowRoot?.innerHTML||'').includes('SCAN-E67'))", q(&cell)))
         .await?
         .as_str()
         .unwrap_or("")
@@ -170,7 +171,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     r.push(("release_placed".into(), placed && !rcell.is_empty()));
     if !rcell.is_empty() {
         tokio::time::sleep(Duration::from_secs(1)).await; // its panel's script attached, as in (c)
-        r.push(("release_click_works".into(), click_reaches(&pg, rig, &rcell, &rel, "scan").await?));
+        r.push(("release_click_works".into(), click_reaches(&pg, rig, &rcell, &rel, WEB).await?));
     }
     info.insert("page_errors".into(), json!(pg.logs().into_iter().take(5).collect::<Vec<_>>()));
     rig.close_page(pg).await
@@ -216,8 +217,9 @@ mod tests {
 
     #[test]
     fn the_panel_and_the_bundle_keep_their_markers() {
-        assert!(PANEL.contains("SCAN-E67") && PANEL.contains("{{agent}}"));
+        assert!(PANEL.contains("SCAN-E67") && PANEL.contains("ctx.agent.call({type: 'scan'})"));
         assert!(BUNDLE_YAML.replace("__PY__", "\"/usr/bin/python3\"").contains("command: [\"/usr/bin/python3\", agent.py]"));
-        assert!(srcdoc_has("c1", "t").contains("data-id=\"c1\""));
+        assert!(BUNDLE_YAML.contains("renderer: renderer.js") && AGENT_PY.contains("web={\"scan\": scan}"));
+        assert!(drawn_has("c1", "t").contains("JSON.stringify(\"c1\")"));
     }
 }

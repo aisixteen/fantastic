@@ -1,0 +1,835 @@
+// THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. A plain
+// ES module the page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives
+// in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reaches the chat only through
+// the chat's `web_call` (`ctx.agent.call`): the chat's own verbs (reflect, history, rows, status,
+// send, stop, context_clear) and the questions it asked the person (inquiries, answer_inquiry),
+// which the chat sends on to `user` as itself. It hears the chat's events with `ctx.agent.on`.
+// An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
+
+var STYLE = `
+*{box-sizing:border-box}
+:host{display:block;height:100%;container-type:inline-size}
+.view{height:100%;margin:0}
+.view{--pad:max(24px, calc((100% - 780px) / 2));display:flex;flex-direction:column;min-height:0;overflow:hidden;background:transparent;color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans)}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
+.head{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:14px var(--pad);border-bottom:1px solid var(--fc-color-line-button)}
+.avatar{position:relative;flex:none;width:44px;height:44px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);display:flex;align-items:center;justify-content:center}
+.avatar .face{display:block;width:28px;height:auto}
+.badge{position:absolute;right:-5px;bottom:-5px;width:18px;height:18px;border-radius:var(--fc-radius-pill);box-shadow:0 0 0 2px var(--fc-color-surface-raised);background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on);font:700 11px/18px var(--fc-font-family-sans);text-align:center}
+.badge[hidden]{display:none}
+.badge[data-state=asks]{background:var(--fc-color-status-warn)}
+.badge[data-state=failed]{background:var(--fc-color-status-error)}
+.badge[data-state=done]{background:var(--fc-color-status-ok)}
+.badge[data-state=working]{background:transparent;border:2px solid var(--fc-color-line-strong);border-top-color:var(--fc-color-accent-base);animation:spin 900ms linear infinite}
+.titles{flex:1 1 160px;min-width:0;display:flex;flex-direction:column;gap:3px}
+.titles .line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.head .name{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.state{font-size:11px;font-weight:600;line-height:18px;padding:0 8px;border-radius:var(--fc-radius-pill);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.state[hidden]{display:none}
+.state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
+.state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
+.head .stop{height:36px;padding:0 14px;border:1px solid var(--fc-color-status-error-line);border-radius:var(--fc-radius-card);background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error);font-weight:600}
+.head .stop[hidden]{display:none}
+.dialog{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:16px var(--pad) 18px;line-height:1.55}
+.who{display:flex;flex-direction:column;gap:3px;max-width:85%}
+.who.user{align-self:flex-end;align-items:flex-end}
+.who.assistant{align-self:flex-start;align-items:flex-start}
+.meta{font:11px/1.4 var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
+.earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
+.earlier[hidden]{display:none}
+.earlier:disabled{opacity:.5;cursor:default}
+.msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;word-wrap:break-word;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
+.msg code{font:12px var(--fc-font-family-mono);padding:1px 5px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well)}
+.who.user .msg{background:var(--fc-color-surface-bubble-user)}
+.msg.not-sent{opacity:.5;text-decoration:line-through}
+.who.queued{max-width:100%;opacity:.6;font-style:italic}
+.queue{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 var(--pad)}
+.queue:empty{display:none}
+.notice{align-self:center;max-width:92%;padding:3px 10px;border-radius:var(--fc-radius-pill);font-size:12px;color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);text-align:center;white-space:pre-wrap}
+.notice.warn{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface)}
+.notice.error{color:var(--fc-color-status-error);box-shadow:inset 0 0 0 1px var(--fc-color-status-error)}
+.notice.report{align-self:stretch;text-align:left;border-radius:var(--fc-radius-card);font:11.5px/1.45 var(--fc-font-family-mono)}
+details.tools,details.think{align-self:flex-start;width:85%;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-code);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);font-size:12px}
+details.tools>summary,details.think>summary{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;cursor:pointer;list-style:none;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+details.tools>summary::-webkit-details-marker,details.think>summary::-webkit-details-marker{display:none}
+details.tools>summary::before,details.think>summary::before{content:"";flex:none;width:6px;height:6px;margin:0 3px 0 1px;border-right:1.5px solid var(--fc-color-text-subtle);border-bottom:1.5px solid var(--fc-color-text-subtle);transform:rotate(45deg);transition:transform 120ms var(--fc-easing-in-out)}
+details.tools:not([open])>summary::before,details.think:not([open])>summary::before{transform:rotate(-45deg)}
+details.tools .n{font-weight:500;flex:none}
+details.tools .verbs{flex:1;min-width:0;font-family:var(--fc-font-family-mono);color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis}
+details.think>summary{font-style:italic;color:var(--fc-color-text-muted)}
+details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
+.think .body{padding:0 12px 10px;white-space:pre-wrap;color:var(--fc-color-text-muted);max-height:320px;overflow:auto}
+.call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint)}
+.call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
+.call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
+.call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+.card{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
+.card .ch{display:flex;align-items:center;gap:8px}
+.card .cb{max-height:1200px;overflow:auto}
+.card .k{font:600 10.5px var(--fc-font-family-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fc-color-text-subtle)}
+.card .id{font:12px var(--fc-font-family-mono)}
+.inq{align-self:stretch;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
+.inq .k{font:600 11px var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
+.inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap}
+.inq .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.inq button{min-height:40px;padding:0 14px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-size:13px;font-weight:500}
+.inq button.primary{background:var(--fc-color-status-warn);border-color:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on);font-weight:600}
+.inq .free{flex:1 1 100%;display:flex;align-items:center;gap:6px;min-width:0;padding:4px 4px 4px 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised)}
+.inq .free:focus-within{box-shadow:var(--fc-shadow-focus)}
+.inq .free input[type=text]{flex:1;min-width:0;height:32px;padding:0;border:0;outline:none;background:transparent;font:inherit;color:inherit}
+.inq .free button{min-height:32px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-control);background:var(--fc-color-surface-raised);font-weight:500}
+.inq .st{font-size:12px;color:var(--fc-color-status-warn-muted)}
+.inq.answered{opacity:.75}
+.foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:2px var(--pad);font:11px var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
+.foot .clear{border:0;background:transparent;color:var(--fc-color-text-subtle);padding:2px 8px;border-radius:var(--fc-radius-control)}
+.foot .clear:hover{background:var(--fc-color-surface-button)}
+.input{flex:none;padding:0 var(--pad) 16px}
+.field{display:flex;align-items:flex-end;gap:8px;padding:4px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-field);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.field:focus-within{box-shadow:var(--fc-shadow-focus)}
+.field textarea{flex:1;min-width:0;min-height:36px;max-height:140px;resize:none;padding:8px 8px;border:0;outline:none;background:transparent;font:inherit;color:inherit}
+.field .send{flex:none;height:36px;padding:0 16px;border:0;border-radius:var(--fc-radius-card);background:var(--fc-color-accent-deep);color:var(--fc-color-accent-on);font-weight:600}
+.field .send:hover{background:var(--fc-color-accent-deep-hover)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@container (max-width:520px){
+.view{--pad:16px;font-size:15px}
+.head{flex-wrap:nowrap;gap:12px;padding:10px 12px 10px 16px}
+.avatar{width:38px;height:38px}
+.avatar .face{width:24px}
+.badge{width:16px;height:16px;line-height:16px;right:-4px;bottom:-4px}
+.titles{flex:1 1 0;gap:0}
+.titles .line{flex-direction:column;align-items:flex-start;gap:0}
+.head .name{font-size:16px;line-height:1.3;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.state{padding:0;font-size:13px;font-weight:400;line-height:1.3;background:none;box-shadow:none!important}
+.state[data-state=asks]{background:none}
+.state[data-state=failed]{background:none}
+.head .stop{height:36px}
+.field .send{width:44px;height:44px;padding:0;font-size:0}
+.field .send::before{content:"↑";font-size:22px;line-height:1}
+.field textarea{min-height:44px;font-size:16px}
+details.tools>summary,details.think>summary{min-height:40px}
+.inq .q{font-size:16px}
+.inq .row{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+.inq .free{flex:none}
+.inq button{min-height:44px;text-align:left}
+.inq .row>button{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.inq .row>button::after{content:"›";color:var(--fc-color-text-subtle);font-size:18px}
+.inq .row>button.primary::after{color:inherit}
+.inq .free{padding:4px 4px 4px 12px}
+.inq .free input[type=text]{height:44px;font-size:16px}
+.inq .free button{min-height:44px;text-align:center}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+`;
+
+var MARKUP = `
+<div class="head">
+<div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-state="idle" hidden></span></div>
+<div class="titles"><div class="line"><h1 class="name" id="name"></h1><span class="state" id="state" data-state="idle" hidden></span></div></div>
+<button class="stop" id="stop" type="button" hidden>Stop</button>
+</div>
+<div class="dialog" id="dialog"><button class="earlier" id="earlier" type="button" hidden></button></div>
+<div class="queue" id="queue"></div>
+<div class="foot"><span></span><button class="clear" id="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
+<div class="input"><div class="field"><textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="send" id="send" type="button" aria-label="Send">Send</button></div></div>
+`;
+
+// pure
+var FROM = /^\[from ([^\]\s·]+)[^\]]*\]\s*/;
+var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
+var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
+var CALLS = /<call\b[^>]*>[\s\S]*?<\/call>/g;
+var OPEN_CALL = /<call\b[\s\S]*$/;
+var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
+var CALL_HEAD = /<call name="([^"]+)">(?:[\s\S]*?<target_id>([^<]*)<\/target_id>)?(?:[\s\S]*?<type>([^<]*)<\/type>)?/;
+var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
+var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
+var ANSWER = /^\[reply to \d+ · user inquiry[^\]]*\]\s*<answer>([\s\S]*?)(?:<\/answer>|$)/;
+var MALFORMED = "[malformed call — nothing ran]";
+
+function words(t) { return t.replace(THINK, "").replace(CALLS, "").replace(OPEN_CALL, "").trim(); }
+// "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text
+function parseFrom(text) {
+  var m = FROM.exec(text);
+  return m ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
+}
+// a stored person message, as shown: setup block, spot and sender header taken off
+function personText(text) {
+  var spot = SPOT.exec(text);
+  var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
+  var f = parseFrom(t);
+  // the person's answer to an inquiry arrives as a message: it shows as the answer itself
+  var a = ANSWER.exec(f.text);
+  return a ? { sender: f.sender, text: a[1].trim() } : f;
+}
+function monitorOf(text) {
+  var f = parseFrom(text);
+  if (f.sender === "") return null;
+  var m = MONITOR_HEAD.exec(f.text);
+  if (!m) return null;
+  return { tag: "monitor " + m[1] + " · job " + m[2] + (m[5] ? ' "' + m[5] + '"' : "") + (m[6] ? " · ended" : ""), lines: f.text.slice(m[0].length).replace(/\s+$/, "") };
+}
+// the calls a text makes: one entry each (a cut-off call head still counts one)
+function callsOf(text) {
+  var calls = [];
+  (text.match(CALLS) || []).forEach(function (blk) {
+    var b = CALL_HEAD.exec(blk);
+    if (b) calls.push({ target: b[2] || b[1], verb: b[3] || "", args: blk });
+  });
+  var c = calls.length === 0 ? CALL_HEAD.exec(text) : null;
+  if (c) calls.push({ target: c[2] || c[1], verb: c[3] || "", args: text });
+  return calls;
+}
+// a row that is a tool call (assistant, calls only) or its replies (the next user message: one or several `[reply to …]`)
+function toolOf(role, text) {
+  if (role === "assistant" && words(text) === "") {
+    var calls = callsOf(text);
+    if (calls.length > 0) return { calls: calls };
+  }
+  if (role === "user" && REPLY_HEAD.test(text)) {
+    var replies = [];
+    text.split(/(?=\[reply to \d+ · )/).forEach(function (part) {
+      var r = REPLY_HEAD.exec(part);
+      if (r) replies.push({ label: r[1], text: part.replace(/\s+$/, "") });
+    });
+    return { replies: replies };
+  }
+  return null;
+}
+function newGroup() { return { kind: "tools", calls: [] }; }
+function addTool(g, t) {
+  if (t.calls) { t.calls.forEach(function (c) { g.calls.push({ id: "", target: c.target, verb: c.verb, args: c.args, reply: null }); }); return; }
+  t.replies.forEach(function (rp) {
+    var open = null;
+    for (var i = 0; i < g.calls.length; i++) if (g.calls[i].reply === null) { open = g.calls[i]; break; }
+    if (open) open.reply = rp.text;
+    else g.calls.push({ id: "", target: "", verb: rp.label, args: "", reply: rp.text });
+  });
+}
+function groupTitle(g) {
+  var verbs = [];
+  g.calls.forEach(function (c) { var v = c.verb || c.target; if (v && verbs.indexOf(v) < 0) verbs.push(v); });
+  var n = g.calls.length;
+  return { n: n + " tool call" + (n === 1 ? "" : "s"), verbs: verbs.join(", ") };
+}
+// the agents on show: an embed row puts a name card in its place, a later unembed takes it out
+function cardRows(rows) {
+  var out = {};
+  rows.forEach(function (m) {
+    if ((m.kind !== "embed" && m.kind !== "unembed") || typeof m.head !== "string") return;
+    if (m.kind === "embed" && typeof m.id === "number") out[m.head] = m.id; else delete out[m.head];
+  });
+  return out;
+}
+// a run of consecutive reports with one head is the first with repeat: n
+function collapseReports(rows) {
+  var out = [];
+  rows.forEach(function (m) {
+    var last = out[out.length - 1];
+    var rep = typeof m.head === "string" && m.head.indexOf(MALFORMED) >= 0;
+    if (rep && last && typeof last.head === "string" && last.head === m.head) { last.repeat = (last.repeat || 1) + 1; return; }
+    out.push(Object.assign({}, m));
+  });
+  return out;
+}
+// the phases that end a call, or come outside one (`paused`, `idle`): nothing of it runs any more
+var ENDS = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
+function endsCall(phase) { return ENDS[phase] === 1; }
+// a call that ended with one of these reasons is not a failure
+var CALM = { "": 1, ok: 1 };
+// the agent's state, as the header shows it: working while a call runs, asks you while an
+// inquiry is open, failed when the last call ended with a failure reason, done after a good one
+function stateOf(phase, reason, asks) {
+  if (asks > 0) return "asks";
+  if (phase === "thinking" || phase === "streaming" || phase === "tool_calling") return "working";
+  if (!CALM[reason || ""]) return "failed";
+  return reason === "ok" ? "done" : "idle";
+}
+// the word for a running call, as the tree shows it
+function phaseWord(phase) {
+  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "tool_calling" ? "using tools" : "";
+}
+// "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
+function inquiryAge(ts, nowMs) {
+  if (typeof ts !== "number" || !(ts > 0)) return "";
+  var min = Math.floor((nowMs / 1000 - ts) / 60);
+  if (min < 1) return "just now";
+  return min < 60 ? min + " min" : Math.floor(min / 60) + " h";
+}
+// the chat's latest line (`line_summary {text, ts}`, `ts` in seconds) while it is recent, else ""
+// (the head then shows the call state, as without a line)
+var RECENT_SECS = 600;
+function lineShown(line, nowMs) {
+  if (!line || typeof line.text !== "string" || typeof line.ts !== "number") return "";
+  return nowMs / 1000 - line.ts <= RECENT_SECS ? line.text.replace(/\s+/g, " ").trim() : "";
+}
+// the meta line over a message from another agent
+function metaOf(sender, name) { return sender && sender !== "user" ? sender + " to " + name : ""; }
+// `code` spans of a text, in order: [{text, code}]
+function codeSpans(text) {
+  var out = [], re = /`([^`\n]+)`/g, at = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > at) out.push({ text: text.slice(at, m.index), code: false });
+    out.push({ text: m[1], code: true });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), code: false });
+  return out;
+}
+// a digest cuts a long message at 120 characters; the loaded head holds it whole
+var CUT = 120;
+function bodyOf(m, texts) {
+  var head = typeof m.head === "string" ? m.head : "";
+  var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
+  return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
+}
+// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order
+function shapeRows(rows, thoughts, texts) {
+  var out = [];
+  var group = null;
+  var shown = cardRows(rows);
+  collapseReports(rows).forEach(function (m) {
+    var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
+    if (kind === "embed" || kind === "unembed") {
+      group = null;
+      if (kind === "embed" && shown[head] === m.id) out.push({ kind: "card", agent: head });
+      return;
+    }
+    var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
+    var tool = kind === "notice" ? null : toolOf(role, head);
+    if (tool) {
+      if (!group) { group = newGroup(); out.push(group); }
+      addTool(group, tool);
+      return;
+    }
+    group = null;
+    if (t) out.push({ kind: "think", text: t.text, cut: t.cut || 0 });
+    var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
+    if (bad >= 0) { out.push({ kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
+    if (kind === "notice") return;
+    var mon = role === "user" ? monitorOf(head) : null;
+    if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
+    if (role === "user") {
+      var p = personText(head);
+      out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
+    } else {
+      var w = words(head);
+      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w });
+      // the calls written in the same message are a run of their own, after its words
+      var written = w !== "" ? callsOf(head).filter(function (c) { return c.target !== "done"; }) : [];
+      if (written.length > 0) { group = newGroup(); out.push(group); addTool(group, { calls: written }); }
+    }
+  });
+  return out;
+}
+// the newest `keep` history rows, oldest first, over every page (`next` is the cursor)
+async function historyTail(call, keep) {
+  keep = keep || 300;
+  var win = [], bytes = 0, lastId = 0, seen = 0, args = { type: "history" };
+  for (var page = 0; page < 1000; page++) {
+    var r = await call(args);
+    if (r === null || r === undefined) break;
+    var rows = Array.isArray(r.rows) ? r.rows : [];
+    seen += rows.length;
+    rows.forEach(function (m) {
+      if (typeof m.bytes === "number") bytes += m.bytes;
+      if (typeof m.id === "number") lastId = Math.max(lastId, m.id);
+    });
+    win = win.concat(rows);
+    if (win.length > keep) win = win.slice(win.length - keep);
+    if (typeof r.next !== "number") break;
+    args = { type: "history", after: r.next };
+  }
+  return { rows: win, bytes: bytes, lastId: lastId, earlier: seen - win.length };
+}
+// the loaded head (the `rows` verb), from its first row, following `next`
+async function readHead(call, pageSize) {
+  var out = [], after;
+  for (var page = 0; page < 20; page++) {
+    var args = { type: "rows", limit: pageSize || 200 };
+    if (after !== undefined) args.after = after;
+    var r = await call(args);
+    var got = r && Array.isArray(r.rows) ? r.rows : [];
+    out = out.concat(got);
+    if (!r || r.next === null || r.next === undefined) break;
+    after = r.next;
+  }
+  return out;
+}
+// the thoughts kept on rows: id -> {text, cut}
+function thoughtsOf(rows) {
+  var out = new Map();
+  rows.forEach(function (x) {
+    if (typeof x.id === "number" && typeof x.thinking === "string") out.set(x.id, { text: x.thinking, cut: typeof x.thinking_cut === "number" ? x.thinking_cut : 0 });
+  });
+  return out;
+}
+// the whole texts of rows: id -> text
+function textsOf(rows) {
+  var out = new Map();
+  rows.forEach(function (x) { if (typeof x.id === "number" && typeof x.content === "string") out.set(x.id, x.content); });
+  return out;
+}
+// end pure
+
+export function mount(ctx) {
+  var style = document.createElement("style");
+  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
+  ctx.root.appendChild(style);
+  ctx.body.innerHTML = MARKUP;
+
+  var AGENT = ctx.id;
+  var me = "web_" + Math.random().toString(36).slice(2, 10);
+  var $ = function (id) { return ctx.root.getElementById(id); };
+  var dialog = $("dialog"), queue = $("queue"), text = $("text");
+  var s = function (d, k) { return d && typeof d[k] === "string" ? d[k] : ""; };
+  var o = function (d, k) { return d && d[k] !== null && typeof d[k] === "object" ? d[k] : {}; };
+  // THE ONE WAY OUT: the chat's own `web_call` (its verbs, and the questions it asked the person)
+  var call = function (p) { return ctx.agent.call(p); };
+  var el = function (tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+
+  var pinned = true;
+  dialog.addEventListener("scroll", function () { pinned = dialog.scrollHeight - dialog.scrollTop - dialog.clientHeight < 48; });
+  var follower = new MutationObserver(function () { if (pinned) dialog.scrollTop = dialog.scrollHeight; });
+  follower.observe(dialog, { childList: true, subtree: true, characterData: true });
+
+  var tail = null; // the open tool group: {g, box}
+  function push(node) { tail = null; dialog.appendChild(node); return node; }
+  function notice(txt, cls) { return push(el("div", "notice" + (cls ? " " + cls : ""), txt)); }
+  var title = AGENT; // the agent's shown name, once reflect has answered
+  // a message's words: `code` spans of an agent's text become chips; the text itself stays whole
+  function fill(node, txt, role) {
+    node.textContent = "";
+    if (role !== "assistant") { node.textContent = txt; return; }
+    codeSpans(txt).forEach(function (sp) { node.append(sp.code ? el("code", "", sp.text) : document.createTextNode(sp.text)); });
+  }
+  function bubble(role, txt, sender) {
+    var w = el("div", "who " + role), m = el("div", "msg");
+    if (sender) w.appendChild(el("div", "meta", sender));
+    fill(m, txt, role);
+    w.appendChild(m);
+    return w;
+  }
+
+  function drawGroup(t) {
+    var title = groupTitle(t.g);
+    t.sum.textContent = "";
+    t.sum.append(el("span", "n", title.n), el("span", "verbs", title.verbs));
+    t.body.textContent = "";
+    t.g.calls.forEach(function (c) {
+      var row = el("div", "call");
+      row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
+      if (c.args) row.appendChild(el("pre", "", c.args));
+      if (c.reply !== null) row.appendChild(el("pre", "", c.reply));
+      t.body.appendChild(row);
+    });
+  }
+  function groupEl(g) {
+    var box = el("details", "tools"), sum = el("summary"), body = el("div");
+    box.append(sum, body);
+    var t = { g: g, box: box, sum: sum, body: body };
+    drawGroup(t);
+    return t;
+  }
+  function openGroup() {
+    if (tail) return tail;
+    var t = groupEl(newGroup());
+    dialog.appendChild(t.box);
+    tail = t;
+    return t;
+  }
+  function thinkEl(txt, cut) {
+    var d = el("details", "think");
+    d.append(el("summary", "", "thought · " + txt.length + " chars" + (cut > 0 ? " (+" + cut + " cut)" : "")), el("div", "body", txt));
+    return d;
+  }
+  // a CARD: the embedded agent drawn by its own renderer, mounted by the page (`ctx.page.mount`)
+  var mounted = new Map(); // card element -> its unmount
+  function cardEl(agent) {
+    var c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
+    c.dataset.agent = agent;
+    head.append(el("span", "k", "embedded"), el("span", "id", agent));
+    c.append(head, cb);
+    try { mounted.set(c, ctx.page.mount(agent, cb)); } catch (e) { cb.append(el("div", "notice error", "✕ " + (e && e.message ? e.message : e))); }
+    return c;
+  }
+  // the cards inside `node` (or `node` itself) leave: each one's renderer unmounts
+  function release(node) {
+    mounted.forEach(function (off, c) {
+      if (c !== node && !node.contains(c)) return;
+      mounted.delete(c);
+      try { if (typeof off === "function") off(); } catch (e) {}
+    });
+  }
+  function drawItems(items) {
+    items.forEach(function (it) {
+      if (it.kind === "tools") { var t = groupEl(it); tail = null; dialog.appendChild(t.box); }
+      else if (it.kind === "think") push(thinkEl(it.text, it.cut));
+      else if (it.kind === "card") push(cardEl(it.agent));
+      else if (it.kind === "report") notice(it.text, "report warn");
+      else if (it.kind === "monitor") { var b = bubble("assistant", it.text, it.tag); push(b); }
+      else push(bubble(it.role, it.text, metaOf(it.sender, title)));
+    });
+  }
+
+  // THE CALLS: this view's own (sent from here) and every other one of the agent (the
+  // terminal, another page, another agent) — one model, many view-models
+  var pending = []; // my queued sends: {el, sendId}
+  var inflight = null;
+  var drafts = {};
+  var anyRunning = false; // a call of the agent runs, whoever made it (its `status` says)
+  function busy() { return inflight !== null || pending.length > 0 || anyRunning; }
+  function refresh() { $("stop").hidden = !busy(); }
+  var curPhase = "idle", lastReason = "", asks = 0, askTs = 0, curLine = null;
+  function phase(p, reason) {
+    curPhase = p;
+    if (reason !== undefined) lastReason = reason;
+    drawState();
+  }
+  // the header's state: the badge on the avatar and the pill by the name — the pill shows the
+  // chat's latest line while it is recent, else the call state
+  function drawState() {
+    var st = stateOf(curPhase, lastReason, asks);
+    var badge = $("badge"), pill = $("state");
+    var glyph = { asks: "?", failed: "×", done: "✓" }[st] || "";
+    badge.dataset.state = st;
+    badge.textContent = glyph;
+    badge.hidden = st === "idle";
+    var line = lineShown(curLine, Date.now());
+    var label = line !== "" ? line : st === "asks" ? "asks you" + (inquiryAge(askTs, Date.now()) ? " · " + inquiryAge(askTs, Date.now()) : "") : st === "working" ? phaseWord(curPhase) : st === "failed" ? "failed · " + lastReason : "";
+    pill.dataset.state = st;
+    pill.dataset.phase = curPhase;
+    pill.dataset.reason = curPhase === "idle" ? lastReason : "";
+    pill.textContent = label;
+    pill.hidden = label === "";
+  }
+  // THE CLOCK: the "asks you · N min" age, and whether the line is still recent, drawn again
+  // from what the view holds; it reads nothing
+  var clock = setInterval(drawState, 30000);
+  function promote(sendId) {
+    var i = pending.findIndex(function (q) { return q.sendId === sendId; });
+    if (i < 0) i = pending.findIndex(function (q) { return !q.sendId; });
+    if (i >= 0) {
+      var q = pending.splice(i, 1)[0];
+      q.el.classList.remove("queued");
+      push(q.el);
+    }
+    inflight = { sendId: sendId };
+    refresh();
+  }
+  // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
+  // phase while none of this view's own runs
+  function followStatus() {
+    return call({ type: "status", client_id: me }).then(function (snap) {
+      if (!snap || typeof snap !== "object" || typeof snap.error === "string") return;
+      var cur = snap.current && typeof snap.current === "object" ? snap.current : null;
+      anyRunning = cur !== null;
+      if (!inflight) {
+        if (cur && s(cur, "phase")) phase(s(cur, "phase"));
+        else if (!cur && curPhase !== "idle") phase("idle");
+      }
+      refresh();
+    }, function () {});
+  }
+  var following = false, followAgain = false;
+  function follow() {
+    if (following) { followAgain = true; return; }
+    following = true;
+    followStatus().then(function () { following = false; if (followAgain) { followAgain = false; follow(); } });
+  }
+  var mine = function (p) { return (!s(p, "client_id") || s(p, "client_id") === me) && (!s(p, "source") || s(p, "source") === AGENT); };
+  var toMe = function (p) { return s(p, "client_id") === me && (!s(p, "source") || s(p, "source") === AGENT); };
+
+  function tool(t) {
+    var g = openGroup();
+    var id = s(t, "call_id");
+    var c = id ? g.g.calls.find(function (x) { return x.id === id; }) : undefined;
+    if (!c) {
+      c = { id: id, target: s(t, "target"), verb: s(t, "verb"), args: JSON.stringify(o(t, "args"), null, 2), reply: null };
+      g.g.calls.push(c);
+    }
+    if ("reply_preview" in t) { c.reply = s(t, "reply_preview"); if (s(t, "target") === AGENT && /^(un)?embed$/.test(s(t, "verb"))) rowsSoon(); }
+    drawGroup(g);
+  }
+  function settle(id, why) {
+    var d = drafts[id];
+    if (!d) return;
+    delete drafts[id];
+    if (d.kind === "thinking" && d.text === "") { d.el.remove(); return; }
+    d.el.classList.remove("live");
+    if (d.kind === "text") { d.el.classList.add("not-sent"); d.el.title = "not sent — " + why; }
+  }
+  function onEvent(p) {
+    if (!p || typeof p !== "object") return;
+    if (typeof p.error === "string") { notice("✕ " + p.error, "error"); return; }
+    var d;
+    switch (p.type) {
+      case "status": {
+        var ph = s(p, "phase"), det = o(p, "detail"), sid = s(det, "send_id");
+        // a COPY OF A `status` CALL (this view's own read, another view's) is no event: only
+        // the agent's status event carries a phase
+        if (!ph) break;
+        if (endsCall(ph)) soon();
+        if (!mine(p)) {
+          // another client's call: Stop shows while it runs, its rows are drawn when it ends
+          if (endsCall(ph)) stale = true;
+          else { anyRunning = true; if (!inflight && ph !== "retrying") phase(ph); refresh(); follow(); }
+          break;
+        }
+        if (ph === "thinking" || ph === "streaming") { if (!inflight || inflight.sendId !== sid) promote(sid); phase(ph); }
+        else if (ph === "tool_calling") { tool(o(det, "tool")); phase(ph); }
+        else if (endsCall(ph)) {
+          if (inflight && (!sid || inflight.sendId === sid)) inflight = null;
+          refresh();
+          var why = s(det, "reason");
+          phase("idle", why);
+        }
+        break;
+      }
+      case "part_start": {
+        if (!toMe(p)) break;
+        var kind = s(p, "kind");
+        if (kind === "call") break; // the tool group shows calls
+        var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
+        if (kind === "thinking") { node.append(el("summary", "", "thinking"), el("div", "body")); node.dataset.t0 = String(Date.now()); }
+        push(node);
+        drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
+        break;
+      }
+      case "part_delta":
+        if (!toMe(p)) break;
+        d = drafts[s(p, "stream_id")];
+        if (!d) break;
+        d.text += s(p, "text");
+        if (d.kind === "thinking") d.el.querySelector(".body").textContent = d.text;
+        else if (d.kind === "text") fill(d.el, d.text, "assistant");
+        break;
+      case "part_end":
+        if (!toMe(p)) break;
+        d = drafts[s(p, "stream_id")];
+        if (!d) break;
+        if (p.ok === false) { settle(s(p, "stream_id"), "malformed"); break; }
+        delete drafts[s(p, "stream_id")];
+        if (d.kind === "thinking") {
+          if (d.text.trim() === "") d.el.remove();
+          else { d.el.classList.remove("live"); d.el.querySelector("summary").textContent = "thought for " + ((Date.now() - Number(d.el.dataset.t0)) / 1000).toFixed(1) + "s"; }
+        }
+        break;
+      case "part_abort": if (toMe(p)) settle(s(p, "stream_id"), s(p, "reason") || "aborted"); break;
+      case "done": soon(); if (mine(p)) { inflight = null; refresh(); } else stale = true; break;
+      // the chat's new line (#709): the head shows it while it is recent
+      case "line_summary_changed":
+        if (s(p, "source") === AGENT && typeof p.ts === "number") { curLine = { text: s(p, "text"), ts: p.ts }; drawState(); }
+        break;
+      // a question this agent asked the person opened or closed (the holder publishes it here too)
+      case "inquiry_opened": case "inquiry_closed": if (s(p, "asker") === AGENT) inquiries(); break;
+      case "context": {
+        if (!mine(p)) break;
+        var cd = o(p, "detail");
+        if (s(p, "phase") === "too_small") { notice("context too small — " + s(cd, "hint"), "error"); phase("idle"); refresh(); break; }
+        var folded = typeof cd.folded === "number" ? cd.folded : 0, dropped = typeof cd.dropped_messages === "number" ? cd.dropped_messages : 0, kept = typeof cd.kept_messages === "number" ? cd.kept_messages : 0;
+        if (folded === 0 && dropped === 0) break;
+        notice(folded > 0 ? "context folded · " + folded + " older part" + (folded === 1 ? "" : "s") + " summarized · " + kept + " kept (recall to page back)" : "context compacted · " + s(cd, "strategy") + " · " + dropped + " dropped → " + kept + " kept (recall to page back)");
+        break;
+      }
+    }
+  }
+
+  // INQUIRIES this agent asked the person: `user` holds them
+  // shown: the open cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
+  // answered: this session's answered cards, kept over a redraw
+  var shown = {}, answered = [], heldRe = {};
+  function inquiryEl(q) {
+    var re = Number(q.re), kind = s(q, "kind") || "text";
+    var card = el("section", "inq"), row = el("div", "row"), st = el("div", "st");
+    card.append(el("div", "k", "Question for you"), el("div", "q", s(q, "text")), row, st);
+    function lock(on) { row.querySelectorAll("button,input").forEach(function (b) { b.disabled = on; }); }
+    function reply(answer, shownAs) {
+      lock(true);
+      // kept over a redraw from the moment it is sent: the call it wakes can redraw before the answer returns
+      if (answered.indexOf(card) < 0) answered.push(card);
+      heldRe[re] = true;
+      call({ type: "answer_inquiry", re: re, answer: answer }).then(function (r) {
+        if (r && typeof r.error === "string") { st.textContent = "✕ " + r.error; lock(false); answered.splice(answered.indexOf(card), 1); delete heldRe[re]; return; }
+        card.classList.add("answered");
+        row.textContent = "";
+        st.textContent = "✓ you answered: " + shownAs;
+        again();
+      });
+    }
+    function button(label, fn, primary) { var b = el("button", primary ? "primary" : "", label); b.type = "button"; b.onclick = fn; return b; }
+    function again() { inquiries(); }
+    var opts = (Array.isArray(q.options) ? q.options : []).map(function (x) {
+      if (x !== null && typeof x === "object") { var v = String(x.value !== undefined ? x.value : x.label); return { value: v, label: String(x.label !== undefined ? x.label : v) }; }
+      return { value: String(x), label: String(x) };
+    });
+    if (kind === "confirm") row.append(button("Yes", function () { reply(true, "yes"); }, true), button("No", function () { reply(false, "no"); }));
+    else if (kind === "single") opts.forEach(function (x) { row.append(button(x.label, function () { reply(x.value, x.label); })); });
+    else if (kind === "multi") {
+      var picks = [];
+      opts.forEach(function (x) { var l = el("label"), c = el("input"); c.type = "checkbox"; c.value = x.value; picks.push(c); l.append(c, " " + x.label); row.append(l); });
+      row.append(button("Answer", function () { var ch = picks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); if (ch.length) reply(ch, ch.join(", ")); }, true));
+    }
+    if (kind !== "confirm" && kind !== "multi") {
+      var inp = el("input"); inp.type = "text"; inp.placeholder = kind === "single" ? "Or answer in your own words" : "Your answer"; inp.setAttribute("aria-label", "Your answer");
+      var go = function () { var v = inp.value.trim(); if (v) reply(v, v); };
+      inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
+      var free = el("div", "free");
+      free.append(inp, button("Answer", go));
+      row.append(free);
+    }
+    return card;
+  }
+  async function inquiries() {
+    var r = await call({ type: "inquiries" }).catch(function () { return null; });
+    var open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
+    asks = open.length;
+    askTs = open.reduce(function (lo, q) { return typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo; }, 0);
+    drawState();
+    var still = {};
+    open.forEach(function (q) {
+      var re = Number(q.re);
+      if (!Number.isFinite(re)) return;
+      still[re] = true;
+      if (shown[re] || heldRe[re]) return;
+      shown[re] = inquiryEl(q);
+      push(shown[re]);
+    });
+    // closed elsewhere (another client answered, or it timed out): the card goes; one answered here stays
+    Object.keys(shown).forEach(function (re) {
+      if (still[re] || heldRe[re]) return;
+      shown[re].remove();
+      delete shown[re];
+    });
+  }
+
+  // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
+  var lastRow = 0, stale = false;
+  async function newRows() {
+    var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
+    var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
+    var fresh = lastRow > 0 ? rowsOf(await read({ after: lastRow })) : [];
+    if (fresh.length === 0) fresh = rowsOf(await read({})).filter(function (m) { return typeof m.id === "number" && m.id > lastRow; });
+
+    fresh.forEach(function (m) {
+      if (typeof m.id === "number") lastRow = Math.max(lastRow, m.id);
+      if (m.kind === "embed" || m.kind === "unembed") {
+        var have = dialog.querySelector('.card[data-agent="' + CSS.escape(s(m, "head")) + '"]');
+        if (m.kind === "unembed") { if (have) { release(have); have.remove(); } }
+        else if (!have) push(cardEl(s(m, "head")));
+      } else if (s(m, "head").indexOf(MALFORMED) >= 0) notice(s(m, "head").slice(s(m, "head").indexOf(MALFORMED)), "report warn");
+    });
+    // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
+    if (stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
+      stale = !(await drawHistory(keepRows, true));
+    }
+  }
+  var timer = null, rowTimer = null;
+  function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { inquiries(); newRows(); }); }, 250); }
+  function rowsSoon() { if (rowTimer) return; rowTimer = setTimeout(function () { rowTimer = null; newRows(); }, 60); }
+
+  // SEND / STOP / CLEAR
+  function submit() {
+    var typed = text.value.trim();
+    if (!typed) return;
+    text.value = "";
+    text.style.height = "";
+    pinned = true;
+    var b = bubble("user", typed, "");
+    b.classList.add("queued");
+    queue.appendChild(b);
+    var q = { el: b, sendId: "" };
+    pending.push(q);
+    refresh();
+    var drop = function () { b.remove(); var i = pending.indexOf(q); if (i >= 0) pending.splice(i, 1); refresh(); };
+    call({ type: "send", text: typed, client_id: me }).then(function (r) {
+      if (r && typeof r.error === "string") { notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error"); drop(); }
+    }).catch(function (e) { notice("✕ " + e.message, "error"); drop(); });
+  }
+  function stop() { call({ type: "stop" }); }
+  $("send").onclick = function () { if (inflight) stop(); else submit(); };
+  $("stop").onclick = stop;
+  text.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
+  text.addEventListener("input", function () { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; });
+  var onKey = function (e) { if (e.key === "Escape" && inflight) { e.preventDefault(); stop(); } };
+  window.addEventListener("keydown", onKey);
+  $("clear").onclick = function () {
+    call({ type: "context_clear", why: "cleared from the chat" }).then(function (r) {
+      if (r && typeof r.error === "string") notice("✕ " + r.error, "error");
+      else notice("— cleared: a new thread starts here (the earlier one is kept, recall pages back) —");
+    });
+  };
+
+  // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
+  var keepRows = 300;
+  async function drawHistory(keep, soft) {
+    keepRows = keep;
+    var tl = await historyTail(call, keep);
+    var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
+    var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
+      ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
+    // a redraw on the way (soft) never takes a call's live text away
+    if (soft && (busy() || Object.keys(drafts).length > 0)) return false;
+    tail = null;
+    var kids = Array.prototype.slice.call(dialog.children, 1);
+    kids.forEach(function (k) { release(k); k.remove(); });
+    drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head)));
+    answered.forEach(push);
+    Object.keys(shown).forEach(function (re) { if (answered.indexOf(shown[re]) < 0) push(shown[re]); });
+    lastRow = tl.lastId;
+    var more = $("earlier");
+    more.hidden = tl.earlier <= 0;
+    more.textContent = "Earlier: " + tl.earlier + " message" + (tl.earlier === 1 ? "" : "s");
+    more.disabled = false;
+    return true;
+  }
+  $("earlier").onclick = function () {
+    if (busy()) return;
+    $("earlier").disabled = true;
+    drawHistory(keepRows + 300).catch(function (e) { notice("✕ " + (e && e.message ? e.message : e), "error"); });
+  };
+  // BOOT: head, history, live snapshot, then the watch
+  async function boot() {
+    off = ctx.agent.on(onEvent);
+    var rf = await call({ type: "reflect" });
+    title = s(rf, "display_name") || s(rf, "id") || AGENT;
+    var ln = o(rf, "line_summary");
+    if (typeof ln.text === "string" && typeof ln.ts === "number") { curLine = { text: ln.text, ts: ln.ts }; drawState(); }
+    $("name").textContent = title;
+    text.placeholder = "Message " + title;
+    var prov = s(rf, "provider_id");
+    if (!prov) notice("No model set", "warn");
+    await drawHistory(300);
+    var snap = await call({ type: "status", client_id: me });
+    if (snap && typeof snap === "object") {
+      var cur = o(snap, "current");
+      anyRunning = Object.keys(cur).length > 0;
+      if (anyRunning && cur.is_mine !== true && s(cur, "phase")) phase(s(cur, "phase"));
+      if (cur.is_mine === true) {
+        push(bubble("user", s(cur, "text"), ""));
+        if (s(cur, "text_so_far")) push(bubble("assistant", s(cur, "text_so_far"), ""));
+        inflight = { sendId: s(cur, "send_id") };
+        var lt = o(cur, "last_tool");
+        if (Object.keys(lt).length > 0) tool(lt);
+        phase(s(cur, "phase") || "thinking");
+      }
+      refresh();
+    }
+    inquiries();
+  }
+  var off = null, gone = false;
+  boot().catch(function (e) { if (!gone) notice("✕ " + (e && e.message ? e.message : e), "error"); });
+
+  // UNMOUNT: the events, the clock, the timers, the key and the cards go with the frame
+  return function () {
+    gone = true;
+    if (typeof off === "function") off();
+    clearInterval(clock);
+    if (timer) clearTimeout(timer);
+    if (rowTimer) clearTimeout(rowTimer);
+    follower.disconnect();
+    window.removeEventListener("keydown", onKey);
+    release(ctx.body);
+  };
+}

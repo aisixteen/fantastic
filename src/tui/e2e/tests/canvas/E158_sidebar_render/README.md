@@ -1,8 +1,8 @@
 # E158 `sidebar_render` — the sidebar view as drawn in the canvas's tree cell (#608, #698, #714)
 
-A fresh canvas places a cell for the host agent `sidebar`'s html view at its left, a cell like
-any other (a null-origin
-iframe: the probe reads it through CDP, as the chat probes read a chat). Seeded: the project's
+A fresh canvas places the host agent `sidebar` (a child of the canvas) at its left, a cell like
+any other: its renderer draws in the frame body's shadow root, and the probe runs the view's
+own expressions there with `document` bound to that root. Seeded: the project's
 `notes.txt` and `docs/a.md`. No other cell; part 8 adds two chats on a scripted model.
 
 1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the Kernels strip with this

@@ -12,7 +12,6 @@
 //!    stays under BOUND, the job is never paused on any poll, and the count then settles under SETTLED;
 //! d) after the last reload the terminal still draws new lines.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -33,7 +32,6 @@ while True:
     time.sleep(0.05)
 "#;
 const CELL: &str = "cell_tick";
-const BACKEND: &str = "exec_bridge_tick";
 const RELOADS: usize = 30;
 const TICK_CHARS: i64 = 4012; // one ticker line: "TICK n " + 4000 x + CRLF, n of 3-4 digits
 const HIGH_WATERMARK: i64 = 100_000; // the host's pause threshold (pty.rs HIGH_WATERMARK)
@@ -64,12 +62,13 @@ fn last_tick(text: &str) -> i64 {
     re.captures_iter(text).filter_map(|c| c[1].parse::<i64>().ok()).max().unwrap_or(0)
 }
 
-async fn count(port: u16) -> Result<Value> {
-    let st = host_call(port, BACKEND, json!({"type": "status"})).await?;
+/// The terminal's own `web_call` types (`status`, `ack`), as its renderer sends them, through the canvas socket.
+async fn count(rig: &Rig) -> Result<Value> {
+    let st = rig.web_call("canvas_root", CELL, json!({"type": "status"})).await?;
     let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| j["pty"].as_bool().unwrap_or(false) && j["status"] == "running")).map(|j| j["job_id"].clone());
     match job {
         None => Ok(json!({"error": "no running job", "status": st})),
-        Some(job) => host_call(port, BACKEND, json!({"type": "ack", "job_id": job, "chars": 0})).await,
+        Some(job) => rig.web_call("canvas_root", CELL, json!({"type": "ack", "job_id": job, "chars": 0})).await,
     }
 }
 
@@ -78,9 +77,9 @@ fn unacked(c: &Value) -> Option<i64> {
 }
 
 /// (first read = this reload's peak, last read, ever paused across every poll, settled in time)
-async fn settled(port: u16) -> Result<(Value, Value, bool, bool)> {
+async fn settled(rig: &Rig) -> Result<(Value, Value, bool, bool)> {
     let end = Instant::now() + Duration::from_secs_f64(SETTLE_S);
-    let mut c = count(port).await?;
+    let mut c = count(rig).await?;
     let peak = c.clone();
     let mut paused = c["paused"].as_bool().unwrap_or(false);
     while !unacked(&c).is_some_and(|u| u <= SETTLED) {
@@ -88,7 +87,7 @@ async fn settled(port: u16) -> Result<(Value, Value, bool, bool)> {
             return Ok((peak, c, paused, false));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        c = count(port).await?;
+        c = count(rig).await?;
         paused = paused || c["paused"].as_bool().unwrap_or(false);
     }
     Ok((peak, c, paused, true))
@@ -104,7 +103,7 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
         pg.open(&rig.url).await?;
         pg.until(&drawing, 15.0).await?;
         tokio::time::sleep(Duration::from_millis(400 + (i as u64 % 3) * 150)).await; // a reload lands mid-batch
-        let (peak, c, was_paused, ok_s) = settled(rig.port).await?;
+        let (peak, c, was_paused, ok_s) = settled(rig).await?;
         all_settled = all_settled && ok_s;
         peaks.push(peak.get("unacked").cloned().unwrap_or(Value::Null));
         settles.push(c.get("unacked").cloned().unwrap_or(Value::Null));
@@ -127,17 +126,20 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     rig.close_page(pg).await
 }
 
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
-    let (cell, hosts) = term_cell(CELL, BACKEND, "ticker.py", [40, 40, 600, 300]);
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[cell], &hosts, false).await?;
+        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
+        let (cell, argv) = term_cell(CELL, "ticker.py", [40, 40, 600, 300]);
+        rig.init(&[cell], &[], false).await?;
+        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &mut r, &mut info).await
     }
     .await;

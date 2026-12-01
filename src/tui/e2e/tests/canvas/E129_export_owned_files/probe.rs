@@ -20,7 +20,6 @@
 //! is documented as "not yet" in docs/subtrees.md, so the files compared are the
 //! export folder's.)
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_live::{check_folder, leaf_at, team_agents, OUTSIDE, ROW, SECRET, TEAM};
 use fantastic_e2e::browser::export_probe::nothing_in;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -73,9 +72,10 @@ fn agents() -> Vec<(String, Value)> {
         .into_iter()
         .filter(|(_, rec)| rec["id"] != "leaf")
         .map(|(p, rec)| {
+            // no grant fields: `mid` reaches its child `leaf`, and `lead` its subtree, by position
             if rec["id"] == "mid" {
-                let mid = json!({"id": "mid", "handler_module": "ai_chat.tools", "display_name": "mid", "can_call": {"leaf": "*"},
-                    "callable_by": {"lead": "*"}, "system_prompt_file": rec["system_prompt_file"], "view": rec["view"],
+                let mid = json!({"id": "mid", "handler_module": "ai_chat.tools", "display_name": "mid",
+                    "system_prompt_file": rec["system_prompt_file"], "view": rec["view"],
                     "api_key": SECRET, "guid": "guid-mid", "history": [ROW], "rows": [{"text": ROW}]});
                 (p, mid)
             } else {
@@ -86,15 +86,20 @@ fn agents() -> Vec<(String, Value)> {
     // `leaf` runs on the folder bundle
     out.push((
         leaf_at(),
-        json!({"id": "leaf", "handler_module": BUNDLE, "display_name": "leaf", "callable_by": {"mid": "*"},
+        json!({"id": "leaf", "handler_module": BUNDLE, "display_name": "leaf",
                "api_key": SECRET, "guid": "guid-leaf", "history": [ROW], "rows": [{"text": ROW}]}),
     ));
     out
 }
 
+/// An operator call: the ack, then the result from the session's settle notification (#795).
+async fn op(rig: &Rig, target: &str, payload: Value) -> Result<Value> {
+    Ok(rig.op(target, payload).await)
+}
+
 async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let user = |payload: Value| host_call(rig.port, "user", payload);
-    let root = |payload: Value| host_call(rig.port, "kernel", payload);
+    let user = |payload: Value| op(rig, "user", payload);
+    let root = |payload: Value| op(rig, "kernel", payload);
     let out = rig.proj.join("out").join("owned");
     let a = user(json!({"type": "export_subtree", "agent_id": "lead", "path": "out/owned"})).await?;
     info.insert("export_reply".into(), a.clone());
@@ -213,6 +218,7 @@ mod tests {
         assert_eq!(by("mid")["system_prompt_file"], "prompts/mid.md");
         assert_eq!(by("leaf")["handler_module"], BUNDLE);
         assert_eq!(a.iter().filter(|(_, r)| r["id"] == "leaf").count(), 1);
+        assert!(a.iter().all(|(_, r)| r.get("can_call").is_none() && r.get("callable_by").is_none()));
         assert!(a.iter().any(|(_, r)| r["id"] == "newparent"));
     }
 

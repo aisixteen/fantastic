@@ -21,13 +21,11 @@
 //! - an absolute path under the subtree's own folder becomes relative to it;
 //! - an agent's `system_prompt_file` (relative, readable) goes beside the
 //!   blueprint as `<agent id>/directive.md`, and the record points there;
-//! - an html view's body (`view.bytes`) goes beside it as `<agent id>/view.html`
-//!   and the record keeps `view.bytes_file` instead;
 //! - the plain top-level files of a FOLDER BUNDLE an agent runs on
-//!   (`bundles/<handler_module>/…`: `bundle.yaml`, `agent.py`, `panel.html`…)
+//!   (`bundles/<handler_module>/…`: `bundle.yaml`, `agent.py`, `renderer.js`…)
 //!   are written once per bundle at the same path under the export folder.
-//!   They and every `view.html` are CODE: the blueprint header lists each one
-//!   as `# code: <path>`, and the importer refuses them without `allow_code`.
+//!   They are CODE: the blueprint header lists each one as `# code: <path>`,
+//!   and the importer refuses them without `allow_code`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -109,7 +107,7 @@ pub struct Exported {
     pub ports: Vec<Port>,
     /// What could not be exported as asked (also in the blueprint's header).
     pub notes: Vec<String>,
-    /// The files in `files` that are CODE (`<id>/view.html`, `bundles/…`), in
+    /// The files in `files` that are CODE (`bundles/…`), in
     /// the order written (also in the blueprint's header as `# code:`).
     pub code: Vec<String>,
     /// How many agents were written.
@@ -262,12 +260,11 @@ fn paths(v: &mut Value, field: &str, ctx: &Ctx, port: &mut dyn FnMut(Reach) -> S
 
 /// One record as the blueprint writes it (meta only; id, handler and children
 /// are placed by the caller). `port` names an outside reach; `owned` holds the
-/// directive's export path when its text was read, `view` the html body's.
+/// directive's export path when its text was read.
 fn rewrite(
     rec: &AgentRecord,
     ctx: &Ctx,
     owned: Option<&str>,
-    view: Option<&str>,
     port: &mut dyn FnMut(&str, Reach) -> String,
 ) -> Map<String, Value> {
     let me = rec.id.as_str();
@@ -299,12 +296,6 @@ fn rewrite(
     }
     if let Some(rel) = owned {
         m.insert(DIRECTIVE_FIELD.to_string(), Value::String(rel.to_string()));
-    }
-    if let Some(rel) = view {
-        if let Some(Value::Object(v)) = m.get_mut("view") {
-            v.remove("bytes");
-            v.insert("bytes_file".to_string(), Value::String(rel.to_string()));
-        }
     }
     let mut pport = |r: Reach| port(me, r);
     for (k, v) in &mut m {
@@ -425,24 +416,7 @@ pub fn build(
         }
     }
 
-    // an html view's body (`view.bytes`, no `bytes_file`) goes beside it too
-    let mut views: BTreeMap<&str, String> = BTreeMap::new();
     let mut code = Vec::new();
-    let mut by_id: Vec<&&AgentRecord> = sub.iter().collect();
-    by_id.sort_by(|a, b| a.id.cmp(&b.id));
-    for r in by_id {
-        let v = r.meta.get("view").and_then(Value::as_object);
-        if let Some(text) = v
-            .filter(|v| !v.contains_key("bytes_file"))
-            .and_then(|v| v.get("bytes"))
-            .and_then(Value::as_str)
-        {
-            let rel = format!("{}/view.html", r.id);
-            files.push((rel.clone(), text.to_string()));
-            code.push(rel.clone());
-            views.insert(r.id.as_str(), rel);
-        }
-    }
 
     // a FOLDER BUNDLE's plain top-level files, once per bundle: CODE
     let mut bundles: Vec<&str> = sub
@@ -496,7 +470,6 @@ pub fn build(
             r,
             &ctx,
             owned.get(r.id.as_str()).map(String::as_str),
-            views.get(r.id.as_str()).map(String::as_str),
             &mut collect,
         );
     }
@@ -564,7 +537,6 @@ pub fn build(
             r,
             &ctx,
             owned.get(r.id.as_str()).map(String::as_str),
-            views.get(r.id.as_str()).map(String::as_str),
             &mut name,
         );
         metas.insert(r.id.as_str(), m);

@@ -224,6 +224,8 @@ pub fn verb_schema(
                 record_props.extend(p.clone());
             }
         }
+        // the verb's own arguments win: `meta` (an object, carried to the parent) is
+        // never typed as a record field of the same name
         if let Some(Value::Object(own)) = schema.get_mut("properties") {
             for (k, v) in record_props {
                 own.entry(k).or_insert(v);
@@ -472,6 +474,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p["delete_lock"], json!(true));
+        // `meta` is the CRUD calls' own argument, an object, never a record field
+        for (verb, first) in [
+            ("create_agent", ("handler_module", "file_bridge.tools")),
+            ("update_agent", ("id", "kernel_state")),
+            ("delete_agent", ("id", "kernel_state")),
+        ] {
+            let p = operator_payload(
+                &kernel,
+                "kernel",
+                verb,
+                &pairs(&[first, ("meta", r#"{"x":1}"#)]),
+            )
+            .unwrap();
+            assert_eq!(p["meta"], json!({"x": 1}), "{verb}");
+        }
         // a verb the agent does not declare types nothing
         let p = operator_payload(&kernel, "kernel", "make_tea", &pairs(&[("limit", "7")])).unwrap();
         assert_eq!(p["limit"], json!("7"));

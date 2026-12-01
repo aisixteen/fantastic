@@ -1,0 +1,501 @@
+//! The canvas on a real kernel: its state in the memory store (a real sqlite store), its
+//! reactions to its children's CRUD, its boot check, and its web side.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use fantastic_kernel::inbox::InboxReceiver;
+use fantastic_kernel::{Agent, Item};
+
+use super::state::{Doc, Place, DEFAULT_H, DEFAULT_W};
+use super::*;
+
+/// A bundle whose agents have a renderer.
+struct Painted;
+
+/// A bundle whose agents have none.
+struct Plain;
+
+fantastic_kernel::stand_in_verbs!(cell_verbs { Ping "ping" {} });
+
+const PAINTED_SOURCE: &str = "export function mount(ctx) { ctx.body.textContent = 'hi'; return () => {}; }";
+
+#[async_trait]
+impl Handler for Painted {
+    type Call = cell_verbs::Call;
+    fn name(&self) -> &str {
+        "painted.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in with a renderer."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        cell_verbs::VERBS
+    }
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+        cell_verbs::dynamic_verbs(agent)
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(PAINTED_SOURCE.to_string())
+    }
+    async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        Ok(Some(json!({"pong": true})))
+    }
+}
+
+#[async_trait]
+impl Handler for Plain {
+    type Call = cell_verbs::Call;
+    fn name(&self) -> &str {
+        "plain.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in with no renderer."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        cell_verbs::VERBS
+    }
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+        cell_verbs::dynamic_verbs(agent)
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        Ok(Some(json!({"pong": true})))
+    }
+}
+
+const MAIN: &str = "canvas_root";
+const OTHER: &str = "canvas_b";
+
+/// root `kernel` (with a guid: the store keys by it) ─ user {memory (sqlite), canvas_root,
+/// canvas_b}, as the blueprint has them, each canvas holding the lines a canvas holds
+/// in the blueprint ([`lines`]).
+fn lines(node: &str) -> Value {
+    json!({
+        node: {"create": {"who": ["*"], "what": "*"}},
+        "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+        "user": {"call": ["export_subtree", "import_subtree"]},
+    })
+}
+
+async fn world(name: &str) -> (Host, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("fc-canvas-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".fantastic")).unwrap();
+    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk { state_dir: dir.join(".fantastic"), work_dir: dir.clone() });
+    kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+    kernel.bundles.register(HANDLER_MODULE, BackendBundle);
+    kernel.bundles.register(fantastic_sqlite_store::HANDLER_MODULE, fantastic_sqlite_store::SqliteStoreBundle);
+    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    kernel.bundles.register("painted.tools", Painted);
+    kernel.bundles.register("plain.tools", Plain);
+    let kernel = Arc::new(kernel);
+    let mut meta = Map::new();
+    meta.insert("guid".into(), json!("g0"));
+    let root = Agent::new(AgentId::from("kernel"), Some(fantastic_core::HANDLER_MODULE.to_string()), None, meta, dir.join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
+    for spec in [
+        json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
+        json!({"parent_id": crate::env::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN)}),
+        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER)}),
+    ] {
+        let mut p = spec.as_object().unwrap().clone();
+        p.insert("type".into(), json!("create_agent"));
+        let out = cps::op(&h, "kernel", Value::Object(p)).await;
+        assert!(out.result.get("error").is_none(), "{:?}", out.result);
+    }
+    // both canvases loaded their (empty) state
+    for c in [MAIN, OTHER] {
+        until(&format!("{c} loaded"), || state::cached(&h.kernel, &AgentId::from(c))).await;
+    }
+    (h, dir)
+}
+
+/// `f` until it answers, polled; a hang guard fails the test.
+async fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    for _ in 0..1000 {
+        if let Some(v) = f() {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+/// The place `id` has in `canvas`'s state in RAM.
+fn place(h: &Host, canvas: &str, id: &str) -> Option<Place> {
+    state::cached(&h.kernel, &AgentId::from(canvas)).and_then(|d| d.cells.get(id).cloned())
+}
+
+/// One call as the operator.
+async fn op(h: &Host, target: &str, payload: Value) -> Value {
+    cps::op(h, target, payload).await.result
+}
+
+/// A child of `canvas` made as the operator, with `extra` fields (and a `meta`).
+async fn make(h: &Host, canvas: &str, id: &str, hm: &str, extra: Value) -> Value {
+    let mut p = json!({"type": "create_agent", "parent_id": canvas, "id": id, "handler_module": hm});
+    p.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    op(h, "kernel", p).await
+}
+
+/// What the page does: a `web_call` to `canvas`, sent AS the canvas.
+async fn web(h: &Host, canvas: &str, payload: Value) -> Value {
+    let item = Item::new(AgentId::from(canvas), json!({"type": "web_call", "payload": payload}));
+    fantastic_kernel::test_support::as_agent(canvas, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
+}
+
+/// A reader of what `canvas` says on its own inbox.
+async fn watcher(h: &Host, canvas: &str) -> InboxReceiver {
+    let reader = AgentId::from(format!("w_{canvas}"));
+    let rx = h.kernel.ensure_inbox(&reader);
+    let r = fantastic_kernel::send::as_operator(h.kernel.watch(&AgentId::from(canvas), reader)).await;
+    assert!(r.is_none(), "{r:?}");
+    rx
+}
+
+/// The next event of type `ty` (one of the canvas's own) on `rx`.
+async fn next(rx: &mut InboxReceiver, ty: &str) -> Value {
+    next_where(rx, ty, |_| true).await
+}
+
+/// The next event of type `ty` on `rx` that `f` holds of (an earlier one of the same
+/// type, still in flight when the reader came, is passed over).
+async fn next_where(rx: &mut InboxReceiver, ty: &str, f: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let item = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the canvas said it").expect("its inbox is open");
+        if item.payload["type"] == ty && f(&item.payload) {
+            return item.payload;
+        }
+    }
+}
+
+/// The document `canvas` has stored (`get_bytes` as the canvas); `None`: none stored.
+async fn stored(h: &Host, canvas: &str) -> Option<Doc> {
+    let item = Item::new(AgentId::from("memory"), json!({"type": "get_bytes", "ref": state::REF}));
+    let out = fantastic_kernel::test_support::as_agent(canvas, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0);
+    out.body_bytes().filter(|_| out.result.get("error").is_none()).map(Doc::parse)
+}
+
+/// `stored` until `f` holds of it.
+async fn stored_until(h: &Host, canvas: &str, what: &str, f: impl Fn(&Doc) -> bool) -> Doc {
+    for _ in 0..500 {
+        if let Some(d) = stored(h, canvas).await.filter(|d| f(d)) {
+            return d;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never stored: {what}");
+}
+
+fn rect(p: &Place) -> (f64, f64, f64, f64) {
+    (p.x, p.y, p.w, p.h)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_created_with_meta_is_placed_there() {
+    let (h, dir) = world("meta").await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = make(&h, MAIN, "p1", "plain.tools", json!({"meta": {"x": 10, "y": 20, "w": 300, "h": 200}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let p = until("p1 placed", || place(&h, MAIN, "p1")).await;
+    assert_eq!(rect(&p), (10.0, 20.0, 300.0, 200.0));
+    let ev = next(&mut rx, follow::FRAME).await;
+    assert_eq!(ev["cell"]["id"], "p1", "{ev}");
+    assert_eq!(ev["cell"]["place"]["x"], json!(10.0), "{ev}");
+    assert_eq!(ev["cell"]["has_renderer"], false, "{ev}");
+    // `meta` is the parent's to read: never on the record
+    assert!(create_tests::record_of(&h, "p1").get("meta").is_none());
+    stored_until(&h, MAIN, "p1", |d| d.cells.contains_key("p1")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_created_without_meta_lands_in_free_space_at_the_default_size() {
+    let (h, dir) = world("free").await;
+    make(&h, MAIN, "a1", "plain.tools", json!({})).await;
+    let a = until("a1 placed", || place(&h, MAIN, "a1")).await;
+    assert_eq!(rect(&a), (24.0, 24.0, DEFAULT_W, DEFAULT_H));
+    make(&h, MAIN, "a2", "plain.tools", json!({})).await;
+    let b = until("a2 placed", || place(&h, MAIN, "a2")).await;
+    assert_eq!((b.w, b.h), (DEFAULT_W, DEFAULT_H));
+    let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    assert!(!overlap, "{a:?} / {b:?}");
+    assert_eq!(state::cached(&h.kernel, &AgentId::from(MAIN)).unwrap().order, vec!["a1", "a2"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn update_with_meta_moves_the_entry_and_emits_frame() {
+    let (h, dir) = world("move").await;
+    make(&h, MAIN, "m1", "plain.tools", json!({"meta": {"x": 0, "y": 0, "w": 100, "h": 100}})).await;
+    until("m1 placed", || place(&h, MAIN, "m1")).await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "m1", "meta": {"x": 50, "y": 60}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let p = until("m1 moved", || place(&h, MAIN, "m1").filter(|p| p.x == 50.0)).await;
+    assert_eq!(rect(&p), (50.0, 60.0, 100.0, 100.0), "a size it did not name is kept");
+    let ev = next_where(&mut rx, follow::FRAME, |e| e["cell"]["place"]["x"] == json!(50.0)).await;
+    assert_eq!((ev["cell"]["id"].clone(), ev["cell"]["place"]["y"].clone()), (json!("m1"), json!(60.0)), "{ev}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_renderer_emits_redraw() {
+    let (h, dir) = world("redraw").await;
+    make(&h, MAIN, "r1", "painted.tools", json!({"renderer": "a.js"})).await;
+    until("r1 placed", || place(&h, MAIN, "r1")).await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "r1", "renderer": "b.js"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(next(&mut rx, follow::REDRAW).await, json!({"type": "redraw", "id": "r1"}));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_child_drops_its_entry_and_emits_drop() {
+    let (h, dir) = world("delete").await;
+    make(&h, MAIN, "d1", "plain.tools", json!({})).await;
+    until("d1 placed", || place(&h, MAIN, "d1")).await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = op(&h, "kernel", json!({"type": "delete_agent", "id": "d1"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(next(&mut rx, follow::DROP).await, json!({"type": "drop", "id": "d1"}));
+    let doc = state::cached(&h.kernel, &AgentId::from(MAIN)).unwrap();
+    assert!(!doc.cells.contains_key("d1") && !doc.order.contains(&"d1".to_string()), "{doc:?}");
+    stored_until(&h, MAIN, "d1 dropped", |d| !d.cells.contains_key("d1")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn boot_drops_orphans_and_places_the_unplaced() {
+    let (h, dir) = world("boot").await;
+    let me = AgentId::from(MAIN);
+    // the canvas as a restart finds it: nothing in RAM, a stored entry with no agent, and a
+    // child that has no entry
+    follow::stop(&h.kernel, &me);
+    let mut ghosted = Doc::default();
+    ghosted.put("ghost", Place::default());
+    let put = Item::new(AgentId::from("memory"), json!({"type": "put_bytes", "ref": state::REF, "media_type": state::MEDIA}))
+        .with_binary_key("data", ghosted.bytes());
+    let r = fantastic_kernel::test_support::as_agent(MAIN, fantastic_kernel::test_support::settled(&h.kernel, vec![put])).await.remove(0).result;
+    assert!(r.get("error").is_none(), "{r}");
+    fantastic_kernel::test_support::register(
+        &h.kernel,
+        Agent::new(AgentId::from("kid"), Some("plain.tools".into()), Some(me.clone()), Map::new(), dir.join(".fantastic"), false),
+    );
+    let mut rx = watcher(&h, MAIN).await;
+    assert_eq!(op(&h, MAIN, json!({"type": "boot"})).await, json!({"following": true}));
+    assert_eq!(next(&mut rx, follow::DROP).await, json!({"type": "drop", "id": "ghost"}));
+    let doc = until("kid placed", || state::cached(&h.kernel, &me).filter(|d| d.cells.contains_key("kid"))).await;
+    assert!(!doc.cells.contains_key("ghost"), "{doc:?}");
+    assert_eq!(doc.order, vec!["kid"]);
+    stored_until(&h, MAIN, "the check saved", |d| d.cells.contains_key("kid") && !d.cells.contains_key("ghost")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forged_agent_created_for_a_non_child_is_ignored() {
+    let (h, dir) = world("forged").await;
+    // a live agent that is no child of the canvas, and an id that is no agent at all
+    make(&h, OTHER, "elsewhere", "plain.tools", json!({})).await;
+    let me = AgentId::from(MAIN);
+    for id in ["elsewhere", "nobody"] {
+        let ev = json!({"type": "agent_created", "id": id, "agent": {"id": id}, "meta": {"x": 1, "y": 1, "w": 1, "h": 1}});
+        fantastic_kernel::send::as_operator(h.kernel.emit(&me, ev)).await;
+    }
+    // a forged update moves nothing either
+    fantastic_kernel::send::as_operator(h.kernel.emit(&me, json!({"type": "agent_updated", "id": "elsewhere", "changed": [], "meta": {"x": 9, "y": 9}}))).await;
+    // a real child after them: when it is placed, the forged ones were read before it
+    make(&h, MAIN, "real", "plain.tools", json!({})).await;
+    until("real placed", || place(&h, MAIN, "real")).await;
+    let doc = state::cached(&h.kernel, &me).unwrap();
+    assert_eq!(doc.cells.keys().collect::<Vec<_>>(), vec!["real"], "{doc:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_move_goes_through_update_agent_meta() {
+    let (h, dir) = world("web-move").await;
+    make(&h, MAIN, "w1", "plain.tools", json!({})).await;
+    until("w1 placed", || place(&h, MAIN, "w1")).await;
+    let r = web(&h, MAIN, json!({"type": "move", "id": "w1", "x": 300, "y": 400, "w": 200, "h": 100})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let p = until("w1 moved", || place(&h, MAIN, "w1").filter(|p| p.x == 300.0)).await;
+    assert_eq!(rect(&p), (300.0, 400.0, 200.0, 100.0));
+    // the record is not written: the move is the canvas's
+    assert!(create_tests::record_of(&h, "w1").get("meta").is_none());
+    assert!(create_tests::record_of(&h, "w1").get("x").is_none());
+    // only a cell of this canvas
+    let r = web(&h, MAIN, json!({"type": "move", "id": OTHER, "x": 0, "y": 0, "w": 1, "h": 1})).await;
+    assert_eq!(r["reason"], "not_found", "{r}");
+    let r = web(&h, MAIN, json!({"type": "move", "id": "w1", "x": "a", "y": 0, "w": 1, "h": 1})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_lock_sets_and_clears_delete_lock() {
+    let (h, dir) = world("web-lock").await;
+    make(&h, MAIN, "l1", "plain.tools", json!({})).await;
+    until("l1 placed", || place(&h, MAIN, "l1")).await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = web(&h, MAIN, json!({"type": "lock", "id": "l1", "on": true})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(create_tests::record_of(&h, "l1")["delete_lock"], json!(true));
+    let ev = next_where(&mut rx, follow::FRAME, |e| e["cell"]["delete_lock"] == true).await;
+    assert_eq!(ev["cell"]["id"], "l1", "{ev}");
+    // locked: the delete is refused
+    let r = web(&h, MAIN, json!({"type": "delete", "id": "l1"})).await;
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(h.kernel.exists("l1"));
+    let r = web(&h, MAIN, json!({"type": "lock", "id": "l1", "on": false})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(create_tests::record_of(&h, "l1").get("delete_lock").is_none_or(Value::is_null));
+    // unlocked: deleted, and its frame dropped
+    let r = web(&h, MAIN, json!({"type": "delete", "id": "l1"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(!h.kernel.exists("l1"));
+    assert_eq!(next(&mut rx, follow::DROP).await, json!({"type": "drop", "id": "l1"}));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_hide_min_max_pin_order_bg_persist_in_memory() {
+    let (h, dir) = world("web-flags").await;
+    for id in ["f1", "f2"] {
+        make(&h, MAIN, id, "plain.tools", json!({})).await;
+        until("placed", || place(&h, MAIN, id)).await;
+    }
+    let r = web(&h, MAIN, json!({"type": "hide", "id": "f1"})).await;
+    assert_eq!(r["place"]["hidden"], true, "{r}");
+    let r = web(&h, MAIN, json!({"type": "min", "id": "f1"})).await;
+    assert_eq!((r["place"]["min"].clone(), r["place"]["max"].clone()), (json!(true), json!(false)), "{r}");
+    // max clears min; max again toggles it off
+    let r = web(&h, MAIN, json!({"type": "max", "id": "f1"})).await;
+    assert_eq!((r["place"]["min"].clone(), r["place"]["max"].clone()), (json!(false), json!(true)), "{r}");
+    web(&h, MAIN, json!({"type": "pin", "id": "f2"})).await;
+    let r = web(&h, MAIN, json!({"type": "order", "ids": ["f2", "nobody", "f1"]})).await;
+    assert_eq!(r, json!({"order": ["f2", "f1"]}));
+    let r = web(&h, MAIN, json!({"type": "bg", "source": "void main() {}"})).await;
+    assert_eq!(r, json!({"bg": {"source": "void main() {}"}}));
+    let r = web(&h, MAIN, json!({"type": "skin", "name": "paper"})).await;
+    assert_eq!(r, json!({"skin": "paper"}));
+    let r = web(&h, MAIN, json!({"type": "terminal_renderer", "value": "dom"})).await;
+    assert_eq!(r, json!({"terminal_renderer": "dom"}));
+    let r = web(&h, MAIN, json!({"type": "terminal_renderer", "value": "canvas"})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    // all of it in the memory store, under this canvas's own key
+    let d = stored_until(&h, MAIN, "the flags", |d| d.terminal_renderer == "dom").await;
+    let f1 = &d.cells["f1"];
+    assert!(f1.hidden && f1.max && !f1.min && !f1.pin, "{f1:?}");
+    assert!(d.cells["f2"].pin);
+    assert_eq!(d.order, vec!["f2", "f1"]);
+    assert_eq!(d.bg.source.as_deref(), Some("void main() {}"));
+    assert_eq!(d.skin.as_deref(), Some("paper"));
+    // a second canvas's state is its own: untouched
+    let other = stored(&h, OTHER).await.unwrap_or_default();
+    assert!(other.cells.is_empty() && other.bg.source.is_none() && other.terminal_renderer == "auto", "{other:?}");
+    // the page reads it back
+    let s = web(&h, MAIN, json!({"type": "state"})).await;
+    assert_eq!(s["canvas"], MAIN, "{s}");
+    assert_eq!(s["order"], json!(["f2", "f1"]), "{s}");
+    let ids: Vec<&str> = s["cells"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
+    assert_eq!(ids, vec!["f2", "f1"], "{s}");
+    assert_eq!(s["cells"][1]["place"]["hidden"], true, "{s}");
+    assert_eq!((s["bg"]["source"].clone(), s["skin"].clone(), s["terminal_renderer"].clone()), (json!("void main() {}"), json!("paper"), json!("dom")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_unknown_type_is_refused() {
+    let (h, dir) = world("web-unknown").await;
+    let r = web(&h, MAIN, json!({"type": "zzz_nope"})).await;
+    assert_eq!(r["reason"], "unhandled", "{r}");
+    let hint = r["hint"].as_str().unwrap_or_default();
+    for t in page::TYPES {
+        assert!(hint.contains(t), "{t} in {r}");
+    }
+    // a verb of the canvas's that the page does not reach through it
+    let r = web(&h, MAIN, json!({"type": "canvases"})).await;
+    assert_eq!(r["reason"], "unhandled", "{r}");
+    // a verb it reaches is judged by that verb's own declaration
+    let r = web(&h, MAIN, json!({"type": "keep", "zzz": 1})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "plain.tools", "id": "c1"}, "meta": 3})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_import_stays_on_its_canvas() {
+    let (h, dir) = world("web-import").await;
+    // the team goes on this canvas or under it, never on another canvas or above
+    for parent in [OTHER, crate::env::HUMAN] {
+        let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": parent})).await;
+        assert_eq!(r["reason"], "not_found", "{parent}: {r}");
+    }
+    // a port binds an agent on this canvas only
+    let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": MAIN, "bind": {"@store": "memory"}})).await;
+    assert_eq!(r["reason"], "not_found", "{r}");
+    // an argument `import_subtree` does not take is refused here
+    let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": MAIN, "zzz": 1})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_renderer_returns_the_bundle_source_or_null() {
+    let (h, dir) = world("web-renderer").await;
+    make(&h, MAIN, "pa", "painted.tools", json!({})).await;
+    make(&h, MAIN, "pl", "plain.tools", json!({})).await;
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": "pa"})).await;
+    assert_eq!(r, json!({"id": "pa", "source": PAINTED_SOURCE}));
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": "pl"})).await;
+    assert_eq!(r, json!({"id": "pl", "source": null}), "no renderer: the frame shows the name");
+    // a canvas on a canvas: its own renderer, a link that opens it in its own page
+    make(&h, MAIN, "inner", HANDLER_MODULE, json!({})).await;
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": "inner"})).await;
+    assert!(r["source"].as_str().is_some_and(|s| s.contains("index.html?canvas=")), "{r}");
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": MAIN})).await;
+    assert_eq!(r["reason"], "bad_arg", "the page draws the canvas itself: {r}");
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": OTHER})).await;
+    assert_eq!(r["reason"], "not_found", "not under this canvas: {r}");
+    // a create through the page, placed by its meta, and the state says it has a renderer
+    let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "made"}, "meta": {"x": 7, "y": 8}})).await;
+    assert_eq!(r.get("error"), None, "{r}");
+    let p = until("made placed", || place(&h, MAIN, "made")).await;
+    assert_eq!((p.x, p.y), (7.0, 8.0));
+    let s = web(&h, MAIN, json!({"type": "state"})).await;
+    let made = s["cells"].as_array().unwrap().iter().find(|c| c["id"] == "made").cloned().unwrap_or_default();
+    assert_eq!(made["has_renderer"], true, "{s}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_state_survives_a_restart() {
+    let (h, dir) = world("restart").await;
+    make(&h, MAIN, "s1", "plain.tools", json!({"meta": {"x": 70, "y": 80, "w": 90, "h": 100}})).await;
+    until("s1 placed", || place(&h, MAIN, "s1")).await;
+    web(&h, MAIN, json!({"type": "pin", "id": "s1"})).await;
+    web(&h, MAIN, json!({"type": "bg", "source": "kept"})).await;
+    stored_until(&h, MAIN, "pin and bg", |d| d.bg.source.as_deref() == Some("kept") && d.cells.get("s1").is_some_and(|p| p.pin)).await;
+    // the canvas stops (its RAM is gone) and boots again: it reads its state back
+    let me = AgentId::from(MAIN);
+    BackendBundle.on_shutdown(&me, &h.kernel).await.unwrap();
+    assert!(state::cached(&h.kernel, &me).is_none());
+    assert_eq!(op(&h, MAIN, json!({"type": "boot"})).await, json!({"following": true}));
+    let s = web(&h, MAIN, json!({"type": "state"})).await;
+    assert_eq!(s["bg"]["source"], "kept", "{s}");
+    let s1 = s["cells"].as_array().unwrap().iter().find(|c| c["id"] == "s1").cloned().unwrap_or_default();
+    assert_eq!(s1["place"], json!({"x": 70.0, "y": 80.0, "w": 90.0, "h": 100.0, "hidden": false, "min": false, "max": false, "pin": true}), "{s}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

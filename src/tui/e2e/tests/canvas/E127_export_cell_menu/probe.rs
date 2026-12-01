@@ -1,9 +1,13 @@
 //! E127 export_cell_menu — the cell menu's "Export…" writes a blueprint folder (#268).
 //!
-//! A real host and a real page. The seeded team (`lead` > `mid` > `leaf`) is shown by
-//! one cell (`cell_e127`, `backend_id: lead`); a second cell (`cell_e127_page`) has
-//! no host agent. The page's `prompt` is replaced (a native dialog is not CDP
-//! friendly) and answers `out/menu`.
+//! A real host and a real page. The seeded team (`lead` > `mid` > `leaf`) sits under the
+//! canvas: `lead` is a child of it, so its frame (id `lead`) shows the team; a second
+//! frame (`cell_e127_page`) is a py_agent panel. The page's `prompt` is replaced (a
+//! native dialog is not CDP friendly) and answers `out/menu`. Export is the canvas's own
+//! `web_call export` (canvas spec §5), which the canvas sends on as `user export_subtree`.
+//!
+//! Open point: the thin client has no cell without a host agent (every frame is an
+//! agent), so c) is kept as written and fails until the owner rules on it.
 //!
 //! a) a right-click (a CDP mouse event, button right) on the cell's head opens the
 //!    menu: an "Export…" item is among its buttons;
@@ -16,7 +20,7 @@
 
 use fantastic_e2e::browser::export_live::{check_folder, team_agents, OUTSIDE, TEAM};
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{html_cell_default, with, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -28,7 +32,11 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "export_cell_menu", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const CELL: &str = "cell_e127";
+/// A panel program with no verbs of its own: the renderer is the point.
+const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+// the frame of `lead`, the team's top (a child of the canvas)
+const CELL: &str = "lead";
 const PAGE_ONLY: &str = "cell_e127_page";
 const ITEM: &str = ".cell-menu button[data-intent=\"export\"]";
 const TOASTS: &str = "[...document.querySelectorAll('.canvas-toast')].map(t=>t.textContent).join(' | ')";
@@ -116,11 +124,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     std::fs::create_dir_all(rig.proj.join("out"))?;
     let mut r = Checks::new();
     let mut info = Map::new();
-    let cells = vec![
-        with(html_cell_default(CELL, "the team", 60, 60, "<p>the team</p>"), json!({"backend_id": "lead"})),
-        html_cell_default(PAGE_ONLY, "page only", 460, 60, "<p>no host agent</p>"),
-    ];
-    rig.init(&cells, &team_agents(None, &json!({}), Some("newparent")), false).await?;
+    rig.init(&[], &team_agents(None, &json!({}), Some("newparent")), false).await?;
+    rig.move_cell(CELL, 60, 60, 340, 240).await?;
+    let panel = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>no host agent</p>';\n  return () => {};\n}\n";
+    rig.panel(PAGE_ONLY, "e127_page", [460, 60, 340, 240], panel, "", IDLE, &json!({})).await?;
     let res = drive(&mut rig, &mut r, &mut info).await;
     rig.stop().await;
     res?;

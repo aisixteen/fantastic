@@ -11,6 +11,30 @@ Copy this file next to the program in its bundle folder:
 
     fa.serve({"search": search})         # says hello with these verbs, then answers calls
 
+THE WEB SIDE: a bundle whose record names a `renderer` (an ES module in the bundle
+folder, `record: {renderer: renderer.js}` in bundle.yaml) is drawn by it in the
+page. The renderer's `ctx.agent.call(payload)` reaches the program as a `web_call`,
+answered by `web[payload["type"]]`; `ctx.agent.on(fn)` sees every `fa.emit`.
+
+    // renderer.js
+    export function mount(ctx) {
+      ctx.body.innerHTML = '<button>count</button><pre></pre>';
+      const out = ctx.body.querySelector("pre");
+      ctx.body.querySelector("button").onclick = async () =>
+        out.textContent = JSON.stringify(await ctx.agent.call({type: "count"}));
+      return ctx.agent.on((ev) => { if (ev.type === "count") out.textContent = ev.count; });
+    }
+
+    # agent.py
+    def count(p):                        # p = the renderer's payload: {"type": "count", ...}
+        fa.emit({"type": "count", "count": 1})
+        return {"count": 1}
+
+    fa.serve({"search": search}, web={"count": count})
+
+A web handler validates its own payload: everything in one page is trusted, so any
+renderer there can send it.
+
 `fa.send(target, payload)` calls another agent AS this agent (its grants decide) and
 returns the answer. Calls run one at a time, in order, on a worker thread, so a
 handler may itself `send`. The kernel closing the channel ends the program.
@@ -83,13 +107,15 @@ def send(target: str, payload: dict | None = None):
 
 
 def emit(payload: dict) -> None:
-    """An event on this agent's inbox — its watchers (a panel) see it."""
+    """An event on this agent's inbox — its watchers see it, and so does the
+    renderer's `ctx.agent.on`."""
     _write({"op": "emit", "payload": payload})
 
 
-def serve(handlers: dict) -> None:
+def serve(handlers: dict, web: dict | None = None) -> None:
     """Say hello with `handlers`' verbs, then answer every call until the kernel
-    closes the channel."""
+    closes the channel. A `web_call` (the renderer's `ctx.agent.call(payload)`)
+    is answered by `web[payload["type"]](payload)`."""
     _write({"op": "hello", "verbs": sorted(handlers)})
     calls: queue.Queue = queue.Queue()
 
@@ -97,12 +123,15 @@ def serve(handlers: dict) -> None:
         while True:
             m = calls.get()
             payload = m.get("payload") or {}
-            fn = handlers.get(payload.get("type"))
+            if payload.get("type") == "web_call":
+                payload = payload.get("payload") or {}
+                fn = (web or {}).get(payload.get("type"))
+                missing = f"no web handler {payload.get('type')!r}"
+            else:
+                fn = handlers.get(payload.get("type"))
+                missing = f"no verb {payload.get('type')!r}"
             if fn is None:
-                result = {
-                    "error": f"no verb {payload.get('type')!r}",
-                    "reason": "unhandled",
-                }
+                result = {"error": missing, "reason": "unhandled"}
             else:
                 try:
                     result = fn(payload)

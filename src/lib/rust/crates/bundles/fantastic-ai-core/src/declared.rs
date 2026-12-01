@@ -134,11 +134,11 @@ pub struct History {
     pub after: Option<i64>,
 }
 
-/// Show a HOST agent's panel as a card in this chat, at this place in the conversation; stored as a row, so it survives a reload. Returns {embedded, row, card, view, hint}.
+/// Show an agent as a card in this chat, at this place in the conversation, drawn by its bundle's renderer; stored as a row, so it survives a reload. Returns {embedded, row, card, hint}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Embed {
-    /// The host agent, which has a `view` record.
+    /// The agent to show; its bundle has a renderer.
     #[schemars(length(min = 1))]
     pub id: String,
 }
@@ -364,6 +364,7 @@ pub struct SetDefaultModel {
 /// Every verb of an AI chat: the entry the chat bundle's agents answer.
 pub mod chat {
     use super::*;
+    use fantastic_kernel::declared::web::WebCall;
 
     fantastic_kernel::verbs! {
         "boot" => Boot,
@@ -389,6 +390,7 @@ pub mod chat {
         "fork_points" => ForkPoints,
         "watch" => Watch,
         "unwatch" => Unwatch,
+        "web_call" => WebCall,
     }
 }
 

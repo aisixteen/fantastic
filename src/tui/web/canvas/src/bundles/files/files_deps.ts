@@ -1,4 +1,3 @@
-import type { ViewHandle } from "../view.ts";
 import { AgentIndex } from "./agent_index.ts";
 import { AgentWalker } from "./agent_walk.ts";
 import type { FileBridge } from "./file_bridge.ts";
@@ -9,14 +8,17 @@ import type { FileBridge } from "./file_bridge.ts";
 
 export type Rec = Record<string, unknown>;
 
+/** Something drawn that can be taken down. */
+export interface Mounted {
+  unmount(): void;
+}
+
 export interface FilesDeps {
   /** this canvas's host agents, the registry synced first */
   hostAgents(): Promise<Rec[]>;
   /** the same, as the page has them now (no host round trip) */
   hostRecords(): Rec[];
-  /** every agent of the page's own kernel (records) */
-  pageAgents(): Rec[];
-  /** host agent `id` is one of THIS canvas's (page agents: the page kernel holds it) */
+  /** host agent `id` is one of THIS canvas's */
   seenHere(id: string): boolean;
   /** host agent `id` exists on the host at all (another canvas's, perhaps) */
   onHost(id: string): boolean;
@@ -25,9 +27,9 @@ export interface FilesDeps {
   /** whether cell `id` is hidden from its view (#133: its agent runs on) */
   isHidden(cell: string): boolean;
   moveTo(viewId: string): void;
-  /** VIEW a page agent (`focus`: ⌘-click — focus it on its view instead) */
+  /** VIEW agent `id`'s cell (`focus`: ⌘-click — focus it on its view instead) */
   view(id: string, focus: boolean): void;
-  /** the page agent viewed now */
+  /** the agent viewed now */
   viewed(): string;
   /** macOS: ⌘ is the focus modifier (Ctrl-click is the Mac's right click) */
   mac: boolean;
@@ -38,8 +40,8 @@ export interface FilesDeps {
   freshIds(): string[];
   /** delete host agent `id` (its own act: ✕ on a cell only hides it) */
   deleteAgent(id: string): void;
-  /** agent `agentId`'s own live view, inside `el` (host: its view bundle; page: a reflect card) */
-  mountAgentView(agentId: string, el: HTMLElement, selfId: string): Promise<ViewHandle>;
+  /** agent `agentId`'s own live view, inside `el` (its renderer) */
+  mountAgentView(agentId: string, el: HTMLElement, selfId: string): Promise<Mounted>;
 }
 
 /** Whether an agent's cells are ALL hidden (#133): it runs, and no cell shows it.
@@ -134,7 +136,7 @@ export function drawAll(): void {
  *  re-listing), and read the agent folders again when the set of agents changed. */
 export function renderFileTrees(): void {
   if (deps !== null) {
-    const ids = [...deps.hostRecords(), ...deps.pageAgents()].map((r) => String(r["id"])).sort().join("\n");
+    const ids = deps.hostRecords().map((r) => String(r["id"])).sort().join("\n");
     if (ids !== lastIds) {
       lastIds = ids;
       walkAgain();

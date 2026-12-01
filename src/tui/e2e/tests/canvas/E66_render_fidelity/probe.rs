@@ -9,8 +9,7 @@
 //! every terminal equals its fresh redraw (sibling clear, own clear); a lost context
 //! recovers every terminal. It reports the atlas.
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::rig::{py_typed, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -23,23 +22,20 @@ pub const PROBE: Probe = Probe { id: "render_fidelity", endpoints: &[], roster: 
 /// Pixels a terminal may change on a redraw: a glyph that overhangs its cell can land a
 /// texel column apart (the GPU's own rounding); a STALE glyph is a whole cell wrong.
 const TOL: i64 = 64;
-const VERBS: [&str; 8] = ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"];
 
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     fantastic_e2e::probe::knob(k).and_then(|v| v.parse().ok()).unwrap_or(d)
 }
 
-fn seeds(k: usize) -> (Vec<Value>, Vec<(String, Value)>) {
-    let (mut cells, mut hosts) = (Vec::new(), Vec::new());
-    for i in 0..k {
-        let (cid, bid) = (format!("cell_fid{i:03}"), format!("exec_bridge_fid{i:03}"));
-        cells.push(json!({"id": cid, "handler_module": "terminal_view.ts", "backend_id": bid, "owns_backend": false,
-                          "can_call": {"$self": "*", bid.clone(): VERBS}, "callable_by": {"$self": "*"},
-                          "x": 10 + (i % 4) * 390, "y": 10 + (i / 4) * 300, "width": 380, "height": 290}));
-        hosts.push((FOLDER.to_string(), json!({"id": bid, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "can_call": {"$self": "*"},
-                                               "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}})));
-    }
-    (cells, hosts)
+/// The `k` terminals: exec agents placed on the canvas, four a row, each its login
+/// shell's terminal (started by the operator once placed; the page attaches to it).
+fn seeds(k: usize) -> Vec<Value> {
+    (0..k)
+        .map(|i| {
+            json!({"id": format!("exec_bridge_fid{i:03}"), "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login",
+                   "x": 10 + (i % 4) * 390, "y": 10 + (i / 4) * 300, "w": 380, "h": 290})
+        })
+        .collect()
 }
 
 // page-side helpers: a terminal's pixels (its canvas drawn into a 2D canvas), their hash,
@@ -47,7 +43,7 @@ fn seeds(k: usize) -> (Vec<Value>, Vec<(String, Value)>) {
 const PAGE: &str = r#"
 window.__fid = (() => {
   const frames = () => [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm);
-  const canvasOf = f => f.querySelector('.xterm-screen canvas:not(.xterm-link-layer)');
+  const canvasOf = f => f.querySelector('.frame-body').shadowRoot?.querySelector('.xterm-screen canvas:not(.xterm-link-layer)');
   const scratch = document.createElement('canvas'); const sx = scratch.getContext('2d', { willReadFrequently: true });
   const pixels = f => { const c = canvasOf(f); if (!c || !c.width) return null;
     scratch.width = c.width; scratch.height = c.height; sx.clearRect(0, 0, c.width, c.height); sx.drawImage(c, 0, 0);
@@ -106,10 +102,10 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
     pg.js(PAGE).await?;
-    let ids: Vec<String> = seeds(k).0.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
+    let ids: Vec<String> = seeds(k).iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     pg.until(&format!("window.__fid.ids().length >= {k} && window.__fid.ids().every(id => window.__fid.text(id).trim().length > 0)"), 60.0).await?;
     pg.js("window.__fid.quiet()").await?;
-    info.insert("renderer".into(), pg.js("(()=>document.querySelector('.agent-frame .xterm-screen canvas:not(.xterm-link-layer)') ? 'canvas' : 'dom')()").await?);
+    info.insert("renderer".into(), pg.js("(()=>[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-screen canvas:not(.xterm-link-layer)')) ? 'canvas' : 'dom')()").await?);
     let mut jobs: Vec<Value> = Vec::new();
     for i in 0..k {
         let bid = format!("exec_bridge_fid{i:03}");
@@ -117,7 +113,7 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
         let mut found = None;
         let mut st = Value::Null;
         for _ in 0..150 {
-            st = host_call(rig.port, &bid, json!({"type": "status"})).await?;
+            st = rig.op(&bid, json!({"type": "status"})).await;
             found = st["jobs"].as_array().into_iter().flatten().find(|j| fantastic_e2e::value::truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
             if found.is_some() {
                 break;
@@ -138,11 +134,13 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
         // the sweep, then a marker line the probe waits for
         let calls = (0..k).map(|i| {
             let line = format!("{}\r", py_typed(&["glyphs.py", &i.to_string(), &rnd.to_string(), &mk]));
-            let (port, bid, job) = (rig.port, format!("exec_bridge_fid{i:03}"), jobs[i].clone());
-            async move { host_call(port, &bid, json!({"type": "write", "job_id": job, "data": line})).await }
+            let (ops, bid, job): (&Rig, String, Value) = (&*rig, format!("exec_bridge_fid{i:03}"), jobs[i].clone());
+            async move { ops.op(&bid, json!({"type": "write", "job_id": job, "data": line})).await }
         });
         for res in futures_util::future::join_all(calls).await {
-            res?;
+            if let Some(e) = res.get("error") {
+                return Err(format!("write: {e}").into());
+            }
         }
         pg.until(&ids.iter().map(|c| format!("window.__fid.text({}).includes({})", q(c), q(&mk))).collect::<Vec<_>>().join(" && "), 30.0).await?;
         pg.js("window.__fid.quiet()").await?;
@@ -217,13 +215,21 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("glyphs.py"), GLYPHS)?;
-    let (cells, hosts) = seeds(k);
+    let cells = seeds(k);
     let mut r = Map::new();
     let mut info = Map::new();
     info.insert("k".into(), json!(k));
     info.insert("rounds".into(), json!(rounds));
     let res = async {
-        rig.init(&cells, &hosts, false).await?;
+        rig.init(&cells, &[], false).await?;
+        // each terminal's login shell on a PTY (no command: the record's shell line)
+        for c in &cells {
+            let id = c["id"].as_str().unwrap_or("");
+            let st = rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+            if let Some(e) = st.get("error") {
+                return Err(format!("{id}: no shell: {e}").into());
+            }
+        }
         run(&mut rig, k, rounds, &mut r, &mut info).await
     }
     .await;
@@ -235,4 +241,18 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("checks".into(), Value::Object(r.clone()));
     rig.summary.insert("info".into(), Value::Object(info));
     Ok(rig.finish(ok, &if ok { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_terminals_are_placed_exec_agents_four_a_row() {
+        let s = seeds(5);
+        assert_eq!(s.len(), 5);
+        assert_eq!((s[4]["x"].as_i64(), s[4]["y"].as_i64(), s[4]["w"].as_i64()), (Some(10), Some(310), Some(380)));
+        assert_eq!(s[1]["id"], "exec_bridge_fid001");
+        assert!(PAGE.contains(".shadowRoot?.querySelector('.xterm-screen canvas"));
+    }
 }

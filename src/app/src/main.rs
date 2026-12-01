@@ -1,16 +1,17 @@
-//! AISIXTEEN FANTASTIC, the desktop app: a thin Tauri 2 shell around the home
-//! kernel, which it hosts in this process. Wiring only — no logic lives here.
+//! AISIXTEEN FANTASTIC, the desktop app: a thin Tauri 2 shell, one window on a
+//! running canvas. Wiring only — no logic lives here, and it starts no canvas.
 //!
 //! ```text
-//!   args · runtime · home dir · one host per home (hand over and exit) · the canvas sidecar
-//!   └─ Tauri: setup (window, backdrop, queued paths, SIGTERM, boot) · run(on_event)
+//!   args · runtime
+//!   └─ Tauri: setup (window, backdrop, SIGTERM, menu, the canvas to open) · run(on_event)
 //! ```
 //!
 //! ```text
-//!   args      argv → {fullscreen, paths}
-//!   home      the in-process kernel: boot, calls, events, the orderly shutdown
-//!   menu      menu spec → native menus; a click → its intent
-//!   intents   the paths the OS hands the app → `open`; the folder dialog
+//!   args      argv → {fullscreen, target}
+//!   open      a folder (its run file) or a URL → the canvas URL
+//!   intents   what the user opens → the window's canvas; the folder dialog
+//!   shell     the shell's state and its warnings
+//!   menu      the menu spec → native menus; a click → its intent
 //!   flag      the `__FANTASTIC_SHELL__` initialization script
 //!   page      which top-level URLs the window may show
 //!   fatal     the one failure path
@@ -22,24 +23,23 @@
 mod args;
 mod fatal;
 mod flag;
-mod home;
 mod intents;
 mod menu;
+mod open;
 mod page;
+mod shell;
 mod sys;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use fantastic_home_kernel::Config;
 use tauri::{
     App, AppHandle, DragDropEvent, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::args::Args;
 use crate::fatal::fatal;
-use crate::home::Shell;
+use crate::shell::Shell;
 use crate::sys::Backdrop;
 
 fn main() -> ExitCode {
@@ -61,47 +61,12 @@ fn main() -> ExitCode {
     };
     tauri::async_runtime::set(rt.handle().clone());
 
-    let home = match fantastic_home_kernel::home_dir_from_env() {
-        Ok(h) => h,
-        Err(e) => return die(1, &e),
-    };
-    // ONE HOST PER HOME: a live one gets our folders and comes forward; we exit.
-    match rt.block_on(fantastic_home_kernel::running(&home)) {
-        Err(e) => return die(1, &e),
-        Ok(Some(host)) => {
-            let mut paths = Vec::new();
-            for p in args.paths {
-                match intents::text(p) {
-                    Ok(t) => paths.push(t),
-                    Err(e) => eprintln!("fantastic-app: {e}"),
-                }
-            }
-            return match rt.block_on(fantastic_home_kernel::hand_over(&host, paths)) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => die(
-                    1,
-                    &format!(
-                        "another app hosts {} (pid {}), and it did not answer: {e}",
-                        home.display(),
-                        host.pid
-                    ),
-                ),
-            };
-        }
-        Ok(None) => {}
-    }
-    let canvas_bin = match home::canvas_bin() {
-        Ok(b) => b,
-        Err(e) => return die(1, &e),
-    };
-
     let backdrop = sys::backdrop();
     let built = tauri::Builder::default()
-        .manage(Arc::new(Shell::new(args.fullscreen, backdrop)))
+        .manage(Arc::new(Shell::new(args.fullscreen)))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![intents::pick_folders])
         .setup(move |app| {
-            setup(app, home, args, canvas_bin, backdrop);
+            setup(app, args, backdrop);
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -118,41 +83,58 @@ fn die(code: u8, text: &str) -> ExitCode {
     ExitCode::from(code)
 }
 
-/// On the main thread: the window and its backdrop, the queued paths, SIGTERM, the boot.
-fn setup(app: &mut App, home: PathBuf, args: Args, canvas_bin: PathBuf, backdrop: Backdrop) {
+/// On the main thread: the window and its backdrop, SIGTERM, the menu, then
+/// the canvas: the argument's, or (with none, outside fullscreen mode) a folder
+/// the user picks; a cancel with no canvas shown quits.
+fn setup(app: &mut App, args: Args, backdrop: Backdrop) {
     let handle = app.handle().clone();
     if let Err(e) = window(&handle, &args, backdrop) {
-        home::shell(&handle).set_down();
         fatal(&handle, &e);
         return;
     }
-    intents::open(&handle, args.paths);
     sys::on_terminate(&handle);
-    home::boot(
-        &handle,
-        Config {
-            home,
-            port: None,
-            fantastic_bin: canvas_bin,
-        },
-    );
+    if !args.fullscreen {
+        if let Err(e) = menu::apply(&handle) {
+            fatal(&handle, &e);
+            return;
+        }
+    }
+    eprintln!("fantastic-app: the backdrop: {}", backdrop.name());
+    match args.target {
+        Some(target) => {
+            if let Err(e) = intents::open(&handle, &target) {
+                fatal(&handle, &e);
+            }
+        }
+        None if args.fullscreen => fatal(&handle, "nothing to open: give a folder or a canvas URL"),
+        None => {
+            tauri::async_runtime::spawn(async move {
+                match intents::ask_folder(&handle).await {
+                    // cancelled, and nothing else opened meanwhile (a Dock drop)
+                    Ok(None) if shell::shell(&handle).canvases().is_empty() => handle.exit(0),
+                    Ok(None) => {}
+                    Ok(Some(folder)) => {
+                        if let Err(e) = intents::open(&handle, &open::Target::Folder(folder)) {
+                            fatal(&handle, &e);
+                        }
+                    }
+                    Err(e) => fatal(&handle, &e),
+                }
+            });
+        }
+    }
 }
 
-/// The one window, on the boot page until the kernel serves.
+/// The one window, on the boot page until the canvas shows.
 fn window(app: &AppHandle, args: &Args, backdrop: Backdrop) -> Result<(), String> {
-    let shell = home::shell(app);
-    let mut b = WebviewWindowBuilder::new(app, home::WINDOW, WebviewUrl::App("index.html".into()))
-        .title(home::TITLE)
+    let shell = shell::shell(app);
+    let mut b = WebviewWindowBuilder::new(app, shell::WINDOW, WebviewUrl::App("index.html".into()))
+        .title(shell::TITLE)
         .inner_size(1280.0, 800.0)
         .min_inner_size(720.0, 480.0)
         .transparent(backdrop != Backdrop::None)
-        .initialization_script_for_all_frames(flag::script(
-            sys::OS,
-            sys::WEBVIEW,
-            backdrop.flag(),
-            !args.fullscreen,
-        ))
-        .on_navigation(move |url| page::allowed(url, shell.port(), &shell.canvas_ports()));
+        .initialization_script_for_all_frames(flag::script(sys::OS, sys::WEBVIEW, backdrop.flag()))
+        .on_navigation(move |url| page::allowed(url, &shell.canvases()));
     if let Some([r, g, bl]) = backdrop.window_color() {
         b = b.background_color(tauri::window::Color(r, g, bl, 255));
     }
@@ -168,8 +150,8 @@ fn window(app: &AppHandle, args: &Args, backdrop: Backdrop) -> Result<(), String
 fn on_event(app: &AppHandle, event: RunEvent) {
     for opened in sys::opened_paths(&event) {
         match opened {
-            Ok(p) => intents::open(app, vec![p]),
-            Err(e) => home::warn(app, &e),
+            Ok(p) => intents::open_paths(app, vec![p]),
+            Err(e) => shell::warn(app, &e),
         }
     }
     match &event {
@@ -177,8 +159,7 @@ fn on_event(app: &AppHandle, event: RunEvent) {
         RunEvent::WindowEvent {
             event: WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }),
             ..
-        } => intents::open(app, paths.clone()),
-        RunEvent::ExitRequested { .. } => home::exit_requested(app, &event),
+        } => intents::open_paths(app, paths.clone()),
         _ => {}
     }
 }
