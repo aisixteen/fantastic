@@ -2,7 +2,7 @@
 id: headless_port
 group: canvas
 title: "--headless --port N --host takes the recorded web onto N and a restart reuses it; a web with no port picks a free one once (#580)"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits: {seconds: 240}
 env: {}

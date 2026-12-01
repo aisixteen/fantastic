@@ -15,10 +15,6 @@
 //! - the host restarts with beta selected: the reopened Home shows beta's page
 //!   current and its frame loads its canvas again; alpha's page stays closed and
 //!   alpha still runs.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E85_home_pages`.
 
 use fantastic_e2e::browser::home_live::{click, key, lock_pid, page_errors, q, state_of, HomePage, HomeRig, StateLog, StateTimeout, MOD};
 use fantastic_e2e::browser::rig::http_get;

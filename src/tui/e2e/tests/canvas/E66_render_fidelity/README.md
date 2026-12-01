@@ -12,4 +12,4 @@ cell can land a texel column apart; a stale glyph is a whole cell wrong. The
 sweep never uses red colours nor the emoji measured near pure red (`glyphs.py`
 `RED_EMOJI`), so ANY red pixel is the placeholder.
 
-    cd src/lib/python && CANVAS_HEADFUL=1 uv run python ../../tui/e2e/tests/canvas/E66_render_fidelity/probe.py
+    CANVAS_HEADFUL=1 cargo run --manifest-path e2e/Cargo.toml --locked -- probe src/tui/e2e/tests/canvas/E66_render_fidelity

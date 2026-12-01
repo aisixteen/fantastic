@@ -1,7 +1,7 @@
 //! THE PROBE REGISTRY, discovered — adding a test is adding a directory.
 //!
-//! Every `<root>/<group>/<id>/probe.rs` under the two test roots (`e2e/tests`, the
-//! kernel suite; `src/tui/e2e/tests`, the CLI's) becomes one module of the runner
+//! Every `<root>/<group>/<id>/probe.rs` under the test roots (`e2e/tests`, the
+//! kernel suite; `src/tui/e2e/tests`, the CLI's; `kiosk/e2e/tests`) becomes one module of the runner
 //! binary, keyed by its repo-relative directory. The probe's own `PROBE` declares
 //! its `test.yaml` id; the runner checks the two agree before anything runs.
 //! Nothing here reads a probe's source: the file's PRESENCE is the registration.
@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-const ROOTS: [&str; 2] = ["tests", "../src/tui/e2e/tests"];
+const ROOTS: [&str; 3] = ["tests", "../src/tui/e2e/tests", "../kiosk/e2e/tests"];
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

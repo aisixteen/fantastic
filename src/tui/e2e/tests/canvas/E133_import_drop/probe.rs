@@ -15,10 +15,6 @@
 //!    Preview pressed, the preview shows it; Approve imports, bound;
 //! g) `bpcode`: a toast with `allow_code`, no dialog, nothing created;
 //! h) no page error.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E133_import_drop`.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, record, send, write_blueprint, PLAIN, STORE, TEAM};
 use fantastic_e2e::browser::ordered_checks::Checks;

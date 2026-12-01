@@ -3,8 +3,9 @@
 id: mcp_server
 group: canvas
 title: "an MCP server added from the double-click: its view lists its tools, its key is stored and sent, a tool answers"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 20
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

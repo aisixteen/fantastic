@@ -20,6 +20,6 @@ checked at step 2 without a model.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id reboot_continuity --lanes 3
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E110_reboot_continuity/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id reboot_continuity --lanes 3
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E110_reboot_continuity
 ```

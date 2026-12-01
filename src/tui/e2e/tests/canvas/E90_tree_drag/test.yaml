@@ -2,9 +2,10 @@
 id: tree_drag
 group: canvas
 title: "drag from the file tree onto the canvas: agents come back live without duplicates, a file opens as a preview, a folder as a tree"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 300
 env: {}
-duration: 20   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 20   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

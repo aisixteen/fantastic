@@ -1,10 +1,6 @@
 //! E69 column — the same cells in two layouts (owner 2026-10-11): a phone-wide
 //! tab (under 768px) stacks the canvas's cells in ONE column; a desktop tab keeps
 //! the free canvas rects; the cell records carry no geometry.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E69_column`.
 
 use fantastic_e2e::browser::rig::{html_cell, Rig, GEOMETRY};
 use fantastic_e2e::cdp::Page;

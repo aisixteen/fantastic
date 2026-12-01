@@ -1,5 +1,5 @@
 //! Read the page's inline read-only views (store, scheduler): their rows as text
-//! (`_lib/host_view.py`).
+//! 
 //!
 //! The views mount straight into a canvas cell (not an iframe) as `.ro-view.<name> .body`,
 //! one `div` per row; the header carries the `⟳ refresh` button.

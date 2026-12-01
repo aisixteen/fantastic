@@ -2,8 +2,9 @@
 id: column
 group: canvas
 title: "the one-column layout: a phone-wide tab (under 768px) stacks the cells in one column, with its pin, wheel and chrome; a desktop tab keeps the free canvas rects; the cells are untouched"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 120
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

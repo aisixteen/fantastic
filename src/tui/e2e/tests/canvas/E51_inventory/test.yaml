@@ -3,7 +3,7 @@
 id: inventory
 group: canvas
 title: "an AI inventories a large canvas by kind, without looping"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 900

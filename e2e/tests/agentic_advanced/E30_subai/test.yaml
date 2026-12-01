@@ -20,4 +20,4 @@ limits:
   no_progress_passes: 0   # disabled: planning-heavy — repeated reflects are not "no progress"; max_passes is the backstop
 env: {FANTASTIC_AI_SEND_TIMEOUT: "420", UNATTENDED: "240"}  # the first planning passes run long thinking; 180 s can cut a progressing run
 # Free scripted twin: agentic_subai (E261) plays the same module against a scripted model.
-exclusive: true   # runs a team of AIs that takes every model slot: alone, after the pool (e2e/run.py)
+exclusive: true   # runs a team of AIs that takes every model slot: alone, after the pool (the launcher)

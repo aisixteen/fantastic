@@ -1,8 +1,4 @@
 //! E93 reflect_view — a host bundle agent's html view is drawn from its reflect (#483).
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E93_reflect_view`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::dev_surface::frame_eval;

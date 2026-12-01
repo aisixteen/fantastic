@@ -1,7 +1,7 @@
 # `scripted_ai` (E119) — an AI agent's call loop against a scripted model
 
-Free: no model. A local OpenAI-compatible server (`e2e/mocks/vllm.py`, extended in
-`probe.py` with vLLM's thought channel `reasoning_content`) answers from a fixed
+Free: no model. A local OpenAI-compatible server (`e2e/src/mocks/vllm.rs`, extended in
+`probe.rs` with vLLM's thought channel `reasoning_content`) answers from a fixed
 script; the kernel's own `ai_chat.tools` chat (ai_core), completing through a `vllm_backend` provider, runs the chain on the
 PACKAGED host of `RUNTIME`, driven over `web_rest`. Every record field the backend
 needs is set explicitly (`endpoint`, `model`, `context_window`, `kv_slots`,
@@ -23,10 +23,10 @@ answer with no call, re-asked inside the pass with the no-call report, then a pl
 with `done` (no further request). After
 the accepted attempt no request and no stored row holds either failed attempt or a report.
 A thought shows in the next request as its autofold marker (`<thought id="N" tokens="…"/>`,
-#556, map-once) at the top of the next user-side message, never in an assistant message. The checks are listed in `probe.py`'s docstring.
+#556, map-once) at the top of the next user-side message, never in an assistant message. The checks are listed in `probe.rs`'s header.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id scripted_ai --lanes 3
-RUNTIME=rust uv run python ../../../e2e/tests/kernel/E119_scripted_ai/probe.py
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id scripted_ai --lanes 3
+RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E119_scripted_ai
 ```

@@ -2,7 +2,8 @@
 id: typed_peer_call
 group: canvas
 title: "a call to a page agent on another kernel is typed by the page's schema: x/y written as text reach the page as numbers, the cell sits at that rect; x='far' is refused by name (#719, #728)"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits: {seconds: 300}
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

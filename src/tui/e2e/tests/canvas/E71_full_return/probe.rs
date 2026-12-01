@@ -4,10 +4,6 @@
 //! draws, 3) the cells show. Measured in the page, every animation frame: the
 //! WebGL draw calls on the background canvas, and whether the world (the cells) is
 //! visible — no frame may show a cell before the background's first draw.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E71_full_return`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::{html_cell, Rig};

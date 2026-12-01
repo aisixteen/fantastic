@@ -1,8 +1,8 @@
 # CLI live tests — `src/tui/e2e/tests/<group>/<id>/`
 
-Run by the KERNEL suite's launcher (`e2e/run.py`, second discovery root), the
+Run by the KERNEL suite's launcher (`fantastic-e2e`, second discovery root), the
 model from its plug (`BACKEND=…`, `e2e/backends`). The fixture is the PRODUCT:
-`_lib/canvas_live.py` builds `fantastic-tui` with the plug's feature, a
+the canvas rig builds `fantastic-tui` with the plug's feature, a
 throwaway `FANTASTIC_HOME`, `fantastic canvas` in a fresh dir
 (seeded as the product stores it), and drives a real headless Chrome over CDP.
 Evidence is the host's own stream (`[<id>] <page guid>|<agent> call <verb>`),
@@ -14,8 +14,8 @@ with `src/tui/e2e/wipe.sh`.
 
     cd src/lib/python && export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
       BACKEND=vllm VLLM_ENDPOINT=… FANTASTIC_AI_MODEL=… VLLM_KV_SLOTS=… VLLM_KV_OVERFLOW=… \
-      uv run python ../../../e2e/run.py --group canvas --lanes 2        # live (+ --free for all)
-      uv run python ../../../e2e/run.py --group canvas --only-free --lanes 2   # scripted only
+      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --lanes 2        # live (+ --free for all)
+      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --only-free --lanes 2   # scripted only
 
 | id | capability | inferred from | kind |
 |---|---|---|---|
@@ -54,7 +54,7 @@ with `src/tui/e2e/wipe.sh`.
 | E158 `sidebar_render` | scripted, browser: the left column draws the sidebar view as the one tree widget: kernel strip, header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
 | E161 `typed_peer_call` | scripted, browser: `place` to `<page guid>\|view_root` through `user.forward` with x/y/width/height written as text: the page is asked `docs {of: view_root, verb: place, part: schema}` first, receives numbers, and the cell sits at that rect (layout on disk, frame on the page); `x: "far"` is refused on the host by argument name and never reaches the page | #719, #728: a peer call is typed by the peer's schema | scripted |
 
-The `home` group drives the HOME (`_lib/home_live.py`, `HomeRig`): the test-only
+The `home` group drives the HOME (`HomeRig`): the test-only
 host `fantastic-home-host`, the `fantastic canvas` processes it lists, and Chrome
 on its `home.html`.
 

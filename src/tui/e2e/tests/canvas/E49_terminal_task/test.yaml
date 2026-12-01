@@ -3,7 +3,7 @@
 id: terminal_task
 group: canvas
 title: "an AI uses a canvas terminal to answer about the repo"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

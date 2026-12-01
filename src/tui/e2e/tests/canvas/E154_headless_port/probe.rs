@@ -6,10 +6,6 @@
 //! b) `--headless` again, no flags: it serves on N again (the record is reused).
 //! c) the recorded `web` loses its `port` (stopped): `--headless` picks a free port, records it and serves on it;
 //!    the next `--headless` serves on the same one.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E154_headless_port`.
 
 use fantastic_e2e::browser::host_proc::Proc;
 use fantastic_e2e::browser::ordered_checks::Checks;

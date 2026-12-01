@@ -3,7 +3,7 @@
 id: calc
 group: canvas
 title: "an AI writes a multi-function math module + its own tests behind a seeded six-button panel"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   # one ask; the checks need ≈60 s more (cut to fit the runner's 15-minute hard stop)

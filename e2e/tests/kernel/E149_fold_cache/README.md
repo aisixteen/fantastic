@@ -9,7 +9,7 @@ delivered inline. The AIs reach `files`, `memory` and `bigdoc_1` by their own `c
 only the marked chat's provider holds `get` on `creds`.
 
 Plugs: the cycle (`caching: provider_cache`) runs on `ai_chat` over an `anthropic_backend`
-provider and the Anthropic mock (`e2e/mocks/anthropic.py`); the second chat (`ai_a`,
+provider and the Anthropic mock (`e2e/src/mocks/anthropic.rs`); the second chat (`ai_a`,
 caching none) runs on a scripted vllm plug.
 
 - A0: `ai_a`, holding no line on `creds`, reads the key: the reply is the unknown answer
@@ -36,5 +36,5 @@ lib.rs:309-326`. Python: `ai_core/core.py` (`_DOCS_DROPPED` :1502-1505, `drop_re
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id fold_cache --lanes 2
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id fold_cache --lanes 2
 ```

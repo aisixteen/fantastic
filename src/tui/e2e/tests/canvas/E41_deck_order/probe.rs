@@ -1,6 +1,4 @@
-//! E41 deck_order — read a many-panel deck (UA + EN twins), find its order and the gap. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E41_deck_order`.
+//! E41 deck_order — read a many-panel deck (UA + EN twins), find its order and the gap.
 
 use fantastic_e2e::browser::rig::{ask, html_cell_default, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

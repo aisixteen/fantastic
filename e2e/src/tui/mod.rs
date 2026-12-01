@@ -42,7 +42,7 @@ use std::time::Duration;
 pub const E2E_TARGET: &str = "src/target/e2e";
 
 /// The prebuilt shell a scenario with these cargo `features` runs
-/// (`e2e/build.py` writes one per feature set): `fantastic-tui-<f1+f2|none>`.
+/// (`fantastic-e2e build` writes one per feature set): `fantastic-tui-<f1+f2|none>`.
 #[must_use]
 pub fn variant_name(features: &[String]) -> String {
     let mut f: Vec<&str> = features.iter().map(String::as_str).collect();

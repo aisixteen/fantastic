@@ -41,10 +41,7 @@ CHROME LANE (every OS, `rig.page(1400, 900)`):
    DOM.
 
 WEBKITGTK LANE (Linux only, and required there; run after the Chrome page is
-closed): a real WebKitGTK webview (`_lib/webkitgtk_host.py`, gi `WebKit2` 4.1
-on GTK 3, as Tauri 2 uses it, under the system `/usr/bin/python3`, in
-`xvfb-run -a` with no display). With no WebKit2 4.1 the probe FAILS:
-"install python3-gi gir1.2-webkit2-4.1 xvfb". On macOS and Windows the lane is
+closed): a real WebKitGTK webview, driven through WebKitWebDriver (MiniBrowser) under xvfb. With no WebKitWebDriver the probe FAILS naming what to install. On macOS and Windows the lane is
 not run, and `info` says so.
 
 7. the page with no flag → `auto` answers `in_use: dom`, `why: auto: the user
@@ -75,12 +72,9 @@ render and presented p50/p95, so a CI log keeps them on a pass too. When a
 latency bound fails, the numbers go on #52 and the bound stays: changing it is
 the maintainer's call.
 
-`E2E_SYSTEM_PYTHON` names the WebKitGTK host's python, for a machine whose
-`/usr/bin/python3` is not the distro's (its python3-gi would not load).
-
 ## The Rust twin (`probe.rs`, #779 wave 6)
 
-`probe.rs` plays the same checks as `probe.py` (`test.yaml` still runs the Python probe until the
+`probe.rs` plays the same checks as `probe.rs` (`test.yaml` still runs the Python probe until the
 canvas phase validates it; run the twin by hand with
 `fantastic-e2e probe src/tui/e2e/tests/canvas/E88_terminal_renderer`). The Chrome lane is the
 shared CDP client. THE WEBKITGTK LANE NOW RUNS UNDER WEBKITWEBDRIVER (`fantastic_e2e::webdriver`, one
@@ -89,8 +83,7 @@ W3C client over `http.rs`, shared with the Linux app e2e): `WebKitWebDriver` (un
 mode, the window is set to 1400 x 900, and a script is `execute/async` of `return await (expr)`. No
 python3-gi: install `webkit2gtk-driver xvfb` (the lane FAILS naming that when they are missing).
 
-What differs from the `gi` window the Python twin opens (`_lib/webkitgtk_host.py`, a bare `Gtk.Window`
-with `enable-webgl` on and no `WEBKIT_*` variables):
+What a bare `Gtk.Window` would differ in (the old Python host):
 
 * the window is MiniBrowser's, in automation mode, not a bare `WebKitWebView` (not measured: any difference in its settings beyond the two below);
 * the viewport is smaller than the window: a 1000 x 700 window measured `innerWidth` x `innerHeight` =
@@ -109,5 +102,3 @@ with `enable-webgl` on and no `WEBKIT_*` variables):
 The README's list of latency bounds above is what the checks were meant to be; neither probe computes
 them (both only report the numbers in the verdict line), and the Rust twin does the same.
 
-The Python host and client (`_lib/webkitgtk.py`, `_lib/webkitgtk_host.py`) stay with `probe.py` and
-go with it when the Python twin is deleted.

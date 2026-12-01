@@ -21,10 +21,6 @@
 //!    folder view's own relay (the views outlive the cells, #150);
 //! l) deleting those exempted views releases their relays (#157): check 10 exempts
 //!    their paths, so this one proves the exemption is not a leak; no page error.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E89_file_tree`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::Checks;

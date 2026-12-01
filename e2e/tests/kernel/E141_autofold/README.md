@@ -26,5 +26,5 @@ page of that size is delivered inline.
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id autofold --lanes 2
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id autofold --lanes 2
 ```

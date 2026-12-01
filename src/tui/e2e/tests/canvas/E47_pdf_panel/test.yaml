@@ -3,7 +3,7 @@
 id: pdf_panel
 group: canvas
 title: "an AI opens an allowed PDF in a panel; the file leg refuses the rest"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

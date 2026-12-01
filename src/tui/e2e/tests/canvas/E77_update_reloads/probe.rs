@@ -1,8 +1,4 @@
 //! E77 update_reloads — the view's `update` with a new body re-renders the cell at once.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E77_update_reloads`.
 
 use fantastic_e2e::browser::rig::{html_cell, with, Rig};
 use fantastic_e2e::mcp::session::result_of;

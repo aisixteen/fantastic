@@ -24,5 +24,5 @@ request unchanged plus one `{attempt as written, report}` pair per failed attemp
 
 ```sh
 cd src/lib/python
-uv run python ../../../e2e/run.py --only-free --id foreign_cut_give_up --lanes 2
+cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id foreign_cut_give_up --lanes 2
 ```

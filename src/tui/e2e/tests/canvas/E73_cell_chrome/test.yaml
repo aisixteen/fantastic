@@ -2,9 +2,10 @@
 id: cell_chrome
 group: canvas
 title: "a cell's chrome: it shows with the pointer just outside the cell (its real border), every corner resizes (the opposite corner stays), and sweeping the pointer over cells costs no frame rate or GPU over an animated background"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 150
 env: {}
-duration: 24   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 24   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

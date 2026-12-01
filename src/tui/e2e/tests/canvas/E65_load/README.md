@@ -8,4 +8,4 @@ default 200) stops the load before the store fills the disk.
 
 Step it: `LOAD_N=10`, then `100`, then `1000` — never straight to 1000.
 
-    cd src/lib/python && LOAD_N=10 uv run python ../../tui/e2e/tests/canvas/E65_load/probe.py
+    LOAD_N=10 cargo run --manifest-path e2e/Cargo.toml --locked -- probe src/tui/e2e/tests/canvas/E65_load

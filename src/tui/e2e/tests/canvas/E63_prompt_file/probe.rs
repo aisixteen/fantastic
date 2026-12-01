@@ -12,10 +12,6 @@
 //!
 //! The model is the shared vLLM mock (`mocks::Mock`): it records each request and answers
 //! "ok" to everything in plain text (a pass ends).
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E63_prompt_file`.
 
 use fantastic_e2e::browser::canvas::yaml_or_empty;
 use fantastic_e2e::browser::rig::{open_chat, say, Rig};

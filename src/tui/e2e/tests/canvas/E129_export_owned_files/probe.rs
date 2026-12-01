@@ -19,10 +19,6 @@
 //! (The importer does not write the owned files into the new agents' folders: that
 //! is documented as "not yet" in docs/subtrees.md, so the files compared are the
 //! export folder's.)
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E129_export_owned_files`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_live::{check_folder, leaf_at, team_agents, OUTSIDE, ROW, SECRET, TEAM};

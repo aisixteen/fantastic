@@ -9,7 +9,7 @@
   - `test.yaml` declares `runner: probe.rs`.
   - `probe.rs` exports `pub const PROBE: Probe`.
 - `build.rs` registers every `<root>/<group>/<id>/probe.rs` by its directory, for the
-  roots `e2e/tests` and `src/tui/e2e/tests`. Adding a test is still adding a directory.
+  roots `e2e/tests`, `src/tui/e2e/tests` and `kiosk/e2e/tests`. Adding a test is still adding a directory.
 
 ## Workspace placement
 
@@ -42,21 +42,20 @@ a watch read takes its own bound. A kernel is stopped with `HostKernel::close().
 
 ## The model side (`src/ai/`, wave 3a)
 
-What a probe needs to put a MODEL in the loop of a spawned kernel, and to score it. The
-Python helpers it replaces stay until the last unported test stops importing them.
+What a probe needs to put a MODEL in the loop of a spawned kernel, and to score it.
 
-| module | what | Python twin |
-|---|---|---|
-| `backends` | the plug: `backend(name)`, the record, `blockers()` (what an unset variable would break), `anthropic_endpoint_problem`; the think budget is `suite::THINK_BUDGET`, the one constant | `backends/__init__.py` |
-| `connect` | the AI PAIR (provider + chat), its lines, the dead-chain watch; the human, a hand, a relay | `helpers/ai.py` |
-| `drive` | send the task, follow the chain to its end: `MAX_PASSES`, `NO_PROGRESS`, the cancel of what is live | `helpers/ai.py:drive` |
-| `passes` | an AI's passes off its own `status` events (never polled), `ChainEnd`, `QuietWatch`, `at_work` | `helpers/ai.py` |
-| `transcript` / `memstore` / `wire` | what the model said, from the agent's rows in the memory store; the leg's reads | `helpers/transcript.py`, `helpers/memory.py`, `helpers/host/wire.py` |
-| `proxy` | the limits, distinct-call progress, the box print | `helpers/proxy.py` |
-| `toolparse` / `grammar` | the kernel's call grammar, to read what the model called (the harness never links the product; cases copied from `fantastic-ai-core/src/tool_parse`) | `ai_core/tool_parse.py`, `grammar.py` |
-| `ctx_score` / `mem_probe` | scoring a run by what the MODEL did; the memory group's fixture | `helpers/ctx_score.py`, `helpers/mem_probe.py` |
-| `scenario` | a shared scenario (`scenario.yaml` beside its `probe.rs`) played against the kernel | `runners/host.py` |
-| `sse` | a raw wire to an operator-named endpoint (TLS: rustls) | `helpers/sse.py` |
+| module | what |
+|---|---|
+| `backends` | the plug: `backend(name)`, the record, `blockers()` (what an unset variable would break), `anthropic_endpoint_problem`; the think budget is `suite::THINK_BUDGET`, the one constant |
+| `connect` | the AI PAIR (provider + chat), its lines, the dead-chain watch; the human, a hand, a relay |
+| `drive` | send the task, follow the chain to its end: `MAX_PASSES`, `NO_PROGRESS`, the cancel of what is live |
+| `passes` | an AI's passes off its own `status` events (never polled), `ChainEnd`, `QuietWatch`, `at_work` |
+| `transcript` / `memstore` / `wire` | what the model said, from the agent's rows in the memory store; the leg's reads |
+| `proxy` | the limits, distinct-call progress, the box print |
+| `toolparse` / `grammar` | the kernel's call grammar, to read what the model called (the harness never links the product; cases copied from `fantastic-ai-core/src/tool_parse`) |
+| `ctx_score` / `mem_probe` | scoring a run by what the MODEL did; the memory group's fixture |
+| `scenario` | a shared scenario (`scenario.yaml` beside its `probe.rs`) played against the kernel |
+| `sse` | a raw wire to an operator-named endpoint (TLS: rustls) |
 
 One owner each: the scripted model is `mocks` (`Opts::pace` makes a pass take time), a
 chat's lines on its provider and on `creds` are `fixtures::provider` / `fixtures::get`, a
@@ -64,8 +63,7 @@ nonce is `fixtures::token_hex`, an agent's events are `fixtures::passes::Watch` 
 `Passes` follower taps it), the interpreter is `pyexec::python`.
 
 Over a wire there is no provider to wrap, so the numbers come from the agent's rows. The
-Python per-pass caps (`pass_chars`, `pass_seconds`, the `Watch` tripwires) never fired on a
-spawned kernel and are gone; the kernel's own limits stay. A poll (`dump`, `ps`) is bounded
+harness sets no per-pass caps (`pass_chars`, `pass_seconds` are gone); the kernel's own limits stay. A poll (`dump`, `ps`) is bounded
 at 30 s and a failed one counts as nothing seen.
 
 NO GUESSED ENDPOINTS, BY CONSTRUCTION. A probe reads a host only through `Ctx::endpoint`
@@ -87,21 +85,21 @@ What `tests/coding/` shares. The exercises the models work on (sources, pytest f
 scripts) are embedded in their probes byte for byte; the exec bridge runs `python -m pytest`
 on the rig.
 
-| module | what | Python twin |
-|---|---|---|
-| `rig` | a spawned kernel in a throwaway dir; the one-task run through the human (`solo`); restart on the same dir (returns the stop's exit code) | `helpers/kernel.py:open_kernel`, `restart` |
-| `arm` | the two-arm fact-survival harness: arms, `run_arm`, `both_arms`, `reboot_agent`, scoring, the messages a human sends mid-run (`Pending`, `with_pending`) | `helpers/facts_arm.py` |
-| `plant` | a past written into an agent's memory store (placeholder-id remap, `plant_store`, fold rows), fitted to the fold trigger | `helpers/memory.py:plant`, `facts_arm.fit_planted` |
-| `measure` | the fit's numbers: the system block read off a throwaway AI of the arm's own record on a scripted model; the view arithmetic copied from the product | `ai_core` (`context`, `folds`) |
+| module | what |
+|---|---|
+| `rig` | a spawned kernel in a throwaway dir; the one-task run through the human (`solo`); restart on the same dir (returns the stop's exit code) |
+| `arm` | the two-arm fact-survival harness: arms, `run_arm`, `both_arms`, `reboot_agent`, scoring, the messages a human sends mid-run (`Pending`, `with_pending`) |
+| `plant` | a past written into an agent's memory store (placeholder-id remap, `plant_store`, fold rows), fitted to the fold trigger |
+| `measure` | the fit's numbers: the system block read off a throwaway AI of the arm's own record on a scripted model; the view arithmetic copied from the product |
 
 ## The webview, the app and the gym (`src/webdriver.rs`, `src/app/`, `src/gym.rs`, wave 6)
 
-| module | what | Python twin |
-|---|---|---|
-| `webdriver` | the one W3C WebDriver client over `http.rs`: `Driver` (a group-leader process), `Session`, and `WebKitGtk` (WebKitWebDriver under xvfb) with the `js` / `until` of the CDP `Page` | `_lib/webkitgtk.py`, `_lib/webkitgtk_host.py`, run.py's `WebDriver` |
-| `app::e2e` | `fantastic-e2e app-e2e --app <fantastic-app>`: the built app on a throwaway home (Linux through `tauri-driver`, macOS and Windows as a plain process) | `src/app/e2e/run.py` |
-| `app::smoke` | `fantastic-e2e app-smoke --root <dir> -- <cmd>`: an installed app boots and its sidecar starts a canvas | `src/app/e2e/smoke.py` |
-| `gym` | `fantastic-e2e gym`: the Exercism benchmark (a benchmark, not a suite test) | `tests/coding_exercism/gym.py` |
+| module | what |
+|---|---|
+| `webdriver` | the one W3C WebDriver client over `http.rs`: `Driver` (a group-leader process), `Session`, and `WebKitGtk` (WebKitWebDriver under xvfb) with the `js` / `until` of the CDP `Page` |
+| `app::e2e` | `fantastic-e2e app-e2e --app <fantastic-app>`: the built app on a throwaway home (Linux through `tauri-driver`, macOS and Windows as a plain process) |
+| `app::smoke` | `fantastic-e2e app-smoke --root <dir> -- <cmd>`: an installed app boots and its sidecar starts a canvas |
+| `gym` | `fantastic-e2e gym`: the Exercism benchmark (a benchmark, not a suite test) |
 
 The app drivers and the gym are runner subcommands, not probes: CI runs the first two on the app it just built
 or installed, and the gym is a paid benchmark with its own flags and campaign log. `windows-sys` gains the
@@ -119,9 +117,9 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 - `passes/<tag>/NNN.txt` and `meter.jsonl`: `E2E_METER=1` starts the meter, the runner's own
   `fantastic-e2e meter` subcommand (`src/meter/`), and the per-test endpoint is rewritten the
   same way.
-- `e2e/dist/rust/.staged`: the staging stamp, shared with `run.py`.
+- `e2e/dist/rust/.staged`: the staging stamp.
 
-## The launcher (`run.py` section 1, kept)
+## The launcher
 
 - Flags: `--lanes` (`LANES`, else 6), `--group`, `--id` (the full id `<id>:<rt>`, the stem `<id>`, or the bare name),
   `--runtime`, `--exclude-runtime`, `--free`, `--only-free`, `--shard i/n`, `--list`,
@@ -156,9 +154,11 @@ carrying bytes rides a binary frame; `Reply { data, bytes }` holds it, never as 
 The binary leg out (`send_blob`) is an octet body, with the rest of the envelope on
 `X-Fantastic-Payload`.
 
-## Transition
+## Prebuilt artifacts
 
-- A test's `probe.py` is deleted in the same change as its `probe.rs` lands.
-- `run.py` skips `runner: probe.rs` tests (it prints them), and is deleted with the last
-  wave.
-- CI runs both launchers in the free e2e job.
+`fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]` writes what
+`E2E_ARTIFACTS=<dir>` consumes (`src/build_out.rs`): the kernel tarball with the probe
+switch (built by `scripts/build/rust.sh`, the recipe a local run stages with), the
+`fantastic` CLI (`scripts/build/cli.sh`), `screenshot`, `embedder`, `fantastic-home-host`
+and one `fantastic-tui-<features|none>` per tui scenario feature set. CI and the GPU
+launcher build once with it and run the suite on exactly those.

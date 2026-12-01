@@ -1,8 +1,4 @@
 //! E42 lay_out — move cells spatially: slides into one row, in order.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E42_lay_out`.
 
 use fantastic_e2e::browser::rig::{ask, html_cell, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

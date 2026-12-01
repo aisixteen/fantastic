@@ -1,6 +1,4 @@
-//! E46 embed_live — the AI frames a running service's page in a panel. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E46_embed_live`.
+//! E46 embed_live — the AI frames a running service's page in a panel.
 
 use fantastic_e2e::browser::dev_surface::{frame_urls, py};
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};

@@ -13,10 +13,6 @@
 //!    - an upgrade with `Origin: http://example.invalid` gets 403;
 //!    - a `user.forward` to `kernel` `update_agent` on `web` (adding an
 //!      `allowed_origins`) is refused `unauthorized`.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/home/E86_home_byo`.
 
 use fantastic_e2e::browser::home_live::{click, page_errors, q, state_of, yaml_of, HomeRig};
 use fantastic_e2e::browser::home_native::{native_call, upgrade_status};

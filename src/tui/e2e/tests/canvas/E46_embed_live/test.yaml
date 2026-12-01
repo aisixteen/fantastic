@@ -3,7 +3,7 @@
 id: embed_live
 group: canvas
 title: "an AI embeds a running service in a panel"
-runner: probe.py
+runner: probe.rs
 costs: passes
 limits:
   total_seconds: 600

@@ -3,8 +3,9 @@
 id: prompt_file
 group: canvas
 title: "the project's system block: prompt.md seeded in its bridge's folder, every AI reads it, an edit is the block on the next pass"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 30
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

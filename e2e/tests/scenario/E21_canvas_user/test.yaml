@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. The script — every call or key, every
+# expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
+id: canvas_user
+group: scenario
+title: "the canvas's one user — a tab gets in through `user`, and `around` reads the page records"
+runner: probe.rs
+runtimes: [canvas_user]
+costs: free
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

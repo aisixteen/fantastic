@@ -1,6 +1,6 @@
 //! The DEV SURFACE shared by E55 (an AI builds it) and E56 (a reference one): a tiny
 //! project with a build step and a static server, the exec agent that may run exactly
-//! those, and the REACTIVE CHECK both score it with (`_lib/dev_surface.py`).
+//! those, and the REACTIVE CHECK both score it with 
 
 use crate::cdp::Page;
 use regex::Regex;

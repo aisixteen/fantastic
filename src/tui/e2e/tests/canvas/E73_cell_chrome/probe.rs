@@ -6,10 +6,6 @@
 //! its ▁ button minimizes the cell to its bar and back (as a double click on the
 //! head does), and its ⤢ button views it full (as a click on it in the tree does)
 //! and, viewed full, takes it back to its view.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5b). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E73_cell_chrome`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::{html_cell, Rig};

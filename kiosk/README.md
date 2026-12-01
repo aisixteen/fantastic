@@ -34,7 +34,7 @@ crates, its record format, an agent record's `view`) and changes no base source 
    (Node 22+ with type stripping).
    E91 (`e2e/tests/canvas/E91_system_views`) drives the six cells in a real browser against
    the kiosk binary: `FANTASTIC_BIN=$PWD/target/debug/fantastic-kiosk CHROME=<chrome>
-   uv run python e2e/tests/canvas/E91_system_views/probe.py` from `src/lib/python`.
+   cargo run --manifest-path ../e2e/Cargo.toml --locked -- --id system_views` from `kiosk/`.
 
 ## Build
 

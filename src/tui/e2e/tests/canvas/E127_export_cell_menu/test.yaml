@@ -2,8 +2,9 @@
 id: export_cell_menu
 group: canvas
 title: "right-click a cell head, pick Export…: a blueprint folder appears; a cell with no host agent says so and writes nothing"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 120
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

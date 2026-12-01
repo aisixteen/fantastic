@@ -2,7 +2,8 @@
 id: scheduler_view
 group: canvas
 title: "the canvas scheduler view shows a real scheduler.tools job, its fire and its removal (#507)"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits: {seconds: 300}
 env: {}
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

@@ -1,6 +1,4 @@
-//! E47 pdf_panel — served documents through a deny-all file leg. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E47_pdf_panel`.
+//! E47 pdf_panel — served documents through a deny-all file leg.
 
 use fantastic_e2e::browser::dev_surface::frame_urls;
 use fantastic_e2e::browser::rig::{ask, http_get, Rig, DEFAULT_SIZE};

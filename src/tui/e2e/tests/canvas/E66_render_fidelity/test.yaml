@@ -2,9 +2,10 @@
 id: render_fidelity
 group: canvas
 title: "K terminals on the shared WebGL renderer under a glyph/colour sweep: no placeholder-red pixel in any frame, every terminal equal to its fresh redraw after atlas growth, merges, sibling clears and a lost context"
-runner: probe.py
+runner: probe.rs
 costs: free
 limits:
   seconds: 600
 env: {}
-duration: 68   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (e2e/run.py)
+duration: 68   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

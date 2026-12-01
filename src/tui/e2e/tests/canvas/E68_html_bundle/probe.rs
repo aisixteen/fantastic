@@ -10,10 +10,6 @@
 //!    `page · bundles` group;
 //! d) that tile places an instance showing the body;
 //! e) the edited cell of (b) keeps its own body.
-//!
-//! The Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E68_html_bundle`.
 
 use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::rig::{spot, Rig};

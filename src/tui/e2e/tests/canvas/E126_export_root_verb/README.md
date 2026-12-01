@@ -15,4 +15,4 @@ d) a non-root agent does not answer it as the root (the refusal names the root).
 
 Every call is `host_call`, the way a canvas tab reaches the host.
 
-Run: `cd src/lib/python && uv run python ../../../e2e/run.py --id export_root_verb` (scripted, free).
+Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_root_verb` (scripted, free).

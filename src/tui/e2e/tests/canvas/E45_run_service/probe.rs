@@ -1,6 +1,4 @@
-//! E45 run_service — the AI starts a web server through an exec agent, reports the port, stops it. — Rust twin of `probe.py` (#779 wave 5a). `test.yaml` still runs the Python probe
-//! until the canvas phase validates this one; run it by hand with
-//! `fantastic-e2e probe src/tui/e2e/tests/canvas/E45_run_service`.
+//! E45 run_service — the AI starts a web server through an exec agent, reports the port, stops it.
 
 use fantastic_e2e::browser::rig::{ask, http_get, say, wait_quiet, Rig, DEFAULT_SIZE, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};

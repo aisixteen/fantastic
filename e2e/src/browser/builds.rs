@@ -1,6 +1,6 @@
 //! ONE BUILD AT A TIME into the shared e2e target dir (`src/target/e2e`)
-//! (`runners/e2e_build.py`), and the build steps `runners/canvas.py` and
-//! `_lib/canvas_live.py` run.
+//! , and the build steps the canvas rig and
+//! the canvas rig run.
 //!
 //! Tests build `fantastic` with DIFFERENT features into one target dir: a run that
 //! builds, then copies the binary, can copy another run's build if that one landed in
