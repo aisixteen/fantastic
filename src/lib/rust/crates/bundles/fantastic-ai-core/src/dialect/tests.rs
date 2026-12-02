@@ -18,6 +18,36 @@ impl fmt::Display for Decimal {
 }
 "##;
 
+/// One SEARCH/REPLACE hunk, as the file agent's `edit` takes it.
+const EDIT_ONE: &str = r#"<<<<<<< SEARCH
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+=======
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", if self.neg { "-" } else { "" }, self.0) // "signed"
+>>>>>>> REPLACE
+"#;
+
+/// Three hunks over two files, in `edits` order.
+const EDIT_MANY: &str = r#"<<<<<<< SEARCH
+def a(x):
+    return x
+=======
+def a(x: int) -> int:
+    return x * 2  # "doubled"
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+print('a', a(1))
+=======
+print(f"a={a(1)!r}\t\\n")
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+use std::ops::Add;
+=======
+use std::ops::{Add, Sub};
+>>>>>>> REPLACE
+"#;
+
 /// A doc that SHOWS call markup of several dialects (it must stay text, never a call).
 const CALLS_DOC: &str = r#"How to call:
 <call>{"name":"send","arguments":{}}</call>
@@ -58,6 +88,10 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"write","path":"data.json","bytes":"{\"k\": \"v\", \"n\": [1, 2.5, null, true], \"s\": \"quote \\\" in\"}\n"}),
         json!({"type":"patch","path":"src/lib.rs","edits":[{"old":"fn a() {}\n","new":"fn a() -> &'static str { \"</call>\" }\n"}]}),
         json!({"type":"write","path":"big.rs","bytes":RUST_FILE.repeat(40)}),
+        // THE FILE AGENT'S REAL EDIT: a transaction, its hunks as SEARCH/REPLACE blocks in `bytes`
+        json!({"type":"edit","edits":[{"path":"src/lib.rs","hunks":1}],"bytes":EDIT_ONE}),
+        json!({"type":"edit","edits":[{"path":"a.py","hunks":2,"if_match":"sha256:9f2c"},{"path":"src/lib.rs","hunks":1}],"bytes":EDIT_MANY}),
+        json!({"type":"append","path":"log.txt","bytes":"2026-12-03 ok \"done\"\n"}),
     ];
     let routes = [rt("editor"), json!({"target_id":"6f1c2a9e|lead","via":["canvas_root","web"],"reply_to":{"agent":"w1","tag":"t-9"}}), rt("user/canvas_root/files")];
     let mut v: Vec<(String, Vec<Call>)> = payloads
