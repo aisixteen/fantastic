@@ -133,6 +133,8 @@ mod tests {
 
     #[test]
     fn the_stream_count_reads_only_the_users_export_calls() {
+        // the rig reads the repo from the harness, which a test (no `main`) sets itself
+        let _ = fantastic_e2e::init(fantastic_e2e::Harness::base());
         let d = fantastic_e2e::oslayer::mkdtemp("e2e-unit-e127-").unwrap();
         std::fs::write(d.join("test.yaml"), "id: unit_e127\n").unwrap();
         let rig = Rig::new(&d, false).unwrap();

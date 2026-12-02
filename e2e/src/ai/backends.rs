@@ -212,7 +212,7 @@ fn runner_params(dir: &std::path::Path) -> Map<String, Value> {
 }
 
 fn backends_dir() -> PathBuf {
-    crate::e2e_root().join("backends")
+    crate::harness().backends.clone()
 }
 
 fn req(var: &str, why: &str) -> (String, String) {
@@ -398,7 +398,7 @@ mod tests {
     }
 
     fn dir() -> PathBuf {
-        crate::e2e_root().join("backends")
+        crate::crate_root().join("backends")
     }
 
     #[test]
