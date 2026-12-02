@@ -125,21 +125,14 @@ impl Kernel {
         self.capped_on(caller, act, target, Basis::Written)
     }
 
-    /// The basis a capping ancestor is checked on when the caller is checked on
-    /// `basis`: its whole set, or its tree-wide lines for [`Basis::Wide`].
-    fn cap_basis(basis: Basis) -> Basis {
-        match basis {
-            Basis::Wide => Basis::Wide,
-            Basis::Whole | Basis::Written => Basis::Whole,
-        }
-    }
-
-    /// The one cap loop: Cedar for `caller` on `basis`, then for every ancestor
-    /// of it whose tree does not hold `target` ([`Self::cap_basis`]).
-    /// [`Basis::Wide`] is the writer check's for a `call`/`update` line on a
-    /// literal id: that line reaches the target's whole tree, so a hold on the
-    /// target node alone (`$parent`, a create line's selection) never covers it,
-    /// for the writer or for a capping ancestor.
+    /// The one cap check: `caller` on `basis`, then every ancestor of it whose
+    /// tree does not hold `target`. [`Basis::Whole`] calls, updates and deletes
+    /// read the COMPILED grants ([`crate::authz::compiled`]); a create with a
+    /// real id and the writer's [`Basis::Written`] / [`Basis::Wide`] ask Cedar
+    /// directly. [`Basis::Wide`] is the writer check's for a `call`/`update`
+    /// line on a literal id: that line reaches the target's whole tree, so a
+    /// hold on the target node alone (`$parent`, a create line's selection) never
+    /// covers it, for the writer or for a capping ancestor.
     pub(crate) fn capped_on(
         &self,
         caller: &AgentId,
@@ -150,31 +143,16 @@ impl Kernel {
         if target.is_remote() {
             return false;
         }
-        // POSITION decides a call on the caller's own tree without a request: the
-        // whole set permits it, no forbid names `call`, and every ancestor's tree
-        // holds the target, so no cap applies.
-        if basis == Basis::Whole
-            && matches!(act, Act::Call(_))
-            && self.agents.get(caller).is_some_and(|c| !c.is_remote())
-            && self.in_tree(&target.id, caller)
-        {
-            return true;
+        if basis == Basis::Whole {
+            if let Some(d) = self.compiled_act(caller, act, &target.id) {
+                return d;
+            }
         }
-        if !self.cedar_on(caller, act, &target.id, basis) {
-            return false;
-        }
-        let Some(c) = self.agents.get(caller).map(|e| Arc::clone(&e)) else {
-            return false;
-        };
-        let cap = Self::cap_basis(basis);
-        self.ancestor_chain(&c)
-            .iter()
-            .all(|anc| self.in_tree(&target.id, anc) || self.cedar_on(anc, act, &target.id, cap))
+        self.capped_direct(caller, act, &target.id, basis)
     }
 
     /// Is every value of `slot` allowed to `caller` on `target`, capped like
-    /// [`Self::allowed`]? A partial evaluation per agent in the chain, the
-    /// caller on `basis` and each capping ancestor as in [`Self::capped_on`].
+    /// [`Self::allowed`]? Compiled on [`Basis::Whole`], direct otherwise.
     pub(crate) fn allowed_all(
         &self,
         caller: &AgentId,
@@ -182,16 +160,13 @@ impl Kernel {
         target: &Agent,
         basis: Basis,
     ) -> bool {
-        if target.is_remote() || !self.cedar_all(caller, slot, &target.id, basis) {
+        if target.is_remote() {
             return false;
         }
-        let Some(c) = self.agents.get(caller).map(|e| Arc::clone(&e)) else {
-            return false;
-        };
-        let cap = Self::cap_basis(basis);
-        self.ancestor_chain(&c)
-            .iter()
-            .all(|anc| self.in_tree(&target.id, anc) || self.cedar_all(anc, slot, &target.id, cap))
+        if basis == Basis::Whole {
+            return self.compiled_all(caller, slot, &target.id);
+        }
+        self.capped_all_direct(caller, slot, &target.id, basis)
     }
 
     /// May `caller` call `verb` on `target`? The public form of
@@ -230,56 +205,22 @@ impl Kernel {
 
     /// The highest level `caller` holds on `target` (for reflect, ps and watch;
     /// never for handing out lines). `Own` when the target is in the caller's
-    /// tree; otherwise the highest level a probe finds, the candidates being the
-    /// literals in the caller's and its ancestors' lines. A target with no entity
-    /// (a missing id, a remote id) is `Nothing`.
+    /// tree; otherwise the highest level a probe of the literals in the caller's
+    /// and its ancestors' lines finds, compiled. A target with no entity (a
+    /// missing id, a remote id) is `Nothing`.
     pub(crate) fn held(&self, caller: &AgentId, target: &AgentId) -> Held {
-        let cands = self.candidates_for(caller);
-        self.held_from(caller, target, &cands)
+        self.compiled_held(caller, target)
     }
 
     /// The probe candidates for `caller`: the literals of its own and its
-    /// ancestors' lines (proto `reflect_local`). CACHED PER CALLER in the solver
-    /// index: built once, and reused while the caller's chain is the same and
-    /// every `can` on it is the one they were built from (compared, never parsed);
-    /// a changed `can` rebuilds them, and every register or unregister clears
-    /// them all.
-    pub(crate) fn candidates_for(&self, caller: &AgentId) -> Arc<Candidates> {
+    /// ancestors' lines (proto `reflect_local`). Built on each ask: cold callers
+    /// only (a reflect, a create's refusal); the gate reads compiled answers.
+    pub(crate) fn candidates_for(&self, caller: &AgentId) -> Candidates {
         let mut ids = vec![caller.clone()];
         if let Some(c) = self.agents.get(caller).map(|e| Arc::clone(&e)) {
             ids.extend(self.ancestor_chain(&c));
         }
-        let live_can = |id: &AgentId, built: &Value| -> bool {
-            self.agents.get(id).is_some_and(|a| {
-                a.meta.read().expect("meta lock poisoned").get("can").unwrap_or(&Value::Null) == built
-            })
-        };
-        {
-            let ix = self.authz.read().expect("authz index poisoned");
-            if let Some(e) = ix.cands.get(caller) {
-                let same = e.chain.len() == ids.len()
-                    && e.chain.iter().zip(&ids).all(|((id, built), live)| id == live && live_can(id, built));
-                if same {
-                    return Arc::clone(&e.cands);
-                }
-            }
-        }
-        let chain: Vec<(AgentId, Value)> = ids
-            .iter()
-            .filter_map(|id| {
-                let a = self.agents.get(id).map(|e| Arc::clone(&e))?;
-                let can = a.meta.read().expect("meta lock poisoned").get("can").cloned().unwrap_or(Value::Null);
-                Some((id.clone(), can))
-            })
-            .collect();
-        let cands = Arc::new(self.candidates_of(&ids));
-        if chain.len() == ids.len() {
-            self.authz.write().expect("authz index poisoned").cands.insert(
-                caller.clone(),
-                crate::authz::solver::CandEntry { chain, cands: Arc::clone(&cands) },
-            );
-        }
-        cands
+        self.candidates_of(&ids)
     }
 
     /// Is `caller` told that `target` exists when an act on it is refused (owner
@@ -303,56 +244,6 @@ impl Kernel {
             .get(caller)
             .is_some_and(|c| c.parent_id.as_ref() == Some(parent));
         sibling && self.held(caller, parent) != Held::Nothing
-    }
-
-    /// [`Self::held`] over a given candidate set.
-    pub(crate) fn held_from(&self, caller: &AgentId, target: &AgentId, cands: &Candidates) -> Held {
-        let Some(t) = self.agents.get(target).map(|e| Arc::clone(&e)) else {
-            return Held::Nothing;
-        };
-        if t.is_remote() {
-            return Held::Nothing;
-        }
-        if self.in_tree(target, caller) {
-            return Held::Own;
-        }
-        let creates = cands
-            .bundles
-            .iter()
-            .map(String::as_str)
-            .chain(std::iter::once(PROBE))
-            .any(|b| {
-                cands.whos.iter().any(|w| {
-                    self.allowed(
-                        caller,
-                        &Act::Create {
-                            bundle: b.to_string(),
-                            new_id: sample_id(w),
-                        },
-                        &t,
-                    )
-                })
-            });
-        if creates {
-            return Held::Create;
-        }
-        if self.allowed_all(caller, Slot::Field, &t, Basis::Whole)
-            || cands
-                .fields
-                .iter()
-                .any(|f| self.allowed(caller, &Act::Update(f.clone()), &t))
-        {
-            return Held::Update;
-        }
-        if self.allowed_all(caller, Slot::Verb, &t, Basis::Whole)
-            || cands
-                .verbs
-                .iter()
-                .any(|v| self.allowed(caller, &Act::Call(v.clone()), &t))
-        {
-            return Held::Call;
-        }
-        Held::Nothing
     }
 
     /// May `origin` receive the outcome of execution `execution_id`, joining it

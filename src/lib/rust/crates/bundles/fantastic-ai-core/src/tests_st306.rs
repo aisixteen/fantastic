@@ -332,7 +332,7 @@ async fn poll_events(
 ) -> bool {
     for _ in 0..250 {
         while let Some(v) = rx.try_recv() {
-            seen.push(v.payload);
+            seen.push(v.into_payload());
         }
         if ok(seen) {
             return true;

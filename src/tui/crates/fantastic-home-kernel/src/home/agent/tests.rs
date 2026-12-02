@@ -84,7 +84,7 @@ impl T {
     async fn call(&self, payload: Value) -> Value {
         // THE ENTRY: the call is parsed and checked against the declared verbs first
         self.bundle
-            .handle_binary(&self.id, payload, None, &self.kernel)
+            .handle_binary(&self.id, Arc::new(payload), None, &self.kernel)
             .await
             .expect("handled")
             .0
@@ -423,7 +423,7 @@ async fn focus_emits_focus_and_changes_nothing() {
         loop {
             let item = inbox.recv().await.expect("an inbox item");
             if item.payload["type"] == json!("focus") {
-                return item.payload;
+                return (*item.payload).clone();
             }
         }
     })
@@ -555,7 +555,7 @@ async fn specs_seen(inbox: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<V
     while let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(200), inbox.recv()).await
     {
         if item.payload["type"] == json!("menu_spec") {
-            out.push(item.payload);
+            out.push((*item.payload).clone());
         }
     }
     out

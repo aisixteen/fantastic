@@ -381,13 +381,14 @@ pub(crate) fn relay_inbox(view: &str) -> AgentId {
     AgentId::from(format!("{view}#relay"))
 }
 
-/// python `views.deliver`: put one change on a view's relay inbox (the inbox drops its
-/// oldest when full). False, and logged, when the view has no relay inbox.
-pub(crate) fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool {
+/// python `views.deliver`: put one change on a view's relay inbox (a full inbox makes
+/// it wait). False, and logged, when the view has no relay inbox.
+pub(crate) async fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool {
     let inbox = relay_inbox(view);
-    match kernel.inboxes.get(&inbox) {
+    let tx = kernel.inboxes.get(&inbox).map(|e| e.clone());
+    match tx {
         Some(tx) => {
-            tx.send(InboxItem::text(payload));
+            tx.send(InboxItem::text(payload)).await;
             true
         }
         None => {

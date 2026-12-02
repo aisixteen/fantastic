@@ -451,7 +451,7 @@ impl Handler for Pics {
                 seen()
                     .lock()
                     .unwrap()
-                    .push((a.rid.clone(), image.image_ref.clone(), bytes));
+                    .push((a.rid.clone(), image.image_ref.clone(), bytes.to_vec()));
                 return Ok((Some(json!({"rid": a.rid})), None));
             }
         }

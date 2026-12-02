@@ -99,24 +99,31 @@ pub struct Blob {
     /// Where the body sits, relative to the payload (or the reply):
     /// `[bytes]`, `[data]`, `[a.b]`, `[meta, chunk]`, `[items, 0]`.
     pub path: Vec<Step>,
-    /// The raw body.
-    pub bytes: Vec<u8>,
+    /// The raw body, SHARED: every hop (the handler, the call row's length, each
+    /// watcher's mirror, the reply) holds the one buffer; a clone is a count bump.
+    /// `Bytes`, not `Arc<[u8]>`: a body arrives as a `Vec` (a file read, a PTY) or
+    /// as the web stack's own `Bytes` (a WS frame, an HTTP body) and leaves as
+    /// `Bytes` (hyper), each without a copy; an `Arc<[u8]>` copies at both ends.
+    pub bytes: bytes::Bytes,
 }
 
 impl Blob {
     /// The body `bytes` at `path` (non-empty: a body is never the payload itself).
     #[must_use]
-    pub fn new(path: Vec<Step>, bytes: Vec<u8>) -> Self {
-        Self { path, bytes }
+    pub fn new(path: Vec<Step>, bytes: impl Into<bytes::Bytes>) -> Self {
+        Self {
+            path,
+            bytes: bytes.into(),
+        }
     }
 
     /// The body `bytes` under the ONE top-level key `key`, literally — python's
     /// `payload[field] = body`.
     #[must_use]
-    pub fn key(key: impl Into<String>, bytes: Vec<u8>) -> Self {
+    pub fn key(key: impl Into<String>, bytes: impl Into<bytes::Bytes>) -> Self {
         Self {
             path: vec![Step::Key(key.into())],
-            bytes,
+            bytes: bytes.into(),
         }
     }
 
@@ -152,13 +159,13 @@ impl Blob {
     /// body placed under another key (or nested) is not its body.
     #[must_use]
     pub fn at(&self, key: &str) -> Option<&[u8]> {
-        matches!(self.path.as_slice(), [Step::Key(k)] if k == key).then_some(self.bytes.as_slice())
+        matches!(self.path.as_slice(), [Step::Key(k)] if k == key).then_some(&self.bytes[..])
     }
 
     /// [`Blob::at`], owned: the bytes when they sit at the ONE top-level key
     /// `key`, else `None`.
     #[must_use]
-    pub fn into_at(self, key: &str) -> Option<Vec<u8>> {
+    pub fn into_at(self, key: &str) -> Option<bytes::Bytes> {
         self.at(key).is_some().then_some(self.bytes)
     }
 
@@ -285,7 +292,7 @@ impl Item {
     /// `<guid>|agent` routing). There is no second send path for bytes. A path
     /// that names no slot of the payload is refused before anything runs.
     #[must_use]
-    pub fn with_binary(mut self, path: Vec<Step>, bytes: Vec<u8>) -> Self {
+    pub fn with_binary(mut self, path: Vec<Step>, bytes: impl Into<bytes::Bytes>) -> Self {
         self.binary = Some(Blob::new(path, bytes));
         self
     }
@@ -295,7 +302,11 @@ impl Item {
     /// `a.b` the payload already holds is left as sent). Otherwise
     /// [`Item::with_binary`].
     #[must_use]
-    pub fn with_binary_key(mut self, key: impl Into<String>, bytes: Vec<u8>) -> Self {
+    pub fn with_binary_key(
+        mut self,
+        key: impl Into<String>,
+        bytes: impl Into<bytes::Bytes>,
+    ) -> Self {
         self.binary = Some(Blob::key(key, bytes));
         self
     }
@@ -400,7 +411,7 @@ impl Outcome {
     /// The reply body's raw bytes, wherever it sits.
     #[must_use]
     pub fn body_bytes(&self) -> Option<&[u8]> {
-        self.body.as_ref().map(|b| b.bytes.as_slice())
+        self.body.as_ref().map(|b| &b.bytes[..])
     }
 
     /// THE ACK of a launched call ([`Status::Accepted`]): its pid (`None` only for

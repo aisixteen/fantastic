@@ -23,7 +23,7 @@ async fn send(kernel: &Arc<Kernel>, payload: &Value) -> Value {
     <WebWsBundle as fantastic_kernel::Bundle>::handle_binary(
         &WebWsBundle,
         &AgentId::from("ws"),
-        payload.clone(),
+        Arc::new(payload.clone()),
         None,
         kernel,
     )

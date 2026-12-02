@@ -247,15 +247,16 @@ impl Kernel {
     /// of every local watcher of `<guid>|<agent_id>`, as a local watch mirrors —
     /// and nothing on the state stream (the event happened on the other kernel).
     /// An event nobody here watches is dropped.
-    pub fn peer_event(&self, guid: &str, agent_id: &str, item: &crate::inbox::InboxItem) {
+    pub async fn peer_event(&self, guid: &str, agent_id: &str, item: &crate::inbox::InboxItem) {
         let watchers: Vec<AgentId> = self
             .peer_watch_table()
             .get(&(guid.to_string(), agent_id.to_string()))
             .map(|w| w.iter().map(|id| AgentId::from(id.as_str())).collect())
             .unwrap_or_default();
         for w in watchers {
-            if let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) {
-                tx.send(item.clone());
+            let tx = self.inboxes.get(&w).map(|e| e.clone());
+            if let Some(tx) = tx {
+                tx.send(item.clone()).await;
             }
         }
     }
@@ -264,7 +265,7 @@ impl Kernel {
     /// registered there, so it is forgotten here and the refusal lands in every
     /// watcher's inbox, in place of the events that will never come. A later
     /// `watch` asks the peer again.
-    pub fn peer_watch_refused(
+    pub async fn peer_watch_refused(
         &self,
         guid: &str,
         agent_id: &str,
@@ -275,12 +276,12 @@ impl Kernel {
             .remove(&(guid.to_string(), agent_id.to_string()))
             .unwrap_or_default();
         for w in watchers {
-            if let Some(tx) = self
+            let tx = self
                 .inboxes
                 .get(&AgentId::from(w.as_str()))
-                .map(|e| e.clone())
-            {
-                tx.send(refusal.clone());
+                .map(|e| e.clone());
+            if let Some(tx) = tx {
+                tx.send(refusal.clone()).await;
             }
         }
     }
@@ -510,7 +511,7 @@ pub(crate) async fn emit_peer(
     for r in &remote.routes {
         r.emit(
             remote.agent_id.clone(),
-            item.payload.clone(),
+            Value::clone(&item.payload),
             item.body.clone(),
         )
         .await;

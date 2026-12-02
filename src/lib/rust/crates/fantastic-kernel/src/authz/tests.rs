@@ -279,7 +279,6 @@ fn legal_can_lines_parse() {
 use super::solver::{generic, line_policies, lines_of, Act, Basis, Slot};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
-use std::collections::HashMap;
 
 /// A verb no line names: allowed only where every verb is.
 const PROBE: &str = "\u{1}probe";
@@ -695,19 +694,9 @@ fn the_wide_set_holds_only_tree_wide_lines() {
 fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set() {
     let k = v9();
     let ids = k.agent_ids();
-    for p in &ids {
-        k.cedar(p, &Act::Delete, p);
-    }
-    let before: HashMap<AgentId, Value> = k
-        .authz
-        .read()
-        .expect("index")
-        .per
-        .iter()
-        .map(|(id, (v, _))| (id.clone(), v.clone()))
-        .collect();
-    assert_eq!(before.len(), ids.len());
+    let before = k.grant_sets();
     let (chat_a, github) = (aid("chat_a"), aid("github"));
+    assert!(before.contains_key(&chat_a));
     assert!(!k.cedar(&chat_a, &call("issues"), &github));
     let new_can = json!({
         "$parent": {"call": ["send"]},
@@ -716,16 +705,13 @@ fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set
     set_can(&k, "chat_a", new_can.clone());
     assert!(k.cedar(&chat_a, &call("issues"), &github));
     assert!(!k.cedar(&chat_a, &call("append"), &aid("memory")));
-    {
-        let ix = k.authz.read().expect("index");
-        assert_eq!(ix.per.len(), before.len());
-        for (id, v) in &before {
-            let built = &ix.per[id].0;
-            if *id == chat_a {
-                assert_eq!(built, &new_can);
-            } else {
-                assert_eq!(built, v, "{id:?} was rebuilt");
-            }
+    let after = k.grant_sets();
+    assert_eq!(after.len(), before.len());
+    for (id, s) in &before {
+        if *id == chat_a {
+            assert_eq!(after[id].can, new_can);
+        } else {
+            assert!(std::sync::Arc::ptr_eq(&after[id], s), "{id:?} was rebuilt");
         }
     }
     // one global set of every principal's lines decides the same
@@ -778,7 +764,6 @@ fn every_grant_entity_conforms_to_the_schema() {
     let es: Vec<cedar_policy::Entity> = ids
         .iter()
         .filter_map(|id| k.grant_entity(id))
-        .map(|g| g.entity.clone())
         .collect();
     assert_eq!(es.len(), ids.len());
     cedar_policy::Entities::from_entities(es, Some(&schema)).expect("every grant entity conforms");
@@ -915,57 +900,6 @@ fn reflect_candidates_from_own_and_ancestor_lines_equal_the_whole_model() {
     for p in &ids {
         for r in &ids {
             assert_eq!(k.held(p, r), k.held_from(p, r, &whole), "{p:?} on {r:?}");
-        }
-    }
-}
-
-/// Q1 (perf): `held`'s probe candidates are built once per caller and reused
-/// while no `can` on its chain changes; a changed `can` (its own or an
-/// ancestor's) and a register rebuild them, and the answers stay those of a fresh
-/// build.
-#[test]
-fn held_candidates_are_cached_per_caller_and_rebuilt_on_a_can_change() {
-    let k = v9();
-    let first = k.candidates_for(&aid("canvas_ws"));
-    let again = k.candidates_for(&aid("canvas_ws"));
-    assert!(std::sync::Arc::ptr_eq(&first, &again), "unchanged: the same candidates");
-    // another caller's cache is its own
-    let other = k.candidates_for(&aid("chat_a"));
-    assert!(!std::sync::Arc::ptr_eq(&first, &other));
-    // the caller's own `can` changes: rebuilt, with the new literals
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
-    set_can(&k, "canvas_ws", json!({"credentials": {"call": ["get"]}}));
-    let mine = k.candidates_for(&aid("canvas_ws"));
-    assert!(!std::sync::Arc::ptr_eq(&first, &mine), "its own can changed");
-    assert!(mine.verbs.contains("get"));
-    // `web` caps it: its tree does not hold `credentials`, and it holds no line there
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
-    // an ancestor's `can` changes: rebuilt too
-    let parent = k
-        .agents
-        .get(&aid("canvas_ws"))
-        .and_then(|a| a.parent_id.clone())
-        .expect("canvas_ws has a parent");
-    set_can(&k, parent.as_str(), json!({"credentials": {"call": ["get", "list_refs"]}}));
-    let capped = k.candidates_for(&aid("canvas_ws"));
-    assert!(!std::sync::Arc::ptr_eq(&mine, &capped), "an ancestor's can changed");
-    assert!(capped.verbs.contains("list_refs"));
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Call);
-    // a register clears every cached set
-    let before = k.candidates_for(&aid("chat_a"));
-    let extra = Agent::new(aid("extra_1"), Some("x.tools".into()), Some(aid("canvas_root")), Map::new(), std::path::PathBuf::from("/tmp/extra_1"), false);
-    k.register(extra);
-    assert!(!std::sync::Arc::ptr_eq(&before, &k.candidates_for(&aid("chat_a"))));
-    // every answer equals a fresh, uncached build
-    let ids = k.agent_ids();
-    for p in &ids {
-        let mut fresh = vec![p.clone()];
-        if let Some(a) = k.agents.get(p).map(|e| std::sync::Arc::clone(&e)) {
-            fresh.extend(k.ancestor_chain(&a));
-        }
-        let fresh = k.candidates_of(&fresh);
-        for r in &ids {
-            assert_eq!(k.held(p, r), k.held_from(p, r, &fresh), "{p:?} on {r:?}");
         }
     }
 }

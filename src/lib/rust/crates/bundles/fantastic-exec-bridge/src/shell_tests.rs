@@ -108,7 +108,7 @@ async fn events_until(
             if item.payload["type"] == "output" {
                 text.push_str(item.payload["data"].as_str().unwrap_or(""));
             }
-            events.push(item.payload);
+            events.push(item.into_payload());
         }
     }
     (text, events)

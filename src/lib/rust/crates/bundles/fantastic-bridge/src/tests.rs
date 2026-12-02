@@ -2062,7 +2062,7 @@ async fn a_remote_event_flows_only_for_a_subscribed_src() {
     let drain = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
         let mut seen: Vec<Value> = Vec::new();
         while let Some(v) = rx.try_recv() {
-            seen.push(v.payload);
+            seen.push(v.into_payload());
         }
         seen
     };

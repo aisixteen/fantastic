@@ -54,10 +54,8 @@ async fn ensure_inbox_is_idempotent_and_shares_one_queue() {
     let _first = k.ensure_inbox(&id);
     let mut second = k.ensure_inbox(&id);
     assert_eq!(k.inboxes.len(), 1, "a second call minted a second inbox");
-    k.inboxes
-        .get(&id)
-        .expect("inbox registered")
-        .send(crate::inbox::InboxItem::text(json!({"type": "ping"})));
+    let tx = k.inboxes.get(&id).expect("inbox registered").clone();
+    tx.send(crate::inbox::InboxItem::text(json!({"type": "ping"}))).await;
     assert_eq!(
         second.try_recv().expect("the one queue holds it").payload["type"],
         "ping"
@@ -112,8 +110,8 @@ fn publish_state_reaches_every_subscriber() {
     let _t2 = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         c2.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "test"}));
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(count1.load(Ordering::SeqCst), 2);
     assert_eq!(count2.load(Ordering::SeqCst), 2);
 }
@@ -134,7 +132,7 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
             k.add_state_subscriber(Arc::new(move |_ev, _body| {
                 late3.fetch_add(1, Ordering::SeqCst);
             }));
-            k.publish_state(&json!({"type": "inner"}));
+            k.publish_state(json!({"type": "inner"}));
         } else {
             seen2.fetch_add(1, Ordering::SeqCst);
         }
@@ -142,7 +140,7 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
     let (tx, rx) = std::sync::mpsc::channel();
     let k2 = Arc::clone(&k);
     std::thread::spawn(move || {
-        k2.publish_state(&json!({"type": "outer"}));
+        k2.publish_state(json!({"type": "outer"}));
         let _ = tx.send(());
     });
     rx.recv_timeout(std::time::Duration::from_secs(10))
@@ -182,7 +180,7 @@ fn a_raising_state_subscriber_prints_and_others_still_receive() {
     let _t3 = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         a.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(
         before.load(Ordering::SeqCst),
         1,
@@ -194,7 +192,7 @@ fn a_raising_state_subscriber_prints_and_others_still_receive() {
         "the subscriber registered AFTER the panicking one still ran"
     );
     // A second publish proves the panic did not unregister or poison anything.
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(before.load(Ordering::SeqCst), 2);
     assert_eq!(after.load(Ordering::SeqCst), 2);
 }
@@ -207,34 +205,74 @@ fn remove_state_subscriber_detaches() {
     let token = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         c.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "tick"}));
+    k.publish_state(json!({"type": "tick"}));
     k.remove_state_subscriber(token);
-    k.publish_state(&json!({"type": "tick"}));
+    k.publish_state(json!({"type": "tick"}));
     // Subscriber fired exactly once, before detach.
     assert_eq!(count.load(Ordering::SeqCst), 1);
     // Re-removing the same token is a no-op.
     k.remove_state_subscriber(token);
 }
 
+
 #[tokio::test]
-async fn an_inbox_at_its_bound_drops_the_oldest() {
-    // THE BOUND IS WIRED, AND THE TIP SURVIVES. An emitter never blocks and
-    // never fails; at the bound the OLDEST payload is evicted, so a consumer
-    // that fell behind catches up on the freshest events rather than freezing on
-    // stale ones. Python's `_put_drop_oldest`
-    // rule — never `try_send`, which discards what is being sent.
+async fn an_inbox_at_its_bound_parks_the_delivery() {
+    // THE BOUND IS WIRED, AND NOTHING IS DROPPED. A delivery to a full inbox
+    // waits until the reader frees a slot; every payload arrives, in order.
     let k = Kernel::new_with_inbox_bound(2);
     let a = make_agent("bp");
     k.register(Arc::clone(&a));
     let mut rx = k.ensure_inbox(&AgentId::from("bp"));
     let tx = k.inboxes.get(&AgentId::from("bp")).unwrap().clone();
-    for t in ["one", "two", "three"] {
-        tx.send(crate::inbox::InboxItem::text(json!({ "type": t })));
-    }
-
+    let sending = tokio::spawn(async move {
+        for t in ["one", "two", "three"] {
+            tx.send(crate::inbox::InboxItem::text(json!({ "type": t }))).await;
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(!sending.is_finished(), "the third waits for a slot");
+    assert_eq!(rx.recv().await.expect("held").payload["type"], "one");
+    sending.await.unwrap();
     assert_eq!(rx.try_recv().expect("held").payload["type"], "two");
     assert_eq!(rx.try_recv().expect("held").payload["type"], "three");
-    assert!(rx.try_recv().is_none(), "the bound holds exactly two");
+    assert!(rx.try_recv().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_self_watching_reader_at_bound_one_does_not_stall() {
+    // `a` watches `b`; a's reader, handling each item, emits to `b` — mirrored
+    // back into a's own (bound 1, full) inbox. The reader never waits on itself,
+    // and every mirror arrives.
+    let k = Arc::new(Kernel::new_with_inbox_bound(1));
+    let a = make_agent("sw_a");
+    let b = make_agent("sw_b");
+    k.register(Arc::clone(&a));
+    k.register(Arc::clone(&b));
+    b.add_watcher(&a.id);
+    let mut rx = k.ensure_inbox(&a.id);
+    let k2 = Arc::clone(&k);
+    let reader = tokio::spawn(crate::send::as_operator(async move {
+        let mut n = 0;
+        while let Some(item) = rx.recv().await {
+            n += 1;
+            let hop = item.payload["hop"].as_i64().unwrap_or(0);
+            if hop < 50 {
+                // two per item: the second lands on a full queue
+                k2.emit(&AgentId::from("sw_b"), json!({"hop": hop + 1})).await;
+                k2.emit(&AgentId::from("sw_b"), json!({"hop": 99})).await;
+            }
+            if n == 101 {
+                return n;
+            }
+        }
+        n
+    }));
+    crate::send::as_operator(k.emit(&b.id, json!({"hop": 0}))).await;
+    let n = tokio::time::timeout(std::time::Duration::from_secs(10), reader)
+        .await
+        .expect("the self-watching reader stalled")
+        .unwrap();
+    assert_eq!(n, 101, "every mirror arrived");
 }
 
 // ─── #3 / #4 / #5 — record hygiene ──────────────────────────────────

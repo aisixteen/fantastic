@@ -168,7 +168,7 @@ async fn set_and_forget_are_published_by_ref_name_only() {
     let mut got = Vec::new();
     while let Some(item) = rx.try_recv() {
         if matches!(item.payload["type"].as_str(), Some("stored" | "forgotten")) {
-            got.push(item.payload);
+            got.push(item.into_payload());
         }
     }
     assert_eq!(got, vec![json!({"type": "stored", "ref": "openai/main"}), json!({"type": "forgotten", "ref": "openai/main"})]);

@@ -396,7 +396,7 @@ async fn ws_end(port: u16, web_id: &str, half: Arc<dyn BridgeTransport>) -> Cros
                         fantastic_io_bridge::codec::encode_binary_frame(&h, &b.path, &b.bytes);
                     seen.lock()
                         .unwrap()
-                        .push(("in", "binary", wire_head(&wire), b.bytes.clone()));
+                        .push(("in", "binary", wire_head(&wire), b.bytes.to_vec()));
                     TMessage::Binary(wire)
                 }
             };

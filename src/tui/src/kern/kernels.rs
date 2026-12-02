@@ -138,7 +138,7 @@ mod tests {
     }
 
     async fn ask(kernel: &Arc<Kernel>, payload: Value) -> Value {
-        fantastic_kernel::Bundle::handle_binary(&KernelsBundle, &AgentId::from("kernels"), payload, None, kernel)
+        fantastic_kernel::Bundle::handle_binary(&KernelsBundle, &AgentId::from("kernels"), Arc::new(payload), None, kernel)
             .await
             .unwrap()
             .0
@@ -187,12 +187,12 @@ mod tests {
             got
         };
         // an agent that came, a chat that moved: the agent list's, not this one's
-        kernel.publish_state(&json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
+        kernel.publish_state(json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
         for ty in follow::KERNEL_EMITS {
             emit("web", json!({"type": ty, "guid": "g2"})).await;
             let got = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("published").expect("open");
-            assert_eq!(got.payload, json!({"type": "tree_changed"}), "{ty}");
+            assert_eq!(*got.payload, json!({"type": "tree_changed"}), "{ty}");
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(next(&mut rx).is_none(), "nothing else was published");

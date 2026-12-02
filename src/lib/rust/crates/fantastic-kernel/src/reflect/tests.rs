@@ -571,7 +571,7 @@ async fn distilled_tree_reflect_echoes_to_node_watchers() {
 
     let out = kernel_reflect(&kernel, json!({"type": "reflect"})).await;
     assert_eq!(
-        rx.try_recv().expect("the roster reflect echoed").payload,
+        rx.try_recv().expect("the roster reflect echoed").into_payload(),
         json!({"type": "reflect"})
     );
     assert!(rx.try_recv().is_none(), "one echo per reflect");

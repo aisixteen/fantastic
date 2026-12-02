@@ -26,6 +26,7 @@ unsafe-libyaml = "0.2"
 regex = "1"
 dashmap = { workspace = true }
 futures-util = { workspace = true }
+bytes = { workspace = true }
 arc-swap = { workspace = true }
 libc = { workspace = true }
 thiserror = { workspace = true }

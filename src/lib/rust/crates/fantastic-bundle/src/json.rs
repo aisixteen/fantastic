@@ -17,6 +17,49 @@ pub fn py_json_dumps(v: &Value, ensure_ascii: bool, indent: Option<usize>) -> St
     out
 }
 
+/// `len(json.dumps(v, ensure_ascii=…))` — the length [`py_json_dumps`] would
+/// answer with no indent, counted without building the text.
+#[must_use]
+pub fn py_json_dumps_len(v: &Value, ensure_ascii: bool) -> usize {
+    match v {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => number_json(n).len(),
+        Value::String(s) => str_len(s, ensure_ascii),
+        Value::Array(items) => {
+            if items.is_empty() {
+                return 2;
+            }
+            2 + 2 * (items.len() - 1)
+                + items.iter().map(|i| py_json_dumps_len(i, ensure_ascii)).sum::<usize>()
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                return 2;
+            }
+            2 + 2 * (map.len() - 1)
+                + map
+                    .iter()
+                    .map(|(k, i)| str_len(k, ensure_ascii) + 2 + py_json_dumps_len(i, ensure_ascii))
+                    .sum::<usize>()
+        }
+    }
+}
+
+/// The length `encode_str` writes for `s`.
+fn str_len(s: &str, ensure_ascii: bool) -> usize {
+    2 + s
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{08}' | '\u{0c}' => 2,
+            c if (c as u32) < 0x20 => 6,
+            c if ensure_ascii && (c as u32) > 0x7e => 6 * c.len_utf16(),
+            c => c.len_utf8(),
+        })
+        .sum::<usize>()
+}
+
 fn newline_indent(indent: usize, level: usize, out: &mut String) {
     out.push('\n');
     out.push_str(&" ".repeat(indent * level));
@@ -104,4 +147,34 @@ fn encode_str(s: &str, ensure_ascii: bool, out: &mut String) {
         }
     }
     out.push('"');
+}
+
+#[cfg(test)]
+mod len_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_counted_length_is_the_written_length() {
+        for v in [
+            json!(null),
+            json!(true),
+            json!(false),
+            json!(0),
+            json!(-12.5),
+            json!(1e300),
+            json!(""),
+            json!("plain"),
+            json!("q\"b\\n\n\r\t\u{08}\u{0c}\u{01}\u{1f}"),
+            json!("é ü \u{7f} 日本 😀"),
+            json!([]),
+            json!({}),
+            json!([1, [2, []], {"a": {}}]),
+            json!({"type": "append", "rows": [{"id": 1, "payload": {"k": "ü😀", "n": [1.5, null]}}]}),
+        ] {
+            for ascii in [true, false] {
+                assert_eq!(py_json_dumps_len(&v, ascii), py_json_dumps(&v, ascii, None).len(), "{v} ascii={ascii}");
+            }
+        }
+    }
 }

@@ -23,7 +23,7 @@ async fn send(kernel: &Arc<Kernel>, payload: &Value) -> Value {
     <WebRestBundle as fantastic_kernel::Bundle>::handle_binary(
         &WebRestBundle,
         &AgentId::from("rest"),
-        payload.clone(),
+        Arc::new(payload.clone()),
         None,
         kernel,
     )

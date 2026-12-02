@@ -23,11 +23,30 @@ use serde_json::{json, Map, Value};
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use crate::outcome::{Item, Outcome, Status};
-use crate::rows::Row;
+use crate::rows::{ExecRow, Row};
 use crate::tasks::TaskId;
 
 /// Seconds of quiet before a batch is written — python `FLUSH_DEBOUNCE`.
 const FLUSH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// THE COMMIT WINDOW: a settle waiting for the store ([`crate::rows::Release`])
+/// is written at most this long after the oldest one began to wait. One flush
+/// takes every settle of the window (group commit): its rows, one `append`.
+pub(crate) const COMMIT_WINDOW: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// Rows one flush writes at most: a batch is bounded, whatever is held.
+pub(crate) const COMMIT_ROWS: usize = 4096;
+
+/// Rows RAM may hold before a new call WAITS for the flusher to make room
+/// (backpressure): what the kernel holds stays bounded however long the load
+/// lasts, and no row is ever dropped.
+///
+/// A SOFT BOUND: a batch checks for room once, before it launches, and takes
+/// none in advance, so batches starting together all pass and then put their
+/// rows (call, settle, delivered: about 3 per item). RAM may hold up to about
+/// `HELD_ROWS + 3 × concurrent starters × batch size` — bounded by the
+/// concurrency, never by how long the load runs.
+pub(crate) const HELD_ROWS: usize = 2 * COMMIT_ROWS;
 
 /// Rows per store page when the kernel reads its own key back.
 const READ_PAGE: i64 = 1000;
@@ -39,7 +58,6 @@ const READ_PAGE: i64 = 1000;
 /// {id, kind, …}}` on the state stream, so a reader fetches rows
 /// only when told; like every state event, never from inside the kernel's own
 /// ledger flush, so an idle kernel publishes nothing. Python `row_event`.
-const ROW_EVENT_KEYS: [&str; 3] = ["parent", "caller", "settled"];
 
 #[derive(Default)]
 struct Inner {
@@ -82,10 +100,22 @@ pub struct CutCall {
     pub task: Option<String>,
 }
 
+/// An `on_deadletter` event ready to announce ([`Kernel::deadletter`]).
+pub(crate) struct Deadletter {
+    entry: Map<String, Value>,
+    /// The originating caller, who announces it (`None`: the root does).
+    caller: Option<AgentId>,
+}
+
 /// The kernel's flusher state. One per kernel.
 pub struct ExecState {
     inner: std::sync::Mutex<Inner>,
+    /// A row was put.
     wake: tokio::sync::Notify,
+    /// A full batch is held, or a producer waits for room: flush now.
+    full: tokio::sync::Notify,
+    /// A settle began to wait for the store: the commit window starts.
+    commit: tokio::sync::Notify,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -94,6 +124,8 @@ impl Default for ExecState {
         Self {
             inner: std::sync::Mutex::new(Inner::default()),
             wake: tokio::sync::Notify::new(),
+            full: tokio::sync::Notify::new(),
+            commit: tokio::sync::Notify::new(),
             lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -159,33 +191,68 @@ impl Kernel {
     /// kernel is the only allocator. Bookkeeping from above, never gated. Wakes
     /// the flusher. Returns the id.
     pub fn rows_put(&self, agent: &AgentId, row: Row) -> Result<i64, String> {
+        self.rows_put_exec(agent, None, ExecRow::Open(row), None)
+    }
+
+    /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits:
+    /// the producers that wait for room are new calls ([`Self::rows_room`]), so a
+    /// call already running always settles. `release`: the settle waiting for
+    /// this row to reach the store (its commit window starts now).
+    pub(crate) fn rows_put_exec(
+        &self,
+        agent: &AgentId,
+        id: Option<i64>,
+        row: ExecRow,
+        release: Option<crate::rows::Release>,
+    ) -> Result<i64, String> {
         // the row event is built only when a tap would read it
-        let digest = self.state_wanted().then(|| {
-            let mut digest = Map::new();
-            digest.insert("id".into(), Value::Null);
-            digest.insert(
-                "kind".into(),
-                row.get("kind").cloned().unwrap_or(Value::Null),
-            );
-            for k in ROW_EVENT_KEYS {
-                if let Some(v) = row.get(k) {
-                    digest.insert(k.to_string(), v.clone());
-                }
-            }
-            digest
-        });
-        let (rid, bound) = self.rows.put(agent, row)?;
+        let digest = self.state_wanted().then(|| row.digest());
+        let (rid, bound, held, first) = self.rows.put_exec(agent, id, row, release)?;
         self.persist_bound(bound);
         self.exec.wake.notify_one();
+        if first {
+            self.exec.commit.notify_one();
+        }
+        if held >= COMMIT_ROWS {
+            self.exec.full.notify_one();
+        }
         if let Some(mut digest) = digest {
             digest.insert("id".into(), Value::from(rid));
             let mut ev = Map::new();
             ev.insert("agent_id".into(), Value::from(agent.as_str()));
             ev.insert("kind".into(), Value::from("row"));
             ev.insert("row".into(), Value::Object(digest));
-            self.publish_state(&Value::Object(ev));
+            self.publish_state(Value::Object(ev));
         }
         Ok(rid)
+    }
+
+    /// RELEASE a sealed execution: its outcome may be seen from now on, and every
+    /// joiner waiting for it is handed it ([`crate::ledger::Ledger::release`]).
+    pub(crate) fn release_settle(&self, exec: i64) {
+        if let Some((out, joiners)) = self.ledger.release(exec) {
+            for j in joiners {
+                j(Outcome::clone(&out));
+            }
+        }
+    }
+
+    /// BACKPRESSURE ON NEW WORK: while RAM holds [`HELD_ROWS`] unflushed rows, a
+    /// new call waits here until the flusher has made room. Only while the
+    /// flusher runs, and never inside the kernel's own flush (its store write).
+    pub(crate) async fn rows_room(&self) {
+        if crate::send::flush_write() {
+            return;
+        }
+        self.rows
+            .room(HELD_ROWS, &self.exec.full, || self.flushing())
+            .await;
+    }
+
+    /// Does the flusher run — started, and not yet stopped? Only then can a
+    /// row reach the store, and only then does a settle wait for it.
+    pub(crate) fn flushing(&self) -> bool {
+        self.exec.lock().flusher_task.is_some()
     }
 
     /// Has `kernel_start` run?
@@ -347,6 +414,7 @@ impl Kernel {
         let tid = self.spawn_keepalive_task(&root.id, "flush_executions", async move {
             k.flusher().await;
         });
+        self.rows.accept_waiting();
         self.exec.lock().flusher_task = Some(tid);
         self.exec.wake.notify_one();
         // WHAT THE PREVIOUS PROCESS LEFT IN FLIGHT becomes a dead letter now, before
@@ -380,12 +448,81 @@ impl Kernel {
         json!({"started": true, "store": store.id.0, "booted": booted})
     }
 
-    /// The flush loop: wake on a new row, let a burst settle, write a batch.
+    /// The flush loop: wake on a new row, let a burst settle — cut short when a
+    /// full batch is held or a call waits for room, and to the COMMIT WINDOW when
+    /// a settle waits for the store — then write what is held, in bounded
+    /// batches. A refused write is retried after the debounce while rows are
+    /// held: they never leave RAM unwritten, and the settles waiting for them
+    /// keep waiting.
+    ///
+    /// A REFUSAL STALLS, said once per episode: the first refused write is
+    /// logged as a stall (the settles waiting for its rows, and through
+    /// [`HELD_ROWS`] every new call, wait), the retries are silent, and the write
+    /// that lands again says how long the stall lasted.
     async fn flusher(self: Arc<Self>) {
+        let mut stalled: Option<(tokio::time::Instant, u64)> = None;
         loop {
             self.exec.wake.notified().await;
-            tokio::time::sleep(FLUSH_DEBOUNCE).await;
-            let _ = self.flush_executions().await;
+            loop {
+                if stalled.is_some() {
+                    tokio::time::sleep(FLUSH_DEBOUNCE).await;
+                } else {
+                    self.gather().await;
+                }
+                let out = self.flush_held().await;
+                match (out.get("error"), stalled.as_mut()) {
+                    (Some(e), None) => {
+                        eprintln!(
+                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them and new calls wait, retried every {} ms",
+                            self.store_id().map_or_else(String::new, |s| py_repr(&s.0)),
+                            FLUSH_DEBOUNCE.as_millis(),
+                        );
+                        stalled = Some((tokio::time::Instant::now(), 1));
+                    }
+                    (Some(_), Some((_, tries))) => *tries += 1,
+                    (None, Some((since, tries))) => {
+                        eprintln!(
+                            "  [kernel] the store accepts the execution rows again, after {} ms and {} refused write(s)",
+                            since.elapsed().as_millis(),
+                            tries,
+                        );
+                        stalled = None;
+                    }
+                    (None, None) => {}
+                }
+                if stalled.is_none() || self.rows.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Wait until what is held is due: [`FLUSH_DEBOUNCE`] after the wake, or
+    /// [`COMMIT_WINDOW`] after the oldest settle waiting for the store began to
+    /// wait, or at once when a full batch is held or a call waits for room.
+    async fn gather(&self) {
+        let debounce = tokio::time::Instant::now() + FLUSH_DEBOUNCE;
+        loop {
+            if self.rows.len() >= COMMIT_ROWS {
+                return;
+            }
+            // registered before the waiting set is read: a settle that begins to
+            // wait after the read wakes this
+            let commit = self.exec.commit.notified();
+            tokio::pin!(commit);
+            commit.as_mut().enable();
+            let due = self
+                .rows
+                .oldest_wait()
+                .map_or(debounce, |t| (t + COMMIT_WINDOW).min(debounce));
+            if due <= tokio::time::Instant::now() {
+                return;
+            }
+            tokio::select! {
+                () = tokio::time::sleep_until(due) => return,
+                () = self.exec.full.notified() => return,
+                () = &mut commit => {}
+            }
         }
     }
 
@@ -399,6 +536,19 @@ impl Kernel {
     /// the store's `append` directly — not a send, so the flush mints no call or
     /// settle row of its own, and the `flush` row is its whole record.
     pub async fn flush_executions(self: &Arc<Self>) -> Value {
+        let out = self.flush_held().await;
+        if let Some(e) = out.get("error") {
+            eprintln!(
+                "  [kernel] flush of the execution rows to {} failed: {e}",
+                self.store_id().map_or_else(String::new, |s| py_repr(&s.0)),
+            );
+        }
+        out
+    }
+
+    /// [`Self::flush_executions`], saying nothing: the flusher says a refusal
+    /// once per stall.
+    async fn flush_held(self: &Arc<Self>) -> Value {
         let Some(store_id) = self.store_id() else {
             return json!({"flushed": 0});
         };
@@ -408,20 +558,54 @@ impl Kernel {
                 "error": crate::refusal::unknown_agent(store_id.as_str()),
             });
         };
-        let guard = self.exec.lock.lock().await;
-        let held = self.rows.snapshot();
-        if held.is_empty() {
-            return json!({"flushed": 0});
+        // what is held NOW, in bounded batches: rows put while this runs go to a
+        // later flush, so a flush ends however busy the kernel is
+        let upto = self.rows.next_id();
+        let (mut flushed, mut last, mut pruned) = (0, None, 0);
+        loop {
+            match self.flush_batch(&store, upto).await {
+                Ok(None) => break,
+                Ok(Some((n, fid, p))) => {
+                    flushed += n;
+                    last = Some(fid);
+                    pruned += p;
+                }
+                Err(e) => return json!({"flushed": flushed, "error": e}),
+            }
         }
-        let ids: Vec<i64> = held.iter().map(|(id, _)| *id).collect();
+        match last {
+            None => json!({"flushed": 0}),
+            Some(fid) => json!({"flushed": flushed, "flush": fid, "pruned": pruned}),
+        }
+    }
+
+    /// ONE BATCH of [`Self::flush_executions`]: the oldest rows below `upto`, at
+    /// most [`COMMIT_ROWS`], each rendered once into the `append` and closed by
+    /// its `flush` row. `(rows, flush id, pruned)`, `None` when nothing is held
+    /// below `upto`, or the store's refusal.
+    async fn flush_batch(
+        self: &Arc<Self>,
+        store: &Arc<crate::agent::Agent>,
+        upto: i64,
+    ) -> Result<Option<(usize, i64, usize)>, Value> {
+        let guard = self.exec.lock.lock().await;
+        let mut held = self.rows.batch(COMMIT_ROWS);
+        held.retain(|(id, _)| *id < upto);
+        if held.is_empty() {
+            return Ok(None);
+        }
         // Nothing of this flush is published — its own id mint (and an id-block
         // reservation it crosses) included.
         let fid = crate::send::STATE_QUIET.sync_scope(true, || self.mint_id());
         let mut calls = 0;
-        let mut batch: Vec<Value> = Vec::with_capacity(ids.len() + 1);
-        for (_, r) in held {
-            calls += usize::from(kind_of(&r) == Some("call"));
-            batch.push(Value::Object(r));
+        let mut settled: Vec<i64> = Vec::new();
+        let mut ids: Vec<i64> = Vec::with_capacity(held.len());
+        let mut batch: Vec<Value> = Vec::with_capacity(held.len() + 1);
+        for (id, h) in held {
+            calls += usize::from(h.row().is_call());
+            settled.extend(h.row().settles());
+            batch.push(Value::Object(h.render(id)));
+            ids.push(id);
         }
         let mut flush = Map::new();
         flush.insert("id".to_string(), Value::from(fid));
@@ -437,27 +621,22 @@ impl Kernel {
         payload.insert("type".to_string(), Value::from("append"));
         payload.insert("rows".to_string(), Value::Array(batch));
         // nothing of this write is published on the state stream
-        let write = self.bookkeeping(&store, Value::Object(payload), None);
+        // and no call it makes waits for a flush (this one is it)
+        let write = self.bookkeeping(store, Value::Object(payload), None);
+        let write = crate::send::FLUSH_WRITE.scope(true, write);
         let out = crate::send::STATE_QUIET.scope(true, write).await;
         let refused = crate::refusal::is_refused(&out.result);
         if out.status != Status::Completed || refused {
-            eprintln!(
-                "  [kernel] flush of {} execution row(s) to {} failed: {} {}",
-                ids.len(),
-                py_repr(&store_id.0),
-                out.status.as_str(),
-                out.result
-            );
-            return json!({"flushed": 0, "error": out.result});
+            return Err(out.result);
         }
-        // a settled execution whose settle row landed leaves the ledger
-        let settled: Vec<i64> = self
-            .rows
-            .remove_many(&ids)
-            .iter()
-            .filter(|r| kind_of(r) == Some("settle"))
-            .filter_map(|r| r.get("parent").and_then(Value::as_i64))
-            .collect();
+        // the rows leave RAM; the settles that waited for them are RELEASED (in
+        // settle-row order); and a settled execution whose settle row landed
+        // leaves the ledger
+        let released = self.rows.remove_many(&ids);
+        for r in released {
+            self.release_settle(r.exec);
+            let _ = r.done.send(());
+        }
         self.ledger.forget_done(settled);
         let over = {
             let mut st = self.exec.lock();
@@ -469,7 +648,7 @@ impl Kernel {
         if over {
             pruned = self.prune_executions().await;
         }
-        json!({"flushed": ids.len(), "flush": fid, "pruned": pruned})
+        Ok(Some((ids.len(), fid, pruned)))
     }
 
     /// THE STORE-SIDE RETENTION WINDOW (`ledger_cap`). Over the cap, the OLDEST
@@ -918,7 +1097,7 @@ impl Kernel {
             if let Value::Object(kept) = &kept {
                 self.ledger.put_settled(id, call, kept, attempts);
             }
-            self.announce_deadletter(id, &out, attempts).await;
+            self.announce_deadletter(self.deadletter(id, &out, attempts)).await;
             let caller = call
                 .get("caller")
                 .and_then(Value::as_str)
@@ -970,12 +1149,33 @@ impl Kernel {
     /// Emitted on the ORIGINATING caller's own inbox (and so to whoever watches
     /// it, a UI included), or on the root for an operator send. Nothing retries
     /// it; the event is how a person learns there is something to decide.
-    pub(crate) async fn announce_deadletter(
-        self: &Arc<Self>,
-        pid: i64,
-        out: &Outcome,
-        attempts: u32,
-    ) {
+    ///
+    /// The event is READ NOW ([`Self::deadletter`]) and announced later: a
+    /// settle waiting for the store reads it before the wait, since the flush
+    /// that releases an execution also takes it off the ledger.
+    pub(crate) async fn announce_deadletter(self: &Arc<Self>, dead: Deadletter) {
+        let Deadletter { entry, caller } = dead;
+        // STRAIGHT TO THE FANOUT, ungated — python `src._fanout(entry,
+        // kind="emit")`. Through `emit` it was gated as the current sender, so
+        // a departed caller (the src falls back to the root) had no grant left
+        // and the announcement was dropped.
+        let src = caller
+            .and_then(|c| self.agents.get(&c).map(|e| Arc::clone(&e)))
+            .or_else(|| self.root());
+        if let Some(src) = src {
+            self.fanout(
+                &src,
+                "emit",
+                &crate::inbox::InboxItem::text(Value::Object(entry)),
+                crate::send::current_sender().as_ref(),
+            )
+            .await;
+        }
+    }
+
+    /// The `on_deadletter` event of execution `pid`, from what the ledger holds
+    /// of it now (its target, caller and name), and who announces it.
+    pub(crate) fn deadletter(&self, pid: i64, out: &Outcome, attempts: u32) -> Deadletter {
         let (target, caller, name) = match self.ledger.info(pid) {
             Some((t, c, n)) => (Some(t), c, n),
             None => (None, None, None),
@@ -998,30 +1198,41 @@ impl Kernel {
         if let Some(n) = name {
             entry.insert("name".to_string(), Value::from(n));
         }
-        // STRAIGHT TO THE FANOUT, ungated — python `src._fanout(entry,
-        // kind="emit")`. Through `emit` it was gated as the current sender, so
-        // a departed caller (the src falls back to the root) had no grant left
-        // and the announcement was dropped.
-        let src = caller
-            .and_then(|c| self.agents.get(&c).map(|e| Arc::clone(&e)))
-            .or_else(|| self.root());
-        if let Some(src) = src {
-            self.fanout(
-                &src,
-                "emit",
-                &crate::inbox::InboxItem::text(Value::Object(entry)),
-                crate::send::current_sender().as_ref(),
-            )
-            .await;
-        }
+        Deadletter { entry, caller }
     }
 
-    /// Stop the flusher (the graceful stop's last act on the store).
+    /// Stop the flusher (the graceful stop's last act on the store, right after
+    /// its final flush).
+    ///
+    /// Taken BETWEEN BATCHES (under the flush lock), so no batch is half
+    /// written. From then on no settle begins to wait (`flushing()` is false).
+    /// Rows put since the final flush — a settle that began to wait just before
+    /// the stop among them — get ONE more write, and what still waits after it (a
+    /// refused write) is ABANDONED, never released without its rows: the settle
+    /// answers nobody, and a restart cuts it (D2). Nothing is left waiting on a
+    /// flusher that is gone.
     pub(crate) async fn stop_flusher(self: &Arc<Self>) {
-        let tid = self.exec.lock().flusher_task.take();
+        let tid = {
+            let _batch = self.exec.lock.lock().await;
+            self.exec.lock().flusher_task.take()
+        };
         if let Some(tid) = tid {
             let _ = self.cancel_task(&tid).await;
         }
+        if !self.rows.is_empty() {
+            let out = crate::send::with_shutdown(self.flush_held()).await;
+            if let Some(e) = out.get("error") {
+                eprintln!("  [kernel] the last execution rows at the stop were refused: {e}");
+            }
+        }
+        let gone = self.rows.abandon_waiting();
+        if gone > 0 {
+            eprintln!(
+                "  [kernel] {gone} settle(s) never reached the store before the stop: abandoned (a restart cuts them)"
+            );
+        }
+        // a call waiting for room waits no longer: nothing will make it
+        self.rows.release_waiters();
     }
 }
 

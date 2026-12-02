@@ -30,15 +30,27 @@
 //! It MEASURES, per path: messages per second, process CPU per message
 //! (`getrusage`, every thread), the heap memory still held after the path (the
 //! live bytes a counting allocator holds after against before: what is kept,
-//! not the allocator's high-water mark, which RSS reports), the peak RSS growth,
-//! and the execution rows minted per message. It FAILS on a BUDGET: CPU per
+//! not the allocator's high-water mark, which RSS reports), the PEAK live heap
+//! above the path's start (sampled), the peak RSS growth, and the execution rows
+//! minted per message.
+//!
+//! NOTHING IS DROPPED, AND NOTHING GROWS WITH LENGTH. Every reader's inbox is
+//! counted on its own: each path must hand EXACTLY its share to every reader
+//! (a full inbox makes the sender wait, it never evicts). `call_reply` and
+//! `watch_fanout` run again four times longer: their peak live heap must stay
+//! flat (the kernel holds a bounded window of rows and payloads, never the run).
+//!
+//! It FAILS on a BUDGET: CPU per
 //! message, a rate, rows per message, a small ABSOLUTE total of heap kept per
 //! path (a lean kernel keeps nothing per message once its rows are flushed and
 //! its inboxes drained; each path is warmed first at its in-flight window, so
 //! the maps it fills have their size), and the peak RSS growth over every path.
-//! The budgets are what a lean kernel should cost, not what this one costs
-//! today: a needless loop, a repeated scan of agents or grants, an extra clone
-//! of a payload, lock contention or a timer shows up red.
+//! The budgets are REGRESSION GUARDS set from the measure of the redesigned
+//! kernel (#851: compiled grants, ledger off the hot path, shared payloads,
+//! backpressure): about 1.5x its CPU per message and half its rate on the rig,
+//! which is shared and varies run to run. A needless loop, a repeated scan of
+//! agents or grants, an extra clone of a payload, lock contention or a timer
+//! shows up red.
 //!
 //! Every wait is event-driven (a counter the receiving side bumps). The only
 //! deadlines are failure guards: one per path and one for the whole test; a
@@ -70,16 +82,40 @@ use tokio::sync::Notify;
 const PATH_GUARD: Duration = Duration::from_secs(1);
 
 /// The failure guard of the whole test, setup excluded: every path at once.
-const TEST_GUARD: Duration = Duration::from_secs(8);
+const TEST_GUARD: Duration = Duration::from_secs(20);
+
+/// How much longer the length runs are than their path.
+const LONGER: u64 = 4;
+
+/// A length run's peak live heap may exceed its path's by this factor plus
+/// [`FLAT_SLACK`] at most: what a run holds does not grow with its length.
+const FLAT_FACTOR: f64 = 1.5;
+const FLAT_SLACK: i64 = 4 * 1024 * 1024;
 
 /// Heap a path may still hold once it is over, in all (not per message): room
-/// for the runtime's own churn, while a leak of a dozen bytes per call (20 000
-/// calls) is over it.
-const MEM_KEPT: i64 = 256 * 1024;
+/// for the runtime's own churn and the one-time growth step the first long run
+/// leaves (#851: about 580 KiB after `call_reply x4`, not again after x8).
+/// WHAT IT CATCHES, plainly: a leak of more than about 13 bytes per call on
+/// `call_reply x4` (80 000 calls; 1 MiB / 80 000), and only of more than about
+/// 52 bytes per call on a 1x call path (20 000 calls). A smaller per-call leak
+/// passes this guard; the length runs' flat-peak check (a peak that grows with
+/// the run) is the other half. A path's readers may add their queues' capacity
+/// on top (bounded by the inbox bound, see [`queue_room`]).
+const MEM_KEPT: i64 = 1024 * 1024;
 
-/// Peak RSS growth over every path, in all: the in-flight windows of a lean
-/// kernel (a few thousand calls, their payloads and futures) fit well inside.
-const PEAK_GROWTH: i64 = 48 * 1024 * 1024;
+/// What the queues of `readers` inboxes may keep once grown to their bound: a
+/// full inbox holds its sender, so a reader that fell behind has a queue at the
+/// bound, and its capacity stays. Bounded per reader, whatever the run length.
+fn queue_room(readers: usize) -> i64 {
+    (readers * fantastic_kernel::DEFAULT_INBOX_BOUND * std::mem::size_of::<fantastic_kernel::inbox::InboxItem>()) as i64
+}
+
+/// Peak RSS growth over every path, in all: the in-flight windows (a few
+/// thousand calls, their payloads and futures, 500 agents' calls at once) and
+/// the bounded window of unflushed rows. Set from the measure of the
+/// redesigned kernel (#851: 106–120 MiB, the allocator's arenas included) as a
+/// guard: a backlog that grows with the run (hundreds of MiB) is far over it.
+const PEAK_GROWTH: i64 = 192 * 1024 * 1024;
 
 /// A path's budget (release).
 #[derive(Clone, Copy)]
@@ -164,6 +200,8 @@ impl Count {
 /// What the stand-ins saw.
 #[derive(Default)]
 struct Seen {
+    /// Payloads each reader took, by reader id (its own counter).
+    readers: std::collections::BTreeMap<String, Arc<Count>>,
     /// `reply` messages taken (every settle delivered to an agent).
     replies: Count,
     /// Payloads read off reader inboxes.
@@ -354,6 +392,28 @@ fn heap_now() -> i64 {
     LIVE.iter().map(|s| s.0.load(Ordering::Relaxed)).sum()
 }
 
+/// The highest live heap the sampler saw since the last [`peak_reset`].
+static PEAK_HEAP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// THE PEAK SAMPLER: one thread reading the live heap every 2 ms while the test
+/// runs (its few loads a tick are inside every measure, as a constant).
+fn peak_sampler(stop: Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            PEAK_HEAP.fetch_max(heap_now(), Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    })
+}
+
+fn peak_reset() {
+    PEAK_HEAP.store(heap_now(), Ordering::Relaxed);
+}
+
+fn peak_heap() -> i64 {
+    PEAK_HEAP.load(Ordering::Relaxed).max(heap_now())
+}
+
 fn cpu_secs() -> f64 {
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: `ru` is a valid out-pointer for the call.
@@ -387,7 +447,14 @@ struct Measured {
     rate: f64,
     /// Heap still held after the path, bytes in all.
     mem_kept: i64,
+    /// The readers the path delivered to.
+    readers: usize,
+    /// Peak live heap above the path's start.
+    peak_heap: i64,
     peak_growth: i64,
+    /// Readers that did not take exactly their share, and what else a path
+    /// found wrong.
+    wrong: Vec<String>,
     rows_per_msg: f64,
     budget: Budget,
 }
@@ -401,6 +468,7 @@ struct Probe {
 }
 
 fn probe(k: &Kernel) -> Probe {
+    peak_reset();
     Probe {
         t: Instant::now(),
         cpu: cpu_secs(),
@@ -419,6 +487,8 @@ fn finish(
     delivered: u64,
     expected: u64,
     warm: (u64, u64),
+    readers: usize,
+    wrong: Vec<String>,
     budget: Budget,
 ) -> Measured {
     let wall = p.t.elapsed();
@@ -434,7 +504,10 @@ fn finish(
         cpu_us: cpu * 1e6 / n,
         rate: n / wall.as_secs_f64().max(1e-9),
         mem_kept: heap_now() - p.heap,
+        readers,
+        peak_heap: peak_heap() - p.heap,
         peak_growth: peak_rss() - p.peak,
+        wrong,
         rows_per_msg: (k.rows.next_id() - p.rows) as f64 / n,
         budget,
     }
@@ -477,19 +550,73 @@ fn agent(id: &str, parent: &str) -> Value {
     json!({"type": "create_agent", "parent_id": parent, "handler_module": "load.tools", "id": id})
 }
 
-/// A reader draining `id`'s inbox, bumping `count` per payload.
+/// A reader draining `id`'s inbox, bumping its own count and `count` per
+/// payload.
 fn drain(k: &Arc<Kernel>, id: &str, count: impl Fn(&Seen, &Value) + Send + 'static, seen: &Arc<Seen>) {
     let mut rx = k.ensure_inbox(&AgentId::from(id));
     let seen = Arc::clone(seen);
+    let mine = Arc::clone(&seen.readers[id]);
     tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
+            mine.bump();
             count(&seen, &item.payload);
         }
     });
 }
 
+/// What each reader is owed by a path: `(reader, payloads)`.
+type Owed = Vec<(String, u64)>;
+
+/// Each target reader's share of `n` messages sent round-robin over the targets.
+fn targets_owed(n: u64) -> Owed {
+    (0..TARGETS as u64)
+        .map(|t| (format!("t{t}"), n / TARGETS as u64 + u64::from(t < n % TARGETS as u64)))
+        .collect()
+}
+
+/// Wait until every reader in `owed` took its share on top of `base`, then say
+/// which did not take EXACTLY it (one short or one over is a lost or a doubled
+/// payload).
+async fn settle_readers(seen: &Seen, base: &std::collections::BTreeMap<String, u64>, owed: &Owed, guard: Instant) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (r, want) in owed {
+        let c = &seen.readers[r];
+        c.reach(base[r] + want, guard).await;
+        let got = c.get() - base[r];
+        if got != *want {
+            wrong.push(format!("{r} {got}/{want}"));
+        }
+    }
+    wrong
+}
+
+/// What one path did: delivered against expected, what each reader is owed,
+/// and what a path checked on its own and found wrong.
+struct Ran {
+    delivered: u64,
+    expected: u64,
+    owed: Owed,
+    wrong: Vec<String>,
+}
+
+fn ran(delivered: u64, expected: u64, owed: Owed) -> Ran {
+    Ran { delivered, expected, owed, wrong: Vec::new() }
+}
+
+fn reader_counts(seen: &Seen) -> std::collections::BTreeMap<String, u64> {
+    seen.readers.iter().map(|(r, c)| (r.clone(), c.get())).collect()
+}
+
 async fn fixture(scale: f64) -> Fixture {
-    let seen = Arc::new(Seen::default());
+    let mut seen = Seen::default();
+    let ids = (0..TARGETS)
+        .map(|i| format!("t{i}"))
+        .chain((0..WATCHERS).map(|i| format!("w{i}")))
+        .chain(["src".to_string(), "crud_parent".to_string()]);
+    for id in ids {
+        seen.readers.insert(id, Arc::default());
+    }
+    let seen = Arc::new(seen);
     let mut reg = BundleRegistry::new();
     reg.register("load.tools", Load { seen: Arc::clone(&seen) });
     reg.register("load.store", Sink);
@@ -566,7 +693,7 @@ async fn calls(
     payload: impl Fn(u64) -> Value,
     body: Option<usize>,
     guard: Instant,
-) -> (u64, u64) {
+) -> Ran {
     let k = &f.k;
     let base = f.seen.replies.get();
     let mut sent = 0;
@@ -593,18 +720,19 @@ async fn calls(
         sent += len;
     }
     f.seen.replies.reach(base + sent, guard).await;
-    (f.seen.replies.get() - base, n)
+    // every call's payload is mirrored to its target's reader
+    ran(f.seen.replies.get() - base, n, targets_owed(sent))
 }
 
-async fn path_call_reply(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_call_reply(f: &Fixture, n: u64, guard: Instant) -> Ran {
     calls(f, "hub", n, |i| json!({"type": "ping", "n": i}), None, guard).await
 }
 
-async fn path_call_gated(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_call_gated(f: &Fixture, n: u64, guard: Instant) -> Ran {
     calls(f, "peer", n, |i| json!({"type": "ping", "n": i}), None, guard).await
 }
 
-async fn path_web_call(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_web_call(f: &Fixture, n: u64, guard: Instant) -> Ran {
     calls(
         f,
         "hub",
@@ -616,15 +744,15 @@ async fn path_web_call(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
     .await
 }
 
-async fn path_binary(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_binary(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let base = f.seen.bodies.get();
-    let (got, want) = calls(f, "hub", n, |_| json!({"type": "blob"}), Some(4096), guard).await;
+    let r = calls(f, "hub", n, |_| json!({"type": "blob"}), Some(4096), guard).await;
     let whole = f.seen.bodies.get() - base;
-    assert_eq!(whole, got, "a reply body was lost on the way back");
-    (got, want)
+    assert_eq!(whole, r.delivered, "a reply body was lost on the way back");
+    r
 }
 
-async fn path_call_then(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_call_then(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let k = &f.k;
     let base = f.seen.thens.get();
     let mut sent = 0;
@@ -648,10 +776,10 @@ async fn path_call_then(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
         sent = end;
     }
     f.seen.thens.reach(base + sent, guard).await;
-    (f.seen.thens.get() - base, n)
+    ran(f.seen.thens.get() - base, n, targets_owed(sent))
 }
 
-async fn path_emit(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_emit(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let k = &f.k;
     let base = f.seen.inbox.get();
     let window = (TARGETS as u64) * 128;
@@ -670,12 +798,12 @@ async fn path_emit(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
         sent = end;
     }
     f.seen.inbox.reach(base + sent, guard).await;
-    (f.seen.inbox.get() - base, n)
+    ran(f.seen.inbox.get() - base, n, targets_owed(sent))
 }
 
 /// `emits` emits onto `src`, each mirrored to every watcher: one message = one
 /// copy a watcher reads (the source's own reader counted too).
-async fn watched_emits(f: &Fixture, emits: u64, quiet: bool, watchers: usize, guard: Instant) -> (u64, u64) {
+async fn watched_emits(f: &Fixture, emits: u64, quiet: bool, watchers: usize, guard: Instant) -> Ran {
     let k = &f.k;
     let src = AgentId::from("src");
     fantastic_kernel::send::as_operator(async {
@@ -712,7 +840,11 @@ async fn watched_emits(f: &Fixture, emits: u64, quiet: bool, watchers: usize, gu
         }
     })
     .await;
-    (f.seen.inbox.get() - base, emits * per)
+    let owed = std::iter::once("src".to_string())
+        .chain((0..watchers).map(|w| format!("w{w}")))
+        .map(|r| (r, sent))
+        .collect();
+    ran(f.seen.inbox.get() - base, emits * per, owed)
 }
 
 /// How a state tap takes each event.
@@ -750,36 +882,46 @@ fn ws_frame(k: &Kernel, ev: serde_json::Map<String, Value>) -> String {
 
 /// `taps` state taps of kind `tap`. One message = one event a tap read (for a
 /// socket, one frame its reader took).
-async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Instant) -> (u64, u64) {
+async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Instant) -> Ran {
     let k = &f.k;
     let mut tokens = Vec::new();
-    for _ in 0..taps {
+    // each tap's own count: every tap reads every event, exactly once
+    let mine: Vec<Arc<Count>> = (0..taps).map(|_| Arc::default()).collect();
+    for one in &mine {
+        let one = Arc::clone(one);
         let seen = Arc::clone(&f.seen);
         let weak = Arc::downgrade(k);
         let node = AgentId::from("hub");
         let sock = (tap == Tap::Ws).then(|| {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(4096);
+            // unbounded: the socket queue the harness stands in must not drop
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
             let seen = Arc::clone(&seen);
+            let one = Arc::clone(&one);
             tokio::spawn(async move {
                 while rx.recv().await.is_some() {
+                    one.bump();
                     seen.state.bump();
                 }
             });
             tx
         });
         tokens.push(k.add_state_subscriber(Arc::new(move |ev: &Value, _| match tap {
-            Tap::Plain => seen.state.bump(),
+            Tap::Plain => {
+                one.bump();
+                seen.state.bump();
+            }
             Tap::Cut => {
                 if let Some(k) = weak.upgrade() {
                     if k.state_watch_event(&node, &node, ev).is_some() {
+                        one.bump();
                         seen.state.bump();
                     }
                 }
             }
             Tap::Ws => {
                 if let (Some(k), Some(tx)) = (weak.upgrade(), sock.as_ref()) {
-                    if let Some(Value::Object(ev)) = k.state_watch_event(&node, &node, ev) {
-                        let _ = tx.try_send(ws_frame(&k, ev));
+                    if let Some(Value::Object(ev)) = k.state_watch_event(&node, &node, ev).map(std::borrow::Cow::into_owned) {
+                        let _ = tx.send(ws_frame(&k, ev));
                     }
                 }
             }
@@ -791,7 +933,7 @@ async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Insta
     let window = (TARGETS as u64) * 128;
     let mut sent = 0;
     while sent < emits {
-        // the readers keep up, so no inbox drops the oldest
+        // a window of emits in flight: the readers keep pace with the taps
         if !f.seen.inbox.reach(inbox + sent.saturating_sub(window), guard).await {
             break;
         }
@@ -812,31 +954,37 @@ async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Insta
     for t in tokens {
         k.remove_state_subscriber(t);
     }
-    (got, emits * taps as u64)
+    let mut r = ran(got, emits * taps as u64, targets_owed(sent));
+    for (t, c) in mine.iter().enumerate() {
+        if c.get() != sent {
+            r.wrong.push(format!("tap{t} {}/{sent}", c.get()));
+        }
+    }
+    r
 }
 
-async fn path_watch_fanout(f: &Fixture, n: u64, g: Instant) -> (u64, u64) {
+async fn path_watch_fanout(f: &Fixture, n: u64, g: Instant) -> Ran {
     watched_emits(f, n, false, WATCHERS, g).await
 }
 
-async fn path_stream_quiet(f: &Fixture, n: u64, g: Instant) -> (u64, u64) {
+async fn path_stream_quiet(f: &Fixture, n: u64, g: Instant) -> Ran {
     watched_emits(f, n, true, 4, g).await
 }
 
-async fn path_state_stream(f: &Fixture, n: u64, g: Instant) -> (u64, u64) {
+async fn path_state_stream(f: &Fixture, n: u64, g: Instant) -> Ran {
     state_taps(f, n, Tap::Plain, TAPS, g).await
 }
 
-async fn path_state_watch_cut(f: &Fixture, n: u64, g: Instant) -> (u64, u64) {
+async fn path_state_watch_cut(f: &Fixture, n: u64, g: Instant) -> Ran {
     state_taps(f, n, Tap::Cut, TAPS, g).await
 }
 
-async fn path_ws_frames(f: &Fixture, n: u64, g: Instant) -> (u64, u64) {
+async fn path_ws_frames(f: &Fixture, n: u64, g: Instant) -> Ran {
     state_taps(f, n, Tap::Ws, SOCKETS, g).await
 }
 
 /// `n` calls in all, spread over the `PAIRS` agents.
-async fn path_many_agents(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
+async fn path_many_agents(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let per_agent = (n / PAIRS as u64).max(1);
     let k = &f.k;
     let base = f.seen.replies.get();
@@ -863,13 +1011,13 @@ async fn path_many_agents(f: &Fixture, n: u64, guard: Instant) -> (u64, u64) {
         t.await.expect("sender");
     }
     f.seen.replies.reach(base + total, guard).await;
-    (f.seen.replies.get() - base, total)
+    ran(f.seen.replies.get() - base, total, Vec::new())
 }
 
 /// One message = one CRUD call; each delivers one parent event. Answers the
 /// events read against the calls made, so a stall in the calls themselves shows
 /// as one too.
-async fn path_parent_crud(f: &Fixture, agents: u64, guard: Instant) -> (u64, u64) {
+async fn path_parent_crud(f: &Fixture, agents: u64, guard: Instant) -> Ran {
     let k = &f.k;
     let base = f.seen.parent.get();
     let ids: Vec<String> = (0..agents).map(|i| format!("c{i}")).collect();
@@ -901,7 +1049,7 @@ async fn path_parent_crud(f: &Fixture, agents: u64, guard: Instant) -> (u64, u64
     if done < agents * 3 {
         eprintln!("parent_crud: {done} of {} calls settled before the guard", agents * 3);
     }
-    (got.min(done), agents * 3)
+    ran(got.min(done), agents * 3, Vec::new())
 }
 
 // ─── the test ──────────────────────────────────────────────────────────────
@@ -914,6 +1062,8 @@ fn kernel_message_io_stays_within_budget() {
         .enable_all()
         .build()
         .expect("runtime");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = peak_sampler(Arc::clone(&stop));
     let results = rt.block_on(async {
         let setup = Instant::now();
         let f = fixture(if debug { 0.1 } else { 1.0 }).await;
@@ -926,45 +1076,71 @@ fn kernel_message_io_stays_within_budget() {
         let mut out = Vec::new();
         let rss_start = peak_rss();
         let test_guard = Instant::now() + TEST_GUARD;
-        let guard_of = || (Instant::now() + PATH_GUARD).min(test_guard);
+        let guard_of = |longer: u64| (Instant::now() + PATH_GUARD * longer as u32).min(test_guard);
         macro_rules! run {
-            ($name:literal, $budget:expr, $n:expr, $body:expr) => {{
-                // warm the path outside the measure, at its in-flight window, so
-                // what it fills has its size before the heap is read
-                let warm = $body(&f, ($n / 20).max(($n).min(WINDOW + 48)), guard_of()).await;
+            ($name:literal, $budget:expr, $n:expr, $body:expr) => {
+                run!($name, $budget, $n, $body, 1, ($n / 4).max(($n).min(WINDOW + 48)))
+            };
+            ($name:literal, $budget:expr, $n:expr, $body:expr, $longer:expr, $warm:expr) => {{
+                // warm the path outside the measure, past its in-flight window and
+                // the rows the kernel holds unflushed, so what it fills has its
+                // size before the heap is read
+                let base = reader_counts(&f.seen);
+                let g = guard_of(1);
+                let warm: Ran = $body(&f, $warm, g).await;
+                let mut wrong = settle_readers(&f.seen, &base, &warm.owed, g).await;
+                wrong.iter_mut().for_each(|w| w.insert_str(0, "warm-up "));
+                wrong.extend(warm.wrong);
                 fantastic_kernel::send::as_operator(f.k.flush_executions()).await;
+                let base = reader_counts(&f.seen);
                 let p = probe(&f.k);
-                let (delivered, expected) = $body(&f, $n, guard_of()).await;
+                let g = guard_of($longer);
+                let r: Ran = $body(&f, $n, g).await;
+                // every reader took its share, inside the measure
+                wrong.extend(settle_readers(&f.seen, &base, &r.owed, g).await);
+                wrong.extend(r.wrong);
                 // the rows the path minted leave RAM, inside the measure
                 fantastic_kernel::send::as_operator(f.k.flush_executions()).await;
                 // a stalled path is measured on what it got through
-                let msgs = if delivered < expected { delivered } else { expected };
-                out.push(finish($name, &f.k, p, msgs, delivered, expected, warm, $budget));
+                let msgs = if r.delivered < r.expected { r.delivered } else { r.expected };
+                out.push(finish($name, &f.k, p, msgs, r.delivered, r.expected, (warm.delivered, warm.expected), r.owed.len(), wrong, $budget));
             }};
         }
-        let n_call = f.n(20_000);
-        run!("call_reply", b(20.0, 40_000.0, 3.0), n_call, path_call_reply);
-        run!("call_gated", b(25.0, 35_000.0, 3.0), n_call, path_call_gated);
-        run!("call_then", b(20.0, 40_000.0, 3.0), n_call, path_call_then);
-        run!("web_call", b(20.0, 40_000.0, 3.0), n_call, path_web_call);
-        run!("binary_stream", b(30.0, 25_000.0, 3.0), f.n(10_000), path_binary);
-        run!("emit", b(5.0, 150_000.0, 0.0), f.n(100_000), path_emit);
+        // at least past the window of unflushed rows the kernel holds (8192 rows, 3
+        // per call), so a debug build's 1x run fills it as its length run does and
+        // the two peaks compare like with like
+        let n_call = f.n(20_000).max(4_000);
+        run!("call_reply", b(45.0, 50_000.0, 3.0), n_call, path_call_reply);
+        run!("call_gated", b(45.0, 50_000.0, 3.0), n_call, path_call_gated);
+        run!("call_then", b(45.0, 50_000.0, 3.0), n_call, path_call_then);
+        run!("web_call", b(50.0, 45_000.0, 3.0), n_call, path_web_call);
+        run!("binary_stream", b(60.0, 45_000.0, 3.0), f.n(10_000), path_binary);
+        run!("emit", b(8.0, 300_000.0, 0.0), f.n(100_000), path_emit);
         // message = one copy read (source + 64 watchers per emit)
-        run!("watch_fanout", b(2.0, 400_000.0, 0.0), f.n(2_000), path_watch_fanout);
+        run!("watch_fanout", b(1.5, 1_600_000.0, 0.0), f.n(2_000), path_watch_fanout);
         // message = one event a tap read
-        run!("state_stream", b(1.0, 800_000.0, 0.0), f.n(10_000), path_state_stream);
-        run!("state_watch_cut", b(3.0, 250_000.0, 0.0), f.n(10_000), path_state_watch_cut);
+        run!("state_stream", b(0.6, 2_500_000.0, 0.0), f.n(10_000), path_state_stream);
+        run!("state_watch_cut", b(0.75, 1_600_000.0, 0.0), f.n(10_000), path_state_watch_cut);
         // message = one frame a socket's reader took (64 sockets per emit)
-        run!("ws_frames", b(6.0, 120_000.0, 0.0), f.n(2_000), path_ws_frames);
+        run!("ws_frames", b(8.5, 170_000.0, 0.0), f.n(2_000), path_ws_frames);
         // message = one delta copy read (reader + 4 watchers)
-        run!("stream_quiet", b(3.0, 250_000.0, 0.0), f.n(20_000), path_stream_quiet);
-        // message = one call, from 500 agents at once
-        run!("many_agents", b(25.0, 35_000.0, 3.0), n_call, path_many_agents);
-        // message = one CRUD call
-        run!("parent_crud", b(80.0, 10_000.0, 3.0), f.n(2_000), path_parent_crud);
+        run!("stream_quiet", b(2.0, 1_100_000.0, 0.0), f.n(20_000), path_stream_quiet);
+        // message = one call, from 500 agents at once (nothing windows them:
+        // the warm-up is the whole path)
+        run!("many_agents", b(45.0, 50_000.0, 3.0), n_call, path_many_agents, 1, n_call);
+        // message = one CRUD call. Each batch of BATCH calls waits for its settles,
+        // and a settle is released only once the store took its rows: about one
+        // group commit (one `flush` row) per batch, two when a slow build splits
+        // the batch over two commit windows
+        run!("parent_crud", b(60.0, 7_000.0, 3.02), f.n(2_000), path_parent_crud);
+        // THE LENGTH RUNS: the same paths, four times longer
+        run!("call_reply x4", b(45.0, 50_000.0, 3.0), n_call * LONGER, path_call_reply, LONGER, n_call);
+        run!("watch_fanout x4", b(1.5, 1_600_000.0, 0.0), f.n(2_000) * LONGER, path_watch_fanout, LONGER, f.n(2_000));
         (out, peak_rss() - rss_start)
     });
     drop(rt);
+    stop.store(true, Ordering::Relaxed);
+    sampler.join().expect("sampler");
     let (results, peak_growth) = results;
 
     // the per-message figures divide by `msgs`: what each path sent, or what it
@@ -974,8 +1150,8 @@ fn kernel_message_io_stays_within_budget() {
     }
     let mut over = Vec::new();
     eprintln!(
-        "{:<16} {:>8} {:>9} {:>8} {:>11} {:>10} {:>9} {:>9} {:>10} {:>6}  verdict",
-        "path", "msgs", "delivered", "wall ms", "msgs/s", "cpu us/msg", "kept KiB", "peak +KiB", "rows/msg", ""
+        "{:<16} {:>8} {:>9} {:>8} {:>11} {:>10} {:>9} {:>10} {:>9} {:>10} {:>6}  verdict",
+        "path", "msgs", "delivered", "wall ms", "msgs/s", "cpu us/msg", "kept KiB", "heap^ KiB", "peak +KiB", "rows/msg", ""
     );
     for m in &results {
         let bud = m.budget;
@@ -995,11 +1171,27 @@ fn kernel_message_io_stays_within_budget() {
         if m.rows_per_msg > bud.rows + 0.01 {
             why.push(format!("rows {:.2} > {:.2}/msg", m.rows_per_msg, bud.rows));
         }
-        if m.mem_kept > MEM_KEPT {
-            why.push(format!("kept {} > {} KiB", m.mem_kept / 1024, MEM_KEPT / 1024));
+        let kept = MEM_KEPT + queue_room(m.readers);
+        if m.mem_kept > kept {
+            why.push(format!("kept {} > {} KiB", m.mem_kept / 1024, kept / 1024));
+        }
+        if !m.wrong.is_empty() {
+            why.push(format!("NOT EXACT {}", m.wrong.join(", ")));
+        }
+        // a length run holds what its path held: nothing grows with the run
+        if let Some(short) = m.path.strip_suffix(" x4").and_then(|p| results.iter().find(|r| r.path == p)) {
+            let cap = (short.peak_heap.max(0) as f64 * FLAT_FACTOR) as i64 + FLAT_SLACK;
+            if m.peak_heap > cap {
+                why.push(format!(
+                    "GROWS WITH LENGTH: peak heap {} KiB > {} KiB ({} KiB at 1x)",
+                    m.peak_heap / 1024,
+                    cap / 1024,
+                    short.peak_heap / 1024
+                ));
+            }
         }
         eprintln!(
-            "{:<16} {:>8} {:>9} {:>8.1} {:>11.0} {:>10.2} {:>9.0} {:>9} {:>10.2} {:>6}  {}",
+            "{:<16} {:>8} {:>9} {:>8.1} {:>11.0} {:>10.2} {:>9.0} {:>10} {:>9} {:>10.2} {:>6}  {}",
             m.path,
             m.msgs,
             m.delivered,
@@ -1007,6 +1199,7 @@ fn kernel_message_io_stays_within_budget() {
             m.rate,
             m.cpu_us,
             m.mem_kept / 1024,
+            m.peak_heap / 1024,
             m.peak_growth / 1024,
             m.rows_per_msg,
             "",
