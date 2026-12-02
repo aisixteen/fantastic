@@ -31,6 +31,7 @@ async fn drive(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     spot(&rp, 1100.0, 250.0, "terminal").await?;
     rp.until("!!document.querySelector('.agent-frame .xterm')", 20.0).await?;
+    // NO EVENT: the shell's prompt in the terminal marks no moment it reads keys
     tokio::time::sleep(Duration::from_secs(2)).await;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);

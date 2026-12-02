@@ -33,7 +33,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "reports_reach_lead", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -84,13 +84,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(c.outcome(&ctx.runtime))
 }
 
-async fn until<F: FnMut() -> bool>(what: &str, mut cond: F, bound: f64) -> bool {
-    let end = Instant::now() + Duration::from_secs_f64(bound);
-    while Instant::now() < end {
-        if cond() {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+/// `cond` over the lead's mock, re-read the moment a request lands there ([`Mock::until`]);
+/// `bound` is the failure guard.
+async fn until(what: &str, m: &Mock, cond: impl Fn(&Mock) -> bool, bound: f64) -> bool {
+    if m.until(cond, Duration::from_secs_f64(bound)).await {
+        return true;
     }
     println!("  (waited {bound}s for {what})");
     false
@@ -142,7 +140,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
 
     let out = hk.send(LEAD, json!({"type": "send", "text": format!("Expect three reports ({token}).")})).await?;
     c.need(out["accepted"] == true, format!("the kick is accepted: {}", short(&out, 200)));
-    let first = until("the lead's first pass", || lead_m.pass_count() >= 1, 60.0).await;
+    let first = until("the lead's first pass", lead_m, |m| m.pass_count() >= 1, 60.0).await;
     c.need(first && idle(hk, &quiet_ids, Duration::from_secs(60)).await?, "the lead answered the kick and is idle");
     let kicked = lead_m.pass_count();
 
@@ -157,15 +155,16 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
     }
     let all_read = until(
         "every report in the lead's requests",
-        || {
-            let ps = lead_m.passes();
+        lead_m,
+        |m| {
+            let ps = m.passes();
             WORKERS.iter().all(|w| ps.iter().any(|t| users(&t.body_or_empty()).iter().any(|u| u.contains(&report(token, w)))))
         },
         60.0,
     )
     .await;
     c.need(all_read && idle(hk, &quiet_ids, Duration::from_secs(60)).await?, "the lead read every report and every AI is quiet");
-    tokio::time::sleep(Duration::from_millis(500)).await; // a stray extra pass would show here
+    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: a stray extra pass would show here; no event says none came
 
     let passes = lead_m.passes();
     let after = &passes[kicked.min(passes.len())..];

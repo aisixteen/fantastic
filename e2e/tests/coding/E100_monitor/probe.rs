@@ -211,6 +211,7 @@ async fn sample_loop(k: &HostKernel, work: PathBuf, st: Shared, stop: Arc<Atomic
         if let Err(e) = sample(k, &work, &st).await {
             println!("  ** sample failed: {e} **");
         }
+        // NO EVENT: the monitor SAMPLES the OS and the disk over time (the subject); this is its grain
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
@@ -234,6 +235,7 @@ async fn settle(work: &Path, st: &Shared) -> String {
         } else {
             quiet_since = Some(now());
         }
+        // NO EVENT: settling is QUIET held over time, an absence measured on this grain
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     format!("settle deadline ({SETTLE_UNTIL:.0}s after the first worker started)")

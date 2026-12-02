@@ -102,6 +102,7 @@ impl Host {
                 self.child = Some(child);
                 return Ok(());
             }
+            // NO EVENT: the host announces its url only in its log file
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(format!("the host never announced the canvas:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into())
@@ -302,12 +303,14 @@ pub fn host_record(cwd: &Path, agent_id: &str) -> Option<PathBuf> {
 }
 
 /// Poll `cond` every 100 ms, at most `timeout` s; it is read once more at the deadline.
+/// NO EVENT: a file on disk changes with no notice to the run.
 pub async fn wait_disk(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     while Instant::now() < deadline {
         if cond() {
             return true;
         }
+        // NO EVENT: a file on disk changes with no notice to the run
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     cond()
@@ -319,6 +322,7 @@ pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
     if !page.until(&format!("{XTERM_TEXT}.trim().length > 0"), 20.0).await? {
         bad.push("the shell drew no prompt".into());
     }
+    // NO EVENT: the shell drew its prompt, but when it starts READING keys shows nowhere
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
 }
@@ -583,6 +587,7 @@ async fn pick_hidden_step(page: &Page, cwd: &Path, url: &str, state: &mut State,
             if answer.get("revealed").is_some() || answer["reason"] != "not_found" {
                 break;
             }
+            // NO EVENT: the tree cell answers not_found until it has loaded; main marks no load
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     }
@@ -783,6 +788,8 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     if let Some(n) = exp.get("page_frames") {
+        // NO EVENT: the count is read after the page has settled, so an extra frame drawn
+        // late (got = n + 1) is caught; no event says "nothing more will be drawn"
         tokio::time::sleep(Duration::from_secs(1)).await;
         let got = page.js(&format!("document.querySelectorAll({}).length", js_str(&cell_sel(cwd)))).await?;
         if &got != n {

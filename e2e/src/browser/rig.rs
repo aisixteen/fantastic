@@ -414,6 +414,7 @@ impl Rig {
                 found = Some(m[1].to_string());
                 break;
             }
+            // NO EVENT: the host announces its url only in its log file
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         let Some(url) = found else {
@@ -430,6 +431,7 @@ impl Rig {
             if mcp.exists() {
                 return Ok(host);
             }
+            // NO EVENT: the send channel is a file the host writes once it listens
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         Err("the host never opened its send channel".into())
@@ -484,6 +486,7 @@ impl Rig {
                 stored = true;
                 break;
             }
+            // NO EVENT: the page stores its root view on disk with no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         if !stored {
@@ -496,8 +499,10 @@ impl Rig {
             if !self.tree_cells().is_empty() {
                 break;
             }
+            // NO EVENT: the tree cell's record lands on disk with no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+        // NO EVENT: the page's remaining store writes after the tree cell carry no mark; the host stops next
         tokio::time::sleep(Duration::from_secs(1)).await;
         // the host stops next: this tab must not sit on a dead canvas, retrying
         pg.cdp("Page.navigate", json!({"url": "about:blank"})).await?;
@@ -793,6 +798,7 @@ impl Rig {
                     break;
                 }
                 seen = now;
+                // NO EVENT: "settled" is two equal reads of the size a beat apart
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
@@ -811,6 +817,8 @@ impl Rig {
         }
         pg.open(&self.url).await?;
         pg.until("!!document.getElementById('canvas')", 30.0).await?;
+        // NO EVENT: the page marks no moment its first state frame is laid out (a mark
+        // would be a new field), so the twins take a beat after the canvas exists
         tokio::time::sleep(Duration::from_millis(1500)).await;
         Ok(pg)
     }
@@ -874,7 +882,8 @@ pub async fn spot(pg: &Page, x: f64, y: f64, text: &str) -> crate::Result<()> {
     }
     pg.until("!!document.querySelector('.action-popup input')", 10.0).await?;
     pg.cdp("Input.insertText", json!({"text": text})).await?;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // the popup's input holds the text: Enter goes in after it, not after a beat
+    pg.until(&format!("document.querySelector('.action-popup input')?.value === {}", serde_json::to_string(text)?), 5.0).await?;
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
     Ok(())
 }
@@ -928,6 +937,7 @@ pub async fn chat_drawn(pg: &Page, secs: f64, cell: usize) -> crate::Result<bool
         if crate::value::truthy(&chat_eval(pg, "true", cell).await?) {
             return Ok(true);
         }
+        // NO EVENT: the chat draws its dialog inside a panel frame, which marks nothing
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Ok(false)
@@ -986,6 +996,7 @@ pub async fn wait_quiet(pg: &Page, total: f64, quiet: f64, cell: usize) -> crate
         } else if said && since.elapsed().as_secs_f64() >= quiet {
             return Ok(true);
         }
+        // NO EVENT: going QUIET is the absence of one, measured on this grain
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Ok(false)

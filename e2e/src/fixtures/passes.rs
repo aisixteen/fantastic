@@ -11,12 +11,16 @@ use crate::ws::{Next, WsWatcher};
 use crate::Result;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::sync::Notify;
 
 /// One agent's events over the ws face, collected in a task. LIVE before [`Watch::start`]
 /// returns: the watch is acked by an echoed marker, never by a sleep.
 pub struct Watch {
     seen: Arc<Mutex<Vec<Value>>>,
+    /// Woken on every filed event (and when the socket closes): waits move on the
+    /// moment their event lands, never on a poll.
+    arrived: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -37,20 +41,25 @@ impl Watch {
     pub async fn start_tapped(port: u16, aid: &str, tap: impl Fn(&Value) + Send + 'static) -> Result<Self> {
         let mut w = WsWatcher::connect(port, aid, true).await?;
         let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
-        let s2 = seen.clone();
+        let arrived = Arc::new(Notify::new());
+        let (s2, a2) = (seen.clone(), arrived.clone());
         let task = tokio::spawn(async move {
             loop {
                 match w.next_event(Duration::from_secs(1)).await {
                     Next::Event(ev) => {
                         tap(&ev);
                         s2.lock().expect("watch").push(ev);
+                        a2.notify_waiters();
                     }
                     Next::Quiet => {}
-                    Next::Closed => break,
+                    Next::Closed => {
+                        a2.notify_waiters();
+                        break;
+                    }
                 }
             }
         });
-        Ok(Self { seen, task })
+        Ok(Self { seen, arrived, task })
     }
 
     /// Every event so far.
@@ -67,15 +76,25 @@ impl Watch {
 
     /// Wait (bounded) until some event satisfies `pred`.
     pub async fn wait(&self, pred: impl Fn(&Value) -> bool, timeout: f64) -> bool {
-        let end = Instant::now() + Duration::from_secs_f64(timeout);
+        self.wait_all(|seen| seen.iter().any(&pred), timeout).await
+    }
+
+    /// Wait (bounded) until the events so far satisfy `pred`: re-read on each event
+    /// as it lands. `timeout` is the failure guard, never the normal path.
+    pub async fn wait_all(&self, pred: impl Fn(&[Value]) -> bool, timeout: f64) -> bool {
+        let end = tokio::time::Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
         loop {
-            if self.seen.lock().expect("watch").iter().any(&pred) {
+            // ARMED BEFORE THE READ: an event filed between the read and the wait
+            // still wakes it
+            let arrived = self.arrived.notified();
+            tokio::pin!(arrived);
+            arrived.as_mut().enable();
+            if pred(&self.seen.lock().expect("watch")) {
                 return true;
             }
-            if Instant::now() >= end {
+            if tokio::time::timeout_at(end, arrived).await.is_err() {
                 return false;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 }
@@ -134,9 +153,8 @@ pub async fn run_pass(hk: &HostKernel, aid: &str, payload: Value, bound: f64) ->
     // live before the send: a pass that fails at once emits its `failed` right away
     let log = Watch::start(hk.port, aid).await?;
     let ack = hk.send(aid, payload).await?;
-    let end = Instant::now() + Duration::from_secs_f64(bound);
-    while Instant::now() < end && ended(&log.snapshot()).is_none() {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    if ack["accepted"] == true {
+        log.wait_all(|seen| ended(seen).is_some(), bound).await;
     }
     let seen = log.snapshot();
     drop(log);
@@ -154,6 +172,11 @@ pub async fn run_pass(hk: &HostKernel, aid: &str, payload: Value, bound: f64) ->
             out.error = Some(if crate::value::truthy(d) { d.to_string() } else { seen[i].to_string() });
         }
         Some(_) => {}
+    }
+    if at.is_some() {
+        // the pass's answer row lands a beat after its end: wait on the flusher's marker
+        // (every row minted before it is in the store), never on a beat; 5 s the guard
+        let _ = hk.flushed(Duration::from_secs(5)).await; // a wait, never a failure
     }
     let re = ack["re"].as_i64().unwrap_or(0);
     let h = hk.send(aid, json!({"type": "history", "limit": 500})).await?;

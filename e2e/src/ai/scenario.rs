@@ -111,6 +111,7 @@ pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
             action = Some(p.clone());
             break;
         }
+        // NO EVENT: the human holds the proposal; the runner reads it with `inquiries`
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!("\n  proposal: {}", action.clone().unwrap_or(Value::Null));

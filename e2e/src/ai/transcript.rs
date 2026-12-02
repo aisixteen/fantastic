@@ -22,8 +22,9 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A store dump more often than this only burns requests: the drive loop ticks twice a
-/// second.
+/// The unforced read's cadence. A pass's END EVENT forces the read of its row (the
+/// drive loop); this catches rows tied to no pass end of the followed agent (a peer's
+/// or the user's). A store dump more often than this only burns requests.
 pub const POLL_EVERY: Duration = Duration::from_secs(1);
 /// A poll is a status check, not the work: past this it counts as no new pass.
 pub const POLL_BOUND: Duration = Duration::from_secs(30);

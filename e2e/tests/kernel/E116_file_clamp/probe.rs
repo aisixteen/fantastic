@@ -60,6 +60,7 @@ where
             println!("  .. timed out waiting for {what}");
             return Ok(false);
         }
+        // NO EVENT: the ws watch and the disk watcher come up with no mark; the write is repeated until one lands
         tokio::time::sleep(Duration::from_secs_f64(step)).await;
     }
 }

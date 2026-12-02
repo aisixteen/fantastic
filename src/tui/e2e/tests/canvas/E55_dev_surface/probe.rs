@@ -17,6 +17,7 @@ async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 150.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, ask_text, total, quiet).await?;
+    // NO EVENT: the made cells land on disk with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let made: Vec<String> = rig
         .cells()

@@ -227,6 +227,7 @@ impl Chan {
                         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                         return Err(fail!("{name}: not connectable within {wait} s: {e}"));
                     }
+                    // NO EVENT: the guest's socket opens with no notice to the host
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
@@ -620,6 +621,7 @@ impl Guest for Vm {
                 let dec = |k: &str| String::from_utf8_lossy(&b64_decode(st[k].as_str().unwrap_or("")).unwrap_or_default()).into_owned();
                 return Ok((code, dec("out-data"), dec("err-data")));
             }
+            // NO EVENT: the guest agent's exec status is read by asking; it pushes nothing
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         Err(fail!("guest {argv:?}: not finished within {timeout} s"))
@@ -1003,6 +1005,7 @@ mod tests {
         TEST_SNDBUF.store(1024, std::sync::atomic::Ordering::SeqCst);
         let n = started.clone();
         tokio::spawn(async move {
+            // NOT A WAIT: the test peer answers late on purpose (the subject: a held reply)
             tokio::time::sleep(Duration::from_secs(2)).await;
             n.notify_one();
         });
@@ -1162,10 +1165,13 @@ mod tests {
         let (mut ch, mut peer) = pair_chan(Arc::new(|| Ok(())));
         tokio::spawn(async move {
             peer.write_all(b"{\"retu").await.unwrap();
+            // NOT A WAIT: the test peer splits its writes in time (the subject: framing across reads)
             tokio::time::sleep(Duration::from_millis(50)).await;
             peer.write_all(b"rn\": 1}\n\n{\"return\": 2}\n{\"ret").await.unwrap(); // a blank line, two lines, a split one
+            // NOT A WAIT: as above, the split write is the subject
             tokio::time::sleep(Duration::from_millis(50)).await;
             peer.write_all(b"urn\": 3}\n").await.unwrap();
+            // NOT A WAIT: the test peer holds its end open after the last line
             tokio::time::sleep(Duration::from_millis(500)).await;
         });
         assert_eq!(ch.recv(2.0).await.unwrap(), Some(json!({"return": 1})));
@@ -1216,6 +1222,7 @@ mod tests {
             if vm.alive().is_err() {
                 break;
             }
+            // NO EVENT: the fake VM's liveness is read on this grain (the subject)
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let e = vm.alive().unwrap_err();

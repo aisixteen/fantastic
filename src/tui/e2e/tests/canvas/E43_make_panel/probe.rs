@@ -37,6 +37,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
         quiet,
     )
     .await?;
+    // NO EVENT: the made cells land on disk with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
     let made: Vec<String> =
         rig.cells().iter().filter(|c| c["handler_module"] == "html_agent.ts").map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
@@ -52,6 +53,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     .await?;
     let mut got = None;
     if drove.iter().any(truthy) {
+        // NO EVENT: the panel's script answers its inputs inside a frame, which marks nothing
         tokio::time::sleep(Duration::from_secs(1)).await;
         let texts = frame_eval(&rp, "document.querySelectorAll('input').length>=2 ? document.body.innerText : null", None).await?;
         got = texts.iter().find(|t| truthy(t)).map(|t| t.as_str().map_or_else(|| t.to_string(), str::to_string));

@@ -175,6 +175,7 @@ pub async fn click_button(pg: &Page, label: &str, secs: f64) -> crate::Result<bo
         if frame_eval(pg, &expr, None).await?.iter().any(crate::value::truthy) {
             return Ok(true);
         }
+        // NO EVENT: the button appears in a panel frame with no event to the run
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Ok(false)
@@ -224,6 +225,7 @@ where
         if pred().await? {
             return Ok(true);
         }
+        // NO EVENT: `pred` reads a page or an app with no push to the run
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Ok(false)

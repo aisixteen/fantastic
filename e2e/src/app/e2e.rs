@@ -159,6 +159,7 @@ impl Run {
         let port = u16::try_from(run["port"].as_u64().unwrap_or(0))?;
         let r = host_call(port, "kernel", json!({"type": "reflect", "tree": "none"})).await?;
         need(r.is_object() && r.get("error").is_none(), format!("its kernel's reflect: {r}"))?;
+        // an ABSENCE window: the canvas must OUTLIVE the app; no event says it did not die
         tokio::time::sleep(Duration::from_secs(3)).await;
         need(pid_alive(pid) && http_ok(url).await, "the canvas stopped 3 s after the app")
     }

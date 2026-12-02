@@ -138,6 +138,7 @@ async fn ws_binary_call(port: u16, envelope: Value, path: &[&str], body: &[u8]) 
 struct EventTap {
     events: Arc<Mutex<Vec<Value>>>,
     ready: Arc<std::sync::atomic::AtomicBool>,
+    readied: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -145,13 +146,15 @@ impl EventTap {
     fn start(port: u16, agent: &str) -> Self {
         let events = Arc::new(Mutex::new(Vec::new()));
         let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (ev, rd, agent) = (events.clone(), ready.clone(), agent.to_string());
+        let readied = Arc::new(tokio::sync::Notify::new());
+        let (ev, rd, rn, agent) = (events.clone(), ready.clone(), readied.clone(), agent.to_string());
         let task = tokio::spawn(async move {
             let Ok((mut ws, _)) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws/ws")).await else { return };
             if ws.send(Message::Text(json!({"type": "watch", "src": agent}).to_string())).await.is_err() {
                 return;
             }
             rd.store(true, std::sync::atomic::Ordering::SeqCst);
+            rn.notify_waiters();
             while let Some(Ok(m)) = ws.next().await {
                 if let Message::Text(t) = m {
                     if let Ok(f) = serde_json::from_str::<Value>(&t) {
@@ -162,18 +165,23 @@ impl EventTap {
                 }
             }
         });
-        Self { events, ready, task }
+        Self { events, ready, readied, task }
     }
 
     async fn wait_ready(&self, bound: Duration) -> bool {
-        let end = Instant::now() + bound;
-        while Instant::now() < end {
+        // the tap's task flips `ready` and says so on `readied`: the wait moves on it
+        let end = tokio::time::Instant::now() + bound;
+        loop {
+            let woke = self.readied.notified();
+            tokio::pin!(woke);
+            woke.as_mut().enable();
             if self.ready.load(std::sync::atomic::Ordering::SeqCst) {
                 return true;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            if tokio::time::timeout_at(end, woke).await.is_err() {
+                return self.ready.load(std::sync::atomic::Ordering::SeqCst);
+            }
         }
-        false
     }
 
     fn snapshot(&self) -> Vec<Value> {

@@ -83,7 +83,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "first").await?;
     passes_at_least(m, 2, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "1: the chain settles");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let passes = m.passes();
     c.need(passes.len() == 2, format!("1: the failed request and its link retry: {} requests", passes.len()));
     c.need(passes.first().is_some_and(|p| p.answered == 500), "1: the first request was answered with the error");
@@ -96,7 +96,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "second").await?;
     passes_at_least(m, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "2: the chain settles");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let n = m.pass_count();
     c.need(n == 1, format!("2: a cut is no link failure, one request: {n} requests"));
     let rows = error_rows(hk).await?;
@@ -109,7 +109,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "third").await?;
     passes_at_least(m, 1 + RETRIES, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "3: the pass ends (the agent has no task in `ps`)");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let n = m.pass_count();
     c.need(n == 1 + RETRIES, format!("3: exactly 1 + transport_retries ({}) requests, no hang: {n}", 1 + RETRIES));
     m.clear_error();

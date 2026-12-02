@@ -92,6 +92,7 @@ impl Outside {
                 self.proc = Some(child);
                 return Ok(());
             }
+            // NO EVENT: the canvas announces itself only in its log file
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(format!("fantastic canvas in {} never announced its canvas:\n{}", self.folder.display(), tail_of(&read_lossy(&self.log), 2000)).into())
@@ -256,6 +257,8 @@ impl Run {
             if state["type"] == "state" && ok(&state) {
                 return Ok(state);
             }
+            // NO EVENT: the home kernel pushes no change of its `list` to this rig (it
+            // holds no watch); the call is the read
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         Err(Box::new(Assertion(format!("{what}: not within {timeout:.0} s — last state {}", state.to_string().chars().take(1500).collect::<String>()))))
@@ -556,6 +559,7 @@ impl Run {
         }
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline && pids.iter().any(|p| oslayer::pid_alive(*p)) {
+            // NO EVENT: these pids are the home's children, not this rig's (no SIGCHLD here)
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         for pid in &pids {

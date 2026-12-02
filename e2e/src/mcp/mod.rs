@@ -408,6 +408,7 @@ pub async fn wait_for(f: &Path, host: &mut tokio::process::Child) {
         if f.exists() || host.try_wait().ok().flatten().is_some() {
             return;
         }
+        // NO EVENT: the file lands on disk with no notice to the run (the host's exit is read beside it)
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

@@ -43,6 +43,7 @@ async fn idle(hk: &HostKernel, bound: f64) -> bool {
         if hk.quiet(&[AI]).await.unwrap_or(false) {
             return true;
         }
+        // NO EVENT: `ps` pushes nothing; quiet is read on this grain
         sleep_ms(50).await;
     }
     false

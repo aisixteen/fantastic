@@ -16,7 +16,7 @@
 //!
 //! Checks: the count reached every checkpoint (nothing pruned below it).
 
-use fantastic_e2e::host::{ensure_runtime, is_ack, runtime, HostKernel, EXEC_ID_HEADER};
+use fantastic_e2e::host::{ensure_runtime, is_ack, runtime, Call, HostKernel, EXEC_ID_HEADER};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::stores::MEMORY;
 use fantastic_e2e::value::short;
@@ -200,13 +200,15 @@ async fn call(conn: &mut Conn, hk: &HostKernel, exec: Option<&str>) -> Result<f6
     Ok(dt)
 }
 
-/// The kernel's non-internal `call` rows in its memory store, from `dump`.
-async fn stored_calls(conn: &mut Conn, hk: &HostKernel) -> Result<(u64, f64)> {
+/// The kernel's non-internal `call` rows in its memory store, from `dump`; and whether
+/// the row `marker` is among the dumped rows.
+async fn stored_calls(conn: &mut Conn, hk: &HostKernel, marker: i64) -> Result<(u64, f64, bool)> {
     conn.fresh();
     let t = Instant::now();
     let r = conn.post(hk, MEMORY, &json!({"type": "dump"}), None).await?;
     let dt = t.elapsed().as_secs_f64();
     let rows = r["tables"]["rows"].as_array().ok_or_else(|| format!("memory dump: {}", short(&r, 200)))?;
+    let has = rows.iter().any(|x| x["row"]["id"].as_i64() == Some(marker));
     let n = rows
         .iter()
         .filter(|x| {
@@ -215,24 +217,31 @@ async fn stored_calls(conn: &mut Conn, hk: &HostKernel) -> Result<(u64, f64)> {
                 && !fantastic_e2e::value::truthy(&x["row"]["internal"])
         })
         .count();
-    Ok((n as u64, dt))
+    Ok((n as u64, dt, has))
 }
 
-/// Poll the store until the flush has caught up: two reads 1 s apart differ by at most
-/// the few rows the reads themselves add (or FLUSH_WAIT passes).
+/// The store once the flush has caught up, EVENT-DRIVEN: a MARKER call's own row is in
+/// it. The flusher writes rows in order, one batch per wake, so the marker landing
+/// proves every row minted before it landed too (`HostKernel::flushed`'s rule); the
+/// count is read off the dump that holds it, never after a beat. Each dump is itself a
+/// new row, so it wakes the flusher: the marker lands on the next batch. FLUSH_WAIT is
+/// the guard.
 async fn settled(conn: &mut Conn, hk: &HostKernel) -> Result<(u64, f64)> {
     let end = Instant::now() + Duration::from_secs_f64(FLUSH_WAIT);
-    let (mut n, mut dump_s) = stored_calls(conn, hk).await?;
-    while Instant::now() < end {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let (m, d) = stored_calls(conn, hk).await?;
-        dump_s = d;
-        if m <= n + 4 {
-            return Ok((m, dump_s));
+    let ack = hk.post(PAD, json!({"type": "reflect", "tree": "none"}), &Call::default()).await?;
+    let Some(marker) = ack["pid"].as_i64() else {
+        return Err(format!("settled: the marker call was refused: {}", short(&ack, 200)).into());
+    };
+    // the marker's own settle first (its row is minted by then), so the heavy dumps
+    // start when the marker can be in the store; a cut wait just goes to the dumps
+    let left = end.saturating_duration_since(Instant::now());
+    let _ = hk.settles().await?.wait(&ack["pid"], left).await;
+    loop {
+        let (n, dump_s, has) = stored_calls(conn, hk, marker).await?;
+        if has || Instant::now() >= end {
+            return Ok((n, dump_s));
         }
-        n = m;
     }
-    Ok((n, dump_s))
 }
 
 async fn fill(hk: &HostKernel, k: u64, cp: u64) -> Result<()> {

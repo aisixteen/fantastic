@@ -151,6 +151,7 @@ pub async fn start_host(binary: &Path, fantastic: &Path, port: u16, log: &Path, 
         if let Some(u) = run.lines().find_map(|l| l.strip_prefix(ANNOUNCE)) {
             return Ok((child, u.trim().to_string()));
         }
+        // NO EVENT: the host announces its url only in its log file
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let _ = child.kill();
@@ -162,18 +163,21 @@ pub async fn start_host(binary: &Path, fantastic: &Path, port: u16, log: &Path, 
 /// # Errors
 /// It did not stop in 30 s (its group is killed).
 pub async fn stop_host(child: &mut Child) -> crate::Result<i32> {
+    // the exit is a SIGCHLD: the wait moves on it; 30 s is the guard before the kill
+    let mut exits = oslayer::ChildExits::arm();
     stop_one(child.id());
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(st) = child.try_wait()? {
             return Ok(st.code().unwrap_or(-1));
         }
-        if Instant::now() > end {
+        let now = Instant::now();
+        if now > end {
             oslayer::kill_group(child.id());
             let _ = child.wait();
             return Err("the home host did not stop when asked".into());
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        exits.next(end - now).await;
     }
 }
 
@@ -306,6 +310,8 @@ impl HomeRig {
             if state["type"] == "state" && ok(&state) {
                 return Ok(state);
             }
+            // NO EVENT: the home kernel pushes no change of its `list` to this rig (it
+            // holds no watch); the call is the read
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         Err(Box::new(StateTimeout(format!("{what}: not within {timeout:.0} s — last state {}", state.to_string().chars().take(1500).collect::<String>()))))
@@ -344,6 +350,7 @@ impl HomeRig {
             if exited.is_some() || Instant::now() > deadline {
                 return Err(format!("fantastic canvas in {} never announced its canvas ({}):\n{}", folder.display(), exited.map_or("None".into(), |s| s.code().unwrap_or(-1).to_string()), tail_of(&text, 2000)).into());
             }
+            // NO EVENT: the canvas announces itself only in its log file
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let pid = proc.id();
@@ -353,20 +360,24 @@ impl HomeRig {
             return Err(format!("{name}'s home switch: {r}").into());
         }
         if !running {
+            // the exit is a SIGCHLD: the wait moves on it; 30 s is the guard
+            let mut exits = oslayer::ChildExits::arm();
             stop_one(pid);
             let end = Instant::now() + Duration::from_secs(30);
             let me = self.procs.last_mut().expect("just pushed");
             while me.try_wait()?.is_none() {
-                if Instant::now() > end {
+                let now = Instant::now();
+                if now > end {
                     return Err(format!("{name} did not stop when asked").into());
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                exits.next(end - now).await;
             }
             let deadline = Instant::now() + Duration::from_secs(20);
             while folder.join(".fantastic").join("lock.yaml").exists() {
                 if Instant::now() > deadline {
                     return Err(format!("{name}'s lock was never freed").into());
                 }
+                // NO EVENT: the lock file goes from the disk with no notice to the run
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
@@ -499,8 +510,11 @@ impl HomeRig {
             }
         };
         let deadline = Instant::now() + Duration::from_secs(20);
+        // a child's exit is a SIGCHLD; one the home started is not ours, and its end
+        // carries NO EVENT here: the guard's grain reads it
+        let mut exits = oslayer::ChildExits::arm();
         while Instant::now() < deadline && !pids.iter().all(|p| gone(&mut self.procs, *p)) {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            exits.next(Duration::from_millis(200)).await;
         }
         for pid in &pids {
             if !gone(&mut self.procs, *pid) {
@@ -510,11 +524,12 @@ impl HomeRig {
         for p in &mut self.procs {
             let end = Instant::now() + Duration::from_secs(5);
             while p.try_wait().ok().flatten().is_none() {
-                if Instant::now() > end {
+                let now = Instant::now();
+                if now > end {
                     oslayer::kill_group(p.id());
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                exits.next(end - now).await;
             }
         }
         let r = self.stop_home().await;
@@ -715,6 +730,7 @@ pub async fn click(pg: &HomePage, sel: &str, timeout: f64) -> crate::Result<bool
             break;
         }
         last = r.clone();
+        // NO EVENT: "still" is two equal reads of the target's box a beat apart
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     if !hit {

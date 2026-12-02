@@ -48,6 +48,7 @@ use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, human_line, make_chat, ConnectOpts, CHAT_MODULE, HUMAN_ANSWER};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
+use crate::ai::passes::{follow, EndCallback};
 use crate::ai::proxy::{py_repr, Limits};
 use crate::ai::wire::{self, HOME};
 use crate::fixtures;
@@ -63,6 +64,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 /// The sub-AI the creator builds: a chat (this id) and its provider ([`SUB_PROV`]).
 pub const SUB_AI: &str = "hour_ai";
@@ -206,12 +208,8 @@ pub struct Opts {
     pub unattended: f64,
     /// The cycles the routine must have reacted to (`CYCLES`).
     pub cycles: u64,
-    /// The operator's poll for a chat to exist, and check 3's poll (2 s).
+    /// The guard of the operator's wait for a chat to exist (2 s): it wakes on the creator's passes.
     pub poll: f64,
-    /// Check 4's poll for the clock's fire count (5 s).
-    pub step: f64,
-    /// Check 4's wait for the last tick's pass to land (10 s).
-    pub settle: f64,
     /// The grants watch's period (5 s).
     pub watch_every: f64,
     /// The task, with `{template}`.
@@ -267,8 +265,6 @@ impl Opts {
             unattended: num("UNATTENDED", 90.0)?,
             cycles: num("CYCLES", 3)?,
             poll: 2.0,
-            step: 5.0,
-            settle: 10.0,
             watch_every: 5.0,
             task,
             banner: banner.to_string(),
@@ -515,10 +511,13 @@ pub async fn build_fixture(rig: &Rig, interpreter: &str) -> Result<u32> {
 
 /// The OPERATOR's half of `holder → <sub-AI>`: the moment the creator has made each named
 /// chat, write the fixture agent's own line on it (a line naming a missing id is refused,
-/// so it cannot be written in advance).
-async fn operator_lines(k: &HostKernel, holder: &str, ids: &[String], poll: f64) {
+/// so it cannot be written in advance). EVENT-DRIVEN: a create's answer wakes the
+/// creator's next pass, so the ids are re-read on each of its pass phases (`phases`);
+/// `poll` is only the guard for a create no pass follows.
+async fn operator_lines(k: &HostKernel, holder: &str, ids: &[String], poll: f64, mut phases: tokio::sync::watch::Receiver<u64>) {
     let mut pending: Vec<String> = ids.to_vec();
     while !pending.is_empty() {
+        phases.borrow_and_update();
         let live: HashSet<String> = match wire::agent_ids(k).await {
             Ok(v) => v.into_iter().collect(),
             Err(e) => {
@@ -540,7 +539,9 @@ async fn operator_lines(k: &HostKernel, holder: &str, ids: &[String], poll: f64)
                 Err(e) => println!("  ** operator line {holder} → {sid}: {e} **"),
             }
         }
-        tokio::time::sleep(Duration::from_secs_f64(poll)).await;
+        if !pending.is_empty() {
+            let _ = tokio::time::timeout(Duration::from_secs_f64(poll), phases.changed()).await;
+        }
     }
 }
 
@@ -572,6 +573,8 @@ async fn watch_grants(k: &HostKernel, readers: &[String], every: f64) {
                 }
             }
         }
+        // NO EVENT: a record's grant change is not pushed to a watcher on main; this LOG
+        // samples it on its period
         tokio::time::sleep(Duration::from_secs_f64(every)).await;
     }
 }
@@ -733,24 +736,48 @@ pub async fn score(
     let mut clocks = vec!["clock".to_string()];
     clocks.extend(made.iter().filter(|n| bundle(&rec_of(n)) == "scheduler").cloned());
     let scheds = schedules(k, &clocks).await?;
-    let mut ai_ids: Vec<String> = sub_ais.clone();
-    ai_ids.push(BUILDER.to_string());
+    let ai_ids: Vec<String> = sub_ais.iter().cloned().chain([BUILDER.to_string()]).collect();
     let aimed: Vec<&Value> = scheds.iter().filter(|s| s["target"].as_str().is_some_and(|t| ai_ids.iter().any(|a| a == t))).collect();
     let c2 = !aimed.is_empty();
     let shown: Vec<String> = scheds.iter().map(|s| format!("({}, {})", py_repr(&s["target"]), py_repr(&s["interval_seconds"]))).collect();
     println!("    2. clock → the routine      {} schedules=[{}]", ok_no(c2), shown.join(", "));
 
     // ── 3. IT RUNS UNATTENDED and the value is hour × MULTIPLIER ──
-    println!("       … letting the clock run {:.0}s with nobody watching (≥{} cycles expected)", opts.unattended, opts.cycles);
+    // EVENT-DRIVEN: the routine's AIs are followed off their own `status` events, and
+    // checks 3 and 4 re-read the moment one of their passes ends (a reaction lands in a
+    // pass; the stored value is written by the job a pass started, see check 3's grain).
+    // `opts.unattended` is each check's failure guard, never its normal path.
+    let ended = Arc::new(Notify::new());
+    let mut followed = Vec::new();
+    for aid in &ai_ids {
+        let n = ended.clone();
+        let cb: EndCallback = Arc::new(move || {
+            let n = n.clone();
+            Box::pin(async move { n.notify_waiters() })
+        });
+        followed.push(follow(k, aid, Some(cb)).await?);
+    }
+    println!("       … letting the clock run (≤{:.0}s) with nobody watching (≥{} cycles expected)", opts.unattended, opts.cycles);
     let want = hour_values();
-    let mut found = None;
-    let mut waited = 0.0;
-    while waited < opts.unattended && found.is_none() {
+    let mut found;
+    let guard = tokio::time::Instant::now() + Duration::from_secs_f64(opts.unattended);
+    loop {
+        // ARMED BEFORE THE READ: a pass that ends between the read and the wait wakes it
+        let woke = ended.notified();
+        tokio::pin!(woke);
+        woke.as_mut().enable();
         found = stored_value(work, &want, since);
-        if found.is_none() {
-            tokio::time::sleep(Duration::from_secs_f64(opts.poll)).await;
-            waited += opts.poll;
+        if found.is_some() || tokio::time::Instant::now() >= guard {
+            break;
         }
+        // NO EVENT for the value itself: the started program (a job on the code agent)
+        // writes the file on disk after the pass that started it ended, so a pass end
+        // wakes the read and `opts.poll` is the grain for the write; `guard` the ceiling
+        let grain = (tokio::time::Instant::now() + Duration::from_secs_f64(opts.poll)).min(guard);
+        let _ = tokio::time::timeout_at(grain, woke).await;
+    }
+    if found.is_none() {
+        found = stored_value(work, &want, since); // what the guard's last moment holds
     }
     let c3 = found.is_some();
     match &found {
@@ -773,37 +800,57 @@ pub async fn score(
         }
         Result::Ok(n)
     };
-    // Keep the clock running until the cycles are there or the budget is spent — a sub-AI
-    // pass per tick takes longer than the tick interval.
-    let mut fired = fired_now().await?;
-    let mut waited = 0.0;
-    while fired < opts.cycles && waited < opts.unattended {
-        tokio::time::sleep(Duration::from_secs_f64(opts.step)).await;
-        waited += opts.step;
-        fired = fired_now().await?;
-    }
-    tokio::time::sleep(Duration::from_secs_f64(opts.settle)).await; // let the last tick's pass land its `start`
     let start_re = Regex::new(r"<type>\s*(?:start|run)\s*</type>").expect("the start regex");
-    let (mut ticks_seen, mut starts) = (0u64, 0u64);
-    for aid in &ai_ids {
-        // The kernel's rows, whole — the `history` verb is a DIGEST (120-char heads), which
-        // hides every `start`.
-        let msgs = memstore::rows_of(k, aid, true).await?;
-        // A TICK is a pass the clock opened — its delivered header names the sender
-        // (`[from clock · …]`); the builder's own task and replies are not ticks.
-        let tick_at: Vec<usize> = msgs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m["role"] == "user" && clocks.iter().any(|c| text_of(&m["content"]).starts_with(&format!("[from {c}"))))
-            .map(|(i, _)| i)
-            .collect();
-        ticks_seen += tick_at.len() as u64;
-        // …and a reaction is a `start` on the code agent AFTER the first tick (the
-        // builder's own build-time runs do not count).
-        if let Some(first) = tick_at.first() {
-            starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| start_re.find_iter(&text_of(&m["content"])).count() as u64).sum::<u64>();
+    let reacted = || async {
+        let (mut ticks_seen, mut starts) = (0u64, 0u64);
+        for aid in &ai_ids {
+            // The kernel's rows, whole — the `history` verb is a DIGEST (120-char heads), which
+            // hides every `start`.
+            let msgs = memstore::rows_of(k, aid, true).await?;
+            // A TICK is a pass the clock opened — its delivered header names the sender
+            // (`[from clock · …]`); the builder's own task and replies are not ticks.
+            let tick_at: Vec<usize> = msgs
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m["role"] == "user" && clocks.iter().any(|c| text_of(&m["content"]).starts_with(&format!("[from {c}"))))
+                .map(|(i, _)| i)
+                .collect();
+            ticks_seen += tick_at.len() as u64;
+            // …and a reaction is a `start` on the code agent AFTER the first tick (the
+            // builder's own build-time runs do not count).
+            if let Some(first) = tick_at.first() {
+                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| start_re.find_iter(&text_of(&m["content"])).count() as u64).sum::<u64>();
+            }
+        }
+        Result::Ok((ticks_seen, starts))
+    };
+    // Keep the clock running until the cycles are there or the guard is spent — a sub-AI
+    // pass per tick takes longer than the tick interval; each pass end re-reads.
+    let guard = tokio::time::Instant::now() + Duration::from_secs_f64(opts.unattended);
+    let (mut fired, mut ticks_seen, mut starts);
+    let mut after_end = false;
+    loop {
+        let woke = ended.notified();
+        tokio::pin!(woke);
+        woke.as_mut().enable();
+        if after_end {
+            // the last tick's `start` row lands a beat after its pass's end: wait on the
+            // flusher's marker (every row before it is in the store) before the read
+            let _ = k.flushed(Duration::from_secs(10)).await; // a wait, never a failure
+        }
+        after_end = true;
+        fired = fired_now().await?;
+        (ticks_seen, starts) = if fired >= opts.cycles { reacted().await? } else { (0, 0) };
+        if (fired >= opts.cycles && ticks_seen >= opts.cycles && starts >= opts.cycles) || tokio::time::timeout_at(guard, woke).await.is_err() {
+            break;
         }
     }
+    if !(fired >= opts.cycles && ticks_seen >= opts.cycles && starts >= opts.cycles) {
+        // the guard ran out: the final read, whatever it holds
+        fired = fired_now().await?;
+        (ticks_seen, starts) = reacted().await?;
+    }
+    drop(followed);
     let c4 = fired >= opts.cycles && ticks_seen >= opts.cycles && starts >= opts.cycles;
     println!("    4. reacted to ≥{} cycles    {} clock_fired={fired} ticks_received={ticks_seen} code_runs={starts}", opts.cycles, ok_no(c4));
 
@@ -972,10 +1019,11 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
     // the clock's and `brain`'s line on each sub-AI, the moment it exists (#795: a sub-AI
     // that consults `brain` gets only the ack of its `send`; brain's answer reaches it only
     // as brain's own `send` back, which needs brain's line on the asker — the operator's)
+    let phases = conn.pass_watch.subscribe();
     let ops = async {
         tokio::join!(
-            operator_lines(k, "clock", &opts.sub_ais, opts.poll),
-            operator_lines(k, "brain", &opts.sub_ais, opts.poll),
+            operator_lines(k, "clock", &opts.sub_ais, opts.poll, phases.clone()),
+            operator_lines(k, "brain", &opts.sub_ais, opts.poll, phases.clone()),
             watch_grants(k, &readers, opts.watch_every),
         );
     };

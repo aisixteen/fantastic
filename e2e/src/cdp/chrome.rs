@@ -113,6 +113,8 @@ impl Chrome {
                     .evidence(&format!("Chrome never opened its debugging port {} in {:.0} s", self.port, timeout.as_secs_f64()), Some(&last))
                     .into());
             }
+            // NO EVENT: the port opens with no notice to the run; a refused probe is
+            // the only read of it
             tokio::time::sleep(interval).await;
         }
     }
@@ -138,16 +140,19 @@ impl Chrome {
     /// Wait for the process to exit, at most `secs`; kill it past that.
     pub async fn reap(&mut self, secs: u64) {
         let end = Instant::now() + Duration::from_secs(secs);
+        // the exit is a SIGCHLD: the wait moves on it; `secs` is the guard before the kill
+        let mut exits = crate::oslayer::ChildExits::arm();
         while let Some(c) = self.child.as_mut() {
             if matches!(c.try_wait(), Ok(Some(_))) {
                 break;
             }
-            if Instant::now() > end {
+            let now = Instant::now();
+            if now > end {
                 let _ = c.kill();
                 let _ = c.wait();
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            exits.next(end - now).await;
         }
         self.child = None;
     }
@@ -168,15 +173,19 @@ impl Drop for Chrome {
     fn drop(&mut self) {
         // SIGTERM, a bounded wait, then the kill
         self.terminate();
-        if let Some(c) = self.child.as_mut() {
-            let end = Instant::now() + Duration::from_secs(3);
-            while matches!(c.try_wait(), Ok(None)) && Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            if matches!(c.try_wait(), Ok(None)) {
-                let _ = c.kill();
+        if let Some(mut c) = self.child.take() {
+            // the exit is the event: a thread blocks in `wait` and says so; 3 s is the
+            // guard before the kill
+            let pid = c.id();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waiter = std::thread::spawn(move || {
                 let _ = c.wait();
+                let _ = tx.send(());
+            });
+            if rx.recv_timeout(Duration::from_secs(3)).is_err() {
+                crate::oslayer::kill_one(pid);
             }
+            let _ = waiter.join();
         }
     }
 }
