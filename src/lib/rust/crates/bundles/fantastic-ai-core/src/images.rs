@@ -456,7 +456,7 @@ impl Attaching {
                     let kernel = Arc::clone(&self.kernel);
                     crate::prompt_file::read_bytes(&kernel, bridge, p, self, move |a, r| async move {
                         match r {
-                            Ok(raw) => a.prepared(raw, name, None).await,
+                            Ok(raw) => a.prepared(raw.into(), name, None).await,
                             Err(e) => {
                                 let why = format!("{}: {e}", a.at());
                                 a.end(Err(why)).await;
@@ -497,7 +497,7 @@ impl Attaching {
 
     /// Image `i`'s bytes `raw`, brought inside the limits (the agent's own work); kept in
     /// the store under a new ref (a step) unless they are unchanged bytes of a ref.
-    async fn prepared(self, raw: Vec<u8>, name: String, from_ref: Option<String>) {
+    async fn prepared(self, raw: fantastic_kernel::Bytes, name: String, from_ref: Option<String>) {
         let at = self.at();
         let limits = self.limits;
         let prepared = {
@@ -510,7 +510,7 @@ impl Attaching {
         };
         // bytes already in the store that need no change keep their ref
         match from_ref {
-            Some(r) if prepared.bytes == raw => self.kept(prepared, name, r).await,
+            Some(r) if prepared.bytes[..] == raw[..] => self.kept(prepared, name, r).await,
             _ => {
                 let r = format!("img-{}", self.kernel.mint_id());
                 let head = json!({"type": "put_bytes", "ref": r, "media_type": prepared.media_type});

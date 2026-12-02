@@ -68,7 +68,7 @@ impl From<MemoryStoreError> for fantastic_kernel::bundle::BundleError {
 pub type MemResult<T> = Result<T, MemoryStoreError>;
 
 /// A store's reply and the reply body beside it (the byte verbs' bytes).
-pub(crate) type StoreReply = (Map<String, Value>, Option<Vec<u8>>);
+pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes>);
 
 /// This bundle's RAM for ONE kernel — the head caches, the bodies held this run,
 /// the row watchers — kept ON the kernel's context, so two
@@ -219,7 +219,7 @@ pub(crate) async fn get_bytes(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    body.map(|b| (media, b)).ok_or_else(|| {
+    body.map(|b| (media, b.to_vec())).ok_or_else(|| {
         MemoryStoreError(format!(
             "{self_id}: memory store returned no bytes for image `{image_ref}`"
         ))
@@ -470,7 +470,7 @@ pub async fn save_history(
         return Ok(Vec::new());
     }
     store_call(self_id, kernel, append_payload(&rows)).await?;
-    Ok(appended(self_id, kernel, rows))
+    Ok(appended(self_id, kernel, rows).await)
 }
 
 /// The rows of an append as the store takes them: an id minted where none is given,
@@ -537,7 +537,7 @@ pub(crate) fn append_payload(rows: &[Map<String, Value>]) -> Value {
 
 /// The store TOOK `rows`: each enters the head cache (once) and is announced to the
 /// agent's watchers. Their ids.
-pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<String, Value>>) -> Vec<i64> {
+pub(crate) async fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<String, Value>>) -> Vec<i64> {
     let ids: Vec<i64> = rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
@@ -563,7 +563,7 @@ pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<St
             }
         }
         if !kind_of(&stored).is_some_and(|k| BOOKKEEPING.contains(&k)) {
-            announce_row(self_id, kernel, &stored);
+            announce_row(self_id, kernel, &stored).await;
         }
     }
     ids
@@ -782,7 +782,7 @@ pub fn remove_watcher(self_id: &AgentId, kernel: &Kernel, watcher: &str) {
 
 /// Put the row event in every watcher's inbox: a content-free digest, plus the
 /// content for a `body:true` watcher. Python `_announce_row`.
-pub fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
+pub async fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
     let m = mem(kernel);
     let list = match m
         .watchers
@@ -816,7 +816,7 @@ pub fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
         ev.insert("type".to_string(), Value::from("row"));
         ev.insert("source".to_string(), Value::from(self_id.0.clone()));
         ev.insert("row".to_string(), digest);
-        q.send(fantastic_kernel::inbox::InboxItem::text(Value::Object(ev)));
+        q.send(fantastic_kernel::inbox::InboxItem::text(Value::Object(ev))).await;
     }
     if !gone.is_empty() {
         let mut ws = m.watchers.lock().expect("watchers poisoned");

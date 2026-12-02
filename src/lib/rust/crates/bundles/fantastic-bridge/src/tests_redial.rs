@@ -42,7 +42,7 @@ async fn until(
     tokio::time::timeout(BOUND, async {
         loop {
             let item = rx.recv().await.expect("the inbox stays open");
-            let p = item.payload;
+            let p = item.into_payload();
             if p["type"] == kind && src.is_none_or(|s| p["src"] == s) {
                 return p;
             }

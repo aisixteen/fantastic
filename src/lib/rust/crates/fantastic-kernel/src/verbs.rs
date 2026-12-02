@@ -235,9 +235,9 @@ pub struct DynCall {
 /// What a call resolved to.
 #[doc(hidden)]
 #[derive(Debug)]
-pub enum Resolved {
+pub enum Resolved<'a> {
     /// A builtin verb of the bundle (or a common one): its name, arguments checked.
-    Builtin(&'static str, Value),
+    Builtin(&'static str, Args<'a>),
     /// A dynamic verb of the agent.
     Dynamic(DynCall),
 }
@@ -251,6 +251,17 @@ pub trait Parse: Sized + Send + 'static {
     /// Parse `payload` as a call to the agent `agent`, whose verbs built at runtime
     /// are `dynamic`.
     fn parse(agent: &str, payload: &Value, dynamic: &[DynVerb]) -> Result<Self, Value>;
+
+    /// [`Self::parse`] of a SHARED payload: the same checks and the same answers;
+    /// when nothing else holds the payload its arguments are taken out of it
+    /// (moved, not copied) into the typed call.
+    fn parse_shared(
+        agent: &str,
+        payload: std::sync::Arc<Value>,
+        dynamic: &[DynVerb],
+    ) -> Result<Self, Value> {
+        Self::parse(agent, &payload, dynamic)
+    }
 }
 
 /// Declare a bundle's verbs: `verbs! { "name" => Struct, … }` generates
@@ -323,6 +334,22 @@ macro_rules! verbs {
                     }
                 }
             }
+            fn parse_shared(
+                agent: &str,
+                payload: ::std::sync::Arc<$crate::verbs::serde_json::Value>,
+                dynamic: &[$crate::verbs::DynVerb],
+            ) -> Result<Call, $crate::verbs::serde_json::Value> {
+                let lists = &[VERBS, $crate::declared::common::VERBS];
+                match ::std::sync::Arc::try_unwrap(payload) {
+                    Err(shared) => <Self as $crate::verbs::Parse>::parse(agent, &shared, dynamic),
+                    Ok(owned) => match $crate::verbs::resolve_taken(agent, owned, lists, dynamic)? {
+                        $crate::verbs::Resolved::Dynamic(call) => Ok(Call::Dynamic(call)),
+                        $crate::verbs::Resolved::Builtin(vname, args) => {
+                            Self::arm(agent, &$crate::verbs::serde_json::Value::Null, vname, args)
+                        }
+                    },
+                }
+            }
         }
     };
     // A bundle with no verb of its own: it answers the `reflect` every agent answers.
@@ -348,9 +375,8 @@ macro_rules! verbs {
                     payload,
                     &[VERBS, $crate::declared::common::VERBS],
                 )?;
-                $crate::verbs::serde_json::from_value::<$crate::declared::common::Reflect>(args)
+                args.decode::<$crate::declared::common::Reflect>("reflect")
                     .map(Call::Reflect)
-                    .map_err(|e| $crate::verbs::unparsed("reflect", &e.to_string()))
             }
         }
 
@@ -387,6 +413,20 @@ macro_rules! verbs {
                 )?;
                 Self::arm(agent, payload, vname, args)
             }
+            fn parse_shared(
+                agent: &str,
+                payload: ::std::sync::Arc<$crate::verbs::serde_json::Value>,
+                dynamic: &[$crate::verbs::DynVerb],
+            ) -> Result<Call, $crate::verbs::serde_json::Value> {
+                let lists = &[VERBS, $crate::declared::common::VERBS];
+                match ::std::sync::Arc::try_unwrap(payload) {
+                    Err(shared) => <Self as $crate::verbs::Parse>::parse(agent, &shared, dynamic),
+                    Ok(owned) => {
+                        let (vname, args) = $crate::verbs::resolve_builtin_taken(agent, owned, lists)?;
+                        Self::arm(agent, &$crate::verbs::serde_json::Value::Null, vname, args)
+                    }
+                }
+            }
         }
         /// This bundle's agents carry no verbs built at runtime: an explicit empty list
         /// (what `Handler::dynamic_verbs` returns).
@@ -422,10 +462,9 @@ macro_rules! verbs {
         impl Call {
             fn typed<T: $crate::verbs::serde::de::DeserializeOwned>(
                 verb: &str,
-                args: $crate::verbs::serde_json::Value,
+                args: $crate::verbs::Args<'_>,
             ) -> Result<T, $crate::verbs::serde_json::Value> {
-                $crate::verbs::serde_json::from_value::<T>(args)
-                    .map_err(|e| $crate::verbs::unparsed(verb, &e.to_string()))
+                args.decode(verb)
             }
 
             // The call of a resolved builtin verb, typed.
@@ -433,7 +472,7 @@ macro_rules! verbs {
                 agent: &str,
                 payload: &$crate::verbs::serde_json::Value,
                 vname: &str,
-                $args: $crate::verbs::serde_json::Value,
+                $args: $crate::verbs::Args<'_>,
             ) -> Result<Call, $crate::verbs::serde_json::Value> {
                 match vname {
                     $($arm)*
@@ -991,6 +1030,120 @@ pub fn validate(name: &str, schema: &Value, payload: &Value) -> Result<Value, Va
     Ok(Value::Object(raw))
 }
 
+/// The ARGUMENTS of one call, checked: the payload's own map read in place
+/// (its `type` skipped), or — only when a declared default fills a gap — an
+/// owned copy carrying the defaults.
+#[derive(Debug)]
+pub enum Args<'a> {
+    /// The payload as sent: nothing to add.
+    Borrowed(&'a Map<String, Value>),
+    /// The arguments with the declared defaults put in.
+    Owned(Map<String, Value>),
+}
+
+impl Args<'_> {
+    /// Decode into the declared struct, once — from the payload in place when
+    /// nothing was added. A decode that fails means the struct and its schema
+    /// disagree ([`unparsed`]).
+    ///
+    /// # Errors
+    /// The `unparsed` refusal.
+    pub fn decode<T: serde::de::DeserializeOwned>(self, verb: &str) -> Result<T, Value> {
+        match self {
+            Self::Owned(m) => serde_json::from_value::<T>(Value::Object(m)),
+            Self::Borrowed(m) => T::deserialize(serde::de::value::MapDeserializer::<_, serde_json::Error>::new(
+                m.iter().filter(|(k, _)| k.as_str() != "type").map(|(k, v)| (k.as_str(), v)),
+            )),
+        }
+        .map_err(|e| unparsed(verb, &e.to_string()))
+    }
+
+    /// The arguments of a payload nothing else holds, taken out of it: its own
+    /// map, `type` removed.
+    #[must_use]
+    pub fn taken(payload: Value) -> Args<'static> {
+        match payload {
+            Value::Object(mut m) => {
+                m.shift_remove("type");
+                Args::Owned(m)
+            }
+            _ => Args::Owned(Map::new()),
+        }
+    }
+
+    /// The arguments as an owned object (no `type`).
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        match self {
+            Self::Owned(m) => Value::Object(m),
+            Self::Borrowed(m) => {
+                let mut m = m.clone();
+                m.shift_remove("type");
+                Value::Object(m)
+            }
+        }
+    }
+}
+
+/// [`validate`] without copying the payload: the same checks, in the same
+/// order, read on the payload's own map; an owned copy is made only when a
+/// declared default must be put in.
+///
+/// # Errors
+/// The refusal, as [`validate`] answers it.
+pub fn check<'a>(name: &str, schema: &Value, payload: &'a Value) -> Result<Args<'a>, Value> {
+    let Value::Object(map) = payload else {
+        let mut raw = Map::new();
+        check_object(name, "", schema, &raw, schema)?;
+        apply_defaults(schema, &mut raw);
+        return Ok(Args::Owned(raw));
+    };
+    check_object(name, "", schema, map, schema)?;
+    if needs_defaults(schema, map, true) {
+        let mut raw = map.clone();
+        raw.shift_remove("type");
+        apply_defaults(schema, &mut raw);
+        return Ok(Args::Owned(raw));
+    }
+    Ok(Args::Borrowed(map))
+}
+
+/// Would [`apply_defaults`] put anything into `raw` (`top`: the payload's own
+/// map, whose `type` is no argument)?
+fn needs_defaults(schema: &Value, raw: &Map<String, Value>, top: bool) -> bool {
+    let props = schema.get("properties").and_then(Value::as_object);
+    if let Some(props) = props {
+        for (k, p) in props {
+            match raw.get(k) {
+                None => {
+                    if p.get("default").is_some_and(|d| !d.is_null()) {
+                        return true;
+                    }
+                }
+                Some(Value::Object(inner)) => {
+                    if described_object(p).is_some_and(|obj| needs_defaults(obj, inner, false)) {
+                        return true;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if let Some(value_schema) = map_value(schema) {
+        for (k, v) in raw {
+            if (top && k == "type") || props.is_some_and(|p| p.contains_key(k)) {
+                continue;
+            }
+            if let (Some(obj), Value::Object(inner)) = (described_object(value_schema), v) {
+                if needs_defaults(obj, inner, false) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Put the declared DEFAULT of every argument the call left out (an argument is
 /// part of the API, shown by `reflect` as `(default …)`); a nested declared object
 /// and the values of a map are filled the same way. Runs after the check, so only
@@ -1208,7 +1361,9 @@ fn check_object(
     };
     let props = schema.get("properties").and_then(Value::as_object);
     let open = open_ended(schema);
-    for (k, v) in raw {
+    // a payload's own `type` is its verb, not an argument
+    let arg = |k: &str| !(path.is_empty() && k == "type");
+    for (k, v) in raw.iter().filter(|(k, _)| arg(k)) {
         let known = props.is_some_and(|p| p.contains_key(k));
         // a MAP: a field not named is one entry, checked by the declared value shape
         if let (false, Some(value_schema)) = (known, map_value(schema)) {
@@ -1262,7 +1417,7 @@ fn check_object(
         }
     }
     if let Some(props) = props {
-        for (k, v) in raw {
+        for (k, v) in raw.iter().filter(|(k, _)| arg(k)) {
             let Some(p) = props.get(k) else { continue };
             check_value(name, &dotted(k), p, v, top)?;
         }
@@ -1340,11 +1495,11 @@ fn verb_name(payload: &Value) -> Option<&str> {
 /// Resolve a call among BUILTIN verbs only (searched in order — the bundle's first,
 /// then the verbs every agent answers) and check its arguments: the verb's name and
 /// the arguments. The entry `verbs!` generates for a bundle with no dynamic verbs.
-pub fn resolve_builtin(
+pub fn resolve_builtin<'a>(
     agent: &str,
-    payload: &Value,
+    payload: &'a Value,
     lists: &[&'static [Verb]],
-) -> Result<(&'static str, Value), Value> {
+) -> Result<(&'static str, Args<'a>), Value> {
     let found =
         verb_name(payload).and_then(|n| lists.iter().find_map(|l| l.iter().find(|v| v.name == n)));
     let Some(v) = found else {
@@ -1354,18 +1509,18 @@ pub fn resolve_builtin(
             &names(lists, &[]),
         ));
     };
-    Ok((v.name, validate(v.name, v.schema(), payload)?))
+    Ok((v.name, check(v.name, v.schema(), payload)?))
 }
 
 /// Resolve a call among the builtin verbs and the agent's DYNAMIC ones (a builtin
 /// of the same name wins) and check its arguments with the same engine. The entry
 /// `verbs!{ dynamic; … }` generates.
-pub fn resolve(
+pub fn resolve<'a>(
     agent: &str,
-    payload: &Value,
+    payload: &'a Value,
     lists: &[&'static [Verb]],
     dynamic: &[DynVerb],
-) -> Result<Resolved, Value> {
+) -> Result<Resolved<'a>, Value> {
     let name = verb_name(payload);
     if let Some(n) = name {
         if lists.iter().any(|l| l.iter().any(|v| v.name == n)) {
@@ -1384,6 +1539,45 @@ pub fn resolve(
         agent,
         payload.get("type").unwrap_or(&Value::Null),
         &names(lists, dynamic),
+    ))
+}
+
+/// [`resolve_builtin`] of a payload nothing else holds: the same checks and
+/// answers, then the arguments TAKEN out of the payload (its `type` dropped) —
+/// moved into the typed call, never copied.
+///
+/// # Errors
+/// The refusal, as [`resolve_builtin`] answers it.
+pub fn resolve_builtin_taken(
+    agent: &str,
+    payload: Value,
+    lists: &[&'static [Verb]],
+) -> Result<(&'static str, Args<'static>), Value> {
+    let (vname, filled) = match resolve_builtin(agent, &payload, lists)? {
+        (vname, Args::Owned(m)) => (vname, Some(m)),
+        (vname, Args::Borrowed(_)) => (vname, None),
+    };
+    Ok((vname, filled.map_or_else(|| Args::taken(payload), Args::Owned)))
+}
+
+/// [`resolve`] of a payload nothing else holds — see [`resolve_builtin_taken`].
+///
+/// # Errors
+/// The refusal, as [`resolve`] answers it.
+pub fn resolve_taken(
+    agent: &str,
+    payload: Value,
+    lists: &[&'static [Verb]],
+    dynamic: &[DynVerb],
+) -> Result<Resolved<'static>, Value> {
+    let (vname, filled) = match resolve(agent, &payload, lists, dynamic)? {
+        Resolved::Dynamic(call) => return Ok(Resolved::Dynamic(call)),
+        Resolved::Builtin(vname, Args::Owned(m)) => (vname, Some(m)),
+        Resolved::Builtin(vname, Args::Borrowed(_)) => (vname, None),
+    };
+    Ok(Resolved::Builtin(
+        vname,
+        filled.map_or_else(|| Args::taken(payload), Args::Owned),
     ))
 }
 
@@ -1529,5 +1723,71 @@ mod label_bounds {
         assert_eq!(type_label(&s), "int >= 1 <= 100");
         let s = json!({"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 5});
         assert_eq!(type_label(&s), "number > 0 < 5");
+    }
+}
+
+#[cfg(test)]
+mod borrowed_args {
+    use super::*;
+    use serde_json::json;
+
+    /// The borrowed check answers what the copying `validate` answers — the same
+    /// arguments (defaults put in) or the same refusal — for every verb the kernel
+    /// and every agent declare.
+    #[test]
+    fn check_answers_what_validate_answers() {
+        let payloads = [
+            json!({}),
+            json!({"x_unknown": 1}),
+            json!({"id": "a1", "parent_id": "kernel", "handler_module": "m"}),
+            json!({"tree": "ids", "tier": "detailed", "part": "schema", "verb": "send", "limit": 2}),
+            json!({"tree": 5}),
+            json!("not an object"),
+        ];
+        for list in [crate::declared::kernel::VERBS, crate::declared::common::VERBS] {
+            for v in list {
+                for p in &payloads {
+                    let mut payload = p.clone();
+                    if let Some(m) = payload.as_object_mut() {
+                        m.shift_insert(0, "type".into(), json!(v.name));
+                    }
+                    let want = validate(v.name, v.schema(), &payload);
+                    let got = check(v.name, v.schema(), &payload).map(Args::into_value);
+                    assert_eq!(got, want, "{} {payload}", v.name);
+                    // U16: a payload nothing else holds — taken, not copied — answers
+                    // the same arguments and the same refusal
+                    let taken = resolve_builtin_taken("a", payload.clone(), &[list])
+                        .map(|(_, a)| a.into_value());
+                    let borrowed = resolve_builtin("a", &payload, &[list]).map(|(_, a)| a.into_value());
+                    assert_eq!(taken, borrowed, "{} {payload}", v.name);
+                    let taken = match resolve_taken("a", payload.clone(), &[list], &[]) {
+                        Ok(Resolved::Builtin(_, a)) => Ok(a.into_value()),
+                        Ok(Resolved::Dynamic(_)) => panic!("no dynamic verb"),
+                        Err(e) => Err(e),
+                    };
+                    assert_eq!(taken, borrowed, "{} {payload}", v.name);
+                }
+            }
+        }
+    }
+
+    /// Decoding in place gives the struct a copy gives.
+    #[test]
+    fn a_borrowed_decode_equals_the_owned_one() {
+        let v = crate::declared::common::VERBS.iter().find(|v| v.name == "reflect").unwrap();
+        for payload in [
+            json!({"type": "reflect"}),
+            json!({"type": "reflect", "tree": "ids", "tier": "detailed", "part": "schema", "verb": "send", "limit": 3, "meta": {"a": [1, 2.5]}}),
+        ] {
+            let owned: crate::declared::common::Reflect =
+                serde_json::from_value(validate(v.name, v.schema(), &payload).unwrap()).unwrap();
+            let args = check(v.name, v.schema(), &payload).unwrap();
+            let borrowed: crate::declared::common::Reflect = args.decode(v.name).unwrap();
+            assert_eq!(format!("{borrowed:?}"), format!("{owned:?}"), "{payload}");
+        }
+        // with nothing to add, the payload is read in place
+        let p = json!({"type": "append", "rows": [{"id": 1, "n": 1.5}]});
+        let schema = json!({"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array"}}});
+        assert!(matches!(check("append", &schema, &p).unwrap(), Args::Borrowed(_)));
     }
 }

@@ -308,7 +308,7 @@ async fn watch_announces_each_appended_row_until_unwatch() {
     )
     .await
     .expect("append");
-    let ev = rx.try_recv().expect("a row event").payload;
+    let ev = rx.try_recv().expect("a row event").into_payload();
     assert_eq!(
         ev,
         json!({"type": "row", "source": ai.as_str(),

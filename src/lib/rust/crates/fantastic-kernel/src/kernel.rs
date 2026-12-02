@@ -61,7 +61,7 @@ const LIFECYCLE_KINDS: [&str; 3] = ["added", "updated", "removed"];
 /// remember to add one. No subscribers = no work at all, as in python.
 pub(crate) fn publish_state_to(
     subs: &StateSubs,
-    event: &Value,
+    event: Value,
     body: Option<&crate::outcome::Blob>,
 ) {
     // The subscribers are copied out and the registry's lock released BEFORE any
@@ -86,11 +86,12 @@ pub(crate) fn publish_state_to(
     if subs.is_empty() {
         return;
     }
+    // the event is the publisher's own: `ts` goes straight into it
     let mut stamped = match event {
-        Value::Object(m) => m.clone(),
+        Value::Object(m) => m,
         other => {
             for cb in &subs {
-                call_state_subscriber(cb, other, body);
+                call_state_subscriber(cb, &other, body);
             }
             return;
         }
@@ -228,11 +229,10 @@ pub struct Kernel {
     /// self-describing layout sets e.g. `host_agents`); [`Self::load`] reads it,
     /// default `agents`. Python `Kernel.children_dir`.
     children_dir: RwLock<String>,
-    /// The grant solver index (#754): every local agent as a Cedar entity, and
-    /// each principal's `can` lines as its own policy set. [`Self::register`] and
-    /// [`Self::unregister`] mark the entities dirty; a principal's sets follow its
-    /// live `can`. See [`crate::authz::solver`].
-    pub(crate) authz: std::sync::RwLock<crate::authz::solver::Index>,
+    /// The compiled grants (#851): Cedar's capped answers per agent, recompiled
+    /// by [`Self::register`], [`Self::unregister`] and every `can` write. See
+    /// [`crate::authz::compiled`].
+    pub(crate) grants: crate::authz::compiled::Compiled,
 }
 
 /// One bound for every agent's `shutdown` dispatch. Python
@@ -304,7 +304,7 @@ impl Kernel {
             peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             peer_watches: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             children_dir: RwLock::new(crate::declared::record::children_dir(&serde_json::Map::new())),
-            authz: std::sync::RwLock::new(crate::authz::solver::Index::new()),
+            grants: crate::authz::compiled::Compiled::new(),
         }
     }
 
@@ -363,7 +363,7 @@ impl Kernel {
         ev.insert("agent_id".to_string(), Value::String(id.0.clone()));
         ev.insert("kind".to_string(), Value::String("updated".to_string()));
         ev.insert("changed".to_string(), Value::Array(changed));
-        self.publish_state(&Value::Object(ev));
+        self.publish_state(Value::Object(ev));
         Some(rec)
     }
 
@@ -467,11 +467,12 @@ impl Kernel {
             }
         };
         if changed {
+            self.grants_can_changed(id);
             let mut ev = serde_json::Map::new();
             ev.insert("agent_id".to_string(), Value::String(id.0.clone()));
             ev.insert("kind".to_string(), Value::String("updated".to_string()));
             ev.insert("changed".to_string(), json!(["can"]));
-            self.publish_state(&Value::Object(ev));
+            self.publish_state(Value::Object(ev));
         }
         Ok(changed)
     }
@@ -819,10 +820,7 @@ impl Kernel {
                 order.push(agent.id.clone());
             }
         }
-        let replaced = self.agents.insert(agent.id.clone(), Arc::clone(&agent)).is_some();
-        let mut ix = self.authz.write().expect("authz index poisoned");
-        self.index_agent(&mut ix, &agent, replaced);
-        ix.cands.clear();
+        self.grants_register(&agent);
     }
 
     /// Resolve a `send`-style operand end to end: `"kernel"` names the root;
@@ -851,7 +849,17 @@ impl Kernel {
     pub fn ensure_inbox(&self, id: &AgentId) -> crate::inbox::InboxReceiver {
         use dashmap::mapref::entry::Entry;
         match self.inboxes.entry(id.clone()) {
-            Entry::Occupied(e) => e.get().receiver(),
+            // another read half on the live queue; a queue whose readers are
+            // all gone (closed, checked under the queue's own lock) is no
+            // inbox: a fresh one
+            Entry::Occupied(mut e) => match e.get().receiver() {
+                Some(rx) => rx,
+                None => {
+                    let (tx, rx) = crate::inbox::inbox(self.inbox_bound);
+                    e.insert(tx);
+                    rx
+                }
+            },
             Entry::Vacant(e) => {
                 let (tx, rx) = crate::inbox::inbox(self.inbox_bound);
                 e.insert(tx);
@@ -863,7 +871,9 @@ impl Kernel {
     /// Drop `id`'s inbox — the reader is gone (a browser disconnected, a relay
     /// proxy was released). Idempotent.
     pub fn remove_inbox(&self, id: &AgentId) {
-        self.inboxes.remove(id);
+        if let Some((_, tx)) = self.inboxes.remove(id) {
+            tx.close();
+        }
     }
 
     /// Every registered id, in REGISTRATION ORDER — python's registry walk.
@@ -887,19 +897,15 @@ impl Kernel {
     /// Unregister an agent + drop its inbox. Caller has already run
     /// the bundle's `on_delete` hook + rmtreed the dir.
     pub(crate) fn unregister(&self, id: &AgentId) {
-        self.inboxes.remove(id);
-        self.agents.remove(id);
+        self.remove_inbox(id);
+        let gone = self.agents.remove(id);
         self.agent_order
             .write()
             .expect("agent order poisoned")
             .retain(|a| a != id);
-        let mut ix = self.authz.write().expect("authz index poisoned");
-        ix.ents.remove(id);
-        ix.forget_decisions();
-        ix.cands.clear();
-        ix.per.remove(id);
-        ix.written.remove(id);
-        ix.wide.remove(id);
+        if let Some((_, a)) = gone {
+            self.grants_unregister(&a);
+        }
     }
 
     /// Cheap clone of the current root pointer (`None` until
@@ -972,7 +978,7 @@ impl Kernel {
     /// `ts` is stamped HERE and LAST (python `{**event, "ts": time.time()}`), so
     /// every event carries the moment it was published and no caller has to
     /// remember to add one. No subscribers = no work at all, as in python.
-    pub fn publish_state(&self, event: &Value) {
+    pub fn publish_state(&self, event: Value) {
         self.publish_state_with_body(event, None);
     }
 
@@ -987,7 +993,7 @@ impl Kernel {
     /// [`Self::publish_state`] for a traffic event whose payload carried bytes:
     /// the raw body travels beside the event so a tap can rebuild the binary
     /// frame python sends.
-    pub fn publish_state_with_body(&self, event: &Value, body: Option<&crate::outcome::Blob>) {
+    pub fn publish_state_with_body(&self, event: Value, body: Option<&crate::outcome::Blob>) {
         publish_state_to(&self.state_subscribers, event, body);
     }
 
@@ -1195,12 +1201,15 @@ impl Kernel {
 
         // Drop the current tree. Inboxes close as their senders are
         // dropped from the DashMap (subscribers see the channel
-        // closing and clean up).
-        self.agents.clear();
+        // closing and clean up). The compiled grants go with the tree.
+        self.grants_clear();
         self.agent_order
             .write()
             .expect("agent order poisoned")
             .clear();
+        for e in self.inboxes.iter() {
+            e.value().close();
+        }
         self.inboxes.clear();
         self.root.store(None);
 

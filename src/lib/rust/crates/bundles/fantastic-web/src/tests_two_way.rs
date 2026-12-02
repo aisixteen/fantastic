@@ -550,7 +550,7 @@ fn pass(text: &str) -> Value {
 fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
     while let Some(item) = rx.try_recv() {
-        out.push(item.payload);
+        out.push(item.into_payload());
     }
     out
 }

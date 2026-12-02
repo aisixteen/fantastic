@@ -267,7 +267,7 @@ async fn events_until(
     for _ in 0..200 {
         while let Some(v) = rx.try_recv() {
             let stop = end(&v.payload);
-            out.push(v.payload);
+            out.push(v.into_payload());
             if stop {
                 return out;
             }
@@ -1128,7 +1128,7 @@ async fn no_cut_streak() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(s.passes_served(), total);
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         assert!(
             !(is_status(&p, "failed") && p["detail"]["reason"] == json!("gave_up")),
             "{p}"
@@ -1693,7 +1693,7 @@ mod rec {
         tokio::time::sleep(Duration::from_millis(800)).await;
         let mut ai_evs = Vec::new();
         while let Some(v) = ai_rx.try_recv() {
-            ai_evs.push(v.payload);
+            ai_evs.push(v.into_payload());
         }
         let end = ai_evs
             .iter()
@@ -1711,7 +1711,7 @@ mod rec {
             .collect();
         let mut notes_evs = Vec::new();
         while let Some(v) = notes_rx.try_recv() {
-            notes_evs.push(v.payload);
+            notes_evs.push(v.into_payload());
         }
         let mut all_parts: Vec<Value> = first.clone();
         all_parts.extend(notes_evs.iter().cloned());

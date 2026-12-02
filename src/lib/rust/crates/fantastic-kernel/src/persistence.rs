@@ -79,7 +79,7 @@ pub(crate) async fn store_read(
     kernel: &Arc<Kernel>,
     store_id: &AgentId,
     payload: Value,
-) -> (Value, Option<Vec<u8>>) {
+) -> (Value, Option<bytes::Bytes>) {
     store_send(kernel, Item::new(store_id.clone(), payload)).await
 }
 
@@ -102,7 +102,7 @@ pub(crate) async fn store_write(
 /// ONE call to the persistence provider — KERNEL BOOKKEEPING: the provider's
 /// handler runs directly ([`Kernel::bookkeeping`]), not through a gated send. A
 /// provider no longer in the tree answers the unknown-agent refusal.
-async fn store_send(kernel: &Arc<Kernel>, item: Item) -> (Value, Option<Vec<u8>>) {
+async fn store_send(kernel: &Arc<Kernel>, item: Item) -> (Value, Option<bytes::Bytes>) {
     let Some(store) = kernel.agents.get(&item.target).map(|e| Arc::clone(&e)) else {
         return (
             crate::refusal::unknown_agent(item.target.as_str()),
@@ -407,7 +407,9 @@ pub async fn read_via_store(kernel: &Arc<Kernel>, store_id: &AgentId, path: &str
         if meta.get("error").is_some() {
             return Vec::new();
         }
-        out.extend_from_slice(&body.unwrap_or_default());
+        if let Some(b) = body {
+            out.extend_from_slice(&b);
+        }
         // `eof` is part of a `read_stream` reply: a reply without it is no read.
         let Some(eof) = meta.get("eof").and_then(Value::as_bool) else {
             return Vec::new();

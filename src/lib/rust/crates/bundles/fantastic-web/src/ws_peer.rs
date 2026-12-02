@@ -327,7 +327,7 @@ impl PeerLink {
     /// its agent `src` that this host watches — into the host's watchers of
     /// `<guid>|<src>`. One before hello is dropped. The body (a binary frame)
     /// rides at its path inside `payload`.
-    pub(super) fn event(
+    pub(super) async fn event(
         &self,
         kernel: &Kernel,
         frame: &Value,
@@ -345,7 +345,7 @@ impl PeerLink {
             if let Some(m) = p.get("secret") {
                 reply["secret"] = m.clone();
             }
-            self.answer(kernel, &reply, body);
+            self.answer(kernel, &reply, body).await;
             return;
         }
         let Some((guid, _)) = &self.pinned else {
@@ -365,14 +365,14 @@ impl PeerLink {
             Some(b) => fantastic_kernel::inbox::InboxItem::binary(payload.clone(), b),
             None => fantastic_kernel::inbox::InboxItem::text(payload.clone()),
         };
-        kernel.peer_event(guid, src, &item);
+        kernel.peer_event(guid, src, &item).await;
     }
 
     /// An inbound `{type:"error", src, …refusal}` from a kernel's leg: it refused
     /// the host's `watch` of its agent `src` (a call's answer carries an `id` and
     /// no `src`). The refusal reaches the host's watchers of `<guid>|<src>` as the
     /// frame's own keys, and the watch is forgotten.
-    fn refused_watch(&self, kernel: &Kernel, frame: &Value) -> bool {
+    async fn refused_watch(&self, kernel: &Kernel, frame: &Value) -> bool {
         if self.pinned.is_none() || frame.get("type").and_then(Value::as_str) != Some("error") {
             return false;
         }
@@ -394,7 +394,8 @@ impl PeerLink {
             guid,
             src,
             &fantastic_kernel::inbox::InboxItem::text(refusal),
-        );
+        )
+        .await;
         true
     }
 
@@ -406,13 +407,13 @@ impl PeerLink {
     /// `body` is the frame's raw body at its envelope path (`["data", …]`): the
     /// reply holds it at the rest of that path — under `result` when `data` was
     /// not an object and got wrapped, as python's dict holds it.
-    pub(super) fn answer(
+    pub(super) async fn answer(
         &self,
         kernel: &Kernel,
         frame: &Value,
         body: Option<fantastic_kernel::Blob>,
     ) {
-        if self.refused_watch(kernel, frame) {
+        if self.refused_watch(kernel, frame).await {
             return;
         }
         let Some(fid) = frame.get("id").and_then(Value::as_str) else {

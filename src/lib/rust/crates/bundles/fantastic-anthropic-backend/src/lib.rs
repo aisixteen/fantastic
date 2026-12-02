@@ -188,7 +188,7 @@ fn text_blocks(rows: &[(String, bool)], keep_blank: bool) -> Vec<Value> {
 /// The bytes of a request's images, from the binary path: `ref` (as text) → the
 /// image's media type and bytes. A message's `images` name them by `ref`.
 #[derive(Default, Clone)]
-struct Images(HashMap<String, (String, Vec<u8>)>);
+struct Images(HashMap<String, (String, fantastic_kernel::Bytes)>);
 
 /// The key an image's `ref` goes by, whatever JSON type the chat's store gave it.
 fn ref_key(v: &Value) -> String {
@@ -239,7 +239,13 @@ fn stash() -> &'static Mutex<Stash> {
 }
 
 /// Keep one image's bytes for the request `rid` of this provider.
-fn stash_image(agent: &str, rid: &str, image_ref: &Value, media_type: &str, bytes: Vec<u8>) {
+fn stash_image(
+    agent: &str,
+    rid: &str,
+    image_ref: &Value,
+    media_type: &str,
+    bytes: fantastic_kernel::Bytes,
+) {
     let max_age = Duration::from_secs_f64(fantastic_ai_core::constants::SEND_TIMEOUT_SECS);
     let now = Instant::now();
     let mut held = stash().lock().expect("image stash poisoned");

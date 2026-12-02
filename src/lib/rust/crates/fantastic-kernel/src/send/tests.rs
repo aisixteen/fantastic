@@ -20,7 +20,7 @@ async fn send_bin(
         ])
         .await
         .remove(0);
-    (out.result, out.body.map(|b| b.bytes))
+    (out.result, out.body.map(|b| b.bytes.to_vec()))
 }
 
 fn make_agent(id: &str) -> Arc<Agent> {
@@ -186,7 +186,7 @@ async fn emit_on_another_agent_needs_an_emit_line() {
     })
     .await;
     let got = rx.try_recv().expect("the granted emit landed");
-    assert_eq!(got.payload, json!({"type": "poke", "n": 2}));
+    assert_eq!(*got.payload, json!({"type": "poke", "n": 2}));
     // emitting on your OWN inbox — position
     as_agent(AgentId::from("em_target"), {
         let kernel = Arc::clone(&kernel);
@@ -248,7 +248,7 @@ async fn a_binary_item_routes_through_bundle_handle_binary() {
             body: Option<crate::outcome::Blob>,
             _kernel: &Arc<Kernel>,
         ) -> Result<(Reply, Option<crate::outcome::Blob>), BundleError> {
-            let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+            let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
             // Echo the bytes back as the reply BODY (symmetric channel).
             let len = blob.len();
             Ok((
@@ -736,19 +736,19 @@ fn a_watcher_of_canvas_root_gets_no_event_for_credentials_or_exec() {
         let w = AgentId::from(watcher);
         for outside in ["credentials", "exec", "user", "kernel_state"] {
             assert_eq!(
-                kernel.state_watch_event(&w, &node, &ev(outside)),
+                kernel.state_watch_event(&w, &node, &ev(outside)).map(std::borrow::Cow::into_owned),
                 None,
                 "{watcher}: {outside}"
             );
         }
         assert_eq!(
-            kernel.state_watch_event(&w, &node, &ev("chat_a")),
+            kernel.state_watch_event(&w, &node, &ev("chat_a")).map(std::borrow::Cow::into_owned),
             Some(ev("chat_a")),
             "{watcher}"
         );
         // an event naming no agent is no event of the subtree
         assert_eq!(
-            kernel.state_watch_event(&w, &node, &json!({"kind": "drain"})),
+            kernel.state_watch_event(&w, &node, &json!({"kind": "drain"})).map(std::borrow::Cow::into_owned),
             None
         );
     }
@@ -810,18 +810,18 @@ fn an_unseen_sender_carries_no_id() {
     // a sibling and an agent outside the subtree: no id
     for unseen in ["t1_w2", "t1_tasks", "credentials", "missing_id"] {
         assert_eq!(
-            kernel.state_watch_event(&w, &node, &traffic(json!(unseen))),
+            kernel.state_watch_event(&w, &node, &traffic(json!(unseen))).map(std::borrow::Cow::into_owned),
             Some(traffic(Value::Null)),
             "{unseen}"
         );
     }
     // a sender the watcher covers keeps its id; an operator send stays null
     assert_eq!(
-        kernel.state_watch_event(&w, &node, &traffic(json!("t1_w1"))),
+        kernel.state_watch_event(&w, &node, &traffic(json!("t1_w1"))).map(std::borrow::Cow::into_owned),
         Some(traffic(json!("t1_w1")))
     );
     assert_eq!(
-        kernel.state_watch_event(&w, &node, &traffic(Value::Null)),
+        kernel.state_watch_event(&w, &node, &traffic(Value::Null)).map(std::borrow::Cow::into_owned),
         Some(traffic(Value::Null))
     );
     // an event on an agent the watcher does not cover is dropped whole
@@ -1299,7 +1299,7 @@ async fn send_payload_reaches_the_targets_own_registered_inbox() {
     let _ = crate::test_support::send_settled(&kernel, vec![Item::new(bare.id.clone(), json!({"type": "nope"}))])
         .await;
     assert_eq!(
-        bare_rx.try_recv().expect("the target's own inbox").payload,
+        bare_rx.try_recv().expect("the target's own inbox").into_payload(),
         json!({"type": "nope"}),
         "a refused verb still mirrors — the fanout precedes resolution"
     );
@@ -1484,7 +1484,7 @@ async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
             body: Option<crate::outcome::Blob>,
             _k: &Arc<Kernel>,
         ) -> Result<(Reply, Option<crate::outcome::Blob>), BundleError> {
-            let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+            let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
             Ok((Some(json!({"written": blob.len()})), None))
         }
     }
@@ -2260,7 +2260,7 @@ impl crate::bundle::Handler for NoReply {
     ) -> Result<(crate::bundle::Reply, Option<crate::outcome::Blob>), crate::bundle::BundleError>
     {
         let header = call.payload();
-        let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+        let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
         match verb_of(&header) {
             "raise" => Err(crate::bundle::BundleError::from("kaboom")),
             "empty" => Ok((None, None)),
@@ -3228,4 +3228,198 @@ async fn a_web_call_typed_reflect_is_the_handlers_answer_only() {
         .result;
     assert_eq!(read["sentence"], json!("web only"), "{read}");
     assert_eq!(read["id"], json!("wo"), "the plain reflect is still composed: {read}");
+}
+
+/// #851 SHARED PAYLOADS: one value travels a call, and a receiver gets its own
+/// only when what it sees differs.
+mod shared_payloads {
+    use super::*;
+    use crate::inbox::InboxItem;
+
+    /// The payload the call row holds (an unstarted kernel keeps its rows).
+    fn call_row_payload(kernel: &Kernel) -> Arc<Value> {
+        kernel
+            .rows
+            .batch(usize::MAX)
+            .into_iter()
+            .find_map(|(_, h)| match h.row() {
+                crate::rows::ExecRow::Call(c) => Some(Arc::clone(&c.payload)),
+                _ => None,
+            })
+            .expect("the call row")
+    }
+
+    /// A target `t` with three watchers, every one reading its inbox.
+    async fn watched() -> (Arc<Kernel>, Vec<crate::inbox::InboxReceiver>) {
+        let kernel = Arc::new(Kernel::new());
+        let mut rxs = Vec::new();
+        for id in ["t", "w1", "w2", "w3"] {
+            kernel.register(make_agent(id));
+            rxs.push(kernel.ensure_inbox(&AgentId::from(id)));
+        }
+        for w in ["w1", "w2", "w3"] {
+            assert!(as_operator(kernel.watch(&AgentId::from("t"), AgentId::from(w)))
+                .await
+                .is_none());
+        }
+        (kernel, rxs)
+    }
+
+    #[tokio::test]
+    async fn one_payload_reaches_the_target_its_watchers_and_the_row() {
+        // U14: no marks — the target's item, every watcher's and the call row
+        // hold ONE value
+        let (kernel, mut rxs) = watched().await;
+        let _ = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("t"), json!({"type": "nope", "k": "v"}))],
+        )
+        .await;
+        let row = call_row_payload(&kernel);
+        assert_eq!(*row, json!({"type": "nope", "k": "v"}));
+        for rx in &mut rxs {
+            let got = rx.try_recv().expect("mirrored");
+            assert!(Arc::ptr_eq(&got.payload, &row), "{}", got.payload);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_marked_payload_is_cut_once_for_the_row_and_every_mirror() {
+        // U14: a mark — the row and the mirrors share ONE cut
+        let (kernel, mut rxs) = watched().await;
+        let _ = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("t"), json!({"type": "nope", "k": "v"}))
+                .with_secret(vec!["k".to_string()])],
+        )
+        .await;
+        let row = call_row_payload(&kernel);
+        assert_eq!(*row, json!({"type": "nope", "k": crate::secret::SHOWN}));
+        for rx in &mut rxs {
+            let got = rx.try_recv().expect("mirrored");
+            assert!(Arc::ptr_eq(&got.payload, &row), "{}", got.payload);
+        }
+    }
+
+    #[tokio::test]
+    async fn fanout_each_shares_the_public_item_where_the_cut_is_the_same() {
+        // U17: `Same` hands the public item itself; `Own` the receiver's own;
+        // `Skip` nothing
+        let (kernel, mut rxs) = watched().await;
+        let public = InboxItem::text(json!({"type": "agent_deleted", "id": "x"}));
+        let shared = Arc::clone(&public.payload);
+        kernel
+            .fanout_each(
+                &kernel.agents.get(&AgentId::from("t")).map(|e| Arc::clone(&e)).unwrap(),
+                "emit",
+                public,
+                |r| match r.as_str() {
+                    "w2" => crate::send::Cut::Own(InboxItem::text(json!({"type": "own"}))),
+                    "w3" => crate::send::Cut::Skip,
+                    _ => crate::send::Cut::Same,
+                },
+                None,
+            )
+            .await;
+        let t = rxs[0].try_recv().expect("the target");
+        assert!(Arc::ptr_eq(&t.payload, &shared));
+        let w1 = rxs[1].try_recv().expect("w1");
+        assert!(Arc::ptr_eq(&w1.payload, &shared));
+        let w2 = rxs[2].try_recv().expect("w2");
+        assert_eq!(*w2.payload, json!({"type": "own"}));
+        assert!(rxs[3].try_recv().is_none(), "w3 skipped");
+    }
+
+    #[test]
+    fn a_state_event_is_borrowed_unless_its_sender_is_cut() {
+        // U18
+        let kernel = Kernel::new();
+        crate::test_support::v9_tree(&kernel);
+        let (w, node) = (AgentId::from("t1_w1"), AgentId::from("team_1"));
+        let seen = json!({"agent_id": "t1_lead", "kind": "send", "sender": "t1_w1"});
+        match kernel.state_watch_event(&w, &node, &seen) {
+            Some(std::borrow::Cow::Borrowed(v)) => assert!(std::ptr::eq(v, &seen)),
+            other => panic!("not borrowed: {other:?}"),
+        }
+        let unseen = json!({"agent_id": "t1_lead", "kind": "send", "sender": "t1_w2"});
+        assert!(matches!(
+            kernel.state_watch_event(&w, &node, &unseen),
+            Some(std::borrow::Cow::Owned(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_binary_body_is_one_buffer_from_the_caller_to_the_reply() {
+        // U19: the request body the handler gets, the watcher's mirror and the
+        // reply body are the caller's buffer, never a copy
+        use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
+        struct Back;
+        #[async_trait::async_trait]
+        impl Handler for Back {
+            type Call = sent_verbs::Call;
+            fn man(&self) -> &'static str {
+                "A test stand-in."
+            }
+            fn name(&self) -> &str {
+                "back"
+            }
+            fn verbs(&self) -> &'static [crate::Verb] {
+                sent_verbs::VERBS
+            }
+            fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
+                sent_verbs::dynamic_verbs(agent)
+            }
+            fn record(&self) -> &'static crate::RecordDecl {
+                crate::fixture_record!()
+            }
+            async fn handle(
+                &self,
+                _agent_id: &AgentId,
+                _call: Self::Call,
+                _kernel: &Arc<Kernel>,
+            ) -> Result<Reply, BundleError> {
+                Ok(None)
+            }
+            async fn handle_binary(
+                &self,
+                _agent_id: &AgentId,
+                _call: Self::Call,
+                body: Option<Blob>,
+                _kernel: &Arc<Kernel>,
+            ) -> Result<(Reply, Option<Blob>), BundleError> {
+                let b = body.expect("a body");
+                Ok((Some(json!({"ok": true})), Some(Blob::key("bytes", b.bytes))))
+            }
+        }
+        let mut kernel = Kernel::new();
+        let mut reg = BundleRegistry::new();
+        reg.register("back.tools", Back);
+        kernel.bundles = reg;
+        let kernel = Arc::new(kernel);
+        kernel.register(Agent::new(
+            AgentId::from("b"),
+            Some("back.tools".to_string()),
+            None,
+            Map::new(),
+            Path::new("/tmp/nowhere").join("b"),
+            true,
+        ));
+        kernel.register(make_agent("w"));
+        let mut rx = kernel.ensure_inbox(&AgentId::from("w"));
+        assert!(as_operator(kernel.watch(&AgentId::from("b"), AgentId::from("w")))
+            .await
+            .is_none());
+        let sent = bytes::Bytes::from(vec![7u8; 4096]);
+        let out = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("b"), json!({"type": "ingest"}))
+                .with_binary_key("bytes", sent.clone())],
+        )
+        .await
+        .remove(0);
+        let back = out.body.expect("the reply body");
+        assert_eq!(back.bytes.as_ptr(), sent.as_ptr(), "the reply is the caller's buffer");
+        let mirror = rx.try_recv().expect("mirrored").body.expect("the body");
+        assert_eq!(mirror.bytes.as_ptr(), sent.as_ptr(), "the mirror is the caller's buffer");
+    }
 }

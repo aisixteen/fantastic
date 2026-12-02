@@ -134,7 +134,9 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// THE DISPATCH — the kernel calls this for EVERY call, a request body or not;
     /// python's one `handle`, whose reply dict may hold `bytes` at any key. Raw bytes
     /// flow in BOTH directions, never base64. `header` is the payload with NOTHING at
-    /// the request body's path; `body` is the raw request body AT ITS PATH
+    /// the request body's path, SHARED with the call's other holders (its row, its
+    /// mirrors) — read in place, taken whole only when nothing else holds it;
+    /// `body` is the raw request body AT ITS PATH
     /// ([`crate::outcome::Blob`]), `None` when the call carried none.
     ///
     /// The generated entry parses and checks `header` first; its refusal is the reply
@@ -144,7 +146,7 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     async fn handle_binary(
         &self,
         agent_id: &AgentId,
-        header: Value,
+        header: Arc<Value>,
         body: Option<crate::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<crate::outcome::Blob>), BundleError>;
@@ -235,7 +237,7 @@ impl<T: Handler> Bundle for T {
     async fn handle_binary(
         &self,
         agent_id: &AgentId,
-        header: Value,
+        header: Arc<Value>,
         body: Option<crate::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<crate::outcome::Blob>), BundleError> {
@@ -249,7 +251,7 @@ impl<T: Handler> Bundle for T {
             ));
         };
         let dynamic = Handler::dynamic_verbs(self, &agent);
-        match <T::Call as Parse>::parse(&agent_id.0, &header, &dynamic) {
+        match <T::Call as Parse>::parse_shared(&agent_id.0, header, &dynamic) {
             Err(refused) => Ok((Some(refused), None)),
             Ok(call) => {
                 Handler::handle_binary(self, agent_id, call, body, kernel).await

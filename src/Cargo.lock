@@ -1067,6 +1067,7 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "async-trait",
+ "bytes",
  "cedar-policy",
  "dashmap",
  "fantastic-bundle",

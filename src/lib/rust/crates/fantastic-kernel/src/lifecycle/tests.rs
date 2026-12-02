@@ -2199,7 +2199,7 @@ fn events_of(rx: &mut crate::inbox::InboxReceiver, ty: &str) -> Vec<Value> {
     let mut out = Vec::new();
     while let Some(item) = rx.try_recv() {
         if item.payload["type"] == ty {
-            out.push(item.payload.clone());
+            out.push(item.into_payload());
         }
     }
     out

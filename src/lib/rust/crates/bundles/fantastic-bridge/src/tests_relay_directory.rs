@@ -129,7 +129,7 @@ async fn watch_directory_re_emits_directory_events_on_the_connector_inbox() {
                 .as_str()
                 .is_some_and(|t| t.starts_with("peer_"))
             {
-                seen.push(v.payload);
+                seen.push(v.into_payload());
             }
         }
         seen

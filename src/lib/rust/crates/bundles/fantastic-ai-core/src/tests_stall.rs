@@ -85,13 +85,13 @@ async fn events_until(
     let wait = async {
         loop {
             while let Some(v) = rx.try_recv() {
-                seen.push(v.payload);
+                seen.push(v.into_payload());
             }
             if done(seen) {
                 return true;
             }
             match rx.recv().await {
-                Some(v) => seen.push(v.payload),
+                Some(v) => seen.push(v.into_payload()),
                 None => return done(seen),
             }
         }
@@ -278,7 +278,7 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
     // already, so a second `failed` would be here now
     assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
     while let Some(v) = rx.try_recv() {
-        seen.push(v.payload);
+        seen.push(v.into_payload());
     }
     let dones: Vec<&Value> = seen
         .iter()

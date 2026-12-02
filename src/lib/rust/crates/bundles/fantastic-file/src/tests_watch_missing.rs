@@ -68,7 +68,7 @@ async fn next_changed(
             && item.payload["path"] == path
             && item.payload["kind"] == kind
         {
-            return Some(item.payload);
+            return Some(item.into_payload());
         }
     }
 }

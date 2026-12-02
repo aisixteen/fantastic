@@ -67,6 +67,11 @@ serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision
 # scopes would be silently lost at every item.
 futures-util = "0.3"
 
+# A raw body's bytes (#851): one buffer every hop shares (a clone is a count bump),
+# taken from a `Vec` or from the web stack's own `Bytes` and handed back to hyper
+# without a copy. Already in the tree under tokio/hyper/axum.
+bytes = "1"
+
 # Concurrent maps for kernel.agents + kernel.inboxes.
 dashmap = "6"
 arc-swap = "1"

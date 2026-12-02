@@ -173,7 +173,7 @@ async fn next_where(rx: &mut InboxReceiver, ty: &str, f: impl Fn(&Value) -> bool
     loop {
         let item = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("the canvas said it").expect("its inbox is open");
         if item.payload["type"] == ty && f(&item.payload) {
-            return item.payload;
+            return item.into_payload();
         }
     }
 }

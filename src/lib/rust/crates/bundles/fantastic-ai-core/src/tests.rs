@@ -776,7 +776,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
     for _ in 0..40 {
         while let Some(v) = rx.try_recv() {
-            out.push(v.payload);
+            out.push(v.into_payload());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
         // a status that ENDS the call: done, failed or stalled
@@ -787,7 +787,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
                     .is_some_and(|p| ["done", "failed", "stalled"].contains(&p))
         }) {
             while let Some(v) = rx.try_recv() {
-                out.push(v.payload);
+                out.push(v.into_payload());
             }
             break;
         }
@@ -2674,7 +2674,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
     }
     let mut dones = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p["type"] == json!("status")
             && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
         {
@@ -4171,7 +4171,7 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
 
     let mut seen = Vec::new();
     while let Some(v) = agent_rx.try_recv() {
-        seen.push(v.payload);
+        seen.push(v.into_payload());
     }
     assert_eq!(seen.len(), 1, "the event must reach the agent: {seen:?}");
     for ev in &seen {
@@ -4757,7 +4757,7 @@ async fn context_recall_folds_a_head_longer_than_the_budget() {
     let mut evs = Vec::new();
     while let Some(v) = agent_rx.try_recv() {
         if v.payload["type"] == "context" {
-            evs.push(v.payload);
+            evs.push(v.into_payload());
         }
     }
     assert_eq!(evs.len(), 1, "{evs:?}");
@@ -7595,6 +7595,20 @@ async fn rows_of_owner(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Va
     (pick("rows"), pick("fold_refs"))
 }
 
+/// [`rows_of_owner`] once the delete's purge has landed: the purge is a call of
+/// its own (#795) that nothing waits for, so the store is read until the agent's
+/// rows are gone (a hang guard bounds it; it fails, never passes).
+async fn purged(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Value>) {
+    let guard = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let (rows, folds) = rows_of_owner(kernel, agent).await;
+        if (rows.is_empty() && folds.is_empty()) || tokio::time::Instant::now() > guard {
+            return (rows, folds);
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// Search the store AS `agent` (a re-created id reads the owner's own key).
 async fn search_as(kernel: &Arc<Kernel>, agent: &AgentId, query: &str) -> Value {
     fantastic_kernel::test_support::as_agent(
@@ -7656,7 +7670,7 @@ async fn delete_agent_removes_its_rows_and_index() {
     let out = delete_agent_verb(&kernel, &backend, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
 
-    let (rows, folds) = rows_of_owner(&kernel, &id).await;
+    let (rows, folds) = purged(&kernel, &id).await;
     assert!(rows.is_empty(), "rows survived the delete: {rows:?}");
     assert!(folds.is_empty(), "fold refs survived: {folds:?}");
     // the same id re-created reads its own key: nothing to find
@@ -7687,7 +7701,7 @@ async fn delete_agent_keep_memory_keeps_them() {
     // a plain delete of the second agent purges it, the kept one stays
     let out = delete_agent_verb(&kernel, &other, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
-    let (rows, folds) = rows_of_owner(&kernel, other.as_str()).await;
+    let (rows, folds) = purged(&kernel, other.as_str()).await;
     assert!(rows.is_empty() && folds.is_empty());
     assert_eq!(rows_of_owner(&kernel, kept.as_str()).await.0.len(), 3);
 }

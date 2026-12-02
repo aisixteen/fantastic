@@ -729,7 +729,7 @@ async fn append_emits_one_appended_event_per_new_row() {
     let mut events = Vec::new();
     while let Some(item) = rx.try_recv() {
         if item.payload["type"] == json!("appended") {
-            events.push(item.payload);
+            events.push(item.into_payload());
         }
     }
     let want: Vec<Value> = ids
@@ -772,7 +772,7 @@ async fn prune_and_inject_are_published_on_the_stores_inbox() {
     let mut got = Vec::new();
     while let Some(item) = rx.try_recv() {
         if matches!(item.payload["type"].as_str(), Some("pruned" | "injected")) {
-            got.push(item.payload);
+            got.push(item.into_payload());
         }
     }
     assert_eq!(got, vec![json!({"type": "pruned", "n": 1}), json!({"type": "injected", "rows": 1})]);

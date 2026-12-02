@@ -462,8 +462,8 @@ fn a_failed_pass_keeps_its_class_across_complete() {
     );
 }
 
-/// A live view that takes its time over each token: under it the reader's drop-oldest
-/// inbox overflows.
+/// A live view that takes its time over each token: under it the reader's small
+/// inbox fills, and the stream waits for it.
 struct SlowLive(std::sync::Mutex<String>);
 
 #[async_trait]
@@ -513,8 +513,8 @@ impl Handler for Many {
 }
 
 /// THE ROUTE READS THE SETTLED TEXT, NOT THE STREAM (#795): the provider's `complete`
-/// reply carries the whole answer; a live view so slow that its drop-oldest inbox
-/// overflowed shows less, and the answer read from the settle is still whole.
+/// reply carries the whole answer; a live view so slow that its inbox stays full
+/// lags behind the stream, and the answer read from the settle is still whole.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_route_reads_the_settled_text_not_the_stream() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -522,7 +522,7 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
-    // a tiny inbox: the live view's watch drops the oldest tokens under a slow reader
+    // a tiny inbox: the live view's watch holds the stream back under a slow reader
     k.inbox_bound = 4;
     k.bundles.register("many.tools", Many);
     let k = Arc::new(k);
@@ -565,7 +565,8 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
     want.push_str("<call name=\"done\"></call>");
     assert_eq!(whole, want, "the settle's text is the whole answer");
     let shown = live.0.lock().unwrap().clone();
-    assert!(shown.len() < want.len(), "the live view dropped tokens: {} of {}", shown.len(), want.len());
+    // the live view lost nothing: what it showed so far is the answer's head
+    assert!(want.starts_with(&shown), "the live view skipped tokens: {shown}");
 }
 
 /// THE CHAT'S ONE WATCH (#795): a chat watches its provider once, at its first request,

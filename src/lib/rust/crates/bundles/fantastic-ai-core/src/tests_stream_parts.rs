@@ -331,7 +331,7 @@ fn drain_parts(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
             .and_then(Value::as_str)
             .is_some_and(|t| t.starts_with("part_"))
         {
-            out.push(v.payload);
+            out.push(v.into_payload());
         }
     }
     out

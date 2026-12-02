@@ -74,7 +74,7 @@ struct Outcome {
 fn last_end(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Value {
     let mut ends = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p["type"] == json!("status")
             && ["done", "failed"]
                 .contains(&p["phase"].as_str().unwrap_or_default())
@@ -132,7 +132,7 @@ async fn run_chain(tag: &str, model: Option<&str>, passes: Vec<Vec<ScriptEvent>>
     tokio::time::sleep(Duration::from_millis(400)).await;
     let mut ends = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p["type"] == json!("status")
             && ["done", "failed"]
                 .contains(&p["phase"].as_str().unwrap_or_default())

@@ -215,7 +215,7 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
             async move {
             match step? {
                 Step::Yield(m, buf) => Some((
-                    Ok::<Vec<u8>, std::io::Error>(buf),
+                    Ok::<fantastic_kernel::Bytes, std::io::Error>(buf),
                     (Some(Step::Next(m)), kernel, target, path, web),
                 )),
                 Step::Next(m) => {
@@ -246,7 +246,7 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
 /// Where the file proxy's generator stands: a chunk to hand over, or the reply
 /// it came in (whose `eof`/`next_offset` decide what follows).
 enum Step {
-    Yield(Value, Vec<u8>),
+    Yield(Value, fantastic_kernel::Bytes),
     Next(Value),
 }
 
@@ -261,7 +261,7 @@ async fn read_chunk(
     target: &AgentId,
     path: &str,
     offset: Value,
-) -> (Value, Option<Vec<u8>>) {
+) -> (Value, Option<fantastic_kernel::Bytes>) {
     let item = Item::new(
         web.clone(),
         json!({
@@ -488,7 +488,7 @@ async fn rest_post(
 /// `{type: "settle", re: <pid>, status, data}` (a reply body rides as a binary
 /// event, at its slot of `data`); a client watches the leg (over its ws face) and
 /// reads it there. Emitted QUIET: the settle reaches the leg's watchers and not the
-/// state stream. It rides the leg's drop-oldest inbox, and every watcher of the leg
+/// state stream. It rides the leg's inbox (a full one makes it wait), and every watcher of the leg
 /// sees it (the owner's accepted caveat).
 async fn rest_call(state: &AppState, owner: &AgentId, hand: Value, body: Option<Blob>) -> Response {
     let (kernel, leg) = (Arc::clone(&state.kernel), owner.clone());

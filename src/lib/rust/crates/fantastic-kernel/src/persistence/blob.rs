@@ -198,7 +198,9 @@ pub async fn load_blob(
         if reply.get("error").is_some() {
             break;
         }
-        chunks.extend_from_slice(&body.unwrap_or_default());
+        if let Some(b) = body {
+            chunks.extend_from_slice(&b);
+        }
         if reply.get("eof").and_then(Value::as_bool).unwrap_or(false) {
             return Ok(decoded_blob(&name, chunks));
         }

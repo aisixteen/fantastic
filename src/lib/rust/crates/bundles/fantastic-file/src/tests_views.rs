@@ -210,7 +210,7 @@ async fn events_for(rx: &mut fantastic_kernel::inbox::InboxReceiver, secs: u64) 
     let mut out = Vec::new();
     let end = tokio::time::Instant::now() + Duration::from_secs(secs);
     while let Ok(Some(item)) = tokio::time::timeout_at(end, rx.recv()).await {
-        out.push(item.payload);
+        out.push(item.into_payload());
     }
     out
 }
@@ -582,7 +582,7 @@ async fn binary_as(
     )
     .await
     .remove(0);
-    (out.result, out.body.map(|b| b.bytes))
+    (out.result, out.body.map(|b| b.bytes.to_vec()))
 }
 
 #[tokio::test]

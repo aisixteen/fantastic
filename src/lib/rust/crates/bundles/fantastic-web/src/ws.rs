@@ -640,10 +640,10 @@ pub(crate) async fn ws_loop(
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
             // An answer to one of the host's calls INTO a dialing kernel — never gated:
             // it only settles a call this leg itself sent.
-            "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
+            "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body).await,
             // An event a kernel's leg streams for an agent the host watches —
             // never gated: it only answers a watch this leg itself sent.
-            "event" => peer.event(&kernel, &frame, inbound.body),
+            "event" => peer.event(&kernel, &frame, inbound.body).await,
             "emit" => {
                 if !matches!(gate_leg(&kernel, &leg, "emit", &env), Decision::Allow) {
                     continue;
@@ -1163,8 +1163,10 @@ impl Conn {
                 // THE PER-WATCHER CUT: only the events of the node's
                 // subtree the leg covers, a sender it cannot see as
                 // `null`.
-                let Some(Value::Object(ev)) =
-                    kernel_for_cb.state_watch_event(&leg_for_cb, &node, event)
+                // the frame is built anew either way: the cut is taken owned
+                let Some(Value::Object(ev)) = kernel_for_cb
+                    .state_watch_event(&leg_for_cb, &node, event)
+                    .map(std::borrow::Cow::into_owned)
                 else {
                     return;
                 };

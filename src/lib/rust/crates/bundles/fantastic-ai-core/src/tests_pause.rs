@@ -364,7 +364,7 @@ async fn status_has_no_paused_field() {
 fn phases(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<String> {
     let mut out = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p.get("type").and_then(Value::as_str) == Some("status") {
             if let Some(ph) = p.get("phase").and_then(Value::as_str) {
                 out.push(ph.to_string());

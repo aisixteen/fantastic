@@ -94,7 +94,7 @@ impl fantastic_kernel::Handler for BinEcho {
         self.0.lock().unwrap().push(json!({
             "header": header,
             "path": body.as_ref().map(|b| fantastic_bundle::path::steps_value(&b.path)),
-            "bytes": body.as_ref().map(|b| b.bytes.clone()),
+            "bytes": body.as_ref().map(|b| b.bytes.to_vec()),
         }));
         let back = fantastic_kernel::body_at(body.as_ref(), "a.b")
             .unwrap_or_default()

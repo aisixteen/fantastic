@@ -65,7 +65,7 @@ async fn next_changed(
         let left = deadline.checked_duration_since(tokio::time::Instant::now())?;
         let item = tokio::time::timeout(left, rx.recv()).await.ok()??;
         if item.payload["type"] == "changed" && item.payload["path"] == path {
-            return Some(item.payload);
+            return Some(item.into_payload());
         }
     }
 }

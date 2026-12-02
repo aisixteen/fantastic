@@ -101,7 +101,7 @@ async fn next_of(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> V
         assert!(tokio::time::Instant::now() < deadline, "no {ty}");
         if let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
             if item.payload["type"] == ty {
-                return item.payload;
+                return item.into_payload();
             }
         }
     }
@@ -665,7 +665,18 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
     let Some(py) = python() else { return };
     let tmp = TempDir::new().unwrap();
     let k = kernel_with(&tmp, id, json!({})).await;
-    let mut rx = k.ensure_inbox(&AgentId::from(id));
+    // the viewer READS ALL ALONG, as a socket's drain does: a full inbox holds
+    // its senders (the probes below included), so a reader that only reads at
+    // the end would hold the very calls it makes
+    let mut inbox = k.ensure_inbox(&AgentId::from(id));
+    let (otx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(item) = inbox.recv().await {
+            if otx.send(item).is_err() {
+                break;
+            }
+        }
+    });
     let spawn = tokio::time::Instant::now();
     let r = start_call(&k, id, json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", program],
                "pty": {"cols": 80, "rows": 24}}))
@@ -709,7 +720,16 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
         "{st}; {ev}"
     );
     // the rest of the flood (under HIGH) arrives with no further ack
-    output_until(&mut rx, |t| t.contains("DONE")).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let mut text = String::new();
+    while !text.contains("DONE") {
+        assert!(tokio::time::Instant::now() < deadline, "timed out; got {text:?}");
+        if let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+            if item.payload["type"] == "output" {
+                text.push_str(item.payload["data"].as_str().unwrap_or(""));
+            }
+        }
+    }
     call(
         &k,
         id,

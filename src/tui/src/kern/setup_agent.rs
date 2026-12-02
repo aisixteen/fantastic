@@ -366,7 +366,7 @@ mod tests {
             std::path::PathBuf::new(),
             false,
         ));
-        fantastic_kernel::Bundle::handle_binary(&SetupBundle, &AgentId::from("setup"), payload, None, &kernel)
+        fantastic_kernel::Bundle::handle_binary(&SetupBundle, &AgentId::from("setup"), Arc::new(payload), None, &kernel)
             .await
             .unwrap()
             .0
