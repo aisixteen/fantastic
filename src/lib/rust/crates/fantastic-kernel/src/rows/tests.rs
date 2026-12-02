@@ -123,3 +123,20 @@ async fn a_dropped_tail_is_pruned() {
     let _ = s.put(&aid("a"), row("call")).unwrap();
     assert_eq!(s.tail_count(), 0, "a consumer that stopped is dropped");
 }
+
+#[tokio::test]
+async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
+    let s = RowStore::new();
+    let mut tail = s.subscribe(0);
+    let ids: Vec<i64> = (0..5).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
+    for id in &ids {
+        s.remove(*id);
+    }
+    let mut got = Vec::new();
+    for _ in 0..5 {
+        let (id, r) = tail.recv_row().await.unwrap();
+        assert_eq!(r.get("id").and_then(|v| v.as_i64()), Some(id));
+        got.push(id);
+    }
+    assert_eq!(got, ids, "N appended, flushed, then drained: N rows");
+}
