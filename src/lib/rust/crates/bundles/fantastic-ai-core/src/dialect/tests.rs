@@ -68,3 +68,28 @@ fn a_model_id_picks_its_dialect() {
         assert_eq!(for_model(model).id, id, "{model}");
     }
 }
+
+/// THE REVERSE: the text a dialect renders, parsed and rendered again, is the very text
+/// (history shown to the model is stable however often it is re-rendered).
+#[test]
+fn every_dialect_round_trips_its_own_text() {
+    let mut models: Vec<&str> = DIALECTS.iter().map(|(_, frags, _)| frags[0]).collect();
+    models.push("some-unknown-model");
+    let mut bad = vec![];
+    for m in models {
+        let d = for_model(m);
+        for (label, calls) in corpus() {
+            let r = (d.render)(&calls).and_then(|t1| {
+                let (_, back) = (d.parse)(&t1)?;
+                let t2 = (d.render)(&back)?;
+                Ok((t1, t2))
+            });
+            match r {
+                Ok((t1, t2)) if t1 == t2 => {}
+                Ok((t1, t2)) => bad.push(format!("{} [{label}]: text changed\n  1: {}\n  2: {}", d.id, t1.chars().take(200).collect::<String>(), t2.chars().take(200).collect::<String>())),
+                Err(e) => bad.push(format!("{} [{label}]: {e}", d.id)),
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+}
