@@ -121,6 +121,13 @@ impl Passes {
         self.inner.st.lock().expect("passes").ends
     }
 
+    /// A receiver woken on every pass phase this follower takes: a wait on it moves
+    /// on the moment a pass starts or ends.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.inner.changed.subscribe()
+    }
+
     /// The last pass phase seen.
     #[must_use]
     pub fn phase(&self) -> Option<String> {
@@ -633,6 +640,7 @@ mod tests {
         assert_eq!((p.starts(), p.ends()), (2, 2));
     }
 
+    // The feeder's sleeps ARE the subject: `quiet` measures a grace with no event.
     #[tokio::test]
     async fn quiet_waits_for_an_end_then_a_grace_with_no_new_start() {
         let p = Passes::new();

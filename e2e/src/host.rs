@@ -474,6 +474,33 @@ impl HostKernel {
         Ok(true)
     }
 
+    /// Every execution row minted before this call is IN the kernel's memory store.
+    /// The kernel's flusher writes rows in order, one batch per wake: a marker call's
+    /// own row landing proves every row before it landed too. So the wait ends on the
+    /// marker's row, never on a beat; `bound` is the failure guard. `false` when the
+    /// marker never landed within it.
+    ///
+    /// # Errors
+    /// A transport failure.
+    pub async fn flushed(&self, bound: Duration) -> Result<bool> {
+        let end = tokio::time::Instant::now() + bound;
+        let ack = self.post(MEMORY, json!({"type": "dump"}), &Call { timeout: Some(bound), ..Call::default() }).await?;
+        let Some(marker) = ack["pid"].as_i64() else {
+            return Err(format!("flushed: the marker call was refused: {ack}").into());
+        };
+        let left = || end.saturating_duration_since(tokio::time::Instant::now());
+        self.settles().await?.wait(&ack["pid"], left()).await?;
+        // each dump is itself a new row, so it wakes the flusher: the marker lands
+        // on the next batch, and every dump's own settle paces the loop
+        while !left().is_zero() {
+            let d = self.send_timeout(MEMORY, json!({"type": "dump"}), left()).await?;
+            if d["tables"]["rows"].as_array().into_iter().flatten().any(|r| r["row"]["id"].as_i64() == Some(marker)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// `aid`'s RECORD as the kernel keeps it: its `agent.yaml` in the state folder
     /// (the operator's view). `{}` when there is none.
     ///

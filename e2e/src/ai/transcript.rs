@@ -22,9 +22,11 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A store dump more often than this only burns requests: the drive loop ticks twice a
-/// second.
-pub const POLL_EVERY: Duration = Duration::from_secs(1);
+/// The unforced read's guard: a pass's END EVENT forces the read of its row (the
+/// drive loop), so this cadence only catches a pass whose events were never seen. A
+/// dump reads the whole store: reading it on a timer is load the run puts on the kernel
+/// under test.
+pub const POLL_EVERY: Duration = Duration::from_secs(5);
 /// A poll is a status check, not the work: past this it counts as no new pass.
 pub const POLL_BOUND: Duration = Duration::from_secs(30);
 

@@ -241,7 +241,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     // 5 · resend + drop; the resend's reply reaches the lead once
     passes_at_least(lead_m, seen_l + 3, Duration::from_secs(NAP + 30)).await;
     settle(hk, c, NAP + 30, "the passes settle (no AI task left in `ps`)").await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let after: Vec<String> = lead_m.passes().iter().skip(seen_l).map(last_user).collect();
     let back = after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>") && !u.contains("<error>")).count();
     c.need(
@@ -299,7 +299,8 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     let pid2 = note.unwrap_or_else(|| "?".into());
     pid_cell.lock().expect("state").0 = Some(pid2.clone());
     settle(hk, c, NAP + 30, "part 2: the passes settle before the restart").await?;
-    tokio::time::sleep(Duration::from_millis(1500)).await; // the flusher writes the rows a beat after they are made
+    // the rows are in the store before the kill: the flusher's own marker says so, not a beat
+    c.need(hk.flushed(Duration::from_secs(10)).await?, "the rows are flushed before the restart");
 
     // 7 · the kernel is stopped and a new one booted on the same folder
     let old_pid = hk.pid();
@@ -318,7 +319,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     })
     .await?;
     settle(hk, c, NAP + 30, "part 2: the passes settle after the restart").await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let l_after: Vec<String> = lead_m.passes().iter().skip(seen_l).map(last_user).collect();
     let seen = l_after.iter().any(|u| u.contains("timed_out") && u.contains(&pid2));
     c.need(

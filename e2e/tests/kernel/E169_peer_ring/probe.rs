@@ -261,7 +261,8 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     c.need(ack["accepted"] == true, format!("the last message is acked: {}", cut(&ack.to_string(), 200)));
     let held = until_msg("B's held request", 60, || async { Ok(hold.holding.load(Ordering::SeqCst)) }).await?;
     c.need(held, "B's model holds the request (it is out)");
-    tokio::time::sleep(Duration::from_millis(1500)).await; // the flusher writes the rows a beat after they are made
+    // the rows are in the store before the kill: the flusher's own marker says so, not a beat
+    c.need(hk.flushed(Duration::from_secs(10)).await?, "the rows are flushed before the kill");
     let before_kill: Vec<usize> = ["ring_a", "ring_c"].iter().map(|p| passes(mock(p)).len()).collect();
     let dead = kill_group_and_wait(&hk).await;
     c.need(dead, "the first kernel process is killed");
@@ -287,7 +288,7 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     c.need(ok, "after the restart, B's pass re-runs over the message it never answered");
     let ok = until_msg("the agents to settle", 60, || async { hk.quiet(&PEERS).await }).await?;
     c.need(ok, "nothing of the peers is left in `ps`");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let later: Vec<String> = passes(mock("ring_b"))
         .iter()
         .skip(n_b)

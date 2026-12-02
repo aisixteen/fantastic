@@ -18,6 +18,10 @@ use crate::Result;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+/// The guard on a pass end's flush wait: the flusher writes the pass's row a moment
+/// after the end ([`HostKernel::flushed`] ends on its marker row, not on this bound).
+const FLUSH_GUARD: Duration = Duration::from_secs(5);
+
 /// What [`drive`] takes beyond the task.
 #[derive(Debug, Clone)]
 pub struct DriveOpts<'a> {
@@ -94,9 +98,27 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
     let mut held_at: Option<Instant> = None;
     let mut held_since: Option<Instant> = None;
     let mut ender = ChainEnd::new(&aid, Some(conn.pass_watch.clone()));
+    // EVENT-DRIVEN: the loop wakes on the AI's next pass phase (its `status` events);
+    // TICK is only the grain of the idle clock, whose rules count seconds with NO event.
+    let mut phases = conn.pass_watch.subscribe();
+    phases.borrow_and_update();
+    let mut ends_read = conn.pass_watch.ends();
+    let mut woke = Instant::now();
     while idle < limits.idle {
-        tokio::time::sleep(Duration::from_secs_f64(TICK)).await;
-        conn.transcript.refresh(k, false).await?;
+        let _ = tokio::time::timeout(Duration::from_secs_f64(TICK), phases.changed()).await;
+        // seen BEFORE the read: a phase landing during the read below wakes the next wait
+        phases.borrow_and_update();
+        let slept = woke.elapsed().as_secs_f64();
+        woke = Instant::now();
+        // A PASS ENDED: its row lands a beat after the end. Wait on the flusher's marker
+        // (every row minted before it is in the store), then read the store ONCE.
+        let ends = conn.pass_watch.ends();
+        let force = ends > ends_read;
+        if force {
+            ends_read = ends;
+            k.flushed(FLUSH_GUARD).await?;
+        }
+        conn.transcript.refresh(k, force).await?;
         let calls = distinct_calls(&conn.transcript.transcript);
         let n = conn.transcript.n;
         if Some(calls) != seen_calls {
@@ -166,7 +188,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
             idle = 0.0;
             held_since = None;
         } else {
-            idle += TICK;
+            idle += slept;
         }
         if idle >= limits.idle && capped.is_empty() {
             // AN IN-FLIGHT GENERATION IS NOT IDLE: a long first pass (a cold model, a

@@ -180,8 +180,8 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     c.need(!fantastic_e2e::value::truthy(&r["error"]), format!("the worker takes the task: {}", cut(&r.to_string(), 200)));
     c.need(!asked(lead_m, &format!("QUESTION-{token}"), 30).await.is_empty(),
            "the lead reads the worker's message in a pass of its own while its job runs");
-    // the flusher writes the call rows a beat after they are made
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // the call rows are in the store before the kill: the flusher's own marker says so, not a beat
+    c.need(hk.flushed(Duration::from_secs(10)).await?, "the first life's rows are flushed before the kill");
 
     // 3 · KILL the kernel; a new one on the same folder
     let dead = kill_group_and_wait(hk).await;
@@ -215,7 +215,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     // THE RECORDS (the `ledger` verb is scoped to its caller, here the `rest` leg): the
     // kernel's own rows in the store hold a `settle` for both cut calls, `cancelled` with
     // the restart's error, and every call of the first life has its settle
-    tokio::time::sleep(Duration::from_secs(1)).await; // the flusher writes a beat after the start
+    c.need(hk.flushed(Duration::from_secs(10)).await?, "the second life's rows are flushed before the read"); // the marker, not a beat
     let dump = hk.send("memory", json!({"type": "dump"})).await?;
     let krows: Vec<Value> = dump["tables"]["rows"]
         .as_array()

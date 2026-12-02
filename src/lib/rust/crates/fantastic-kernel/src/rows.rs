@@ -108,8 +108,18 @@ impl RowStore {
     /// absent, accept a PRE-MINTED unused one, refuse anything else — the kernel is
     /// the only allocator. Returns `(id, new_bound)` like [`Self::mint`].
     pub(crate) fn put(&self, agent: &AgentId, row: Row) -> Result<(i64, Option<i64>), String> {
+        // The row is completed OUTSIDE the lock, in the order a stored row keeps:
+        // its own keys, then `id` (where it already stood, else last), `agent`,
+        // `ts`. Only the id is set under the lock.
+        let given = row.get("id").cloned();
+        let mut stored = row;
+        stored.insert("id".to_string(), Value::Null);
+        stored.insert("agent".to_string(), Value::from(agent.0.clone()));
+        stored
+            .entry("ts".to_string())
+            .or_insert_with(|| Value::from(now_secs()));
         let mut inner = self.lock();
-        let (rid, bound) = match row.get("id") {
+        let (rid, bound) = match given.as_ref() {
             None | Some(Value::Null) => mint_locked(&mut inner),
             Some(v) => {
                 let n = v.as_i64().filter(|_| !v.is_boolean());
@@ -125,12 +135,7 @@ impl RowStore {
                 }
             }
         };
-        let mut stored = row;
         stored.insert("id".to_string(), Value::from(rid));
-        stored.insert("agent".to_string(), Value::from(agent.0.clone()));
-        stored
-            .entry("ts".to_string())
-            .or_insert_with(|| Value::from(now_secs()));
         // A DROPPED TAIL LEAVES A DEAD SENDER. Python removes the queue in the
         // generator's `finally`; here the receiver's drop closes the channel and
         // the next append prunes it.
@@ -149,6 +154,19 @@ impl RowStore {
     #[must_use]
     pub fn all(&self) -> Vec<Row> {
         self.lock().rows.values().cloned().collect()
+    }
+
+    /// Every row still in RAM with its id, oldest first, under one lock.
+    #[must_use]
+    pub(crate) fn snapshot(&self) -> Vec<(i64, Row)> {
+        self.lock().rows.iter().map(|(id, r)| (*id, r.clone())).collect()
+    }
+
+    /// Drop the rows of `ids` (they were flushed), under one lock: the ones that
+    /// were held.
+    pub(crate) fn remove_many(&self, ids: &[i64]) -> Vec<Row> {
+        let mut inner = self.lock();
+        ids.iter().filter_map(|id| inner.rows.remove(id)).collect()
     }
 
     /// Every id still in RAM, ascending.

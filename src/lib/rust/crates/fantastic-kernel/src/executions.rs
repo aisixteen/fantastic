@@ -159,22 +159,32 @@ impl Kernel {
     /// kernel is the only allocator. Bookkeeping from above, never gated. Wakes
     /// the flusher. Returns the id.
     pub fn rows_put(&self, agent: &AgentId, row: Row) -> Result<i64, String> {
-        let mut digest = Map::new();
-        digest.insert("id".into(), Value::Null);
-        digest.insert(
-            "kind".into(),
-            row.get("kind").cloned().unwrap_or(Value::Null),
-        );
-        for k in ROW_EVENT_KEYS {
-            if let Some(v) = row.get(k) {
-                digest.insert(k.to_string(), v.clone());
+        // the row event is built only when a tap would read it
+        let digest = self.state_wanted().then(|| {
+            let mut digest = Map::new();
+            digest.insert("id".into(), Value::Null);
+            digest.insert(
+                "kind".into(),
+                row.get("kind").cloned().unwrap_or(Value::Null),
+            );
+            for k in ROW_EVENT_KEYS {
+                if let Some(v) = row.get(k) {
+                    digest.insert(k.to_string(), v.clone());
+                }
             }
-        }
+            digest
+        });
         let (rid, bound) = self.rows.put(agent, row)?;
         self.persist_bound(bound);
         self.exec.wake.notify_one();
-        digest.insert("id".into(), json!(rid));
-        self.publish_state(&json!({"agent_id": agent.as_str(), "kind": "row", "row": digest}));
+        if let Some(mut digest) = digest {
+            digest.insert("id".into(), Value::from(rid));
+            let mut ev = Map::new();
+            ev.insert("agent_id".into(), Value::from(agent.as_str()));
+            ev.insert("kind".into(), Value::from("row"));
+            ev.insert("row".into(), Value::Object(digest));
+            self.publish_state(&Value::Object(ev));
+        }
         Ok(rid)
     }
 
@@ -399,20 +409,19 @@ impl Kernel {
             });
         };
         let guard = self.exec.lock.lock().await;
-        let ids = self.rows.ids();
-        if ids.is_empty() {
+        let held = self.rows.snapshot();
+        if held.is_empty() {
             return json!({"flushed": 0});
         }
+        let ids: Vec<i64> = held.iter().map(|(id, _)| *id).collect();
         // Nothing of this flush is published — its own id mint (and an id-block
         // reservation it crosses) included.
         let fid = crate::send::STATE_QUIET.sync_scope(true, || self.mint_id());
-        let mut kinds: HashMap<i64, Option<String>> = HashMap::new();
+        let mut calls = 0;
         let mut batch: Vec<Value> = Vec::with_capacity(ids.len() + 1);
-        for i in &ids {
-            if let Some(r) = self.rows.get_one(*i) {
-                kinds.insert(*i, kind_of(&r).map(str::to_string));
-                batch.push(Value::Object(r));
-            }
+        for (_, r) in held {
+            calls += usize::from(kind_of(&r) == Some("call"));
+            batch.push(Value::Object(r));
         }
         let mut flush = Map::new();
         flush.insert("id".to_string(), Value::from(fid));
@@ -441,22 +450,15 @@ impl Kernel {
             );
             return json!({"flushed": 0, "error": out.result});
         }
-        for i in &ids {
-            let Some(r) = self.rows.remove(*i) else {
-                continue;
-            };
-            if kind_of(&r) == Some("settle") {
-                if let Some(parent) = r.get("parent").and_then(Value::as_i64) {
-                    if self.ledger.is_done(parent) {
-                        self.ledger.forget(parent);
-                    }
-                }
-            }
-        }
-        let calls = ids
+        // a settled execution whose settle row landed leaves the ledger
+        let settled: Vec<i64> = self
+            .rows
+            .remove_many(&ids)
             .iter()
-            .filter(|i| kinds.get(i).and_then(Option::as_deref) == Some("call"))
-            .count();
+            .filter(|r| kind_of(r) == Some("settle"))
+            .filter_map(|r| r.get("parent").and_then(Value::as_i64))
+            .collect();
+        self.ledger.forget_done(settled);
         let over = {
             let mut st = self.exec.lock();
             st.stored_calls += calls;

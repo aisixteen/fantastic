@@ -47,7 +47,12 @@ pub type StateSubscriber = Arc<dyn Fn(&Value, Option<&crate::outcome::Blob>) + S
 /// The registry of state taps. Agent lifecycle + traffic telemetry only:
 /// conversation rows are NOT on it — the kernel holds none; an AI agent announces
 /// its own rows to its watchers (`watch`, gated by that agent).
-pub(crate) type StateSubs = RwLock<Vec<(SubscriberToken, StateSubscriber)>>;
+/// Each tap with whether it reads EVERY event (`true`) or the lifecycle kinds
+/// alone ([`LIFECYCLE_KINDS`], [`Kernel::add_lifecycle_subscriber`]).
+pub(crate) type StateSubs = RwLock<Vec<(SubscriberToken, StateSubscriber, bool)>>;
+
+/// The kinds of the tree's own changes: what a lifecycle tap reads.
+const LIFECYCLE_KINDS: [&str; 3] = ["added", "updated", "removed"];
 
 /// [`Kernel::publish_state_with_body`]'s body, against the bare registry.
 ///
@@ -69,8 +74,18 @@ pub(crate) fn publish_state_to(
         if subs.is_empty() || crate::send::state_quiet() {
             return;
         }
-        subs.iter().map(|(_token, cb)| Arc::clone(cb)).collect()
+        let lifecycle = event
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| LIFECYCLE_KINDS.contains(&k));
+        subs.iter()
+            .filter(|(_token, _cb, every)| *every || lifecycle)
+            .map(|(_token, cb, _every)| Arc::clone(cb))
+            .collect()
     };
+    if subs.is_empty() {
+        return;
+    }
     let mut stamped = match event {
         Value::Object(m) => m.clone(),
         other => {
@@ -136,6 +151,10 @@ pub struct Kernel {
     /// Active state-event taps (telemetry, debugging). Keyed by token
     /// for clean detach.
     state_subscribers: Arc<StateSubs>,
+    /// How many taps [`Self::state_subscribers`] holds that read EVERY event, read
+    /// without its lock: an event nobody would receive is never built
+    /// ([`Self::state_wanted`]).
+    state_taps: std::sync::atomic::AtomicUsize,
     /// Monotonic counter for [`SubscriberToken`].
     next_subscriber: AtomicU64,
     /// Compile-time bundle registry — caller fills before bootstrap.
@@ -266,6 +285,7 @@ impl Kernel {
             agent_order: RwLock::new(Vec::new()),
             inboxes: DashMap::new(),
             state_subscribers,
+            state_taps: std::sync::atomic::AtomicUsize::new(0),
             next_subscriber: AtomicU64::new(1),
             bundles: BundleRegistry::new(),
             root: ArcSwapOption::const_empty(),
@@ -799,9 +819,9 @@ impl Kernel {
                 order.push(agent.id.clone());
             }
         }
-        self.agents.insert(agent.id.clone(), agent);
+        let replaced = self.agents.insert(agent.id.clone(), Arc::clone(&agent)).is_some();
         let mut ix = self.authz.write().expect("authz index poisoned");
-        ix.entities_dirty = true;
+        self.index_agent(&mut ix, &agent, replaced);
         ix.cands.clear();
     }
 
@@ -874,7 +894,8 @@ impl Kernel {
             .expect("agent order poisoned")
             .retain(|a| a != id);
         let mut ix = self.authz.write().expect("authz index poisoned");
-        ix.entities_dirty = true;
+        ix.ents.remove(id);
+        ix.forget_decisions();
         ix.cands.clear();
         ix.per.remove(id);
         ix.written.remove(id);
@@ -955,6 +976,14 @@ impl Kernel {
         self.publish_state_with_body(event, None);
     }
 
+    /// Would a state event that is no lifecycle change (traffic, a row, a drain)
+    /// published now reach anyone: a tap that reads every event is registered and
+    /// this is not the kernel's own silent flush. A hot path builds its event only
+    /// when it would — no subscribers, no work at all.
+    pub(crate) fn state_wanted(&self) -> bool {
+        self.state_taps.load(Ordering::Acquire) > 0 && !crate::send::state_quiet()
+    }
+
     /// [`Self::publish_state`] for a traffic event whose payload carried bytes:
     /// the raw body travels beside the event so a tap can rebuild the binary
     /// frame python sends.
@@ -965,11 +994,22 @@ impl Kernel {
     /// Register a state-event tap. Returns a token the caller can
     /// pass to [`Self::remove_state_subscriber`] to detach.
     pub fn add_state_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
+        self.subscribe_state(cb, true)
+    }
+
+    /// A tap of the tree's own changes alone: the `added`, `updated` and `removed`
+    /// events ([`LIFECYCLE_KINDS`]). The root loader's record writer reads nothing
+    /// else, so traffic is never built for it.
+    pub(crate) fn add_lifecycle_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
+        self.subscribe_state(cb, false)
+    }
+
+    fn subscribe_state(&self, cb: StateSubscriber, every: bool) -> SubscriberToken {
         let token = SubscriberToken(self.next_subscriber.fetch_add(1, Ordering::SeqCst));
-        self.state_subscribers
-            .write()
-            .expect("state subs poisoned")
-            .push((token, cb));
+        let mut subs = self.state_subscribers.write().expect("state subs poisoned");
+        subs.push((token, cb, every));
+        self.state_taps
+            .store(subs.iter().filter(|s| s.2).count(), Ordering::Release);
         token
     }
 
@@ -1018,10 +1058,10 @@ impl Kernel {
     /// Detach a previously-registered subscriber. No-op if `token`
     /// isn't (or no longer is) registered.
     pub fn remove_state_subscriber(&self, token: SubscriberToken) {
-        self.state_subscribers
-            .write()
-            .expect("state subs poisoned")
-            .retain(|(t, _)| *t != token);
+        let mut subs = self.state_subscribers.write().expect("state subs poisoned");
+        subs.retain(|(t, _, _)| *t != token);
+        self.state_taps
+            .store(subs.iter().filter(|s| s.2).count(), Ordering::Release);
     }
 
     // ── save / load — the foundation primitive both storage modes share ──

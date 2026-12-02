@@ -174,7 +174,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, ATTEMPTS, B90).await;
     c.need(idle(hk, &[AI, BOSS], B90).await?, "A: the chains settle");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let passes = m.passes();
     c.need(passes.len() == ATTEMPTS, format!("A: exactly {ATTEMPTS} requests, none after the harness stop: {}", passes.len()));
     c.need(reasked(&passes, 0, ATTEMPTS),
@@ -209,7 +209,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(!truthy(&out["error"]), format!("B: the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, 30, B90).await;
     c.need(idle(hk, &[AI, BOSS], B90).await?, "B: the chain settles");
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let passes = m.passes();
     c.need(passes.len() == 30, format!("B: exactly 30 requests (10 passes of 3 attempts): {}", passes.len()));
     c.need((0..10).all(|k| reasked(&passes, 3 * k, 3)), "B: in each pass requests 2-3 are re-asks of its first request");

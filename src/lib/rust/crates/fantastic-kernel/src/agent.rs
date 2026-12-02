@@ -6,11 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tokio::sync::RwLock;
 
 /// Stable identifier for an agent (newtype around `String`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -72,7 +70,7 @@ pub struct AgentRecord {
 /// The recursive substrate node.
 ///
 /// Stable across the substrate; reads are lock-free for hot paths
-/// (children, watcher_ids guarded by tokio RwLock; meta + record by
+/// (children by std RwLock, watchers a swapped snapshot; meta + record by
 /// std::sync::RwLock to keep them sync). Lifecycle methods land with
 /// sub-phase B (`send.rs`, `lifecycle.rs`).
 pub struct Agent {
@@ -94,9 +92,9 @@ pub struct Agent {
     /// small and no site looks one up by key.
     pub(crate) children: std::sync::RwLock<Vec<Arc<Agent>>>,
     /// Synthetic ids (browser clients) + agent ids currently watching
-    /// this agent's inbox. Updated by `watch` / `unwatch` in sub-phase B.
-    #[allow(dead_code)]
-    pub(crate) watcher_ids: RwLock<HashSet<AgentId>>,
+    /// this agent's inbox, each once, in the order they came. A SNAPSHOT swapped
+    /// whole by `watch` / `unwatch`: the fanout reads it without a lock or a copy.
+    watcher_ids: arc_swap::ArcSwap<Vec<AgentId>>,
     /// Where this agent's `agent.yaml` + `agents/` dir lives on disk.
     pub root_path: PathBuf,
     /// Skip disk writes when true (cli, repl, in-test fixtures).
@@ -142,7 +140,7 @@ impl Agent {
             parent_id,
             meta: std::sync::RwLock::new(meta),
             children: std::sync::RwLock::new(Vec::new()),
-            watcher_ids: RwLock::new(HashSet::new()),
+            watcher_ids: arc_swap::ArcSwap::from_pointee(Vec::new()),
             root_path,
             ephemeral,
             in_flight: std::sync::atomic::AtomicI64::new(0),
@@ -160,12 +158,33 @@ impl Agent {
             parent_id: None,
             meta: std::sync::RwLock::new(crate::peers::remote_meta()),
             children: std::sync::RwLock::new(Vec::new()),
-            watcher_ids: RwLock::new(HashSet::new()),
+            watcher_ids: arc_swap::ArcSwap::from_pointee(Vec::new()),
             root_path: PathBuf::new(),
             ephemeral: true,
             in_flight: std::sync::atomic::AtomicI64::new(0),
             remote: Some(remote),
         })
+    }
+
+    /// Who watches this agent's inbox now (a snapshot).
+    pub(crate) fn watchers(&self) -> Arc<Vec<AgentId>> {
+        self.watcher_ids.load_full()
+    }
+
+    /// Add `id` to the watchers (once).
+    pub(crate) fn add_watcher(&self, id: &AgentId) {
+        self.watcher_ids.rcu(|ws| {
+            let mut ws = Vec::clone(ws);
+            if !ws.contains(id) {
+                ws.push(id.clone());
+            }
+            ws
+        });
+    }
+
+    /// Drop `id` from the watchers.
+    pub(crate) fn remove_watcher(&self, id: &AgentId) {
+        self.watcher_ids.rcu(|ws| ws.iter().filter(|w| *w != id).cloned().collect::<Vec<_>>());
     }
 
     /// Is this an agent on a connected peer kernel (see [`Agent::remote`])?

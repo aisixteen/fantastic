@@ -854,7 +854,7 @@ pub(crate) async fn delete_agent(
     if let Some(p) = &parent {
         let rec = target.record();
         let mut receivers = vec![p.id.clone()];
-        receivers.extend(p.watcher_ids.read().await.iter().cloned());
+        receivers.extend(p.watchers().iter().cloned());
         for r in receivers {
             if kernel.record_cut_for(Some(&r), &target, rec.clone()).is_some() {
                 told.insert(r);

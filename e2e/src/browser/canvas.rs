@@ -104,6 +104,7 @@ impl Host {
                 self.child = Some(child);
                 return Ok(());
             }
+            // NO EVENT: the host announces its url only in its log file
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(format!("the host never announced the canvas:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into())
@@ -296,6 +297,7 @@ pub fn host_record(cwd: &Path, agent_id: &str) -> Option<PathBuf> {
 }
 
 /// Poll `cond` every 100 ms, at most `timeout` s; it is read once more at the deadline.
+/// NO EVENT: a file on disk changes with no notice to the run.
 pub async fn wait_disk(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     while Instant::now() < deadline {
@@ -318,6 +320,7 @@ where
         if cond().await {
             return true;
         }
+        // NO EVENT: `cond` reads state its caller has no event for (the disk, a page value)
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     cond().await
@@ -329,6 +332,7 @@ pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
     if !page.until(&format!("{XTERM_TEXT}.trim().length > 0"), 20.0).await? {
         bad.push("the shell drew no prompt".into());
     }
+    // NO EVENT: the shell drew its prompt, but when it starts READING keys shows nowhere
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
 }
@@ -795,7 +799,8 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     if let Some(n) = exp.get("page_frames") {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // the frame count lands at `n` the moment the page draws it; the guard bounds a miss
+        page.until(&format!("document.querySelectorAll({}).length === {n}", js_str(&cell_sel(cwd))), 5.0).await?;
         let got = page.js(&format!("document.querySelectorAll({}).length", js_str(&cell_sel(cwd)))).await?;
         if &got != n {
             bad.push(format!("{got} frames on the page, want {n}"));
