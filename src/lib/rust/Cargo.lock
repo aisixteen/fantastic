@@ -877,7 +877,6 @@ dependencies = [
  "fantastic-sqlite-store",
  "futures-util",
  "image",
- "jsonrepair-rs",
  "libc",
  "openai-protocol",
  "regex",
@@ -2181,12 +2180,6 @@ dependencies = [
  "futures-util",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "jsonrepair-rs"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69f68e68ccddaba9e4ff2d1f151ec1bb62e8475eb574c252ba86c844b8590aff"
 
 [[package]]
 name = "keccak"
