@@ -410,6 +410,11 @@ async fn a_folder_that_cannot_load_is_listed_with_its_error() {
             "verbs: required",
         ),
         (
+            "emptyverbs",
+            "base: py_agent\nsentence: x\ncommand: [python3, a.py]\nverbs: {}\n",
+            "verbs: required",
+        ),
+        (
             "py_agent",
             "base: py_agent\nsentence: x\n",
             "built-in bundle",
@@ -441,6 +446,34 @@ async fn a_folder_that_cannot_load_is_listed_with_its_error() {
             "{name}: {row}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_renderer_bundle_may_declare_no_verbs() {
+    let tmp = TempDir::new().unwrap();
+    let folder = tmp.path().join(".fantastic").join("bundles").join("paneonly");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("bundle.yaml"),
+        "base: py_agent\nsentence: x\ncommand: [python3, a.py]\nverbs: {}\nrecord: {renderer: renderer.js}\n",
+    )
+    .unwrap();
+    let kernel = kernel_for(&tmp);
+    load(&kernel, &tmp);
+    let r = call(
+        &kernel,
+        "kernel",
+        json!({"type": "reflect", "tree": "none", "bundles": "all"}),
+    )
+    .await;
+    let row = r["bundles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "paneonly")
+        .cloned()
+        .unwrap_or_else(|| panic!("no row for paneonly: {r}"));
+    assert!(row.get("error").is_none_or(Value::is_null), "{row}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -504,8 +537,190 @@ async fn an_unknown_verb_is_refused_by_the_entry_and_the_base_has_none() {
     let out = call(&kernel, "rs_s1", json!({"type": "shutdown", "reason": 5})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
     assert_eq!(out["arg"], "reason", "{out}");
-    // the base declares the two verbs every folder bundle answers
+    // the base declares the three verbs every folder bundle answers
     let base = PyAgentBundle;
-    assert_eq!(Handler::verbs(&base).len(), 2);
+    assert_eq!(Handler::verbs(&base).len(), 3);
     delete(&kernel, "rs_s1").await;
+}
+
+// ─── the web side: web_call and the renderer ────────────────────────
+
+/// A program with a web side: `ping` answers the renderer's payload back.
+const WEB: &str = r#"import fantastic_agent as fa
+
+def echo(p):
+    return {"echo": p.get("text")}
+
+def ping(p):
+    fa.emit({"type": "pinged", "n": p.get("n")})
+    return {"web": p}
+
+fa.serve({"echo": echo}, web={"ping": ping})
+"#;
+
+const ECHO_ONLY: &str = "  echo: {doc: 'Echoes the text. Returns {echo}.', schema: {type: object, properties: {text: {type: string}}, required: [text], additionalProperties: false}}\n";
+
+/// The renderer's `agent.call(payload)` reaches the program as `web_call` and is
+/// answered by its web handler; the verb of the same call shape is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_call_reaches_the_program_as_web_call() {
+    let tmp = TempDir::new().unwrap();
+    bundle(&tmp, "rs_webbed", WEB, ECHO_ONLY);
+    let kernel = kernel_for(&tmp);
+    load(&kernel, &tmp);
+    create(&kernel, "rs_webbed", "rs_w1").await;
+    let out = call(
+        &kernel,
+        "rs_w1",
+        json!({"type": "web_call", "payload": {"type": "ping", "n": 7}}),
+    )
+    .await;
+    assert_eq!(out, json!({"web": {"type": "ping", "n": 7}}), "{out}");
+    let echo = call(&kernel, "rs_w1", json!({"type": "echo", "text": "a"})).await;
+    assert_eq!(echo, json!({"echo": "a"}), "{echo}");
+    // the declared shape: a payload with no `type` never reaches the program
+    let bad = call(&kernel, "rs_w1", json!({"type": "web_call", "payload": {"n": 1}})).await;
+    assert!(bad.get("error").is_some(), "{bad}");
+    delete(&kernel, "rs_w1").await;
+}
+
+/// The helper's own refusals: a web type with no handler, and a program that
+/// serves no web side at all, answer `unhandled`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_web_type_answers_unhandled() {
+    let tmp = TempDir::new().unwrap();
+    bundle(&tmp, "rs_webless", ECHO, VERBS);
+    bundle(&tmp, "rs_webtyped", WEB, ECHO_ONLY);
+    let kernel = kernel_for(&tmp);
+    load(&kernel, &tmp);
+    create(&kernel, "rs_webtyped", "rs_wt1").await;
+    let out = call(
+        &kernel,
+        "rs_wt1",
+        json!({"type": "web_call", "payload": {"type": "nope"}}),
+    )
+    .await;
+    assert_eq!(
+        out,
+        json!({"error": "no web handler 'nope'", "reason": "unhandled"}),
+        "{out}"
+    );
+    create(&kernel, "rs_webless", "rs_wl1").await;
+    let out = call(
+        &kernel,
+        "rs_wl1",
+        json!({"type": "web_call", "payload": {"type": "ping"}}),
+    )
+    .await;
+    assert_eq!(
+        out,
+        json!({"error": "no web handler 'ping'", "reason": "unhandled"}),
+        "{out}"
+    );
+    delete(&kernel, "rs_wt1").await;
+    delete(&kernel, "rs_wl1").await;
+}
+
+/// `web_call` is the base's: a bundle.yaml naming it is refused.
+#[test]
+fn a_bundle_yaml_naming_web_call_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let folder = bundle(&tmp, "rs_webname", ECHO, VERBS);
+    let spec = json!({
+        "base": "py_agent",
+        "sentence": "s",
+        "command": ["python3", "agent.py"],
+        "verbs": {"web_call": {"doc": "d", "schema": {"type": "object"}}},
+    });
+    let err = Handler::folder_bundle(&PyAgentBundle, "rs_webname", &folder, &spec)
+        .err()
+        .expect("refused");
+    assert!(err.contains("web_call") && err.contains("answered by the kernel"), "{err}");
+}
+
+/// A folder bundle `name` built from its own spec, beside a written `renderer.js`.
+fn web_bundle(tmp: &TempDir, name: &str) -> (PathBuf, FolderBundle) {
+    let folder = bundle(tmp, name, WEB, ECHO_ONLY);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    let spec = json!({
+        "base": "py_agent",
+        "sentence": "s",
+        "command": ["python3", "agent.py"],
+        "verbs": {"echo": {"doc": "d", "schema": {"type": "object"}}},
+    });
+    let b = FolderBundle::build(name, &folder, &spec).expect("builds");
+    (folder, b)
+}
+
+fn rec(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap()
+}
+
+#[test]
+fn renderer_reads_the_file_the_record_names() {
+    let tmp = TempDir::new().unwrap();
+    let (folder, b) = web_bundle(&tmp, "rs_rend");
+    assert_eq!(
+        Handler::renderer(&b, &rec(json!({"renderer": "renderer.js"}))).as_deref(),
+        Some("export function mount(ctx) {}\n")
+    );
+    std::fs::create_dir_all(folder.join("web")).unwrap();
+    std::fs::write(folder.join("web/r.js"), "export const mount = () => {};\n").unwrap();
+    assert_eq!(
+        Handler::renderer(&b, &rec(json!({"renderer": "./web/r.js"}))).as_deref(),
+        Some("export const mount = () => {};\n")
+    );
+}
+
+/// An instance made of a bundle whose `record` names the renderer: the kernel's
+/// registered bundle reads it from the instance's own record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_instance_inherits_the_bundles_renderer() {
+    let tmp = TempDir::new().unwrap();
+    let folder = bundle(&tmp, "rs_drawn", WEB, ECHO_ONLY);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    let yaml = std::fs::read_to_string(folder.join("bundle.yaml"))
+        .unwrap()
+        .replace(
+            "record: {inherit_env: [PATH]}",
+            "record: {inherit_env: [PATH], renderer: renderer.js}",
+        );
+    std::fs::write(folder.join("bundle.yaml"), yaml).unwrap();
+    let kernel = kernel_for(&tmp);
+    load(&kernel, &tmp);
+    create(&kernel, "rs_drawn", "rs_dr1").await;
+    let record = kernel.resolve_target("rs_dr1").unwrap().record().meta.clone();
+    assert_eq!(record["renderer"], "renderer.js", "{record:?}");
+    let source = kernel.bundles.get("rs_drawn").unwrap().renderer(&record);
+    assert_eq!(source.as_deref(), Some("export function mount(ctx) {}\n"));
+    delete(&kernel, "rs_dr1").await;
+}
+
+#[test]
+fn renderer_refuses_a_path_outside_the_folder() {
+    let tmp = TempDir::new().unwrap();
+    let (folder, b) = web_bundle(&tmp, "rs_rout");
+    let outside = tmp.path().join("secret.js");
+    std::fs::write(&outside, "export function mount() {}\n").unwrap();
+    let abs = outside.to_string_lossy().to_string();
+    for p in ["../../../secret.js", "web/../../secret.js", abs.as_str(), ""] {
+        assert!(
+            Handler::renderer(&b, &rec(json!({"renderer": p}))).is_none(),
+            "{p} must not be read"
+        );
+    }
+    // a link inside the folder that points out of it
+    symlink(&outside, folder.join("out.js")).unwrap();
+    assert!(Handler::renderer(&b, &rec(json!({"renderer": "out.js"}))).is_none());
+}
+
+#[test]
+fn no_renderer_field_is_name_only() {
+    let tmp = TempDir::new().unwrap();
+    let (_, b) = web_bundle(&tmp, "rs_rnone");
+    assert!(Handler::renderer(&b, &Map::new()).is_none());
+    assert!(Handler::renderer(&b, &rec(json!({"renderer": 5}))).is_none());
+    assert!(Handler::renderer(&b, &rec(json!({"renderer": "gone.js"}))).is_none());
+    // the base itself draws nothing
+    assert!(Handler::renderer(&PyAgentBundle, &rec(json!({"renderer": "renderer.js"}))).is_none());
 }

@@ -25,7 +25,6 @@ pub const ROOT_AI: &str = "ai";
 pub const RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 /// `ai anthropic` without `--endpoint` (the Messages API).
 pub const ANTHROPIC_ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
-const VIEW: &str = "view_root";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Backend {
@@ -96,7 +95,7 @@ impl Backend {
     }
 }
 
-/// The chat cell's own grant onto the AI it shows — `ai_view.ts`'s `grants`.
+/// A reply's refusal text, if it is one.
 fn err_of(r: &Value) -> Option<String> {
     r.get("error").and_then(Value::as_str).map(str::to_string)
 }
@@ -264,38 +263,6 @@ impl Remake {
         )
         .await;
     }
-}
-
-/// The page's records (`load_tree` on its loader), through `done`.
-async fn page_records(h: &Host, done: Done<Result<Vec<Map<String, Value>>, String>>) {
-    h.operator_then(crate::kern::web::CANVAS_LOADER_ID, json!({"type": "load_tree"}), move |out| async move {
-        let r = out.result;
-        done(match err_of(&r) {
-            Some(e) => Err(format!("the page's records: {e}")),
-            None => Ok(r.get("records").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_object().cloned()).collect()),
-        })
-        .await;
-    })
-    .await;
-}
-
-pub(crate) async fn persist(h: &Host, rec: Map<String, Value>, done: Done<Result<(), String>>) {
-    let id = rec.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    h.operator_then(crate::kern::web::CANVAS_LOADER_ID, json!({"type": "persist_record", "record": rec}), move |out| async move {
-        done(err_of(&out.result).map_or(Ok(()), |e| Err(format!("writing the page record `{id}`: {e}")))).await;
-    })
-    .await;
-}
-
-/// Whether the page has its view yet (it is made at the page's first load).
-pub(crate) async fn has_view(h: &Host, done: Done<Result<bool, String>>) {
-    page_records(
-        h,
-        crate::kern::cps::done(move |r: Result<Vec<Map<String, Value>>, String>| async move {
-            done(r.map(|recs| recs.iter().any(|r| r.get("id").and_then(Value::as_str) == Some(VIEW)))).await;
-        }),
-    )
-    .await;
 }
 
 #[cfg(test)]

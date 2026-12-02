@@ -41,8 +41,8 @@ wire contract. **Rust is the reference** — when implementations disagree, Rust
 - the on-disk `.fantastic/` format.
 
 A protocol change to only one runtime is a bug. The parity is checked
-mechanically by the shared `contract/` corpus (the TS kernel runs `agentic/`;
-rust and ts replay `conformance/cases.json`) and by the Rust e2e suite (`e2e/`). Bundle-local changes
+mechanically by the shared `contract/` corpus (rust replays
+`conformance/cases.json` and `memory_store/cases.json`) and by the Rust e2e suite (`e2e/`). Bundle-local changes
 (one bundle's internals, no wire impact) don't need this.
 
 ## Build, test, lint — per runtime
@@ -53,7 +53,7 @@ the full detail.
 | runtime | build / run | test | lint / format |
 |---|---|---|---|
 | **rust** (`rust/`) | `cargo build` · `cargo run` (on macOS the build also runs `swift build` for the Foundation Models bridge: Xcode with a macOS 26+ SDK) | `cargo test` | `cargo fmt --check` · `cargo clippy` · `cargo deny check` |
-| **ts** (`ts/`) | `npm run build` · pack: `sh scripts/pack.sh` | `node --test "tests/**/*.test.ts"` | `tsc` (typecheck via `npm run build`) |
+| **canvas page** (`src/tui/web/canvas/`) | pack: `sh scripts/pack.sh` (pinned esbuild, no npm) | `node --test "tests/**/*.test.ts"` | `sh scripts/tsgo.sh -p tsconfig.json` (pinned typescript-go, no npm) |
 
 Container changes: `sh container/build.sh` then `sh container/test/build_smoke.sh`.
 

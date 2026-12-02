@@ -1,4 +1,4 @@
-# E93 `reflect_view` — a renderer is resolved from `reflect`
+# E93 `reflect_view` — an agent's renderer draws its frame
 
 #483: `reflect` carries every agent's `view` in every kernel, and the canvas resolves
 renderers from it, not from the `list_agents` record.

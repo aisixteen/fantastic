@@ -1,12 +1,12 @@
 //! E139 ws_route — #559: a `web_ws` leg may name a literal `route`.
 //!
 //! After one `canvas` run (which records `web`, `canvas_ws` — the one catch-all leg,
-//! `/user/ws` — and `user`), a second `web_ws` leg `page_ws` with `route: /page_ws/ws`
+//! `/{host}/ws` — and `user`), a second `web_ws` leg `page_ws` with `route: /page_ws/ws`
 //! is seeded under the same `web`. `fantastic --headless` mounts both on one host:
-//! the canvas's socket still connects and calls, and the literal route answers as
-//! its own leg.
+//! the canvas's socket (`/canvas_root/ws`) still connects and calls (`web_call`, the
+//! one call it passes; anything else it refuses), and the literal route answers as its
+//! own leg.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_probe::{after_mark, leg_call, Headless};
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;
@@ -36,20 +36,19 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let parent_path = web_yaml.parent().and_then(|p| p.strip_prefix(&base).ok()).ok_or("web record outside .fantastic")?.to_string_lossy().into_owned();
     rig.seed_host_agent(
         &parent_path,
-        &json!({"id": "page_ws", "parent_id": "web", "handler_module": "web_ws.tools", "route": "/page_ws/ws",
-                "ingress_rule": "allow_all_ingress", "callable_by": {"web": ["get_routes"]}}),
+        // `web` reaches its child leg by position: no grant fields
+        &json!({"id": "page_ws", "handler_module": "web_ws.tools", "route": "/page_ws/ws", "ingress_rule": "allow_all_ingress"}),
     )?;
-    let mut cc = rig.host_record("web").map_or_else(|| json!({}), |v| v["can_call"].clone());
-    if !cc.is_object() {
-        cc = json!({});
-    }
-    cc["page_ws"] = json!(["get_routes"]);
-    rig.patch_host_agent("web", &json!({"can_call": cc}))?;
     let (mut host, status, body) = Headless::serve(rig).await?;
     let res: Result<()> = async {
         info.insert("page".into(), json!([status, body.chars().take(80).collect::<String>()]));
         r.set("a1 web boots with two web_ws legs", status == 200);
-        let refl = host_call(rig.port, "kernel", json!({"type": "reflect"})).await?;
+        let st = rig.web_call("canvas_root", "canvas_root", json!({"type": "state"})).await?;
+        // the socket's answer: the canvas's own state, its id under `canvas`
+        let refl = if st.is_object() && st.get("error").is_none() { json!({"id": st["canvas"].clone()}) } else { st.clone() };
+        // evidence only: the canvas socket refuses a call that is not web_call
+        let plain = leg_call(rig.port, "/canvas_root/ws", "kernel", json!({"type": "reflect"})).await.unwrap_or_else(|e| json!({"error": format!("{e:?}")}));
+        info.insert("canvas_socket_plain_call".into(), plain);
         info.insert("reflect_id".into(), refl.get("id").cloned().unwrap_or(Value::Null));
         r.set("a2 the canvas's catch-all socket works", answered(&refl));
         let data = leg_call(rig.port, "/page_ws/ws", "page_ws", json!({"type": "reflect"})).await.unwrap_or_else(|e| json!({"error": format!("{e:?}")}));

@@ -1,5 +1,5 @@
 #!/bin/sh
-# zip_repro.sh — the canvas zip is REPRODUCIBLE: the library's zip.sh packs the
+# zip_repro.sh — the canvas zip is REPRODUCIBLE: the canvas's zip.sh packs the
 # same bytes whatever the clock, umask, timezone or staging dir, and stamps
 # every entry from SOURCE_DATE_EPOCH (a fixed default when unset). No esbuild
 # needed. Run from anywhere: sh src/tui/bundles/fantastic-canvas-page/tests/zip_repro.sh
@@ -7,7 +7,7 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=$(CDPATH= cd -- "$HERE/../../../.." && pwd)
-ZIP_SH="$SRC/lib/ts/scripts/zip.sh"
+ZIP_SH="$SRC/tui/web/canvas/scripts/zip.sh"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 FAIL=0

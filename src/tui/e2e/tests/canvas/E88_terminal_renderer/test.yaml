@@ -8,4 +8,3 @@ limits:
   seconds: 420
 env:
   LATENCY_P95_MS: "250"
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

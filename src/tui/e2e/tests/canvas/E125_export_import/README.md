@@ -14,6 +14,6 @@ b) `import_subtree` under `newparent` without `approve` asks for approval and cr
    under `newparent` with fresh ids, records equal to the originals (what a
    blueprint carries), the inside grant on the new ids and the port grant on `files`.
 
-Every call is `host_call`, the way a canvas tab reaches the host.
+Every call is an operator call (the page makes no CRUD: canvas spec).
 
 Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_import` (scripted, free).

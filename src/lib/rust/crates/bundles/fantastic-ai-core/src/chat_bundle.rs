@@ -35,24 +35,9 @@ const CFG: BackendConfig = BackendConfig {
 
 };
 
-/// The chat's own view (html, plain JS): the canvas draws the chat from it. `{{agent}}` is the
-/// chat's id, filled at reflect time.
-const CHAT_VIEW: &str = include_str!("chat_view.html");
-
-/// The verbs the view calls on its own chat agent.
-pub const VIEW_CALLS: [&str; 9] = [
-    "watch",
-    "reflect",
-    "history",
-    "rows",
-    "status",
-    "send",
-    "stop",
-    "context_clear",
-    "unembed",
-];
-/// What the view reads and answers on `user`: the inquiries this chat asked the person.
-pub const VIEW_USER_CALLS: [&str; 2] = ["inquiries", "answer_inquiry"];
+/// THE CHAT'S RENDERER (an ES module, plain JS): the page mounts it in the chat's frame
+/// and it reaches the chat only through `web_call` ([`crate::web`]).
+const CHAT_RENDERER: &str = include_str!("chat_renderer.js");
 
 /// The fields a chat's record carries, beside the ones every record has.
 #[derive(Debug, JsonSchema)]
@@ -120,6 +105,11 @@ impl Handler for AiChatBundle {
         &RECORD
     }
 
+    /// Drawn by its renderer, compiled in (no record field holds it).
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(CHAT_RENDERER.to_string())
+    }
+
     fn validate_meta(
         &self,
         meta: &serde_json::Map<String, Value>,
@@ -145,16 +135,6 @@ impl Handler for AiChatBundle {
             out.insert(
                 PROVIDER_FIELD.into(),
                 meta.get(PROVIDER_FIELD).cloned().unwrap_or(Value::Null),
-            );
-            // HOW IT IS DRAWN: an html view, compiled in (no record field holds it)
-            let id = agent_id.as_str();
-            out.insert(
-                "view".into(),
-                json!({
-                    "kind": "html",
-                    "bytes": CHAT_VIEW.replace("{{agent}}", id),
-                    "calls": {id: VIEW_CALLS, "user": VIEW_USER_CALLS},
-                }),
             );
             Value::Object(out)
         };

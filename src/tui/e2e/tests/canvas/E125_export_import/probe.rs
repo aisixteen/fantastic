@@ -14,9 +14,8 @@
 //!    under `newparent` with fresh ids, records equal to the originals (what a
 //!    blueprint carries), the inside grant on the new ids and the port grant on `files`.
 //!
-//! Every call is `host_call`, the way a canvas tab reaches the host.
+//! Every call is an operator call (`result_of`): the page makes no CRUD (canvas spec).
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_live::{check_folder, strip, team_agents, OUTSIDE, TEAM};
 use fantastic_e2e::browser::export_probe::nothing_in;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -35,10 +34,8 @@ pub const PROBE: Probe = Probe { id: "export_import", endpoints: &[], roster: &[
 /// ones (the ports) were bound back to the agents they stood for, so they are what they were.
 fn mapped(rec: &Value, ids: &HashMap<String, String>) -> Value {
     let mut out = strip(rec);
-    for g in ["can_call", "callable_by"] {
-        if let Some(m) = out.get(g).and_then(Value::as_object).cloned() {
-            out[g] = Value::Object(m.into_iter().map(|(k, v)| (ids.get(&k).cloned().unwrap_or(k), v)).collect());
-        }
+    if let Some(m) = out.get("can").and_then(Value::as_object).cloned() {
+        out["can"] = Value::Object(m.into_iter().map(|(k, v)| (ids.get(&k).cloned().unwrap_or(k), v)).collect());
     }
     out
 }
@@ -58,7 +55,7 @@ fn ids_of(b: &Value) -> HashMap<String, String> {
 }
 
 async fn run(rig: &Rig, orig: &Map<String, Value>, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let user = |payload: Value| host_call(rig.port, "user", payload);
+    let user = |payload: Value| async move { Ok::<Value, fantastic_e2e::Error>(rig.op("user", payload).await) };
     // a) export
     let out = rig.proj.join("out").join("team");
     let a = user(json!({"type": "export_subtree", "agent_id": "lead", "path": "out/team"})).await?;
@@ -109,10 +106,10 @@ async fn run(rig: &Rig, orig: &Map<String, Value>, r: &mut Checks, info: &mut Ma
     }
     r.set("b6 the records equal the originals (what a blueprint carries)", recs.len() == 3 && !eq.values().any(|d| d.as_object().is_some_and(|m| !m.is_empty())));
     info.insert("record_diff".into(), Value::Object(eq));
-    let (lead, mid) = (recs.get("lead").unwrap_or(&empty), recs.get("mid").unwrap_or(&empty));
+    let (lead, leaf) = (recs.get("lead").unwrap_or(&empty), recs.get("leaf").unwrap_or(&empty));
     let id = |o: &str| ids.get(o).cloned().unwrap_or_default();
-    r.set("b7 the inside grant points at the new ids", lead["can_call"][id("mid")] == "*" && mid["can_call"][id("leaf")] == "*");
-    r.set("b8 the port grant points at files", lead["can_call"][OUTSIDE] == json!(["list"]));
+    r.set("b7 the inside grant points at the new ids", leaf["can"][id("lead")] == json!({"call": ["run"]}) && leaf["can"].get("lead").is_none());
+    r.set("b8 the port grant points at files", lead["can"][OUTSIDE] == json!({"call": ["list"]}));
     let (l, m, f) = (base.join(ids.get("lead").map_or("?", String::as_str)), id("mid"), id("leaf"));
     let nested = [l.join("agent.yaml"), l.join("agents").join(&m).join("agent.yaml"), l.join("agents").join(&m).join("agents").join(&f).join("agent.yaml")];
     r.set("b9 they nest lead > mid > leaf under newparent on disk", nested.iter().all(|p| p.is_file()));
@@ -127,14 +124,13 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut r = Checks::new();
     let mut info = Map::new();
     rig.init(&[], &team_agents(None, &json!({}), Some("newparent")), false).await?;
-    // the team as the booted host holds it (it adds its baseline grants): what the export is compared with
-    // The baseline grants reach the disk on the loader's debounce (a slow runner: seconds):
-    // read the records once every one of them carries `$self`, or the "originals" are the seed.
+    // the team as the booted host holds it: what the export is compared with (read once every
+    // record is on disk; a slow runner: seconds)
     let mut orig = Map::new();
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end {
         orig = TEAM.iter().map(|i| ((*i).to_string(), rig.host_record(i).unwrap_or_else(|| json!({})))).collect();
-        if orig.values().all(|rec| rec["can_call"].get("$self").is_some()) {
+        if orig.values().all(|rec| rec.get("id").is_some()) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -158,8 +154,8 @@ mod tests {
     #[test]
     fn a_mapped_record_moves_inside_grants_to_the_new_ids_and_leaves_ports() {
         let ids: HashMap<String, String> = [("mid".to_string(), "mid_1".to_string())].into();
-        let rec = json!({"id": "lead", "api_key": "k", "can_call": {"mid": "*", "files": ["list"]}});
-        assert_eq!(mapped(&rec, &ids), json!({"id": "lead", "can_call": {"mid_1": "*", "files": ["list"]}}));
+        let rec = json!({"id": "lead", "api_key": "k", "can": {"mid": {"call": ["run"]}, "files": {"call": ["list"]}}});
+        assert_eq!(mapped(&rec, &ids), json!({"id": "lead", "can": {"mid_1": {"call": ["run"]}, "files": {"call": ["list"]}}}));
     }
 
     #[test]

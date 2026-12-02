@@ -117,6 +117,7 @@ pub mod tool_parse;
 mod used;
 pub mod verbs;
 pub mod view;
+pub mod web;
 
 pub use agent_loop::BackendConfig;
 pub use constants::{CHAT_CARD_MAX_HEIGHT, USAGE_KEYS};

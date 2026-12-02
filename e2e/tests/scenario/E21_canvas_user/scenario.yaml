@@ -1,14 +1,14 @@
 # THE CANVAS'S ONE USER, end to end. No model. One host (`fantastic
-# canvas`), a headless Chrome. Every host call a tab makes goes through `user`
-# (`user.forward`); who may call it is `user`'s grants, nothing else (there is
-# no web token). Single user: no other users, no per-user page grants, no tab sync.
+# canvas`), a headless Chrome. A tab calls nothing but the opened canvas's
+# `web_call` (its socket acts as the canvas: the canvas's own lines judge it); there
+# is no web token. Single user: no other users, no per-user page grants, no tab sync.
 
 id: canvas_user
-title: the canvas's one user — a tab gets in through `user`, and `around` reads the page records
+title: the canvas's one user — a tab places a cell (a child of the canvas), and `user around` finds it
 runtimes: [canvas_user]
 costs: free
 window: {width: 1280, height: 800}
 
 runs:
-  - tab-gets-in              # a tab gets in: a cell placed, on disk
-  - around-from-records      # the host's `around` finds it
+  - tab-gets-in              # a tab gets in: a popup cell placed, a child of the canvas on disk
+  - around-from-records      # the host's `around` finds it (the canvas's children and their placement)

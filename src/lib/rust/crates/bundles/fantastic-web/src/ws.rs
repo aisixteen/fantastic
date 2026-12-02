@@ -13,8 +13,7 @@
 //! C→S {type:"state_subscribe", src}         → watch the state stream of `src`'s
 //!                                               subtree, cut to what the leg covers
 //! C→S {type:"state_unsubscribe"}
-//! C→S {type:"hello", guid, leg?}              → the page kernel (or, with `leg`,
-//!                                               a kernel's dialing leg) becomes
+//! C→S {type:"hello", guid, leg}               → a kernel's dialing leg becomes
 //!                                               the host's peer `<guid>|<agent>`
 //! S→C {type:"watch"|"unwatch", src}            → the host watching a kernel
 //!                                               leg's agent `src`
@@ -34,22 +33,28 @@
 //!                                               (`src` = the name the client watched)
 //! S→C {type:"event", payload}                 → an event emitted to THIS connection
 //! S→C {type:"call", id:"h-<nonce>-<n>", target, payload, caller, secret?}
-//!                                             → the host calling a page agent
+//!                                             → the host calling a dialing kernel's
+//!                                               agent (after `hello {guid, leg}`)
 //! C→S {type:"reply"|"error", id:"h-<nonce>-<n>", data, secret?}
 //!                                             → that call's outcome (the nonce is
 //!                                               the connection's)
-//! S→C {type:"emit", target, payload, caller?}  → a host emit to a page agent
-//!                                               (every tab of the guid)
-//! S→C {type:"reply_mirror", id, data}          → a reply this leg sent ANOTHER
-//!                                               tab of this connection's guid
+//! S→C {type:"emit", target, payload, caller?}  → a host emit to a dialing kernel's
+//!                                               agent
 //! ```
 //!
-//! **CROSS-KERNEL ADDRESSING.** After `hello`, the host
-//! kernel reaches the page's agents as `<guid>|<agent>` with an ordinary `send`;
-//! the call rides this socket as an outbound `call` frame and the page's answer
-//! is its outcome. This leg only carries the frames and registers the peer with
-//! the kernel ([`fantastic_kernel::PeerRoute`]) — the host kernel routes and gates
-//! egress, the page kernel judges its own agents' ingress. See [`peer`].
+//! **CROSS-KERNEL ADDRESSING.** After `hello {guid, leg}`, the host kernel reaches
+//! the dialing kernel's agents as `<guid>|<agent>` with an ordinary `send`; the
+//! call rides this socket as an outbound `call` frame and that kernel's answer is
+//! its outcome. This leg only carries the frames and registers the peer with the
+//! kernel ([`fantastic_kernel::PeerRoute`]) — the host kernel routes and gates
+//! egress, the dialing kernel judges its own agents' ingress. See [`peer`]. A page
+//! is no kernel: it says no hello.
+//!
+//! **ANY AGENT'S PAGE.** A page opened on any agent (`ws://host/<agent>/ws`: a
+//! canvas, or any agent whose bundle declares a `renderer`) is one more socket on
+//! the leg: its frames run as the leg and reach what the leg's `can` lines give
+//! (`canvas_ws`: `web_call`, `reflect` and `watch` on the `canvas_root` subtree). No host
+//! is special.
 //!
 //! Every server→client TEXT frame leaves through
 //! [`fantastic_io_bridge::codec::encode_frame`] — python's
@@ -242,7 +247,7 @@ struct Inbound {
     /// body AT that payload path (`Item::with_binary` carries both).
     body: Option<fantastic_kernel::Blob>,
     /// `Some` when `_binary_path` named the frame's `data` or a slot under it — a
-    /// page ANSWERING one of the host's calls with bytes; the path is the
+    /// dialing kernel ANSWERING one of the host's calls with bytes; the path is the
     /// envelope's (`["data", …]`), the answer re-roots it at the reply.
     answer_body: Option<fantastic_kernel::Blob>,
 }
@@ -280,7 +285,7 @@ fn decode_inbound(msg: InboundRaw) -> Result<Inbound, ()> {
     };
     // A body under the frame's `payload` reaches the handler AT ITS PATH there
     // (`Item::with_binary` carries both). One under `data` is the reply body of
-    // a host call into the page. Any other placed path keeps its `null` and the
+    // a host call into a dialing kernel. Any other placed path keeps its `null` and the
     // body is dropped.
     let blob = fantastic_kernel::Blob::new(path, bytes);
     let (body, answer_body) = match blob.path.first() {
@@ -509,7 +514,7 @@ pub(crate) async fn ws_loop(
         order.push(Box::new(move |next| Box::pin(c.watch(src, json!(""), next))));
     }
 
-    // THE PEER HALF — the page kernel's address on the host, once it says hello.
+    // THE PEER HALF — a dialing kernel's address on the host, once it says hello.
     let mut peer = peer::PeerLink::new(&state.kernel, client_id.0.clone());
 
     let mut ping = tokio::time::interval(PING_INTERVAL);
@@ -583,19 +588,17 @@ pub(crate) async fn ws_loop(
                     // open the edge.
                     Decision::Deny(d) => Some(d.to_refusal()),
                 };
+                // the marks are a list of paths: anything else is refused here,
+                // before the call runs
+                let denial = denial.or_else(|| {
+                    secret
+                        .as_ref()
+                        .is_some_and(|m| !m.is_array())
+                        .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"))
+                });
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
                     let _ = out.send(Out::Text(encode_frame(&f))).await;
-                    peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
-                    continue;
-                }
-                // the marks are a list of paths: anything else is refused here,
-                // before the call runs
-                if secret.as_ref().is_some_and(|m| !m.is_array()) {
-                    let data = fantastic_kernel::refusal::bad("secret", "secret", "a list of paths");
-                    let f = json!({"type": "reply", "id": fid, "data": data});
-                    let _ = out.send(Out::Text(encode_frame(&f))).await;
-                    peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
                     continue;
                 }
                 // python `frame.get("payload", {})`.
@@ -630,12 +633,12 @@ pub(crate) async fn ws_loop(
                     path.extend(b.nested_in("payload"));
                     fantastic_kernel::Blob::new(path, b.bytes)
                 });
-                let (c, mirror) = (Arc::clone(&conn), peer.mirror());
+                let c = Arc::clone(&conn);
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
-                order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, mirror, next))));
+                order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, next))));
             }
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
-            // An answer to one of the host's calls INTO the page — never gated:
+            // An answer to one of the host's calls INTO a dialing kernel — never gated:
             // it only settles a call this leg itself sent.
             "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
             // An event a kernel's leg streams for an agent the host watches —
@@ -691,8 +694,8 @@ pub(crate) async fn ws_loop(
     }
 
     // ─── Cleanup on disconnect (python's `finally` block) ──────────
-    // 0. The page is gone: drop its address and settle every host call still
-    //    waiting on it (python does this first, before anything is cancelled).
+    // 0. The dialing kernel is gone: drop its address and settle every host call
+    //    still waiting on it (python does this first, before anything is cancelled).
     let peer_guid = peer.guid();
     peer.close(&state.kernel);
     // 1. Cancel any in-flight `call` so its execution unwinds; its settle then
@@ -884,26 +887,51 @@ impl Conn {
         fid: Value,
         hand: Value,
         body: Option<fantastic_kernel::Blob>,
-        mirror: peer::Mirror,
         next: Next,
     ) {
         let gate = Arc::new(std::sync::Mutex::new(AckGate::default()));
-        let (c, g, f, m) = (Arc::clone(&self), Arc::clone(&gate), fid.clone(), mirror.clone());
-        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, move |out| async move {
-            let early = {
-                let mut g = g.lock().expect("ack gate poisoned");
-                if g.sent {
-                    Some(out)
-                } else {
-                    g.early = Some(out);
-                    None
+        let then = self.settle_after_ack(&gate, &fid);
+        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then).await;
+        self.acked(fid, ack, &gate, next).await;
+    }
+
+    /// The continuation of a call: its settle, told once the ack went out (one
+    /// that comes first waits in `gate`).
+    fn settle_after_ack(
+        self: &Arc<Self>,
+        gate: &Arc<std::sync::Mutex<AckGate>>,
+        fid: &Value,
+    ) -> impl FnOnce(fantastic_kernel::Outcome) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+           + Send
+           + 'static {
+        let (c, g, f) = (Arc::clone(self), Arc::clone(gate), fid.clone());
+        move |out| {
+            Box::pin(async move {
+                let early = {
+                    let mut g = g.lock().expect("ack gate poisoned");
+                    if g.sent {
+                        Some(out)
+                    } else {
+                        g.early = Some(out);
+                        None
+                    }
+                };
+                if let Some(out) = early {
+                    c.settled(&f, out).await;
                 }
-            };
-            if let Some(out) = early {
-                c.settled(&f, out, &m).await;
-            }
-        })
-        .await;
+            })
+        }
+    }
+
+    /// A call's ACK, told: the `reply` frame; then the settle that came first, if
+    /// one did. A refusal at launch is the whole answer.
+    async fn acked(
+        &self,
+        fid: Value,
+        ack: fantastic_kernel::Outcome,
+        gate: &std::sync::Mutex<AckGate>,
+        next: Next,
+    ) {
         let accepted = ack.status == fantastic_kernel::Status::Accepted;
         if let (true, Some(pid)) = (accepted, ack.pid) {
             track_call(&self.kernel, &self.pending_calls, pid);
@@ -914,8 +942,7 @@ impl Conn {
         drop(next);
         if !accepted {
             // refused at launch: the refusal is the answer, and nothing settles
-            // later; the guid's other tabs see it too
-            peer::mirror_reply(mirror.siblings(), &fid, &data, None).await;
+            // later
             return;
         }
         let early = {
@@ -924,16 +951,15 @@ impl Conn {
             g.early.take()
         };
         if let Some(out) = early {
-            self.settled(&fid, out, &mirror).await;
+            self.settled(&fid, out).await;
         }
     }
 
     /// A call's SETTLE, told to this connection — after every event the watches
     /// of this socket already queued (PYTHON'S ORDER: the watch events a dispatch
     /// produced are flushed under the drains' own locks, so no drain is
-    /// mid-forward, and only then the settle goes out; one sink, one order); then
-    /// the guid's other tabs get the result as `reply_mirror`.
-    async fn settled(&self, fid: &Value, out: fantastic_kernel::Outcome, mirror: &peer::Mirror) {
+    /// mid-forward, and only then the settle goes out; one sink, one order).
+    async fn settled(&self, fid: &Value, out: fantastic_kernel::Outcome) {
         let Some(tx) = self.out() else { return };
         let snapshot: Vec<Reader> = self.readers.lock().expect("readers poisoned").clone();
         let mut held = Vec::with_capacity(snapshot.len());
@@ -944,8 +970,6 @@ impl Conn {
             }
             held.push(g);
         }
-        let siblings = mirror.siblings();
-        let mirrored = (!siblings.is_empty()).then(|| (out.result.clone(), out.body.clone()));
         let mut payload = fantastic_io_bridge::inbound::settle_payload(fid.clone(), &out);
         // the reply's own secret paths (a credential store's `get` fields), so a
         // calling kernel records them as shown; a plain settle carries no such key
@@ -957,9 +981,6 @@ impl Conn {
             .map(|b| fantastic_kernel::Blob::new(b.nested_in("data"), b.bytes));
         send_envelope(&tx, json!({"type": "event", "payload": payload}), body, INBOUND_PAYLOAD_KEY).await;
         drop(held);
-        if let Some((data, body)) = mirrored {
-            peer::mirror_reply(siblings, fid, &data, body.as_ref()).await;
-        }
     }
 
     /// An `emit` frame: handed to the leg (`inbound_emit`), which emits AS ITSELF.

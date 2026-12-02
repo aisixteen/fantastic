@@ -15,11 +15,8 @@ the environment. Text arrives as `&str`, time arrives on events as `now_ms`,
 and every question for the machine leaves as data, for the shell's OS layer to
 answer. `tests/purity.rs` scans the sources to keep it so.
 
-Link this crate when your shell has an OS layer of its own. To host the home
-with the reference OS layer, link `fantastic-home-kernel` instead
-(`../fantastic-home-kernel/README.md`): its `src/home/` is the reference OS
-layer (`sys`, behind the `HomeOs` trait) and effect runner (`runner.rs`), and
-the `home` protocol (the `home` agent's declared verbs there) is this crate's state on the wire.
+Link this crate when your shell has an OS layer of its own: the shell answers
+its questions and runs its effects.
 
 ## The loop
 
@@ -53,8 +50,7 @@ first moment a page's id can be checked.
 
 A `Prober` holds one probe procedure: `next()` is the question it needs
 answered (`None` once it is done), `answer()` feeds it, `probe()` is what is
-known. Every OS layer must answer exactly as the reference one
-(`fantastic-home-kernel/src/home/sys`) does:
+known. Every OS layer must answer exactly so:
 
 | `Ask` | the exact answer |
 |---|---|

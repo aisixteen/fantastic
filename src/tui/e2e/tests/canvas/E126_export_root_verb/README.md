@@ -13,6 +13,6 @@ c) the root lists the verb (`docs of kernel_state`) and says it is the root's
    agent id are refused on both doors, the unknown one writes no folder;
 d) a non-root agent does not answer it as the root (the refusal names the root).
 
-Every call is `host_call`, the way a canvas tab reaches the host.
+Every call is an operator call (the page makes no CRUD: canvas spec).
 
 Run: `cargo run --manifest-path e2e/Cargo.toml --locked -- --id export_root_verb` (scripted, free).

@@ -15,7 +15,7 @@
 //!   appended. A missing or EMPTY file FAILS the pass loud (the lib: no fallback
 //!   to the default block) — the file is re-seeded at the next boot.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::kern::cps::{done, Done};
 use crate::kern::host::Host;
@@ -47,6 +47,18 @@ pub async fn ensure(h: &Host) -> Result<(), String> {
     Ok(())
 }
 
+/// Does a chat's record name a file, or a bridge, of its own (left as it is)?
+#[must_use]
+pub fn names_own(record: &Map<String, Value>) -> bool {
+    ["system_prompt_file", "file_bridge_id"].iter().any(|k| record.get(*k).is_some_and(|v| !v.is_null()))
+}
+
+/// What [`stamp`] names on a chat: the project's file, read through [`BRIDGE`].
+#[must_use]
+pub fn fields() -> Map<String, Value> {
+    Map::from_iter([("file_bridge_id".to_string(), json!(BRIDGE)), ("system_prompt_file".to_string(), json!(FILE))])
+}
+
 /// Name the file on AI `id`'s record — unless it names a file, or a bridge, of
 /// its own (a bridge alone means the default block: left as it is). The update is a
 /// call (#795): `done` gets its answer with the settle; nothing to stamp is `Ok` at once.
@@ -57,15 +69,18 @@ pub async fn stamp(h: &Host, id: &str, done: Done<Result<(), String>>) {
     // None: not a chat (or gone): nothing to stamp. Some(own): names a file or bridge already.
     let own = h.kernel.resolve_target(id).and_then(|a| {
         let r = a.record();
-        (r.handler_module.as_deref() == Some(fantastic_ai_core::chat_bundle::HANDLER_MODULE)).then(|| ["system_prompt_file", "file_bridge_id"].iter().any(|k| r.meta.get(*k).is_some_and(|v| !v.is_null())))
+        (r.handler_module.as_deref() == Some(fantastic_ai_core::chat_bundle::HANDLER_MODULE)).then(|| names_own(&r.meta))
     });
     if own != Some(false) {
         return done(Ok(())).await;
     }
     let who = id.to_string();
+    let mut update = fields();
+    update.insert("type".into(), json!("update_agent"));
+    update.insert("id".into(), json!(id));
     h.operator_then(
         "kernel",
-        json!({"type": "update_agent", "id": id, "file_bridge_id": BRIDGE, "system_prompt_file": FILE}),
+        Value::Object(update),
         move |out| async move {
             done(err_of(&out.result).map_or(Ok(()), |e| Err(format!("{who}: system_prompt_file: {e}")))).await;
         },

@@ -13,7 +13,7 @@
 //! let reply = importing(&rig, "bp", PARENT, &json!({"@memory": "memory2"}), &json!({"approve": true})).await;
 //! ```
 
-use crate::mcp::session::result_of;
+use crate::mcp::session::{result_of_on, LEG, OPERATOR};
 use super::rig::Rig;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -57,10 +57,10 @@ pub const PLAIN: &str = "agents:
         can: {deckhand: {call: ['*']}}
 ";
 
-/// One call into the running kernel through its MCP channel, as `fantastic send` makes it,
-/// the leg's call: the ack, then the item's `result` from the session's settle notification (#795).
+/// One call into the running kernel through its MCP channel, as `fantastic send` makes it
+/// (the operator's; the narrow `mcp` leg's when `rig.leg`): the ack, then the item's `result` from the session's settle notification (#795).
 pub async fn send(rig: &Rig, target: &str, payload: Value, timeout: f64) -> Value {
-    result_of(&rig.proj.join(".fantastic"), target, payload, timeout).await
+    result_of_on(&rig.proj.join(".fantastic"), if rig.leg { LEG } else { OPERATOR }, target, payload, timeout).await
 }
 
 /// Every agent of the import's landing subtree (`PARENT` and all under it), as the leg sees

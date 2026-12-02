@@ -14,8 +14,6 @@ export const CANVAS_CSS = `
   #canvas.panning { cursor: grabbing; }
   /* a tree drag over the canvas: the drop highlight (#134, #135) */
   #canvas.drop-target { box-shadow: inset 0 0 0 2px ${tint("color.accent.base", 55)}; }
-  #canvas.panning .agent-frame iframe,
-  body.dragging-frame .agent-frame iframe { pointer-events: none; }
 
   /* A CELL IS ITS CONTENT; ITS CHROME GROWS OUTWARD (owner 2026-10-09): the
      frame's box is exactly the content's, and the bezel (glass, border, shadow —
@@ -43,12 +41,6 @@ export const CANVAS_CSS = `
     /* NO TRANSITIONS on the chrome (E73): a fade re-painted the bezel's shadow
        every frame as the pointer crossed cells — the GPU process 125% → 511% */
   }
-  /* A TERMINAL'S SCROLLBAR only while the pointer is on its cell (owner
-     2026-10-09, E65): xterm's scrollbar re-renders on every scrolled line, and
-     40 streaming terminals with theirs shown held the page at ~7 fps (61 hidden).
-     The wheel scrolls without it. */
-  .agent-frame:not(:hover) .xterm .scrollbar,
-  .agent-frame:not(:hover) .xterm-decoration-overview-ruler { display: none; }
   @media (hover: hover) {
     /* hidden, the bezel still catches the pointer: coming at a cell from outside,
        its chrome shows on its REAL border (owner 2026-10-11), not only once the
@@ -61,7 +53,6 @@ export const CANVAS_CSS = `
      beside it shows the chrome — and its corners to resize from */
   .agent-frame::after { content: ""; position: absolute; inset: -42px -16px -16px -16px; z-index: -2; }
   /* FE = page content, BE = a view of a host agent (backend-owned views) */
-  .agent-frame[data-side="page"]::before { border-color: ${tint("color.side.page", 28)}; }
   .agent-frame[data-side="host"]::before { border-color: ${tint("color.side.host", 34)}; }
   .agent-frame.dragging::before, .agent-frame.resizing::before {
     box-shadow: ${tok("shadow.bezel-lifted")};
@@ -138,10 +129,6 @@ export const CANVAS_CSS = `
   #canvas.column .agent-frame.minimized::before,
   #canvas.column .agent-frame.minimized::after { bottom: auto; height: 32px; }
   .frame-body { position: relative; z-index: 2; flex: 1 1 0; min-height: 0; overflow: hidden; background: transparent; border-radius: ${tok("radius.panel")}; }
-  .frame-body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
-  /* A VIEW'S BACKDROP IS ITS CELL'S (#698): the html views are see-through, so the body under one
-     always carries the bezel colour — not only while the pointer shows the chrome */
-  .frame-body:has(> iframe) { background: ${tok("color.surface.bezel")}; }
   /* A HANDLE ON EACH CORNER of the bezel (head included) */
   .resize-handle { position: absolute; width: 16px; height: 16px; z-index: 5; }
   .resize-handle.se { bottom: -8px; right: -8px; cursor: nwse-resize; border-radius: 0 0 ${tok("radius.handle")} 0;
@@ -152,41 +139,6 @@ export const CANVAS_CSS = `
     background: linear-gradient(45deg, transparent 50%, ${tint("color.ink", 30)} 50%); }
   .resize-handle.nw { top: -40px; left: -8px; cursor: nwse-resize; border-radius: ${tok("radius.handle")} 0 0 0;
     background: linear-gradient(315deg, transparent 50%, ${tint("color.ink", 30)} 50%); }
-  /* A TERMINAL'S LAST LAUNCHED COMMAND (owner 2026-10-12): a bar on the cell's
-     top right; after a restart its ▶ run types it into the new shell */
-  .term-last { position: absolute; top: 6px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px;
-    max-width: calc(100% - 40px); padding: 2px 4px 2px 8px; border-radius: ${tok("radius.control")}; background: ${tok("color.surface.badge")};
-    border: 1px solid ${tint("color.ink", 8)}; font: 11px ${tok("font.family.mono")}; color: ${tint("color.ink", 55)};
-    pointer-events: none; }
-  .term-last[hidden] { display: none; }
-  .term-last .cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .term-last .cmd::before { content: "↺ "; opacity: .6; }
-  /* STOPPED (owner 2026-10-12): no live job past its first start — nothing starts
-     on its own; the human's ▶ does */
-  .term-stopped { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center;
-    background: ${tok("color.surface.veil")}; backdrop-filter: blur(${tok("blur.veil")}); }
-  .term-stopped[hidden] { display: none; }
-  .term-stopped .box { max-width: 80%; padding: 14px 16px; border-radius: ${tok("radius.panel")}; background: ${tok("color.surface.raised")};
-    border: 1px solid ${tint("color.ink", 10)}; color: ${tok("color.terminal.fg")}; font: 12.5px/1.4 ${tok("font.family.sans")}; text-align: center; }
-  .term-stopped .title { font-weight: 650; font-size: 13.5px; margin-bottom: 4px; }
-  .term-stopped .note { color: ${tint("color.terminal.fg", 62)}; margin-bottom: 10px; }
-  .term-stopped .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
-  .term-stopped button { font: 600 12px ${tok("font.family.mono")}; color: ${tok("color.status.ok-on")}; background: ${tok("color.status.ok")}; border: 0;
-    border-radius: ${tok("radius.control")}; padding: 5px 12px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .term-stopped button:hover { background: ${tok("color.status.ok-hover")}; }
-  .term-stopped button[hidden] { display: none; }
-  /* THE CANVAS-LIST cell (side_view.ts), and the base of the file tree (files/styles.ts): a cell's body, scrolling */
-  .side { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 8px 0 6px; display: flex; flex-direction: column;
-    color: ${tint("color.text.cool", 85)}; font: 12px ${tok("font.family.mono")}; }
-  .side .chats-head { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 6px 14px; color: ${tint("color.text.cool", 55)}; }
-  .side ul { list-style: none; margin: 0; padding: 0; }
-  .side li { display: flex; gap: 8px; padding: 4px 14px; cursor: pointer; }
-  .side li:hover { background: ${tint("color.accent.base", 16)}; }
-  .side li .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .side li .ct { color: ${tint("color.text.cool", 45)}; }
-  .side li.canvas .dot { color: ${tok("color.status.gold")}; } .side li.canvas.here { background: ${tint("color.accent.base", 22)}; cursor: default; }
-  .side .canvas-new { padding: 6px 14px 8px; color: ${tok("color.accent.base")}; cursor: pointer; }
-  .side .canvas-new input { width: 100%; box-sizing: border-box; background: ${tint("color.shade", 30)}; border: 1px solid ${tint("color.accent.base", 40)}; color: inherit; font: inherit; padding: 3px 6px; border-radius: ${tok("radius.control")}; }
   .agent-frame.flash { box-shadow: ${tok("shadow.flash")} !important; }
   .canvas-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 1100;
     background: ${tok("color.surface.toast")}; color: ${tok("color.status.error-text")}; padding: 8px 14px; border-radius: ${tok("radius.panel")};
@@ -206,7 +158,6 @@ export const CANVAS_CSS = `
   .full-hint b { color: ${tok("color.text.bright")}; font-weight: 600; }
   .full-hint kbd { font: 600 11px ${tok("font.family.mono")}; color: ${tok("color.accent.text")};
     padding: 2px 6px; margin: 0 1px; border-radius: ${tok("radius.key")}; background: ${tint("color.accent.base", 16)}; box-shadow: inset 0 0 0 1px ${tint("color.accent.base", 40)}; }
-  .side .agent.viewed { background: ${tint("color.accent.base", 18)}; }
   /* A CELL'S HEAD MENU (right-click on the head, #133): Hide, Delete */
   .cell-menu { position: fixed; z-index: 1200; display: flex; flex-direction: column; min-width: 120px; padding: 4px;
     border-radius: ${tok("radius.control")}; background: ${tok("color.surface.raised")}; border: 1px solid ${tint("color.ink", 10)};

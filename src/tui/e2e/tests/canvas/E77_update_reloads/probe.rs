@@ -1,7 +1,6 @@
-//! E77 update_reloads — the view's `update` with a new body re-renders the cell at once.
+//! E77 update_reloads — an agent's `update_agent {renderer}` re-renders its frame at once.
 
-use fantastic_e2e::browser::rig::{html_cell, with, Rig};
-use fantastic_e2e::mcp::session::result_of;
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -10,11 +9,21 @@ use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "update_reloads", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const SRC: &str = "(id)=>document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] iframe')?.srcdoc||''";
+/// A panel program with no verbs of its own: the renderer is the point.
+const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
-async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
-    // the ack, then the result from the session's settle notification (#795)
-    result_of(&rig.proj.join(".fantastic"), target, payload, 60.0).await
+// what a frame's renderer drew: its shadow root's markup
+const SRC: &str = "(id)=>document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] .frame-body')?.shadowRoot?.innerHTML||''";
+const V2: &str = "renderer_v2.js";
+
+/// The renderer module that draws `mark`.
+fn renderer(mark: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<p id=m>{mark}</p>\";\n  return () => {{}};\n}}\n")
+}
+
+/// Each panel's own bundle folder (`Rig::panel` seeds `.fantastic/bundles/<name>/`).
+fn bundle(cid: &str) -> String {
+    format!("e77_{cid}")
 }
 
 fn shows(cid: &str, mark: &str) -> String {
@@ -26,22 +35,11 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     pg.until(&format!("({SRC})('t1').includes('MARK-v1') && ({SRC})('s1').includes('MARK-v1')"), 20.0).await?;
     // no reload from here on: the page's own navigation count must stay 1
     pg.js("window.__loads = (window.__loads||0) + 1").await?;
-    // the page's kernel id, once the host knows it (the page connects after its frames draw)
-    let mut guid = String::new();
-    for _ in 0..100 {
-        guid = rig.page_guid();
-        if !guid.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
     for cid in ["t1", "s1"] {
-        let rep = send(
-            rig,
-            &format!("{guid}|view_root"),
-            json!({"type": "update", "id": cid, "bytes": "<p id=m>MARK-v2</p>", "fields": {"can_call": {"$self": "*", "static_files": ["list"]}}}),
-        )
-        .await;
+        std::fs::write(rig.proj.join(".fantastic/bundles").join(bundle(cid)).join(V2), renderer("MARK-v2"))?;
+        // the coding agent's call: the new renderer and a new line in the same update (a
+        // line the coding agent's leg holds itself: a writer hands out only what it holds)
+        let rep = rig.op("kernel", json!({"type": "update_agent", "id": cid, "renderer": V2, "can": {"user": {"call": ["export_subtree"]}}})).await;
         info.insert(format!("{cid}_reply"), rep);
     }
     for cid in ["t1", "s1"] {
@@ -49,18 +47,13 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     }
     r.push(("no page reload happened".into(), pg.js("window.__loads === 1").await? == json!(true)));
     let t0 = Instant::now();
-    let held = |rig: &Rig| rig.cells().iter().filter(|c| matches!(c["id"].as_str(), Some("t1" | "s1"))).all(|c| c["html"].as_str().unwrap_or("").contains("MARK-v2"));
+    let held = |rig: &Rig| ["t1", "s1"].iter().all(|c| rig.host_record(c).is_some_and(|rec| rec["renderer"] == V2));
     while t0.elapsed().as_secs_f64() < 10.0 && !held(rig) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     info.insert("saved_after_s".into(), json!((t0.elapsed().as_secs_f64() * 100.0).round() / 100.0));
-    let records: Map<String, Value> = rig
-        .cells()
-        .iter()
-        .filter(|c| matches!(c["id"].as_str(), Some("t1" | "s1")))
-        .map(|c| (c["id"].as_str().unwrap_or("").to_string(), c["html"].clone()))
-        .collect();
-    r.push(("the record holds the new body".into(), ["t1", "s1"].iter().all(|c| records.get(*c).and_then(Value::as_str).unwrap_or("").contains("MARK-v2"))));
+    let records: Map<String, Value> = ["t1", "s1"].iter().map(|c| ((*c).to_string(), rig.host_record(c).map_or(Value::Null, |rec| rec["renderer"].clone()))).collect();
+    r.push(("the record holds the new body".into(), held(rig)));
     info.insert("records".into(), Value::Object(records));
     pg.open(&rig.url).await?;
     r.push(("after a reload: still the new body".into(), pg.until(&format!("({SRC})('t1').includes('MARK-v2') && ({SRC})('s1').includes('MARK-v2')"), 20.0).await?));
@@ -74,11 +67,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut r: Vec<(String, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        let cells = vec![
-            self_caller(html_cell("t1", "Trusted", 100, 100, "<p id=m>MARK-v1</p>", 340, 240)),
-            with(self_caller(html_cell("s1", "Sandboxed", 500, 100, "<p id=m>MARK-v1</p>", 340, 240)), json!({"trusted": false})),
-        ];
-        rig.init(&cells, &[], false).await?;
+        rig.init(&[], &[], false).await?;
+        let v1 = renderer("MARK-v1");
+        rig.panel("t1", &bundle("t1"), [100, 100, 340, 240], &v1, "", IDLE, &json!({})).await?;
+        rig.panel("s1", &bundle("s1"), [500, 100, 340, 240], &v1, "", IDLE, &json!({})).await?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;
@@ -92,19 +84,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(rig.finish(failed.is_empty(), &note))
 }
 
-/// An html cell that may call itself (`can_call: {"$self": "*"}`).
-fn self_caller(cell: Value) -> Value {
-    with(cell, json!({"can_call": {"$self": "*"}}))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_cells_may_call_themselves_and_one_is_sandboxed() {
-        let c = self_caller(html_cell("t1", "T", 1, 2, "<p>x</p>", 340, 240));
-        assert_eq!(c["can_call"]["$self"], "*");
+    fn the_renderer_draws_its_mark_in_its_body() {
+        let js = renderer("MARK-v2");
+        assert!(js.starts_with("export function mount(ctx)"));
+        assert!(js.contains("ctx.body.innerHTML = \"<p id=m>MARK-v2</p>\""));
         assert!(shows("t1", "MARK-v2").contains("includes('MARK-v2')"));
+        assert!(SRC.contains(".frame-body')?.shadowRoot"));
     }
 }

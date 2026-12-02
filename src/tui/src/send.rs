@@ -2,7 +2,8 @@
 //! directory, from a shell (owner, 2026-10-01: credentials decision 2).
 //!
 //! - ATTACH-ONLY: it speaks MCP once over the running kernel's MCP channel
-//!   (`<state>/cli/mcp.yaml`: a loopback port and a token), as the `mcp` leg; no
+//!   (`<state>/cli/send.yaml`: a loopback port and a token), as the kernel's OPERATOR
+//!   (unchecked, like the shell's own calls; the `mcp` leg stays narrow, for outside AI tools); no
 //!   live kernel → it fails loud and starts nothing. `--statedir DIR` names the
 //!   kernel's state folder, else it is `<current dir>/.fantastic`.
 //! - `$env:NAME`: a string value that is exactly `$env:NAME`, anywhere in the
@@ -22,7 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use std::path::{Path, PathBuf};
 
-use crate::local::MCP;
+use crate::local::SEND;
 
 const PREFIX: &str = "$env:";
 
@@ -156,9 +157,9 @@ struct Session {
 
 impl Session {
     async fn open(cli: &Path) -> Result<Self, String> {
-        let sock = crate::local::connect(cli, MCP)
+        let sock = crate::local::connect(cli, SEND)
             .await
-            .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", cli.join(MCP).display()))?;
+            .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", cli.join(SEND).display()))?;
         let (r, w) = sock.into_split();
         let mut s = Self { lines: BufReader::new(r).lines(), w, early: Vec::new() };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -265,7 +266,7 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         std::fs::create_dir_all(cli).unwrap();
         std::fs::write(
-            cli.join(MCP),
+            cli.join(SEND),
             format!("pid: {}\nport: {port}\ntoken: tok\n", std::process::id()),
         )
         .unwrap();

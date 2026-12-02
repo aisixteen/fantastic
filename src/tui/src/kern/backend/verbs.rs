@@ -6,6 +6,14 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+/// The web side: the page's frame controls and the canvas renderer's calls (`super::page`).
+pub use fantastic_kernel::declared::web::WebCall;
+
+/// The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Boot {}
+
 /// One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -158,7 +166,7 @@ pub struct Reopen {
     pub peer_grants: Map<String, Value>,
 }
 
-/// A CHILD canvas `canvas_<name>` of this one: its page records nest under this canvas's records, and deleting this canvas deletes it. Its own page kernel and its own cells' backends. Open it at the page URL with `?canvas=<id>`. Returns {id}.
+/// A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewCanvas {
@@ -167,7 +175,7 @@ pub struct NewCanvas {
     pub name: String,
 }
 
-/// Every canvas, the main one first. Returns {canvases:[{id, loader, main, name}]}.
+/// Every canvas, the main one first. Returns {canvases:[{id, main, name}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Canvases {}
@@ -200,6 +208,8 @@ pub struct ConfigureMcp {
 }
 
 fantastic_kernel::verbs! {
+    "boot" => Boot,
+    "web_call" => WebCall,
     "create" => Create,
     "delete" => Delete,
     "presets" => Presets,

@@ -7,18 +7,17 @@
 //! c) its tile starts EXACTLY that program in a terminal cell, interactive (it
 //!    echoes what is typed);
 //! d) `file tree` is a cell placed from the double-click (the canvas-list cell is
-//!    gone from the menu for now, owner 2026-10-09); every agent is a folder in it;
-//! e) `new_canvas` on the canvas node makes a PEER canvas, opened by its URL: its
-//!    own page records and guid, empty, and its file tree marks the first canvas's
-//!    agents as on another canvas (`.elsewhere`);
-//! f) a page bundle in that canvas's own folder runs its instance, and an edit of
-//!    its bundle.yaml re-renders it live;
+//!    gone from the menu for now, owner 2026-10-09); every agent is a folder in it,
+//!    revealed by clicking the folders open;
+//! e) `new_canvas` (the canvas's `web_call`) makes a canvas of its own, opened by its
+//!    URL (`?canvas=canvas_second`): its own record and state, empty, and its file
+//!    tree marks the first canvas's agents as on another canvas (`.elsewhere`);
+//! f) a py_agent bundle with a renderer runs an instance made on that canvas;
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
 //!    directory untouched — no `.fantastic`.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};
-use fantastic_e2e::browser::rig::{open_tree, Rig};
+use fantastic_e2e::browser::rig::{in_cell, open_tree, reveal, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -37,9 +36,9 @@ const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
 /// A frame's terminal text, from its buffer.
 const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
 
-/// The JS that finds `agent`'s row in a file tree. The selector goes in a JSON string: its own quotes would end a JS string literal.
-fn agent_row(agent: &str) -> String {
-    format!("document.querySelector({})", serde_json::to_string(&format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]")).expect("json"))
+/// The JS that finds `agent`'s row in the file tree cell `cell`.
+fn agent_row(cell: &str, agent: &str) -> String {
+    in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"))
 }
 
 /// `pat` with its escape pairs (`\x`) removed holds none of the regex specials.
@@ -81,36 +80,22 @@ async fn tile(pg: &Page, x: f64, y: f64, label: &str) -> Result<bool> {
     pg.js_true(&format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile')].find(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}'); if(!t) return false; t.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}})); return true}})()")).await
 }
 
-/// Show agent `agent`'s folder in the tree cell `cell`, through the cell's own verb
-/// (`<guid>|<cell>`). The agent folders are read from disk by a handful of bridge `list`
-/// calls after the tree mounts, so a first `not_found` is asked again for at most `secs`
-/// (10 s: a slower walk is a failure); any other refusal ends it.
-async fn reveal(port: u16, log: &mut Vec<Value>, guid: &str, cell: &str, agent: &str, secs: f64) -> Result<bool> {
-    let end = Instant::now() + Duration::from_secs_f64(secs);
-    while Instant::now() < end {
-        let a = host_call(port, &format!("{guid}|{cell}"), json!({"type": "reveal", "agent": agent})).await?;
-        log.push(json!({"agent": agent, "reply": a})); // every answer, for the run's summary
-        if a.get("revealed").is_some() {
-            return Ok(true);
-        }
-        if a["reason"] != "not_found" {
-            return Ok(false);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
-}
-
-fn guid_of(f: &Path) -> Value {
-    if !f.exists() {
-        return Value::Null;
-    }
-    fantastic_e2e::browser::canvas::yaml_or_empty(f)["guid"].clone()
+/// Every job agent `id` (an exec agent) runs: its `[command, ...args]`.
+fn job_lines(status: &Value) -> Vec<Value> {
+    status["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|j| {
+            let mut argv = vec![j["command"].clone()];
+            argv.extend(j["args"].as_array().cloned().unwrap_or_default());
+            Value::Array(argv)
+        })
+        .collect()
 }
 
 async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
-    let (port, url) = (rig.port, rig.url.clone());
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -131,14 +116,16 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // c) its tile starts exactly that program, interactive
     r.insert("coding_clicked".into(), json!(tile(pg, 300.0, 300.0, FAKE).await?));
     r.insert("coding_runs".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.includes('{MARK}'))"), secs).await?));
-    pg.js("document.querySelector('.agent-frame .xterm-helper-textarea')?.focus()").await?;
+    pg.js("[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-helper-textarea')).find(Boolean)?.focus()").await?;
     pg.cdp("Input.insertText", json!({"text": "ping-61"})).await?;
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})).await?;
     r.insert("coding_echoes".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.split('ping-61').length > 2)"), 10.0).await?));
     let cell = pg.js(&format!("{FRAMES}.find(f=>{READ_TERM}.includes('{MARK}'))?.dataset.id")).await?;
-    let rec = rig.cells().into_iter().find(|c| c.get("id") == Some(&cell)).unwrap_or_else(|| json!({}));
-    r.insert("coding_cell".into(), json!(rec["command"] == json!([fake.to_string_lossy()])));
-    let backend = rec["backend_id"].as_str().unwrap_or("").to_string();
+    // the terminal's frame IS its exec agent: what it runs is that agent's job
+    let backend = cell.as_str().unwrap_or("").to_string();
+    let status = rig.op(&backend, json!({"type": "status"})).await;
+    info.insert("coding_jobs".into(), json!(job_lines(&status)));
+    r.insert("coding_cell".into(), json!(job_lines(&status).contains(&json!([fake.to_string_lossy()]))));
     // the exact line: ONE pattern, the shell-joined argv (a Windows path is
     // quoted) with every character literal — unescaped, it is that line
     // (the escaper is rust's, which leaves `-` bare where python's does not)
@@ -149,35 +136,30 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // d) a file tree cell from the double-click: the backend is a folder in it
     let tree = open_tree(pg, 1250.0, 80.0).await?;
     r.insert("tree_cell".into(), json!(tree.is_some()));
-    let guid1 = rig.page_guid();
     let listed = match &tree {
-        Some(t) if !t.is_empty() => reveal(port, reveal_log, &guid1, t, &backend, 10.0).await? && pg.until(&format!("!!{}", agent_row(&backend)), 10.0).await?,
+        Some(t) if !t.is_empty() => reveal(pg, reveal_log, t, &backend, 10.0).await?,
         _ => false,
     };
     r.insert("tree_lists_backend".into(), json!(listed));
     info.insert("main_backend".into(), json!(backend));
     // e) a peer canvas — the canvas node's `new_canvas`, opened by its URL
-    let made = host_call(port, "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
+    let made = rig.web_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     info.insert("new_canvas".into(), made.clone());
-    pg.open(&format!("{url}?canvas={}", made["id"].as_str().unwrap_or(""))).await?;
+    pg.open(&rig.url_of(made["id"].as_str().unwrap_or(""))).await?;
     r.insert("peer_opened".into(), json!(pg.until(&format!("location.search.includes('canvas={PEER}')"), secs).await?));
     pg.until("!!document.getElementById('canvas')", 20.0).await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     r.insert("peer_empty".into(), pg.js(&format!("{FRAMES}.length === 0")).await?);
     let tree2 = open_tree(pg, 300.0, 200.0).await?;
-    let peer_yaml = rig.proj.join(format!(".fantastic/web/{PEER}/agents/canvas/agent.yaml"));
-    let guid2 = guid_of(&peer_yaml);
+    let t2 = tree2.clone().unwrap_or_default();
     // the whole project shows (a superset); the first canvas's agents are on another canvas
-    let shown = match (&tree2, guid2.as_str()) {
-        (Some(t), Some(g)) if !t.is_empty() && !g.is_empty() => reveal(port, reveal_log, g, t, &backend, 10.0).await? && reveal(port, reveal_log, g, t, PEER, 10.0).await?,
-        _ => false,
-    };
-    let row = agent_row(&backend);
+    let shown = !t2.is_empty() && reveal(pg, reveal_log, &t2, &backend, 10.0).await? && reveal(pg, reveal_log, &t2, PEER, 10.0).await?;
+    let row = agent_row(&t2, &backend);
     // marked as another canvas's, and not a live row: no ↗ to open it
     let elsewhere = shown && pg.until(&format!("!!{row}?.classList.contains('elsewhere') && !{row}.querySelector('.go')"), 10.0).await?;
     info.insert(
         "peer_tree".into(),
-        pg.js("[...document.querySelectorAll('.files-view .ft-row.agent')].map(e=>e.dataset.agent+(e.classList.contains('elsewhere')?' (elsewhere)':''))").await?,
+        pg.js("[...document.querySelectorAll('.agent-frame')].flatMap(f=>[...f.querySelectorAll('.files-view .ft-row.agent'), ...(f.querySelector('.frame-body')?.shadowRoot?.querySelectorAll('.files-view .ft-row.agent') || [])]).map(e=>e.dataset.agent+(e.classList.contains('elsewhere')?' (elsewhere)':''))").await?,
     );
     r.insert("peer_marks_elsewhere".into(), json!(elsewhere));
     rig.close_page(rp).await?;
@@ -196,9 +178,8 @@ async fn body_has(pg: &Page, secs: f64, text: &str) -> Result<bool> {
 
 async fn second(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
-    let url = rig.url.clone();
     let rp = rig.page(1600, 1000, &[]).await?;
-    rp.open(&format!("{url}?canvas={PEER}")).await?;
+    rp.open(&rig.url_of(PEER)).await?;
     let mounted = rp.until("!!document.getElementById('canvas')", 20.0).await?;
     r.insert("peer_mounted".into(), json!(mounted));
     if !mounted {
@@ -215,20 +196,29 @@ async fn second(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String
     Ok(())
 }
 
+/// The card bundle's renderer: its one line of text.
+const CARD_JS: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = \"<p id=v>card-one</p>\";\n}\n";
+/// The card bundle's program: no verbs, no web handlers.
+const CARD_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
 async fn drive(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     first(rig, fake, r, info, reveal_log).await?;
-    let g1 = guid_of(&rig.proj.join(".fantastic/web/agents/canvas/agent.yaml"));
-    let g2 = guid_of(&rig.proj.join(format!(".fantastic/web/{PEER}/agents/canvas/agent.yaml")));
-    r.insert("peer_own_records".into(), json!(truthy(&g1) && truthy(&g2) && g1 != g2));
-    // f) a page bundle in the peer's own folder, an instance seeded
-    rig.stop().await;
-    let folder = rig.proj.join(format!(".fantastic/web/{PEER}/bundles/card"));
-    std::fs::create_dir_all(&folder)?;
-    std::fs::write(folder.join("bundle.yaml"), "base: html_agent\nsentence: A card.\nhtml: |\n  <p id=v>card-one</p>\n")?;
-    let inst = rig.proj.join(format!(".fantastic/web/{PEER}/agents/canvas/agents/view_root/agents/card_1"));
-    std::fs::create_dir_all(&inst)?;
-    std::fs::write(inst.join("agent.yaml"), serde_yaml::to_string(&json!({"id": "card_1", "parent_id": "view_root", "handler_module": "card"}))?)?;
-    rig.start().await?;
+    // the peer is a canvas of its own: its own record, its own state
+    let g1 = rig.canvas_state("canvas_root").await?["canvas"].clone();
+    let g2 = rig.canvas_state(PEER).await?["canvas"].clone();
+    r.insert("peer_own_records".into(), json!(rig.host_record(PEER).is_some() && truthy(&g1) && truthy(&g2) && g1 != g2));
+    // f) a py_agent bundle with a renderer, an instance made on the peer (no `meta`: the
+    // canvas places it in free space); the bundle watcher loads the new folder a moment after it lands
+    rig.panel_bundle("card", CARD_JS, "", CARD_PY)?;
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let made = rig.op("kernel", json!({"type": "create_agent", "parent_id": PEER, "id": "card_1", "handler_module": "card"})).await;
+        if made.get("error").is_none() || Instant::now() >= end {
+            info.insert("card".into(), made);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     second(rig, r, info).await
 }
 
@@ -287,7 +277,17 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_row_selector_is_one_json_string() {
-        assert_eq!(agent_row("x"), "document.querySelector(\".files-view .ft-row.agent[data-agent=\\\"x\\\"]\")");
+    fn the_agent_row_selector_is_one_json_string_in_the_cell() {
+        let r = agent_row("t1", "x");
+        assert!(r.contains(r#"querySelector(".files-view .ft-row.agent[data-agent=\"x\"]")"#), "{r}");
+        assert!(r.ends_with(r#"(document.querySelector(".agent-frame[data-id=\"t1\"]"))"#), "{r}");
+        assert!(fantastic_e2e::browser::rig::CANVAS_FOLDERS.windows(2).all(|w| w[1].starts_with(w[0])));
+    }
+
+    #[test]
+    fn a_job_line_is_its_command_and_args() {
+        let st = json!({"jobs": [{"command": "/p/claude", "args": []}, {"command": "sh", "args": ["-c", "x"]}]});
+        assert_eq!(job_lines(&st), vec![json!(["/p/claude"]), json!(["sh", "-c", "x"])]);
+        assert!(CARD_JS.contains("card-one"));
     }
 }

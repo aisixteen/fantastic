@@ -47,16 +47,16 @@ no foreign-language bindings.
                          │
                          ▼ HTTP + WS frames (text + binary)
    ┌─────────────────────────────────────────────────────────────────────┐
-   │   BROWSER: the ts kernel LIBRARY (src/lib/ts), booted by an app    │
-   │  (the CLI's canvas). No view bundles here — the host serves the     │
-   │  app's page through a file agent and never names the frontend.    │
+   │   BROWSER: a thin client page (the CLI's canvas), one socket to     │
+   │  the host's web_ws leg. No kernel here — the host serves the        │
+   │  page through a file agent and never names the frontend.            │
    └─────────────────────────────────────────────────────────────────────┘
 ```
 
-Host kernels render no UI and ship no view bundles. The frontend is the
-weak-bound ts kernel LIBRARY (`src/lib/ts`), booted in the browser by an app
-(the CLI's canvas, `src/tui/web/canvas`) whose page is served generically via a
-`file` agent — the host never names it.
+Host kernels render no UI. The frontend is a thin client page (the CLI's
+canvas, `src/tui/web/canvas`) with no kernel of its own: it talks to the host
+over one socket, and its page is served generically via a `file` agent — the
+host never names it.
 
 THE KERNEL KEEPS NO CONVERSATION. Every message is a row in a MEMORY STORE agent
 (`fantastic-ram-store`: in RAM, gone with the process; `fantastic-sqlite-store`

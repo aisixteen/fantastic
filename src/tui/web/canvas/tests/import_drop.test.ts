@@ -13,7 +13,7 @@ const PREVIEW: Rec = {
   approval_required: true,
   agents: 2,
   new_ids: { a: "a_1", b: "b_1" },
-  reaches: [{ id: "a_1", from: "a", can_call: ["m1"], callable_by: [] }, { id: "b_1", from: "b" }],
+  reaches: [{ id: "a_1", from: "a", can: ["m1"] }, { id: "b_1", from: "b" }],
   ports: { "@memory": "m1" },
   code: [],
   hint: "nothing was created: call again with approve: true to import",

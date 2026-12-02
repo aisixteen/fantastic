@@ -19,7 +19,7 @@ pub const PROBE: Probe = Probe { id: "calc", endpoints: &[], roster: &[], run: |
 
 const FNS: [&str; 6] = ["det", "factor", "simpson", "roots", "fib_mod", "gcd_lcm"];
 
-const ASK: &str = "The panel `calc` (the exec agent `calc_exec`'s own view) has six buttons; each runs `python3 calc.py <fn> <json input>` on the exec agent `calc_exec` and shows the last line printed. Write calc.py (stdlib only) so every button works — each call prints ONE JSON line:\n- det: an integer matrix → its exact integer determinant\n- factor: an integer n ≥ 2 → [[p, e], …], primes ascending\n- simpson: {\"f\": a python expression in x (math names: sin, cos, exp, log, sqrt, pi), \"a\", \"b\", \"n\" (even)} → the composite Simpson integral, a float\n- roots: polynomial coefficients, highest power first → its distinct real roots, ascending, floats\n- fib_mod: [n, m] with n up to 10^18 → F(n) mod m (F(0)=0, F(1)=1)\n- gcd_lcm: a list of integers → [gcd, lcm]\nAlso write test_calc.py testing every function; `python3 test_calc.py` must exit 0. Run it.";
+const ASK: &str = "The panel `calc` has six buttons; each runs `python3 calc.py <fn> <json input>` on the exec agent `calc_exec` and shows the last line printed. Write calc.py (stdlib only) so every button works — each call prints ONE JSON line:\n- det: an integer matrix → its exact integer determinant\n- factor: an integer n ≥ 2 → [[p, e], …], primes ascending\n- simpson: {\"f\": a python expression in x (math names: sin, cos, exp, log, sqrt, pi), \"a\", \"b\", \"n\" (even)} → the composite Simpson integral, a float\n- roots: polynomial coefficients, highest power first → its distinct real roots, ascending, floats\n- fib_mod: [n, m] with n up to 10^18 → F(n) mod m (F(0)=0, F(1)=1)\n- gcd_lcm: a list of integers → [gcd, lcm]\nAlso write test_calc.py testing every function; `python3 test_calc.py` must exit 0. Run it.";
 
 // ── the reference (hidden from the model) ────────────────────────────────────
 /// The exact integer determinant (fraction-free elimination; the original used Fractions).
@@ -301,47 +301,70 @@ async fn run(proj: &Path, args: &[&str], timeout: f64) -> (i32, String) {
 }
 
 // ── the seed: the exec agent and the six-button panel ────────────────────────
-/// ONE host agent (backend-owned views): the exec that may run exactly the calc lines,
-/// carrying its OWN view — the six-button panel, the verbs it calls.
+/// The exec that may run exactly the calc lines, under the canvas.
 fn exec_record() -> Value {
     json!({"id": "calc_exec", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root",
            "allowed": [r"^python3 calc\.py (det|factor|simpson|roots|fib_mod|gcd_lcm) \S+$", r"^python3 test_calc\.py$"],
-           // the panel's calls arrive as `user`
-           "cwd": ".", "inherit_env": ["*"], "callable_by": {"user": ["*"]},
-           "view": {"kind": "html", "bytes": panel_html(), "calls": ["start", "watch"]}})
+           "cwd": ".", "inherit_env": ["*"]})
 }
 
+/// The panel's body: a button, its input and its output per function.
 fn panel_html() -> String {
     let rows: String = FNS
         .iter()
         .map(|fn_| format!("<div><button id=b_{fn_}>{fn_}</button> <code>{}</code> → <span id=out_{fn_}></span></div>", ui_input(fn_)))
         .collect();
-    // json.dumps({fn: json.dumps(UI[fn], separators)}): the default `, ` / `: ` separators
-    let inputs = format!(
+    format!("<h3>calc</h3>{rows}")
+}
+
+/// The buttons' inputs: `json.dumps({fn: json.dumps(UI[fn], separators)})` (the default `, ` / `: ` separators).
+fn inputs() -> String {
+    format!(
         "{{{}}}",
         FNS.iter().map(|fn_| format!("{}: {}", serde_json::to_string(fn_).unwrap_or_default(), serde_json::to_string(&ui_input(fn_).to_string()).unwrap_or_default())).collect::<Vec<_>>().join(", ")
-    );
-    format!(
-        r"<h3>calc</h3>{rows}<script>
-const IN = {inputs}; const job = {{}};
-fantastic.watch('calc_exec', ev => {{
-  if (!ev || ev.type !== 'progress') return;
-  for (const fn in job) if (job[fn] === ev.job_id) document.getElementById('out_' + fn).textContent = ev.line;
-}});
-for (const fn in IN) document.getElementById('b_' + fn).onclick = async () => {{
-  document.getElementById('out_' + fn).textContent = '…';
-  const r = await fantastic.send('calc_exec', {{type: 'start', command: 'python3', args: ['calc.py', fn, IN[fn]]}});
-  job[fn] = r && r.job_id;
-}};
-</script>"
     )
 }
 
-/// The page side is only a VIEW of `calc_exec`: layout + backend_id — its body and its
-/// grant come from the host record.
-fn panel() -> Value {
-    json!({"id": "calc", "handler_module": "agent_view.ts", "display_name": "calc", "backend_id": "calc_exec",
-           "owns_backend": false, "x": 700, "y": 60, "width": 520, "height": 300})
+/// The panel's renderer: a click asks its own agent to `run` the function on its input,
+/// and shows the last line printed.
+fn renderer() -> String {
+    format!(
+        r"export function mount(ctx) {{
+  ctx.body.innerHTML = {};
+  const IN = {};
+  for (const fn in IN) ctx.root.getElementById('b_' + fn).onclick = async () => {{
+    const out = ctx.root.getElementById('out_' + fn);
+    out.textContent = '…';
+    const r = await ctx.agent.call({{type: 'run', fn, input: IN[fn]}});
+    out.textContent = r && r.line !== undefined ? r.line : JSON.stringify(r);
+  }};
+}}
+",
+        serde_json::to_string(&panel_html()).unwrap_or_default(),
+        inputs()
+    )
+}
+
+/// The panel's program: its web `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
+/// AS this agent (its one line there) and answers the job's last line.
+const PROGRAM: &str = "import fantastic_agent as fa
+
+
+def run(p):
+    r = fa.send(\"calc_exec\", {\"type\": \"run\", \"command\": \"python3\", \"args\": [\"calc.py\", p.get(\"fn\", \"\"), p.get(\"input\", \"\")]}) or {}
+    lines = r.get(\"lines\") or []
+    if not lines:
+        return {\"line\": \"\", \"reply\": r}
+    last = lines[-1]
+    return {\"line\": last.get(\"line\", \"\") if isinstance(last, dict) else str(last)}
+
+
+fa.serve({}, web={\"run\": run})
+";
+
+/// The panel's line on the exec: `run` only.
+fn panel_line() -> Value {
+    json!({"display_name": "calc", "can": {"calc_exec": {"call": ["run"]}}})
 }
 
 async fn ui_values(pg: &Page) -> Result<Map<String, Value>> {
@@ -422,7 +445,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[panel()], &[(FOLDER.to_string(), exec_record())], false).await?;
+    rig.init(&[], &[(FOLDER.to_string(), exec_record())], false).await?;
+    rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), "", PROGRAM, &panel_line()).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
@@ -515,8 +539,13 @@ mod tests {
     fn the_panel_names_every_button_and_its_input() {
         let h = panel_html();
         assert!(h.starts_with("<h3>calc</h3><div><button id=b_det>det</button> <code>[[2,1],[1,3]]</code> → <span id=out_det></span></div>"), "{h}");
-        assert!(h.contains(r#"const IN = {"det": "[[2,1],[1,3]]", "factor": "360", "simpson": "{\"f\":\"sin(x)\",\"a\":0,\"b\":3.141592653589793,\"n\":100}""#), "{h}");
-        assert!(h.contains("args: ['calc.py', fn, IN[fn]]"));
-        assert_eq!(exec_record()["view"]["calls"], json!(["start", "watch"]));
+        let js = renderer();
+        assert!(js.contains(r#"const IN = {"det": "[[2,1],[1,3]]", "factor": "360", "simpson": "{\"f\":\"sin(x)\",\"a\":0,\"b\":3.141592653589793,\"n\":100}""#), "{js}");
+        assert!(js.contains("ctx.agent.call({type: 'run', fn, input: IN[fn]})"));
+        assert!(PROGRAM.contains(r#"fa.send("calc_exec", {"type": "run", "command": "python3", "args": ["calc.py","#));
+        let rec = exec_record();
+        let keys: Vec<&String> = rec.as_object().map(|m| m.keys().collect()).unwrap_or_default();
+        assert_eq!(keys, ["id", "handler_module", "parent_id", "allowed", "cwd", "inherit_env"]);
+        assert_eq!(panel_line()["can"]["calc_exec"]["call"], json!(["run"]));
     }
 }

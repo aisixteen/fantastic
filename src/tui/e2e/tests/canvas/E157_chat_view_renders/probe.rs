@@ -1,5 +1,5 @@
-//! E157 chat_view_renders — the html chat view (`fantastic-ai-core/src/chat_view.html`,
-//! the `view` the chat's own `reflect` returns) drawn by a canvas cell, from a scripted model:
+//! E157 chat_view_renders — the chat's renderer (the `fantastic-ai-core` chat bundle's
+//! `renderer`) drawn in its frame body's shadow root, from a scripted model:
 //!
 //! a) the person says hello: a person bubble; the model answers in words with a `code`
 //!    span and a run of two calls: an agent bubble with a code chip, and ONE row
@@ -11,7 +11,6 @@
 //!
 //! The model is the parity chat stub: each request's newest message picks the pass.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::{chat_drawn, chat_eval, chat_rows, say, Rig};
 use fantastic_e2e::cdp::Page;
@@ -69,31 +68,29 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got)
 }
 
-/// The chat is made as the canvas makes every AI (`canvas_root create`: a provider and its
-/// chat, the chat holding `user` `inquiry`) and shown by a cell the root view places; the cell
-/// draws the view the chat's `reflect` returns.
-async fn open_chat(port: u16, guid: &str, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
-    let made = host_call(
-        port,
-        "canvas_root",
-        json!({"type": "create", "record": {"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-            "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict", "can_call": {"user": ["inquiry", "inquiries"]}}}),
-    )
-    .await?;
+/// The chat is made as the canvas makes every AI (the canvas's `create`, here its `web_call`
+/// as the page sends it: a provider and its chat, the chat holding the `user` lines it asks
+/// with), placed by the create's `meta`; its frame draws the chat bundle's renderer.
+async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
+    let made = rig
+        .web_call(
+            "canvas_root",
+            "canvas_root",
+            json!({"type": "create", "record": {"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
+                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict", "can": {"user": {"call": ["inquiry", "inquiries", "answer_inquiry"]}}},
+                "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}),
+        )
+        .await?;
     info.insert("made".into(), made.clone());
-    let id = made["id"].as_str().unwrap_or("chat_e157").to_string();
-    let placed = host_call(port, &format!("{guid}|view_root"), json!({"type": "place", "backend_id": id, "x": 300, "y": 200, "width": 440, "height": 520})).await?;
-    info.insert("placed".into(), placed.clone());
     if !chat_drawn(pg, 30.0, 0).await? {
-        return Err(format!("the chat view never drew: {made} {placed}").into());
+        return Err(format!("the chat view never drew: {made}").into());
     }
     Ok(())
 }
 
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let (port, guid) = (rig.port, rig.page_guid());
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    open_chat(port, &guid, stub, pg, info).await?;
+    open_chat(rig, stub, pg, info).await?;
     let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
     info.insert("head".into(), json!({"name": got["name"]}));
     r.set("1 the view draws, header names the chat", truthy(&got["name"]));
@@ -144,7 +141,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
             && !strings(&got["user"]).iter().any(|m| m.contains("[reply to"))
             && strings(&got["agent"]).iter().any(|m| m.contains("Both calls are back")),
     );
-    let hist = host_call(port, "chat_e157", json!({"type": "history"})).await?;
+    let hist = rig.op("chat_e157", json!({"type": "history"})).await;
     let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["role"], x["kind"], x["head"]])).collect();
     info.insert("history".into(), json!(rows));
     let errs = page_errors(&pg.logs());

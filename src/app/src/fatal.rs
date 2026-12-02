@@ -1,17 +1,17 @@
-//! THE ONE FAILURE PATH. Nothing retries and nothing continues without the
-//! kernel: the text goes to stderr, then (outside fullscreen mode) to an error
+//! THE ONE FAILURE PATH. Nothing retries and nothing continues without a
+//! canvas: the text goes to stderr, then (outside fullscreen mode) to an error
 //! dialog whose dismissal exits 1. In fullscreen mode it exits 1 at once — a modal
 //! dialog would block the screen, and the session manager restarts the app.
 
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-use crate::home;
+use crate::shell;
 
-/// Fail with `text`. While the app is quitting, or after the first failure, it does nothing.
+/// Fail with `text`. After the first failure, it does nothing.
 pub fn fatal(app: &AppHandle, text: &str) {
-    let shell = home::shell(app);
-    if shell.quitting() || !shell.fail() {
+    let shell = shell::shell(app);
+    if !shell.fail() {
         return;
     }
     eprintln!("fantastic-app: {text}");
@@ -23,6 +23,6 @@ pub fn fatal(app: &AppHandle, text: &str) {
     app.dialog()
         .message(text)
         .kind(MessageDialogKind::Error)
-        .title(home::TITLE)
+        .title(shell::TITLE)
         .show(move |_| handle.exit(1));
 }

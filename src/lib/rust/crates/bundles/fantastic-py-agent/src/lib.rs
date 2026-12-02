@@ -13,9 +13,14 @@
 //! `{op:"hello", verbs}` first (must equal `bundle.yaml` `verbs`), kernel → child
 //! `{op:"call", rid, payload}`, child → kernel `{op:"result", rid, result}`.
 //! Nothing respawns. SECURITY: the program runs with the user's OS rights.
+//!
+//! THE WEB SIDE: the record's `renderer` names an ES module in the bundle folder
+//! ([`Handler::renderer`]); the renderer's `agent.call(payload)` arrives as the
+//! declared `web_call {payload}` and goes to the program as the call
+//! `{type:"web_call", payload}` (the helper's `serve(handlers, web=…)` answers it).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -37,7 +42,7 @@ pub mod verbs;
 
 /// What the base is for — its one short man text; the verbs are rendered from their
 /// declarations (`docs`, `reflect`).
-const MAN: &str = "The base a folder bundle with a program extends: the kernel runs the program, and the program answers the verbs the bundle's bundle.yaml names, over the connector channel. The channel is the fd in env FANTASTIC_CTRL_FD; each frame is [4-byte big-endian length of what follows | kind byte | body], kind T = a UTF-8 JSON object. The program writes {op:\"hello\", verbs:[…]} first (the verbs must equal bundle.yaml's), then gets {op:\"call\", rid, payload} for each call (payload.type is the verb) and writes {op:\"result\", rid, result} back (a refusal is data).";
+const MAN: &str = "The base a folder bundle with a program extends: the kernel runs the program, and the program answers the verbs the bundle's bundle.yaml names, over the connector channel. The channel is the fd in env FANTASTIC_CTRL_FD; each frame is [4-byte big-endian length of what follows | kind byte | body], kind T = a UTF-8 JSON object. The program writes {op:\"hello\", verbs:[…]} first (the verbs must equal bundle.yaml's), then gets {op:\"call\", rid, payload} for each call (payload.type is the verb) and writes {op:\"result\", rid, result} back (a refusal is data). Its renderer's calls arrive as payload {type:\"web_call\", payload:{type, …}}; the record's `renderer` names the renderer file in the bundle folder.";
 
 /// The base's handler module.
 pub const HANDLER_MODULE: &str = "py_agent.tools";
@@ -124,7 +129,10 @@ impl Handler for PyAgentBundle {
                 "id": agent_id.as_str(),
                 "sentence": MAN,
             }))),
-            verbs::Call::Boot(_) | verbs::Call::Shutdown(_) | verbs::Call::Dynamic(_) => {
+            verbs::Call::Boot(_)
+            | verbs::Call::Shutdown(_)
+            | verbs::Call::WebCall(_)
+            | verbs::Call::Dynamic(_) => {
                 Ok(Some(refusal(
                     UNHANDLED,
                     "py_agent: the base has no instance to boot, shut down or call",
@@ -169,14 +177,20 @@ impl FolderBundle {
                     .to_string(),
             );
         };
-        let verbs = spec
-            .get("verbs")
-            .and_then(Value::as_object)
-            .filter(|m| !m.is_empty() && m.iter().all(|(k, v)| !k.is_empty() && verb_decl(v)));
+        // a bundle whose record names a renderer is reached through its `web_call`
+        // alone: its own verbs may be none (`verbs: {}`)
+        let renders = spec
+            .pointer("/record/renderer")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.trim().is_empty());
+        let verbs = spec.get("verbs").and_then(Value::as_object).filter(|m| {
+            (renders || !m.is_empty()) && m.iter().all(|(k, v)| !k.is_empty() && verb_decl(v))
+        });
         let Some(verbs) = verbs.cloned() else {
             return Err(
                 "verbs: required — a map of verb → {doc: <text>, schema: <JSON schema \
-                        of the call's arguments, an object>}"
+                        of the call's arguments, an object>}; `{}` only when record.renderer \
+                        names a renderer"
                     .to_string(),
             );
         };
@@ -532,6 +546,24 @@ impl FolderBundle {
     }
 }
 
+/// The text of renderer file `rel` inside `folder`: `rel` is relative and stays in
+/// the folder (no `..`, no root, no link out of it); a missing file is `None`.
+fn renderer_in(folder: &Path, rel: &str) -> Option<String> {
+    let p = Path::new(rel);
+    let plain = !rel.is_empty()
+        && p
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !plain {
+        return None;
+    }
+    let real = folder.join(p).canonicalize().ok()?;
+    if !real.starts_with(folder.canonicalize().ok()?) {
+        return None;
+    }
+    std::fs::read_to_string(real).ok()
+}
+
 /// Stop the program (kill its session unless it already exited), settle every
 /// in-flight call with `why`, release the waiters. Python `_stop`.
 fn stop_run(id: &AgentId, run: &Run, why: String, exited: bool) {
@@ -593,6 +625,12 @@ impl Handler for FolderBundle {
         &record::RECORD
     }
 
+    /// The file the record's `renderer` names, read from inside the bundle folder;
+    /// none when the field is absent, leaves the folder, or the file is missing.
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        renderer_in(&self.folder, record.get("renderer")?.as_str()?)
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -607,6 +645,16 @@ impl Handler for FolderBundle {
                 let why = format!("{}: {}", agent_id.as_str(), a.reason);
                 stop_by_id(agent_id, why);
                 Value::Null
+            }
+            // the renderer's call: to the program as `{type:"web_call", payload}`
+            verbs::Call::WebCall(w) => {
+                let mut inner = w.payload.rest;
+                inner.insert("type".to_string(), json!(w.payload.r#type));
+                self.call(
+                    agent_id,
+                    &json!({"type": "web_call", "payload": Value::Object(inner)}),
+                )
+                .await
             }
             // one of the program's verbs: forwarded as the call it was
             verbs::Call::Dynamic(c) => {

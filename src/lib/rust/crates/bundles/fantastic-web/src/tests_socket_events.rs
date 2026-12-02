@@ -39,7 +39,7 @@ async fn the_leg_emits_socket_open_and_socket_closed() {
     let client = open["client_id"].as_str().expect("a client id").to_string();
     assert!(!client.is_empty(), "{open}");
 
-    ws.send(TMessage::Text(json!({"type": "hello", "guid": "g-peer"}).to_string()))
+    ws.send(TMessage::Text(json!({"type": "hello", "guid": "g-peer", "leg": "g_peer_leg"}).to_string()))
         .await
         .unwrap();
     // the peer is addressable now: the leg says so, with the guid the view re-reads the peers for

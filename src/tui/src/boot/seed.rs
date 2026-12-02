@@ -326,13 +326,13 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
-            (USER, None, json!({"credentials": {"call": ["get"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
             ("credentials", Some(USER), none.clone()),
             ("files", Some(USER), none.clone()),
-            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "watch_path", "unwatch_path"]}})),
+            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
             ("exec", Some(USER), none.clone()),
             ("home", Some(USER), none.clone()),
             (
@@ -340,36 +340,45 @@ mod tests {
                 Some(USER),
                 json!({
                     "canvas_root": star.clone(),
-                    "files": {"call": ["read", "list", "write"]},
-                    "static_files": {"call": ["read", "list"]},
-                    "user": {"call": ["import_subtree"]},
+                    "static_files": {"call": ["read", "list", "read_stream"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
+                    ROOT_ID: {"call": ["export_subtree"]},
                 }),
             ),
-            (
-                "canvas_ws",
-                Some("web"),
-                json!({"canvas_root": star.clone(), "files": {"call": ["read", "list", "write"]}}),
-            ),
+            // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
+            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-            ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
+            (
+                "mcp",
+                Some("web"),
+                json!({
+                    "canvas_root": star.clone(),
+                    "user": {"call": ["export_subtree", "import_subtree"]},
+                    ROOT_ID: {"call": ["export_subtree"]},
+                }),
+            ),
             ("mcp_config", Some("mcp"), none.clone()),
             (
                 "canvas_root",
                 Some(USER),
                 json!({
-                    "canvas_root": {"create": {"who": ["*"], "what": {"ai_chat.tools": {"model": "*"}, "canvas.tools": {}}}},
-                    "memory": {"call": ["append", "read", "copy"]},
+                    "canvas_root": star.clone(),
+                    "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
+                    "home": {"call": ["load_tree"]},
+                    ROOT_ID: {"call": ["reload_bundle"]},
+                    "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
                 }),
             ),
-            ("web_loader", Some("canvas_root"), none.clone()),
             (
                 "canvas_garage",
                 Some("canvas_root"),
                 json!({
                     "credentials": {"call": ["get"]},
-                    "memory": {"call": ["append", "read", "copy"]},
+                    "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                    "user": {"call": ["export_subtree", "import_subtree"]},
                     "canvas_garage": {"create": {"who": ["*"], "what": {
                         "ai_chat.tools": {"model": "*"},
                         "exec_bridge.tools": {"allowed": "*"},
@@ -378,7 +387,6 @@ mod tests {
                     }}},
                 }),
             ),
-            ("canvas_garage_loader", Some("canvas_garage"), none.clone()),
         ];
         let want: std::collections::BTreeMap<String, (Option<String>, Value)> = expect
             .into_iter()
@@ -446,25 +454,24 @@ mod tests {
     }
 
     #[test]
-    fn files_is_clamped_to_the_running_directory() {
+    fn files_exposes_the_project_folder() {
         let p = sandbox("files");
         write_all(&p).unwrap();
         let f = rec(&p, "user/agents/files/agent.yaml");
         assert_eq!(f["root"], ".");
-        // inclusion-only: no `.` entry and nothing under the state folder
-        for a in f["allow"].as_array().expect("an allow list") {
-            let a = a.as_str().unwrap();
-            assert!(a != "." && !a.starts_with(".fantastic"), "{a} exposes the state folder");
-        }
+        // the whole project root: the file views over it read, list and watch it
+        assert_eq!(f["allow"], serde_json::json!(["."]));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
     #[test]
-    fn the_human_holds_only_the_key_line_of_the_cap_chain() {
+    fn the_human_holds_only_the_cap_chain_lines() {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}}));
+        // the key line, and the cap of mcp's reach to the root's export_subtree and of the
+        // main canvas's to its reload_bundle
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

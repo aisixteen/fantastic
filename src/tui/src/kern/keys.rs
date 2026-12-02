@@ -166,6 +166,9 @@ async fn declare(h: &Host, r: &str, host: &str, done: Done<Result<(), String>>) 
 /// Store `secret` as the key for `module` at `endpoint`; `done` gets the ref. Three calls in a
 /// chain, each sent when the one before settled: the store's record, the ref's declaration
 /// (`set` never creates one), the value.
+///
+/// It runs in the caller's scope: inside an agent's dispatch its calls are that agent's,
+/// checked against its own lines. [`store_as_shell`] is the shell's own store.
 pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
@@ -213,6 +216,17 @@ pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: D
         }),
     )
     .await;
+}
+
+/// [`store`] as THE SHELL (the operator), for a key the person gives from inside an
+/// agent's dispatch (a canvas page's `add_mcp`/`configure_mcp`, the canvas's own work):
+/// only the store's calls run as the operator, in a task of their own; `done` runs back
+/// under the caller's captured identity, so nothing after the store acts as the operator.
+pub async fn store_as_shell(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+    let back = fantastic_kernel::Inherited::capture();
+    let done = crate::kern::cps::done(move |r: Result<String, String>| async move { back.scope(done(r)).await });
+    let (h, module, endpoint, secret) = (h.clone(), module.to_string(), endpoint.to_string(), secret.to_string());
+    tokio::spawn(fantastic_kernel::send::as_operator(async move { store(&h, &module, &endpoint, &secret, done).await }));
 }
 
 /// Every key the user's home remembers: `(ref, host)` — metadata only, never

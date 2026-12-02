@@ -433,14 +433,3 @@ test("file bridge: a page with no version, no lines list, or a line with no text
   const notext = await readAll(b, "odd.txt");
   assert.ok(notext.ok && notext.text === "" && notext.version === "v1", "a line with no text is an empty line");
 });
-
-test("the page's hub: one per kernel; its bridge is the kernel's files host, and a hold it cannot arm is refused and holds nothing", async () => {
-  const { sharedHub } = await import("../src/bundles/files/file_bridge.ts");
-  const { Kernel } = await import("../src/lib.ts");
-  const k = new Kernel();
-  const h = sharedHub(k);
-  assert.equal(sharedHub(k), h, "the same kernel, the same hub");
-  assert.notEqual(sharedHub(new Kernel()), h, "another kernel has its own");
-  await assert.rejects(h.hold("src", "tree", () => {}));
-  assert.deepEqual(h.held(), [], "nothing is held after the refusal");
-});

@@ -160,6 +160,11 @@ mod declared {
     fantastic_kernel::verbs! { dynamic; "boot" => Boot }
 }
 
+/// The agent's renderer (an ES module, `export function mount(ctx)`): its url, the
+/// server and its tools, read from its plain `reflect` (no web side), live on
+/// `tools_listed`.
+const RENDERER: &str = include_str!("mcp_renderer.js");
+
 // ─── the answer ──────────────────────────────────────────────────────
 
 fn b64(url: &str, s: &Value) -> Result<Vec<u8>, McpError> {
@@ -534,6 +539,11 @@ impl Handler for McpClientBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &RECORD
+    }
+
+    /// The connector drawn (`mcp_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(

@@ -1,11 +1,12 @@
 //! E91 system_views — the six system agents' cells (#55), on any OS.
 //!
-//! The agents are made by hand with their real handler modules, as the `system`
-//! recipe's `ensure` makes them (`kern/system.rs`): under `user`, `callable_by {user: verbs}`,
-//! `view {kind: html, bytes: <the bundle's view>, calls: verbs}`; each is placed as a host
-//! tile cell (`place {backend_id}`). The OS ports are Linux's, so a fixture state is
-//! pushed through the wire's `emit` (what the agent does itself after a change): the cell
-//! draws it without any OS.
+//! The agents are made by hand with their real handler modules, each a child of the
+//! canvas (`canvas_root`) created with `meta` (the canvas places it; the canvas reaches its
+//! children by position: no grant fields); each frame draws the bundle's renderer
+//! (`fantastic-system-agents/src/renderers/<id>.js`) in the frame body's shadow root, its
+//! controls the agent's own `web_call` (`ctx.agent.call`). The OS ports are Linux's, so a
+//! fixture state is pushed as the agent's own `state` event (the operator's emit, what the
+//! agent does itself after a change): the cell draws it without any OS.
 //!
 //! For each of power, audio, network, notifications, displays and lock:
 //!  a) the fixture is drawn (battery 71%, two sinks, the SSIDs, two notifications, an
@@ -18,15 +19,13 @@
 //!     (off Linux the handler is not even registered: the call is refused; on Linux
 //!     without the service it is `unavailable`): with a real OS behind it nothing is
 //!     clicked, so no test run suspends a machine or mutes its speakers;
-//!  d) the view's source names no target but its own `ID` in `fantastic.send/watch/emit`,
-//!     and the host's log holds no call from the cell to `kernel`, `exec` or `files`;
+//!  d) the renderer's source names no target (it has `ctx.agent` only: no `fantastic.send/
+//!     watch/emit`), and the host's log holds no call from the cell to `kernel`, `exec` or `files`;
 //!  e) no page error.
 //!
 //! Run it with the kiosk's binary as `FANTASTIC_BIN` (`kiosk/target/debug/fantastic-kiosk`);
 //! the base's rig is used, not changed.
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::browser::kiosk::{emit_state, rust_facts};
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
@@ -45,6 +44,7 @@ use std::time::Duration;
 pub const PROBE: Probe = Probe { id: "system_views", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const IDS: [&str; 6] = ["power", "network", "audio", "displays", "notifications", "lock"];
+const CANVAS: &str = "canvas_root";
 
 fn fixture(agent: &str) -> Value {
     match agent {
@@ -105,38 +105,32 @@ fn controls(agent: &str) -> &'static [(&'static str, Option<&'static str>, &'sta
     }
 }
 
-fn view_html(src: &Path, agent: &str) -> Result<String> {
-    Ok(std::fs::read_to_string(src.join("views").join(format!("{agent}.html")))?)
+fn renderer_js(src: &Path, agent: &str) -> Result<String> {
+    Ok(std::fs::read_to_string(src.join("renderers").join(format!("{agent}.js")))?)
 }
 
-/// Every first argument of fantastic.send/watch/emit in the view's source that is not `ID`.
-fn scan_targets(html: &str, agent: &str) -> Vec<String> {
-    assert!(html.contains(&format!("const ID = \"{agent}\";")), "{agent}: the view has no `const ID = \"{agent}\"`");
-    Regex::new(r"fantastic\.(?:send|watch|emit)\(\s*([^,)]+)")
-        .expect("regex")
-        .captures_iter(html)
-        .map(|m| m[1].trim().to_string())
-        .filter(|t| t != "ID")
-        .collect()
+/// Every target the renderer's source names beside its own agent: each first argument of a
+/// `fantastic.send/watch/emit` (the old page global: a renderer reaches its agent through
+/// `ctx.agent` alone).
+fn scan_targets(js: &str, agent: &str) -> Vec<String> {
+    assert!(js.contains(&format!("const ID = \"{agent}\";")), "{agent}: the renderer has no `const ID = \"{agent}\"`");
+    assert!(js.contains("export function mount(ctx)"), "{agent}: the renderer has no `export function mount(ctx)`");
+    Regex::new(r"fantastic\.(?:send|watch|emit)\(\s*([^,)]+)").expect("regex").captures_iter(js).map(|m| m[1].trim().to_string()).collect()
 }
 
-/// `expr` evaluated in the cell whose view names `agent` (any frame; the others answer null).
+/// `expr` evaluated in the cell of agent `agent` (its frame's id): `document` is the frame
+/// body's shadow root (its `body` the renderer's `.view`); null while it has not drawn.
 fn in_cell(agent: &str, expr: &str) -> String {
     format!(
-        "(()=>{{const s=[...document.scripts].find(x=>/const ID = \"/.test(x.textContent));\
-         const m=s&&s.textContent.match(/const ID = \"(\\w+)\"/); if(!m||m[1]!=={}) return null;\
-         try{{return ({expr})}}catch(e){{return 'ERR '+e}}}})()",
+        "(()=>{{const b=document.querySelector('.agent-frame[data-id='+JSON.stringify({})+'] .frame-body'); const r=b&&b.shadowRoot; if(!r) return null;\
+         const doc=new Proxy(r,{{get(t,k){{if(k==='body') return t.querySelector('.view')||t.host; const v=Reflect.get(t,k,t); return typeof v==='function'?v.bind(t):v;}}}});\
+         try{{return ((document)=>({expr}))(doc)}}catch(e){{return 'ERR '+e}}}})()",
         serde_json::to_string(agent).expect("string")
     )
 }
 
 async fn cell_js(pg: &Page, agent: &str, expr: &str) -> Result<Value> {
-    for v in frame_eval(pg, &in_cell(agent, expr), None).await? {
-        if !v.is_null() {
-            return Ok(v);
-        }
-    }
-    Ok(Value::Null)
+    pg.js(&in_cell(agent, expr)).await
 }
 
 async fn cell_until(pg: &Page, agent: &str, expr: &str, secs: f64) -> Result<bool> {
@@ -165,29 +159,22 @@ fn js(s: &str) -> String {
 }
 
 async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<String>)>, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let guid = rig.page_guid();
-    let port = rig.port;
-    let view = format!("{guid}|view_root");
-    for a in IDS {
-        let (module, verbs) = &facts[a];
-        let made = host_call(
-            port,
-            "kernel",
-            json!({"type": "create_agent", "parent_id": "user", "id": a, "handler_module": module, "display_name": a,
-                   "callable_by": {"user": verbs}, "view": {"kind": "html", "bytes": view_html(src, a)?, "calls": verbs}}),
-        )
-        .await?;
-        r.set(&format!("0 {a} is made"), made.get("error").is_none());
-            }
     for (i, a) in IDS.iter().enumerate() {
+        let (module, _) = &facts[*a];
         let (x, y) = (40 + 520 * (i % 3), 40 + 420 * (i / 3));
-        let placed = host_call(port, &view, json!({"type": "place", "backend_id": a, "x": x, "y": y, "width": 500, "height": 400})).await?;
-        r.set(&format!("0 {a} is placed"), placed.get("placed").is_some());
+        let made = rig
+            .op("kernel", json!({"type": "create_agent", "parent_id": CANVAS, "id": a, "handler_module": module, "display_name": a, "meta": {"x": x, "y": y, "w": 500, "h": 400}}))
+            .await;
+        r.set(&format!("0 {a} is made"), made.get("error").is_none());
+    }
+    let places = rig.rects(CANVAS).await?;
+    for a in IDS {
+        r.set(&format!("0 {a} is placed"), places.get(a).is_some_and(|p| p.get("w").is_some()));
     }
     // whether the real agent is a refusal here: only then is a control driven
     let mut real = BTreeMap::new();
     for a in IDS {
-        real.insert(a, host_call(port, a, json!({"type": "state"})).await?);
+        real.insert(a, rig.op(a, json!({"type": "state"})).await);
     }
     info.insert("real_available".into(), json!(IDS.iter().map(|a| (a.to_string(), real[a]["available"].clone())).collect::<Map<_, _>>()));
 
@@ -195,7 +182,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
         r.set(&format!("1 {a}: the cell's view is mounted"), cell_until(pg, a, "document.body.children.length > 0", 30.0).await?);
     }
     for a in IDS {
-        emit_state(port, a, &fixture(a)).await?;
+        emit_state(rig.port, a, &fixture(a)).await?;
     }
     for a in IDS {
         let mut shown = true;
@@ -216,7 +203,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
         let mut st = unavailable(a);
         st["available"] = json!(false);
         st["why"] = json!(why);
-        emit_state(port, a, &st).await?;
+        emit_state(rig.port, a, &st).await?;
         let ok = cell_until(pg, a, &format!("document.body.textContent.includes({})", js(&why)), 15.0).await?;
         let live = cell_js(pg, a, "[...document.querySelectorAll('button:not([disabled]), input, select')].length").await?;
         r.set(&format!("3 {a}: unavailable shows its why and no control"), ok && live == json!(0));
@@ -230,7 +217,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
     info.insert("driven".into(), json!(driven));
     for a in &driven {
         let a = *a;
-        emit_state(port, a, &fixture(a)).await?;
+        emit_state(rig.port, a, &fixture(a)).await?;
         let (s0, t0) = shows(a)[0];
         cell_until(pg, a, &format!("(document.querySelector({})?.textContent||'').includes({})", js(s0), js(t0)), 15.0).await?;
         for (sel, val, verb) in controls(a) {
@@ -248,7 +235,8 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
             let mut got: Vec<(String, String)> = Vec::new();
             for _ in 0..50 {
                 got = host_calls(&log_text(rig), a).into_iter().skip(before).collect();
-                if !got.is_empty() {
+                // the renderer's `web_call` is the transport; the agent's own call of the verb follows it
+                if got.iter().any(|(_, v)| v == verb) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -257,11 +245,11 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
             let own = &facts[a].1;
             r.set(
                 &format!("4 {a}: {verb} is called on {a}, a verb of its view"),
-                clicked && got.iter().any(|(_, v)| v == verb) && got.iter().all(|(_, v)| own.contains(v)),
+                clicked && got.iter().any(|(_, v)| v == verb) && got.iter().filter(|(_, v)| v != "web_call").all(|(_, v)| own.contains(v)),
             );
             let err = cell_until(pg, a, "(document.getElementById('err')?.textContent||'').length > 0", 10.0).await?;
             r.set(&format!("4b {a}: {verb} refused, the cell shows the err line"), err);
-            emit_state(port, a, &fixture(a)).await?;
+            emit_state(rig.port, a, &fixture(a)).await?;
             cell_until(pg, a, &format!("(document.querySelector({})?.textContent||'').includes({})", js(s0), js(t0)), 15.0).await?;
         }
     }
@@ -275,7 +263,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
         Regex::new(r"(?m)^\[\d+\] (?:kernel|exec) call \w+").expect("regex").find_iter(&window).map(|m| m.as_str().to_string()).collect();
     info.insert("5_kernel_exec_calls".into(), json!(reached));
     for a in IDS {
-        let extra = scan_targets(&view_html(src, a)?, a);
+        let extra = scan_targets(&renderer_js(src, a)?, a);
         r.set(&format!("5 {a}: the view's source names only its own ID"), extra.is_empty());
         info.insert(format!("5_{a}_other_targets"), json!(extra));
         r.set(&format!("5b {a}: the controls made no call on kernel or exec"), reached.is_empty());

@@ -90,7 +90,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Protocols**: MCP client (universal), MCP server, A2A, AG-UI, ACP | MCP client (2026-07-28; each remote tool becomes a verb), an MCP server face for coding CLIs (`fantastic mcp`, stdio), its own WebSocket and REST wire, and kernel-to-kernel bridges, direct or through a relay. No A2A, AG-UI or ACP |
 | **Observability**: OpenTelemetry traces, hosted tracing, eval suites, visual debuggers | A live state stream of who sent what to whom, the ledger, the task table, and the canvas views over them. No OpenTelemetry export; evaluation is the e2e suites and an Exercism benchmark |
 | **Background work**: hosted agent runtimes, cron triggers, cloud background agents | A scheduler (interval-based, persisted, fires under its own grants), command and terminal jobs as kernel tasks, folder-bundle programs as agents. No cron expressions, no hosted platform |
-| **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust plus a browser kernel in TypeScript; a single static binary; a contract corpus pins identical behaviour across them |
+| **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust; a single static binary; the browser page is a thin client with no kernel of its own; a contract corpus pins identical behaviour across the transports |
 | **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API, Anthropic, and Apple's on-device model — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
 | **Extensibility**: plugins, skill files, tools written in code | Folder bundles — a `bundle.yaml` plus a program becomes a new kind of agent, hot-reloaded, self-describing like every other |
@@ -171,8 +171,8 @@ The archives are `fantastic-<target>.tar.gz` for `aarch64-apple-darwin`,
 
 ### Desktop app
 
-The desktop app (`fantastic-app`) hosts the home kernel and shows your
-fantastics in one window; the `fantastic` CLI ships inside it. Its installers are
+The desktop app (`fantastic-app`) is one window on a running canvas: it opens a
+URL, or a folder's running canvas; the `fantastic` CLI ships inside it. Its installers are
 on the same [release](https://github.com/aisixteen/fantastic/releases/latest),
 beside `SHA256SUMS-app`:
 
@@ -231,7 +231,7 @@ cargo install --locked --git https://github.com/aisixteen/fantastic fantastic-tu
 This builds the source tree, which packs the canvas page at build time, so it also
 needs **Go ≥ 1.21**: the page is packed with a pinned esbuild, which the build
 compiles once from pinned source and verifies by sha256
-([`src/lib/ts/tools/esbuild/`](src/lib/ts/tools/esbuild/README.md)).
+([`src/tui/web/canvas/tools/esbuild/`](src/tui/web/canvas/tools/esbuild/README.md)).
 Drop `--features` you don't need; with none, the binary has no AI backend.
 
 ### Run from source
@@ -319,8 +319,8 @@ content (`html`, `gl`).
   way out is the connector: `fantastic.send`, `emit`, `onMessage`, `watch`. An AI
   builds them with the view's verbs (`docs of=<view id>`).
 - **Canvases** are flat peers. A canvas node makes another (read its `docs`), and
-  `?canvas=<node id>` opens it. Each has its own page kernel and shows only its
-  own subtree. A tab under 768px wide draws the cells as one column, any other
+  `?canvas=<node id>` opens it. Its page is a thin client (no kernel of its own)
+  and shows only its own subtree. A tab under 768px wide draws the cells as one column, any other
   as the free canvas; the layout moves cells, never the agents.
 - **Grants**: `user`, and every AI under a canvas, may call every host agent
   with every verb (god mode, granted on both sides). You narrow it with
@@ -331,11 +331,10 @@ content (`html`, `gl`).
 ### Agents, bundles and keys
 
 - **Folder bundles**: `.fantastic/bundles/<name>/` holds `bundle.yaml` (its
-  verbs), `agent.py` and `panel.html` (its live view). A save restarts every
-  instance, and a panel edit re-renders every cell. Page bundles
-  (`.fantastic/web/bundles/<name>/bundle.yaml`, `base: html_agent`) are reusable
-  html cells. An AI writes a bundle only when you ask for one; otherwise it makes
-  agents with `create_agent` from the bundles `reflect` lists.
+  verbs), its program and the `renderer` its record names (the ES module the
+  canvas mounts in the cell). A save restarts every instance, and a renderer edit
+  redraws every cell in place. An AI writes a bundle only when you ask for one;
+  otherwise it makes agents with `create_agent` from the bundles `reflect` lists.
 - **Keys** live in the `credentials` agent, under a ref `<provider>/<host>` that
   is bound to that host. Storage is the human's choice: plain (one 0600 file) or
   secure (the keychain). Your home is `FANTASTIC_HOME`, or
@@ -354,12 +353,6 @@ Each project keeps its own state in its own `.fantastic/`.
 
 ```
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
-├─ app/                          the desktop app's home kernel, its state dir
-│   ├─ lock.yaml  agent.yaml     one host per home; guid, next_id
-│   ├─ home.db                   its sqlite store
-│   ├─ home.yaml                 run file {pid, port, url}
-│   ├─ agents/…                  host records (the home agent's pages + selection)
-│   └─ web/…                     the Home page's records
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
 │   ├─ setups/ai_agent/…         saved AI set-ups
@@ -387,11 +380,11 @@ itself: its `.fantastic` would be the home, and every runtime refuses that.
 
 ## Runtimes
 
-The Rust host and the browser frontend share one wire protocol and one `.fantastic/`
-workdir (one active per workdir):
+The Rust host is the one kernel; a browser page (the canvas,
+[`src/tui/web/canvas/`](src/tui/web/canvas/)) is a thin client of it over one
+socket:
 
 - [`src/lib/rust/`](src/lib/rust/): server and CLI host
-- [`src/lib/ts/`](src/lib/ts/): the browser frontend kernel, served by any host
 
 A change to the protocol, the on-disk format or `reflect` lands in every host, and
 the shared [`contract/`](contract/) corpus pins identical behaviour across them.

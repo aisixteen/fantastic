@@ -1,12 +1,11 @@
 // THE ACTION POPUP — opened WHERE you want something (a double click on empty
 // canvas, or ⌘K / Ctrl-K at the pointer), macOS-Launchpad style: a text field on
-// top, and below it a GRID of icon tiles in two groups (backend-owned views):
+// top, and below it a GRID of icon tiles: every pick makes an agent on this
+// canvas (its frame follows the canvas's `frame` event):
 //
-//   page    html · stream · file tree · preview · backgrounds · tips — page content (FE)
-//   host    terminal · python agent —
-//           a HOST agent made, then a cell views it (BE)
-//   host · bundles  this project's own bundles — one more instance of each
-//   page · bundles  this canvas's page bundles (an html cell bundled) — likewise
+//   host     terminal · python agent · mcp connector
+//   coding   the coding agents the canvas's `presets` names
+//   bundles  this project's own bundles — one more instance of each
 //
 // Typing FILTERS the tiles; a kind typed exactly offers only that kind.
 // ←↑↓→ move across the grid, ⏎ goes, esc / a click away closes; a pick replaces
@@ -16,17 +15,10 @@ import { tint, tok } from "../skin/css.ts";
 
 export type Pick =
   | { kind: "terminal" }
-  | { kind: "html" }
-  | { kind: "stream" }
-  | { kind: "files" }
-  | { kind: "preview" }
-  | { kind: "backgrounds" }
-  | { kind: "tips" }
   | { kind: "mcp" }
-  | { kind: "user_store" }
+  | { kind: "files" }
   | { kind: "bundle"; starter: string }
   | { kind: "instance"; bundle: string }
-  | { kind: "page_instance"; bundle: string }
   | { kind: "coding"; name: string; path: string };
 
 export interface Presets {
@@ -34,8 +26,6 @@ export interface Presets {
   coding?: Array<{ name: string; path: string }>;
   /** the project's own bundles (`.fantastic/bundles/`), each placeable again */
   bundles?: Array<{ name: string; sentence: string }>;
-  /** this canvas's PAGE bundles (`<web root>/bundles/`, e.g. on the html base) */
-  pageBundles?: Array<{ name: string; sentence: string }>;
 }
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile
@@ -51,6 +41,12 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
   { name: "opencode", icon: "opencode" },
 ];
 
+/** The coding agents among the human's programs on PATH (`{name: full path}`, the
+ *  canvas's `presets` `executables`), in [`CODING_AGENTS`] order. Pure. */
+export function codingAgents(exes: Record<string, unknown>): Array<{ name: string; path: string }> {
+  return CODING_AGENTS.filter((a) => typeof exes[a.name] === "string").map((a) => ({ name: a.name, path: exes[a.name] as string }));
+}
+
 /** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
  *  escaped) — `kern/terminal.rs` `line_record`. */
 export function exactLine(argv: string[]): string {
@@ -58,8 +54,8 @@ export function exactLine(argv: string[]): string {
   return argv.map(quote).join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export type Section = "page" | "host" | "coding" | "bundles" | "page_bundles";
-export type Icon = "ask" | "terminal" | "html" | "stream" | "agent" | "bundle" | "chat" | "tree" | "preview" | "backgrounds" | "tips" | "claude" | "codex" | "aider" | "opencode" | "fantastic" | "mcp" | "store";
+export type Section = "host" | "coding" | "bundles";
+export type Icon = "ask" | "terminal" | "agent" | "bundle" | "chat" | "tree" | "preview" | "backgrounds" | "tips" | "claude" | "codex" | "aider" | "opencode" | "fantastic" | "mcp" | "store";
 
 export interface Tile {
   icon: Icon;
@@ -79,20 +75,11 @@ const KINDS: Array<[string, Pick, Icon, Section]> = [
   ["python agent", { kind: "bundle", starter: "python_agent" }, "bundle", "host"],
   // ONE remote MCP server as a host agent: its tools are its verbs
   ["mcp connector", { kind: "mcp" }, "mcp", "host"],
-  // the user's home: stored keys, set-ups and fantastic locations (owner 2026-10-12)
-  ["user store", { kind: "user_store" }, "store", "host"],
-  ["html", { kind: "html" }, "html", "page"],
-  ["stream", { kind: "stream" }, "stream", "page"],
-  // the project's files, live — every agent is a folder in it (a `files_view.ts` cell)
-  ["file tree", { kind: "files" }, "tree", "page"],
-  // a file or the live agent: highlighted, rendered, editable (a `preview_view.ts` cell)
-  ["preview", { kind: "preview" }, "preview", "page"],
-  // the view's backgrounds
-  ["backgrounds", { kind: "backgrounds" }, "backgrounds", "page"],
-  ["tips", { kind: "tips" }, "tips", "page"],
+  // the project's files, live: a folder view agent of the project (its renderer the tree)
+  ["file tree", { kind: "files" }, "tree", "host"],
 ];
 /** The groups in DRAWN order — the flat tile order follows it (arrow keys walk it). */
-const SECTIONS: Section[] = ["host", "coding", "bundles", "page", "page_bundles"];
+const SECTIONS: Section[] = ["host", "coding", "bundles"];
 
 /** The tiles for what is typed, in order (sections in order). Pure. */
 export function tiles(typed: string, presets: Presets | null): Tile[] {
@@ -104,8 +91,6 @@ export function tiles(typed: string, presets: Presets | null): Tile[] {
   // a project bundle's name typed exactly: only that bundle (⏎ places it)
   const exactBundle = (presets?.bundles ?? []).find((b) => b.name.toLowerCase() === low);
   if (exactBundle) return [{ icon: "bundle", label: exactBundle.name, hint: "", pick: { kind: "instance", bundle: exactBundle.name }, section: "bundles" }];
-  const exactPage = (presets?.pageBundles ?? []).find((b) => b.name.toLowerCase() === low);
-  if (exactPage) return [{ icon: "html", label: exactPage.name, hint: "", pick: { kind: "page_instance", bundle: exactPage.name }, section: "page_bundles" }];
   for (const [k, pick, icon, section] of KINDS) {
     if (!t || k.toLowerCase().startsWith(low)) out.push({ icon, label: k, hint: "", pick, section });
   }
@@ -120,11 +105,6 @@ export function tiles(typed: string, presets: Presets | null): Tile[] {
   for (const b of presets?.bundles ?? []) {
     if (t && !b.name.toLowerCase().startsWith(low)) continue;
     out.push({ icon: "bundle", label: b.name, hint: "", pick: { kind: "instance", bundle: b.name }, section: "bundles" });
-  }
-  // this canvas's page bundles (an html cell bundled): one more instance each
-  for (const b of presets?.pageBundles ?? []) {
-    if (t && !b.name.toLowerCase().startsWith(low)) continue;
-    out.push({ icon: "html", label: b.name, hint: "", pick: { kind: "page_instance", bundle: b.name }, section: "page_bundles" });
   }
   // stable by group
   return SECTIONS.flatMap((sec) => out.filter((x) => x.section === sec));
@@ -182,8 +162,6 @@ export function layout(counts: readonly number[], cols: number = COLS): Cell[] {
 const PATH: Record<Icon, string> = {
   ask: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
-  html: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8.5h18M6 6.3h.01M8.5 6.3h.01"/>',
-  stream: '<path d="M4 6h16M4 10h11M4 14h14M4 18h8"/>',
   agent: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
   bundle: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><rect x="15" y="15" width="6" height="6" rx="1.5"/>',
   tree: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M12 9h5M12 13h5"/>',
@@ -204,7 +182,7 @@ export function iconSvg(icon: Icon): string {
   return `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${PATH[icon]}</svg>`;
 }
 
-const SECTION_TITLE: Record<Section, string> = { page: "page", host: "host", coding: "host · coding agents", bundles: "host · bundles", page_bundles: "page · bundles" };
+const SECTION_TITLE: Record<Section, string> = { host: "host", coding: "host · coding agents", bundles: "host · bundles" };
 
 const CSS = `
   .action-popup { position: fixed; z-index: 1000; width: 520px; max-width: calc(100vw - 32px);

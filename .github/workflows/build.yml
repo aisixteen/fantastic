@@ -67,8 +67,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # The canvas packer provisions its pinned esbuild with this toolchain
-  # (src/lib/ts/scripts/pack.sh); naming it here means no second download.
+  # esbuild and tsgo are built from pinned source: the canvas packer
+  # (src/tui/web/canvas/scripts/esbuild_pack.sh) and checker (scripts/tsgo.sh)
+  # provision them with this toolchain; naming it here means no second download.
   GO_VERSION: "1.23.4"
   NODE_VERSION: "24"
   # debian:trixie-slim, a multi-arch index (both runners pull their own
@@ -247,37 +248,34 @@ jobs:
           chmod +x binaries/fantastic-$t$X
           cargo test --locked --no-fail-fast
 
-  ts:
+  # The canvas page and the demo: typecheck with the pinned tsgo (built from
+  # source with Go, sha-checked; no npm), unit tests with node --test. Linux x64
+  # only: tools/tsgo/SHA256SUMS pins that platform.
+  canvas:
     if: inputs.units
     needs: plan
-    name: ts · ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.units).*.os }}
-    runs-on: ${{ matrix.os }}
+    name: canvas · ubuntu-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: src/lib/ts/package-lock.json
-      - name: build (library)
-        working-directory: src/lib/ts
-        run: |
-          npm ci
-          npm run build
-      - name: unit tests (library)
-        working-directory: src/lib/ts
-        run: npm test
       - name: typecheck (canvas page)
-        working-directory: src/tui/web/canvas
-        run: npm run typecheck
+        run: sh src/tui/web/canvas/scripts/tsgo.sh -p src/tui/web/canvas/tsconfig.json
+      - name: typecheck (demo)
+        run: sh src/tui/web/canvas/scripts/tsgo.sh -p src/tui/demo/web/tsconfig.json
       - name: unit tests (canvas page)
         working-directory: src/tui/web/canvas
-        run: npm test
+        run: node --test "tests/**/*.test.ts"
+      - name: unit tests (demo)
+        working-directory: src/tui/demo/web
+        run: node --test "tests/**/*.test.ts"
 
   # ── the shipping binaries (+ the e2e's) ──────────────────────────────────
   binaries:

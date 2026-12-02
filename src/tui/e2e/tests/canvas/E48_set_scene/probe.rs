@@ -10,7 +10,7 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "set_scene", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>)> {
+async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Value)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
@@ -18,8 +18,10 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>)> {
     // NO EVENT: the scene's console logs arrive with no mark of the last one
     tokio::time::sleep(Duration::from_secs(2)).await;
     let logs = rp.logs();
+    // the background is the canvas's own state, read while the host runs
+    let state = rig.canvas_state("canvas_root").await?;
     rig.close_page(rp).await?;
-    Ok((said, logs))
+    Ok((said, logs, state))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -34,9 +36,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let res = drive(&mut rig).await;
     rig.stop().await;
-    let (said, logs) = res?;
-    let bg = rig.host_record("background").unwrap_or_else(|| json!({}));
-    let src = bg["bg_source"].as_str().unwrap_or("").to_string();
+    let (said, logs, state) = res?;
+    // the lock is the canvas agent's own record
+    let bg = rig.host_record("canvas_root").unwrap_or_else(|| json!({}));
+    let src = state["bg"]["source"].as_str().unwrap_or("").to_string();
     let syntax: Vec<&String> = logs.iter().filter(|e| e.contains("SyntaxError") || e.contains("ReferenceError")).collect();
     let n = src.chars().count();
     rig.summary.insert("answer".into(), json!(said));

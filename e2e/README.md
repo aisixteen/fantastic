@@ -167,8 +167,8 @@ set): each kernel through `scripts/build/<runtime>.sh`, the CLI with cargo.
 `E2E_ARTIFACTS=<dir>` makes it build nothing and test the binaries in `<dir>`
 instead — what `fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]`
 writes: the kernel tarball with the probe switches (`fantastic-rust-<profile>.tar.gz`), the
-`fantastic` CLI a release ships, its PTY rig `screenshot`, the `embedder` example, the
-home kernel's test host `fantastic-home-host`, and one `fantastic-tui-<features|none>` shell
+`fantastic` CLI a release ships, its PTY rig `screenshot`, the `embedder` example, and one
+`fantastic-tui-<features|none>` shell
 per feature set a tui scenario names. CI builds them once per OS and runs the free suite
 on exactly those:
 

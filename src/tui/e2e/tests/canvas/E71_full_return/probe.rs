@@ -5,8 +5,7 @@
 //! WebGL draw calls on the background canvas, and whether the world (the cells) is
 //! visible — no frame may show a cell before the background's first draw.
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::rig::{html_cell, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -23,6 +22,16 @@ const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false
 onFrame(t => { m.uniforms.u.value = t; });
 cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
 ";
+/// The canvas the cells are on.
+const CANVAS: &str = "canvas_root";
+/// A program with no verbs and no web handlers: the panel only draws.
+const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
+/// A white panel showing `t`.
+fn white(t: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<div style='background:#fff;height:100%'>{t}</div>\";\n}}\n")
+}
+
 // every draw call on the background's canvas, counted
 const COUNT_DRAWS: &str = "(()=>{window.__draws=0; for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) { if (!C) continue;
   for (const f of ['drawArrays','drawElements']) { const o=C.prototype[f]; C.prototype[f]=function(...a){ if (this.canvas && this.canvas.id==='bg') window.__draws++; return o.apply(this,a); }; } }})()";
@@ -52,8 +61,9 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     let pg = rig.page(1000, 700, &[]).await?;
     pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": COUNT_DRAWS})).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
-    let bg = host_call(rig.port, &format!("{}|background", rig.page_guid()), json!({"type": "set_bg", "bytes": BG})).await?;
-    info.insert("bg_set".into(), json!(fantastic_e2e::value::truthy(&bg["ok"])));
+    // the canvas's own background (its state), set through its `web_call` as the page does
+    let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     pg.js("location.reload()").await?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     pg.until("document.querySelectorAll('.agent-frame').length === 2 && window.__draws > 0", 20.0).await?;
@@ -82,15 +92,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(
-            &[
-                html_cell("a", "A", 100, 100, "<div style='background:#fff;height:100%'>A</div>", 300, 200),
-                html_cell("b", "B", 500, 300, "<div style='background:#fff;height:100%'>B</div>", 300, 200),
-            ],
-            &[],
-            false,
-        )
-        .await?;
+        rig.init(&[], &[], false).await?;
+        rig.panel("a", "e71_a", [100, 100, 300, 200], &white("A"), "", STILL_PY, &json!({"display_name": "A"})).await?;
+        rig.panel("b", "e71_b", [500, 300, 300, 200], &white("B"), "", STILL_PY, &json!({"display_name": "B"})).await?;
         run(&mut rig, &mut info, throttle).await
     }
     .await;
@@ -127,5 +131,6 @@ mod tests {
         let ok = round_facts(&json!(0), 5, &[json!([6, 2, false])]);
         assert_eq!(ok["cells_before_bg_frames"], 0);
         assert!(round_facts(&json!(0), 5, &[])["first_bg_draw_frame"].is_null());
+        assert!(white("A").contains("<div style='background:#fff;height:100%'>A</div>"));
     }
 }

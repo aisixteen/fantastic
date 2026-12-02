@@ -1,7 +1,9 @@
 //! PACK THE CANVAS, then embed it. `src/tui/web/canvas/scripts/pack.sh` builds
-//! `dist/canvas.zip` with the ts library's vendored, sha-pinned esbuild (POSIX
-//! sh, no npm, no node); the zip is copied into OUT_DIR and `include_bytes!`d, so
-//! the binary carries the whole page and nothing is written beside it.
+//! `canvas.zip` (the page's `bundle.min.js` and the base thin client's
+//! `client.min.js`) with the canvas's vendored, sha-pinned esbuild
+//! (`scripts/esbuild_pack.sh`, `tools/esbuild`; POSIX sh, no npm, no node); the
+//! zip is copied into OUT_DIR and `include_bytes!`d, so the binary carries the
+//! whole page and nothing is written beside it.
 //!
 //! A failed pack FAILS THE BUILD — a binary without its page is not a build.
 
@@ -11,9 +13,10 @@ use std::process::Command;
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let app = manifest.join("../../web/canvas").canonicalize().expect("the canvas app is in the tree");
-    let lib = manifest.join("../../../lib/ts").canonicalize().expect("the ts library is in the tree");
-    // Rebuild when the app or the library changes.
-    for dir in [app.join("src"), app.join("scripts"), lib.join("src"), lib.join("scripts")] {
+    // Rebuild when the app, its pack scripts or the esbuild pin change. The pin is
+    // the manifest, not `tools/` whole: the packer builds its binary under
+    // `tools/esbuild/<platform>/` on a clean checkout, which must not re-trigger.
+    for dir in [app.join("src"), app.join("scripts"), app.join("tools/esbuild/SHA256SUMS")] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
@@ -23,7 +26,7 @@ fn main() {
     let zip = pack_dir.join("canvas.zip");
     let out = Command::new("sh")
         .arg("scripts/pack.sh")
-        // Forward slashes: Git-for-Windows sh mangles `D:\…` (the lib script makes it absolute).
+        // Forward slashes: Git-for-Windows sh mangles `D:\…` (esbuild_pack.sh makes it absolute).
         .arg(zip.to_string_lossy().replace('\\', "/"))
         .current_dir(&app)
         .output()

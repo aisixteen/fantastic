@@ -85,7 +85,18 @@ const CSS = `
   .preview-view .reflect .acts { display: flex; gap: 8px; margin-top: 10px; }
 `;
 
-export function ensurePreviewStyle(): void {
+/** The style in the document, or in the shadow root `where` is drawn in (the page's CSS stops at a shadow root). */
+export function ensurePreviewStyle(where?: Node): void {
+  const root = where?.getRootNode();
+  const shadow = root !== undefined && "host" in root ? (root as ShadowRoot) : null;
+  if (shadow !== null) {
+    if (shadow.querySelector("style[data-id='fantastic-preview-style']") !== null) return;
+    const s = document.createElement("style");
+    s.dataset["id"] = "fantastic-preview-style";
+    s.textContent = CSS;
+    shadow.prepend(s);
+    return;
+  }
   if (document.getElementById("fantastic-preview-style")) return;
   const s = document.createElement("style");
   s.id = "fantastic-preview-style";

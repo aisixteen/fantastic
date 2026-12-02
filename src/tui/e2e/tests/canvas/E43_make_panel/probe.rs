@@ -23,6 +23,20 @@ fn shows_nine(s: &str) -> bool {
     })
 }
 
+/// The chat's own handler: the AI's cell is no panel it made.
+const CHAT: &str = "ai_chat.tools";
+
+/// The canvas's children that draw with a renderer, the chat aside (`canvas_state` cells).
+fn made_panels(state: &Value) -> Vec<String> {
+    state["cells"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["has_renderer"] == true && c["handler_module"] != CHAT)
+        .map(|c| c["id"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
 async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
@@ -39,10 +53,9 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     .await?;
     // NO EVENT: the made cells land on disk with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
-    let made: Vec<String> =
-        rig.cells().iter().filter(|c| c["handler_module"] == "html_agent.ts").map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
-    // drive it in WHATEVER frame holds it — through CDP (an AI need not mark
-    // its panel trusted, and a sandboxed panel is closed to the page's DOM)
+    // the panels made: the canvas's children whose bundle has a renderer (the AI's own chat aside)
+    let made = made_panels(&rig.canvas_state("canvas_root").await?);
+    // drive it in WHATEVER frame body holds it (each is its own shadow root)
     let drove = frame_eval(
         &rp,
         r#"(()=>{const i=[...document.querySelectorAll('input')]; if(i.length<2) return false;
@@ -96,5 +109,12 @@ mod tests {
         assert!(!shows_nine("0.9 J"));
         assert!(!shows_nine("94 J"));
         assert!(!shows_nine(""));
+    }
+
+    #[test]
+    fn a_made_panel_has_a_renderer_and_is_not_the_chat() {
+        let st = json!({"cells": [{"id": "p", "has_renderer": true, "handler_module": "calc_panel"}, {"id": "ai", "has_renderer": true, "handler_module": CHAT},
+                                  {"id": "n", "has_renderer": false, "handler_module": "x"}]});
+        assert_eq!(made_panels(&st), vec!["p".to_string()]);
     }
 }

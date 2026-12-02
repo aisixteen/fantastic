@@ -16,7 +16,6 @@ use super::Backdrop;
 pub const OS: &str = "windows";
 pub const WEBVIEW: &str = "webview2";
 pub const MENU_OS: Os = Os::Windows;
-pub const EXE: &str = ".exe";
 
 /// The first Windows 11 build, the lowest at which window-vibrancy 0.8.1's
 /// `apply_mica` succeeds. Acrylic is not used: window-vibrancy documents poor

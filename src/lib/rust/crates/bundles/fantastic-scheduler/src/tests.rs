@@ -1032,11 +1032,12 @@ async fn reflect_renders_every_declared_verb() {
         "resume",
         "tick_now",
         "history",
+        "web_call",
     ] {
         assert!(verbs.contains_key(name), "{name} missing: {r}");
     }
-    // the nine declared (`boot` and `shutdown` among them), and the `reflect` every agent answers
-    assert_eq!(verbs.len(), 10, "{r}");
+    // the ten declared (`boot`, `shutdown` and `web_call` among them), and the `reflect` every agent answers
+    assert_eq!(verbs.len(), 11, "{r}");
     let unschedule = verbs["unschedule"].as_str().unwrap();
     assert!(
         unschedule.starts_with("args: schedule_id:string of at least 1 character(s) (req)"),
@@ -1675,4 +1676,63 @@ async fn schedule_changes_and_runs_are_published_on_its_inbox() {
         }
     }
     assert_eq!(got, ["scheduled", "paused", "resumed", "schedule_fired", "unscheduled"]);
+}
+
+// ─── the web side: its renderer and `web_call` ─────────────────────
+
+async fn ask(kernel: &Arc<Kernel>, sch: &AgentId, p: Value) -> Value {
+    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(sch.clone(), p)]).await.remove(0).result
+}
+
+#[test]
+fn renderer_is_declared() {
+    let src = Handler::renderer(&SchedulerBundle, &Map::new()).expect("a renderer");
+    assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
+}
+
+#[tokio::test]
+async fn reflect_has_no_view() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let r = ask(&kernel, &sch, json!({"type": "reflect"})).await;
+    assert!(r.get("view").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn web_call_list_answers_like_list() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let made = ask(&kernel, &sch, json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "interval_seconds": 5})).await;
+    assert!(made["schedule_id"].is_string(), "{made}");
+    let direct = ask(&kernel, &sch, json!({"type": "list"})).await;
+    let web = ask(&kernel, &sch, json!({"type": "web_call", "payload": {"type": "list"}})).await;
+    assert_eq!(web, direct);
+    assert_eq!(web["schedules"].as_array().map(Vec::len), Some(1), "{web}");
+}
+
+#[tokio::test]
+async fn web_call_history_answers_like_history() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let direct = ask(&kernel, &sch, json!({"type": "history", "limit": 20})).await;
+    let web = ask(&kernel, &sch, json!({"type": "web_call", "payload": {"type": "history", "limit": 20}})).await;
+    assert_eq!(web, direct);
+    // its arguments are checked as the verb's are
+    let bad = ask(&kernel, &sch, json!({"type": "web_call", "payload": {"type": "history", "limit": 0}})).await;
+    assert!(bad.get("reason").is_some(), "{bad}");
+}
+
+#[tokio::test]
+async fn web_call_unknown_type_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    for ty in ["schedule", "unschedule", "pause", "tick_now", "reflect", "web_call"] {
+        let r = ask(&kernel, &sch, json!({"type": "web_call", "payload": {"type": ty}})).await;
+        assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
+        assert!(r["hint"].as_str().unwrap().contains("list, history"), "{ty}: {r}");
+    }
+    // a web_call never schedules anything
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    assert!(listed["schedules"].as_array().unwrap().is_empty(), "{listed}");
 }

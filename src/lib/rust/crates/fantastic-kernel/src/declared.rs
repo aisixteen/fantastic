@@ -172,6 +172,8 @@ pub mod kernel {
         /// Its id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits). Absent: minted from the bundle's name.
         #[schemars(regex(pattern = "^[0-9]*[^/\\\\|.0-9](?:[^/\\\\|.]|\\.[^/\\\\|.])*\\.?$"))]
         pub id: Option<String>,
+        /// Optional; passed to the parent; see the parent's docs.
+        pub meta: Option<Map<String, Value>>,
         /// The fields of the new agent's record — whatever its bundle's record declares.
         #[serde(flatten)]
         pub fields: Map<String, Value>,
@@ -183,6 +185,8 @@ pub mod kernel {
         /// The agent to update.
         #[schemars(length(min = 1))]
         pub id: String,
+        /// Optional; passed to the parent; see the parent's docs.
+        pub meta: Option<Map<String, Value>>,
         /// The fields to replace in its record — whatever its bundle's record declares.
         #[serde(flatten)]
         pub fields: Map<String, Value>,
@@ -197,6 +201,8 @@ pub mod kernel {
         pub id: String,
         /// `true` leaves the persisted memory of the whole subtree alone.
         pub keep_memory: Option<bool>,
+        /// Optional; passed to the parent; see the parent's docs.
+        pub meta: Option<Map<String, Value>>,
     }
 
     /// The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
@@ -313,11 +319,55 @@ pub mod common {
         /// What the verb docs carry: `docs`, `schema` or `all` (default).
         #[serde(skip_serializing_if = "Option::is_none")]
         pub part: Option<Part>,
+        /// Optional; a read tells the parent nothing, so it is carried no further.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub meta: Option<Map<String, Value>>,
     }
 
     crate::verbs! {
         @own
         "reflect" => Reflect,
+    }
+}
+
+/// THE WEB SIDE of an agent: the `web_call` verb a bundle with a renderer declares
+/// in its own `verbs!` (`"web_call" => WebCall`). Not a verb every agent answers.
+#[allow(missing_docs)]
+pub mod web {
+    use super::*;
+
+    /// THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct WebCall {
+        /// What the renderer asks: an object whose `type` names it.
+        pub payload: WebPayload,
+    }
+
+    /// A renderer's payload: `type` plus its own fields.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct WebPayload {
+        /// What the renderer asks.
+        #[schemars(length(min = 1))]
+        pub r#type: String,
+        /// The payload's own fields, for the agent to validate.
+        #[serde(flatten)]
+        pub rest: Map<String, Value>,
+    }
+
+    /// Refusal for a `payload.type` this agent does not code: reason `unhandled`,
+    /// the hint lists the types it answers.
+    #[must_use]
+    pub fn unknown_web(agent: &str, ty: &str, known: &[&str]) -> Value {
+        crate::refusal::refusal_hint(
+            crate::refusal::UNHANDLED,
+            format!(
+                "web_call: {} answers no payload type {}",
+                fantastic_bundle::py_repr(agent),
+                fantastic_bundle::py_repr(ty)
+            ),
+            format!("payload.type is one of: {}", known.join(", ")),
+        )
     }
 }
 

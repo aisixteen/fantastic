@@ -4,16 +4,16 @@
 # headless Chrome over CDP against the page it announces: a double click opens the action popup, `terminal` there spawns one,
 # keystrokes run in it, a drag moves it, a restart rehydrates it, the close
 # button HIDES its cell (the agent lives on), Shift+close and the head's right-click
-# Delete delete the agent (#133). Every step is checked ON DISK too: the canvas's thin agents
-# are folders under its root view in the page loader's store (`.fantastic/web`).
+# Delete delete the agent (#133). Every step is checked ON DISK too: a cell IS its
+# agent, a folder under the canvas (`.fantastic/agents/user/agents/canvas_root/agents/`).
 #
-# The owner's design: the page holds no store and no AI; its thin agents are
-# records the page loader (`web_loader`, under the host's `canvas_root`) pumps to
-# folders under `agents/canvas/agents/view_root/agents/`, and rehydrates on boot;
-# a cell's backend is a direct child of the host's `canvas_root`.
+# The owner's design (canvas spec): the page is a thin client — no store, no agents, no
+# AI; it calls nothing but the opened canvas's `web_call`. Every cell is an agent, a
+# child of the canvas; where it sits (and hidden/min/max/pin) is the canvas's state in
+# `user/memory`, rehydrated by the canvas at boot. A terminal cell is an exec agent.
 
 id: canvas
-title: the canvas — thin agents saved through the ws loader, rehydrated on boot
+title: the canvas — every cell an agent under the canvas, its place the canvas's state, rehydrated on boot
 runtimes: [canvas]
 costs: free
 
@@ -22,23 +22,22 @@ window: {width: 1280, height: 800}
 
 runs:
   - name: first-load
-    # the page seeds its root and the loader writes it under its own anchor
+    # the page stores nothing: the host tree is the blueprint's
     expect:
       # nothing floats: no top bar, no sidebar — the background alone
-      files_exist: [.fantastic/web/agents/canvas/agent.yaml, .fantastic/web/agents/canvas/agents/view_root/agent.yaml,
-                    # THE HOST TREE: canvas_root holds the files, the page loader and the cells' backends directly
-                    .fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root/agent.yaml,
-                    .fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root/agents/static_files/agent.yaml,
-                    .fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root/agents/web_loader/agent.yaml]
-      # no backend folders any more; no sub-loader record at its root (the loader's
-      # record lives in the host tree)
-      files_absent: [.fantastic/web/agent.yaml,
-                     .fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root/agents/backend,
-                     .fantastic/agents/user/agents/web/agents/canvas_page/agents/canvas_root/agents/web_loader/agents/static_files]
+      files_exist: [# THE HOST TREE: the canvas under `user`, the page and its leg under `web`
+                    .fantastic/agents/user/agents/canvas_root/agent.yaml,
+                    .fantastic/agents/user/agents/web/agents/canvas_page/agent.yaml,
+                    .fantastic/agents/user/agents/web/agents/canvas_ws/agent.yaml,
+                    .fantastic/agents/user/agents/files/agents/static_files/agent.yaml]
+      # no page store and no page loader any more (the thin client keeps nothing)
+      files_absent: [.fantastic/web,
+                     .fantastic/agents/user/agents/canvas_root/agents/web_loader,
+                     .fantastic/agents/user/agents/canvas_root/agents/canvas_garage/agents/canvas_garage_loader]
       canvas_members: 0
       group_size: 0
 
-  # ── the pair: a double click spawns a backend (a child of `canvas_root`) + its cell
+  # ── a double click spawns a terminal: an exec agent, a child of `canvas_root` (the cell IS the agent)
   - name: spawn-terminal
     dblclick: {x: 500, y: 350}
     # a line whose OUTPUT is the answer, not its echo — per shell (`oslayer.for_os`)
@@ -46,9 +45,9 @@ runs:
     expect:
       xterm_contains: ["hi-42"]
       canvas_members: 1
-      # backend-owned views: the host agent is made FIRST, the cell only views it
-      member: {handler_module: terminal_view.ts, owns_backend: false}
-      # a thin agent lives ONLY under its view — never a top-level loader record
+      # the cell is the exec agent itself, drawn by its bundle's renderer
+      member: {handler_module: exec_bridge.tools}
+      # it lives ONLY under the canvas — never beside it under `user`
       not_top_level: true
       backend_in_group: true
       view_bound: true
@@ -86,14 +85,14 @@ runs:
       # the headless stdout is the kernel's message stream, no escapes
       stream: true
       lock_released_between: true
-      load_tree: {canvas: null, member_parent: view_root}
+      load_tree: {canvas: null, member_parent: canvas_root}
       canvas_members: 1
       xterm_contains: ["again-42"]
       kept_position: true
       group_size: 1
 
-  # ── BACKEND-OWNED VIEWS (tmp/backend_owned_views.md): the host is the truth —
-  #    a cell whose agent is gone is CLEANED on load (never respawned)
+  # ── the host is the truth: a cell whose agent is gone is CLEANED at the canvas's
+  #    boot (its state entry dropped, never respawned)
   - name: lost-backend
     restart: {offline: remove_backend}
     expect:
@@ -105,11 +104,11 @@ runs:
     dblclick: {x: 500, y: 350}
     expect:
       canvas_members: 1
-      member: {handler_module: terminal_view.ts, owns_backend: false}
+      member: {handler_module: exec_bridge.tools}
       group_size: 1
       view_bound: true
 
-  # ── Shift+✕ DELETES the cell's agent: its backend and its cell go (✕ alone hides, see below)
+  # ── Shift+✕ DELETES the cell's agent: the agent and its frame go (✕ alone hides, see below)
   - name: close
     close: delete
     expect:
@@ -117,86 +116,89 @@ runs:
       group_size: 0
       page_frames: 0
 
-  # ── a view lost while the host was down: the agent stays, the page shows nothing
+  # ── a cell lost while the host was down (its agent's folder gone): the canvas drops
+  #    its entry at boot, the page shows nothing
   - name: orphan
     dblclick: {x: 500, y: 350}
     then_restart: {offline: remove_member}
     expect:
       canvas_members: 0
-      group_size: 1
+      group_size: 0
       page_frames: 0
 
-  # ── the shell ending closes its VIEW; its exec agent lives on
+  # ── the shell ending closes its VIEW (the frame leaves the page); its exec agent
+  #    lives on, a child of the canvas
   - name: exit-closes
     dblclick: {x: 500, y: 350}
     type: "exit"
     expect:
-      canvas_members: 0
-      group_size: 2
+      canvas_members: 1
+      group_size: 1
       page_frames: 0
 
   - name: restart-empty
     restart: true
     expect:
-      load_tree: {canvas: null}
-      canvas_members: 0
-      group_size: 2
+      # the canvas holds the one agent whose view closed; no frame comes back
+      load_tree: {canvas: null, member_parent: canvas_root}
+      canvas_members: 1
+      group_size: 1
       page_frames: 0
 
-  # ── ✕ HIDES the cell (#133): it leaves the view, its agent keeps running and its
-  #    record stays under the view (the hidden set lives on the view)
+  # ── ✕ HIDES the cell (#133): it leaves the page, its agent keeps running and stays
+  #    under the canvas (the hidden flag is the canvas's state)
   - name: hide
     dblclick: {x: 500, y: 350}
     close: hide
     expect:
-      member: {handler_module: terminal_view.ts, owns_backend: false}
-      canvas_members: 1
+      member: {handler_module: exec_bridge.tools}
+      canvas_members: 2
       page_frames: 0
       backend_record: true
-      group_size: 3
+      group_size: 2
 
   # ── the hidden cell stays hidden across a reload; a new cell shows, the hidden one does not
   - name: hidden-reload
     reload_page: true
     expect:
-      canvas_members: 1
+      canvas_members: 2
       page_frames: 0
-      group_size: 3
+      group_size: 2
 
   - name: shown-after-reload
     dblclick: {x: 500, y: 350}
     expect:
-      canvas_members: 2
+      canvas_members: 3
       page_frames: 1
-      group_size: 4
+      group_size: 3
 
   # ── Shift+✕ deletes the shown cell's agent
   - name: shift-delete
     close: delete
     expect:
-      canvas_members: 1
+      canvas_members: 2
       page_frames: 0
-      group_size: 3
+      group_size: 2
 
   # ── right-click on the head → Delete deletes the agent, as Shift+✕ does
   - name: menu-delete
     dblclick: {x: 500, y: 350}
     contextmenu: delete
     expect:
-      canvas_members: 1
+      canvas_members: 2
       page_frames: 0
-      group_size: 3
+      group_size: 2
 
-  # ── a hidden agent's file-tree row is marked hidden; a pick shows its cell again,
-  #    where it was, and the agent's stream re-attaches live (#133): typed output lands
+  # ── a hidden cell is shown again (the canvas's `show`, the page's control), where it
+  #    was, and the agent's stream re-attaches live (#133): typed output lands
   - name: show-picked
     dblclick: {x: 500, y: 350, kind: file tree}
     pick: hidden
     type: {posix: "echo shown-$((5*5))", nt: "set /a z=5*5>nul & call echo shown-%z%"}
-    # the pick VIEWS the cell (a row's ↗ views its cell), so the terminal
-    # is the one frame on the page; the typed output is the live stream
+    # the file tree placed and the shown terminal are the frames on the page; the
+    # typed output is the live stream
     expect:
-      canvas_members: 2
-      page_frames: 1
+      canvas_members: 3
+      page_frames: 2
       xterm_contains: ["shown-25"]
       group_size: 3

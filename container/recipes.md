@@ -43,9 +43,7 @@ Three view contracts the canvas/host already understand:
 - `reload_html` event — any agent emits it to reload its connected view.
 - static assets: any `file_bridge` agent serves `GET /<file_id>/file/<path>`.
 
-> **Ported status.** The host bundles below all ship in this image. The frontend
-> bundles (`canvas`, `terminal_view`, `html_agent`, `gl_agent`, `ai_view`,
-> `loader`) ship in `ts/` (the embedded `js_kernel.zip`). What is **not** ported
+> **Ported status.** The host bundles below all ship in this image. What is **not** ported
 > is the *app-specific content* (your shaders, your training UI, your synth) and a
 > couple of wiring gotchas — each recipe flags them under **⚠ Today**.
 
@@ -58,18 +56,18 @@ position, persist.
 
 ```text
 HOST:      kernel_state(root) → web(:PORT) → web_ws, web_rest
-                           → file_bridge "ts_dist"   (serves the frontend bundle)
-                           → kernel_state root=.fantastic/web   (frontend's store)
-FRONTEND:  canvas compositor + whatever content/view agents you add
+                           → canvas_root   (the canvas agent; its children are the tiles)
+FRONTEND:  the canvas page: a thin client on the web_ws leg (no kernel of its own)
 ```
 
-**Wiring:** the canvas iframes **any** agent that answers `get_webapp`; tile
-positions (`x`/`y`) live on the agent's record; the frontend persists itself back
-to host disk via its `proxy_loader`. Add a panel → it appears; remove it → the
-tile goes.
+**Wiring:** every child of the canvas is a tile, drawn by its agent's renderer
+(name only when it has none); tile positions (`x`/`y`/`w`/`h`) live in the
+record's `meta`, written by the canvas. The page holds no records: it calls the
+canvas with `web_call` and redraws from the kernel's events. Add a panel → it
+appears; remove it → the tile goes.
 
-**Hand to an LLM:** *"Serve the frontend and open `/`; the canvas hydrates the
-tree. Any agent I create that answers `get_webapp` becomes a tile."*
+**Hand to an LLM:** *"Serve the canvas and open `/`. Any agent I create under the
+canvas becomes a tile."*
 
 **⚠ Today:** fully ported. This is the base every other recipe builds on.
 
@@ -201,22 +199,21 @@ generative "trance" panel and audio + geo-data boards.)*
 
 ```text
 HOST:      exec_bridge (audio gen/processing; writes wavs/geojson) + file_bridge agent (serves media)
-           [+ a HOST "bus" agent if multiple panels must talk]
-FRONTEND:  html_agent / gl_agent panel (WebAudio + canvas/WebGL)
+           [cells that must talk use the canvas page's bus]
+FRONTEND:  the agent's renderer (WebAudio + canvas/WebGL)
 ```
 
-**Wiring:** the panel synthesizes/visualizes; the host produces + serves artifacts
-(`/<file>/file/audio/…`). The panel plays generated audio and reacts.
+**Wiring:** the renderer synthesizes/visualizes; the host produces + serves artifacts
+(`/<file>/file/audio/…`). The renderer plays generated audio and reacts.
 
-**Hand to an LLM:** *"Create an html panel with my WebAudio synth; serve its
-generated audio via a file_bridge agent; if a second panel needs to sync, route their
-messages through a host bus agent."*
+**Hand to an LLM:** *"Give my agent a renderer with my WebAudio synth; serve its
+generated audio via a file_bridge agent; if a second cell needs to sync, use the
+canvas page's bus."*
 
-**⚠ Today (the gotchas):** WebAudio autoplay needs the iframe `allow="autoplay"`
-(the html view sets this). **Cross-panel messaging must route through a HOST bus
-agent** — `BroadcastChannel` does **not** cross iframes/origins reliably; that bus
-agent is **wiring you add**, not a default bundle. App content (the synth/visual)
-is yours to supply.
+**⚠ Today (the gotchas):** cells share one page (no iframes), so the page bus
+(`bus.post` / `bus.on`) hands data between them by reference, binary data and live
+objects such as an `AudioNode` included; other tabs of the same canvas get a copy.
+App content (the synth/visual) is yours to supply.
 
 ---
 

@@ -17,7 +17,6 @@ use super::Backdrop;
 pub const OS: &str = "linux";
 pub const WEBVIEW: &str = "webkitgtk";
 pub const MENU_OS: Os = Os::Linux;
-pub const EXE: &str = "";
 
 pub fn backdrop() -> Backdrop {
     Backdrop::None

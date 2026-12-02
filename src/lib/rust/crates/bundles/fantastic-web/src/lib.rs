@@ -189,6 +189,12 @@ impl Handler for WebBundle {
         &record::RECORD
     }
 
+    /// The outbound side drawn: the allowlist, the credential ref per host and the
+    /// recent requests (`request_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(REQUEST_RENDERER.to_string())
+    }
+
     /// `fetch_file` answers a raw chunk beside its JSON; every other verb has no body.
     async fn handle_binary(
         &self,
@@ -273,20 +279,12 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         json!(browser_reachable(agent_id, kernel)),
     );
     // the outbound side: the allowlist, the credential ref per host (its name only)
-    // and the latest outcomes; HOW IT IS DRAWN is an html view, compiled in
+    // and the latest outcomes; HOW IT IS DRAWN is the renderer, compiled in
     let allow = request::allow_list(&rec);
     out.insert("request_allow".into(), json!(allow));
     // its place in the reply; the store reads fill it (steps, #795)
     out.insert("request_credentials".into(), json!({}));
     out.insert("recent_requests".into(), request::recent(agent_id));
-    out.insert(
-        "view".into(),
-        json!({
-            "kind": "html",
-            "bytes": REQUEST_VIEW.replace("{{agent}}", agent_id.as_str()),
-            "calls": {agent_id.as_str(): VIEW_CALLS},
-        }),
-    );
     if !request::looks_up(kernel, &allow) {
         // no store to read: the steps answer here and now
         let slot = Arc::new(std::sync::Mutex::new(Value::Null));
@@ -328,12 +326,10 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     Value::Null
 }
 
-/// The agent's own view (html, plain JS): the outbound allowlist, the credential ref per
-/// host and the recent requests. `{{agent}}` is the web agent's id, filled at reflect time.
-const REQUEST_VIEW: &str = include_str!("request_view.html");
-
-/// The verbs the view calls on its own agent: reads only, and `watch` (it re-reads on `request_served`).
-pub const VIEW_CALLS: [&str; 2] = ["reflect", "watch"];
+/// The agent's renderer (an ES module, `export function mount(ctx)`): the outbound
+/// allowlist, the credential ref per host and the recent requests. It re-reads on
+/// the agent's `request_served` event (`ctx.agent.on`).
+const REQUEST_RENDERER: &str = include_str!("request_renderer.js");
 
 /// python `_browser_reachable` — which agents a browser could actually fetch
 /// through this host, RIGHT NOW. Asks the REAL gate (the kernel's own check of

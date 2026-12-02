@@ -48,11 +48,10 @@ export function previewLines(reply: Rec): string[] {
   const out: string[] = [];
   const ids = Object.values((reply["new_ids"] ?? {}) as Rec).map(String);
   out.push(`would create ${String(reply["agents"] ?? ids.length)} agents: ${ids.join(", ")}`);
+  // what each reaches: its `can` lines' targets, as the CLI's preview says them (`src/tui/src/import.rs`)
   for (const r of (Array.isArray(reply["reaches"]) ? reply["reaches"] : []) as Rec[]) {
-    const parts: string[] = [];
-    if (idsOf(r["can_call"]) !== "") parts.push(`calls ${idsOf(r["can_call"])}`);
-    if (idsOf(r["callable_by"]) !== "") parts.push(`called by ${idsOf(r["callable_by"])}`);
-    out.push(`${String(r["id"])} (from ${String(r["from"])}): reaches ${parts.length > 0 ? parts.join("; ") : "nothing outside"}`);
+    const n = idsOf(r["can"]);
+    out.push(`${String(r["id"])} (from ${String(r["from"])}): reaches ${n !== "" ? `calls ${n}` : "nothing outside"}`);
   }
   const ports = Object.entries((reply["ports"] ?? {}) as Rec);
   out.push(ports.length > 0 ? `ports: ${ports.map(([p, i]) => `${p} = ${String(i)}`).join(", ")}` : "ports: none");
@@ -108,37 +107,41 @@ const refusalText = (r: Rec): string => `✕ ${String(r["error"])}`;
 /**
  * Preview first (no `approve`); show it; send the approving call ONLY when the human approves.
  * Ports the blueprint needs are asked for, then previewed again. A refusal is shown with its
- * message and nothing more is sent. Cancel sends nothing more.
+ * message and nothing more is sent. Cancel sends nothing more. `false`: the folder holds no
+ * `blueprint.yaml` (or is no folder), so nothing was shown and the drop is not an import.
  */
-export async function runImportDrop(d: ImportDrop): Promise<void> {
-  if (d.item.kind !== "dir") return;
+export async function runImportDrop(d: ImportDrop): Promise<boolean> {
+  if (d.item.kind !== "dir") return false;
   const path = norm(d.item.path);
   let bind: Record<string, string> = {};
   let reply: Rec = {};
   for (let tries = 0; tries < 3; tries++) {
     reply = await d.send(importCall(path, d.parentId, { bind }));
+    // a folder with no `blueprint.yaml` is no blueprint: the drop is the caller's to open as a folder
+    if (reply["reason"] === "not_found" && String(reply["error"] ?? "").includes("blueprint.yaml")) return false;
     const ports = portsOf(reply);
     if (ports.length === 0) break;
     const a = await d.show({ kind: "bind", lines: [String(reply["error"])], ports, code: false });
-    if (a === undefined || !a.approve) return;
+    if (a === undefined || !a.approve) return true;
     bind = { ...bind, ...a.bind };
   }
   if (typeof reply["error"] === "string") {
     await d.show({ kind: "refused", lines: [refusalText(reply)], ports: [], code: false });
-    return;
+    return true;
   }
   if (reply["approval_required"] !== true) {
     await d.show({ kind: "refused", lines: [`✕ unexpected reply: ${JSON.stringify(reply)}`], ports: [], code: false });
-    return;
+    return true;
   }
   const lines = previewLines(reply);
   const code = Array.isArray(reply["code"]) && (reply["code"] as unknown[]).length > 0;
   const a = await d.show({ kind: "preview", lines, ports: [], code });
-  if (a === undefined || !a.approve) return;
+  if (a === undefined || !a.approve) return true;
   const done = await d.send(importCall(path, d.parentId, { bind, allowCode: code && a.allowCode, approve: true }));
   if (typeof done["error"] === "string") {
     await d.show({ kind: "refused", lines: [refusalText(done)], ports: [], code: false });
-    return;
+    return true;
   }
   await d.show({ kind: "done", lines: [`imported ${idsOf(done["ids"])}`], ports: [], code: false });
+  return true;
 }

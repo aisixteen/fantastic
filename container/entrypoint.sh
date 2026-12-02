@@ -16,10 +16,6 @@
 # the other kernels — no host reads a landing file off disk behind the gate). No web →
 # nothing serves.
 #
-# The frontend is the prebuilt zip at $FANTASTIC_JS_KERNEL_ZIP — the image only
-# CARRIES it (not a CDN); copy bundle.min.js out of it into your project and serve
-# it via a file agent (the copy-from-zip convention).
-#
 set -eu
 
 WORKDIR="${FANTASTIC_WORKDIR:-/work}"
@@ -27,7 +23,6 @@ WORKDIR="${FANTASTIC_WORKDIR:-/work}"
 # binds it with no caps / no root. The host maps it wherever; the documented
 # default is `-p 8088:8088` (same in/out).
 PORT="${FANTASTIC_PORT:-8088}"
-export FANTASTIC_JS_KERNEL_ZIP="${FANTASTIC_JS_KERNEL_ZIP:-/opt/fantastic/js_kernel.zip}"
 
 RUST="${FANTASTIC_RUST:-/opt/fantastic/bin/fantastic-rust}"
 
@@ -53,8 +48,7 @@ rm -f "$WORKDIR/.fantastic/.wtest" 2>/dev/null || true
 # NO AGENT AUTOCREATION. Composition is the operator's explicit act (the
 # substrate's no-architectural-automation rule: the only autoagent is the
 # loader). The kernel boots whatever the bind-mounted workdir already contains —
-# a real project carries its own web stack (+ a frontend bundle copied from
-# $FANTASTIC_JS_KERNEL_ZIP per the copy-from-zip convention); a fresh/empty
+# a real project carries its own web stack; a fresh/empty
 # workdir serves nothing until you (or an LLM driving the kernel) compose one.
 # We only DETECT a web host (by handler_module, so a suffixed id like web_ab12cd
 # counts) to print a helpful note — we create nothing.

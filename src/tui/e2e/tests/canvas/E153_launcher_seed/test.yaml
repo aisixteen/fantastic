@@ -6,4 +6,3 @@ runner: probe.rs
 costs: free
 limits: {seconds: 300}
 env: {}
-muted: "#842: item 3, untraced (not the root-view path): the live list_agents lacks the stock agents and the embedder's (c2); validated in the canvas phase"

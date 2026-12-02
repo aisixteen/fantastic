@@ -33,11 +33,10 @@ while True:
     buf = buf[buf.rfind(b"M") + 1:] if b"M" in buf else buf
 "#;
 const CELL: &str = "cell_clicks";
-const BACKEND: &str = "exec_bridge_clicks";
 const COL: f64 = 6.0;
 const ROW: f64 = 4.0;
 // the grid as the screen draws it: the screen element's box, its scale, the grid size
-const GRID: &str = "(()=>{const f=document.querySelector('%s .frame-body'); const t=f&&f.xterm; const s=f&&f.querySelector('.xterm-screen'); if(!t||!s||!s.offsetWidth) return null; const r=s.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,scale:r.width/s.offsetWidth,cols:t.cols,rows:t.rows};})()";
+const GRID: &str = "(()=>{const f=document.querySelector('%s .frame-body'); const t=f&&f.xterm; const s=f&&f.shadowRoot?.querySelector('.xterm-screen'); if(!t||!s||!s.offsetWidth) return null; const r=s.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,scale:r.width/s.offsetWidth,cols:t.cols,rows:t.rows};})()";
 const READY: &str = "(()=>{const f=document.querySelector('%s .frame-body'); const t=f&&f.xterm; if(!t) return false; const l=t.buffer.active.getLine(0); return !!l && l.translateToString(true).includes('READY');})()";
 // a point on the canvas background (no cell, no chrome under it), for the wheel
 const BG: &str = "(()=>{for(const [x,y] of [[innerWidth-30,innerHeight-30],[30,innerHeight-30],[innerWidth/2,innerHeight-30],[innerWidth-30,innerHeight/2]]){ const e=document.elementFromPoint(x,y); if(e&&e.closest('#canvas')&&!e.closest('.agent-frame')) return [x,y];} return null;})()";
@@ -132,18 +131,21 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     rig.close_page(pg).await
 }
 
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("clicks.py"), format!("{}{CLICKS_BODY}", raw_tty_py()))?;
-    let (cell, hosts) = term_cell(CELL, BACKEND, "clicks.py", [500, 300, 420, 300]);
     let log = rig.proj.join("clicks.log");
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[cell], &hosts, false).await?;
+        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
+        let (cell, argv) = term_cell(CELL, "clicks.py", [500, 300, 420, 300]);
+        rig.init(&[cell], &[], false).await?;
+        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &log, &mut r, &mut info).await
     }
     .await;

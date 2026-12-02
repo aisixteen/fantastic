@@ -1,5 +1,5 @@
-//! What the two kiosk probes (E91 `system_views`, E92 `lock_overlay`) share: an `emit`
-//! frame on the host's `/user/ws`, a bare websocket upgrade's status, and the facts read
+//! What the kiosk probe (E91 `system_views`) uses: an `emit`
+//! frame on the host's `/user/ws`, and the facts read
 //! from a system agent's own source (its handler module, its `VERBS`, its view).
 
 use futures_util::SinkExt;
@@ -25,20 +25,6 @@ pub async fn emit_state(port: u16, target: &str, state: &Value) -> crate::Result
     tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = ws.close(None).await;
     Ok(())
-}
-
-/// The HTTP status a websocket upgrade to `/user/ws` with this `Origin` gets: 101 when it
-/// is let in, the refusal's status otherwise (or the error's text).
-pub async fn upgrade_status(port: u16, origin: &str) -> Value {
-    let Ok(mut req) = format!("ws://127.0.0.1:{port}/user/ws").into_client_request() else { return json!("bad request") };
-    let Ok(o) = origin.parse() else { return json!("bad origin") };
-    req.headers_mut().insert("Origin", o);
-    match tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(req)).await {
-        Ok(Ok(_)) => json!(101),
-        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(r))) => json!(r.status().as_u16()),
-        Ok(Err(e)) => json!(format!("{e}")),
-        Err(_) => json!("no upgrade in 30 s"),
-    }
 }
 
 /// `(handler module, VERBS)` from `<agents_src>/<agent>.rs`: the same list `ensure`

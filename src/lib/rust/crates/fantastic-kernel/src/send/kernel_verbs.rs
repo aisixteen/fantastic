@@ -15,11 +15,7 @@ pub(super) fn is_kernel_verb(verb: &str) -> bool {
 
 /// `Err` is a python RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
-pub(super) async fn handle_kernel_verb(
-    kernel: &Arc<Kernel>,
-    target: &Arc<Agent>,
-    payload: &Value,
-) -> Result<Value, Value> {
+pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) -> Result<Value, Value> {
     use crate::declared::kernel::Call as K;
     // The kernel is the agent of its own verbs: the shared entry checks the call
     // against the declaration; the typed call is the exhaustive list it answers.
@@ -36,7 +32,7 @@ pub(super) async fn handle_kernel_verb(
             let caller = crate::send::current_origin();
             crate::lifecycle::delete_agent(kernel, caller.as_ref(), &args).await
         }
-        K::UpdateAgent(args) => update_agent(kernel, target, args).await,
+        K::UpdateAgent(args) => update_agent(kernel, args).await,
         // The EXECUTION LEDGER — a PROJECTION, not a table: the executions still
         // in RAM (in flight, or settled and not yet flushed) merged with the
         // `call`/`settle`/`ack` rows the kernel flushed into its memory store —
@@ -312,16 +308,19 @@ enum Why {
 /// agent writes holds only lines its own written lines hold (rule 7,
 /// [`crate::authz::glue::check_can_edit`]). The reply carries the record cut to
 /// what the caller holds on it (rule 9, the reflect cut).
-async fn update_agent(
-    kernel: &Arc<Kernel>,
-    root: &Arc<Agent>,
-    args: crate::declared::kernel::UpdateAgent,
-) -> Value {
+///
+/// `meta` is never read or stored: the target's PARENT gets it in its
+/// `agent_updated`. With `meta` and no field the record is not written and no
+/// `updated` state event is published, yet the parent still gets `agent_updated`
+/// with `changed: []`; that takes the target itself, its parent, or an `update`
+/// line on it.
+async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::UpdateAgent) -> Value {
     let id = AgentId::from(args.id.as_str());
     // The patch is the declared arguments' remainder: every field of the record to
     // change. Capture changed-field names so the lifecycle event mirrors Python's
     // `agent_updated.changed`.
     let patch: Map<String, Value> = args.fields;
+    let carried = args.meta;
     let changed: Vec<String> = patch.keys().cloned().collect();
     let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
         return crate::refusal::unknown_agent(id.as_str());
@@ -331,6 +330,33 @@ async fn update_agent(
         if let Some(refused) = refused_key(kernel, caller, &target, &patch) {
             return refused;
         }
+    }
+    // META ALONE: nothing to write, yet the parent acts on it (a canvas moves the
+    // cell). The caller is the target, its parent, or holds an `update` line (or
+    // more) on it; one that only sees it is refused, and one that does not see it
+    // gets the unknown answer, as a missing id. The parent is told, the record
+    // untouched.
+    if patch.is_empty() && carried.is_some() {
+        if let Some(caller) = &origin {
+            let held = kernel.held(caller, &target.id);
+            let mine = *caller == target.id || target.parent_id.as_ref() == Some(caller);
+            if !mine && held == crate::send::gate::Held::Nothing {
+                return crate::refusal::unknown_agent(id.as_str());
+            }
+            if !mine && held < crate::send::gate::Held::Update {
+                return crate::refusal::not_allowed(
+                    "meta",
+                    format!(
+                        "update_agent: meta on {} needs an update line on it",
+                        fantastic_bundle::py_repr(id.as_str())
+                    ),
+                    "the agent itself, its parent, or a holder of an update line on it carries meta to its parent",
+                );
+            }
+        }
+        let rec = target.record();
+        tell_parent_updated(kernel, &target, &rec, &changed, carried).await;
+        return updated_reply(kernel, origin.as_ref(), &target, rec);
     }
     // WRITE-TIME VALIDATION: the target's own entry judges the patch before anything
     // changes (a bundle's shared record entry and its `validate_meta`; a bare agent's
@@ -401,41 +427,70 @@ async fn update_agent(
         "changed": changed.clone(),
     });
     kernel.publish_state(&event);
-    // `agent_updated` on the root's inbox so watchers (canvas frame chrome,
-    // telemetry panels) refresh without polling. Kernel bookkeeping, fanned out
-    // like `agent_created`: EACH RECEIVER gets the updated record cut to what it
-    // holds on the target (rule 9, the reflect cut), a receiver that holds nothing
-    // on it no event, and a receiver the kernel cannot place (a watcher that is no
-    // agent, the state stream) the identity keys only.
+    tell_parent_updated(kernel, &target, &rec, &changed, carried).await;
+    updated_reply(kernel, origin.as_ref(), &target, rec)
+}
+
+/// `agent_updated` on the target's PARENT's inbox (none for the root), so the
+/// parent and its watchers (canvas frame chrome, telemetry panels) refresh without
+/// polling. Kernel bookkeeping, fanned out like `agent_created`: EACH RECEIVER gets
+/// the updated record cut to what it holds on the target (rule 9, the reflect cut),
+/// a receiver that holds nothing on it no event, and a receiver the kernel cannot
+/// place (a watcher that is no agent, the state stream) the identity keys only.
+/// `meta` is the call's, as given (`null` when absent).
+async fn tell_parent_updated(
+    kernel: &Arc<Kernel>,
+    target: &Arc<Agent>,
+    rec: &crate::agent::AgentRecord,
+    changed: &[String],
+    carried: Option<Map<String, Value>>,
+) {
+    let Some(parent) = target
+        .parent_id
+        .as_ref()
+        .and_then(|p| kernel.agents.get(p).map(|e| Arc::clone(&e)))
+    else {
+        return;
+    };
+    let carried = carried.map_or(Value::Null, Value::Object);
     let event = |shown: crate::agent::AgentRecord| {
         crate::inbox::InboxItem::text(crate::jsonsafe::obj([
             ("type", Value::from("agent_updated")),
             ("id", Value::from(rec.id.clone())),
-            ("changed", Value::from(changed.clone())),
+            ("changed", Value::from(changed.to_vec())),
             ("agent", crate::jsonsafe::record_value(&shown)),
+            ("meta", carried.clone()),
         ]))
     };
     kernel
         .fanout_each(
-            root,
+            &parent,
             "emit",
             |receiver| match receiver {
                 Some(r) => kernel
-                    .record_cut_for(Some(r), &target, rec.clone())
+                    .record_cut_for(Some(r), target, rec.clone())
                     .map(&event),
                 None => Some(event(Kernel::identity_record(rec.clone()))),
             },
             crate::send::current_sender().as_ref(),
         )
         .await;
-    // PYTHON'S REPLY SHAPE. The bare record left a caller that branches on
-    // `updated` — the field the kernel_verbs doc teaches — reading `undefined`
-    // on this runtime for the call that succeeded, so a model read success as
-    // failure and retried. The record is CUT to what the caller holds on the
-    // target: a caller holding `update: [x]` reads its identity and `x`, never
-    // the rest (`can` included). The operator and the agent itself read it whole.
+}
+
+/// The reply of a successful `update_agent`. PYTHON'S REPLY SHAPE. The bare record
+/// left a caller that branches on `updated` — the field the kernel_verbs doc
+/// teaches — reading `undefined` on this runtime for the call that succeeded, so a
+/// model read success as failure and retried. The record is CUT to what the caller
+/// holds on the target: a caller holding `update: [x]` reads its identity and `x`,
+/// never the rest (`can` included). The operator and the agent itself read it whole.
+fn updated_reply(
+    kernel: &Arc<Kernel>,
+    origin: Option<&AgentId>,
+    target: &Arc<Agent>,
+    rec: crate::agent::AgentRecord,
+) -> Value {
     let shown = kernel
-        .record_cut_for(origin.as_ref(), &target, rec.clone())
+        .record_cut_for(origin, target, rec.clone())
         .unwrap_or_else(|| Kernel::identity_record(rec.clone()));
     crate::jsonsafe::obj([
         ("updated", Value::from(true)),

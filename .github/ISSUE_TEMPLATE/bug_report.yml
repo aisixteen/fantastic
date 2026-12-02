@@ -15,7 +15,6 @@ body:
       multiple: true
       options:
         - rust
-        - ts (browser frontend)
         - container image
         - protocol / cross-runtime
     validations:

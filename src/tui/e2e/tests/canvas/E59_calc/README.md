@@ -1,9 +1,10 @@
 # E59 calc — can the model write good multi-function code, and test it?
 
-**Seeded (no model):** a panel `calc` with six buttons — `det`, `factor`,
-`simpson`, `roots`, `fib_mod`, `gcd_lcm` — each with a fixed input; a click runs
-`python3 calc.py <fn> <json>` on the exec agent `calc_exec` (which may run
-exactly that and `python3 test_calc.py`) and shows the last output line.
+**Seeded (no model):** a py_agent panel `calc` with six buttons — `det`, `factor`,
+`simpson`, `roots`, `fib_mod`, `gcd_lcm` — each with a fixed input; a click asks the
+panel's own agent, which runs `python3 calc.py <fn> <json>` on the exec agent
+`calc_exec` as itself (its one `can` line: `run`; the exec may run exactly that and
+`python3 test_calc.py`), and shows the last output line.
 
 **Asked (one shot):** write `calc.py` (stdlib only; one JSON line out per call)
 and `test_calc.py` (its own tests, every function, exit 0 when green).

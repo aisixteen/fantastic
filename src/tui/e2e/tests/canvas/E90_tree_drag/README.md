@@ -1,14 +1,15 @@
 # E90 `tree_drag` — drag from the file tree onto the canvas
 
 #134 and #135: the tree's rows drag onto the canvas, and a drop is the view's
-`open` verb. Seeded: a `file tree` cell (`tree_e90`), two terminal cells
-(`cell_e90a`, `cell_e90b`) each backed by a host exec agent that ticks, and the
+canvas's `create` (its `web_call`, with `meta`). Seeded under the canvas: a file_bridge
+folder view (`tree_e90`, the file tree) and two terminals (`cell_e90a`, `cell_e90b`), each
+an exec agent that ticks (the frame IS the agent), and the
 project's `src/one.txt` ("one") and `docs/a.md`. The drop is dispatched in the
 page with a `DataTransfer` (a CDP drag is not reliable), on the tree's rows and
 on `#canvas`.
 
 1. the tree lists both agents; both cells draw their ticks;
-2. `view_root hide` on both: their frames go, their rows are `.hidden`;
+2. the canvas's `web_call hide` on both: their frames go, their rows are `.hidden`;
 3. a click on one row and a ⌘/Ctrl-click on the other mark both (`.marked`);
 4. the marked rows drag onto the canvas: both cells come back, their ticks
    advance (live), and the frame count is what it was (no duplicate);

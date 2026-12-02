@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "`user` — the one human, as an agent (`user.tools`): every call the terminal and the canvas make goes out through it (`forward`), `around` from the page records, and the probe's own verbs."
+description = "`user` — the one human, as an agent (`user.tools`): every call the terminal and the canvas make goes out through it (`forward`), `around` over a canvas's cells, and the probe's own verbs."
 
 # Outside `src/lib`, like the MCP leg: only the kernel's public surface.
 [dependencies]

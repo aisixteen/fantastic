@@ -1936,30 +1936,33 @@ const KERNEL_VERB_NAMES: [&str; 10] = [
 const KERNEL_VERB_TEXT: [(&str, &str, &str); 10] = [
     (
         "create_agent",
-        r####"args: handler_module:string of at least 1 character(s) (req), parent_id:string of at least 1 character(s) (req), id:string matching /^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$/? — Creates a CHILD OF `parent_id` — any agent you name (your own id grows your own subtree); 'kernel_state' for top-level"####,
+        r####"args: handler_module:string of at least 1 character(s) (req), parent_id:string of at least 1 character(s) (req), id:string matching /^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$/?, meta:object? — Creates a CHILD OF `parent_id` — any agent you name (your own id grows your own subtree); 'kernel_state' for top-level"####,
         r####"Creates a CHILD OF `parent_id` — any agent you name (your own id grows your own subtree); 'kernel_state' for top-level. No default parent. A handler_module that is a meta bundle (`bundles/<name>/bundle.yaml` with a base and no program) runs its base, with the `record` of the bundle under your fields; The handler must be installed. Every argument beyond these is a field of that bundle's record (`reflect bundles=all` lists them), and a field it does not have is refused.
 
 args:
   handler_module:string of at least 1 character(s) (req) — The bundle the agent runs (`file_bridge.tools`, or a bare bundle name such as `file_bridge`).
   parent_id:string of at least 1 character(s) (req) — The agent that will OWN the new one: your own id for a tool you keep, `kernel_state` for a top-level agent.
-  id:string matching /^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$/? — Its id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits). Absent: minted from the bundle's name."####,
+  id:string matching /^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$/? — Its id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits). Absent: minted from the bundle's name.
+  meta:object? — Optional; passed to the parent; see the parent's docs."####,
     ),
     (
         "update_agent",
-        r####"args: id:string of at least 1 character(s) (req) — EVERY FIELD YOU NAME IS REPLACED, NOT MERGED (a field you do not name is untouched), so a dict field must be sent WHOLE — `can` included: restate every line you want to keep, or the lines you omit are GONE"####,
+        r####"args: id:string of at least 1 character(s) (req), meta:object? — EVERY FIELD YOU NAME IS REPLACED, NOT MERGED (a field you do not name is untouched), so a dict field must be sent WHOLE — `can` included: restate every line you want to keep, or the lines you omit are GONE"####,
         r####"EVERY FIELD YOU NAME IS REPLACED, NOT MERGED (a field you do not name is untouched), so a dict field must be sent WHOLE — `can` included: restate every line you want to keep, or the lines you omit are GONE. Each field needs an `update` (or `create`) line covering it on that agent. Every argument beyond `id` is a field of the agent's bundle's record, and a field it does not have is refused.
 
 args:
-  id:string of at least 1 character(s) (req) — The agent to update."####,
+  id:string of at least 1 character(s) (req) — The agent to update.
+  meta:object? — Optional; passed to the parent; see the parent's docs."####,
     ),
     (
         "delete_agent",
-        r####"args: id:string of at least 1 character(s) (req), keep_memory:bool? — CASCADES — deletes that agent AND ITS WHOLE SUBTREE, deepest first; refuses if any descendant carries `delete_lock`"####,
+        r####"args: id:string of at least 1 character(s) (req), keep_memory:bool?, meta:object? — CASCADES — deletes that agent AND ITS WHOLE SUBTREE, deepest first; refuses if any descendant carries `delete_lock`"####,
         r####"CASCADES — deletes that agent AND ITS WHOLE SUBTREE, deepest first; refuses if any descendant carries `delete_lock`. Needs a `create` line selecting that agent.
 
 args:
   id:string of at least 1 character(s) (req) — The agent to delete.
-  keep_memory:bool? — `true` leaves the persisted memory of the whole subtree alone."####,
+  keep_memory:bool? — `true` leaves the persisted memory of the whole subtree alone.
+  meta:object? — Optional; passed to the parent; see the parent's docs."####,
     ),
     (
         "ps",
@@ -3086,4 +3089,149 @@ async fn while_draining_a_fork_is_refused_and_a_keepalive_fork_is_not() {
             assert_eq!(out.result["reason"], "draining", "{}", out.result);
         }
     }
+}
+
+// ─── `meta` on the read; `web_call` ───
+
+/// A rooted kernel of bare agents: `canvas` (its child `cell`) and `other`, all
+/// holding no line.
+fn as_kernel() -> Arc<Kernel> {
+    let kernel = Arc::new(Kernel::new());
+    let root = make_agent("kernel_state");
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let canvas = granted("canvas", Some("kernel_state"), json!({}));
+    kernel.register(Arc::clone(&canvas));
+    root.add_child(Arc::clone(&canvas));
+    let cell = granted("cell", Some("canvas"), json!({}));
+    kernel.register(Arc::clone(&cell));
+    canvas.add_child(Arc::clone(&cell));
+    let other = granted("other", Some("kernel_state"), json!({}));
+    kernel.register(Arc::clone(&other));
+    root.add_child(Arc::clone(&other));
+    kernel
+}
+
+#[tokio::test]
+async fn reflect_takes_meta_and_sends_nothing() {
+    let typed = crate::declared::common::Call::parse("x", &json!({"type": "reflect", "meta": {"x": 1}}));
+    let Ok(crate::declared::common::Call::Reflect(args)) = typed else {
+        panic!("reflect refused meta: {typed:?}");
+    };
+    assert_eq!(args.meta.map(Value::Object), Some(json!({"x": 1})));
+    let kernel = as_kernel();
+    let mut parent = kernel.ensure_inbox(&AgentId::from("canvas"));
+    let mut root = kernel.ensure_inbox(&AgentId::from("kernel_state"));
+    for target in ["cell", "kernel"] {
+        let r = crate::test_support::send_settled(&kernel, vec![Item::new(
+            target,
+            json!({"type": "reflect", "meta": {"x": 1}}),
+        )])
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{target}: {r}");
+    }
+    for rx in [&mut parent, &mut root] {
+        while let Some(item) = rx.try_recv() {
+            let ty = item.payload["type"].as_str().unwrap_or("").to_string();
+            assert!(!ty.starts_with("agent_"), "a read sent {ty}");
+        }
+    }
+}
+
+#[test]
+fn web_call_declares_payload_type() {
+    use crate::declared::web::{unknown_web, WebCall};
+    let verb = crate::verbs::Verb::of::<WebCall>("web_call");
+    let s = verb.schema();
+    assert_eq!(s["required"], json!(["payload"]), "{s}");
+    let inner = &s["properties"]["payload"];
+    assert!(
+        inner["required"].as_array().is_some_and(|r| r.contains(&json!("type"))),
+        "{s}"
+    );
+    assert!(crate::verbs::validate("web_call", s, &json!({"type": "web_call", "payload": {"x": 1}})).is_err());
+    assert!(crate::verbs::validate("web_call", s, &json!({"type": "web_call", "payload": {"type": "draw", "x": 1}})).is_ok());
+    let typed: WebCall = serde_json::from_value(json!({"payload": {"type": "draw", "x": 1}})).unwrap();
+    assert_eq!(typed.payload.r#type, "draw");
+    assert_eq!(typed.payload.rest.get("x"), Some(&json!(1)));
+    assert!(serde_json::from_value::<WebCall>(json!({"payload": {"x": 1}})).is_err());
+    let r = unknown_web("cell", "nope", &["draw", "clear"]);
+    assert_eq!(r["reason"], crate::refusal::UNHANDLED, "{r}");
+    let hint = r["hint"].as_str().unwrap_or("");
+    assert!(hint.contains("draw") && hint.contains("clear"), "{r}");
+}
+
+crate::stand_in_verbs!(webonly_verbs { WebCallV "web_call" { payload: serde_json::Value } });
+
+/// A `web_call {type: reflect}` is the handler's own answer, nothing more: the kernel
+/// never reads inside a web payload, so the reply is not composed as a `reflect`
+/// (no identity, no tree), and a `reflect` is still composed as one.
+#[tokio::test]
+async fn a_web_call_typed_reflect_is_the_handlers_answer_only() {
+    use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
+    struct WebOnly;
+    #[async_trait::async_trait]
+    impl Handler for WebOnly {
+        type Call = webonly_verbs::Call;
+        fn man(&self) -> &'static str {
+            "A test stand-in with a web side."
+        }
+        fn name(&self) -> &str {
+            "webonly"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            webonly_verbs::VERBS
+        }
+        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
+            webonly_verbs::dynamic_verbs(agent)
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            _agent_id: &AgentId,
+            call: Self::Call,
+            _kernel: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            Ok(match call {
+                webonly_verbs::Call::WebCallV(a) => Some(json!({"web": a.payload})),
+                webonly_verbs::Call::Reflect(_) => Some(json!({"sentence": "web only"})),
+            })
+        }
+    }
+    let mut kernel = Kernel::new();
+    let mut reg = BundleRegistry::new();
+    reg.register("webonly.tools", WebOnly);
+    kernel.bundles = reg;
+    let kernel = Arc::new(kernel);
+    let root = make_agent("kernel_state");
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let w = Agent::new(
+        AgentId::from("wo"),
+        Some("webonly.tools".to_string()),
+        Some(AgentId::from("kernel_state")),
+        Map::new(),
+        Path::new("/tmp/nowhere").join("wo"),
+        true,
+    );
+    kernel.register(Arc::clone(&w));
+    root.add_child(Arc::clone(&w));
+    let web = crate::test_support::send_settled(&kernel, vec![Item::new(
+        "wo",
+        json!({"type": "web_call", "payload": {"type": "reflect"}}),
+    )])
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(web, json!({"web": {"type": "reflect"}}), "{web}");
+    let read = crate::test_support::send_settled(&kernel, vec![Item::new("wo", json!({"type": "reflect"}))])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(read["sentence"], json!("web only"), "{read}");
+    assert_eq!(read["id"], json!("wo"), "the plain reflect is still composed: {read}");
 }

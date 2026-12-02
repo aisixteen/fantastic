@@ -23,20 +23,19 @@
 //! the work in the continuation that runs with the settle (#795, `kern/cps`). A call
 //! made inside a bundle's handler is that agent's ([`Host::agent_then`]) or its
 //! asker's ([`Host::asker_then`]). THE ONE EXCEPTION is the kernel's own lifecycle: the
-//! boot's fields set before the listeners boot (`set_web_field`, the root's fields) and
-//! the shutdown's page stop (`stop_pages`) go through `Kernel::lifecycle_call` (Q2, the
-//! lifecycle boundary): calls like any, whose settle the shell's boot or drain — a
-//! sequence it runs in order, no agent — knows before it goes on.
+//! boot's fields set before the listeners boot (`set_web_field`, the root's fields) go
+//! through `Kernel::lifecycle_call` (Q2, the lifecycle boundary): calls like any, whose
+//! settle the shell's boot — a sequence it runs in order, no agent — knows before it
+//! goes on.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long the pages get to stop writing before the kernel drains.
-pub(crate) const PAGE_STOP_GRACE: Duration = Duration::from_secs(5);
-
-/// The whole budget of a signal stop: `PAGE_STOP_GRACE` (5 s) + the kernel's
-/// quiet window (`QUIET_TIMEOUT`, 10 s). A clean stop finishes inside it; only
-/// a real hang is cut at it (#562).
+/// The whole budget of a signal stop: the kernel's quiet window
+/// (`QUIET_TIMEOUT`, 10 s) plus 5 s for what runs after it (cancel, the last
+/// rows flushed, the teardown walk). A clean stop finishes inside it; only a
+/// real hang is cut at it (#562). No page writes records, so nothing stops
+/// before the drain.
 pub(crate) const STOP_GRACE: Duration = Duration::from_secs(15);
 
 use fantastic_kernel::{
@@ -705,8 +704,8 @@ impl Host {
     }
 }
 
-/// Shut down IN THE KERNEL'S ORDER, on the runtime that booted it: the
-/// pages stop writing first ([`stop_pages`]), then `Kernel::shutdown` (drain, each agent's `shutdown` verb, cancel what
+/// Shut down IN THE KERNEL'S ORDER, on the runtime that booted it:
+/// `Kernel::shutdown` (drain, each agent's `shutdown` verb, cancel what
 /// remains, the last execution rows flushed into the memory store, the
 /// records written, the teardown walk), and only then the lock release.
 /// Releasing the lock first used to lose the last execution. The one stop: every mode,
@@ -714,7 +713,6 @@ impl Host {
 pub async fn stop(kernel: &Arc<Kernel>) {
     // The kernel lands every record and every message itself
     // (`flush_pending`) before its teardown walk; the lock goes last.
-    stop_pages(kernel).await;
     kernel.shutdown().await;
     // Every row has landed: the SQLite stores fold their WAL into the file
     // and close, so a stopped kernel leaves only `memory.db`.
@@ -729,38 +727,6 @@ pub async fn stop(kernel: &Arc<Kernel>) {
         }
         Err(e) => tracing::warn!("shutdown: {e}"),
     }
-}
-
-/// THE PAGES STOP BEFORE THE DRAIN (owner, 2026-10-15): every connected
-/// page kernel is called `<guid>|canvas` `host_stopping` — it flushes its
-/// last records and writes no more — and the drain starts once each has
-/// answered or [`PAGE_STOP_GRACE`] has passed. A write that would land
-/// mid-drain is refused there; this makes none land.
-async fn stop_pages(kernel: &Arc<Kernel>) {
-    let guids: std::collections::BTreeSet<String> = kernel
-        .peer_rows()
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r.get("guid").and_then(Value::as_str).map(str::to_string))
-        .collect();
-    let calls = guids.into_iter().map(|g| {
-        let k = Arc::clone(kernel);
-        async move {
-            let item = Item::new(AgentId::from(format!("{g}|canvas").as_str()), json!({"type": "host_stopping"}));
-            // THE SHELL'S SHUTDOWN (Q2, the lifecycle boundary): the drain waits for the
-            // pages' answers, or the grace
-            match tokio::time::timeout(PAGE_STOP_GRACE, k.lifecycle_call(item)).await {
-                Err(_) => tracing::warn!("shutdown: page {g} did not stop within {PAGE_STOP_GRACE:?}"),
-                Ok(out) => {
-                    if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                        tracing::warn!("shutdown: page {g}: {e}");
-                    }
-                }
-            }
-        }
-    });
-    futures_util::future::join_all(calls).await;
 }
 
 /// THE ONE BOOT, every mode's and an embedder's: [`Host::boot`] (the stock bundles plus
@@ -1631,9 +1597,8 @@ mod tests {
     }
 
     #[test]
-    fn stop_grace_is_the_page_grace_plus_the_quiet_window() {
+    fn stop_grace_is_the_quiet_window_plus_the_teardown() {
         assert_eq!(STOP_GRACE, Duration::from_secs(15));
-        assert_eq!(STOP_GRACE, PAGE_STOP_GRACE + Duration::from_secs(10));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

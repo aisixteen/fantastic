@@ -163,8 +163,7 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
     (`IDLE`, `MAX_PASSES`, `NO_PROGRESS`), `MAX_TOKENS`,
     `E2E_RUN_DIR`;
   - per run: `E2E_EXCLUDE_RUNTIME`, `E2E_METER_URL`;
-  - from `E2E_ARTIFACTS`: `FANTASTIC_BIN`, `FANTASTIC_TUI_RIG`, `FANTASTIC_HOME_HOST`,
-    `FANTASTIC_EMBEDDER`.
+  - from `E2E_ARTIFACTS`: `FANTASTIC_BIN`, `FANTASTIC_TUI_RIG`, `FANTASTIC_EMBEDDER`.
 - Each kernel is staged once per run, with `scripts/build/rust.sh` (the release recipe),
   or taken from `E2E_ARTIFACTS`.
 
@@ -181,6 +180,6 @@ The binary leg out (`send_blob`) is an octet body, with the rest of the envelope
 `fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]` writes what
 `E2E_ARTIFACTS=<dir>` consumes (`src/build_out.rs`): the kernel tarball with the probe
 switch (built by `scripts/build/rust.sh`, the recipe a local run stages with), the
-`fantastic` CLI (`scripts/build/cli.sh`), `screenshot`, `embedder`, `fantastic-home-host`
+`fantastic` CLI (`scripts/build/cli.sh`), `screenshot`, `embedder`
 and one `fantastic-tui-<features|none>` per tui scenario feature set. CI and the GPU
 launcher build once with it and run the suite on exactly those.

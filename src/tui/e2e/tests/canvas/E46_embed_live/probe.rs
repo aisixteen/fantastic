@@ -21,7 +21,10 @@ fn srcs_with(html: &str, prefix: &str) -> Vec<String> {
     re.captures_iter(html).map(|m| m[1].to_string()).filter(|m| m.starts_with(prefix)).collect()
 }
 
-async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>)> {
+/// Every frame body's shadow-root html: what each renderer drew.
+const BODIES: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot ? b.shadowRoot.innerHTML : '')";
+
+async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
@@ -29,8 +32,9 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>)> {
     // NO EVENT: the embedded page's frame loads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let urls = frame_urls(&rp).await?;
+    let bodies: Vec<String> = rp.js(BODIES).await?.as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect();
     rig.close_page(rp).await?;
-    Ok((said, urls))
+    Ok((said, urls, bodies))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -52,7 +56,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    let res: Result<(String, Vec<String>)> = async {
+    let res: Result<(String, Vec<String>, Vec<String>)> = async {
         rig.init(&[], &[], false).await?;
         let url = format!("http://127.0.0.1:{port}/");
         drive(&mut rig, &url).await
@@ -60,12 +64,12 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     .await;
     rig.stop().await;
     let _ = srv.kill().await;
-    let (said, urls) = res?;
+    let (said, urls, bodies) = res?;
     let url = format!("http://127.0.0.1:{port}/");
-    // THE RECORD is the evidence (a sandboxed panel's inner frame can be hidden):
-    // a cell whose html frames the URL; the live frame tree is reported too
+    // THE RENDERERS are the evidence: a frame body whose shadow root frames the URL; the
+    // live frame tree is reported too
     let base = url.trim_end_matches('/');
-    let srcs: Vec<String> = rig.cells().iter().filter_map(|c| c["html"].as_str().map(str::to_string)).flat_map(|h| srcs_with(&h, base)).collect();
+    let srcs: Vec<String> = bodies.iter().flat_map(|h| srcs_with(h, base)).collect();
     let live = urls.iter().any(|u| u.starts_with(base));
     rig.summary.insert("answer".into(), json!(said));
     rig.summary.insert("frames".into(), json!(urls));

@@ -7,8 +7,7 @@
 //! head does), and its ⤢ button views it full (as a click on it in the tree does)
 //! and, viewed full, takes it back to its view.
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::rig::{html_cell, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -26,6 +25,16 @@ const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false
 onFrame(t => { m.uniforms.u.value = t; });
 cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
 ";
+/// The canvas the cells are on.
+const CANVAS: &str = "canvas_root";
+
+/// Cell `i`: a file view agent (`file_bridge view: file`) on `cells/c<i>.txt`, placed in a 3-wide grid.
+fn cell(i: i64) -> Value {
+    json!({"id": format!("c{i}"), "handler_module": "file_bridge.tools", "display_name": format!("C{i}"), "view": "file", "bridge": "files",
+           "path": format!("cells/c{i}.txt"), "can": {"files": {"call": ["read", "watch_path", "unwatch_path"]}},
+           "x": 120 + (i % 3) * 420, "y": 120 + (i / 3) * 360, "w": 360, "h": 280})
+}
+
 const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
 const HEAD_SHOWN: &str = "(id)=>getComputedStyle(document.querySelector(`.agent-frame[data-id=\"${id}\"] > .frame-head`)).opacity";
 const GEO: &str = "(id)=>{const f=document.querySelector(`.agent-frame[data-id=\"${id}\"]`); return ['left','top','width','height'].map(k=>parseFloat(f.style[k]))}";
@@ -92,7 +101,7 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 6", 20.0).await?;
-    host_call(rig.port, &format!("{}|background", rig.page_guid()), json!({"type": "set_bg", "bytes": BG})).await?;
+    rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     pg.until("!!document.querySelector('.agent-frame[data-id=c0] .frame-body')", 10.0).await?;
     let body = pg.rect(".agent-frame[data-id=c0] .frame-body").await?.ok_or("no c0 body")?;
@@ -206,9 +215,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        let cells: Vec<Value> = (0..6)
-            .map(|i| html_cell(&format!("c{i}"), &format!("C{i}"), 120 + (i % 3) * 420, 120 + (i / 3) * 360, &format!("<p style='color:#ccc'>cell {i}</p>"), 360, 280))
-            .collect();
+        std::fs::create_dir_all(rig.proj.join("cells"))?;
+        for i in 0..6 {
+            std::fs::write(rig.proj.join("cells").join(format!("c{i}.txt")), format!("cell {i}\n"))?;
+        }
+        let cells: Vec<Value> = (0..6).map(cell).collect();
         rig.init(&cells, &[], false).await?;
         run(&mut rig, &mut info).await
     }
@@ -239,6 +250,13 @@ mod tests {
         assert!(fixed("nw", &pair));
         assert!(!fixed("se", &pair));
         assert!(!fixed("nw", &json!([[1.0, 1.0, 5.0, 5.0], [1.0, 1.0, 5.0, 5.0]])));
+    }
+
+    #[test]
+    fn the_cells_are_placed_file_views() {
+        let c = cell(4);
+        assert_eq!((c["x"].as_i64(), c["y"].as_i64(), c["w"].as_i64(), c["h"].as_i64()), (Some(540), Some(480), Some(360), Some(280)));
+        assert_eq!((c["view"].as_str(), c["path"].as_str()), (Some("file"), Some("cells/c4.txt")));
     }
 
     #[test]

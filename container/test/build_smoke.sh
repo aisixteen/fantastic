@@ -167,14 +167,6 @@ else
 fi
 rm -rf "$tmp"
 
-# ── embedded JS zip discoverable + pull-revivable (no engine) ───────────────
-echo "== embedded js_kernel.zip =="
-zout=$($ENGINE run --rm --entrypoint sh "$TAG" -c \
-  'unzip -p "$FANTASTIC_JS_KERNEL_ZIP" readme.md 2>/dev/null | head -c 80' 2>/dev/null || true)
-printf '%s' "$zout" | grep -qi "fantastic" \
-  && ok "js_kernel.zip present; 'unzip -p … readme.md' works inside the image" \
-  || bad "js_kernel.zip readme not pullable (got: $(printf '%s' "$zout" | head -c 60))"
-
 # ── security/slim: no JS engine, no compilers in the final image ────────────
 echo "== no JS engine / compilers =="
 found=$($ENGINE run --rm --entrypoint sh "$TAG" -c \

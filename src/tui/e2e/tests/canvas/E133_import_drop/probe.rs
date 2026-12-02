@@ -1,6 +1,7 @@
 //! E133 import_drop — a blueprint folder dropped on the canvas (#269).
 //!
-//! A file-tree cell, a host agent shown by a terminal cell, and project folders `bp` (3 agents),
+//! A file-tree cell (a file_bridge folder view), a terminal (an exec agent, the frame's id), both
+//! placed under the canvas with `meta`, and project folders `bp` (3 agents),
 //! `bpport` (one port) and `bpcode` (a code file). Every drop is a DataTransfer dispatched on the
 //! canvas or on a cell's frame (CDP drags are not reliable), as E90 does.
 //!
@@ -10,15 +11,19 @@
 //! c) Cancel: nothing created, no further call;
 //! d) dropped again and approved: the three agents exist under the canvas host and a toast says
 //!    `imported` with their ids;
-//! e) dropped on the cell: the new agents' parent is the cell's backend;
+//! e) dropped on the cell: the new agents' parent is the cell's agent;
 //! f) `bpport` (a port): the `import: bind ports` dialog has one input; the agent typed and
 //!    Preview pressed, the preview shows it; Approve imports, bound;
 //! g) `bpcode`: a toast with `allow_code`, no dialog, nothing created;
 //! h) no page error.
+//!
+//! The page sends a drop's import as the canvas's own `web_call import` (canvas spec §1.3); the
+//! canvas sends it on as `user import_subtree`, so the host's stream still shows the call.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, record, send, write_blueprint, PLAIN, STORE, TEAM};
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{py_job, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{with, Rig};
+use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::chrome::chrome_path;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
@@ -34,8 +39,6 @@ pub const PROBE: Probe = Probe { id: "import_drop", endpoints: &[], roster: &[],
 const TICKER: &str = "import time\nwhile True:\n    print('TICK', flush=True)\n    time.sleep(0.5)\n";
 const TREE: &str = "tree_e128";
 const CELL: &str = "cell_e128";
-const BACKEND: &str = "exec_bridge_e128";
-const VERBS: [&str; 7] = ["watch", "status", "start", "write", "ack", "resize", "output"];
 const FILE_VERBS: [&str; 9] = ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"];
 const CANVAS_HOST: &str = "canvas_root";
 const POPUP: &str = ".action-popup";
@@ -61,7 +64,7 @@ fn button(label: &str) -> String {
 }
 
 fn row(path: &str) -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{TREE}\"] .ft-row[data-path=\"{path}\"]')")
+    format!("document.querySelector('.agent-frame[data-id=\"{TREE}\"] .frame-body')?.shadowRoot?.querySelector('.ft-row[data-path=\"{path}\"]')")
 }
 
 /// How many `import_subtree` calls the host has been sent.
@@ -152,7 +155,7 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
         let made = made_three(rig, &base2).await;
         info.insert("e_made".into(), json!(made));
         r.set("e1 a second copy exists", made == strs(&["crew_2", "deckhand_2", "mate_2"]));
-        r.set("e2 its top is under the cell's backend, not the canvas host", record(rig, "crew_2", 10.0).await["parent_id"] == BACKEND);
+        r.set("e2 its top is under the cell's backend, not the canvas host", record(rig, "crew_2", 10.0).await["parent_id"] == CELL);
 
         // f) a port: asked for, previewed, then approved
         let base3 = agent_ids(rig).await;
@@ -182,7 +185,7 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
         info.insert("f_made".into(), json!(made));
         r.set("f6 the blueprint is imported", made == strs(&["lead_1", "scout_1", "squad_1"]));
         let lead = record(rig, "lead_1", 10.0).await;
-        r.set("f7 lead is bound to the store", lead["memory_store_id"] == STORE && lead["can_call"].get(STORE).is_some());
+        r.set("f7 lead is bound to the store", lead["memory_store_id"] == STORE && lead["can"].get(STORE).is_some());
 
         // g) code: refused as a toast
         let base4 = agent_ids(rig).await;
@@ -211,17 +214,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     write_blueprint(&rig, "bp", PLAIN, &[])?;
     write_blueprint(&rig, "bpport", TEAM, &[])?;
     write_blueprint(&rig, "bpcode", "agents:\n  - id: x\n    handler_module: ram_store.tools\n", &[("x/tools.py", "def hello():\n    return 1\n")])?;
-    let (argv, allowed) = py_job(&["ticker.py"]);
-    let tree = json!({"id": TREE, "handler_module": "files_view.ts", "display_name": "file tree", "can_call": {"files": FILE_VERBS},
-        "x": 40, "y": 60, "width": 320, "height": 640});
-    let cell = json!({"id": CELL, "handler_module": "terminal_view.ts", "backend_id": BACKEND, "owns_backend": false,
-        "command": argv, "can_call": {"$self": "*", BACKEND: VERBS}, "callable_by": {"$self": "*"},
-        "display_name": CELL, "x": 420, "y": 60, "width": 420, "height": 240});
-    let host = json!({"id": BACKEND, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "allowed": [allowed], "can_call": {"$self": "*"},
-        "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}});
+    // the tree: a file_bridge folder view over the project; the terminal: ONE exec agent (no grant fields)
+    let tree = json!({"id": TREE, "handler_module": "file_bridge.tools", "view": "folder", "bridge": "files", "path": ".", "display_name": "file tree",
+        "can": {"files": {"call": FILE_VERBS}}});
+    let (cell, argv) = term_cell(CELL, "ticker.py", [420, 60, 420, 240]);
     let mut r = Checks::new();
     let mut info = Map::new();
-    rig.init(&[tree, cell], &[(FOLDER.to_string(), host)], false).await?;
+    // a seeded record: the operator seeds it, the view's own `can.files` line carries the file verbs
+    rig.init(&[with(tree, json!({"x": 40, "y": 60, "w": 320, "h": 640}))], &[], false).await?;
+    rig.seed(CANVAS_HOST, &cell).await?;
+    info.insert("start".into(), rig.start_term(CELL, &argv).await?);
     send(&rig, "kernel_state", json!({"type": "create_agent", "handler_module": "sqlite_store.tools", "id": STORE, "parent_id": "kernel_state", "path": format!("{STORE}.db")}), 60.0).await;
     let res = drive(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

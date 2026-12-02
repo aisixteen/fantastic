@@ -15,7 +15,7 @@
 //!    `refused (code_not_allowed)` until `--allow-code`.
 
 use fantastic_e2e::browser::blueprint::{agent_ids, record, world, write_blueprint, write_team, PARENT, PLAIN, STORE};
-use fantastic_e2e::browser::home_native::{cli, ids_in, on_terminal};
+use fantastic_e2e::browser::import_cli::{cli, ids_in, on_terminal};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{cut, truthy};

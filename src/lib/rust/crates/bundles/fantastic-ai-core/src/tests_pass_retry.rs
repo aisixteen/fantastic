@@ -1410,7 +1410,7 @@ async fn default_pass_same_as_before() {
         // bytes and its blank line: `MAP_ONCE_ENV`) and the context section names the
         // markers (`MAP_ONCE_CONTEXT` bytes more); the new input carries no time head
         // (`HEAD` bytes less). An edit to either text fails here.
-        let mapped = MAP_ONCE_ENV + MAP_ONCE_CONTEXT;
+        let mapped = MAP_ONCE_ENV + MAP_ONCE_CONTEXT + WEB_CALL_LINE + REFLECT_META;
         let head = HEAD;
         for p in attrs["parts"]["list"].as_array_mut().into_iter().flatten() {
             if p["part"] == json!("verb_docs") {
@@ -1436,6 +1436,12 @@ const MAP_ONCE_ENV: i64 = 152;
 /// MAP-ONCE's bytes in `verb_docs` for R11: what the context section's marker wording
 /// added to it.
 const MAP_ONCE_CONTEXT: i64 = 113;
+/// The canvas phase's bytes in `verb_docs` for R11: the chat's own `web_call` verb line
+/// (its renderer's one entry).
+const WEB_CALL_LINE: i64 = 74;
+/// The canvas phase's bytes in `verb_docs` for R11: `reflect`'s `meta` says a read
+/// tells the parent nothing, where the CRUD verbs' line says it is passed on.
+const REFLECT_META: i64 = 17;
 /// The time head a row's text opened with before map-once: `[YYYY-MM-DD HH:MM ±HH:MM]\n`.
 const HEAD: i64 = 26;
 

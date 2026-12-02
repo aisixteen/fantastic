@@ -1,14 +1,14 @@
 //! THE DEV WATCHER (owner, 2026-10-08): a change under a host bundle's folder
 //! (`.fantastic/bundles/<name>/`, `tmp/folder_bundles.md`) takes effect AT ONCE.
 //!
-//! - any file of the bundle but its view → the kernel's `reload_bundle {name}`:
+//! - any file of the bundle but its renderer → the kernel's `reload_bundle {name}`:
 //!   `bundle.yaml` re-read and every live instance stopped ABRUPTLY and restarted
-//!   (in-flight calls settle `reloaded`) — the owner's rule for a code change;
-//! - its VIEW file (the `record.view.bytes_file` its `bundle.yaml` names) → the
-//!   instances' `view` written again with the file's text as `view.bytes`
-//!   (`{{agent}}` replaced by the instance id), so their cells re-render — no
-//!   restart for a view change. The view reaches the canvas as `view.bytes`
-//!   over the existing WS; the canvas reads no file.
+//!   (in-flight calls settle `reloaded`) — the owner's rule for a code change —
+//!   then each instance's declared TUI `view` written again from `bundle.yaml`;
+//! - its RENDERER file (the `record.renderer` its `bundle.yaml` names) → each
+//!   instance gets `update_agent {id, renderer: <its same path>}`: no restart, the
+//!   parent canvas sees `renderer` in the event's `changed` and its tabs swap the
+//!   frame's module in place. The page reads the renderer through the canvas.
 //!
 //! EVENT-DRIVEN (owner 2026-10-08: no idle loops): the lib's `watch_path` on the
 //! root loader's DISCOVERED store (a file_bridge rooted at the state folder)
@@ -35,31 +35,71 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// The watcher's own inbox (the store's events land here).
 const INBOX: &str = "bundle_watch";
 
-/// The view a bundle declares for its instances (`record.view` in `bundle.yaml`).
-fn bundle_view(dir: &Path) -> Option<serde_json::Map<String, Value>> {
+/// The `record` a bundle lays under its instances (`bundle.yaml`).
+fn bundle_record(dir: &Path) -> Option<serde_json::Map<String, Value>> {
     let text = std::fs::read_to_string(dir.join("bundle.yaml")).ok()?;
     let doc: Value = serde_yaml::from_str(&text).ok()?;
-    doc.get("record")?.get("view")?.as_object().cloned()
+    doc.get("record")?.as_object().cloned()
 }
 
-/// The view file a bundle names (`record.view.bytes_file`, relative to its folder).
-pub fn view_file(dir: &Path) -> Option<PathBuf> {
-    let f = bundle_view(dir)?.get("bytes_file")?.as_str()?.to_string();
+/// The view a bundle declares for its instances (`record.view` in `bundle.yaml`).
+fn bundle_view(dir: &Path) -> Option<serde_json::Map<String, Value>> {
+    bundle_record(dir)?.get("view")?.as_object().cloned()
+}
+
+/// The renderer a bundle names (`record.renderer`, relative to its folder).
+pub fn renderer_file(dir: &Path) -> Option<PathBuf> {
+    let f = bundle_record(dir)?.get("renderer")?.as_str()?.to_string();
     Some(dir.join(f))
 }
 
+/// The live instances of bundle `name`.
+fn instances(h: &Host, name: &str) -> Vec<String> {
+    h.kernel
+        .agent_ids()
+        .into_iter()
+        .filter_map(|aid| h.kernel.resolve_target(aid.as_str()))
+        .filter(|a| a.record().handler_module.as_deref() == Some(name))
+        .map(|a| a.id.0.clone())
+        .collect()
+}
+
 /// Write every instance of bundle `name`'s `view` again: the bundle's declared
-/// fields over the instance's own, and the view file's text as `bytes`
-/// (`{{agent}}` replaced by the instance id). `bytes_rev` (the file's content
-/// hash) makes the write a change; the change is the cells' signal to draw again.
+/// fields over the instance's own.
 ///
 /// Each instance's `update_agent` is sent when the one before settled (#795); `done`
 /// gets the first refusal, or `Ok` when every instance was written.
 pub async fn refresh_views(h: &Host, name: &str, dir: &Path, done: Done<Result<(), String>>) {
     match view_updates(h, name, dir) {
-        Ok(updates) => update_views(h.clone(), updates.into_iter().collect(), done).await,
+        Ok(updates) => send_updates(h.clone(), updates.into_iter().collect(), done).await,
         Err(e) => done(Err(e)).await,
     }
+}
+
+/// Tell every instance of bundle `name` its renderer changed: `update_agent {id,
+/// renderer}` with the path it already holds (the bundle's when it holds none), so
+/// the parent canvas redraws the frame. Sent one after another, as [`refresh_views`].
+pub async fn redraw_renderers(h: &Host, name: &str, dir: &Path, done: Done<Result<(), String>>) {
+    send_updates(h.clone(), renderer_updates(h, name, dir).into_iter().collect(), done).await;
+}
+
+/// The `update_agent {id, renderer}` of every instance of bundle `name` that has a
+/// renderer.
+fn renderer_updates(h: &Host, name: &str, dir: &Path) -> Vec<(String, Value)> {
+    let declared = bundle_record(dir).and_then(|r| r.get("renderer").cloned());
+    instances(h, name)
+        .into_iter()
+        .filter_map(|id| {
+            let own = h
+                .kernel
+                .resolve_target(id.as_str())
+                .and_then(|a| a.record().meta.get("renderer").cloned());
+            let path = own
+                .filter(Value::is_string)
+                .or_else(|| declared.clone().filter(Value::is_string))?;
+            Some((id.clone(), json!({"type": "update_agent", "id": id, "renderer": path})))
+        })
+        .collect()
 }
 
 /// The `update_agent` of every instance of bundle `name`, with its id: nothing is sent
@@ -73,33 +113,10 @@ fn view_updates(h: &Host, name: &str, dir: &Path) -> Result<Vec<(String, Value)>
     if let Some(tui) = declared.get("tui") {
         crate::panel::declared::parse_tui(tui).map_err(|r| fantastic_kernel::error_text(&r).unwrap_or_default())?;
     }
-    // the panel's REVISION (only a view with a file has one): a view edit changes
-    // no other field of the record, and an unchanged record redraws nothing
-    let (rev, text) = match view_file(dir) {
-        None => (None, None),
-        Some(f) => {
-            let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            bytes.hash(&mut h);
-            let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", f.display()))?;
-            (Some(format!("{:016x}", h.finish())), Some(text))
-        }
-    };
-    let instances: Vec<String> = h
-        .kernel
-        .agent_ids()
-        .into_iter()
-        .filter_map(|aid| h.kernel.resolve_target(aid.as_str()))
-        .filter(|a| a.record().handler_module.as_deref() == Some(name))
-        .map(|a| a.id.0.clone())
-        .collect();
     let mut updates = Vec::new();
-    for id in instances {
-        // the instance's view, with the BUNDLE's declared fields (kind, calls,
-        // bytes_file, tui) over it: an edit of bundle.yaml must reach every
-        // instance (an instance's own stale `calls` used to win, and a panel
-        // calling a new verb was refused)
+    for id in instances(h, name) {
+        // the instance's view, with the BUNDLE's declared fields over it: an edit
+        // of bundle.yaml must reach every instance
         let own = h
             .kernel.resolve_target(id.as_str())
             .and_then(|a| {
@@ -111,15 +128,15 @@ fn view_updates(h: &Host, name: &str, dir: &Path) -> Result<Vec<(String, Value)>
                     .cloned()
             })
             .unwrap_or_default();
-        let bytes = text.as_ref().map(|t| t.replace("{{agent}}", &id));
-        let view = merged_view(own, declared.clone(), rev.clone(), bytes);
+        let mut view = own;
+        view.extend(declared.clone());
         updates.push((id.clone(), json!({"type": "update_agent", "id": id, "view": view})));
     }
     Ok(updates)
 }
 
-/// The instances' view writes, in order: the next goes out when the one before settled.
-fn update_views(h: Host, mut updates: std::collections::VecDeque<(String, Value)>, done: Done<Result<(), String>>) -> futures_util::future::BoxFuture<'static, ()> {
+/// The instances' writes, in order: the next goes out when the one before settled.
+fn send_updates(h: Host, mut updates: std::collections::VecDeque<(String, Value)>, done: Done<Result<(), String>>) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
         let Some((id, payload)) = updates.pop_front() else {
             return done(Ok(())).await;
@@ -127,37 +144,12 @@ fn update_views(h: Host, mut updates: std::collections::VecDeque<(String, Value)
         let host = h.clone();
         h.operator_then("kernel", payload, move |out| async move {
             if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                return done(Err(format!("{id}: its view: {e}"))).await;
+                return done(Err(format!("{id}: {e}"))).await;
             }
-            update_views(host, updates, done).await;
+            send_updates(host, updates, done).await;
         })
         .await;
     })
-}
-
-/// The view an instance gets: the bundle's declared fields over the instance's
-/// own, `bytes` from the view file when given (else an inline `bytes` of the
-/// bundle or the instance is kept), and `bytes_rev` set when the bundle names a
-/// view file.
-fn merged_view(
-    mut instance: serde_json::Map<String, Value>,
-    bundle: serde_json::Map<String, Value>,
-    rev: Option<String>,
-    bytes: Option<String>,
-) -> serde_json::Map<String, Value> {
-    instance.extend(bundle);
-    if let Some(b) = bytes {
-        instance.insert("bytes".into(), json!(b));
-    }
-    match rev {
-        Some(r) => {
-            instance.insert("bytes_rev".into(), json!(r));
-        }
-        None => {
-            instance.remove("bytes_rev");
-        }
-    }
-    instance
 }
 
 fn err_of(r: &Value) -> Option<String> {
@@ -180,7 +172,16 @@ pub async fn arm(h: &Host, name: &str, done: Done<()>) {
         .expect("armed folders")
         .insert(name.to_string());
     match store_of(h) {
-        Some(store) => watch_path(h, &store, &format!("{BUNDLES}/{name}"), done).await,
+        // THE SHELL'S OWN WATCH (its bundle watcher, as at boot), never the asker's: a
+        // spawn asked through a canvas runs inside the canvas's dispatch, whose lines
+        // do not reach the store. Only the watch runs as the operator, in a task of its
+        // own; `done` runs back under the caller's captured identity.
+        Some(store) => {
+            let back = fantastic_kernel::Inherited::capture();
+            let done = crate::kern::cps::done(move |()| async move { back.scope(done(())).await });
+            let (h, path) = (h.clone(), format!("{BUNDLES}/{name}"));
+            tokio::spawn(fantastic_kernel::send::as_operator(async move { watch_path(&h, &store, &path, done).await }));
+        }
         None => done(()).await,
     }
 }
@@ -274,7 +275,7 @@ impl Pump {
                 items.push(more);
             }
             let mut code: BTreeSet<String> = BTreeSet::new();
-            let mut views: BTreeSet<String> = BTreeSet::new();
+            let mut drawn: BTreeSet<String> = BTreeSet::new();
             for it in &items {
                 let p = &it.payload;
                 if p.get("type").and_then(Value::as_str) != Some("changed") {
@@ -305,17 +306,17 @@ impl Pump {
                 let file = p.get("path").and_then(Value::as_str).unwrap_or("");
                 // python's own bytecode cache, written when an instance FIRST runs
                 // its code: not an edit — taken as one, it restarted every instance
-                // right after placing (and dropped the panel's first click)
+                // right after placing (and dropped the frame's first click)
                 if Path::new(file)
                     .file_name()
                     .is_some_and(|f| f == "__pycache__")
                 {
                     continue;
                 }
-                let is_view =
-                    view_file(&dir).is_some_and(|v| v.file_name() == Path::new(file).file_name());
-                if is_view {
-                    views.insert(name)
+                let is_renderer = renderer_file(&dir)
+                    .is_some_and(|v| v.file_name() == Path::new(file).file_name());
+                if is_renderer {
+                    drawn.insert(name)
                 } else {
                     code.insert(name)
                 };
@@ -323,17 +324,16 @@ impl Pump {
             // a folder with no `bundle.yaml` yet is one being written, not a
             // bundle: nothing to load (its `bundle.yaml` arriving is the event)
             code.retain(|name| root.join(name).join("bundle.yaml").is_file());
-            views.retain(|name| root.join(name).join("bundle.yaml").is_file());
+            drawn.retain(|name| root.join(name).join("bundle.yaml").is_file());
             let reloads: std::collections::VecDeque<String> = code.iter().cloned().collect();
-            let redraws: std::collections::VecDeque<String> = code.union(&views).cloned().collect();
-            me.reload(reloads, redraws).await;
+            me.reload(reloads, drawn.into_iter().collect()).await;
         })
     }
 
-    /// Every changed bundle is reloaded, then — a save that touches the code AND the panel at
-    /// once (an agent rewriting the bundle) reloads the code and THEN redraws the panel;
-    /// skipping the panel there left the starter's old panel calling verbs that were gone —
-    /// each one's instances get its view again.
+    /// Every changed bundle is reloaded and its instances get its declared view
+    /// again, then — a save that touches the code AND the renderer at once (an agent
+    /// rewriting the bundle) reloads the code and THEN redraws — each bundle whose
+    /// renderer changed has its frames redrawn.
     fn reload(self, mut names: std::collections::VecDeque<String>, redraws: std::collections::VecDeque<String>) -> futures_util::future::BoxFuture<'static, ()> {
         Box::pin(async move {
             let Some(name) = names.pop_front() else {
@@ -344,7 +344,19 @@ impl Pump {
                 if let Some(e) = err_of(&out.result) {
                     tracing::warn!("bundle {name}: reload: {e}");
                 }
-                self.reload(names, redraws).await;
+                let (h, dir) = (self.h.clone(), self.root.join(&name));
+                refresh_views(
+                    &h,
+                    &name.clone(),
+                    &dir,
+                    crate::kern::cps::done(move |r: Result<(), String>| async move {
+                        if let Err(e) = r {
+                            tracing::warn!("bundle {name}: its view: {e}");
+                        }
+                        self.reload(names, redraws).await;
+                    }),
+                )
+                .await;
             })
             .await;
         })
@@ -357,13 +369,13 @@ impl Pump {
             };
             let h = self.h.clone();
             let dir = self.root.join(&name);
-            refresh_views(
+            redraw_renderers(
                 &h,
                 &name.clone(),
                 &dir,
                 crate::kern::cps::done(move |r: Result<(), String>| async move {
                     if let Err(e) = r {
-                        tracing::warn!("bundle {name}: {e}");
+                        tracing::warn!("bundle {name}: its renderer: {e}");
                     }
                     self.redraw(names).await;
                 }),
@@ -387,8 +399,8 @@ pub const STARTERS: &[(&str, &[(&str, &str)])] = &[(
             include_str!("../../starters/python_agent/agent.py"),
         ),
         (
-            "panel.html",
-            include_str!("../../starters/python_agent/panel.html"),
+            "renderer.js",
+            include_str!("../../starters/python_agent/renderer.js"),
         ),
         (
             "fantastic_agent.py",
@@ -476,14 +488,15 @@ mod tests {
     }
 
     /// A project dir with bundle `board` (its `bundle.yaml` = `record.view` as
-    /// given) and a host with one instance of it, `board_1`, holding `own` as its view.
+    /// given, and `record.renderer: renderer.js`) and a host with one instance of
+    /// it, `board_1`, holding `own` as its view.
     async fn world(name: &str, view: &Value, own: Option<Value>) -> (Host, PathBuf) {
         let dir = std::env::temp_dir().join(format!("fc-bw-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let bundle = dir.join(".fantastic/bundles/board");
         std::fs::create_dir_all(&bundle).unwrap();
         write_bundle(&bundle, view);
-        std::fs::write(bundle.join("panel.html"), "<p>one</p>").unwrap();
+        std::fs::write(bundle.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
         let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.to_path_buf(),
@@ -521,7 +534,7 @@ mod tests {
     }
 
     fn write_bundle(dir: &Path, view: &Value) {
-        let doc = json!({"base": "py_agent", "sentence": "s", "record": {"view": view}});
+        let doc = json!({"base": "py_agent", "sentence": "s", "record": {"view": view, "renderer": "renderer.js"}});
         std::fs::write(
             dir.join("bundle.yaml"),
             serde_yaml::to_string(&doc).unwrap(),
@@ -543,12 +556,7 @@ mod tests {
     async fn a_bundle_declaration_with_only_tui_reaches_its_instances() {
         let (h, dir) = world("only-tui", &json!({"tui": tui("status")}), None).await;
         crate::kern::cps::run(|d| refresh_views(&h, "board", &dir, d)).await.unwrap();
-        let v = view_of(&h);
-        assert_eq!(v["tui"], tui("status"));
-        assert!(
-            v.get("bytes_rev").is_none() && v.get("bytes").is_none(),
-            "{v}"
-        );
+        assert_eq!(view_of(&h), json!({"tui": tui("status")}));
     }
 
     #[tokio::test]
@@ -561,29 +569,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_web_and_tui_declaration_in_one_view_reach_the_instance_together() {
-        let view = json!({"kind": "html", "bytes_file": "panel.html", "calls": ["status"], "tui": tui("status")});
-        let (h, dir) = world("both", &view, None).await;
-        crate::kern::cps::run(|d| refresh_views(&h, "board", &dir, d)).await.unwrap();
-        let v = view_of(&h);
-        assert_eq!(v["kind"], "html");
-        assert_eq!(v["bytes_file"], "panel.html");
-        assert_eq!(v["calls"], json!(["status"]));
-        assert_eq!(v["tui"], tui("status"));
-        assert_eq!(v["bytes"], "<p>one</p>");
-        assert!(
-            v["bytes_rev"].as_str().is_some_and(|r| r.len() == 16),
-            "{v}"
+    async fn a_renderer_edit_tells_each_instance_its_renderer() {
+        let (h, dir) = world("renderer", &json!({}), None).await;
+        assert_eq!(
+            renderer_updates(&h, "board", &dir),
+            vec![(
+                "board_1".to_string(),
+                json!({"type": "update_agent", "id": "board_1", "renderer": "renderer.js"})
+            )]
         );
+        crate::kern::cps::run(|d| redraw_renderers(&h, "board", &dir, d)).await.unwrap();
+        let rec = h.kernel.resolve_target("board_1").unwrap().record().meta.clone();
+        assert_eq!(rec["renderer"], "renderer.js", "{rec:?}");
     }
 
     #[tokio::test]
-    async fn the_view_files_agent_placeholder_is_the_instance_id() {
-        let view = json!({"kind": "html", "bytes_file": "panel.html"});
-        let (h, dir) = world("agent", &view, None).await;
-        std::fs::write(dir.join("panel.html"), "<p>{{agent}}</p>").unwrap();
-        crate::kern::cps::run(|d| refresh_views(&h, "board", &dir, d)).await.unwrap();
-        assert_eq!(view_of(&h)["bytes"], "<p>board_1</p>");
+    async fn an_instance_keeps_its_own_renderer_path_on_a_redraw() {
+        let (h, dir) = world("own-renderer", &json!({}), None).await;
+        let r = crate::kern::cps::op(
+            &h,
+            "kernel",
+            json!({"type": "update_agent", "id": "board_1", "renderer": "alt.js"}),
+        )
+        .await
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+        assert_eq!(renderer_updates(&h, "board", &dir)[0].1["renderer"], "alt.js");
+        // a bundle that names no renderer, and an instance that holds none: nothing sent
+        std::fs::write(dir.join("bundle.yaml"), "base: py_agent\nsentence: s\n").unwrap();
+        let r = crate::kern::cps::op(
+            &h,
+            "kernel",
+            json!({"type": "update_agent", "id": "board_1", "renderer": null}),
+        )
+        .await
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+        assert!(renderer_updates(&h, "board", &dir).is_empty());
+    }
+
+    #[test]
+    fn renderer_file_is_the_bundles_record_renderer() {
+        let dir = std::env::temp_dir().join(format!("fc-bw-{}-rfile", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_bundle(&dir, &json!({}));
+        assert_eq!(renderer_file(&dir), Some(dir.join("renderer.js")));
+        std::fs::write(dir.join("bundle.yaml"), "base: py_agent\nsentence: s\n").unwrap();
+        assert_eq!(renderer_file(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -595,13 +629,18 @@ mod tests {
         let b = Handler::folder_bundle(&fantastic_py_agent::PyAgentBundle, "py_starter", &folder, &spec)
             .unwrap_or_else(|e| panic!("the starter's bundle.yaml is refused: {e}"));
         assert_eq!(b.name(), "py_starter");
+        // its view is the renderer its record names, read from the folder
+        assert_eq!(spec["record"]["renderer"], "renderer.js");
+        let record = spec["record"].as_object().cloned().unwrap();
+        let source = b.renderer(&record).expect("the starter has a renderer");
+        assert!(source.contains("export function mount(ctx)"), "{source}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn bundle_of_reads_paths_relative_to_the_store() {
         assert_eq!(
-            bundle_of("bundles/board/panel.html"),
+            bundle_of("bundles/board/renderer.js"),
             Some(("board".to_string(), false))
         );
         assert_eq!(
@@ -612,7 +651,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_invalid_tui_in_bundle_yaml_is_refused_and_the_instance_keeps_its_view() {
-        let own = json!({"kind": "html", "tui": tui("kept")});
+        let own = json!({"tui": tui("kept")});
         let (h, dir) = world(
             "bad",
             &json!({"tui": [{"title": "S", "call": {"verb": "v"}, "show": "grid"}]}),
@@ -622,27 +661,5 @@ mod tests {
         let e = crate::kern::cps::run(|d| refresh_views(&h, "board", &dir, d)).await.expect_err("refused");
         assert!(e.contains("view.tui[0]") && e.contains("show"), "{e}");
         assert_eq!(view_of(&h), own, "the instance keeps its view");
-    }
-
-    #[test]
-    fn merged_view_carries_the_view_files_bytes() {
-        let obj = |v: Value| v.as_object().unwrap().clone();
-        let own = obj(
-            json!({"kind": "old", "extra": 1, "bytes": "x", "bytes_rev": "old", "calls": ["a"]}),
-        );
-        let bundle = obj(json!({"kind": "html", "calls": ["b"], "tui": tui("v")}));
-        let m = merged_view(
-            own.clone(),
-            bundle.clone(),
-            Some("rev".into()),
-            Some("B".into()),
-        );
-        assert_eq!(
-            Value::Object(m),
-            json!({"kind": "html", "extra": 1, "calls": ["b"], "tui": tui("v"), "bytes_rev": "rev", "bytes": "B"})
-        );
-        // no view file: no revision (a stale one is dropped), an inline `bytes` is kept
-        let m = merged_view(own, bundle, None, None);
-        assert!(m.get("bytes_rev").is_none() && m["bytes"] == "x" && m["extra"] == 1);
     }
 }

@@ -15,7 +15,7 @@ import type { ColorValue } from "../src/bundles/skin/tokens.ts";
 const APP = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(APP, "src");
 /** Content, not style: they keep their colours. */
-const CONTENT = new Set(["bundles/backgrounds/stock.ts", "bundles/tips/tips_html.ts", "bundles/html_agent/empty_html.ts"]);
+const CONTENT = new Set(["bundles/backgrounds/stock.ts"]);
 /** The skin's compiler: it writes the colour functions the tokens become. */
 const COMPILER = "bundles/skin/tokens.ts";
 
@@ -109,7 +109,7 @@ test("every tok() and tint() path is in SKIN_SCHEMA and every tinted path is opa
   // importing every module runs its CSS template strings: a bad path throws, and
   // TINTED fills with every tinted one
   for (const { rel } of sources()) {
-    if (rel === "main.ts" || rel === "home.ts" || rel === "bundle.ts") continue; // a page's entry: it boots
+    if (rel === "bundle.ts") continue; // the page's entry: it boots (`client/boot.ts` boots only in a browser)
     // a file:// URL, not a path: Windows' ESM loader takes no `D:\…` path
     await import(pathToFileURL(join(SRC, rel)).href);
   }

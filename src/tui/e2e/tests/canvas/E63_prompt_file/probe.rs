@@ -1,5 +1,5 @@
-//! E63 prompt_file — `prompt.md` in the `prompt_file` bridge's own folder
-//! (`.fantastic/agents/user/agents/prompt_file/`), the project's system block:
+//! E63 prompt_file — `prompt.md` in the `prompt_file` view's bridge's folder (`store`,
+//! rooted at the state folder: `.fantastic/prompt.md`), the project's system block:
 //!
 //! a) a fresh project SEEDS it with ai_core's default block as placeholders
 //!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
@@ -80,7 +80,7 @@ fn head(s: &str, n: usize) -> String {
 
 async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
-    let prompt = rig.proj.join(".fantastic/agents/user/agents/prompt_file/prompt.md");
+    let prompt = rig.proj.join(".fantastic/prompt.md");
     let rp = rig.page(1600, 1000, &[]).await?;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     // a) seeded, the default layout

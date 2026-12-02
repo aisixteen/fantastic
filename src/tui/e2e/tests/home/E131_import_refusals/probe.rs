@@ -170,6 +170,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
+    rig.leg = true; // the refusals are the leg's: the operator is unchecked
     let (mut r, mut info) = (Map::new(), Map::new());
     let res = drive(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

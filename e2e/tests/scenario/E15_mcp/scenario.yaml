@@ -50,13 +50,16 @@ runs:
       - call: tools/list
         expect:
           tool_names: [reflect, send]
-      # the zero-arg reflect names the root; the leg holds no line on it, so it is
-      # the unknown answer (kernel-spec answer 31: the root frame is operator only)
+      # the zero-arg reflect names the root; the leg holds one line on it (owner
+      # 2026-12-01, canvas round 2: `export_subtree`, the coding CLI's export), so
+      # it sees the root and, of its verbs, that one plus the CRUD its create line
+      # on `canvas_root` lets it send there
       - tool: reflect
         args: {}
         expect:
-          is_error: true
-          body_unknown: kernel
+          is_error: false
+          body_has_keys: [id, handler_module]
+          body_verbs: [create_agent, delete_agent, export_subtree, update_agent]
       # the leg's one line on `user` (`import_subtree`: the import goes through the
       # legs) covers user's tree at call level, `files` included: its identity,
       # its record fields and the tree, none of its verbs (the leg holds none
@@ -142,7 +145,7 @@ runs:
       record:
         .fantastic/agents/user/agents/web/agents/mcp/agent.yaml:
           handler_module: web_mcp.tools
-          can_keys: [canvas_root, user]
+          can_keys: [canvas_root, kernel_state, user]
         # the callee keeps no list of callers: nothing the run did names the leg there
         .fantastic/agents/user/agents/files/agent.yaml:
           can_lacks: [mcp]

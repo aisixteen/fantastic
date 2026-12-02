@@ -4,9 +4,9 @@
 //! - [`register`] is the base's `Extra`: it adds the six system agents' bundles
 //!   (`power.tools`, `network.tools`, `audio.tools`, `displays.tools`,
 //!   `notifications.tools`, `lock.tools`) to the registry, after the stock set.
-//! - [`ensure`] makes each agent exist under `user` with its view and its grant,
-//!   re-set on every boot so a new build's view replaces the old one. A view is
-//!   inline in the record (`view: {kind: html, bytes, calls}`), no bundle file.
+//! - [`ensure`] makes each agent exist under `user` with its grant, re-set on every
+//!   boot. An agent's view is its bundle's renderer
+//!   ([`fantastic_system_agents::renderer`], canvas spec §1.5): nothing in the record.
 //!
 //! The OS connections are the bundles': made once per process on first use, and an
 //! agent whose service is missing says so (`available: false`), it does not fail
@@ -32,17 +32,16 @@ pub fn register(reg: &mut fantastic_kernel::BundleRegistry) {
     fantastic_system_agents::register(reg);
 }
 
-/// Make each system agent exist under `user`, its view and the human's grant re-set.
+/// Make each system agent exist under `user`, the human's grant re-set.
 pub async fn ensure(kernel: &Arc<Kernel>) -> Result<(), String> {
     for (id, module) in IDS.iter().zip(HANDLER_MODULES) {
         let verbs = fantastic_system_agents::verbs(id);
-        let view = json!({"kind": "html", "bytes": fantastic_system_agents::view(id).unwrap_or(""), "calls": verbs});
         let grant = json!({ USER: verbs });
         let payload = if kernel.agents.contains_key(&AgentId::from(*id)) {
-            json!({"type": "update_agent", "id": id, "view": view, "callable_by": grant, "display_name": id})
+            json!({"type": "update_agent", "id": id, "callable_by": grant, "display_name": id})
         } else {
             json!({"type": "create_agent", "parent_id": USER, "id": id, "handler_module": module,
-                   "view": view, "callable_by": grant, "display_name": id})
+                   "callable_by": grant, "display_name": id})
         };
         let r = act(kernel, "kernel", payload).await;
         if let Some(e) = r.get("error").and_then(Value::as_str) {
@@ -332,18 +331,6 @@ mod tests {
                 .record();
             assert_eq!(rec.parent_id.as_deref(), Some(USER), "{id} is under user");
             assert_eq!(rec.handler_module.as_deref(), Some(module), "{id}");
-            let view = meta(&k, id, "view").unwrap_or_else(|| panic!("{id} has a view"));
-            assert_eq!(view["kind"], "html", "{id}");
-            assert!(
-                view["bytes"].as_str().unwrap().contains("fantastic.watch"),
-                "{id}: the page's html, inline in the record"
-            );
-            assert!(view.get("bytes_file").is_none(), "{id}: no bundle file");
-            assert_eq!(
-                view["calls"],
-                json!(fantastic_system_agents::verbs(id)),
-                "{id}: the view may call its verbs"
-            );
             assert_eq!(
                 meta(&k, id, "callable_by").unwrap()[USER],
                 json!(fantastic_system_agents::verbs(id)),
@@ -359,44 +346,14 @@ mod tests {
                 "one {id}, not two"
             );
         }
-        // each view draws state and sends intents: it names no host call of its own
+        // each renderer draws state and sends intents to its own agent only (`ctx.agent`)
         for id in IDS {
-            let html = fantastic_system_agents::view(id).unwrap();
-            assert!(
-                html.contains("fantastic.watch(ID"),
-                "{id} watches its state"
-            );
-            assert!(
-                html.contains("fantastic.send(ID"),
-                "{id} sends to itself only"
-            );
-            assert!(
-                !html.contains("fantastic.send(\"") && !html.contains("fantastic.send('"),
-                "{id} sends only to its own id"
-            );
+            let js = fantastic_system_agents::renderer(id).unwrap();
+            assert!(js.contains("export function mount(ctx)"), "{id} is an ES module renderer");
+            assert!(js.contains("ctx.agent.on("), "{id} hears its state");
+            assert!(js.contains("ctx.agent.call("), "{id} calls its own agent");
+            assert!(!js.contains("fantastic."), "{id} names no other target");
         }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_stale_view_is_reset_on_the_next_boot() {
-        let dir = scratch("stale");
-        let k = kernel(&dir).await;
-        ensure(&k).await.unwrap();
-        let r = operator(&k, "kernel", json!({"type": "update_agent", "id": "power", "view": {"kind": "html", "bytes": "old", "calls": []}})).await;
-        assert!(r.get("error").is_none(), "{r}");
-        assert_eq!(meta(&k, "power", "view").unwrap()["bytes"], "old");
-        ensure(&k).await.unwrap();
-        assert_ne!(
-            meta(&k, "power", "view").unwrap()["bytes"],
-            "old",
-            "the view is reset"
-        );
-        assert!(meta(&k, "power", "view").unwrap()["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "suspend"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

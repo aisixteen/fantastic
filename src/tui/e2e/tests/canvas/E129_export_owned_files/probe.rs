@@ -5,22 +5,20 @@
 //! (`.fantastic/bundles/e129_card/` with `bundle.yaml`, `agent.py`, `panel.html`).
 //!
 //! a) `user export_subtree` writes, beside `blueprint.yaml`, `mid/directive.md`,
-//!    `mid/view.html` and `bundles/e129_card/{bundle.yaml,agent.py,panel.html}`, each
+//!    and `bundles/e129_card/{bundle.yaml,agent.py,panel.html}`, each
 //!    byte for byte its source; the blueprint's header lists every code file as
-//!    `# code: <path>` (the view and the bundle files, not the directive); the
-//!    record holds `view.bytes_file` and no `bytes`, and `system_prompt_file` points
-//!    at the copy; the folder still passes the secrets / runtime / row checks;
+//!    `# code: <path>` (the bundle files, not the directive); `system_prompt_file`
+//!    points at the copy; the folder still passes the secrets / runtime / row checks;
 //! b) the kernel root's export gives the same files and blueprint;
 //! c) importing without `allow_code` is refused (`code_not_allowed`, the code named)
 //!    and creates nothing; with `allow_code` and `approve` the team is made under
 //!    `newparent`, the export folder's files are untouched, and the new records keep
-//!    the pointers (`view.bytes_file`, `system_prompt_file`).
+//!    the pointer (`system_prompt_file`).
 //!
 //! (The importer does not write the owned files into the new agents' folders: that
 //! is documented as "not yet" in docs/subtrees.md, so the files compared are the
 //! export folder's.)
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_live::{check_folder, leaf_at, team_agents, OUTSIDE, ROW, SECRET, TEAM};
 use fantastic_e2e::browser::export_probe::nothing_in;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -73,9 +71,10 @@ fn agents() -> Vec<(String, Value)> {
         .into_iter()
         .filter(|(_, rec)| rec["id"] != "leaf")
         .map(|(p, rec)| {
+            // no grant fields: `mid` reaches its child `leaf`, and `lead` its subtree, by position
             if rec["id"] == "mid" {
-                let mid = json!({"id": "mid", "handler_module": "ai_chat.tools", "display_name": "mid", "can_call": {"leaf": "*"},
-                    "callable_by": {"lead": "*"}, "system_prompt_file": rec["system_prompt_file"], "view": rec["view"],
+                let mid = json!({"id": "mid", "handler_module": "ai_chat.tools", "display_name": "mid",
+                    "system_prompt_file": rec["system_prompt_file"], "view": rec["view"],
                     "api_key": SECRET, "guid": "guid-mid", "history": [ROW], "rows": [{"text": ROW}]});
                 (p, mid)
             } else {
@@ -86,20 +85,25 @@ fn agents() -> Vec<(String, Value)> {
     // `leaf` runs on the folder bundle
     out.push((
         leaf_at(),
-        json!({"id": "leaf", "handler_module": BUNDLE, "display_name": "leaf", "callable_by": {"mid": "*"},
+        json!({"id": "leaf", "handler_module": BUNDLE, "display_name": "leaf",
                "api_key": SECRET, "guid": "guid-leaf", "history": [ROW], "rows": [{"text": ROW}]}),
     ));
     out
 }
 
+/// An operator call: the ack, then the result from the session's settle notification (#795).
+async fn op(rig: &Rig, target: &str, payload: Value) -> Result<Value> {
+    Ok(rig.op(target, payload).await)
+}
+
 async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let user = |payload: Value| host_call(rig.port, "user", payload);
-    let root = |payload: Value| host_call(rig.port, "kernel", payload);
+    let user = |payload: Value| op(rig, "user", payload);
+    let root = |payload: Value| op(rig, "kernel", payload);
     let out = rig.proj.join("out").join("owned");
     let a = user(json!({"type": "export_subtree", "agent_id": "lead", "path": "out/owned"})).await?;
     info.insert("export_reply".into(), a.clone());
     r.set("a1 the export reports three agents", a["exported"] == 3 && a.get("error").is_none());
-    let mut want: Vec<(String, &str)> = vec![("mid/directive.md".into(), DIRECTIVE), ("mid/view.html".into(), VIEW)];
+    let mut want: Vec<(String, &str)> = vec![("mid/directive.md".into(), DIRECTIVE)];
     want.extend(BUNDLE_FILES.iter().map(|(n, t)| (format!("bundles/{BUNDLE}/{n}"), *t)));
     for (rel, text) in &want {
         let f = out.join(rel);
@@ -111,14 +115,13 @@ async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Valu
     let header: Vec<&str> = text.lines().filter(|l| l.starts_with('#')).collect();
     info.insert("header".into(), json!(header));
     let code: BTreeSet<&str> = header.iter().filter_map(|l| l.strip_prefix("# code: ")).collect();
-    let want_code: BTreeSet<String> = std::iter::once("mid/view.html".to_string()).chain(BUNDLE_FILES.iter().map(|(n, _)| format!("bundles/{BUNDLE}/{n}"))).collect();
+    let want_code: BTreeSet<String> = BUNDLE_FILES.iter().map(|(n, _)| format!("bundles/{BUNDLE}/{n}")).collect();
     r.set("a4 the header marks every code file", code.iter().map(|s| (*s).to_string()).collect::<BTreeSet<_>>() == want_code);
     r.set("a5 and not the directive", !code.contains("mid/directive.md"));
     let doc: Value = serde_yaml::from_str(&text)?;
     let doc = if doc.is_null() { json!({}) } else { doc };
     let mid = if fantastic_e2e::value::truthy(&doc["agents"]) { doc["agents"][0]["agents"][0].clone() } else { json!({}) };
     let view = &mid["view"];
-    r.set("a6 the view record holds bytes_file, no bytes", view["bytes_file"] == "mid/view.html" && view.get("bytes").is_none());
     r.set("a7 the view keeps its kind and calls", view["kind"] == "html" && view["calls"] == json!(["lead"]));
     r.set("a8 system_prompt_file points at the copy", mid["system_prompt_file"] == "mid/directive.md");
     r.set("a9 the leaf's handler is the bundle", mid["agents"][0]["handler_module"] == BUNDLE);
@@ -142,7 +145,7 @@ async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Valu
         Value::Null => "None".to_string(),
         o => o.to_string(),
     };
-    r.set("c2 and the refusal names the code files", err.contains("mid/view.html") && err.contains(&format!("bundles/{BUNDLE}/agent.py")));
+    r.set("c2 and the refusal names the code files", err.contains(&format!("bundles/{BUNDLE}/agent.py")));
     tokio::time::sleep(Duration::from_secs(1)).await;
     let base = rig.proj.join(".fantastic").join(FOLDER).join("agents").join("newparent").join("agents");
     r.set("c3 and nothing is created", nothing_in(&base));
@@ -158,7 +161,7 @@ async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Valu
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     info.insert("new_mid".into(), rec.clone());
-    r.set("c5 the new mid keeps the pointers", rec["view"]["bytes_file"] == "mid/view.html" && rec["system_prompt_file"] == "mid/directive.md");
+    r.set("c5 the new mid keeps the pointers", rec["system_prompt_file"] == "mid/directive.md");
     let leaf = rig.host_record(&id("leaf")).unwrap_or_else(|| json!({}));
     r.set("c6 the new leaf runs on the bundle", leaf["handler_module"] == BUNDLE);
     r.set("c7 the export folder's files are untouched", want.iter().all(|(rel, t)| out.join(rel).is_file() && std::fs::read(out.join(rel)).is_ok_and(|b| b == t.as_bytes())));
@@ -213,6 +216,7 @@ mod tests {
         assert_eq!(by("mid")["system_prompt_file"], "prompts/mid.md");
         assert_eq!(by("leaf")["handler_module"], BUNDLE);
         assert_eq!(a.iter().filter(|(_, r)| r["id"] == "leaf").count(), 1);
+        assert!(a.iter().all(|(_, r)| r.get("can_call").is_none() && r.get("callable_by").is_none()));
         assert!(a.iter().any(|(_, r)| r["id"] == "newparent"));
     }
 

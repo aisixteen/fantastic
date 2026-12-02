@@ -1,7 +1,9 @@
-//! E93 reflect_view — a host bundle agent's html view is drawn from its reflect (#483).
+//! E93 reflect_view — an agent's renderer draws its frame, and a renderer change redraws it (#483).
+//!
+//! Thin client (canvas spec §1.5): the agent is a py_agent panel whose bundle names a
+//! `renderer`; the canvas serves it (`web_call renderer {id}`) and the page mounts it in
+//! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
@@ -13,17 +15,31 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "reflect_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
+/// A panel program with no verbs of its own: the renderer is the point.
+const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+
 const ID: &str = "e92_drawn";
+const BUNDLE: &str = "e93_drawn";
+const CANVAS: &str = "canvas_root";
+const TWO: &str = "renderer_two.js";
 
 fn body(text: &str) -> String {
     format!("<p id='e92'>{text}</p>")
 }
 
-/// Whether some frame of the page shows `text` in the cell's `#e92`.
+/// The renderer module that draws `body(text)`.
+fn renderer(text: &str) -> String {
+    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n  return () => {{}};\n}}\n", serde_json::to_string(&body(text)).unwrap_or_default())
+}
+
+/// Whether some frame of the page shows `text` in its renderer's `#e92` (each frame body's shadow root).
 async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
-    let expr = "(document.getElementById('e92')?.textContent||'')";
+    let expr = format!(
+        "[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>(b.shadowRoot?.getElementById('e92')?.textContent||'')==={})",
+        json!(text)
+    );
     for _ in 0..((secs * 5.0) as u64) {
-        if frame_eval(pg, expr, None).await?.iter().any(|v| v.as_str() == Some(text)) {
+        if pg.js_true(&expr).await? {
             return Ok(true);
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -32,25 +48,22 @@ async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let guid = rig.page_guid();
-    let made = host_call(
-        rig.port,
-        "kernel",
-        json!({
-            "type": "create_agent", "parent_id": "user", "id": ID, "handler_module": "ram_store.tools",
-            "callable_by": {"user": ["reflect", "watch"]}, "view": {"kind": "html", "bytes": body("from reflect one"), "calls": ["reflect"]}}),
-    )
-    .await?;
+    let made = rig.panel(ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
     r.set("0 the agent is made", made.get("error").is_none());
-    let reflected = host_call(rig.port, ID, json!({"type": "reflect", "tree": "none"})).await?;
-    info.insert("reflect_view".into(), reflected.get("view").cloned().unwrap_or(Value::Null));
-    r.set("1 its reflect carries the view", reflected["view"]["bytes"] == json!(body("from reflect one")));
+    info.insert("made".into(), made);
+    let reflected = rig.web_call(CANVAS, CANVAS, json!({"type": "renderer", "id": ID})).await?;
+    info.insert("reflect_view".into(), reflected.get("source").cloned().unwrap_or(Value::Null));
+    r.set("1 its reflect carries the view", reflected["source"].as_str().is_some_and(|s| s.contains(&body("from reflect one"))));
     let pg = rig.page(1200, 800, &[]).await?;
     let res: Result<()> = async {
-        let placed = host_call(rig.port, &format!("{guid}|view_root"), json!({"type": "place", "backend_id": ID, "x": 40, "y": 40, "width": 420, "height": 240})).await?;
-        r.set("2 it is placed", placed.get("placed").is_some());
+        let st = rig.canvas_state(CANVAS).await?;
+        let placed = st["cells"].as_array().into_iter().flatten().find(|c| c["id"] == ID).map_or(Value::Null, |c| c["place"].clone());
+        r.set("2 it is placed", placed.get("w").is_some());
+        info.insert("placed".into(), placed);
         r.set("3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
-        host_call(rig.port, "kernel", json!({"type": "update_agent", "id": ID, "view": {"kind": "html", "bytes": body("from reflect two"), "calls": ["reflect"]}})).await?;
+        std::fs::write(rig.proj.join(".fantastic/bundles").join(BUNDLE).join(TWO), renderer("from reflect two"))?;
+        let upd = rig.op("kernel", json!({"type": "update_agent", "id": ID, "renderer": TWO})).await;
+        info.insert("update".into(), upd);
         r.set("4 a changed view redraws the cell", drawn(&pg, "from reflect two", 30.0).await?);
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("5 no page errors", errors.is_empty());
@@ -82,5 +95,12 @@ mod tests {
     #[test]
     fn the_body_carries_the_text_in_its_probe_id() {
         assert_eq!(body("x"), "<p id='e92'>x</p>");
+    }
+
+    #[test]
+    fn the_renderer_draws_the_body() {
+        let js = renderer("x");
+        assert!(js.starts_with("export function mount(ctx)"));
+        assert!(js.contains(r#"ctx.body.innerHTML = "<p id='e92'>x</p>";"#));
     }
 }

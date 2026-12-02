@@ -122,6 +122,9 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
         record: &Map<String, Value>,
     ) -> Option<String>;
 
+    /// THE RENDERER of an agent of this bundle ([`Handler::renderer`]).
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String>;
+
     /// Dotted paths into an incoming payload the kernel records only as `[secret]`.
     fn payload_secret(&self, payload: &Value) -> Vec<String>;
 
@@ -219,6 +222,9 @@ impl<T: Handler> Bundle for T {
         record: &Map<String, Value>,
     ) -> Option<String> {
         Handler::validate_meta(self, meta, record)
+    }
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        Handler::renderer(self, record)
     }
     fn payload_secret(&self, payload: &Value) -> Vec<String> {
         Handler::payload_secret(self, payload)
@@ -400,6 +406,13 @@ pub trait Handler: Send + Sync + 'static {
     /// every record has ([`crate::declared::record`]); also what `reflect bundles=all`
     /// lists for the kind. Required.
     fn record(&self) -> &'static crate::verbs::RecordDecl;
+
+    /// THE RENDERER: the ES module the page mounts for an agent of this bundle
+    /// (`export function mount(ctx)`), or `None` (the canvas then shows the agent's
+    /// name). `record` is the agent's record. Nothing else in the kernel reads it.
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        None
+    }
 
     /// SECRET PATHS of an incoming call (`crate::secret`): dotted paths into
     /// `payload` whose values the kernel keeps and shows only as `[secret]` — the

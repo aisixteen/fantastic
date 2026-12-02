@@ -1,7 +1,3 @@
-import type { Handler, Json } from "../../lib.ts";
-import { str } from "../../lib.ts";
-import { docsOf, schemasOf, entry, refuse } from "../declared.ts";
-import type { Declared } from "../declared.ts";
 import { bytesOf, isRefusal, readAll, readBytes, said } from "../files/file_bridge.ts";
 import type { Change, FileBridge, Refusal, WatchHub } from "../files/file_bridge.ts";
 import type { AgentIndex } from "../files/agent_index.ts";
@@ -15,7 +11,7 @@ import type { Binding, Mode } from "./preview_model.ts";
 
 // THE PREVIEWER'S CONTROLLER — what the preview cell does that is not drawing:
 // what it is bound to, the file it loads and holds live, the editor and its
-// saves, and the verbs an AI drives it with. No DOM; the cell draws from it.
+// saves. No DOM; the previewer draws from it.
 
 export type Content =
   | { k: "none" }
@@ -189,6 +185,13 @@ export class PreviewController {
   private async stat(path: string): Promise<{ entry: Entry } | { refusal: Refusal }> {
     if (path === "") return { entry: { name: "", path: "", type: "dir" } };
     const r = (await this.o.bridge.call({ type: "list", path: wire(parentOf(path)) })) as Record<string, unknown>;
+    // a file view reaches only its own path (`unauthorized` on the folder above it): its entry
+    // is its one chunk's `size`, and its name the last part of the path
+    if (isRefusal(r) && r["reason"] === "unauthorized") {
+      const head = (await this.o.bridge.call({ type: "read_stream", path: wire(path), offset: 0, length: 1 })) as Record<string, unknown>;
+      if (isRefusal(head)) return { refusal: head };
+      return { entry: { name: path.split("/").pop() ?? path, path, type: "file", size: Number(head["size"]) } };
+    }
     if (isRefusal(r)) return { refusal: r };
     const files = Array.isArray(r["files"]) ? (r["files"] as Array<Record<string, unknown>>) : [];
     const f = files.find((x) => norm(String(x["path"])) === path);
@@ -490,126 +493,4 @@ export class PreviewController {
   name(): string {
     return this.path === null ? "" : nameOf(this.path);
   }
-}
-
-// ─── THE CELL AS A PAGE AGENT ───────────────────────────────────────────────
-
-/** The live controllers, by cell id. */
-export const previews = new Map<string, PreviewController>();
-
-/** The verbs a preview cell answers. */
-export const PREVIEW_DECL: Declared = {
-  open: {
-    doc: "Pins this preview to the file and shows it (an AI's open means 'show this'). Returns {opened, mode}.",
-    args: { path: { type: "string", min: 1, required: true, doc: "A project path, root-relative." } },
-  },
-  pin: {
-    doc: "Binds this preview to one path; the tree's selection no longer moves it. Returns {pinned}.",
-    args: { path: { type: "string", min: 1, doc: "The path to bind; absent, what is shown." } },
-  },
-  unpin: { doc: "Follows the tree's selection again. Returns {following: true}.", args: {} },
-  mode: {
-    doc: "For an agent's folder: its files (agent.yaml) or the live agent. Returns {mode}.",
-    args: { mode: { type: "string", enum: ["file", "agent"], required: true, doc: "What to show." } },
-  },
-  edit: {
-    doc: "Starts editing the text file shown. Returns {editing, version}.",
-    args: { path: { type: "string", min: 1, doc: "The file to open first; absent, what is shown." } },
-  },
-  save: { doc: "Writes the edits, against the version they are based on. Returns {saved, version}.", args: {} },
-  revert: {
-    doc: "Drops the unsaved edits ({reverted: edits}), or undoes the last save through the bridge's undo ({reverted: save}); the undo slot is RAM-only on the host. Returns {reverted, version}.",
-    args: {},
-  },
-};
-
-/** What the bundle is for. */
-export const PREVIEW_MAN = "A preview cell: shows a file or the live agent, following the file tree's selection or pinned to one path; text files can be edited and saved.";
-
-const previewHandler: Handler = async (id, payload): Promise<Json> => {
-  const verb = str(payload, "type");
-  const ctl = previews.get(id);
-  if (ctl === undefined) return refuse("not_here", "preview: the cell is not on screen", { hint: "the cell is not on screen" });
-  const nothing = (): Json => refuse("not_found", "preview: nothing is shown", { hint: "open {path} or select something in the tree" });
-  const asRefusal = (r: Refusal | null, fallback: string): Json => (r !== null ? (r as Json) : refuse("bad_arg", fallback));
-  const pathArg = (): { path: string } | { refused: Json } => {
-    const p = payload["path"] as string;
-    if (!inRoot(p)) return { refused: refuse("not_allowed", `preview: '${p}' is outside the project`, { arg: "path", hint: "paths are relative to the project folder, with no leading / and no .." }) };
-    return { path: norm(p) };
-  };
-  switch (verb) {
-    case "open": {
-      const a = pathArg();
-      if ("refused" in a) return a.refused;
-      if (ctl.dirty && a.path !== ctl.path) return refuse("locked", `preview: unsaved edits in ${ctl.path}`, { hint: "save or revert first" });
-      await ctl.pin(a.path);
-      if (ctl.mode === "error" && ctl.gone) return asRefusal(ctl.lastRefusal, `preview: '${a.path}' is not in the project`);
-      return { opened: a.path, mode: ctl.mode };
-    }
-    case "pin": {
-      let p = ctl.path;
-      if (typeof payload["path"] === "string") {
-        const a = pathArg();
-        if ("refused" in a) return a.refused;
-        p = a.path;
-      }
-      if (p === null) return nothing();
-      await ctl.pin(p);
-      return { pinned: p };
-    }
-    case "unpin":
-      await ctl.unpin();
-      return { following: true };
-    case "mode": {
-      const m = payload["mode"] as "file" | "agent";
-      if (!ctl.isAgent) return refuse("bad_arg", "preview: what is shown is not an agent's folder", { hint: "select an agent folder first" });
-      const unsaved = await ctl.setFileMode(m);
-      if (unsaved !== null) return refuse("locked", `preview: unsaved edits in ${ctl.path}`, { hint: "save or revert first" });
-      return { mode: m };
-    }
-    case "edit": {
-      if (typeof payload["path"] === "string") {
-        const a = pathArg();
-        if ("refused" in a) return a.refused;
-        if (a.path !== ctl.path) {
-          if (ctl.dirty) return refuse("locked", `preview: unsaved edits in ${ctl.path}`, { hint: "save or revert first" });
-          await ctl.pin(a.path);
-        }
-      }
-      if (ctl.path === null && ctl.content.k !== "agent") return nothing();
-      const why = ctl.setEditing(true);
-      if (why !== null) return refuse("not_allowed", `preview: not editable — ${why}`, { why });
-      return { editing: ctl.path, version: ctl.editor.version() };
-    }
-    case "save": {
-      if (!ctl.editing) return refuse("not_allowed", "preview: not editing", { hint: "edit first" });
-      if (ctl.gone) return refuse("not_found", "preview: the file was deleted on disk", { hint: "saving waits until the file is back; revert drops the edits" });
-      const s = ctl.editor.state;
-      if (s.k === "conflict" || s.k === "comparing") return refuse("locked", "preview: the file changed on disk under your edits", { expected: s.baseVersion, actual: s.theirsVersion, hint: "reload, keep mine or compare in the cell" });
-      await ctl.save();
-      const after = ctl.editor.state;
-      if (after.k === "conflict" || after.k === "comparing") return refuse("locked", "preview: the file changed on disk under your edits", { expected: after.baseVersion, actual: after.theirsVersion, hint: "reload, keep mine or compare in the cell" });
-      if (ctl.editor.error !== null) return asRefusal(ctl.lastRefusal, ctl.editor.error);
-      return { saved: ctl.path, version: ctl.editor.version() };
-    }
-    case "revert": {
-      const r = ctl.editor.revert();
-      if (!r.ok) return refuse("not_found", "preview: nothing to revert", { hint: "revert drops unsaved edits, or undoes the last save" });
-      ctl.lastRefusal = null;
-      await ctl.exec(r.effects);
-      if (ctl.lastRefusal !== null) return ctl.lastRefusal as Json;
-      return { reverted: r.what, version: ctl.editor.version() };
-    }
-  }
-  throw new Error(`preview: ${verb} is declared and not handled`);
-};
-
-export const previewAgent: Handler = entry("preview", PREVIEW_DECL, previewHandler);
-
-export function registerPreviewView(kernel: {
-  registerBundle(hm: string, h: Handler, verbs?: Record<string, string>, opts?: { schemas?: Record<string, Json> }): void;
-  setBundleReadme(hm: string, readme: string): void;
-}): void {
-  kernel.registerBundle("preview_view.ts", previewAgent, docsOf(PREVIEW_DECL), { schemas: schemasOf(PREVIEW_DECL) });
-  kernel.setBundleReadme("preview_view.ts", PREVIEW_MAN);
 }
