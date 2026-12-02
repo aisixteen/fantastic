@@ -25,6 +25,8 @@ pub mod shape;
 pub mod typed;
 
 #[cfg(test)]
+mod tests_calls;
+#[cfg(test)]
 mod tests_render;
 
 use crate::dialect::Body;

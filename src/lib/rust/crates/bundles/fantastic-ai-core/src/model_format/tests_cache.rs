@@ -11,30 +11,109 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use super::cache::{
-    bound_of, epoch, epoch_of, why, Ctx, Hash, Hasher, RenderCache, Sha, View, Why,
-};
-use super::default::Tags;
-use super::native::QWEN;
+use super::cache::{bound_of, epoch, why, Ctx, Hash, Hasher, RenderCache, Sha, View, Why};
 use super::map::Shown;
-use super::{trace, Decl, Renderer};
+use super::{of, trace, Decl};
+use crate::dialect::{Call, Dialect};
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-/// A renderer that wraps a text in `<name>…</name>` and counts its calls.
+/// What a test renders for: a dialect's declaration.
+pub(super) trait Renderer {
+    fn decl(&self) -> &'static Decl;
+    fn name(&self) -> &'static str {
+        self.decl().name()
+    }
+    /// `text` (prose and our calls, as stored) written for the dialect.
+    fn render(&self, text: &str) -> String {
+        self.decl().dialect.render_text(text)
+    }
+}
+
+/// Our own form, the default dialect.
+pub(super) struct Tags;
+
+impl Renderer for Tags {
+    fn decl(&self) -> &'static Decl {
+        of(super::DEFAULT)
+    }
+}
+
+/// A native dialect, Qwen 3's.
+pub(super) struct Qwen;
+
+/// The native dialect the tests render with.
+pub(super) const QWEN: Qwen = Qwen;
+
+impl Renderer for Qwen {
+    fn decl(&self) -> &'static Decl {
+        of("qwen3")
+    }
+}
+
+/// The stored text a test row holds: ONE call of ours that carries `text`, so a dialect
+/// that renders it (the counting one) sees exactly the text.
+pub(super) fn wrap(text: &str) -> String {
+    crate::dialect::render_one(&Call { name: "x".into(), arguments: json!({"text": text}) })
+}
+
+/// The dialect id a model id is read with.
+pub(super) fn type_of(model: &str) -> &'static str {
+    crate::dialect::for_model(model).id
+}
+
+/// A call in our form, the arguments in the old flat shape: for a `send`, the routing
+/// names beside `payload` are its `routing`.
+pub(super) fn call_of(name: &str, args: Value) -> String {
+    let o = args.as_object().cloned().unwrap_or_default();
+    let arguments = if name == "send" {
+        let mut routing = Map::new();
+        for k in ["target_id", "to", "re", "reply_to", "title", "timeout", "retries", "id"] {
+            if let Some(v) = o.get(k) {
+                routing.insert(k.to_string(), v.clone());
+            }
+        }
+        json!({"routing": routing, "payload": o.get("payload").cloned().unwrap_or_else(|| json!({}))})
+    } else {
+        Value::Object(o)
+    };
+    crate::dialect::render_one(&Call { name: name.into(), arguments })
+}
+
+/// A dialect (leaked: a test's own) writing each `x` call as `f(its text)`.
+fn dialect_of(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'static) -> &'static Decl {
+    let d: &'static Dialect = Box::leak(Box::new(Dialect {
+        id: name,
+        render: Box::new(move |calls| {
+            Ok(calls.iter().map(|c| f(c.arguments["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(""))
+        }),
+        parse: Box::new(|t| Ok((t.to_string(), vec![]))),
+    }));
+    Box::leak(Box::new(Decl { dialect: d }))
+}
+
+/// A dialect that wraps a text in `<name>…</name>` and counts its renders.
 pub(super) struct Count {
     pub(super) name: &'static str,
-    pub(super) rev: u32,
-    pub(super) calls: AtomicUsize,
+    decl: &'static Decl,
+    pub(super) calls: Arc<AtomicUsize>,
 }
 
 impl Count {
     pub(super) fn new(name: &'static str) -> Self {
-        Self {
-            name,
-            rev: 1,
-            calls: AtomicUsize::new(0),
-        }
+        Self::with(name, |t| t.to_string())
+    }
+
+    /// As [`Self::new`], with `f` mapping the text first.
+    pub(super) fn with(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let n = Arc::clone(&calls);
+        let decl = dialect_of(name, move |t| {
+            n.fetch_add(1, Ordering::SeqCst);
+            let t = f(t);
+            if t.is_empty() { t } else { format!("<{name}>{t}</{name}>") }
+        });
+        Self { name, decl, calls }
     }
 
     pub(super) fn calls(&self) -> usize {
@@ -43,15 +122,8 @@ impl Count {
 }
 
 impl Renderer for Count {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-    fn rev(&self) -> u32 {
-        self.rev
-    }
-    fn render(&self, text: &str) -> String {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        format!("<{0}>{text}</{0}>", self.name)
+    fn decl(&self) -> &'static Decl {
+        self.decl
     }
 }
 
@@ -67,14 +139,14 @@ impl Hasher for Zero {
 /// A stored row as the view carries it.
 pub(super) fn row(id: i64, text: &str) -> Value {
     let role = if id % 2 == 1 { "user" } else { "assistant" };
-    json!({"id": id, "role": role, "content": text})
+    json!({"id": id, "role": role, "content": wrap(text)})
 }
 
 /// The view of a pass: the system message, `rows`, then the arriving message.
 pub(super) fn conv(rows: &[(i64, &str)], arriving: &str) -> Vec<Value> {
-    let mut out = vec![json!({"role": "system", "content": "SYS"})];
+    let mut out = vec![json!({"role": "system", "content": wrap("SYS")})];
     out.extend(rows.iter().map(|(id, t)| row(*id, t)));
-    out.push(json!({"role": "user", "content": arriving}));
+    out.push(json!({"role": "user", "content": wrap(arriving)}));
     out
 }
 
@@ -150,14 +222,9 @@ pub(super) struct Done {
     pub(super) events: Vec<Value>,
 }
 
-/// The type `r` renders for: a registered type's declaration with `r` as its calls; for a
-/// test renderer, the default type's markers and sections under `r`'s name.
-pub(super) fn decl_of(r: &dyn Renderer) -> Decl<'_> {
-    Decl {
-        name: r.name(),
-        calls: r,
-        ..*super::declared(r.name()).unwrap_or_else(|| super::of(super::DEFAULT))
-    }
+/// The declaration `r` renders with.
+pub(super) fn decl_of(r: &dyn Renderer) -> &'static Decl {
+    r.decl()
 }
 
 /// `messages` as a pass shows them: each row's form from `o`, as the assembly sets it.
@@ -181,7 +248,7 @@ pub(super) fn open<'c, H: Hasher>(
     messages: &[Value],
     o: &Opts,
 ) -> View<'c, H> {
-    cache.view(&decl_of(r), "ai", &shown_of(messages, o), &o.ctx())
+    cache.view(decl_of(r), "ai", &shown_of(messages, o), &o.ctx())
 }
 
 /// A pass, run to its end.
@@ -214,7 +281,7 @@ pub(super) fn finish<H: Hasher>(v: View<'_, H>) -> Done {
 
 /// The view mapped with no cache.
 pub(super) fn plain(r: &dyn Renderer, messages: &[Value]) -> Vec<Value> {
-    super::map::messages(&decl_of(r), "ai", messages)
+    super::map::messages(decl_of(r), "ai", messages)
 }
 
 pub(super) fn cache() -> RenderCache {
@@ -235,10 +302,10 @@ fn ids_of<H: Hasher>(c: &RenderCache<H>, kind: &str) -> Vec<i64> {
         .collect()
 }
 
-/// The bytes an entry of a row of `text` counts under the counting renderer `name`: its
-/// canonical source and `<name>text</name>`.
+/// The bytes an entry of a row of `text` counts under the counting dialect `name`: its
+/// canonical source (the stored call carrying `text`) and `<name>text</name>`.
 fn entry_size(text: &str, name: &str) -> usize {
-    let source = super::map::canonical(&Shown::of(&json!({"content": text})));
+    let source = super::map::canonical(&Shown::of(&json!({"content": wrap(text)})));
     source.len() + text.len() + 2 * name.len() + 5
 }
 
@@ -282,7 +349,7 @@ fn two_types_do_not_share() {
     let rows = [
         (
             1,
-            r#"<call name="send"><routing><target_id>kernel</target_id></routing><payload><type>reflect</type></payload></call>"#,
+            r#"<call>{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect"}}}</call>"#,
         ),
         (2, "plain"),
     ];
@@ -830,9 +897,6 @@ fn restart_cold_then_warm() {
 fn epoch_change_resets() {
     let (c, r) = (cache(), Count::new("t"));
     let m = conv(&refs(&rows_n(1, 3, 0)), "go");
-    let base_decl = decl_of(&r);
-    let base: Vec<&Decl<'_>> = vec![&base_decl];
-    let e1 = epoch_of(b"[rules]", &base);
     let once = |e: Hash| {
         run(
             &c,
@@ -844,23 +908,27 @@ fn epoch_change_resets() {
             },
         )
     };
+    let e1 = epoch();
     once(e1);
     assert_eq!(once(e1).rows, 0);
-    // the rule bytes change
-    let e2 = epoch_of(b"[other rules]", &base);
+    // the build changes (a dialect, a template, a text): another epoch
+    let e2 = [9; 32];
+    assert_ne!(e1, e2);
     let d = once(e2);
     assert!(d.cold);
     assert_eq!((d.rows, d.kept), (3, 0), "every entry and chain cleared");
-    // an adapter's rev changes
-    let bumped = Count {
-        rev: 2,
-        ..Count::new("t")
-    };
-    let e3 = epoch_of(b"[other rules]", &[&decl_of(&bumped)]);
-    assert_ne!(e2, e3);
+    let e3 = [10; 32];
     let d = once(e3);
     assert_eq!((d.rows, d.kept), (3, 0));
     assert_eq!(c.stats().chains, 1);
+}
+
+/// The epoch of a build is one value for the binary, and it changes with what a render
+/// is written from.
+#[test]
+fn the_epoch_is_the_dialect_layers_and_the_texts() {
+    assert_eq!(epoch(), epoch());
+    assert_ne!(epoch(), [0; 32]);
 }
 
 /// `history.json` through the cache for `r`, in the prefix files' layout.
@@ -872,7 +940,7 @@ fn cached_history<H: Hasher>(c: &RenderCache<H>, r: &dyn Renderer) -> String {
         .filter(|r| r.get("content").is_some_and(Value::is_string))
         .collect();
     let o = Opts::default();
-    let v = c.view(&decl_of(r), "ai", &shown_of(&rows, &o), &o.ctx());
+    let v = c.view(decl_of(r), "ai", &shown_of(&rows, &o), &o.ctx());
     let mut out = String::new();
     for (row, m) in rows.iter().zip(&v.messages) {
         let id = row.get("id").map_or_else(String::new, Value::to_string);
@@ -915,13 +983,8 @@ fn recorded_prefix() {
     let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
         panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
     });
-    let (rev, digest, body) = super::tests_determinism::recorded(&text);
-    assert_eq!(rev, r.rev(), "{file}: recorded under another rev");
-    assert_eq!(
-        digest,
-        super::tests_determinism::rules_digest(),
-        "{file}: another rule file"
-    );
+    let (fp, body) = super::tests_determinism::recorded(&text);
+    assert_eq!(fp, super::tests_determinism::fingerprint(), "{file}: another dialect layer: record the prefix files again");
     assert_eq!(cached_history(&cache(), r), body, "{file}");
 }
 
@@ -955,29 +1018,15 @@ fn marks_do_not_touch_cache() {
 }
 
 /// Renders `drop me` to nothing, anything else as `Count` does.
-struct Empties(Count);
-
-impl Renderer for Empties {
-    fn name(&self) -> &'static str {
-        "e"
-    }
-    fn rev(&self) -> u32 {
-        1
-    }
-    fn render(&self, text: &str) -> String {
-        if text == "drop me" {
-            String::new()
-        } else {
-            self.0.render(text)
-        }
-    }
+fn empties() -> Count {
+    Count::with("e", |t| if t == "drop me" { String::new() } else { t.to_string() })
 }
 
 // K31
 #[test]
 fn empty_render_keeps_position() {
     let c = cache();
-    let r = Empties(Count::new("e"));
+    let r = empties();
     let m = conv(&[(1, "a"), (2, "drop me"), (3, "c")], "go");
     for _ in 0..2 {
         let d = run(&c, &r, &m, &Opts::default());
@@ -1012,7 +1061,7 @@ fn two_threads_one_cache() {
     // both miss one key and both insert: every render waits for the other thread's, so
     // both lookups of row 1 miss before either inserts; the second replaces the first
     let fresh = cache();
-    let gate = Gate(std::sync::Barrier::new(2), Count::new("t"));
+    let gate = gate();
     let one = conv(&[(1, "only row")], "go");
     let want = plain(&Count::new("t"), &one);
     std::thread::scope(|s| {
@@ -1029,20 +1078,13 @@ fn two_threads_one_cache() {
     assert_eq!(st.bytes, entry_size("only row", "t"));
 }
 
-/// A renderer whose every call waits for the other thread's (K32).
-struct Gate(std::sync::Barrier, Count);
-
-impl Renderer for Gate {
-    fn name(&self) -> &'static str {
-        "t"
-    }
-    fn rev(&self) -> u32 {
-        1
-    }
-    fn render(&self, text: &str) -> String {
-        self.0.wait();
-        self.1.render(text)
-    }
+/// A dialect whose every render waits for the other thread's (K32).
+fn gate() -> Count {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    Count::with("t", move |t| {
+        barrier.wait();
+        t.to_string()
+    })
 }
 
 // K33
@@ -1665,7 +1707,7 @@ fn called_rows(n: i64) -> Vec<(i64, String)> {
     let mut args = Map::new();
     args.insert("target_id".into(), json!("probe"));
     args.insert("payload".into(), json!({"type": "say", "text": "hi"}));
-    let call = crate::tool_parse::render_call("send", &args);
+    let call = crate::tests::call_text("send", &args);
     (1..=n)
         .map(|i| {
             let text = if i % 2 == 0 {

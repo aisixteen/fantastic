@@ -1,100 +1,68 @@
-//! The two renderers. `render_call` is the parser's inverse (its round trip is
-//! pinned in `tests_grammar.rs`); `render_reply` is the notation a REPLY comes
-//! back in — one notation on the whole model↔harness path, no JSON either way.
-//!
-//! Mirrors what python's `render_reply` produces, shape for shape
-//! (`ai_core/tool_parse.py:293-333`).
+//! The two renderers. `render_call` is the reader's inverse (our form, pure JSON);
+//! `render_reply` is the notation a REPLY comes back in: compact JSON for an object or a
+//! list, a scalar as its text.
 
 use serde_json::json;
 
-use super::{render_call, render_reply};
+use super::{calls_of, render_call, render_reply};
+use crate::dialect::Call;
 
 #[test]
-fn a_dict_is_one_line_per_field() {
+fn a_dict_is_compact_json() {
     assert_eq!(
         render_reply(&json!({"path": "a.md", "size": 12, "ok": true})),
-        "<path>a.md</path>\n<size>12</size>\n<ok>true</ok>"
+        r#"{"path":"a.md","size":12,"ok":true}"#
     );
 }
 
 #[test]
-fn a_nested_dict_opens_on_its_own_line() {
+fn a_nested_dict_and_a_list_are_json_too() {
     assert_eq!(
         render_reply(&json!({"agent": {"id": "notes", "verbs": "read"}})),
-        "<agent>\n<id>notes</id>\n<verbs>read</verbs>\n</agent>"
+        r#"{"agent":{"id":"notes","verbs":"read"}}"#
     );
+    assert_eq!(render_reply(&json!(["a", "b"])), r#"["a","b"]"#);
+    assert_eq!(render_reply(&json!({"lines": []})), r#"{"lines":[]}"#);
+}
+
+/// A string inside the JSON is escaped, so a reply that quotes call markup cannot arm it.
+#[test]
+fn a_multiline_value_is_one_escaped_line() {
+    let r = render_reply(&json!({"text": "one\ntwo \"q\" \\ <call>x</call>"}));
+    assert!(!r.contains('\n'), "{r}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&r).unwrap()["text"], "one\ntwo \"q\" \\ <call>x</call>");
 }
 
 #[test]
-fn a_top_level_list_is_items() {
-    assert_eq!(
-        render_reply(&json!(["a", "b"])),
-        "<items>\n<item>a</item>\n<item>b</item>\n</items>"
-    );
-}
-
-#[test]
-fn a_list_of_structures_nests_and_an_empty_list_takes_that_branch() {
-    assert_eq!(
-        render_reply(&json!({"lines": [{"n": 1}, {"n": 2}]})),
-        "<lines>\n<item>\n<n>1</n>\n</item>\n<item>\n<n>2</n>\n</item>\n</lines>"
-    );
-    assert_eq!(render_reply(&json!({"lines": []})), "<lines>\n</lines>");
-}
-
-#[test]
-fn a_multiline_scalar_spans_lines_verbatim() {
-    assert_eq!(
-        render_reply(&json!({"text": "one\ntwo"})),
-        "<text>\none\ntwo\n</text>"
-    );
-}
-
-#[test]
-fn null_is_an_empty_tag_and_a_bare_scalar_is_its_text() {
-    assert_eq!(render_reply(&json!({"next": null})), "<next></next>");
+fn null_is_empty_and_a_bare_scalar_is_its_text() {
+    assert_eq!(render_reply(&json!({"next": null})), r#"{"next":null}"#);
+    assert_eq!(render_reply(&json!(null)), "");
     assert_eq!(render_reply(&json!("just text")), "just text");
     assert_eq!(render_reply(&json!(false)), "false");
-}
-
-/// NOTHING IS ESCAPED. A read's lines reach the model as lines, and a quote
-/// stays a quote — the whole reason the notation replaced JSON on this path.
-#[test]
-fn nothing_is_escaped() {
-    let rendered = render_reply(&json!({"content": "say \"hi\"\nand \\ that"}));
-    assert_eq!(rendered, "<content>\nsay \"hi\"\nand \\ that\n</content>");
-}
-
-/// `render_call` nests WITHOUT the newline `render_reply` puts after an open
-/// tag. Two renderers, two shapes, on purpose.
-#[test]
-fn render_call_nests_tighter_than_render_reply() {
-    let args = json!({"target_id": "notes", "payload": {"type": "read", "path": "a.md"}});
-    assert_eq!(
-        render_call("send", args.as_object().unwrap()),
-        "<call name=\"send\">\n<routing><target_id>notes</target_id>\n</routing>\n\
-         <payload><type>read</type>\n<path>a.md</path>\n</payload>\n</call>"
-    );
+    assert_eq!(render_reply(&json!(true)), "true");
 }
 
 #[test]
-fn reply_scalars_are_their_json_text() {
-    // `None` is empty, a bool is lower-case, and everything else is its JSON text.
+fn reply_scalars_are_their_text() {
     assert_eq!(render_reply(&json!(1e-5)), "0.00001");
     assert_eq!(render_reply(&json!(1e16)), "1e+16");
     assert_eq!(render_reply(&json!(0.5)), "0.5");
     assert_eq!(render_reply(&json!(3.0)), "3.0");
-    assert_eq!(render_reply(&json!(null)), "");
-    assert_eq!(render_reply(&json!(true)), "true");
-    // A list that MIXES a scalar with a structure renders each element on its
-    // own: the scalar as text, the structure nested (a `tree=ids` with stubs).
-    assert_eq!(
-        render_reply(&json!(["a", {"a": 1}])),
-        "<items>\n<item>a</item>\n<item>\n<a>1</a>\n</item>\n</items>"
-    );
-    // Nested, a structure is its tags.
-    assert_eq!(
-        render_reply(&json!({"v": {"a": 1, "b": [true, null]}})),
-        "<v>\n<a>1</a>\n<b>\n<item>true</item>\n<item></item>\n</b>\n</v>"
-    );
+}
+
+/// What `render_call` writes, `calls_of` reads: the same name and arguments.
+#[test]
+fn render_call_is_what_calls_of_reads() {
+    let call = Call {
+        name: "send".into(),
+        arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "payload": {"type": "read", "path": "a.md"}}),
+    };
+    let text = render_call(&call);
+    assert!(text.starts_with("<call>") && text.ends_with("</call>"), "{text}");
+    let got = calls_of(&text);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].name, "send");
+    assert_eq!(got[0].arguments["target_id"], "notes");
+    assert_eq!(got[0].arguments["reply_to"], serde_json::Value::Null);
+    assert_eq!(got[0].arguments["payload"], json!({"type": "read", "path": "a.md"}));
 }

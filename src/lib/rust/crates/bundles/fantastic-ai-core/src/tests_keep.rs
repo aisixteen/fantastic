@@ -5,7 +5,7 @@
 use super::*;
 use crate::constants::{AUTOFOLD_AT, KEEP_SUMMARY_MAX};
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
     let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
@@ -61,7 +61,7 @@ async fn row_id_of(kernel: &Arc<Kernel>, agent: &AgentId) -> i64 {
 }
 
 fn keep_call(id: i64, summary: &str) -> String {
-    format!("<call name=\"keep\"><of>{id}</of><summary>{summary}</summary></call>")
+    format!("<call>{{\"name\":\"keep\",\"arguments\":{{\"of\":\"{id}\",\"summary\":\"{summary}\"}}}}</call>")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -74,7 +74,7 @@ async fn only_a_reply_that_will_fold_carries_the_keep_call_with_its_id() {
     assert!(until_passes(&s, 1).await);
     assert!(
         last_message(&s, 0)
-            .ends_with("<call name=\"keep\"><of>9</of><summary>\u{2026}</summary></call>"),
+            .ends_with("<call>{\"name\":\"keep\",\"arguments\":{\"of\":9,\"summary\":\"…\"}}</call>"),
         "the call is on the block"
     );
     tokio::time::sleep(Duration::from_millis(300)).await;

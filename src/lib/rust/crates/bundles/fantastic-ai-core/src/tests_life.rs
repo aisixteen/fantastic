@@ -8,15 +8,18 @@
 
 use super::*;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 /// A `send` of `text` to `target`, with `re` when it answers a message.
 fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
-    let re = re.map(|r| format!("<re>{r}</re>")).unwrap_or_default();
-    format!(
-        "<call name=\"send\"><routing><target_id>{target}</target_id>{re}</routing>\
-         <payload><type>send</type><text>{text}</text></payload></call>"
-    )
+    let mut routing = json!({"target_id": target});
+    if let Some(r) = re {
+        routing["re"] = json!(r.parse::<i64>().expect("a message id"));
+    }
+    crate::dialect::render_one(&crate::dialect::Call {
+        name: "send".into(),
+        arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+    })
 }
 
 /// `n` AI peers in one kernel, each with its own leg and a line on every other.
@@ -217,7 +220,7 @@ async fn an_ack_only_reply_is_stored_and_wakes_nothing() {
     assert_eq!(sa.passes_served(), 1, "an ack woke a pass");
     let replies = reply_rows(&kernel, a).await;
     assert_eq!(replies.len(), 1, "{replies:#?}");
-    assert!(replies[0].contains(&format!("{b} send")) && replies[0].contains("<accepted>true</accepted>"), "{}", replies[0]);
+    assert!(replies[0].contains(&format!("{b} send")) && crate::tests::has(&replies[0], "\"accepted\":true"), "{}", replies[0]);
 }
 
 /// A REFUSED send wakes the sender (Q2): a refusal is news the model must read.
@@ -323,7 +326,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert!(crate::state::is_generating(&chat), "the pass is in flight, as a record");
     echo_gate("m-gated-ends").notify_one();
     assert!(settle(&kernel).await);
-    assert_eq!(last_answer(&kernel, &chat).await, "released <call name=\"done\"></call>");
+    assert_eq!(last_answer(&kernel, &chat).await, "released <call>{\"name\":\"done\",\"arguments\":{}}</call>");
 }
 
 /// A CANCEL OF THE PASS'S `complete` ends the pass as stopped: no re-ask, a `stopped`
@@ -373,7 +376,7 @@ async fn a_reask_is_a_second_complete() {
         .filter(|r| r["role"] == "assistant")
         .filter_map(|r| r["content"].as_str().map(str::to_string))
         .collect();
-    assert_eq!(answers, vec!["fixed <call name=\"done\"></call>".to_string()]);
+    assert_eq!(answers, vec!["fixed <call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()]);
 }
 
 /// A MESSAGE STORED BEFORE A PASS READS ITS HISTORY IS THAT PASS'S (#795): it arrived

@@ -7,7 +7,7 @@
 use super::*;
 use crate::provider::ProviderReport;
 
-const GO: &str = r#"ok <call name="done"></call>"#;
+const GO: &str = r#"ok <call>{"name":"done","arguments":{}}</call>"#;
 
 fn passes(n: usize) -> Vec<Vec<ScriptEvent>> {
     (0..n).map(|_| pass(GO)).collect()

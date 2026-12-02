@@ -6,12 +6,10 @@
 
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
-use crate::model_format::default::Tags;
-use crate::model_format::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE, QWEN as QWEN_TYPE};
+use crate::tests::{qwen_text, H_BAD, H_DONE};
 
-const KIND_QWEN: &str = "qwen";
+const KIND_QWEN: &str = "qwen3";
 use crate::model_format::pass::Pass;
-use crate::model_format::{Out, Reader, Renderer};
 use futures_util::StreamExt;
 
 /// A provider that answers every request with one canned text and logs what it was
@@ -94,7 +92,7 @@ async fn task_pass_not_parsed() {
         let was = was["content"].as_str().expect("text content");
         assert_eq!(
             sent["content"],
-            json!(QWEN_TYPE.render(was)),
+            json!(qwen_text(was)),
             "each message mapped for the type: one stored text through its renderer"
         );
     }
@@ -112,7 +110,7 @@ async fn task_pass_not_parsed() {
 
 // ─── the attempts of a pass (#766, 1.5 step 4; spec 2.7) ─────────────────────
 
-const DONE: &str = r#"<call name="done"></call>"#;
+const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
 /// A foreign call tag: the `default` reader fails the attempt at it (#499's fixture).
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The model id of a `qwen` chat (`res/model_types.json`).
@@ -185,26 +183,14 @@ fn native_send(target: &str, payload: Value) -> String {
     format!("<tool_call>\n{call}\n</tool_call>")
 }
 
-/// The report the `default` reader gives for the whole answer `text`, if any.
+/// The report the `json` dialect gives for the whole answer `text`, if any.
 fn default_report(text: &str) -> Option<String> {
-    let mut out = Tags.outbound();
-    let mut all = out.feed(text);
-    all.extend(out.finish());
-    all.into_iter().find_map(|o| match o {
-        Out::Bad { report } => Some(report),
-        _ => None,
-    })
+    crate::model_format::read::read(text, crate::model_format::of("json")).bad
 }
 
-/// The report the `qwen` reader gives for the whole answer `text`, if any.
+/// The report the `qwen3` dialect gives for the whole answer `text`, if any.
 fn qwen_report(text: &str) -> Option<String> {
-    let mut out = QWEN_TYPE.outbound();
-    let mut all = out.feed(text);
-    all.extend(out.finish());
-    all.into_iter().find_map(|o| match o {
-        Out::Bad { report } => Some(report),
-        _ => None,
-    })
+    crate::model_format::read::read(text, crate::model_format::of("qwen3")).bad
 }
 
 /// Set a chat's record `model`, so its passes run under that model's type.
@@ -424,7 +410,7 @@ fn answered(g: Result<Generation, GenFailure>) -> (String, bool) {
 /// attempt 1's text or its report; the router gets attempt 2's text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retry_leaves_no_trace() {
-    let wrapped = "<tool_call>\n<call name=\"done\"></call>\n</tool_call>";
+    let wrapped = "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>";
     let report = default_report(wrapped).expect("the default reader fails it");
     for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
@@ -463,7 +449,7 @@ fn still_malformed(kind: &str) -> String {
     if kind == KIND_QWEN {
         H_BAD.to_string()
     } else {
-        "<tool_call>\n<call name=\"done\"></call>\n</tool_call>".to_string()
+        "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>".to_string()
     }
 }
 
@@ -493,7 +479,7 @@ async fn malformed_then_reask_completes() {
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_reask_{kind}")).await;
         let bad = still_malformed(kind);
         // the internal `done` as the reader gives it back, for either type
-        let done_call = crate::tool_parse::render_call("done", &Map::new());
+        let done_call = crate::tests::call_text("done", &Map::new());
         let good = if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
             done_call.clone()
@@ -571,7 +557,7 @@ async fn all_malformed_gives_up() {
         if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
         }
-        let wording = crate::model_format::default::STOP_REASON;
+        let wording = crate::model_format::texts::STOP_REASON;
         let reason = crate::model_format::fill(wording, &[("n", &n.to_string())]);
         let model = if kind == KIND_QWEN { QWEN } else { PLAIN };
         let s = script_as(&backend, model, (0..8).map(|_| pass(&bad)).collect());
@@ -603,7 +589,7 @@ async fn all_malformed_gives_up() {
         args.insert("reason".to_string(), json!(reason));
         assert_eq!(
             answers(&kernel, &backend).await,
-            vec![crate::tool_parse::render_call("stop", &args)],
+            vec![crate::tests::call_text("stop", &args)],
             "{kind}"
         );
     }
@@ -618,8 +604,8 @@ async fn reask_shape() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_t2").await;
     let first = format!("<think>I will use my native tool.</think>{FOREIGN}");
-    let second = "<tool_call>\n<call name=\"done\"></call>\n</tool_call>";
-    let third = "<think>now right</think>Done.\n<call name=\"done\"></call>";
+    let second = "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>";
+    let third = "<think>now right</think>Done.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
     let s = script_as(
         &backend,
         PLAIN,
@@ -654,7 +640,7 @@ async fn reask_shape() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0]["content"],
-        json!("Done.\n<call name=\"done\"></call>")
+        json!("Done.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>")
     );
     assert_eq!(rows[0]["thinking"], json!("now right"));
 }
@@ -674,7 +660,7 @@ async fn retry_thinking() {
         PLAIN,
         vec![
             first,
-            pass("<think>the done call</think><call name=\"done\"></call>"),
+            pass("<think>the done call</think><call>{\"name\":\"done\",\"arguments\":{}}</call>"),
         ],
     );
     send_go(&kernel, &backend).await;
@@ -742,7 +728,7 @@ async fn stop_after_n() {
     let response = crate::tests::last_answer(&kernel, &backend).await;
     assert!(response.starts_with("<call name=\"stop\">"), "{reply}");
     let reason = crate::model_format::fill(
-        crate::model_format::default::STOP_REASON,
+        crate::model_format::texts::STOP_REASON,
         &[("n", &n.to_string())],
     );
     assert!(response.contains(&reason), "{reply}");
@@ -884,7 +870,7 @@ async fn callless_reask_is_accepted() {
         send_go(&kernel, &backend).await;
         assert!(until_passes(&s, 3).await, "{answer:?}: no third attempt");
         let last = last_in(&s, 2);
-        assert_eq!(last, crate::model_format::default::REPORT_NO_CALL, "{answer:?}");
+        assert_eq!(last, crate::model_format::texts::REPORT_NO_CALL, "{answer:?}");
         // the third request is the same pass: the first re-ask pair is in it
         let report = default_report(FOREIGN).expect("bad");
         assert!(
@@ -1140,8 +1126,7 @@ async fn streamed_then_bad_is_marked() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let fb = script(&b, vec![pass(DONE)], Duration::ZERO);
     // a terminated envelope that does not parse: known only at the stream's end
-    let bad = "Working.\n<call name=\"send\"><routing><reply_to>self</reply_to></routing>\
-               <payload><type>reflect</type></payload></call>\nmore";
+    let bad = "Working.\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"reply_to\":\"self\"},\"payload\":{\"type\":\"reflect\"}}}</call>\nmore";
     assert!(default_report(bad).is_some());
     let _s = script_as(&a, PLAIN, vec![chars(bad), chars(DONE)]);
     let mut rx = watch(&kernel, &a).await;
@@ -1375,7 +1360,7 @@ async fn default_pass_same_as_before() {
             .and_then(|a| a.remove("used"));
         assert!(used.is_some(), "{name}: the row carries `used`");
         let mut want_row = want["row"].clone();
-        let howto = crate::model_format::default::HOWTO_SEND;
+        let howto = crate::model_format::texts::HOWTO_SEND;
         assert!(howto.contains(INQUIRY_WAIT), "{name}: the inquiry's wait line");
         let grown = i64::try_from(passes_of(howto).len()).unwrap()
             - i64::try_from(passes_of(BASE_PASSES).len()).unwrap()
@@ -1392,10 +1377,10 @@ async fn default_pass_same_as_before() {
         let grown = grown
             + i64::try_from(replies_of(howto)).unwrap()
             - i64::try_from(BASE_REPLIES.len()).unwrap()
-            + i64::try_from(crate::model_format::default::HOWTO_WORKING.len()).unwrap()
+            + i64::try_from(crate::model_format::texts::HOWTO_WORKING.len()).unwrap()
             - i64::try_from(BASE_WORKING.len()).unwrap()
             // and the pass words (PR D of #795): the context section, against its text before
-            + i64::try_from(crate::model_format::default::HOWTO_CONTEXT.len()).unwrap()
+            + i64::try_from(crate::model_format::texts::HOWTO_CONTEXT.len()).unwrap()
             - i64::try_from(BASE_CONTEXT.len()).unwrap();
         let attrs = &mut want_row["attributes"];
         for p in attrs["parts"]["list"].as_array_mut().into_iter().flatten() {
@@ -1444,9 +1429,9 @@ const HEAD: i64 = 26;
 const BASE_PASSES: &str = r#"## Turns
 Only your ANSWER acts: a `<call>` in your thinking does not run; write it in your answer,
 after thinking; every call in it runs. End every turn with a call, with
-`<call name="await"></call>` (stop until the next message wakes you; what you wait for is in
+`<call>{"name":"await","arguments":{}}</call>` (stop until the next message wakes you; what you wait for is in
 flight, not lost, and a job from `exec start` wakes you with `job_done`; refused when nothing
-is pending) or with `<call name="done"></call>` (the work is done, checked as under Working). A turn with
+is pending) or with `<call>{"name":"done","arguments":{}}</call>` (the work is done, checked as under Working). A turn with
 no call is rerolled.
 "#;
 
@@ -1458,8 +1443,8 @@ const BASE_REPLIES: &str = include_str!("model_format/res/test/b2/base_replies_d
 const BASE_WORKING: &str = include_str!("model_format/res/test/b2/base_working_default.txt");
 /// The `default` context section before the pass words (PR D of #795), byte for byte.
 const BASE_CONTEXT: &str = include_str!("model_format/res/test/b2/base_context_default.txt");
-const BASE_INQUIRY_WAIT: &str = "work on, or `<call name=\"await\"></call>`\nfor it.";
-const INQUIRY_WAIT: &str = "work on, or end your answer with\n`<call name=\"done\"></call>` until it comes.";
+const BASE_INQUIRY_WAIT: &str = "work on, or `<call>{\"name\":\"await\",\"arguments\":{}}</call>`\nfor it.";
+const INQUIRY_WAIT: &str = "work on, or end your answer with\n`<call>{\"name\":\"done\",\"arguments\":{}}</call>` until it comes.";
 
 /// The section of a how-to on ending an answer (`## Turns` on `4fd5bb4d`): from its
 /// heading to the next one.
@@ -1762,7 +1747,7 @@ async fn reply_type_restarts_once() {
     // the qwen reader writes the call as `render_call` does (1.4)
     assert_eq!(
         text,
-        crate::tool_parse::render_call("done", &serde_json::Map::new())
+        crate::tests::call_text("done", &serde_json::Map::new())
     );
     let asked = steps.asked();
     assert_eq!(asked.len(), 2);
@@ -1862,7 +1847,7 @@ async fn cancel_keeps_pure_entries() {
             .iter()
             .find(|r| r["id"].as_i64() == Some(*id))
             .expect("an entry names a stored row");
-        let fresh = QWEN_TYPE.render(row["content"].as_str().unwrap_or(""));
+        let fresh = qwen_text(row["content"].as_str().unwrap_or(""));
         assert_eq!(cache.rendered(kind, *id), Some(fresh), "row {id}");
     }
 }
@@ -1929,7 +1914,7 @@ async fn a_looping_foreign_tag_is_reasked() {
     first.extend((0..5000).map(|_| ScriptEvent::Token("\n</invoke".into())));
     let s = script(
         &backend,
-        vec![first, pass(r#"<call name="done"></call>"#)],
+        vec![first, pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
         Duration::ZERO,
     );
     let started = std::time::Instant::now();
@@ -1954,7 +1939,7 @@ async fn a_looping_foreign_tag_is_reasked() {
 async fn a_correct_call_stream_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_ok").await;
-    let text = "Done soon.\n<call name=\"done\"></call>";
+    let text = "Done soon.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
     let s = script(&backend, vec![chars(text)], Duration::ZERO);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
@@ -1968,11 +1953,10 @@ async fn a_correct_call_stream_is_not_cut() {
 async fn a_quoted_call_in_an_argument_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_quoted").await;
-    let text = "<call name=\"send\"><routing><target_id>probe</target_id></routing><payload><type>say</type>\
-                <text>end with <call name=\"done\"></call> then</text></payload></call>";
+    let text = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"payload\":{\"type\":\"say\",\"text\":{\"call\":\"\"}}}}</call>";
     let s = script(
         &backend,
-        vec![chars(text), pass(r#"<call name="done"></call>"#)],
+        vec![chars(text), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
         Duration::ZERO,
     );
     send_go(&kernel, &backend).await;
@@ -1987,14 +1971,13 @@ async fn a_quoted_call_in_an_argument_is_not_cut() {
 async fn thinking_and_prose_are_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_think").await;
-    let text = "<think>maybe <invoke name=\"send\"> is it</think>I should invoke the done call.\n\
-                <call name=\"done\"></call>";
+    let text = "<think>maybe <invoke name=\"send\"> is it</think>I should invoke the done call.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
     let s = script(&backend, vec![chars(text)], Duration::ZERO);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
     let rows = answers(&kernel, &backend).await;
     assert_eq!(
-        rows[0], "I should invoke the done call.\n<call name=\"done\"></call>",
+        rows[0], "I should invoke the done call.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>",
         "{rows:?}"
     );
     assert_eq!(s.passes_served(), 1);
@@ -2010,7 +1993,7 @@ async fn a_call_that_lost_its_lt_is_not_cut() {
         &backend,
         vec![
             chars(&format!("<think>x</think>{}", &good[1..])),
-            pass(r#"<call name="done"></call>"#),
+            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
         ],
         Duration::ZERO,
     );
@@ -2035,8 +2018,8 @@ async fn a_harness_stop_is_told_to_the_asker() {
         &b,
         vec![
             pass(ask),
-            pass(r#"<call name="done"></call>"#),
-            pass(r#"<call name="done"></call>"#),
+            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
         ],
         Duration::ZERO,
     );
@@ -2051,7 +2034,7 @@ async fn a_harness_stop_is_told_to_the_asker() {
     let n = 1 + crate::constants::CALL_RETRIES;
     assert_eq!(s.passes_served(), n);
     let reason = crate::model_format::fill(
-        crate::model_format::default::STOP_REASON,
+        crate::model_format::texts::STOP_REASON,
         &[("n", &n.to_string())],
     );
     let seen = fb.request(2);

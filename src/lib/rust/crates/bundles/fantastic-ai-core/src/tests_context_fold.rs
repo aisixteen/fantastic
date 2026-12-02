@@ -9,7 +9,7 @@
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 /// One verb sent to the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {

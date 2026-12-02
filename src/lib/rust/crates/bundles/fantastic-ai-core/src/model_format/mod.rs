@@ -25,17 +25,15 @@ mod tests_cache;
 #[cfg(test)]
 mod tests_chain;
 #[cfg(test)]
-mod tests_default;
+mod tests_texts;
 #[cfg(test)]
 mod tests_determinism;
 #[cfg(test)]
 mod tests_map;
 #[cfg(test)]
-mod tests_native;
-#[cfg(test)]
 mod tests_restart;
 #[cfg(test)]
-mod tests_rules;
+mod tests_model_id;
 #[cfg(test)]
 mod tests_scale;
 #[cfg(test)]

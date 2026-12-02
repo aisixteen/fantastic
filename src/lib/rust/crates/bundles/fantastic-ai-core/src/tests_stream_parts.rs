@@ -14,11 +14,8 @@ use fantastic_kernel::test_support::{as_agent, grant};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 
-const CALL: &str = concat!(
-    "<call name=\"send\">\n<routing><target_id>notes</target_id></routing><payload><type>reflect</type>\n",
-    "<bytes>a </call> inside</bytes>\n</payload></call>"
-);
-const DONE: &str = "<call name=\"done\"></call>";
+const CALL: &str = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\",\"bytes\":\"a </call> inside\"}}}</call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 // ─── the splitter ────────────────────────────────────────────────────────────
 
@@ -45,6 +42,8 @@ fn shape(ev: &[PartEvent]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The live stream shows TEXT only: prose and thinking are parts; a call is text in the
+/// stream (calls run after the answer ends, and are read from the finished answer).
 #[test]
 fn parts_are_the_same_at_every_chunk_size() {
     let text = format!("hi <think>plan</think>ok {CALL} after {DONE}");
@@ -52,48 +51,32 @@ fn parts_are_the_same_at_every_chunk_size() {
         let (ev, sp) = run(&text, n);
         assert_eq!(
             shape(&ev),
-            vec![
-                ("start", "text"),
-                ("end", "text"),
-                ("start", "thinking"),
-                ("end", "thinking"),
-                ("start", "text"),
-                ("end", "text"),
-                ("start", "call"),
-                ("end", "call"),
-                ("start", "text"),
-                ("end", "text"),
-                ("start", "call"),
-                ("end", "call"),
-            ],
+            vec![("start", "text"), ("end", "text"), ("start", "thinking"), ("end", "thinking"), ("start", "text"), ("end", "text")],
             "{n}"
         );
-        let call = &sp.parts[3];
-        assert_eq!(call.name.as_deref(), Some("send"));
-        assert_eq!(call.target.as_deref(), Some("notes"));
-        let body: String = ev
+        assert_eq!(sp.parts.len(), 3, "{n}");
+        let shown: String = ev
             .iter()
             .filter_map(|e| match e {
-                PartEvent::Delta(p, t) if p.stream_id == call.stream_id => Some(t.as_str()),
+                PartEvent::Delta(p, t) if p.kind == PartKind::Text => Some(t.as_str()),
                 _ => None,
             })
             .collect();
-        // verbatim bytes never close the call
-        assert!(body.contains("a </call> inside"), "{n}: {body}");
+        // the call's own bytes, `</call>` inside its JSON included, reach the stream whole
+        assert!(shown.contains("a </call> inside"), "{n}: {shown}");
+        assert!(shown.starts_with("hi "), "{n}: {shown}");
+        assert!(shown.ends_with(DONE), "{n}: {shown}");
     }
 }
 
 #[test]
-fn an_open_call_when_the_pass_ends_aborts() {
-    let (ev, _) = run(
-        "<call name=\"send\"><routing><target_id>x</target_id></routing><payload><type>wr",
-        3,
-    );
-    assert!(shape(&ev).contains(&("abort", "call")), "{ev:?}");
+fn an_open_block_when_the_pass_ends_is_not_aborted_by_a_call() {
+    // a cut call is prose in the stream: nothing opens, nothing aborts
+    let (ev, _) = run("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"wr", 3);
+    assert_eq!(shape(&ev), vec![("start", "text"), ("end", "text")], "{ev:?}");
 }
 
-/// ONLY THE ANSWER ACTS: a `<call>` inside `<think>` streams as
-/// thinking — no call part opens. Python `test_a_call_inside_a_thought_is_thinking_text`.
+/// ONLY THE ANSWER ACTS: a `<call>` inside `<think>` streams as thinking.
 #[test]
 fn a_call_inside_a_thought_is_thinking_text() {
     let (ev, _) = run(&format!("<think>let me {DONE} then</think>"), 4);
@@ -102,30 +85,15 @@ fn a_call_inside_a_thought_is_thinking_text() {
 
 #[test]
 fn the_cut_marker_is_a_marker_not_a_half_answer() {
-    let unsent = Part {
-        stream_id: String::new(),
-        kind: PartKind::Call,
-        name: Some("send".into()),
-        target: Some("x".into()),
-        to: None,
-    };
     let m = cut_marker(
-        "said this <think>hidden</think><call name=\"send\"><routing><target_id>x</target_id>",
+        "said this <think>hidden</think><call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},",
         "model stopped generating",
-        &[unsent],
     );
     assert_eq!(
         m.lines().collect::<Vec<_>>(),
-        vec![
-            "[model stopped generating]",
-            "said this",
-            "[a send call to x was not sent]",
-        ]
+        vec!["[model stopped generating]", "said this", "[a send call to x was not sent]"]
     );
-    assert_eq!(
-        cut_marker("<think>hmm", "stopped by rx", &[]),
-        "[stopped by rx while thinking]"
-    );
+    assert_eq!(cut_marker("<think>hmm", "stopped by rx"), "[stopped by rx while thinking]");
 }
 
 // ─── through an AI agent ─────────────────────────────────────────────────────
@@ -364,36 +332,6 @@ fn last_assistant(s: &Arc<SlowScript>, n: usize) -> String {
         .to_string()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_call_part_streams_to_its_addressee() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = slow_kernel(&tmp).await;
-    let ai = make_ai(&kernel, &id_for(&tmp, "sp_ai")).await;
-    ram_store(&kernel, "notes").await;
-    grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
-    let mut rx = watcher(&kernel, "notes", "w_notes").await;
-    let fp = slow(&ai, &[CALL, DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
-    until_requests(&fp, 2).await;
-    let evs = drain_parts(&mut rx);
-    let t = types(&evs);
-    assert_eq!(t.first().map(String::as_str), Some("part_start"), "{t:?}");
-    assert_eq!(t.last().map(String::as_str), Some("part_end"), "{t:?}");
-    assert_eq!(evs[0]["name"], json!("send"));
-    assert_eq!(evs[0]["target"], json!("notes"));
-    let sids: std::collections::HashSet<String> = evs
-        .iter()
-        .map(|e| e["stream_id"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(sids.len(), 1, "{evs:?}");
-    let body: String = evs
-        .iter()
-        .filter(|e| e["type"] == "part_delta")
-        .map(|e| e["text"].as_str().unwrap())
-        .collect();
-    assert!(body.contains("a </call> inside"), "{body}");
-}
-
 /// The model stops generating mid-call: the call is NOT dispatched, and the
 /// conversation's newest assistant row is the cut marker, which the next message's
 /// pass sees.
@@ -406,7 +344,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
     let mut rx = watcher(&kernel, "notes", "w_cut").await;
     let open_call =
-        "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>refl";
+        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
@@ -880,117 +818,6 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
 
 // ─── the match: draft ↔ final message ────────────────────────────────────────
 
-/// AI → AI: the consumer watches `part_*` on its inbox, then receives the
-/// message; the message's header names the same stream id, `part_start` names
-/// the message the producer answers (`re`, the draft's anchor), `part_end` says
-/// ok.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_message_carries_the_stream_it_was_previewed_as() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = slow_kernel(&tmp).await;
-    let prod_id = make_ai(&kernel, &id_for(&tmp, "sp_prod")).await;
-    let cons_id = make_ai(&kernel, &id_for(&tmp, "sp_cons")).await;
-    grant(
-        &kernel,
-        prod_id.as_str(),
-        cons_id.as_str(),
-        json!({"call": ["*"]}),
-    );
-    let mut rx = watcher(&kernel, cons_id.as_str(), "w_cons").await;
-    let msg = format!(
-        "<call name=\"send\">\n<routing><target_id>{}</target_id></routing><payload><type>send</type>\n\
-         <text>hello consumer</text>\n</payload></call>",
-        cons_id.as_str()
-    );
-    let prod = slow(&prod_id, &[&msg, DONE], Duration::ZERO);
-    let cons = slow(&cons_id, &[DONE], Duration::ZERO);
-    call(
-        &kernel,
-        prod_id.as_str(),
-        json!({"type": "send", "text": "go"}),
-    )
-    .await;
-    until_requests(&cons, 1).await;
-    let parts = drain_parts(&mut rx);
-    let start = parts
-        .iter()
-        .find(|e| e["type"] == "part_start")
-        .expect("a part_start")
-        .clone();
-    let end = parts
-        .iter()
-        .find(|e| e["type"] == "part_end")
-        .expect("a part_end")
-        .clone();
-    assert_eq!(start["target"], json!(cons_id.as_str()), "{start}");
-    assert!(start.get("re").is_some_and(Value::is_i64), "{start}");
-    assert_eq!(end["ok"], json!(true), "{end}");
-    assert_eq!(end["stream_id"], start["stream_id"], "{end}");
-    let delivered = cons
-        .request(0)
-        .last()
-        .and_then(|m| m["content"].as_str())
-        .expect("the delivered message")
-        .to_string();
-    let sid = start["stream_id"].as_str().unwrap();
-    assert!(
-        delivered
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .contains(&format!("stream {sid}")),
-        "{delivered}"
-    );
-    assert!(delivered.contains("hello consumer"), "{delivered}");
-    assert!(prod.requests() >= 1);
-}
-
-/// #188: a call inside an open tag streams as not ok (the router refuses it), and it
-/// is not in `closed_calls`, so it can never take a dispatched call's stream id.
-#[test]
-fn a_wrapped_closed_call_ends_not_ok_and_is_not_matched() {
-    let (ev, sp) = run(&format!("<tool_call>{DONE}</tool_call>\n{DONE}"), 4);
-    let oks: Vec<Option<bool>> = ev
-        .iter()
-        .filter_map(|e| match e {
-            PartEvent::End(p, ok) if p.kind == PartKind::Call => Some(*ok),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(oks, vec![Some(false), Some(true)], "{ev:?}");
-    assert_eq!(sp.closed_calls.len(), 1, "{:?}", sp.closed_calls);
-}
-
-/// #188: a call after a closed tag, or after thinking, is not wrapped and streams ok.
-#[test]
-fn a_call_after_a_closed_tag_or_after_think_is_not_wrapped() {
-    let (ev, _) = run(&format!("<b>x</b> {DONE}<think>t</think>{DONE}"), 5);
-    let oks: Vec<Option<bool>> = ev
-        .iter()
-        .filter_map(|e| match e {
-            PartEvent::End(p, ok) if p.kind == PartKind::Call => Some(*ok),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(oks, vec![Some(true), Some(true)], "{ev:?}");
-}
-
-#[test]
-fn a_malformed_closed_call_ends_not_ok() {
-    let (ev, _) = run(
-        "<call name=\"send\"><routing><target_id>x</target_id></routing><payload><type>a<path>p</path></payload></call>",
-        3,
-    );
-    let ok = ev
-        .iter()
-        .find_map(|e| match e {
-            PartEvent::End(p, ok) if p.kind == PartKind::Call => Some(*ok),
-            _ => None,
-        })
-        .expect("the call part ended");
-    assert_eq!(ok, Some(false));
-}
-
 /// The in-flight entry holds the live splitter: a `status` snapshot never
 /// carries it (it is bookkeeping, and not JSON).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1033,9 +860,9 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_all")).await;
     ram_store(&kernel, "notes").await;
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
-    let done_one = "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>reflect</type></payload></call>";
+    let done_one = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}</call>";
     let open_two =
-        "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>refl";
+        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
@@ -1104,30 +931,9 @@ async fn deltas_never_reach_the_state_stream() {
     );
 }
 
-/// #188 review: a backtick inside a call's argument must not open a code span that
-/// hides the wrapper after it. The splitter masks prose only, so the wrapped call
-/// ends not ok and is not matched, the same as the scanner reads it.
-#[test]
-fn a_backtick_in_a_call_argument_does_not_hide_a_wrapper_after_it() {
-    let text = format!(
-        "<call name=\"send\"><routing><target_id>a</target_id></routing><payload><type>run</type><cmd>echo `x</cmd></payload></call>\n\
-         <tool_call>`y` {DONE}</tool_call>"
-    );
-    let (ev, sp) = run(&text, 4);
-    let oks: Vec<Option<bool>> = ev
-        .iter()
-        .filter_map(|e| match e {
-            PartEvent::End(p, ok) if p.kind == PartKind::Call => Some(*ok),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(oks, vec![Some(true), Some(false)], "{ev:?}");
-    assert_eq!(sp.closed_calls.len(), 1, "{:?}", sp.closed_calls);
-}
-
 #[test]
 fn stop_rows_with_nothing_said_has_no_answer() {
-    let (shown, notice) = crate::stream_parts::stop_rows("", "rx", &[]);
+    let (shown, notice) = crate::stream_parts::stop_rows("", "rx");
     assert_eq!(shown, None);
     assert_eq!(notice, "[your pass was stopped by rx before you answered]");
 }
@@ -1135,94 +941,15 @@ fn stop_rows_with_nothing_said_has_no_answer() {
 #[test]
 fn stop_rows_while_thinking() {
     let open = "\u{3c}think>hmm";
-    let (shown, notice) = crate::stream_parts::stop_rows(open, "rx", &[]);
+    let (shown, notice) = crate::stream_parts::stop_rows(open, "rx");
     assert_eq!(shown, None);
     assert_eq!(notice, "[your pass was stopped by rx while thinking]");
 }
 
 #[test]
 fn stop_rows_keeps_the_partial_text() {
-    let (shown, notice) = crate::stream_parts::stop_rows("partial words", "rx", &[]);
+    let (shown, notice) = crate::stream_parts::stop_rows("partial words", "rx");
     assert_eq!(shown, Some("partial words".to_string()));
     assert_eq!(notice, "[your pass was stopped by rx]");
 }
 
-#[test]
-fn a_whole_call_quoted_in_an_argument_is_one_call_part_at_every_chunk_size() {
-    let q = "<call name=\"send\"><routing><target_id>x</target_id></routing><payload><type>y</type></payload></call>";
-    let text = format!(
-        "<call name=\"send\"><routing><target_id>kernel</target_id></routing><payload><type>spawn</type><task>do {q} now</task></payload></call>{DONE}"
-    );
-    for n in [1, 2, 5, text.chars().count()] {
-        let (ev, sp) = run(&text, n);
-        assert_eq!(
-            shape(&ev),
-            vec![
-                ("start", "call"),
-                ("end", "call"),
-                ("start", "call"),
-                ("end", "call")
-            ],
-            "{n}"
-        );
-        assert!(
-            sp.closed_calls[0]
-                .1
-                .contains(&format!("<task>do {q} now</task>")),
-            "{n}"
-        );
-        assert_eq!(sp.closed_calls.len(), 2, "{n}");
-    }
-}
-
-#[test]
-fn a_lone_close_in_a_call_still_ends_it() {
-    let (ev, _) = run(&format!("{DONE}</call>"), 3);
-    assert_eq!(shape(&ev)[..2], [("start", "call"), ("end", "call")]);
-}
-
-/// S17 (#766): a held call reaches the splitter as one chunk. Fed that way it gives the
-/// same parts, the same text per part and the same `closed_calls` as the same answer fed
-/// one char at a time (stream ids are random, so parts are compared by position).
-#[test]
-fn whole_call_chunk_same_parts() {
-    let prose = "Ось план <think>спершу нотатки</think>гаразд ";
-    let chunks = [prose, CALL, " і все ", DONE];
-    let text = chunks.concat();
-
-    let mut sp = PartSplitter::new("ai");
-    let mut whole = Vec::new();
-    for c in chunks {
-        whole.extend(sp.feed(c));
-    }
-    whole.extend(sp.finish());
-    let (bytewise, by_char) = run(&text, 1);
-
-    let texts = |ev: &[PartEvent], sp: &PartSplitter| -> Vec<String> {
-        sp.parts
-            .iter()
-            .map(|p| {
-                ev.iter()
-                    .filter_map(|e| match e {
-                        PartEvent::Delta(q, t) if q.stream_id == p.stream_id => Some(t.as_str()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .collect()
-    };
-    let heads = |sp: &PartSplitter| -> Vec<(PartKind, Option<String>, Option<String>)> {
-        sp.parts
-            .iter()
-            .map(|p| (p.kind, p.name.clone(), p.target.clone()))
-            .collect()
-    };
-    let bodies = |sp: &PartSplitter| -> Vec<String> {
-        sp.closed_calls.iter().map(|(_, b)| b.clone()).collect()
-    };
-    assert_eq!(shape(&whole), shape(&bytewise));
-    assert_eq!(heads(&sp), heads(&by_char));
-    assert_eq!(texts(&whole, &sp), texts(&bytewise, &by_char));
-    assert_eq!(bodies(&sp), bodies(&by_char));
-    assert_eq!(sp.closed_calls.len(), 2, "{:?}", sp.closed_calls);
-}

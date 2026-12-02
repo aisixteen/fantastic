@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the thinker answers after its thinking: a call, so the answer stands (#795).
-const ANSWER: &str = "the answer <call name=\"done\"></call>";
+const ANSWER: &str = "the answer <call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 fn knobs(meta: Value) -> Map<String, Value> {
     crate::record::knobs_of(meta.as_object().unwrap())

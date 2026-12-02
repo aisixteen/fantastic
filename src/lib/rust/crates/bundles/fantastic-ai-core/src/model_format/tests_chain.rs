@@ -8,10 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::cache::RenderCache;
-use super::default::Tags;
-use super::native::QWEN;
-use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts};
-use super::Renderer;
+use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN};
 
 fn model(m: &str) -> Opts {
     Opts {

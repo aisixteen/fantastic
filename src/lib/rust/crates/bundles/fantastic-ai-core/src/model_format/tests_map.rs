@@ -12,7 +12,12 @@ use tempfile::TempDir;
 use super::map::{
     canonical, message, messages, pieces_of, row, FoldKind, ImageForm, Piece, Shown,
 };
-use super::{of, Decl, Out, Section, DEFAULT, REGISTRY};
+use super::{of, Decl, Section, DEFAULT};
+
+/// Every declared dialect's declaration.
+fn registry() -> Vec<&'static Decl> {
+    crate::dialect::ids().into_iter().map(of).collect()
+}
 use crate::tests::{mk_kernel, opens_with_a_time};
 
 /// 2026-11-19 19:40:00 UTC.
@@ -96,7 +101,7 @@ async fn an_assistant_message_is_its_stored_text_only() {
     )
     .await;
     let inflight = assembled(&kernel, &agent, &stamp_at(T2)).await;
-    for decl in REGISTRY {
+    for decl in registry() {
         let sent = messages(decl, agent.as_str(), &inflight);
         let mine: Vec<&str> = sent
             .iter()
@@ -105,9 +110,9 @@ async fn an_assistant_message_is_its_stored_text_only() {
             .collect();
         assert_eq!(
             mine,
-            [decl.calls.render("I read it."), decl.calls.render("done")],
+            [decl.dialect.render_text("I read it."), decl.dialect.render_text("done")],
             "{}: the model's own text, nothing else",
-            decl.name
+            decl.name()
         );
     }
 }
@@ -141,11 +146,11 @@ async fn no_message_opens_with_a_time_head() {
     .expect("appended");
     crate::memory::forget_head(&agent, &kernel);
     let inflight = assembled(&kernel, &agent, &crate::row_attrs::Stamp::now()).await;
-    for decl in REGISTRY {
+    for decl in registry() {
         let sent = messages(decl, agent.as_str(), &inflight);
         assert_eq!(sent.len(), 6, "{sent:?}");
         for m in &sent {
-            assert!(!opens_with_a_time(text(m)), "{}: {m}", decl.name);
+            assert!(!opens_with_a_time(text(m)), "{}: {m}", decl.name());
         }
     }
 }
@@ -183,7 +188,7 @@ async fn a_thought_marker_sits_on_the_next_user_side_message() {
         pieces_of(inflight.last().unwrap()),
         vec![Piece::text("next")]
     );
-    for decl in REGISTRY {
+    for decl in registry() {
         let sent = messages(decl, agent.as_str(), &inflight);
         let thought = row(
             decl,
@@ -193,8 +198,8 @@ async fn a_thought_marker_sits_on_the_next_user_side_message() {
                 id: ids[1],
             }],
         );
-        assert_eq!(text(&sent[3]), format!("{thought}\n\nu2"), "{}", decl.name);
-        assert_eq!(text(&sent[2]), "a1", "{}", decl.name);
+        assert_eq!(text(&sent[3]), format!("{thought}\n\nu2"), "{}", decl.name());
+        assert_eq!(text(&sent[2]), "a1", "{}", decl.name());
     }
 
     // the newest answer thought: the arriving message is the next user-side one
@@ -336,70 +341,58 @@ fn markers(id: i64) -> Vec<(&'static str, Piece)> {
     ]
 }
 
-/// The unfold call a marker written by `decl` holds, read by the type's reader, as the
-/// internal call text it gives on.
-fn unfold_call(decl: &Decl<'_>, marker: &str) -> String {
-    let at = marker
-        .find("<call name=\"send\">")
-        .expect("a call in the marker");
-    let end = marker[at..].find("</call>").expect("a closed call") + at + "</call>".len();
-    let call = marker[at..end].to_string();
-    // the reader takes it with no `Bad`: what it gives on is the internal call text
-    let mut o = decl.reader.outbound();
-    let mut outs = o.feed(&call);
-    outs.extend(o.finish());
-    outs.into_iter()
-        .map(|x| match x {
-            Out::Text(t) | Out::Call { text: t } => t,
-            Out::Bad { report } => panic!("{}: the unfold call is refused: {report}", decl.name),
-            other => panic!("{}: {other:?} reading {call}", decl.name),
-        })
-        .collect()
+/// The unfold call a marker written by `decl` holds, read by the dialect's parser, as the
+/// stored call text (our form) it gives on.
+fn unfold_call(decl: &Decl, marker: &str) -> String {
+    let (_, calls) = (decl.dialect.parse)(marker)
+        .unwrap_or_else(|e| panic!("{}: the unfold call is refused: {e} in {marker}", decl.name()));
+    assert_eq!(calls.len(), 1, "{}: one call in {marker}", decl.name());
+    crate::dialect::render_one(&calls[0])
 }
 
 #[test]
 fn every_marker_names_its_id_and_the_recall_call() {
     let id = 4242;
-    for decl in REGISTRY {
+    for decl in registry() {
         for (kind, p) in markers(id) {
             let m = row(decl, "ai", std::slice::from_ref(&p));
-            assert!(m.contains("4242"), "{} {kind}: no id: {m}", decl.name);
-            assert!(m.contains("5003"), "{} {kind}: no size: {m}", decl.name);
+            assert!(m.contains("4242"), "{} {kind}: no id: {m}", decl.name());
+            assert!(m.contains("5003"), "{} {kind}: no size: {m}", decl.name());
             if kind.starts_with("folded_recall") {
                 assert!(
                     m.contains("codename"),
                     "{} {kind}: what it recalled: {m}",
-                    decl.name
+                    decl.name()
                 );
             }
             if let Piece::Folded { kept: Some(k), .. } = &p {
                 assert!(
                     m.contains(k.as_str()),
                     "{} {kind}: the kept summary: {m}",
-                    decl.name
+                    decl.name()
                 );
             }
             let call = unfold_call(decl, &m);
-            let parsed = crate::tool_parse::extract_tool_calls(&call);
-            assert_eq!(parsed.len(), 1, "{} {kind}: {call}", decl.name);
+            let parsed = crate::tool_parse::calls_of(&call);
+            assert_eq!(parsed.len(), 1, "{} {kind}: {call}", decl.name());
             let a = &parsed[0].arguments;
             assert_eq!(
                 a["target_id"],
                 json!("ai"),
                 "{} {kind}: to the chat itself",
-                decl.name
+                decl.name()
             );
             assert_eq!(
                 a["payload"]["type"],
                 json!("recall"),
                 "{} {kind}",
-                decl.name
+                decl.name()
             );
             assert_eq!(
                 crate::tool_parse::typed::integer("id", &a["payload"]["id"]).ok(),
                 Some(id),
                 "{} {kind}: {call}",
-                decl.name
+                decl.name()
             );
         }
         // the keep cue is the type's `keep` call for the block
@@ -407,7 +400,7 @@ fn every_marker_names_its_id_and_the_recall_call() {
         assert!(
             cue.contains("4242") && cue.contains("keep"),
             "{}: {cue}",
-            decl.name
+            decl.name()
         );
         // an image the model cannot be shown names it and says so: a recall brings it no
         // closer, so the marker holds no call
@@ -445,16 +438,16 @@ fn a_folded_reply_keeps_the_tag_line_and_the_kept_summary() {
         kept: Some("three steps; step 2 is the long one".into()),
         what: String::new(),
     };
-    for decl in REGISTRY {
+    for decl in registry() {
         let m = row(decl, "ai", std::slice::from_ref(&kept));
-        assert!(m.starts_with(&format!("{tag}\n")), "{}: {m}", decl.name);
+        assert!(m.starts_with(&format!("{tag}\n")), "{}: {m}", decl.name());
         assert!(
             m.contains("three steps; step 2 is the long one"),
             "{}: {m}",
-            decl.name
+            decl.name()
         );
         // the block's marker is in the reply form
-        assert!(m.contains("\n<folded id=\"40\""), "{}: {m}", decl.name);
+        assert!(m.contains("\n<folded id=\"40\""), "{}: {m}", decl.name());
     }
 }
 
@@ -473,19 +466,19 @@ fn map_is_pure() {
     )
     .unwrap();
     assert_eq!(canonical(&Shown::of(&a)), canonical(&Shown::of(&b)));
-    for decl in REGISTRY {
+    for decl in registry() {
         let once = message(decl, "ai", &Shown::of(&a));
         assert_eq!(
             message(decl, "ai", &Shown::of(&a)),
             once,
             "{}: twice",
-            decl.name
+            decl.name()
         );
         assert_eq!(
             message(decl, "ai", &Shown::of(&b)),
             once,
             "{}: key order",
-            decl.name
+            decl.name()
         );
     }
 }
@@ -547,17 +540,28 @@ async fn the_env_block_reads_the_first_row_of_the_thread() {
 }
 
 #[test]
-fn every_section_and_marker_of_every_decl_is_a_resource_text() {
-    for decl in REGISTRY {
+fn every_section_and_marker_is_a_resource_text() {
+    for s in Section::ALL {
+        assert!(!super::texts::texts(s).trim().is_empty(), "{s:?}");
+    }
+    for (kind, t) in super::texts::MARKERS.all() {
+        assert!(!t.trim().is_empty(), "{kind}");
+    }
+}
+
+/// A text that shows a call is one text in our form, written per dialect by the map.
+#[test]
+fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
+    for decl in registry() {
         for s in Section::ALL {
-            let t = (decl.texts)(s);
-            assert!(!t.trim().is_empty(), "{} {s:?}", decl.name);
-            if let Some(shared) = super::shared_text(s) {
-                assert_eq!(t, shared, "{} {s:?}: one text for every type", decl.name);
+            let t = super::texts::texts(s);
+            let shown = decl.dialect.render_text(t);
+            if super::shared_text(s).is_some() {
+                assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
             }
-        }
-        for (kind, t) in decl.markers.all() {
-            assert!(!t.trim().is_empty(), "{} {kind}", decl.name);
+            if decl.name() != DEFAULT && t.contains("<call>") {
+                assert!(!shown.contains("<call>{"), "{} {s:?}: a call of ours is left in {shown}", decl.name());
+            }
         }
     }
 }

@@ -8,28 +8,25 @@
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use super::cache::{epoch_of, Hash, RenderCache};
-use super::default::{self, Tags};
-use super::native::QWEN as QWEN_TYPE;
-use super::rules::{load, model_of_with, note_seen, shipped, type_of, RULES_JSON};
-use super::tests_cache::{plain, run, Done, Opts};
+use super::cache::{Hash, RenderCache};
+use super::model_id::{model_of_with, note_seen};
+use super::texts as default;
+use super::tests_cache::{plain, run, type_of, Done, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
 use super::tests_trace::{
     answered, chat_on, names, set_model, traces_of, Scripted, Step, PLAIN, QWEN,
 };
-use super::{Out, Reader, Renderer, DEFAULT};
-use crate::tool_parse::render_call;
+use super::DEFAULT;
 
 /// A model id of the `qwen` type (Qwen 2.5).
-const QWEN25: &str = "qwen2.5-7b-instruct";
+const QWEN25: &str = "Qwen/Qwen3-14B";
 /// The `done` call, as a `qwen` model writes it.
-const H_DONE: &str = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+use super::tests_trace::H_DONE;
 
 // ─── the history ─────────────────────────────────────────────────────────────
 
 /// A call in the internal form.
 fn call(name: &str, args: Value) -> String {
-    let map: Map<String, Value> = args.as_object().cloned().unwrap_or_default();
-    render_call(name, &map)
+    super::tests_cache::call_of(name, args)
 }
 
 /// The nudge and escalation text of `res/test/history.json` (row 5).
@@ -50,10 +47,8 @@ fn stop(reason: &str) -> String {
 
 /// The harness's reason after `n` attempts, for `kind`.
 fn harness_reason(kind: &str, n: usize) -> String {
-    super::fill(
-        (super::of(kind).texts)(super::Section::StopReason),
-        &[("n", &n.to_string())],
-    )
+    let _ = kind;
+    super::fill(super::texts::STOP_REASON, &[("n", &n.to_string())])
 }
 
 /// Stored rows in the internal form: calls, a reply batch with a refusal, the nudge and
@@ -138,18 +133,12 @@ fn keys(c: &RenderCache) -> Vec<(String, i64)> {
     c.stats().keys
 }
 
-/// The internal text the reader gives back for a rendered answer: its texts and calls,
-/// in order; no `Bad`, no `Open`.
-fn read_back(reader: &dyn Reader, rendered: &str) -> String {
-    let mut o = reader.outbound();
-    let mut outs = o.feed(rendered);
-    outs.extend(o.finish());
-    outs.into_iter()
-        .map(|x| match x {
-            Out::Text(t) | Out::Call { text: t } => t,
-            other => panic!("{other:?} reading {rendered:?}"),
-        })
-        .collect()
+/// The stored text the dialect `decl` gives back for a rendered answer: its texts and
+/// calls in order; no refusal, no cut.
+fn read_back(decl: &'static super::Decl, rendered: &str) -> String {
+    let r = super::read::read(rendered, decl);
+    assert!(r.bad.is_none() && !r.open, "{r:?} reading {rendered:?}");
+    r.text
 }
 
 // ─── M6-M13 ──────────────────────────────────────────────────────────────────
@@ -159,8 +148,8 @@ fn read_back(reader: &dyn Reader, rendered: &str) -> String {
 /// `render_warm {rows: 0}`; at the pass, no `model_switched`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn same_type_keeps_all() {
-    assert_eq!(type_of(shipped(), QWEN25), "qwen");
-    assert_eq!(type_of(shipped(), QWEN), "qwen");
+    assert_eq!(type_of(QWEN25), "qwen3");
+    assert_eq!(type_of(QWEN), "qwen3");
     let c = <RenderCache>::new();
     let m = view(&stored(), &arriving());
     let first = run(&c, &QWEN_TYPE, &m, &model(QWEN25));
@@ -200,7 +189,7 @@ async fn same_type_keeps_all() {
         "{rows:?}"
     );
     assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen")),
+        rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{rows:?}"
     );
     assert_eq!(names(&rows).last().map(String::as_str), Some("render_warm"));
@@ -319,7 +308,7 @@ async fn unexpected_match_is_traced() {
     let id = "NousResearch/Hermes-Qwen3-Coder-7B";
     let lower = id.to_lowercase();
     assert!(lower.contains("hermes") && lower.contains("qwen3-coder"));
-    assert_eq!(type_of(shipped(), id), "qwen_xml", "`qwen3-coder` comes first");
+    assert_eq!(type_of(id), "qwen3coder", "`qwen3-coder` comes first");
     let tmp = TempDir::new().unwrap();
     let (kernel, _) = crate::tests::mk_kernel(&tmp, "sw_m10_base").await;
     let a = chat_on(
@@ -333,7 +322,7 @@ async fn unexpected_match_is_traced() {
     answered(&kernel, &a, &p, "m10_a").await;
     let rows = traces_of(&kernel, &a, "m10_a").await;
     assert!(!rows.is_empty());
-    assert!(rows.iter().all(|r| r["type"] == json!("qwen_xml")), "{rows:?}");
+    assert!(rows.iter().all(|r| r["type"] == json!("qwen3coder")), "{rows:?}");
     // the system block carries the default how-to
     let sys = p.asked()[0][0]["content"]
         .as_str()
@@ -341,75 +330,6 @@ async fn unexpected_match_is_traced() {
         .to_string();
     assert!(!sys.contains("<tools>"), "{sys}");
     crate::state::drop_state(&a);
-}
-
-/// The shipped rule list with `{"contains": "qwen3-8b", "type": "default"}` put first.
-fn moved_rules() -> String {
-    let mut v: Vec<Value> = serde_json::from_str(RULES_JSON).expect("rules");
-    v.insert(0, json!({"contains": "qwen3-8b", "type": "default"}));
-    serde_json::to_string_pretty(&v).expect("rules text")
-}
-
-/// The epoch of a build with `rules`.
-fn epoch_with(rules: &str) -> Hash {
-    let decls: Vec<&super::Decl<'_>> = super::REGISTRY.iter().collect();
-    epoch_of(rules.as_bytes(), &decls)
-}
-
-// M11, M12
-/// The rule list changes, the same id moves to another type (unit-only): the epoch
-/// differs, everything is cleared, the render is cold; back on the first list it is cold
-/// again (the epoch changed again) and the bytes equal the ones rendered before.
-#[test]
-fn rule_change_resets() {
-    let moved = load(&moved_rules()).expect("the moved list loads");
-    assert_eq!(type_of(shipped(), QWEN), "qwen");
-    assert_eq!(type_of(&moved, QWEN), DEFAULT);
-    let (e1, e2) = (epoch_with(RULES_JSON), epoch_with(&moved.source));
-    assert_ne!(e1, e2);
-    assert_eq!(e1, super::cache::epoch(), "the shipped epoch");
-    let m = view(&stored(), &arriving());
-    let c = <RenderCache>::new();
-    let at = |e: Hash| Opts {
-        epoch: e,
-        ..model(QWEN)
-    };
-    run(&c, &QWEN_TYPE, &m, &at(e1));
-    let before = run(&c, &QWEN_TYPE, &m, &at(e1));
-    assert_eq!(before.rows, 0);
-    assert!(c.stats().entries > 0);
-    // the new build: the id is `default`
-    let after = run(&c, super::of(type_of(&moved, QWEN)).calls, &m, &at(e2));
-    assert!(after.cold);
-    assert_eq!(after.kept, 0, "every chain cleared");
-    assert!(
-        keys(&c).iter().all(|(t, _)| t == DEFAULT),
-        "every entry of the old build cleared: {:?}",
-        keys(&c)
-    );
-    assert_eq!(c.stats().entries, m.len() - 2, "the new build's rows only");
-    assert_eq!(after.messages, plain(&Tags, &m));
-    assert_eq!(c.stats().chains, 1, "only the new build's chain");
-}
-
-// M12
-#[test]
-fn back_after_rule_change() {
-    let moved = load(&moved_rules()).expect("the moved list loads");
-    let (e1, e2) = (epoch_with(RULES_JSON), epoch_with(&moved.source));
-    let m = view(&stored(), &arriving());
-    let c = <RenderCache>::new();
-    let at = |e: Hash| Opts {
-        epoch: e,
-        ..model(QWEN)
-    };
-    let recorded = run(&c, &QWEN_TYPE, &m, &at(e1));
-    run(&c, &Tags, &m, &at(e2));
-    let back = run(&c, super::of(type_of(shipped(), QWEN)).calls, &m, &at(e1));
-    assert!(back.cold, "cold again: the epoch changed again");
-    assert_eq!((back.rows, back.kept), (m.len() - 2, 0));
-    assert_eq!(back.messages, recorded.messages);
-    assert_eq!(back.messages, plain(&QWEN_TYPE, &m));
 }
 
 // M13
@@ -471,7 +391,7 @@ async fn reply_names_the_type() {
     assert_eq!(names(&rows), ["model_switched", "render_cold"], "{rows:?}");
     assert_eq!(
         (&rows[0]["from"], &rows[0]["to"], &rows[0]["model"]),
-        (&json!("default"), &json!("qwen"), &json!(QWEN))
+        (&json!("json"), &json!("qwen3"), &json!(QWEN))
     );
     crate::state::drop_state(&a);
 }
@@ -502,7 +422,7 @@ async fn provider_change_forgets_model() {
         none,
     );
     assert_eq!(got.as_deref(), Some(QWEN));
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "qwen");
+    assert_eq!(type_of(got.as_deref().unwrap()), "qwen3");
     // the record names another provider
     let got = model_of_with(
         &meta("p2"),
@@ -512,7 +432,7 @@ async fn provider_change_forgets_model() {
     );
     assert_eq!(got, None, "model_seen was the old provider's");
     assert!(state.model_seen.lock().unwrap().is_none());
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap_or("")), DEFAULT);
+    assert_eq!(type_of(got.as_deref().unwrap_or("")), DEFAULT);
     // the new provider's first reply names its model
     note_seen(&state, "llama-3.1-8b-instruct");
     let got = model_of_with(
@@ -522,7 +442,7 @@ async fn provider_change_forgets_model() {
         none,
     );
     assert_eq!(got.as_deref(), Some("llama-3.1-8b-instruct"));
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), DEFAULT);
+    assert_eq!(type_of(got.as_deref().unwrap()), DEFAULT);
     crate::state::drop_state(&fantastic_kernel::AgentId::from("sw_m17"));
 }
 
@@ -640,7 +560,7 @@ fn after_cut() {
     assert_eq!(h.rows, kept.len());
     let ids: Vec<i64> = keys(&c)
         .into_iter()
-        .filter(|(t, _)| t == "qwen")
+        .filter(|(t, _)| t == "qwen3")
         .map(|(_, id)| id)
         .collect();
     assert_eq!(ids, vec![5, 6, 7], "H entries only for the rows in view");
@@ -653,7 +573,7 @@ fn after_cut() {
 #[test]
 fn mixed_rows_uniform() {
     // rows are stored in the internal form whichever type wrote them
-    let h_written = read_back(&QWEN_TYPE, &format!("Читаю.\n{H_DONE}"));
+    let h_written = read_back(QWEN_TYPE.decl(), &format!("Читаю.\n{H_DONE}"));
     assert_eq!(h_written, format!("Читаю.\n{}", call("done", json!({}))));
     let rows: Vec<(i64, &str, String)> = vec![
         (1, "user", "a".into()),
@@ -698,7 +618,7 @@ fn stop_call_uniform() {
     // the model's, as the qwen type's reader stores it
     let reason = "Немає доступу до kernel.";
     let model_written = read_back(
-        &QWEN_TYPE,
+        QWEN_TYPE.decl(),
         &format!("<tool_call>\n{{\"name\": \"stop\", \"arguments\": {{\"reason\": \"{reason}\"}}}}\n</tool_call>"),
     );
     assert_eq!(model_written, stop(reason));
@@ -707,10 +627,11 @@ fn stop_call_uniform() {
         ("model", model_written.clone(), reason.to_string()),
     ] {
         assert_eq!(Tags.render(&text), text, "{who}: D verbatim");
-        assert_eq!(QWEN_TYPE.render(&text), text, "{who}: shown as stored");
-        assert_eq!(read_back(&QWEN_TYPE, &text), text, "{who}: round trip");
-        assert_eq!(read_back(&Tags, &text), text, "{who}: D round trip");
-        let parsed = crate::tool_parse::extract_tool_calls(&text);
+        let shown = QWEN_TYPE.render(&text);
+        assert!(shown.contains("<tool_call>"), "{who}: written in the model's own form: {shown}");
+        assert_eq!(read_back(QWEN_TYPE.decl(), &shown), text, "{who}: round trip");
+        assert_eq!(read_back(Tags.decl(), &text), text, "{who}: D round trip");
+        let parsed = crate::tool_parse::calls_of(&text);
         assert_eq!(parsed.len(), 1, "{who}");
         assert_eq!(parsed[0].name, "stop", "{who}");
         assert_eq!(parsed[0].arguments["reason"], json!(why), "{who}");

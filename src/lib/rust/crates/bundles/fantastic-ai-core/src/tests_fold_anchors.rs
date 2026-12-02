@@ -12,8 +12,8 @@ use crate::folds::{
 use fantastic_kernel::test_support::as_agent;
 use std::collections::{HashMap, HashSet};
 
-const DONE: &str = "<call name=\"done\"></call>";
-const CALL: &str = "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>read</type></payload></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const CALL: &str = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}</call>";
 
 fn new_render(rows: &[Value]) -> Vec<Value> {
     render(rows)
@@ -779,7 +779,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     let per_pass = crate::context::estimate_one(
         &json!({"role": "user", "content": format!("pass 0 {}", &long[..300])}),
     ) + crate::context::estimate_one(
-        &json!({"role": "assistant", "content": format!("S8-pass-0 {long} <call name=\"done\"></call>")}),
+        &json!({"role": "assistant", "content": format!("S8-pass-0 {long} <call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>")}),
     );
     assert!(
         4 * per_pass < S8_BODY_ROOM && S8_BODY_ROOM < 8 * per_pass,
@@ -789,7 +789,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     while k < 8 || (recalls.load(Ordering::SeqCst) == 0 && k < S8_PASSES_MAX) {
         one_pass(
             format!("pass {k} {}", &long[..300]),
-            format!("S8-pass-{k} {long} <call name=\"done\"></call>"),
+            format!("S8-pass-{k} {long} <call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>"),
         )
         .await;
         assert!(
@@ -809,7 +809,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     );
     one_pass(
         "still there?".to_string(),
-        "S8-after-fold <call name=\"done\"></call>".to_string(),
+        "S8-after-fold <call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string(),
     )
     .await;
     assert!(

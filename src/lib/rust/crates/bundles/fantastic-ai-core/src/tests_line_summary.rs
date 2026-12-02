@@ -23,15 +23,15 @@ async fn default_block(agent: &AgentId, kernel: &Arc<Kernel>) -> String {
 }
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 fn line(text: &str) -> String {
-    format!("<call name=\"line_summary\"><text>{text}</text></call>")
+    format!("<call>{{\"name\":\"line_summary\",\"arguments\":{{\"text\":\"{text}\"}}}}</call>")
 }
 
 /// A read of `notes`, in the routing form.
 fn read_call() -> String {
-    "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>read</type><path>a.md</path></payload></call>".to_string()
+    "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}</call>".to_string()
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
@@ -83,7 +83,7 @@ fn lines_published(evs: &[Value]) -> Vec<Value> {
 
 #[test]
 fn the_call_parses_in_our_grammar_and_its_line_is_trimmed_to_one_capped_line() {
-    let calls = crate::tool_parse::extract_tool_calls(&line("  reading\n   the   spec  "));
+    let calls = crate::tool_parse::calls_of(&line("  reading\n   the   spec  "));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "line_summary");
     assert_eq!(calls[0].arguments["text"], "reading\n   the   spec");
@@ -168,7 +168,7 @@ async fn a_pass_of_a_line_alone_is_a_pass_with_no_call() {
     // re-asked inside the pass (#795): nothing of the attempt ran, its line included
     assert!(
         s.request(1)
-            .contains(&crate::tests::json_text(crate::model_format::default::REPORT_NO_CALL)),
+            .contains(&crate::tests::json_text(crate::model_format::texts::REPORT_NO_CALL)),
         "{}",
         s.request(1)
     );

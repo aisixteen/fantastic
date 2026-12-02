@@ -26,13 +26,14 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use super::native::BAD_CALL as H_BAD;
 use super::pass::Pass;
 use super::tests_cache::{cache, conv, open, refs, rows_n, run, Count, Opts};
 use super::trace;
 use crate::agent_loop::{run_generation, BackendConfig, GenFailure, Generation};
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream};
 use crate::tests::{base_kernel, mk_kernel};
+
+pub(super) use crate::tests::{H_BAD, H_DONE};
 
 pub(super) const CFG: BackendConfig = BackendConfig {
     name: "mock_backend",
@@ -41,9 +42,9 @@ pub(super) const CFG: BackendConfig = BackendConfig {
 /// A foreign call tag: the `default` reader fails the attempt at it.
 pub(super) const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The internal form, foreign to a `qwen` model.
-pub(super) const DONE: &str = r#"<call name="done"></call>"#;
+pub(super) const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
-const ANSWER: &str = r#"the answer <call name="done"></call>"#;
+const ANSWER: &str = r#"the answer <call>{"name":"done","arguments":{}}</call>"#;
 /// A model id of the `default` type.
 pub(super) const PLAIN: &str = "test-model";
 /// A model id of the `qwen` type.
@@ -186,8 +187,8 @@ impl Provider for Scripted {
         // under (the model before this step names another): `DONE` is a qwen chat's
         // own `done` (#795: an answer has a call). Text of no call form is unchanged.
         if !step.raw {
-            let kind = super::rules::type_of(super::rules::shipped(), &self.model.lock().unwrap());
-            step.text = super::of(kind).calls.render(&step.text);
+            let kind = super::tests_cache::type_of(&self.model.lock().unwrap());
+            step.text = super::of(kind).dialect.render_text(&step.text);
         }
         if !step.model.is_empty() {
             *self.model.lock().unwrap() = step.model.to_string();
@@ -575,7 +576,7 @@ fn kept_between(before: &[Value], now: &[Value]) -> usize {
 pub(super) fn stop_call(reason: &str) -> String {
     let mut args = Map::new();
     args.insert("reason".to_string(), json!(reason));
-    crate::tool_parse::render_call("stop", &args)
+    crate::tests::call_text("stop", &args)
 }
 
 // ─── E1-E20 ──────────────────────────────────────────────────────────────────

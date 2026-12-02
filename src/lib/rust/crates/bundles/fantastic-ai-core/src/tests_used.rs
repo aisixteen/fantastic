@@ -11,12 +11,12 @@
 
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
-use crate::model_format::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE};
+use crate::tests::{H_BAD, H_DONE};
 use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
 use futures_util::StreamExt;
 
-const DONE: &str = r#"<call name="done"></call>"#;
+const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
 /// A foreign call tag: the `default` reader fails the attempt at it.
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// A model id of the `default` type.
@@ -1020,7 +1020,7 @@ async fn model_stop_is_accepted() {
     let (kernel, a) = mk_kernel(&tmp, "u_model_stop").await;
     let mut args = Map::new();
     args.insert("reason".to_string(), json!("the file does not exist"));
-    let stop = crate::tool_parse::render_call("stop", &args);
+    let stop = crate::tests::call_text("stop", &args);
     let p = Metered::new(vec![Step::says(&stop, rep(100, 10, None, None))]);
     answers(&kernel, &a, &p).await;
     let row = last_row(&kernel, &a).await;

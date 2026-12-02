@@ -131,7 +131,7 @@ fn a_chain_whose_last_pass_made_a_send_is_still_open() {
             2,
             "assistant",
             Some(1),
-            r#"<call name="send"><routing><target_id>notes</target_id></routing><payload><type>read</type></payload></call>"#,
+            r#"<call>{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"read"}}}</call>"#,
         ),
     ];
     assert!(
@@ -342,9 +342,7 @@ fn a_stripped_block_keeps_its_tag_and_names_what_it_cost() {
     // recall, exactly
     let tag = "[reply to 42 · notes read · \"survey chunk 2\"]";
     let want = format!(
-        "{tag}\n<stripped id=\"7\" bytes=\"10\"/> unfold: <call name=\"send\"><routing>\
-         <target_id>ai</target_id></routing><payload><type>recall</type><id>7</id>\
-         </payload></call>"
+        "{tag}\n<stripped id=\"7\" bytes=\"10\"/> unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"ai\"}},\"payload\":{{\"type\":\"recall\",\"id\":7}}}}}}</call>"
     );
     for kind in [crate::model_format::DEFAULT, "qwen"] {
         let decl = crate::model_format::of(kind);
