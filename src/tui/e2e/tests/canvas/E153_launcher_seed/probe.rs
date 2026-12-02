@@ -131,21 +131,22 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let mut proc = start(rig, &example, &argv, &cwd, &rig.art.join("embedder.log"))?;
     let res: Result<()> = async {
         let want: Vec<&str> = STOCK.iter().copied().chain([EXTRA]).collect();
-        let up = until(|| has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("mcp.yaml").is_file(), 60.0, &mut proc).await;
+        let up = until(|| has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("send.yaml").is_file(), 60.0, &mut proc).await;
         r.set("c1 the stock tree and the embedder's record are in the state folder; the kernel runs on it", up);
         let mut listed: Vec<String> = Vec::new();
         if up {
             // `send --statedir` acks (#795): its exit code says the call was accepted
-            let list = json!({"target": "kernel_state", "payload": {"type": "list_agents"}}).to_string();
+            let list = json!({"target": "kernel_state", "payload": {"type": "reflect", "tree": "ids"}}).to_string();
             let sargv: Vec<String> = ["send", "--statedir", &state.to_string_lossy(), &list].iter().map(|s| (*s).to_string()).collect();
             let (rc, so, se) = one_shot(rig, &example, &sargv, &cwd, 60.0).await?;
             info.insert("send ack".into(), json!(tail_of(&format!("{so}{se}"), 400)));
             r.set("c2a send --statedir is accepted by the embedder's kernel", rc == 0);
             // the result: the session's settle notification
-            let got = result_of(&state, "kernel_state", json!({"type": "list_agents"}), 60.0).await;
-            match got["agents"].as_array() {
+            let got = result_of(&state, "kernel_state", json!({"type": "reflect", "tree": "ids"}), 60.0).await;
+            // `list_agents` is folded into `reflect tree=ids`: the flat id index of the root's tree
+            match got["tree"].as_array() {
                 Some(a) => {
-                    let mut ids: Vec<String> = a.iter().filter_map(|x| x["id"].as_str().map(str::to_string)).collect();
+                    let mut ids: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
                     ids.sort();
                     listed = ids;
                 }

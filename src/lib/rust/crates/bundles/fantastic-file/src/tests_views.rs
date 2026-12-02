@@ -168,6 +168,31 @@ async fn a_folder_view_lists_inside_itself_and_reveals_the_way_down() {
     assert_eq!(gone["reason"], "not_found", "{gone}");
 }
 
+/// `GET /<view>/file/<path>` reads a folder view's `read_stream`: the bridge's raw chunk,
+/// inside the view's own path only.
+#[tokio::test]
+async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::create_dir_all(served(&tmp).join("docs")).unwrap();
+    std::fs::write(served(&tmp).join("docs/c.md"), "chunk").unwrap();
+    std::fs::write(served(&tmp).join("other.md"), "x").unwrap();
+    let v = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    // the view's own line on its bridge (the blueprint gives the static files the same)
+    let up = call(&k, "kernel_state", json!({"type": "update_agent", "id": v, "can": {"$parent": {"call": ["read_stream"]}}})).await;
+    assert!(up.get("error").is_none(), "{up}");
+    let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+        AgentId::from(v.as_str()),
+        json!({"type": "read_stream", "path": "c.md"}),
+    )])
+    .await
+    .remove(0);
+    assert_eq!(out.result["eof"], true, "{}", out.result);
+    assert_eq!(out.body.map(|b| b.bytes), Some(b"chunk".to_vec()));
+    let escape = call(&k, &v, json!({"type": "read_stream", "path": "../other.md"})).await;
+    assert_eq!(escape["reason"], "unauthorized", "{escape}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_view_relays_its_changes_to_its_watchers() {
     let tmp = tempfile::TempDir::new().unwrap();

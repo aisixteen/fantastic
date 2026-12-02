@@ -57,9 +57,10 @@ fn a_far_state_folder_is_served_found_and_kept_apart_from_the_work_folder() {
         .spawn()
         .expect("the host starts");
     wait_for(&state.join("cli").join("mcp.yaml"));
+    wait_for(&state.join("cli").join("send.yaml"));
 
     // a client in another directory finds the kernel by --statedir alone; it sends as
-    // the `mcp` leg, which holds no line on the root and reflects its own record
+    // the kernel's operator, through the operator channel
     let sent = Command::new(bin())
         .args(["send", "--statedir"])
         .arg(&state)
@@ -115,9 +116,11 @@ fn a_far_state_folder_is_served_found_and_kept_apart_from_the_work_folder() {
         "no state folder in the work folder"
     );
     assert!(!other.join(".fantastic").exists());
-    assert!(
-        !state.join("cli").join("mcp.yaml").exists(),
-        "the endpoint file is removed at a clean stop"
-    );
+    for f in ["mcp.yaml", "send.yaml"] {
+        assert!(
+            !state.join("cli").join(f).exists(),
+            "the endpoint file {f} is removed at a clean stop"
+        );
+    }
     let _ = std::fs::remove_dir_all(&t);
 }

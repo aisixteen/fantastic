@@ -13,7 +13,7 @@ import type { Box } from "./frame_controls.ts";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
 import { dropParent, runImportDrop } from "../files/import_drop.ts";
 import type { ImportAnswer, ImportView } from "../files/import_drop.ts";
-import { renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
+import { agentIndex, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
 import { mountFiles } from "../files/files_view.ts";
 import { nameOf } from "../files/paths.ts";
 import { mountPreview } from "../preview/preview_view.ts";
@@ -841,7 +841,8 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     hostAgents: async () => [...cells.values()].map(asRec),
     hostRecords: () => [...cells.values()].map(asRec),
     seenHere: (id) => cells.has(id),
-    onHost: (id) => cells.has(id),
+    // the host holds it: a cell here, or an agent folder the file tree read on disk (another canvas's, perhaps)
+    onHost: (id) => cells.has(id) || agentIndex.folderOf(id) !== undefined,
     cellsFor: (id) => (cells.has(id) ? [id] : []),
     isHidden: (id) => cells.get(id)?.place.hidden === true,
     moveTo,
@@ -1005,14 +1006,16 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
           controls.moved(it.id, { x, y, w: c.place.w, h: c.place.h });
           continue;
         }
-        if (it.kind === "dir" && it.blueprint === true) {
-          await runImportDrop({
+        // A FOLDER HOLDING `blueprint.yaml` is IMPORTED, after a preview the human approves (#269): the
+        // page cannot list it, so the canvas's `import` preview says (`not_found` names `blueprint.yaml`)
+        if (it.kind === "dir") {
+          const imported = await runImportDrop({
             item: it,
             parentId,
             send: async (payload) => ((await ws.call(CANVAS, { ...payload, type: "import" })) as Record<string, unknown> | null) ?? {},
             show: importDialog,
           });
-          continue;
+          if (imported) continue;
         }
         make({ type: "create", record: fileRecord(it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } }, null);
       }

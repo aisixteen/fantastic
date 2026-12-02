@@ -332,7 +332,7 @@ mod tests {
             ("memory", Some(USER), none.clone()),
             ("credentials", Some(USER), none.clone()),
             ("files", Some(USER), none.clone()),
-            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "watch_path", "unwatch_path"]}})),
+            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
             ("exec", Some(USER), none.clone()),
             ("home", Some(USER), none.clone()),
             (
@@ -340,7 +340,7 @@ mod tests {
                 Some(USER),
                 json!({
                     "canvas_root": star.clone(),
-                    "static_files": {"call": ["read", "list"]},
+                    "static_files": {"call": ["read", "list", "read_stream"]},
                     "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
                     ROOT_ID: {"call": ["export_subtree"]},
                 }),
@@ -366,7 +366,7 @@ mod tests {
                     "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
-                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "send"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
                     "home": {"call": ["load_tree"]},
                     ROOT_ID: {"call": ["reload_bundle"]},
                     "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
@@ -454,16 +454,13 @@ mod tests {
     }
 
     #[test]
-    fn files_is_clamped_to_the_running_directory() {
+    fn files_exposes_the_project_folder() {
         let p = sandbox("files");
         write_all(&p).unwrap();
         let f = rec(&p, "user/agents/files/agent.yaml");
         assert_eq!(f["root"], ".");
-        // inclusion-only: no `.` entry and nothing under the state folder
-        for a in f["allow"].as_array().expect("an allow list") {
-            let a = a.as_str().unwrap();
-            assert!(a != "." && !a.starts_with(".fantastic"), "{a} exposes the state folder");
-        }
+        // the whole project root: the file views over it read, list and watch it
+        assert_eq!(f["allow"], serde_json::json!(["."]));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

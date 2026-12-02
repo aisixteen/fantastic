@@ -185,6 +185,13 @@ export class PreviewController {
   private async stat(path: string): Promise<{ entry: Entry } | { refusal: Refusal }> {
     if (path === "") return { entry: { name: "", path: "", type: "dir" } };
     const r = (await this.o.bridge.call({ type: "list", path: wire(parentOf(path)) })) as Record<string, unknown>;
+    // a file view reaches only its own path (`unauthorized` on the folder above it): its entry
+    // is its one chunk's `size`, and its name the last part of the path
+    if (isRefusal(r) && r["reason"] === "unauthorized") {
+      const head = (await this.o.bridge.call({ type: "read_stream", path: wire(path), offset: 0, length: 1 })) as Record<string, unknown>;
+      if (isRefusal(head)) return { refusal: head };
+      return { entry: { name: path.split("/").pop() ?? path, path, type: "file", size: Number(head["size"]) } };
+    }
     if (isRefusal(r)) return { refusal: r };
     const files = Array.isArray(r["files"]) ? (r["files"] as Array<Record<string, unknown>>) : [];
     const f = files.find((x) => norm(String(x["path"])) === path);

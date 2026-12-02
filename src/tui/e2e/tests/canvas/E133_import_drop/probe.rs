@@ -220,7 +220,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let (cell, argv) = term_cell(CELL, "ticker.py", [420, 60, 420, 240]);
     let mut r = Checks::new();
     let mut info = Map::new();
-    // a seeded record: the operator's leg holds no line on `files` to hand the view
+    // a seeded record: the operator seeds it, the view's own `can.files` line carries the file verbs
     rig.init(&[with(tree, json!({"x": 40, "y": 60, "w": 320, "h": 640}))], &[], false).await?;
     rig.seed(CANVAS_HOST, &cell).await?;
     info.insert("start".into(), rig.start_term(CELL, &argv).await?);

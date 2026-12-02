@@ -282,6 +282,38 @@ where
     Value::Null
 }
 
+/// A FOLDER view's `read_stream`: one raw chunk of a file under its path, read from its
+/// bridge as the view (its line on the bridge), and handed back with its body at
+/// `bytes`: this is how `GET /<view>/file/<path>` serves a folder. Nothing waits: the
+/// view's call defers, and the bridge's settle settles it.
+pub(crate) async fn read_stream(kernel: &Arc<Kernel>, id: &AgentId, a: &verbs::ReadStream) -> Value {
+    let meta = kernel.resolve_target(id.as_str()).map(|e| e.record().meta).unwrap_or_default();
+    let own = meta.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    let bridge = meta.get("bridge").and_then(Value::as_str).unwrap_or("").to_string();
+    let target = match scope("read_stream", FOLDER, &own, Some(&a.path)) {
+        Ok(t) => t,
+        Err(e) => return e,
+    };
+    let d = match kernel.defer() {
+        Ok(d) => d,
+        Err(refused) => return refused,
+    };
+    let payload = json!({"type": "read_stream", "path": target, "offset": a.offset, "length": a.length});
+    let (k, b) = (Arc::clone(kernel), bridge.clone());
+    crate::call_or_now(kernel, Item::new(AgentId::from(bridge.as_str()), payload), move |o| async move {
+        let body = o.body.clone();
+        let answer = bridge_reply(o, &b, "read_stream");
+        let status = if fantastic_kernel::is_refused(&answer) {
+            fantastic_kernel::Status::Errored
+        } else {
+            fantastic_kernel::Status::Completed
+        };
+        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, answer).with_body(body));
+    })
+    .await;
+    Value::Null
+}
+
 /// The view records the kernel holds, by kind and bridge and path.
 fn find_view(kernel: &Arc<Kernel>, bridge: &str, kind: &str, path: &str) -> Option<String> {
     kernel.agent_ids().into_iter().find_map(|id| {
@@ -686,7 +718,8 @@ async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, 
     if BRIDGE_WEB.contains(&ty.as_str()) {
         let own = meta.get("path").and_then(Value::as_str).unwrap_or("");
         let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-        let reaches = if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
+        // `unwatch_path` drops only the caller's own hold: any path, so a retargeted view lets go of its old one
+        let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
         if !reaches {
             let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", py_repr(&path), py_repr(own)));
             rf::with(&mut v, "path", Value::String(path));

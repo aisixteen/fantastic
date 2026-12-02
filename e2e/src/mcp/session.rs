@@ -1,5 +1,5 @@
 //! THE SHELL'S CALL INTO A RUNNING KERNEL, test side (#795): one MCP session on the
-//! kernel's channel (`<state>/cli/mcp.yaml`: a loopback port and the token a
+//! kernel's channel (`<state>/cli/send.yaml`, the operator channel: a loopback port and the token a
 //! connection opens with), spoken the way `fantastic send` speaks it.
 //!
 //! EVERYTHING ASYNC: the `send` tool answers only the ACK (`{pid, status: accepted}`).
@@ -20,6 +20,11 @@ use tokio::net::TcpStream;
 
 use super::client::SETTLE;
 
+/// The operator channel file (`fantastic send`): every call is the kernel operator's.
+pub const OPERATOR: &str = "send.yaml";
+/// The narrow leg's channel file (`fantastic mcp`): outside AI tools, checked by grants.
+pub const LEG: &str = "mcp.yaml";
+
 /// One MCP client session; the deadline bounds every read (a hang guard, it fails).
 pub struct Session {
     sock: TcpStream,
@@ -36,8 +41,17 @@ impl Session {
     /// # Errors
     /// An unreadable channel file, a refused connection, or a write that fails.
     pub async fn open(state: &Path, timeout: f64) -> crate::Result<Self> {
-        let ep = super::disk::read_yaml(&state.join("cli").join("mcp.yaml"))?;
-        let port = ep["port"].as_u64().ok_or("mcp.yaml has no port")?;
+        Self::open_on(state, OPERATOR, timeout).await
+    }
+
+    /// [`Session::open`] on the channel file `channel` of the state folder's `cli/`: [`OPERATOR`]
+    /// (the shell's own, unchecked) or [`LEG`] (`fantastic mcp`'s, the narrow outside-tool leg).
+    ///
+    /// # Errors
+    /// As [`Session::open`].
+    pub async fn open_on(state: &Path, channel: &str, timeout: f64) -> crate::Result<Self> {
+        let ep = super::disk::read_yaml(&state.join("cli").join(channel))?;
+        let port = ep["port"].as_u64().ok_or_else(|| format!("{channel} has no port"))?;
         let token = ep["token"].as_str().map_or_else(|| ep["token"].to_string(), str::to_string);
         let bound = Duration::from_secs_f64(timeout);
         let mut sock = tokio::time::timeout(bound, TcpStream::connect(("127.0.0.1", u16::try_from(port)?)))
@@ -134,7 +148,12 @@ impl Session {
 /// ONE item through the `send` tool: its row `{pid, status, result}` from the settle
 /// notification; `{error}` when the call was not accepted or never settled.
 pub async fn call_settled(state: &Path, target: &str, payload: Value, timeout: f64) -> Value {
-    let mut s = match Session::open(state, timeout).await {
+    call_settled_on(state, OPERATOR, target, payload, timeout).await
+}
+
+/// [`call_settled`] on the channel file `channel`.
+pub async fn call_settled_on(state: &Path, channel: &str, target: &str, payload: Value, timeout: f64) -> Value {
+    let mut s = match Session::open_on(state, channel, timeout).await {
         Ok(s) => s,
         Err(e) => return json!({"error": format!("{e}")}),
     };
@@ -154,7 +173,12 @@ pub async fn call_settled(state: &Path, target: &str, payload: Value, timeout: f
 
 /// The item's `result` (`{}` when it has none), or `{error}`: what a probe reads.
 pub async fn result_of(state: &Path, target: &str, payload: Value, timeout: f64) -> Value {
-    let row = call_settled(state, target, payload, timeout).await;
+    result_of_on(state, OPERATOR, target, payload, timeout).await
+}
+
+/// [`result_of`] on the channel file `channel` ([`LEG`]: as the narrow `mcp` leg).
+pub async fn result_of_on(state: &Path, channel: &str, target: &str, payload: Value, timeout: f64) -> Value {
+    let row = call_settled_on(state, channel, target, payload, timeout).await;
     if row.get("error").is_some() && row.get("result").is_none() {
         return json!({"error": row["error"]});
     }
@@ -175,7 +199,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("cli")).unwrap();
         let lis = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = lis.local_addr().unwrap().port();
-        std::fs::write(dir.join("cli/mcp.yaml"), format!("port: {port}\ntoken: tok-1\n")).unwrap();
+        std::fs::write(dir.join("cli/send.yaml"), format!("port: {port}\ntoken: tok-1\n")).unwrap();
         let srv = tokio::spawn(async move {
             let (mut s, _) = lis.accept().await.unwrap();
             let mut tok = [0u8; 5];

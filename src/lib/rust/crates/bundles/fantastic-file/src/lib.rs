@@ -105,8 +105,10 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
         Call::Read(a) => a.path.as_deref(),
         Call::Write(a) => a.path.as_deref(),
         Call::List(a) => Some(a.path.as_deref().unwrap_or_default()),
+        Call::ReadStream(a) => Some(&a.path),
         Call::WatchPath(a) => Some(&a.path),
-        Call::UnwatchPath(a) => Some(&a.path),
+        // `unwatch_path` only drops the CALLER's own hold, so it names any path: a view whose
+        // path was retargeted lets go of the one it held before
         _ => None,
     }
 }
@@ -191,6 +193,10 @@ impl Handler for FileBundle {
             .and_then(Value::as_str)
             .map(str::to_string)
         {
+            // a folder serves its files raw (`GET /<view>/file/<path>`)
+            if let (views::FOLDER, Call::ReadStream(a)) = (kind.as_str(), &call) {
+                return Ok((Some(views::read_stream(kernel, agent_id, a).await), None));
+            }
             let reply = views::dispatch(kernel, &self.views, agent_id, &kind, call).await;
             return Ok((Some(reply), None));
         }

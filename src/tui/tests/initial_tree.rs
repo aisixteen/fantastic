@@ -31,7 +31,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
         ("memory", Some("user"), none.clone()),
         ("credentials", Some("user"), none.clone()),
         ("files", Some("user"), none.clone()),
-        ("static_files", Some("files"), json!({"$parent": {"call": ["list", "watch_path", "unwatch_path"]}})),
+        ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
         ("exec", Some("user"), none.clone()),
         ("home", Some("user"), none.clone()),
         (
@@ -39,7 +39,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("user"),
             json!({
                 "canvas_root": star.clone(),
-                "static_files": {"call": ["read", "list"]},
+                "static_files": {"call": ["read", "list", "read_stream"]},
                 "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
                 DEFAULT_ROOT_ID: {"call": ["export_subtree"]},
             }),
@@ -65,7 +65,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
-                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "send"]},
+                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
                 "home": {"call": ["load_tree"]},
                 DEFAULT_ROOT_ID: {"call": ["reload_bundle"]},
                 "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},

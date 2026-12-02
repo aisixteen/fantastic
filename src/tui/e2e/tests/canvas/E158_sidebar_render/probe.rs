@@ -371,7 +371,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
         }
     }
     // the chats, made as the canvas makes every AI (its `create`, the page's web_call); A may hand B work
-    let asks = json!({"call": ["inquiry", "inquiries"]});
+    let asks = json!({"call": ["inquiry", "inquiries", "answer_inquiry"]});
     let made = vec![
         rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?,
         rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))})).await?,

@@ -622,12 +622,11 @@ mod blueprint_grant_tests {
     #[test]
     fn the_main_canvas_hands_its_chats_the_persons_questions() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "export_subtree", "import_subtree", "send"] {
+        for verb in ["inquiry", "inquiries", "answer_inquiry", "export_subtree", "import_subtree", "send"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
         // what it hands its chats as their `$parent` line: `send` on itself
         assert!(may(&k, "canvas_root", "send", "canvas_root"));
-        assert!(!may(&k, "canvas_root", "answer_inquiry", "user"), "not the person's answer");
     }
 
     #[test]

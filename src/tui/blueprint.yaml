@@ -109,13 +109,12 @@ agents:
       - id: credentials
         handler_module: credential_store.tools
 
-      # THE WORK FOLDER. Its `allow` is inclusion-only and never exposes
-      # `.fantastic/`: no `.` entry and no path under the state folder, so no
-      # leg writes records, bundles or a loader manifest through it.
+      # THE WORK FOLDER (the project): the bridge exposes its whole root, so the file
+      # views over it (`static_files`, a file tree, a previewer) read, list and watch it.
       - id: files
         handler_module: file_bridge.tools
         root: "."
-        allow: []
+        allow: ["."]
         agents:
           # THE STATIC FILES every view's cells load: a read-only folder view.
           - id: static_files
@@ -125,7 +124,7 @@ agents:
             path: "."
             display_name: static_files
             can:
-              $parent: {call: [list, watch_path, unwatch_path]}
+              $parent: {call: [list, read_stream, watch_path, unwatch_path]}
 
       - id: exec
         handler_module: exec_bridge.tools
@@ -148,7 +147,7 @@ agents:
         handler_module: web.tools
         can:
           canvas_root: {create: {who: ["*"], what: "*"}}
-          static_files: {call: [read, list]}
+          static_files: {call: [read, list, read_stream]}
           # the cap of its legs' lines on `user`'s tree: mcp's export and import, and
           # canvas_ws's `web_call`, `reflect` and `watch` (a create line gives nothing
           # on `canvas_root` itself)
@@ -207,10 +206,11 @@ agents:
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
-          # a cell's subtree out and in, the person's questions for its chats, and
+          # a cell's subtree out and in, the person's questions and answers for its chats
+          # (`inquiry`, `inquiries`, `answer_inquiry`: it holds them to hand them down), and
           # `send`, which it hands its chats as their `$parent` line (a create line gives
           # nothing on the canvas itself, so its own `send` is held here, in writing)
-          user: {call: [export_subtree, import_subtree, inquiry, inquiries, send]}
+          user: {call: [export_subtree, import_subtree, inquiry, inquiries, answer_inquiry, send]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
           # the canvas `spawn` of a starter loads its new bundle (rule 12: as the asker,
