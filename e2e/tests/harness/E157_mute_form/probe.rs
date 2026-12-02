@@ -39,7 +39,7 @@ fn case(group: &str, id: &str, extra: Value) -> TestCase {
 /// Every `test.yaml` / `scenario.yaml` under the suite's roots (any runner), parsed.
 fn declarations(repo: &Path) -> Result<Vec<(String, Map<String, Value>)>> {
     let mut out = Vec::new();
-    for root in suite::ROOTS {
+    for root in &fantastic_e2e::harness().test_roots {
         for group in sorted(&repo.join(root)) {
             for test in sorted(&group) {
                 for name in ["test.yaml", "scenario.yaml"] {
@@ -86,7 +86,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     // muted test whose command would fail loudly if started) is the launcher's own unit
     // test `a_muted_test_is_not_started_and_reports_skip`; here the launcher is run on a
     // muted free test of the real suite, when the suite has one (never a particular one)
-    let real: Vec<TestCase> = suite::load(&ctx.repo)?.into_iter().filter(|t| t.muted().is_some() && t.free()).collect();
+    let real: Vec<TestCase> = suite::load(&ctx.repo, &fantastic_e2e::harness().test_roots)?.into_iter().filter(|t| t.muted().is_some() && t.free()).collect();
     match real.first() {
         None => println!("  .. no free muted test in the suite to launch (the launcher's own unit test holds the skip)"),
         Some(t) => {

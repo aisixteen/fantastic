@@ -60,13 +60,15 @@ pub fn runtime(name: &str) -> Result<String> {
     }
 }
 
-/// Stage the kernel as a PACKAGED ARTIFACT and return the spec that runs it.
+/// The kernel this binary's harness names (base's PACKAGED ARTIFACT, or a product's
+/// binary the launcher built) and the spec that runs it.
 ///
 /// # Errors
 /// An unknown runtime, or a failed staging.
 pub fn ensure_runtime(repo: &Path, name: &str) -> Result<KernelSpec> {
     let name = runtime(name)?;
-    let bin = crate::artifacts::stage(repo, &name)?;
+    // a probe process: this binary's own harness names its kernel
+    let bin = crate::artifacts::kernel_bin(&crate::harness().kernel, repo, &name)?;
     if !bin.exists() {
         return Err(format!("{name}: no staged artifact at {}", bin.display()).into());
     }

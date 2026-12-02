@@ -2,10 +2,10 @@
 //!
 //!     cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --group kernel --lanes 999
 //!
-//! `fantastic-e2e probe <test dir>` runs ONE probe in this process (what the
+//! `fantastic-e2e probe <test dir>` (in [`fantastic_e2e::runner::entry`]) runs ONE probe in this process (what the
 //! launcher spawns per test, in its own process group, its output the test's log).
-//! `fantastic-e2e meter --port P --upstream URL --out meter.jsonl` is the usage meter
-//! (`E2E_METER=1`).
+//! `fantastic-e2e meter --port P --upstream URL --out meter.jsonl` is the usage meter the launcher starts
+//! (`E2E_METER=1`; also in `entry`, so every harness binary has it).
 //! `fantastic-e2e meter-report <run dir>…` prints the per-test tokens and dollars of a metered run.
 //! `fantastic-e2e build --out <dir> [--profile p] [--target t]` writes the prebuilt artifacts a run takes from `E2E_ARTIFACTS=<dir>`.
 //! `fantastic-e2e gym …` is the Exercism benchmark (`gym --help` for the flags).
@@ -17,13 +17,11 @@ mod registry {
     include!(concat!(env!("OUT_DIR"), "/probes.rs"));
 }
 
-use std::path::PathBuf;
-
 fn main() {
+    // THIS binary runs base's own tree: its repo, its three test roots, the packaged kernel
+    // (nothing is read until a subcommand reads it).
+    fantastic_e2e::init(fantastic_e2e::Harness::base()).expect("the harness, set first");
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if argv.first().map(String::as_str) == Some("meter") {
-        std::process::exit(fantastic_e2e::meter::serve_main(&argv[1..]));
-    }
     if argv.first().map(String::as_str) == Some("meter-report") {
         std::process::exit(fantastic_e2e::agentic::pricing::report_main(&argv[1..]));
     }
@@ -41,23 +39,7 @@ fn main() {
         Some("e2e-system") => std::process::exit(fantastic_e2e::ci::system::main(&argv[1..])),
         _ => {}
     }
-    if argv.first().map(String::as_str) == Some("probe") {
-        let Some(rel) = argv.get(1) else {
-            println!("{}", fantastic_e2e::runner::USAGE);
-            std::process::exit(2);
-        };
-        let rel = rel.trim_end_matches('/');
-        let Some((_, probe)) = registry::PROBES.iter().find(|(r, _)| *r == rel) else {
-            let known: Vec<&str> = registry::PROBES.iter().map(|(r, _)| *r).collect();
-            println!("no probe compiled in for {rel:?}; known: {known:?}");
-            std::process::exit(2);
-        };
-        let dir: PathBuf = fantastic_e2e::repo_root().join(rel);
-        std::process::exit(fantastic_e2e::probe::main(probe, dir));
-    }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
-    let code = rt.block_on(fantastic_e2e::runner::main(&argv, registry::PROBES));
-    std::process::exit(code);
+    std::process::exit(fantastic_e2e::runner::entry(&argv, registry::PROBES));
 }
 
 #[cfg(test)]
@@ -68,7 +50,8 @@ mod tests {
     /// probe plays its own `test.yaml` id.
     #[test]
     fn the_checked_in_registry_matches_the_suite() {
-        let all = fantastic_e2e::suite::load(&fantastic_e2e::repo_root()).unwrap();
+        let h = fantastic_e2e::Harness::base();
+        let all = fantastic_e2e::suite::load(&h.repo, &h.test_roots).unwrap();
         assert!(!all.is_empty(), "no ported tests found");
         assert_eq!(fantastic_e2e::runner::check_registry(&all, PROBES), Vec::<String>::new());
         assert!(fantastic_e2e::suite::check_muted(&all).is_empty());

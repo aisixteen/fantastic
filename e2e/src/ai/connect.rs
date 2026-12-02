@@ -525,7 +525,7 @@ mod tests {
 
     fn plug(pairs: &[(&str, &str)]) -> Backend {
         let m: std::collections::BTreeMap<String, String> = pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
-        backend_in("vllm", &|k| m.get(k).cloned(), &crate::e2e_root().join("backends")).unwrap()
+        backend_in("vllm", &|k| m.get(k).cloned(), &crate::crate_root().join("backends")).unwrap()
     }
 
     fn obj(v: Value) -> Map<String, Value> {
@@ -573,7 +573,7 @@ mod tests {
             "CTX" => Some("8192".to_string()),
             _ => None,
         };
-        let b = backend_in("ollama", &m, &crate::e2e_root().join("backends")).unwrap();
+        let b = backend_in("ollama", &m, &crate::crate_root().join("backends")).unwrap();
         let (prov, chat) = chat_pair(&b, &obj(json!({"id": "ai", "num_ctx": 4096, "context_window": 4096})), None, None, "rest").unwrap();
         assert_eq!(prov["num_ctx"], 4096);
         assert_eq!((prov["context_window"].as_i64(), chat["context_window"].as_i64()), (Some(4096), Some(4096)));
