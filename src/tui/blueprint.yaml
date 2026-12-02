@@ -28,7 +28,7 @@
 #       ├── exec                   exec_bridge — operator power
 #       ├── home                   the user's home store (~/.fantastic)
 #       ├── web                    web host; holds every line its legs hold (the cap)
-#       │   ├── canvas_ws          the page's leg: a page socket acts as its canvas
+#       │   ├── canvas_ws          the page's leg: web_call, reflect, watch on canvas_root
 #       │   ├── canvas_page        the canvas page
 #       │   └── mcp                the coding CLI's leg
 #       │       └── mcp_config     file_bridge for .mcp.json
@@ -69,6 +69,8 @@ agents:
     # the cap chain for `get`: `credentials` is in its own tree as well
     can:
       credentials: {call: [get]}
+      # the cap of mcp's reach to the root (`web/mcp` calls the root's export_subtree)
+      "@root": {call: [export_subtree]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -146,13 +148,23 @@ agents:
         can:
           canvas_root: {create: {who: ["*"], what: "*"}}
           static_files: {call: [read, list]}
-          user: {call: [import_subtree]}
+          # the cap of its legs' lines on `user`'s tree: mcp's export and import, and
+          # canvas_ws's `web_call`, `reflect` and `watch` (a create line gives nothing
+          # on `canvas_root` itself)
+          user: {call: [export_subtree, import_subtree, web_call, reflect, watch]}
+          # the cap of mcp's reach to the root
+          "@root": {call: [export_subtree]}
         agents:
-          # THE PAGE'S LEG. A page socket acts as the canvas it opened and calls
-          # nothing but that canvas's `web_call`: the leg holds no line.
+          # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
+          # agent whose bundle declares a renderer, opened at its URL). No canvas
+          # isolation: any page may `web_call` and `reflect` any agent in any canvas,
+          # and `watch` it: the canvas's own events (`frame`, `redraw`, `drop`) and a
+          # renderer's `agent.on` are the agent's emits.
           - id: canvas_ws
             handler_module: web_ws.tools
             ingress_rule: allow_all_ingress
+            can:
+              canvas_root: {call: [web_call, reflect, watch]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -168,7 +180,9 @@ agents:
             mcp_config_file: .mcp.json
             can:
               canvas_root: {create: {who: ["*"], what: "*"}}
-              user: {call: [import_subtree]}
+              user: {call: [export_subtree, import_subtree]}
+              # the root's own `export_subtree`
+              "@root": {call: [export_subtree]}
             agents:
               # THE PROJECT'S `.mcp.json`, in this bridge's own folder; the leg
               # reaches it by position.
@@ -192,8 +206,10 @@ agents:
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
-          # a cell's subtree out and in
-          user: {call: [export_subtree, import_subtree]}
+          # a cell's subtree out and in, and the person's questions for its chats
+          user: {call: [export_subtree, import_subtree, inquiry, inquiries]}
+          # the canvas `spawn` loads a set-up's tree
+          home: {call: [load_tree]}
         agents:
           # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage

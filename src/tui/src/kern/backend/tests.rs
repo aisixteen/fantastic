@@ -499,3 +499,26 @@ async fn the_state_survives_a_restart() {
     assert_eq!(s1["place"], json!({"x": 70.0, "y": 80.0, "w": 90.0, "h": 100.0, "hidden": false, "min": false, "max": false, "pin": true}), "{s}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The page's leg holds nothing but `web_call` on the canvas (spec §5): a `create` it asks
+/// for is the canvas's own work, under the canvas's own create line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_leg_with_only_web_call_creates_through_the_canvas() {
+    let (h, dir) = world("web-leg-create").await;
+    let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "leg", "handler_module": "plain.tools"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    fantastic_kernel::test_support::grant(&h.kernel, "leg", MAIN, json!({"call": ["web_call"]}));
+    let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": {"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}, "meta": {"x": 3, "y": 4}}}));
+    let r = fantastic_kernel::test_support::as_agent("leg", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
+    assert_eq!(r.get("error"), None, "{r}");
+    let p = until("by_leg placed", || place(&h, MAIN, "by_leg")).await;
+    assert_eq!((p.x, p.y), (3.0, 4.0));
+    // a frame control it asks for reaches every page as the canvas's own `frame` event
+    let mut rx = watcher(&h, MAIN).await;
+    let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": {"type": "min", "id": "by_leg"}}));
+    let r = fantastic_kernel::test_support::as_agent("leg", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
+    assert_eq!(r["place"]["min"], true, "{r}");
+    let f = next_where(&mut rx, follow::FRAME, |e| e["cell"]["id"] == "by_leg" && e["cell"]["place"]["min"] == true).await;
+    assert_eq!(f["cell"]["place"]["min"], true, "{f}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

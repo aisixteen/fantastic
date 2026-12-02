@@ -48,7 +48,7 @@ export function exactLine(argv: string[]): string {
 }
 
 export type Section = "host" | "coding" | "bundles";
-export type Icon = "ask" | "terminal" | "html" | "stream" | "agent" | "bundle" | "chat" | "tree" | "preview" | "backgrounds" | "tips" | "claude" | "codex" | "aider" | "opencode" | "fantastic" | "mcp" | "store";
+export type Icon = "ask" | "terminal" | "agent" | "bundle" | "chat" | "tree" | "preview" | "backgrounds" | "tips" | "claude" | "codex" | "aider" | "opencode" | "fantastic" | "mcp" | "store";
 
 export interface Tile {
   icon: Icon;
@@ -153,8 +153,6 @@ export function layout(counts: readonly number[], cols: number = COLS): Cell[] {
 const PATH: Record<Icon, string> = {
   ask: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
-  html: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 8.5h18M6 6.3h.01M8.5 6.3h.01"/>',
-  stream: '<path d="M4 6h16M4 10h11M4 14h14M4 18h8"/>',
   agent: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
   bundle: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><rect x="15" y="15" width="6" height="6" rx="1.5"/>',
   tree: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M12 9h5M12 13h5"/>',

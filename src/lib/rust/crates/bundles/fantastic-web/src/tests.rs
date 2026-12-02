@@ -2068,8 +2068,7 @@ async fn reflect_sentence_and_verbs_match_python() {
             "mount",
             "unmount",
             "fetch_file",
-            "request",
-            "web_call"
+            "request"
         ]
     );
     let verbs = reply["verbs"].as_object().expect("a verbs block");
@@ -3309,10 +3308,10 @@ mod route_order;
 #[path = "tests_duplicate_route.rs"]
 mod duplicate_route;
 
-/// The canvas socket: only `web_call`, sent as the opened canvas; watches as the
-/// canvas; `emit`/`state_subscribe`/`hello` dropped (`ws.rs` module doc).
-#[path = "tests_canvas_socket.rs"]
-mod canvas_socket;
+/// Any agent's page: one more socket on the leg, judged by the leg's lines; no
+/// host is special (`ws.rs` module doc).
+#[path = "tests_page_socket.rs"]
+mod page_socket;
 
 /// A raw body reaches its handler at the field the wire named (python's
 /// `_binary_path` / `X-Fantastic-Bytes-Field`), `paste_image` included.

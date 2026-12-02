@@ -1,0 +1,105 @@
+//! THE CANVAS KERNEL, IN THIS PROCESS: the app runs the chosen folder's kernel itself,
+//! linked from the fantastic crates (`fantastic_tui`'s embedder API): no `fantastic`
+//! subprocess, no CLI. The same seed, boot and stop the CLI's modes run.
+//!
+//! ```text
+//!   serve(folder) ──seed_dir_with · boot_kernel──▶ the `web` record's port ──▶ the canvas URL
+//!                 ──▶ the run file `<folder>/.fantastic/cli/canvas.yaml` {pid, port, url}
+//!   stop(served)  ──stop_kernel (bounded) ──▶ the run file removed
+//! ```
+//!
+//! One kernel per process (kernels are flat peers, never several in one process): the
+//! shell stops the one it holds before it serves another folder.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use fantastic_tui::fantastic_kernel::Kernel;
+
+use crate::open;
+
+/// The longest the kernel's orderly stop may take at a quit or a switch; past it, the
+/// process exit releases the lock.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// A folder whose canvas this process serves.
+pub struct Served {
+    /// The folder, as it was opened.
+    pub folder: PathBuf,
+    /// Its main canvas's page.
+    pub url: String,
+    kernel: Arc<Kernel>,
+}
+
+/// Seed `folder` when it is fresh (the stock tree), boot its kernel in this process
+/// (the `web` listener on the port its record holds, or a free one picked and
+/// recorded), and write its run file. A folder another kernel holds is refused with
+/// the lock error; every refusal names the folder.
+pub async fn serve(folder: &Path) -> Result<Served, String> {
+    let named = |e: String| format!("{}: {e}", folder.display());
+    let state = open::state_dir(folder);
+    fantastic_tui::seed_dir_with(&state, &[]).map_err(named)?;
+    let kernel = fantastic_tui::boot_kernel(&state, folder, &[], None, None)
+        .await
+        .map_err(named)?;
+    let url = match canvas_of(&kernel) {
+        Ok(u) => u,
+        Err(e) => {
+            fantastic_tui::stop_kernel(&kernel).await;
+            return Err(named(e));
+        }
+    };
+    Ok(Served {
+        folder: folder.to_path_buf(),
+        url,
+        kernel,
+    })
+}
+
+/// The canvas's page on the booted kernel, its run file written.
+fn canvas_of(kernel: &Kernel) -> Result<String, String> {
+    for id in open::CANVAS_AGENTS {
+        if !kernel.exists(id) {
+            return Err(format!("the canvas's `{id}` is not in the tree"));
+        }
+    }
+    let web = kernel
+        .resolve_target(open::WEB_ID)
+        .map(|a| a.record().meta)
+        .ok_or_else(|| format!("the `{}` record is not in the tree", open::WEB_ID))?;
+    let (url, port) = open::canvas_url(&web)?;
+    let state = kernel.state_dir()?;
+    write_run_file(&state, port, &url)?;
+    Ok(url)
+}
+
+/// The run file, written whole (a temporary file renamed over it).
+fn write_run_file(state: &Path, port: u16, url: &str) -> Result<(), String> {
+    let file = state.join(fantastic_home::RUN_FILE);
+    let tmp = file.with_extension("yaml.tmp");
+    let write = || -> std::io::Result<()> {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&tmp, open::run_text(std::process::id(), port, url))?;
+        std::fs::rename(&tmp, &file)
+    };
+    write().map_err(|e| format!("the run file {}: {e}", file.display()))
+}
+
+/// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), then
+/// remove its run file.
+pub async fn stop(served: Served) {
+    if tokio::time::timeout(STOP_GRACE, fantastic_tui::stop_kernel(&served.kernel))
+        .await
+        .is_err()
+    {
+        eprintln!(
+            "fantastic-app: the kernel of {} did not stop within {} s",
+            served.folder.display(),
+            STOP_GRACE.as_secs()
+        );
+    }
+    let _ = std::fs::remove_file(open::run_file(&served.folder));
+}

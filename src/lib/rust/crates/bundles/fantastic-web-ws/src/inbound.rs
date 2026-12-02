@@ -11,10 +11,6 @@
 //! The leg's `ingress_rule` has already judged the frame before the transport hands
 //! it in. These verbs are gated like any other: the transport's hand-in is the
 //! operator's (ungated); an agent calling them needs the grant on the leg like any verb.
-//!
-//! A CANVAS SOCKET's frames never come here: the transport sends its `web_call`s
-//! and watches as the opened canvas (`Kernel::call_as` / `Kernel::watch_as`), so the
-//! leg's own lines serve only the other sockets.
 
 use crate::verbs::{InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel};

@@ -1,6 +1,7 @@
 // sqlite_store's renderer (`export function mount(ctx)`): the SQLite files its
-// `query` may read, as (file, size) rows. It reads through its own `web_call`
-// (`reflect`) and reads again on the store's published writes.
+// `query` may read, as (file, size) rows. It reads the store's `reflect`
+// (`ctx.agent.reflect`, the kernel's own read) and reads again on the store's
+// published writes.
 const CSS = `
 .view{padding:16px 24px;color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}
 .view *{box-sizing:border-box}
@@ -69,8 +70,7 @@ export function mount(ctx) {
       return;
     }
     reading = true;
-    ctx.agent
-      .call({ type: "reflect" })
+    ctx.agent.reflect()
       .then(draw, () => draw(null))
       .then(() => {
         reading = false;

@@ -1,14 +1,18 @@
 //! AISIXTEEN FANTASTIC, the desktop app: a thin Tauri 2 shell, one window on a
-//! running canvas. Wiring only — no logic lives here, and it starts no canvas.
+//! canvas. It runs the chosen folder's canvas kernel IN ITS OWN PROCESS (linked from
+//! the fantastic crates; no subprocess, no CLI), its web on localhost, and the window
+//! opens that canvas's URL. Wiring only — no agentic logic lives here.
 //!
 //! ```text
 //!   args · runtime
 //!   └─ Tauri: setup (window, backdrop, SIGTERM, menu, the canvas to open) · run(on_event)
+//!      └─ on exit: the kernel's orderly stop
 //! ```
 //!
 //! ```text
 //!   args      argv → {fullscreen, target}
-//!   open      a folder (its run file) or a URL → the canvas URL
+//!   open      a folder's paths and canvas URL, a URL target, the run file's text
+//!   kernel    the folder's kernel in this process: serve, stop
 //!   intents   what the user opens → the window's canvas; the folder dialog
 //!   shell     the shell's state and its warnings
 //!   menu      the menu spec → native menus; a click → its intent
@@ -24,6 +28,7 @@ mod args;
 mod fatal;
 mod flag;
 mod intents;
+mod kernel;
 mod menu;
 mod open;
 mod page;
@@ -85,7 +90,8 @@ fn die(code: u8, text: &str) -> ExitCode {
 
 /// On the main thread: the window and its backdrop, SIGTERM, the menu, then
 /// the canvas: the argument's, or (with none, outside fullscreen mode) a folder
-/// the user picks; a cancel with no canvas shown quits.
+/// the user picks; a cancel with no canvas shown quits. A folder's kernel boots
+/// on the runtime, off the main thread.
 fn setup(app: &mut App, args: Args, backdrop: Backdrop) {
     let handle = app.handle().clone();
     if let Err(e) = window(&handle, &args, backdrop) {
@@ -102,9 +108,11 @@ fn setup(app: &mut App, args: Args, backdrop: Backdrop) {
     eprintln!("fantastic-app: the backdrop: {}", backdrop.name());
     match args.target {
         Some(target) => {
-            if let Err(e) = intents::open(&handle, &target) {
-                fatal(&handle, &e);
-            }
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = intents::open(&handle, &target).await {
+                    fatal(&handle, &e);
+                }
+            });
         }
         None if args.fullscreen => fatal(&handle, "nothing to open: give a folder or a canvas URL"),
         None => {
@@ -114,7 +122,7 @@ fn setup(app: &mut App, args: Args, backdrop: Backdrop) {
                     Ok(None) if shell::shell(&handle).canvases().is_empty() => handle.exit(0),
                     Ok(None) => {}
                     Ok(Some(folder)) => {
-                        if let Err(e) = intents::open(&handle, &open::Target::Folder(folder)) {
+                        if let Err(e) = intents::open(&handle, &open::Target::Folder(folder)).await {
                             fatal(&handle, &e);
                         }
                     }
@@ -156,6 +164,9 @@ fn on_event(app: &AppHandle, event: RunEvent) {
     }
     match &event {
         RunEvent::MenuEvent(e) => menu::clicked(app, e.id().as_ref()),
+        // THE QUIT (SIGTERM, the last window closed, a failure): the kernel's orderly
+        // stop, before the process ends.
+        RunEvent::Exit => tauri::async_runtime::block_on(intents::close(app)),
         RunEvent::WindowEvent {
             event: WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }),
             ..

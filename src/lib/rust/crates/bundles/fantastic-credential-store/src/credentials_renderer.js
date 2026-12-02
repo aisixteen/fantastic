@@ -1,6 +1,7 @@
 // credential_store's renderer (`export function mount(ctx)`): ref NAMES, hosts, field
 // NAMES and who may use the store. NEVER A VALUE: its `web_call` answers `list`
-// (metadata only) and `reflect` (the grants), never `get`; the model below keeps three
+// (metadata only), the grants come from its plain `reflect` (`ctx.agent.reflect`),
+// never `get`; the model below keeps three
 // whitelisted things per ref, so nothing else of a reply can reach a row.
 // THE READ-ONLY VIEW BODY (one copy per renderer: a renderer is one module, no
 // imports): a header with ⟳, rows drawn as TEXT (never markup), and the agent's
@@ -152,7 +153,7 @@ export function mount(ctx) {
     // a ref stored or forgotten — the store publishes the ref's name, never a value
     events: ["stored", "forgotten"],
     async load(call) {
-      const [list, reflect] = await Promise.all([call({ type: "list" }), call({ type: "reflect" })]);
+      const [list, reflect] = await Promise.all([call({ type: "list" }), ctx.agent.reflect()]);
       return { list, reflect };
     },
     shape: (d) => credentialRows(credentialsState(d.list), grantsOf(d.reflect)),

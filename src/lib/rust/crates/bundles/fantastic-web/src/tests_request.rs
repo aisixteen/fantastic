@@ -441,26 +441,22 @@ async fn reflect_carries_the_allowlist_the_ref_name_the_recent_rows_and_the_view
     assert_eq!(rows[0]["host"], json!(format!("127.0.0.1:{port}")));
     assert_eq!(rows[1]["status"], json!(200));
     assert!(!r.to_string().contains(KEY), "{r}");
-    // the renderer's read is the same reflect, through `web_call`
-    let w = op(&k, "w_refl", json!({"type": "web_call", "payload": {"type": "reflect"}})).await.result;
-    assert_eq!(w["request_allow"], r["request_allow"], "{w}");
-    assert_eq!(w["request_credentials"], r["request_credentials"], "{w}");
-    assert_eq!(w["recent_requests"], r["recent_requests"], "{w}");
-    assert!(!w.to_string().contains(KEY), "{w}");
 }
 
-/// THE WEB SIDE: the host declares its renderer, and its `web_call` answers only
-/// the types the renderer asks.
+/// THE WEB SIDE: the host declares its renderer, which reads the host's plain
+/// `reflect` (`ctx.agent.reflect`); it asks no web method, so the host answers no
+/// `web_call`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_renderer_is_declared_and_web_call_refuses_an_unknown_type() {
+async fn the_renderer_is_declared_and_reads_the_plain_reflect() {
     let src = fantastic_kernel::bundle::Handler::renderer(&crate::WebBundle, &serde_json::Map::new())
         .expect("a renderer");
     assert!(src.contains("export function mount(ctx)"));
+    assert!(src.contains("ctx.agent.reflect()"), "{src}");
+    assert!(!src.contains("ctx.agent.call("), "{src}");
     let port = server().await;
     let k = world_named("w_web", &[base(port)], &format!("127.0.0.1:{port}")).await;
-    let r = op(&k, "w_web", json!({"type": "web_call", "payload": {"type": "request"}})).await.result;
+    let r = op(&k, "w_web", json!({"type": "web_call", "payload": {"type": "reflect"}})).await.result;
     assert_eq!(r["reason"], json!("unhandled"), "{r}");
-    assert!(r["hint"].as_str().unwrap_or_default().contains("reflect"), "{r}");
 }
 
 /// THE AGENT PUBLISHES EACH REQUEST IT SERVES (`request_served` on its own inbox), the

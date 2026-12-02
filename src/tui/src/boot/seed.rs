@@ -326,7 +326,7 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
-            (USER, None, json!({"credentials": {"call": ["get"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -341,13 +341,22 @@ mod tests {
                 json!({
                     "canvas_root": star.clone(),
                     "static_files": {"call": ["read", "list"]},
-                    "user": {"call": ["import_subtree"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
+                    ROOT_ID: {"call": ["export_subtree"]},
                 }),
             ),
-            // the canvas socket acts as the opened canvas: its leg holds no line
-            ("canvas_ws", Some("web"), none.clone()),
+            // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
+            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-            ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
+            (
+                "mcp",
+                Some("web"),
+                json!({
+                    "canvas_root": star.clone(),
+                    "user": {"call": ["export_subtree", "import_subtree"]},
+                    ROOT_ID: {"call": ["export_subtree"]},
+                }),
+            ),
             ("mcp_config", Some("mcp"), none.clone()),
             (
                 "canvas_root",
@@ -357,7 +366,8 @@ mod tests {
                     "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
-                    "user": {"call": ["export_subtree", "import_subtree"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries"]},
+                    "home": {"call": ["load_tree"]},
                 }),
             ),
             (
@@ -456,11 +466,12 @@ mod tests {
     }
 
     #[test]
-    fn the_human_holds_only_the_key_line_of_the_cap_chain() {
+    fn the_human_holds_only_the_cap_chain_lines() {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}}));
+        // the key line, and the cap of mcp's reach to the root's export_subtree
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

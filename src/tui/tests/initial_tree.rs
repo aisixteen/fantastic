@@ -25,7 +25,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let rows: Vec<(&str, Option<&str>, Value)> = vec![
         (DEFAULT_ROOT_ID, None, none.clone()),
         ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),
@@ -40,13 +40,22 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             json!({
                 "canvas_root": star.clone(),
                 "static_files": {"call": ["read", "list"]},
-                "user": {"call": ["import_subtree"]},
+                "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
+                DEFAULT_ROOT_ID: {"call": ["export_subtree"]},
             }),
         ),
-        // the page's leg holds no line: a page socket acts as its canvas
-        ("canvas_ws", Some("web"), none.clone()),
+        // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
+        ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
         ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-        ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
+        (
+            "mcp",
+            Some("web"),
+            json!({
+                "canvas_root": star.clone(),
+                "user": {"call": ["export_subtree", "import_subtree"]},
+                DEFAULT_ROOT_ID: {"call": ["export_subtree"]},
+            }),
+        ),
         ("mcp_config", Some("mcp"), none.clone()),
         (
             "canvas_root",
@@ -56,7 +65,8 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
-                "user": {"call": ["export_subtree", "import_subtree"]},
+                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries"]},
+                "home": {"call": ["load_tree"]},
             }),
         ),
         (

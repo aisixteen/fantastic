@@ -1,4 +1,5 @@
-//! THE INSTALLER SMOKE: an INSTALLED desktop app opens a canvas its bundled CLI serves.
+//! THE INSTALLER SMOKE: an INSTALLED desktop app serves a folder's canvas in its own
+//! process and opens it.
 //! `installers.yml`'s verify jobs run it on every OS, on a fresh runner (and in
 //! `debian:trixie-slim`).
 //!
@@ -6,32 +7,29 @@
 //!
 //! The folder `<root>/alpha` is appended to the command, and everything runs with
 //! `FANTASTIC_HOME=<root>/home`. The command may wrap the app (`xvfb-run -a`): its last
-//! word that is not an option is the app, found on `PATH` when it is a bare name, and the
-//! bundled CLI (`fantastic[.exe]`) sits beside it.
+//! word that is not an option is the app, found on `PATH` when it is a bare name.
 //!
-//! 1. The bundled CLI starts alpha's canvas (`fantastic canvas`): within 60 s
-//!    `alpha/.fantastic/cli/canvas.yaml` names a live pid whose `url` answers 200.
-//! 2. The app, launched on alpha, announces that canvas on stderr
-//!    (`fantastic-app: the canvas: <url>`, the run file's url) within 60 s.
-//! 3. The app stops. macOS and Linux: SIGTERM, the orderly quit, so it is gone within
+//! 1. The app, launched on alpha, announces its canvas on stderr
+//!    (`fantastic-app: the canvas: <url>`) within 60 s; alpha's run file
+//!    (`alpha/.fantastic/cli/canvas.yaml`) names the app's own pid (no subprocess) and that
+//!    url, which answers 200.
+//! 2. The app stops. macOS and Linux: SIGTERM, the orderly quit, so it is gone within
 //!    20 s. Windows: TerminateProcess (`Stop-Process`'s), and the pid must be gone within
 //!    10 s.
-//! 4. The canvas is still alive and answers; then it is stopped.
+//! 3. The canvas stopped with the app: its url no longer answers, and after the orderly
+//!    quit the run file is gone.
 //!
-//! Prints `SMOKE: PASS` or `SMOKE: FAIL: <why>` (exit 1). A failure also prints the tail of
-//! the canvas's log, the `fantastic*` files beside the app's executable, and the app's
-//! own output.
+//! Prints `SMOKE: PASS` or `SMOKE: FAIL: <why>` (exit 1). A failure also prints the
+//! `fantastic*` files beside the app's executable and the app's own output.
 
-use super::{http_ok, need, pid_alive, start_canvas, until};
+use super::{need, pid_alive, served, stopped, until};
 use crate::browser::host_proc::Proc;
 use crate::Result;
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::process::Command;
 
 const WINDOWS: bool = cfg!(windows);
-const EXE: &str = if WINDOWS { ".exe" } else { "" };
 
 fn say(msg: &str) {
     println!("[smoke] {msg}");
@@ -74,10 +72,7 @@ fn app_pid(launched: u32, app: &Path) -> u32 {
 }
 
 /// What a failed smoke prints.
-fn diagnose(canvas_log: &Path, app: Option<&Path>) {
-    println!("--- the canvas's log (tail) ---");
-    let t = last_chars(&String::from_utf8_lossy(&std::fs::read(canvas_log).unwrap_or_default()), 3000);
-    println!("{}", if t.is_empty() { "(empty)" } else { &t });
+fn diagnose(app: Option<&Path>) {
     if let Some(exe) = app {
         println!("--- fantastic* beside {} ---", exe.display());
         let mut files: Vec<PathBuf> = exe
@@ -97,21 +92,12 @@ fn announced(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("fantastic-app: the canvas: ")).map(|u| u.trim().to_string())
 }
 
-async fn steps(root: &Path, command: &[String], app: &Path, log: &Path, canvas: &mut Option<Proc>) -> Result<()> {
+async fn steps(root: &Path, command: &[String], app: &Path, log: &Path) -> Result<()> {
     let home = root.join("home");
     let alpha = root.join("alpha");
     std::fs::create_dir_all(&alpha)?;
-    let cli = app.parent().unwrap_or(Path::new(".")).join(format!("fantastic{EXE}"));
-    need(cli.is_file(), format!("no fantastic{EXE} beside {}", app.display()))?;
 
-    say("1. the bundled CLI starts alpha's canvas");
-    let (p, run) = start_canvas(&cli, &alpha, &home, &root.join("canvas.log")).await?;
-    *canvas = Some(p);
-    let canvas_pid = run.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
-    let canvas_url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
-    say(&format!("   canvas pid {canvas_pid}, {canvas_url}"));
-
-    say(&format!("2. launch: {} {}; the app announces the canvas", command.join(" "), alpha.display()));
+    say(&format!("1. launch: {} {}; the app serves alpha's canvas in its own process and announces it", command.join(" "), alpha.display()));
     let out = std::fs::File::create(log)?;
     let mut c = Command::new(&command[0]);
     c.args(&command[1..]).arg(&alpha).env("FANTASTIC_HOME", &home).stdout(out.try_clone()?).stderr(out);
@@ -130,38 +116,35 @@ async fn steps(root: &Path, command: &[String], app: &Path, log: &Path, canvas: 
             60.0,
         )
         .await?;
-        need(url == canvas_url, format!("the app opened {url}, the run file says {canvas_url}"))?;
         let launched_pid = launched.pid();
         let app_pid = app_pid(launched_pid, app);
         say(&format!("   app pid {app_pid}"));
+        let run = served(&alpha, app_pid).await?;
+        let canvas_url = run.get("url").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        need(url == canvas_url, format!("the app opened {url}, the run file says {canvas_url}"))?;
         let gone = |launched: &mut Proc| if app_pid == launched_pid { launched.exited().is_some() } else { !pid_alive(app_pid) };
         if WINDOWS {
-            say("3. Stop-Process the app (TerminateProcess): gone within 10 s");
+            say("2. Stop-Process the app (TerminateProcess): gone within 10 s");
             let st = Command::new("taskkill").args(["/PID", &app_pid.to_string(), "/F"]).output().await?;
             need(st.status.success(), format!("taskkill {app_pid}: {}", String::from_utf8_lossy(&st.stderr).trim()))?;
             wait_gone(&mut launched, gone, 10.0).await?;
         } else {
-            say("3. SIGTERM, the orderly quit: the app gone within 20 s");
+            say("2. SIGTERM, the orderly quit: the app gone within 20 s");
             crate::oslayer::stop_one(app_pid);
             wait_gone(&mut launched, gone, 20.0).await?;
         }
         let code = launched.wait(20.0).await.ok_or_else(|| format!("the launch command {} outlived the app by 20 s", command[0]))?;
         say(&format!("   the launch command exited {code}"));
-        Ok::<(), crate::Error>(())
+        Ok::<_, crate::Error>(run)
     }
     .await;
     if launched.exited().is_none() {
         crate::oslayer::kill_one(launched.pid());
     }
-    r?;
+    let run = r?;
 
-    say("4. the canvas outlives the app, then stops");
-    need(pid_alive(canvas_pid), format!("the canvas {canvas_pid} died with the app"))?;
-    need(http_ok(&canvas_url).await, format!("the canvas {canvas_url} stopped answering after the app"))?;
-    if let Some(mut p) = canvas.take() {
-        p.stop().await;
-    }
-    until("the canvas gone", || async { Ok((!pid_alive(canvas_pid)).then_some(())) }, 20.0).await
+    say("3. the canvas stopped with the app");
+    stopped(&alpha, &run, !WINDOWS).await
 }
 
 async fn wait_gone(launched: &mut Proc, gone: impl Fn(&mut Proc) -> bool, secs: f64) -> Result<()> {
@@ -177,13 +160,9 @@ async fn wait_gone(launched: &mut Proc, gone: impl Fn(&mut Proc) -> bool, secs: 
 
 async fn smoke(root: &Path, command: &[String], log: &Path) -> Result<()> {
     let app = app_of(command).ok_or("the command names no app")?;
-    let mut canvas: Option<Proc> = None;
-    let res = steps(root, command, &app, log, &mut canvas).await;
+    let res = steps(root, command, &app, log).await;
     if res.is_err() {
-        diagnose(&root.join("canvas.log"), Some(&app));
-    }
-    if let Some(mut p) = canvas {
-        p.stop().await;
+        diagnose(Some(&app));
     }
     res
 }
@@ -283,18 +262,5 @@ mod tests {
     fn the_announced_canvas_is_read_from_the_output() {
         assert_eq!(announced("noise\nfantastic-app: the canvas: http://127.0.0.1:9/x \n").as_deref(), Some("http://127.0.0.1:9/x"));
         assert_eq!(announced("fantastic-app: the backdrop: none"), None);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_missing_cli_beside_the_app_fails_naming_it() {
-        let d = crate::oslayer::mkdtemp("e2e-unit-smoke-").unwrap();
-        let root = d.join("r");
-        std::fs::create_dir_all(&root).unwrap();
-        let log = root.join("app.log");
-        let app = d.join("bin").join("fantastic-app");
-        let e = smoke(&root, &[app.display().to_string()], &log).await.unwrap_err().to_string();
-        assert!(e.contains("no fantastic beside"), "{e}");
-        let _ = std::fs::remove_dir_all(d);
     }
 }

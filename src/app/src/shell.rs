@@ -1,5 +1,6 @@
 //! THE SHELL'S STATE, managed by Tauri: the canvases the window may show, the
-//! applied menu, the one failure; and the warning every refusal shows.
+//! folder whose kernel this process runs, the applied menu, the one failure; and
+//! the warning every refusal shows.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+use crate::kernel::Served;
 use crate::menu;
 
 /// Every dialog's title, and the window's.
@@ -20,6 +22,9 @@ pub struct Shell {
     pub fullscreen: bool,
     /// The canvas URLs the window opened: their origins it may show.
     canvases: Mutex<Vec<Url>>,
+    /// The one kernel this process runs, while it serves a folder. Async: a switch
+    /// stops it and boots the next one under the lock, so opens never overlap.
+    pub(crate) served: tokio::sync::Mutex<Option<Served>>,
     failed: AtomicBool,
     pub(crate) menu: menu::Applied,
 }
@@ -29,6 +34,7 @@ impl Shell {
         Shell {
             fullscreen,
             canvases: Mutex::new(Vec::new()),
+            served: tokio::sync::Mutex::new(None),
             failed: AtomicBool::new(false),
             menu: menu::Applied::default(),
         }

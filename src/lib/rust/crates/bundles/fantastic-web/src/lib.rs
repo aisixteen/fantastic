@@ -26,8 +26,6 @@
 //! - `mount` / `unmount` → (re)mount one child's declared routes
 //! - `fetch_file` → one `read_stream` chunk of an agent's file, read AS THIS HOST
 //!   — the file route hands each browser fetch here
-//! - `web_call` → its renderer's way in (`request_renderer.js`, [`Handler::renderer`]):
-//!   `payload.type` `reflect` answers the reflect; any other type is refused
 //!
 //! IDENTITY: the HTTP server is the TRANSPORT — its request tasks run outside
 //! every dispatch, so a request is the operator. The file route never reads as
@@ -163,12 +161,6 @@ async fn serve(
                 None => (Some(Value::Null), None),
             });
         }
-        // THE WEB SIDE: each type the renderer asks is the verb it names, served
-        // by that verb's own handler (a deferred reflect settles this call)
-        verbs::Call::WebCall(a) => match a.payload.r#type.as_str() {
-            "reflect" => reflect_reply(agent_id, kernel).await,
-            other => fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), other, &WEB_TYPES),
-        },
     };
     Ok((Some(reply), None))
 }
@@ -338,9 +330,6 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 /// allowlist, the credential ref per host and the recent requests. It re-reads on
 /// the agent's `request_served` event (`ctx.agent.on`).
 const REQUEST_RENDERER: &str = include_str!("request_renderer.js");
-
-/// The `payload.type`s its `web_call` answers: the renderer's reads.
-pub const WEB_TYPES: [&str; 1] = ["reflect"];
 
 /// python `_browser_reachable` — which agents a browser could actually fetch
 /// through this host, RIGHT NOW. Asks the REAL gate (the kernel's own check of

@@ -28,12 +28,11 @@ async fn as_agent(kernel: &Arc<Kernel>, who: &AgentId, target: &str, payload: Va
 }
 
 #[tokio::test]
-async fn web_call_reflect_history_rows_status_answer_like_their_verbs() {
+async fn web_call_history_rows_status_answer_like_their_verbs() {
     let tmp = TempDir::new().unwrap();
     // no message sent: nothing runs, so each read answers the same twice
     let (kernel, chat) = mk_kernel(&tmp, "web_reads").await;
     for p in [
-        json!({"type": "reflect"}),
         json!({"type": "history"}),
         json!({"type": "history", "after": 0}),
         json!({"type": "rows", "limit": 200}),
@@ -123,7 +122,7 @@ async fn web_call_answer_inquiry_from_the_chat_itself_is_refused() {
 async fn web_call_unknown_type_is_refused() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) = mk_kernel(&tmp, "web_unknown").await;
-    for ty in ["fork", "web_call", "embed", "context_forget"] {
+    for ty in ["fork", "web_call", "embed", "context_forget", "reflect"] {
         let r = web(&kernel, &chat, json!({"type": ty})).await;
         assert_eq!(r["reason"], json!("unhandled"), "{ty}: {r}");
         for known in crate::web::known() {

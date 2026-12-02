@@ -1,10 +1,9 @@
 //! macOS: WKWebView, Liquid Glass (26+) or vibrancy behind a transparent
 //! webview, a transparent title bar, folders from Finder and the Dock, SIGTERM.
 //!
-//! The canvas sidecar is `Contents/MacOS/fantastic`. The minimum is macOS 14.
+//! The canvas kernel runs in the app's own process. The minimum is macOS 14.
 //! ATS does not apply to `127.0.0.1`, and a loopback listener raises no firewall
-//! prompt. A Finder-launched app has a minimal `PATH`; the library starts
-//! canvases with the login shell's environment.
+//! prompt.
 
 use std::path::PathBuf;
 

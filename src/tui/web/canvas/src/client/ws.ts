@@ -1,11 +1,12 @@
 import { decodeFrame, encodeFrame } from "./frame.ts";
 import type { Envelope } from "./frame.ts";
 
-// THE PAGE'S ONE SOCKET to the opened canvas: `ws://<host>/<canvas>/ws`. The
-// socket's host IS the opened canvas; the server sends every call onward AS that
-// canvas and refuses anything but `web_call` (canvas_spec §5, waves §1.2).
+// THE PAGE'S ONE SOCKET to the opened canvas: `ws://<host>/<canvas>/ws`. The page
+// sends two verbs only: `web_call` (a renderer's and the frame's calls) and the
+// kernel's plain `reflect` (read once per renderer, handed in as `ctx.reflect`).
 //
 //   C→S {type:"call", target, payload:{type:"web_call", payload:{type,…}}, id}
+//   C→S {type:"call", target, payload:{type:"reflect", …flags}, id}
 //   S→C {type:"reply", id, data}            data = the ACK {pid, status:"accepted"},
 //                                            or a refusal at launch (the whole answer)
 //   S→C {type:"event", payload:{type:"settle", re:id, status, data}}   the result
@@ -177,11 +178,21 @@ export class Ws {
   /** `web_call` on `target` with `payload` ({type, …}): the settle's data, or the
    *  refusal the launch answered. Never rejects. */
   call(target: string, payload: Record<string, unknown>): Promise<Answer> {
+    return this.sendCall(target, { type: "web_call", payload });
+  }
+
+  /** The kernel's own `reflect` of `target` (not a web method): what the page hands a
+   *  renderer as `ctx.reflect`. `args` are the reflect's own flags. Never rejects. */
+  reflect(target: string, args: Record<string, unknown> = {}): Promise<Answer> {
+    return this.sendCall(target, { ...args, type: "reflect" });
+  }
+
+  private sendCall(target: string, payload: Record<string, unknown>): Promise<Answer> {
     const id = `c${this.nonce}_${++this.n}`;
     return new Promise<Answer>((resolve) => {
       this.pending.set(id, resolve);
       try {
-        this.send({ type: "call", target, payload: { type: "web_call", payload }, id });
+        this.send({ type: "call", target, payload, id });
       } catch (e) {
         this.pending.delete(id);
         resolve({ error: (e as Error).message, reason: "transport_error" });

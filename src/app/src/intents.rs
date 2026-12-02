@@ -7,21 +7,26 @@
 //!   · ⌘O / Open Folder (the menu) ──▶ open (a refusal is a warning)
 //! ```
 //!
-//! One window shows one canvas: a later folder replaces the canvas shown, and of
-//! several folders handed at once the first is opened.
+//! One window shows one canvas: a later folder replaces the canvas shown (its kernel
+//! stops, the new folder's boots, in this process), and of several folders handed at
+//! once the first is opened.
 
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::kernel;
 use crate::open::{self, Target};
 use crate::shell::{self, WINDOW};
 
-/// Show `target`'s canvas in the window: its URL (`open::url_of`), admitted by
-/// the navigation filter, then navigated to.
-pub fn open(app: &AppHandle, target: &Target) -> Result<(), String> {
-    let url = open::url_of(target)?;
+/// Show `target`'s canvas in the window: a folder's, served by this process
+/// ([`serve`]), or a URL as it is; admitted by the navigation filter, then navigated to.
+pub async fn open(app: &AppHandle, target: &Target) -> Result<(), String> {
+    let url = match target {
+        Target::Url(url) => open::url_target(url)?,
+        Target::Folder(folder) => serve(app, folder).await?,
+    };
     let parsed = Url::parse(&url).map_err(|e| format!("{url}: {e}"))?;
     let w = app
         .get_webview_window(WINDOW)
@@ -32,14 +37,45 @@ pub fn open(app: &AppHandle, target: &Target) -> Result<(), String> {
     Ok(())
 }
 
+/// `folder`'s canvas URL, its kernel running in this process: the one already served
+/// when it is that folder; else the held kernel stops and `folder`'s boots. Not a
+/// folder is refused before anything stops.
+async fn serve(app: &AppHandle, folder: &std::path::Path) -> Result<String, String> {
+    let folder = open::folder_of(folder)?;
+    let shell = shell::shell(app);
+    let mut held = shell.served.lock().await;
+    if let Some(s) = held.as_ref().filter(|s| s.folder == folder) {
+        return Ok(s.url.clone());
+    }
+    if let Some(old) = held.take() {
+        kernel::stop(old).await;
+    }
+    let served = kernel::serve(&folder).await?;
+    let url = served.url.clone();
+    *held = Some(served);
+    Ok(url)
+}
+
+/// At the app's exit: stop the kernel this process runs, if any.
+pub async fn close(app: &AppHandle) {
+    let shell = shell::shell(app);
+    let held = shell.served.lock().await.take();
+    if let Some(s) = held {
+        kernel::stop(s).await;
+    }
+}
+
 /// The first of `paths` the OS handed the app; a refusal is a warning.
 pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) {
     let Some(first) = paths.into_iter().next() else {
         return;
     };
-    if let Err(e) = open(app, &Target::Folder(first)) {
-        shell::warn(app, &e);
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = open(&app, &Target::Folder(first)).await {
+            shell::warn(&app, &e);
+        }
+    });
 }
 
 /// Ask the user for one folder with the OS's own dialog (GTK 3's on Linux, in

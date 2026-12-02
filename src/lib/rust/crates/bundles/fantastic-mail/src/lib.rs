@@ -61,8 +61,9 @@ const RECENT: usize = 20;
 /// mailboxes' unseen counts, the sends waiting for the person and the recent sends; it
 /// re-reads on what the agent publishes (`ctx.agent.on`).
 const RENDERER: &str = include_str!("mail_renderer.js");
-/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
-pub const WEB_TYPES: [&str; 3] = ["reflect", "list", "inquiries"];
+/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it
+/// names. Its `reflect` is the plain one (`ctx.agent.reflect`), not a web method.
+pub const WEB_TYPES: [&str; 2] = ["list", "inquiries"];
 
 /// A renderer's `web_call` as the agent's own verb ([`WEB_TYPES`]), parsed and checked
 /// as any call to it is; any other type is refused (`unknown_web`).

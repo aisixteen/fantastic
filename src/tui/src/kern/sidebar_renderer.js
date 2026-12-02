@@ -1,8 +1,9 @@
 // THE SIDEBAR'S RENDERER (`sidebar.tools`): the canvas's left column — the kernels, the agent tree
 // with each chat's state, what waits for the person, and the project's files. A plain ES module the
 // page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives in the frame's
-// shadow root (`ctx.root`), inside `ctx.body`. It reaches the sidebar only through the sidebar's
-// `web_call` (`ctx.agent.call`): `reflect`, `tree` and `chats` (the kernel's reflect), `inquiries`
+// shadow root (`ctx.root`), inside `ctx.body`. It reads the sidebar's own state with its plain
+// `reflect` (`ctx.agent.reflect`), and the rest through the sidebar's
+// `web_call` (`ctx.agent.call`): `tree` and `chats` (the kernel's reflect), `inquiries`
 // (the person's open questions), `list`, `watch_path` and `unwatch_path` (the project's files),
 // which the sidebar sends on as itself. It hears the sidebar's events with `ctx.agent.on` and talks
 // to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
@@ -687,7 +688,7 @@ export function mount(ctx) {
   }
   // the chats' call phases and latest lines now, as the sidebar agent holds them
   function readPhases() {
-    return call({ type: "reflect" }).then(function (r) {
+    return ctx.agent.reflect().then(function (r) {
       if (failed(r)) return;
       if (r.phases && typeof r.phases === "object") st.status = r.phases;
       if (r.line_summaries && typeof r.line_summaries === "object") st.lines = r.line_summaries;

@@ -1,9 +1,10 @@
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. A plain
 // ES module the page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives
-// in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reaches the chat only through
-// the chat's `web_call` (`ctx.agent.call`): the chat's own verbs (reflect, history, rows, status,
-// send, stop, context_clear) and the questions it asked the person (inquiries, answer_inquiry),
-// which the chat sends on to `user` as itself. It hears the chat's events with `ctx.agent.on`.
+// in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reads the chat's plain
+// `reflect` (`ctx.agent.reflect`) and reaches the chat otherwise only through the chat's
+// `web_call` (`ctx.agent.call`): the chat's own verbs (history, rows, status, send, stop,
+// context_clear) and the questions it asked the person (inquiries, answer_inquiry), which the
+// chat sends on to `user` as itself. It hears the chat's events with `ctx.agent.on`.
 // An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
 
 var STYLE = `
@@ -792,7 +793,7 @@ export function mount(ctx) {
   // BOOT: head, history, live snapshot, then the watch
   async function boot() {
     off = ctx.agent.on(onEvent);
-    var rf = await call({ type: "reflect" });
+    var rf = await ctx.agent.reflect();
     title = s(rf, "display_name") || s(rf, "id") || AGENT;
     var ln = o(rf, "line_summary");
     if (typeof ln.text === "string" && typeof ln.ts === "number") { curLine = { text: ln.text, ts: ln.ts }; drawState(); }

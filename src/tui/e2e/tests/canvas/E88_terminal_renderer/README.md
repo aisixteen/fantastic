@@ -7,8 +7,7 @@ it is known by the webview: by the shell's flag
 (`__FANTASTIC_SHELL__.webview`), or else by the user agent. The canvas's
 `web_call terminal_renderer {value: auto | webgl | dom}` switches them live; the
 choice is the canvas state's `terminal_renderer`, and what draws (`in_use`) is each
-frame body's `dataset.renderer`. The `why` of each answer is open point O10 (kept
-here as written, read from the canvas's answer).
+frame body's `dataset.renderer`. No check reads a `why`.
 
 Seeded: 4 terminals, each an exec agent placed under the canvas (E65's `seeds(4)`),
 its login shell started by the operator, each running E65's `ticker.py` through its
@@ -26,8 +25,7 @@ rAF frame-rate sample, for information.
 
 CHROME LANE (every OS, `rig.page(1400, 900)`):
 
-1. `terminal_renderer` with no name answers `in_use: webgl` and a `why`
-   starting `auto: not WebKitGTK`; every terminal frame body has
+1. `terminal_renderer` with no name answers `in_use: webgl`; every terminal frame body has
    `dataset.renderer === "webgl"`;
 2. measure → `chrome/webgl`;
 3. `window.__rProbe = 1`; `terminal_renderer {name: dom}` → within 5 s every
@@ -39,17 +37,15 @@ CHROME LANE (every OS, `rig.page(1400, 900)`):
    view's `agent.yaml` holds `terminal_renderer: auto`;
 6. THE FLAG PATH: `Page.addScriptToEvaluateOnNewDocument` sets
    `__FANTASTIC_SHELL__ = {name: probe, os: linux, webview: webkitgtk,
-   backdrop: web}`, the page opens again → `auto` answers `in_use: dom`,
-   `why: auto: the shell's webview is webkitgtk`, and the terminals draw with
-   DOM.
+   backdrop: web}`, the page opens again → `auto` answers `in_use: dom`, and the
+   terminals draw with DOM.
 
 WEBKITGTK LANE (Linux only, and required there; run after the Chrome page is
 closed): a real WebKitGTK webview, driven through WebKitWebDriver (MiniBrowser) under xvfb. With no WebKitWebDriver the probe FAILS naming what to install. On macOS and Windows the lane is
 not run, and `info` says so.
 
-7. the page with no flag → `auto` answers `in_use: dom`, `why: auto: the user
-   agent is WebKitGTK's`; the terminals are `dom` (`info.webkitgtk_ua` is the
-   user agent);
+7. the page with no flag → `auto` answers `in_use: dom`; the terminals are `dom`
+   (`info.webkitgtk_ua` is the user agent);
 8. measure → `webkitgtk/dom` (= auto);
 9. `terminal_renderer {name: webgl}` → measure → `webkitgtk/webgl` (information
    only); then `auto` again.

@@ -5,9 +5,6 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// The web side: its renderer's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
-
 /// Build the host on the record's `port` (required), mount every child's surface, then start listening. Idempotent. Returns {running, surfaces}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -87,5 +84,4 @@ fantastic_kernel::verbs! {
     "unmount" => Unmount,
     "fetch_file" => FetchFile,
     "request" => Request,
-    "web_call" => WebCall,
 }

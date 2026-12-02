@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Renderers } from "../src/client/renderers.ts";
-import type { Calls, PageServices, RendererCtx } from "../src/client/renderers.ts";
+import { Renderers, measure } from "../src/client/renderers.ts";
+import type { Calls, GlFn, PageServices, RendererCtx } from "../src/client/renderers.ts";
 import { Bus } from "../src/client/bus.ts";
 
 // THE RENDERER MOUNT (waves §1.5): the renderer gets a shadow root on the frame body and
 // its ctx; a `redraw` swaps the module in place (the old unmount runs, the root stays);
-// no renderer shows the agent's name; `ctx.agent.call` is web_call on the agent.
+// no renderer shows the agent's name; `ctx.agent.call` is web_call on the agent; the
+// agent's plain `reflect` comes in as `ctx.reflect`; `ctx.fit` measures the body and
+// asks the canvas to `move` the frame to that size; `ctx.page.gl` takes a gl source.
 
 // a DOM just big enough: elements with children, classes, text and one shadow root
 class Root {
@@ -25,12 +27,40 @@ class Root {
     return this.children.find((c) => c.className === cls);
   }
 }
+// what a body draws, for `measure`: its width when nothing wraps, the narrowest it can
+// be, and its height at a given width
+interface Natural {
+  w: number;
+  minW: number;
+  h: (width: number) => number;
+}
+const px = (v: string | undefined): number => parseFloat(v ?? "") || 0;
 class El {
   readonly tagName: string;
   className = "";
   textContent = "";
   children: El[] = [];
   shadowRoot: Root | null = null;
+  style: Record<string, string> = {};
+  natural: Natural = { w: 0, minW: 0, h: () => 0 };
+  get offsetWidth(): number {
+    return this.style["width"] === "max-content" ? this.natural.w : px(this.style["width"]);
+  }
+  get offsetHeight(): number {
+    return this.style["height"] === "auto" ? this.natural.h(this.offsetWidth) : px(this.style["height"]);
+  }
+  get clientWidth(): number {
+    return this.offsetWidth;
+  }
+  get clientHeight(): number {
+    return this.offsetHeight;
+  }
+  get scrollWidth(): number {
+    return Math.max(this.natural.minW, this.clientWidth);
+  }
+  get scrollHeight(): number {
+    return Math.max(this.natural.h(this.offsetWidth), this.clientHeight);
+  }
   constructor(tag: string) {
     this.tagName = tag.toUpperCase();
   }
@@ -48,14 +78,27 @@ class El {
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-function rig(sources: Record<string, string | null>, modules: Record<string, { mount: (ctx: RendererCtx) => unknown }>) {
+interface RigOptions {
+  placeOf?: (id: string) => { x: number; y: number } | null;
+  /** the canvas's answer to a `move` */
+  moved?: unknown;
+  gl?: (ctx: RendererCtx, part: GlFn | string) => () => void;
+}
+
+function rig(sources: Record<string, string | null>, modules: Record<string, { mount: (ctx: RendererCtx) => unknown }>, o: RigOptions = {}) {
   const sent: Array<[string, Record<string, unknown>]> = [];
+  const reflected: Array<[string, Record<string, unknown> | undefined]> = [];
   const watching: string[] = [];
   const calls: Calls = {
     call: async (target, payload) => {
       sent.push([target, payload]);
       if (payload["type"] === "renderer") return { id: payload["id"], source: sources[String(payload["id"])] ?? null };
+      if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
+    },
+    reflect: async (target, args) => {
+      reflected.push([target, args]);
+      return { id: target, sentence: `${target} reflected`, n: reflected.length };
     },
     watch: (src) => {
       watching.push(src);
@@ -64,13 +107,20 @@ function rig(sources: Record<string, string | null>, modules: Record<string, { m
   };
   const services: PageServices = {
     terminal: () => () => {},
-    gl: () => () => {},
+    gl: o.gl ?? (() => () => {}),
     files: () => () => {},
     preview: () => () => {},
     skin: ":root{}",
   };
-  const r = new Renderers({ calls, bus: new Bus("canvas_root", { channel: () => null }), canvas: "canvas_root", services, load: async (src) => modules[src]! });
-  return { r, sent, watching };
+  const r = new Renderers({
+    calls,
+    bus: new Bus("canvas_root", { channel: () => null }),
+    canvas: "canvas_root",
+    services,
+    load: async (src) => modules[src]!,
+    ...(o.placeOf !== undefined ? { placeOf: o.placeOf } : {}),
+  });
+  return { r, sent, reflected, watching };
 }
 
 test("mount_gets_a_shadow_root_and_ctx", async () => {
@@ -117,7 +167,7 @@ test("redraw_swaps_in_place_and_calls_unmount", async () => {
 });
 
 test("no_renderer_shows_the_name_only", async () => {
-  const { r, sent } = rig({ q: null }, {});
+  const { r, sent, reflected } = rig({ q: null }, {});
   const known = new El("div");
   await r.mount("x", known as unknown as HTMLElement, { name: "my agent", hasRenderer: false });
   assert.equal(sent.length, 0, "known to have none: nothing is asked");
@@ -125,6 +175,7 @@ test("no_renderer_shows_the_name_only", async () => {
   const asked = new El("div");
   await r.mount("q", asked as unknown as HTMLElement, { name: "q agent" });
   assert.equal(asked.shadowRoot!.find("name-only")?.textContent, "q agent", "source null: the name");
+  assert.deepEqual(reflected, [], "a name-only frame reads no reflect");
 });
 
 test("agent_call_wraps_web_call", async () => {
@@ -138,4 +189,78 @@ test("agent_call_wraps_web_call", async () => {
   r.unmount("term_1");
   await flush();
   assert.deepEqual(r.keys(), []);
+});
+
+test("ctx_reflect_is_the_plain_reflect_read_before_mount", async () => {
+  let ctx: RendererCtx | null = null;
+  const { r, sent, reflected } = rig({ p: "A" }, { A: { mount: (c) => void (ctx = c) } });
+  await r.mount("p", new El("div") as unknown as HTMLElement, { name: "p" });
+  const c = ctx as unknown as RendererCtx;
+  assert.deepEqual(reflected, [["p", undefined]], "the page reads the agent's own reflect");
+  assert.deepEqual(c.reflect, { id: "p", sentence: "p reflected", n: 1 }, "handed in as ctx.reflect");
+  assert.ok(!sent.some(([, p]) => p["type"] === "reflect"), "no web_call reflect");
+  assert.deepEqual(await c.agent.reflect({ tree: true }), { id: "p", sentence: "p reflected", n: 2 }, "agent.reflect reads it again");
+  assert.deepEqual(reflected[1], ["p", { tree: true }]);
+  // a redraw reads it afresh
+  await r.redraw("p");
+  assert.equal(((ctx as unknown as RendererCtx).reflect as Record<string, unknown>)["n"], 3);
+});
+
+test("measure_is_the_natural_size_wrapped_at_max_width", () => {
+  const body = new El("div");
+  body.style = { width: "", height: "", overflow: "" };
+  // a 640×360 box in 8px padding: 656×376 at any width it fits
+  body.natural = { w: 656, minW: 656, h: () => 376 };
+  assert.deepEqual(measure(body as unknown as HTMLElement), { width: 656, height: 376, overflowed: false });
+  assert.deepEqual(body.style, { width: "", height: "", overflow: "" }, "the body's style is put back");
+  // a paragraph: 2400 wide unwrapped, it wraps at 400 into 6× the lines
+  const text = new El("div");
+  text.natural = { w: 2400, minW: 120, h: (w) => Math.ceil(2400 / w) * 20 };
+  assert.deepEqual(measure(text as unknown as HTMLElement, 400), { width: 400, height: 120, overflowed: false });
+  // a box that cannot wrap below 656: kept at 400, it overflows
+  assert.equal(measure(body as unknown as HTMLElement, 400).overflowed, true);
+});
+
+test("fit_moves_the_frame_to_the_measured_size_where_it_is", async () => {
+  let ctx: RendererCtx | null = null;
+  const { r, sent } = rig({ sb: "B" }, { B: { mount: (c) => void (ctx = c) } }, { placeOf: (id) => (id === "sb" ? { x: 100.4, y: 99.6 } : null) });
+  await r.mount("sb", new El("div") as unknown as HTMLElement, { name: "sb" });
+  const c = ctx as unknown as RendererCtx;
+  (c.body as unknown as El).natural = { w: 656, minW: 656, h: () => 376 };
+  const got = await c.fit();
+  assert.deepEqual(got, { width: 656, height: 376, overflowed: false });
+  assert.deepEqual(sent[sent.length - 1], ["canvas_root", { type: "move", id: "sb", x: 100, y: 100, w: 656, h: 376 }], "the canvas's own move web_call, x/y kept");
+});
+
+test("fit_says_a_refusal_and_an_embed_or_unplaced_frame_asks_nothing", async () => {
+  let ctx: RendererCtx | null = null;
+  const refusal = { error: "sb is not a child of canvas_root", reason: "not_found" };
+  const placed = rig({ sb: "B" }, { B: { mount: (c) => void (ctx = c) } }, { placeOf: () => ({ x: 0, y: 0 }), moved: refusal });
+  await placed.r.mount("sb", new El("div") as unknown as HTMLElement, { name: "sb" });
+  assert.deepEqual((await (ctx as unknown as RendererCtx).fit()).refusal, refusal, "the canvas refused: said");
+  // an embed card measures only: the frame it sits in is another agent's
+  let card: RendererCtx | null = null;
+  const embedded = rig({ chat: "C", card: "D" }, { C: { mount: (c) => void c.page.mount("card", new El("div") as unknown as HTMLElement) }, D: { mount: (c) => void (card = c) } }, { placeOf: () => ({ x: 0, y: 0 }) });
+  await embedded.r.mount("chat", new El("div") as unknown as HTMLElement, { name: "chat" });
+  await flush();
+  await flush();
+  const before = embedded.sent.length;
+  await (card as unknown as RendererCtx).fit({ max_width: 300 });
+  assert.equal(embedded.sent.length, before, "no move for an embed");
+  // no placement (a page that holds none): no move either
+  let lone: RendererCtx | null = null;
+  const unplaced = rig({ x: "X" }, { X: { mount: (c) => void (lone = c) } });
+  await unplaced.r.mount("x", new El("div") as unknown as HTMLElement, { name: "x" });
+  const n = unplaced.sent.length;
+  await (lone as unknown as RendererCtx).fit();
+  assert.equal(unplaced.sent.length, n);
+});
+
+test("page_gl_takes_the_cells_gl_source", async () => {
+  const parts: Array<[string, GlFn | string]> = [];
+  const { r } = rig({ g: "G" }, { G: { mount: (c) => c.page.gl(c, "scene.add(1);") } }, { gl: (c, part) => (parts.push([c.id, part]), () => parts.push(["gone", ""])) });
+  await r.mount("g", new El("div") as unknown as HTMLElement, { name: "g" });
+  assert.deepEqual(parts, [["g", "scene.add(1);"]], "the source goes to the page's shared scene as is");
+  r.unmount("g");
+  assert.deepEqual(parts[1], ["gone", ""], "the part leaves with the renderer");
 });

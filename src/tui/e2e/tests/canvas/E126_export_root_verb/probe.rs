@@ -8,7 +8,7 @@
 //!    no key, runtime field, row text or absolute path;
 //! b) the same subtree exported through `user` gives a `blueprint.yaml` byte for byte
 //!    equal (one engine, two doors), and the reply is the same;
-//! c) the root lists the verb (`docs of kernel_state`) and says it is the root's
+//! c) the root lists the verb (its `reflect`, the verb's detailed docs) and says it is the root's
 //!    (`kernel_state.export_subtree`) when it refuses: a `..` path and an unknown
 //!    agent id are refused on both doors, the unknown one writes no folder;
 //! d) a non-root agent does not answer it as the root (the refusal names the root).
@@ -58,7 +58,8 @@ async fn run(rig: &Rig, abs_path: &str, r: &mut Checks, info: &mut Map<String, V
     r.set("b1 the two blueprint.yaml are byte for byte equal", same);
     r.set("b2 and the replies agree (count, ports, files)", ["exported", "ports", "files"].iter().all(|k| a.get(*k) == b.get(*k)));
     // c) the root lists the verb; both doors refuse bad input
-    let refd = root(json!({"type": "docs", "of": "kernel_state", "tier": "detailed", "verb": "export_subtree"})).await?;
+    // the root's docs of the verb: its `reflect`, one verb's detailed entry
+    let refd = root(json!({"type": "reflect", "tree": "none", "tier": "detailed", "verb": "export_subtree", "part": "docs"})).await?;
     info.insert("root_docs".into(), refd.clone());
     let shown = serde_json::to_string(&refd)?;
     r.set("c1 the root's docs describe export_subtree", refd.get("error").is_none() && shown.contains("export_subtree") && shown.contains("blueprint"));

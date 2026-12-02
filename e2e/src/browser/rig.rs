@@ -19,7 +19,7 @@ use super::dev_surface::py;
 use crate::ai::backends::{backend, Backend};
 use super::host_proc::Proc;
 use crate::cdp::chrome::{chrome_path, launch_argv};
-use crate::cdp::{attach, Chrome, Page, MAC_CHROME};
+use crate::cdp::{attach, Chrome, Page};
 use crate::host::free_port;
 use crate::oslayer::{self, make_private, private_dirs, read_lossy};
 use crate::verdict::Outcome;
@@ -44,6 +44,8 @@ pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses",
 pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
 /// The main canvas's folder on the host (`canvas_root`, under `user`), under `.fantastic`: its children live in `agents/`.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
+/// The blueprint's garage: a nested canvas on the main canvas.
+pub const GARAGE: &str = "canvas_garage";
 /// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
 pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
 /// How long an operator call waits for its settle.
@@ -510,6 +512,7 @@ impl Rig {
         if !tree {
             self.close_tree().await?;
         }
+        self.hide_garage().await?;
         if !cells.is_empty() || !host_agents.is_empty() {
             self.stop().await;
             for c in cells {
@@ -537,7 +540,8 @@ impl Rig {
     /// # Errors
     /// Chrome failed, or the frames never showed (the page's DOM and errors are kept).
     pub async fn touch(&mut self) -> crate::Result<()> {
-        let want = self.children(CANVAS).len();
+        // a hidden garage draws no frame ([`Rig::hide_garage`])
+        let want = self.children(CANVAS).iter().filter(|c| c["id"] != GARAGE).count();
         let mut chrome = self.launch_chrome(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[])?;
         let pg = self.session(&mut chrome, DEFAULT_SIZE.0, DEFAULT_SIZE.1, false).await?;
         if !pg.until(&format!("document.querySelectorAll('.agent-frame').length >= {want}"), 30.0).await? {
@@ -769,6 +773,23 @@ impl Rig {
         Ok(())
     }
 
+    /// Hide the blueprint's garage (a nested canvas, a cell of the main canvas): the
+    /// canvas's own `hide`, as the frame's control makes it, so a test's cells are the
+    /// only frames it counts. Its state is the canvas's, kept across boots.
+    ///
+    /// # Errors
+    /// The hide was refused.
+    pub async fn hide_garage(&self) -> crate::Result<()> {
+        if !self.children(CANVAS).iter().any(|c| c["id"] == GARAGE) {
+            return Ok(());
+        }
+        let r = self.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": GARAGE})).await?;
+        if r.get("error").is_some() {
+            return Err(format!("{CANVAS} hide {GARAGE}: {r}").into());
+        }
+        Ok(())
+    }
+
     /// Write a HOST agent record under `parent_path` (e.g. [`FOLDER`], the main canvas's
     /// folder) — loaded at the next boot.
     ///
@@ -848,13 +869,10 @@ impl Rig {
         // the GPU's, not the software rasterizer's); headless: software WebGL (SwiftShader)
         // — the terminals draw with WebGL
         let headful = std::env::var("CANVAS_HEADFUL").as_deref() == Ok("1");
-        let exe = chrome_path().unwrap_or_else(|_| MAC_CHROME.to_string());
+        let exe = chrome_path()?;
         let mut ex = vec!["--autoplay-policy=no-user-gesture-required".to_string()];
         ex.extend(extra.iter().cloned());
         let argv = launch_argv(&exe, headful, width, height, cdp, &self.art.join("chrome"), &ex);
-        if !Path::new(&exe).exists() {
-            return Err(format!("no Chrome at {exe}: set CHROME").into());
-        }
         Chrome::launch(argv, &self.art.join(format!("chrome-{cdp}.log")), cdp)
     }
 

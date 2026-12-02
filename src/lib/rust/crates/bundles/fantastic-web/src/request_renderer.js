@@ -85,7 +85,7 @@ export function mount(ctx) {
   }
   let live = true;
   function load() {
-    ctx.agent.call({ type: "reflect" }).then((r) => { if (live) draw(r); }).catch(() => {});
+    ctx.agent.reflect().then((r) => { if (live) draw(r); }).catch(() => {});
   }
   $("refresh").addEventListener("click", load);
   // the agent publishes each request it serves: re-read on that event, never on a timer

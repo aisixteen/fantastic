@@ -67,10 +67,10 @@ const QUERY_LIMIT_DEFAULT: u64 = 500;
 const QUERY_LIMIT_MAX: u64 = 5000;
 
 /// The store's renderer (an ES module, `export function mount(ctx)`): the allowlist as
-/// (file, size) rows; it re-reads on the store's published writes (`ctx.agent.on`).
+/// (file, size) rows, from the store's `reflect` (`ctx.reflect`, read again with
+/// `ctx.agent.reflect`); it re-reads on the store's published writes (`ctx.agent.on`).
+/// It asks no web method, so the store has no `web_call`.
 const RENDERER: &str = include_str!("store_renderer.js");
-/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
-pub const WEB_TYPES: [&str; 1] = ["reflect"];
 
 type Row = Map<String, Value>;
 
@@ -1157,19 +1157,6 @@ impl SqliteStoreBundle {
     }
 }
 
-/// A renderer's `web_call` as the store's own verb ([`WEB_TYPES`]), parsed and checked
-/// as any call to it is; any other type is refused ([`unknown_web`]).
-fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
-}
-
 /// What the bundle is for — its one short man text.
 const MAN: &str = "A durable memory store: conversation rows per owner (the caller), folds, search and raw bytes by ref, kept in one SQLite file (`path` on the record) that survives the process.";
 
@@ -1207,12 +1194,6 @@ impl Handler for SqliteStoreBundle {
     async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
         use verbs::Call;
         let out = match call {
-            // THE WEB SIDE: each type the renderer asks is the verb it names, its other
-            // fields that verb's arguments, answered by that verb's own handler
-            Call::WebCall(w) => match web_own(agent_id, w) {
-                Ok(own) => return self.handle(agent_id, own, kernel).await,
-                Err(refused) => refused,
-            },
             Call::Reflect(_) => self.reflect(agent_id, kernel),
             // Opens the file (the schema ensured): a bad `path` fails LOUD here,
             // at boot, not on the first pass.

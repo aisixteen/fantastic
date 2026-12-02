@@ -8210,7 +8210,7 @@ fn renderer_is_declared() {
     let source = fantastic_kernel::bundle::Handler::renderer(&crate::chat_bundle::AiChatBundle, &Map::new())
         .expect("the chat has a renderer");
     assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-    for kept in ["id=\"dialog\"", "\"msg\"", "\"who \"", "\"inq\"", "\"tools\"", "ctx.agent.call", "ctx.agent.on", "ctx.page.mount"] {
+    for kept in ["id=\"dialog\"", "\"msg\"", "\"who \"", "\"inq\"", "\"tools\"", "ctx.agent.call", "ctx.agent.reflect()", "ctx.agent.on", "ctx.page.mount"] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
     assert!(!source.contains("fantastic."), "no page global: only ctx");

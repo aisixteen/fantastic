@@ -3,7 +3,8 @@
 //! by ONE renderer (`sidebar_renderer.js`, compiled in, no record field).
 //! THE AGENT IS THE MODEL: from its `boot` it follows the kernel and publishes every
 //! change its tree shows on its own inbox ([`follow`]); its renderer hears it alone. The
-//! renderer's reads go through the sidebar's `web_call` ([`WEB_TYPES`]), which the sidebar
+//! renderer reads the sidebar's own state with its plain `reflect` (`ctx.agent.reflect`);
+//! its other reads go through the sidebar's `web_call` ([`WEB_TYPES`]), which the sidebar
 //! sends on AS ITSELF, under its own lines: the kernel's reflect, the person's open
 //! questions (`user`), the project's files (`files`). Made under the root by the first-run
 //! seed (`blueprint.yaml`).
@@ -31,17 +32,17 @@ const MAN: &str = "The canvas's left column, drawn by its renderer: the kernels,
 /// THE RENDERER: the ES module the page mounts in the sidebar's frame.
 const RENDERER: &str = include_str!("sidebar_renderer.js");
 
-/// What the renderer asks through `web_call`, each answered AS THE SIDEBAR: `reflect` (its
-/// own: each chat's last phase and latest line, the files' root), `tree` (the kernel's
+/// What the renderer asks through `web_call`, each answered AS THE SIDEBAR: `tree` (the kernel's
 /// `reflect {detail: full}`), `chats` (the kernel's `reflect` of its AI chats' ids),
 /// `inquiries` (the person's open questions, `user`), and `list`, `watch_path`,
 /// `unwatch_path {path}` (the project's files, `files`, which holds one watch per folder
-/// shown). The renderer reads again only on what the sidebar publishes, never on a timer.
-pub const WEB_TYPES: [&str; 7] = ["reflect", "tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
+/// shown). Its own state (each chat's last phase and latest line, the files' root) is its
+/// plain `reflect`, not a web method. The renderer reads again only on what the sidebar
+/// publishes, never on a timer.
+pub const WEB_TYPES: [&str; 6] = ["tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
 
 /// Where a renderer's `web_call` of type `ty` goes on, as the sidebar: `(target, payload)`;
 /// `Err` is the refusal (an unknown type, a field the type does not take, a missing `path`).
-/// `reflect` is the sidebar's own and never goes on.
 fn web_target(me: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
     let takes: &[&str] = match ty {
         "list" | "watch_path" | "unwatch_path" => &["path"],
@@ -161,18 +162,10 @@ impl Handler for SidebarBundle {
                 Ok(Some(json!({"following": true})))
             }
             verbs::Call::Reflect(_) => Ok(Some(reflect(agent_id, kernel).await)),
-            // THE WEB SIDE: the renderer's reads, its own reflect or sent on as the sidebar;
-            // the onward call's settle answers (#795)
+            // THE WEB SIDE: the renderer's reads, sent on as the sidebar; the onward call's
+            // settle answers (#795)
             verbs::Call::WebCall(w) => {
                 let ty = w.payload.r#type;
-                if ty == "reflect" {
-                    if let Some(k) = w.payload.rest.keys().next() {
-                        let mut r = refusal_hint(BAD_ARG, format!("web_call reflect: unknown field {k:?}"), "reflect takes no field");
-                        with(&mut r, "arg", json!(k));
-                        return Ok(Some(r));
-                    }
-                    return Ok(Some(reflect(agent_id, kernel).await));
-                }
                 let (target, payload) = match web_target(agent_id, &ty, &w.payload.rest) {
                     Ok(t) => t,
                     Err(refused) => return Ok(Some(refused)),
@@ -306,7 +299,7 @@ mod tests {
     fn renderer_is_declared() {
         let source = Handler::renderer(&SidebarBundle, &Map::new()).expect("the sidebar has a renderer");
         assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-        for kept in ["id=\"tree\"", "id=\"strip\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\"", "ctx.agent.call", "ctx.agent.on", "ctx.bus.post"] {
+        for kept in ["id=\"tree\"", "id=\"strip\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\"", "ctx.agent.call", "ctx.agent.reflect()", "ctx.agent.on", "ctx.bus.post"] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
@@ -357,16 +350,10 @@ mod tests {
         // a field a type does not take, a listing with no path
         let r = web(&host, json!({"type": "tree", "detail": "ids"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
-        let r = web(&host, json!({"type": "reflect", "x": 1})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("x")), "{r}");
+        let r = web(&host, json!({"type": "reflect"})).await;
+        assert_eq!(r["reason"], "unhandled", "its reflect is the plain one: {r}");
         let r = web(&host, json!({"type": "list"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
-    }
-
-    #[tokio::test]
-    async fn web_call_reflect_answers_like_reflect() {
-        let (_kernel, host) = web_world();
-        assert_eq!(web(&host, json!({"type": "reflect"})).await, reflect(&host).await);
     }
 
     /// The sidebar's own call `payload` to `target`, as the sidebar: what its web_call forwards.

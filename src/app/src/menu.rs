@@ -255,7 +255,7 @@ pub fn clicked(app: &AppHandle, id: &str) {
     tauri::async_runtime::spawn(async move {
         let opened = match intents::ask_folder(&app).await {
             Ok(None) => Ok(()),
-            Ok(Some(folder)) => intents::open(&app, &Target::Folder(folder)),
+            Ok(Some(folder)) => intents::open(&app, &Target::Folder(folder)).await,
             Err(e) => Err(e),
         };
         if let Err(e) = opened {

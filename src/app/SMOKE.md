@@ -42,8 +42,8 @@ A re-run after a fix says which fix it checks.
 
 | id | do | passes when |
 |---|---|---|
-| S1 | install from the 6b artifact; run `fantastic` in a folder; launch the app from Dock / Start / the app menu and pick that folder | its canvas shows within 5 s |
-| S2 | open a folder with no canvas running (⌘O / Ctrl-O) | an error dialog names the folder; the canvas shown stays |
+| S1 | install from the 6b artifact; launch the app from Dock / Start / the app menu and pick a folder | its canvas shows within 5 s; no `fantastic` process runs beside the app |
+| S2 | drop a file (not a folder) on the window | a warning names the file; the canvas shown stays |
 | S3 | look at the backdrop (drag the window over a colourful desktop) | macOS: the native material shows through cells; Windows: Mica or acrylic; Linux: the opaque dark skin with its background; no white flash on open |
 | S4 | in the web inspector, read a terminal frame's `data-renderer` | `webgl` on macOS and Windows, `dom` on Linux |
 | S5 | in one terminal run `while :; do date; sleep 0.05; done` (PowerShell: `while(1){Get-Date; sleep -m 50}`); in another, type `abcdefghij` quickly three times | each character shows before the next is typed; no batching or stalls |
@@ -51,8 +51,8 @@ A re-run after a fix says which fix it checks.
 | S7 | look at terminal text | uniform monospace, no proportional fallback face |
 | S8 | set the display scale to 200% (Windows), 125–150% fractional (GNOME or KDE), or Retina | text crisp; terminals fit their cells; cell chrome aligned |
 | S9 | Open Folder with ⌘O (macOS) or Ctrl-O; ⌘K / Ctrl-K; Esc from a full view; Ctrl-C in a terminal | each acts once; Ctrl-C reaches the shell |
-| S10 | paste text and an image into a terminal; drag a folder with a running canvas onto the window | the text is typed; the image's path is typed; that folder's canvas shows |
-| S11 | quit the app, relaunch it with the folder (`fantastic-app <folder>`) | the canvas kept running and shows again |
+| S10 | paste text and an image into a terminal; drag another folder onto the window | the text is typed; the image's path is typed; that folder's canvas shows |
+| S11 | quit the app, relaunch it with the folder (`fantastic-app <folder>`) | its canvas stopped with the app; on relaunch it shows again with its cells kept |
 | S12 | Linux only: S1–S6 on X11 and again on Wayland; on an NVIDIA GPU when one is available | no blank window; no `Error 71` crash |
 
 ## What gets fixed where

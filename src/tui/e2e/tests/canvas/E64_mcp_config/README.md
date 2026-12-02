@@ -1,4 +1,4 @@
-# E64 · mcp_config — the `mcp_config` bridge's `.mcp.json` (`<state>/agents/user/agents/mcp_config/`), kept by the `mcp` leg
+# E64 · mcp_config — the `mcp_config` bridge's `.mcp.json` (in its own folder under the `mcp` leg), kept by the `mcp` leg
 
 Scripted, no model (`costs: free`).
 

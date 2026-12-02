@@ -914,8 +914,9 @@ pub fn set_marks(payload: &Value) -> Vec<String> {
 const RENDERER: &str = include_str!("credentials_renderer.js");
 
 /// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it
-/// names. NEVER `get` (a value) and never a write: a page holds no secret.
-pub const WEB_TYPES: [&str; 2] = ["list", "reflect"];
+/// names. NEVER `get` (a value) and never a write: a page holds no secret. The grants
+/// come from the store's plain `reflect` (`ctx.agent.reflect`), not from here.
+pub const WEB_TYPES: [&str; 1] = ["list"];
 
 /// A renderer's `web_call` as the store's own verb ([`WEB_TYPES`]), parsed and checked
 /// as any call to it is; any other type is refused (`unknown_web`).

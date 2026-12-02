@@ -218,9 +218,6 @@ impl Scene<'_> {
         };
         let st = self.rig.canvas_state(CANVAS).await?;
         let mut out = json!({"terminal_renderer": st["terminal_renderer"].clone()});
-        if let Some(why) = st.get("why") {
-            out["why"] = why.clone();
-        }
         for (k, v) in reply.as_object().into_iter().flatten() {
             out[k] = v.clone();
         }
@@ -273,10 +270,7 @@ impl Scene<'_> {
         a["in_use"] = rs[0].clone();
         self.info.insert("1_auto".into(), a.clone());
         self.info.insert("1_renderers".into(), rs.clone());
-        let ok = a["terminal_renderer"] == "auto"
-            && a["in_use"] == "webgl"
-            && a["why"].as_str().unwrap_or("").starts_with("auto: not WebKitGTK")
-            && rs == json!(vec!["webgl"; N]);
+        let ok = a["terminal_renderer"] == "auto" && a["in_use"] == "webgl" && rs == json!(vec!["webgl"; N]);
         self.set("auto is webgl in Chrome", ok);
         // 2: webgl
         step(self.t0, "chrome: measuring webgl");
@@ -329,7 +323,7 @@ impl Scene<'_> {
         f["in_use"] = rs6[0].clone();
         self.info.insert("6_flag".into(), f.clone());
         self.info.insert("6_renderers".into(), rs6);
-        self.set("the shell's flag picks dom", drawn && f["in_use"] == "dom" && f["why"] == "auto: the shell's webview is webkitgtk");
+        self.set("the shell's flag picks dom", drawn && f["in_use"] == "dom");
         let console: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect();
         self.info.insert("chrome_console".into(), json!(console));
         Ok(())
@@ -366,7 +360,7 @@ impl Scene<'_> {
         a["in_use"] = rs7[0].clone();
         self.info.insert("7_auto".into(), a.clone());
         self.info.insert("7_renderers".into(), rs7);
-        self.set("auto is dom in WebKitGTK by its user agent", drawn && a["in_use"] == "dom" && a["why"] == "auto: the user agent is WebKitGTK's");
+        self.set("auto is dom in WebKitGTK by its user agent", drawn && a["in_use"] == "dom");
         // 8: dom (auto)
         step(self.t0, "webkitgtk: measuring dom");
         let mut gtk = Map::new();

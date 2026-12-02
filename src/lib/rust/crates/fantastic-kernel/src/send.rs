@@ -1140,31 +1140,15 @@ impl Kernel {
             // with ITS flags over ITS tree; this kernel has nothing to add to it.
             // NOT after a named `kernel` reflect's first attempt either: python's
             // `flags_done` stays set for the retries.
-            //
-            // A renderer's `web_call {type: reflect}` is the same read: its reply is
-            // composed the same way, cut by the same caller. ONLY when the handler
-            // answered it (no refusal) and the payload is the plain reflect form: a
-            // bundle whose own web `reflect` takes other fields keeps its own answer.
-            // (Open point: the kernel reads inside a web payload here.)
-            let web_reflect = verb == "web_call"
-                && payload["payload"]["type"] == "reflect"
-                && !error_shaped(&reply);
-            let reflect_args = if verb == "reflect" {
-                Some(&payload)
-            } else if web_reflect {
-                Some(&payload["payload"])
-            } else {
-                None
-            };
-            if let Some(reflect_args) = reflect_args.filter(|_| {
-                status == Status::Completed && !target.is_remote() && !named_fast_reflect
-            }) {
+            if verb == "reflect"
+                && status == Status::Completed
+                && !target.is_remote()
+                && !named_fast_reflect
+            {
                 // The agent's own entry checked the call before it answered: its typed
                 // form is decoded, not judged again.
-                match crate::verbs::decode::<crate::declared::common::Reflect>("reflect", reflect_args)
+                match crate::verbs::decode::<crate::declared::common::Reflect>("reflect", &payload)
                 {
-                    // a web payload that is not the reflect form: the handler's answer stands
-                    Err(_) if web_reflect => {}
                     Err(refused) => {
                         reply = refused;
                         status = Status::Errored;
@@ -1811,20 +1795,6 @@ impl Kernel {
         }
         self.fanout_with(&target, "emit", &item, sender.as_ref(), publish)
             .await;
-    }
-
-    /// [`Self::watch`] of `src` for `reader`, judged as `agent` (its lines, sender
-    /// and origin both `agent`), from outside any dispatch: for a page transport;
-    /// the operator's only (no agent reaches it).
-    pub async fn watch_as(
-        self: &Arc<Self>,
-        agent: &AgentId,
-        src: &AgentId,
-        reader: AgentId,
-    ) -> Option<Value> {
-        CURRENT_ORIGIN
-            .scope(Some(agent.clone()), as_agent(agent, self.watch(src, reader)))
-            .await
     }
 
     /// Register `watcher_id` as an observer of `src_id`'s inbox.

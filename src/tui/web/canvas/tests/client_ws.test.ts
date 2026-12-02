@@ -123,3 +123,21 @@ test("call ids differ across loads: names live kernel-wide", () => {
   a.close();
   b.close();
 });
+
+test("reflect_is_the_kernels_plain_reflect_not_a_web_call", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/canvas_root/ws", canvas: "canvas_root", socket: f.factory });
+  const s = f.last();
+  s.open();
+  const p = ws.reflect("panel_1", { tree: true });
+  const call = s.frames("call")[0]!;
+  assert.deepEqual(call["payload"], { tree: true, type: "reflect" }, "the reflect verb itself, its flags beside it");
+  assert.equal(call["target"], "panel_1");
+  s.push({ type: "reply", id: call["id"], data: ACK });
+  s.push({ type: "event", payload: { type: "settle", re: call["id"], status: "ok", data: { id: "panel_1", sentence: "a panel" } } });
+  assert.deepEqual(await p, { id: "panel_1", sentence: "a panel" });
+  // a flag can never turn it into another verb
+  void ws.reflect("panel_1", { type: "delete_agent" });
+  assert.equal((s.frames("call")[1]!["payload"] as Record<string, unknown>)["type"], "reflect");
+  ws.close();
+});

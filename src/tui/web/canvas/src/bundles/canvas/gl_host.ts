@@ -3,27 +3,38 @@ import type { ColorValue } from "../skin/tokens.ts";
 import { worldAt } from "../files/drag.ts";
 import type { ViewPose } from "../files/drag.ts";
 
-// The canvas WebGL host: a shared THREE renderer/scene/camera (locked to the
-// canvas pan/zoom) hosting one THREE.Group per GL part. The canvas's background
-// is one part (its source, the canvas state's `bg.source`, runs as
-// new Function(THREE, scene, t, onFrame, cleanup)); a renderer adds its own part
-// with `ctx.page.gl(ctx, fn)` — `fn` runs with the same five arguments, `scene`
-// being its own group, so a part is disposed and remade in place without touching
-// the others. `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its
-// `web_call`), `t.on(fn)` (its events) and `t.bus` (the page bus). three is
-// vendored and lazily imported.
+// The canvas WebGL host: ONE shared THREE renderer/scene/camera (locked to the
+// canvas pan/zoom) hosting one THREE.Group per GL part. A part is a gl SOURCE
+// (text, run as new Function(THREE, scene, t, onFrame, cleanup)) or a function
+// taking the same five arguments; `scene` is the part's own group, so a part is
+// disposed and remade in place without touching the others. The canvas's
+// background is one part (the canvas state's `bg.source`); a GL CELL is a
+// py_agent whose renderer runs its gl source here with `ctx.page.gl(ctx, source)`.
+// `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its `web_call`),
+// `t.on(fn)` (its events) and `t.bus` (the page bus). three is vendored and
+// lazily imported.
 
-export interface GlView {
-  source: string;
-}
-/** A part's code: what a `source` string compiles to, or a renderer's own function. */
+/** A part's code: a renderer's own function (a gl source compiles to one). */
 export type GlPart = (three: unknown, scene: unknown, t: unknown, onFrame: (cb: (time: number) => void, opt?: { hz?: number }) => void, cleanup: Array<() => void>) => void;
 
+/** A part as given: its function, or its gl source. null: empty or not a part, or
+ *  the source does not compile (said on the console). */
+export function glPart(part: GlPart | string): GlPart | null {
+  if (typeof part === "function") return part;
+  if (typeof part !== "string" || part.trim() === "") return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    return new Function("THREE", "scene", "t", "onFrame", "cleanup", part) as GlPart;
+  } catch (e) {
+    console.error("[gl] a source did not compile:", e);
+    return null;
+  }
+}
+
 export interface GlHost {
-  /** a part from source text (the background) */
-  installView(agentId: string, view: GlView): void;
-  /** a renderer's part: `fn` with its own `t` */
-  installPart(key: string, fn: GlPart, t: Record<string, unknown>): void;
+  /** part `key` (the background, a renderer's): its function or its gl source, with
+   *  its own `t`; a part already under `key` is torn down first */
+  installPart(key: string, part: GlPart | string, t: Record<string, unknown>): void;
   removeView(agentId: string): void;
   hasView(agentId: string): boolean;
   /** remove every GL view whose id isn't in `keep`. */
@@ -163,16 +174,6 @@ export async function createGlHost(opts: {
     }
   }
 
-  function compile(gv: GlView): GlPart | null {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-implied-eval
-      return new Function("THREE", "scene", "t", "onFrame", "cleanup", gv.source) as GlPart;
-    } catch (e) {
-      console.error("[gl] a source did not compile:", e);
-      return null;
-    }
-  }
-
   function teardown(agentId: string): void {
     const entry = views.get(agentId);
     if (!entry) return;
@@ -244,15 +245,10 @@ export async function createGlHost(opts: {
 
   const api: GlHost = {
     hasView: (agentId) => views.has(agentId),
-    installView(agentId, gv) {
-      if (views.has(agentId)) return;
-      if (!gv || typeof gv.source !== "string" || !gv.source) return;
-      const fn = compile(gv);
-      if (fn !== null) mountPart(agentId, fn, { agent_id: agentId });
-    },
-    installPart(key, fn, t) {
+    installPart(key, part, t) {
       if (views.has(key)) teardown(key);
-      mountPart(key, fn, t);
+      const fn = glPart(part);
+      if (fn !== null) mountPart(key, fn, t);
     },
     removeView(agentId) {
       teardown(agentId);

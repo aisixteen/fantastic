@@ -117,6 +117,9 @@ pub(crate) enum By {
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
     Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
+    /// The canvas node itself, for its page (`web_call`): the page's leg holds nothing
+    /// but `web_call`, and the canvas does the work under its own `can` lines (spec §5).
+    Own { agent: fantastic_kernel::Inherited },
 }
 
 impl By {
@@ -129,11 +132,19 @@ impl By {
         matches!(self, By::Asker { .. })
     }
 
+    /// The same dispatch, acting as the canvas node itself ([`By::Own`]).
+    pub(crate) fn as_own(&self) -> Self {
+        match self {
+            By::Operator => By::Operator,
+            By::Asker { agent, .. } | By::Own { agent } => By::Own { agent: agent.clone() },
+        }
+    }
+
     /// `work` under the running agent's own identity (nothing for the operator).
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
         }
     }
 
@@ -146,7 +157,7 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 
@@ -159,7 +170,7 @@ impl By {
     {
         match self {
             By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -172,6 +183,7 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
+            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 }

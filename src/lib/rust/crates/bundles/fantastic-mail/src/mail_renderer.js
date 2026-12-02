@@ -1,7 +1,7 @@
 // mail's renderer (`export function mount(ctx)`): the account, its mailboxes with
 // their unseen counts, the sends waiting for the person, and the recent sends. It
-// reads through its own `web_call` (`reflect`, `list`, `inquiries`) and reads again
-// on what the agent publishes.
+// reads its plain `reflect` (`ctx.agent.reflect`) and, through its own `web_call`,
+// `list` and `inquiries`, and reads again on what the agent publishes.
 const CSS = `
 .view{padding:20px max(24px, calc((100% - 780px) / 2));color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}
 .view *{box-sizing:border-box}
@@ -126,7 +126,7 @@ export function mount(ctx) {
     );
   }
   function load() {
-    call({ type: "reflect" }).then(
+    ctx.agent.reflect().then(
       (r) => {
         render(r || {});
         pending();
@@ -149,7 +149,7 @@ export function mount(ctx) {
   load();
   const off = ctx.agent.on((ev) => {
     const what = rereadOf(ev);
-    if (what === "sends") call({ type: "reflect" }).then((r) => drawSends(r || {}), () => {});
+    if (what === "sends") ctx.agent.reflect().then((r) => drawSends(r || {}), () => {});
     else if (what === "box") count(ev.mailbox);
     else if (what === "pending") pending();
   });

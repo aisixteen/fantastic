@@ -325,14 +325,8 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&MailBundle::default(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(src.contains("ctx.agent.call(p)"), "it reads through its web_call: {src}");
-}
-
-#[tokio::test]
-async fn web_call_reflect_answers_like_reflect() {
-    let r = rig().await;
-    let direct = send(&r.kernel, json!({"type": "reflect"})).await.result;
-    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "reflect"}})).await.result;
-    assert_eq!(web, direct);
+    assert!(src.contains("ctx.agent.reflect()"), "its reflect is the plain one: {src}");
+    assert!(!src.contains("type: \"reflect\""), "{src}");
 }
 
 #[tokio::test]
@@ -358,10 +352,10 @@ async fn web_call_inquiries_answers_like_inquiries() {
 #[tokio::test]
 async fn web_call_unknown_type_is_refused() {
     let r = rig().await;
-    for ty in ["send", "mark", "fetch", "answer_inquiry", "web_call"] {
+    for ty in ["send", "mark", "fetch", "answer_inquiry", "web_call", "reflect"] {
         let out = send(&r.kernel, json!({"type": "web_call", "payload": {"type": ty}})).await.result;
         assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("reflect, list, inquiries"), "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("list, inquiries"), "{ty}: {out}");
     }
 }
 

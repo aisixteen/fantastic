@@ -6,4 +6,3 @@ runner: probe.rs
 costs: free
 limits: {seconds: 120}
 env: {}
-muted: "#842: item 3, untraced (not the root-view path): a declared route fails on the canvas_ws socket (a2, b1); validated in the canvas phase"

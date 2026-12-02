@@ -510,27 +510,8 @@ async fn reflect_has_no_view() {
 fn renderer_is_declared() {
     let src = Handler::renderer(&SqliteStoreBundle, &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains(".call({ type: \"reflect\" })"), "it reads through its web_call: {src}");
-}
-
-#[tokio::test]
-async fn web_call_reflect_answers_like_reflect() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = query_kernel(tmp.path(), json!(["data.db", "gone.db"]));
-    let direct = call(&k, "mem", json!({"type": "reflect"}), None).await;
-    let web = call(&k, "mem", json!({"type": "web_call", "payload": {"type": "reflect"}}), None).await;
-    assert_eq!(web, direct);
-}
-
-#[tokio::test]
-async fn web_call_unknown_type_is_refused() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = query_kernel(tmp.path(), json!(["data.db"]));
-    for ty in ["query", "dump", "web_call"] {
-        let out = call(&k, "mem", json!({"type": "web_call", "payload": {"type": ty}}), None).await;
-        assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("reflect"), "{ty}: {out}");
-    }
+    assert!(src.contains("ctx.agent.reflect()"), "it reads the store's reflect: {src}");
+    assert!(!src.contains("ctx.agent.call("), "it asks no web method: {src}");
 }
 
 #[cfg(unix)]

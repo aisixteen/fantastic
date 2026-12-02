@@ -412,11 +412,12 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
           return () => reconnects.delete(fn);
         },
       }),
-    gl: (ctx: RendererCtx, fn: GlFn) => {
+    // a GL cell: the renderer's part (its gl source, or a function) in the ONE shared scene
+    gl: (ctx: RendererCtx, part: GlFn | string) => {
       let gone = false;
       const key = `part:${ctx.id}`;
       void ensureGlHost().then((h) => {
-        if (!gone) h.installPart(key, fn as GlPart, { agent_id: ctx.id, call: ctx.agent.call, on: ctx.agent.on, bus: ctx.bus });
+        if (!gone) h.installPart(key, part as GlPart | string, { agent_id: ctx.id, call: ctx.agent.call, on: ctx.agent.on, bus: ctx.bus });
       });
       return () => {
         gone = true;
@@ -429,7 +430,12 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       return skinNow().skin.text;
     },
   };
-  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services });
+  // ctx.fit keeps a frame where the canvas holds it and asks for the new w/h
+  const placeOf = (id: string): { x: number; y: number } | null => {
+    const p = cells.get(id)?.place;
+    return p === undefined ? null : { x: p.x, y: p.y };
+  };
+  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf });
 
   // ─── frames ──────────────────────────────────────────────────────
   const frames = new Map<string, Frame>();
@@ -701,8 +707,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     }
     void ensureGlHost().then((h) => {
       if (bgShown !== source) return;
-      h.removeView(BG_PART);
-      h.installView(BG_PART, { source });
+      h.installPart(BG_PART, source, { agent_id: BG_PART });
     });
   };
   function draw(): void {

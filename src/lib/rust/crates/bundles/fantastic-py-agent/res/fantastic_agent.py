@@ -35,6 +35,21 @@ answered by `web[payload["type"]]`; `ctx.agent.on(fn)` sees every `fa.emit`.
 A web handler validates its own payload: everything in one page is trusted, so any
 renderer there can send it.
 
+The renderer's ctx also holds `ctx.reflect` (this agent's reflect, read by the page
+before mount; `ctx.agent.reflect()` reads it again) and `ctx.fit({max_width?})`
+(sizes the frame to what the body draws). Two common shapes, each a py_agent:
+
+    // a GL cell: its gl source runs in the page's ONE shared scene
+    export function mount(ctx) {
+      return ctx.page.gl(ctx, "scene.add(new THREE.Mesh(new THREE.BoxGeometry(4,4,4)));");
+    }
+
+    // a URL preview: the renderer holds the iframe (a site that forbids framing will not show)
+    export function mount(ctx) {
+      ctx.body.innerHTML = '<iframe style="width:100%;height:100%;border:0"></iframe>';
+      ctx.agent.call({type: "url"}).then((r) => ctx.body.firstChild.src = r.url);
+    }
+
 `fa.send(target, payload)` calls another agent AS this agent (its grants decide) and
 returns the answer. Calls run one at a time, in order, on a worker thread, so a
 handler may itself `send`. The kernel closing the channel ends the program.

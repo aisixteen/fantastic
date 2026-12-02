@@ -1111,6 +1111,7 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
+    assert!(src.contains("ctx.agent.reflect()"), "the grants come from its plain reflect: {src}");
     assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
 }
 
@@ -1131,15 +1132,6 @@ async fn web_call_list_answers_like_list() {
     assert!(!web.to_string().contains(KEY), "never a value: {web}");
 }
 
-#[tokio::test]
-async fn web_call_reflect_answers_like_reflect() {
-    let f = mk(json!({})).await;
-    seed(&f.k).await;
-    let direct = call(&f.k, json!({"type": "reflect"}), Some("alice")).await.result;
-    let web = call(&f.k, json!({"type": "web_call", "payload": {"type": "reflect"}}), Some("alice")).await.result;
-    assert_eq!(web, direct);
-}
-
 /// The web side never reads a value and never writes: `get`, `set` and `forget` are refused
 /// there, whatever the caller holds on the store.
 #[tokio::test]
@@ -1151,10 +1143,11 @@ async fn web_call_unknown_type_is_refused() {
         json!({"type": "set", "ref": "openai/main", "fields": {"api_key": KEY2}}),
         json!({"type": "forget", "ref": "openai/main"}),
         json!({"type": "web_call"}),
+        json!({"type": "reflect"}),
     ] {
         let out = call(&f.k, json!({"type": "web_call", "payload": p}), Some("alice")).await.result;
         assert_eq!(out["reason"], json!("unhandled"), "{p}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("list, reflect"), "{p}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("list"), "{p}: {out}");
         assert!(!out.to_string().contains(KEY), "{out}");
     }
     // nothing was rotated or forgotten

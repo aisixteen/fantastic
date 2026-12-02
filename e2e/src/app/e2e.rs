@@ -2,9 +2,9 @@
 //!
 //!     fantastic-e2e app-e2e --app <fantastic-app[.exe]>
 //!
-//! `fantastic[.exe]` (the CLI) must sit beside the app: the driver starts alpha's canvas
-//! with it (`fantastic canvas`), since the app starts none. Prints `E2E-VERDICT: PASS|FAIL`;
-//! the run's files are in `e2e/runs/app-e2e/<stamp>/`.
+//! The app runs alpha's canvas kernel in its own process (no CLI, no subprocess): its run
+//! file names the app's pid. Prints `E2E-VERDICT: PASS|FAIL`; the run's files are in
+//! `e2e/runs/app-e2e/<stamp>/`.
 //!
 //! Linux drives the window with WebDriver (`tauri-driver` over WebKitWebDriver).
 //! macOS and Windows run without WebDriver: the app is launched as a plain process and
@@ -22,22 +22,20 @@
 //! So on macOS and Windows the page itself isn't driven: the window's canvas is the one
 //! the app announces on stderr, and the shell's flag and fullscreen are Linux's. The
 //! canvas page's DOM is driven by the CLI e2e in Chrome. Every OS checks the refusals:
-//! fullscreen with nothing to open, and a folder with no canvas running, exit 1 naming why.
+//! fullscreen with nothing to open, and a target that is not a folder, exit 1 naming why.
 
-use super::{exit_status, http_ok, need, pid_alive, quit_app, start_canvas, until};
+use super::{exit_status, need, pid_alive, quit_app, served, stopped, until};
 use crate::browser::canvas::canvas_state;
 use crate::browser::host_proc::Proc;
 use crate::webdriver::{tail, Driver, Session};
 use crate::Result;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tokio::process::Command;
 
 const LINUX: bool = cfg!(target_os = "linux");
 const MACOS: bool = cfg!(target_os = "macos");
 const WINDOWS: bool = cfg!(windows);
-const EXE: &str = if WINDOWS { ".exe" } else { "" };
 const DRIVER_PORT: u16 = 4444;
 
 /// `(os, webview)` as the app's shell flag names them.
@@ -65,20 +63,19 @@ const PAGE_LOADED_JS: &str = "return document.readyState === 'complete' && docum
 
 struct Run {
     app: PathBuf,
-    cli: PathBuf,
     root: PathBuf,
     home_dir: PathBuf,
     alpha: PathBuf,
+    /// A file, not a folder: the refused target.
     beta: PathBuf,
-    canvas: Option<Proc>,
 }
 
 impl Run {
-    fn new(app: PathBuf, cli: PathBuf, root: PathBuf) -> Result<Self> {
-        let (alpha, beta) = (root.join("alpha"), root.join("beta"));
+    fn new(app: PathBuf, root: PathBuf) -> Result<Self> {
+        let (alpha, beta) = (root.join("alpha"), root.join("beta.txt"));
         std::fs::create_dir_all(&alpha)?;
-        std::fs::create_dir_all(&beta)?;
-        Ok(Self { app, cli, home_dir: root.join("home"), root, alpha, beta, canvas: None })
+        std::fs::write(&beta, "not a folder")?;
+        Ok(Self { app, home_dir: root.join("home"), root, alpha, beta })
     }
 
     fn cmd(&self, program: &Path) -> Command {
@@ -87,40 +84,21 @@ impl Run {
         c
     }
 
-    /// Alpha's canvas, started with the CLI: its run file.
-    async fn start_alpha(&mut self) -> Result<Map<String, Value>> {
-        let (p, run) = start_canvas(&self.cli, &self.alpha, &self.home_dir, &self.root.join("alpha-canvas.log")).await?;
-        self.canvas = Some(p);
-        Ok(run)
-    }
-
-    /// The canvas outlived the app: alive, answering, and its canvas agent answers.
-    async fn canvas_survives(&self, run: &Map<String, Value>) -> Result<()> {
-        let pid = run["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
-        let url = run["url"].as_str().unwrap_or("");
-        need(pid_alive(pid), format!("the canvas {pid} died with the app"))?;
-        need(http_ok(url).await, format!("the canvas {url} stopped answering"))?;
+    /// The canvas the app serves answers: its canvas agent's state.
+    async fn canvas_answers(run: &Map<String, Value>) -> Result<()> {
         let port = u16::try_from(run["port"].as_u64().unwrap_or(0))?;
         let r = canvas_state(port, crate::browser::canvas::CANVAS).await?;
-        need(r.is_object() && r.get("error").is_none(), format!("its canvas's state: {r}"))?;
-        tokio::time::sleep(Duration::from_secs(3)).await;
-        need(pid_alive(pid) && http_ok(url).await, "the canvas stopped 3 s after the app")
-    }
-
-    async fn teardown(&mut self) {
-        if let Some(mut p) = self.canvas.take() {
-            p.stop().await;
-        }
+        need(r.is_object() && r.get("error").is_none(), format!("its canvas's state: {r}"))
     }
 }
 
-/// The launches every OS refuses: `--fullscreen` with nothing to open, and a folder with no
-/// canvas running. Each exits 1 within 20 s and names why on stderr.
+/// The launches every OS refuses: `--fullscreen` with nothing to open, and a target that is
+/// not a folder. Each exits 1 within 20 s and names why on stderr.
 async fn refusals(run: &Run) -> Result<()> {
     let beta = run.beta.display().to_string();
     for (name, args, why) in [
         ("nothing", vec!["--fullscreen".to_string()], "nothing to open".to_string()),
-        ("no-canvas", vec!["--fullscreen".to_string(), beta.clone()], beta.clone()),
+        ("not-a-folder", vec!["--fullscreen".to_string(), beta.clone()], format!("{beta} is not a folder")),
     ] {
         let (mut p, err) = launch(run, &args, name)?;
         let code = p.wait(20.0).await;
@@ -163,7 +141,7 @@ fn app_pid(_app: &Path) -> Option<u32> {
 }
 
 /// Linux: the steps through tauri-driver over WebKitWebDriver.
-async fn webdriver(run: &mut Run) -> Result<()> {
+async fn webdriver(run: &Run) -> Result<()> {
     let log = run.root.join("tauri-driver.log");
     let argv = vec!["tauri-driver".to_string(), "--port".to_string(), DRIVER_PORT.to_string()];
     let envs = vec![("FANTASTIC_HOME".to_string(), run.home_dir.display().to_string())];
@@ -193,29 +171,32 @@ async fn quit_driven(app: &Path) -> Result<()> {
 }
 
 /// The steps, on one driver.
-async fn sessions(run: &mut Run, wd: &mut Session) -> Result<()> {
+async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     let (os, webview) = os_webview();
     let app = run.app.clone();
 
-    say("1. alpha's canvas runs (the CLI beside the app)");
-    let p = run.start_alpha().await?;
-    let url = p["url"].as_str().unwrap_or("").to_string();
-
-    say("2. a session with alpha: the window shows its canvas");
+    say("1. a session with alpha: the app serves its canvas in its own process; the window shows it");
     start_app(wd, &app, &[run.alpha.display().to_string()]).await?;
+    let pid = until("the app's pid", || async { Ok(app_pid(&app)) }, 10.0).await?;
+    let p = served(&run.alpha, pid).await?;
+    let url = p["url"].as_str().unwrap_or("").to_string();
     on_canvas(wd, &url).await?;
+    Run::canvas_answers(&p).await?;
 
-    say("3. the shell's flag");
+    say("2. the shell's flag");
     let flag = wd.js(SHELL_JS, &[]).await?;
     need(flag == json!({"name": "tauri", "os": os, "webview": webview, "backdrop": "web", "frozen": true}), format!("the flag: {flag}"))?;
 
-    say("4. the orderly quit: SIGTERM; the canvas outlives the app");
+    say("3. the orderly quit: SIGTERM; the canvas stops with the app");
     quit_driven(&app).await?;
-    run.canvas_survives(&p).await?;
+    stopped(&run.alpha, &p, true).await?;
     let _ = wd.end().await;
 
-    say("5. fullscreen mode on alpha's canvas URL");
-    start_app(wd, &app, &["--fullscreen".to_string(), url.clone()]).await?;
+    say("4. fullscreen mode on alpha");
+    start_app(wd, &app, &["--fullscreen".to_string(), run.alpha.display().to_string()]).await?;
+    let pid = until("the app's pid", || async { Ok(app_pid(&app)) }, 10.0).await?;
+    let p = served(&run.alpha, pid).await?;
+    let url = p["url"].as_str().unwrap_or("").to_string();
     on_canvas(wd, &url).await?;
     let rect = until(
         "a fullscreen window",
@@ -232,7 +213,7 @@ async fn sessions(run: &mut Run, wd: &mut Session) -> Result<()> {
     quit_driven(&app).await?;
     let _ = wd.end().await;
 
-    say("6. the refusals: nothing to open, a folder with no canvas");
+    say("5. the refusals: nothing to open, a target that is not a folder");
     refusals(run).await
 }
 
@@ -307,23 +288,22 @@ fn quit_plain(app: &Proc) -> Result<()> {
 
 /// macOS and Windows: the steps without WebDriver (see the module docs): argv, the app's
 /// stderr announcements and its exit.
-async fn plain(run: &mut Run) -> Result<()> {
-    say("1. alpha's canvas runs (the CLI beside the app)");
-    let p = run.start_alpha().await?;
-
-    say("2. launch with alpha: its canvas and the backdrop on stderr");
+async fn plain(run: &Run) -> Result<()> {
+    say("1. launch with alpha: the app serves its canvas in its own process; the canvas and the backdrop on stderr");
     let (mut app, err) = launch(run, &[run.alpha.display().to_string()], "first")?;
     let first = async {
         let got = announced(&mut app, &err).await?;
+        let p = served(&run.alpha, app.pid()).await?;
         need(got["canvas"] == p["url"], format!("announced {}, the run file says {}", got["canvas"], p["url"]))?;
+        Run::canvas_answers(&p).await?;
         let want = backdrop_wanted().await;
         need(got["backdrop"] == want, format!("the backdrop: {}, want {want}", got["backdrop"]))?;
 
-        say("3. the orderly quit: the OS's own (SIGTERM on macOS, WM_CLOSE on Windows)");
+        say("2. the orderly quit: the OS's own (SIGTERM on macOS, WM_CLOSE on Windows)");
         quit_plain(&app)?;
         let code = app.wait(20.0).await;
         need(code == Some(0), format!("the app exited {} on the quit: {}", exit_status(code), std::fs::read_to_string(&err).unwrap_or_default()))?;
-        run.canvas_survives(&p).await
+        stopped(&run.alpha, &p, true).await
     }
     .await;
     if app.exited().is_none() {
@@ -331,7 +311,7 @@ async fn plain(run: &mut Run) -> Result<()> {
     }
     first?;
 
-    say("4. the refusals: nothing to open, a folder with no canvas");
+    say("3. the refusals: nothing to open, a target that is not a folder");
     refusals(run).await
 }
 
@@ -376,8 +356,6 @@ pub fn main(argv: &[String]) -> i32 {
 async fn go(app: PathBuf) -> Result<()> {
     let app = crate::oslayer::absolute(&app);
     need(app.is_file(), format!("no app at {}", app.display()))?;
-    let cli = app.parent().unwrap_or(Path::new(".")).join(format!("fantastic{EXE}"));
-    need(cli.is_file(), format!("no fantastic{EXE} beside {}", app.display()))?;
     if LINUX {
         need(crate::oslayer::which("tauri-driver").is_some(), "tauri-driver is not on PATH")?;
     }
@@ -385,11 +363,13 @@ async fn go(app: PathBuf) -> Result<()> {
     let root = crate::e2e_root().join("runs").join("app-e2e").join(stamp);
     std::fs::create_dir_all(&root)?;
     let root = crate::oslayer::absolute(&root);
-    let mut run = Run::new(app.clone(), cli, root.clone())?;
+    let run = Run::new(app.clone(), root.clone())?;
     say(&format!("app {}; run {}", app.display(), root.display()));
-    let res = if LINUX { webdriver(&mut run).await } else { plain(&mut run).await };
-    run.teardown().await;
-    res
+    if LINUX {
+        webdriver(&run).await
+    } else {
+        plain(&run).await
+    }
 }
 
 #[cfg(test)]

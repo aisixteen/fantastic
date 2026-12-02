@@ -6,7 +6,7 @@
 //! │   └── static_files    file_bridge view   THE files every view's cells load:
 //! │                                          GET /static_files/file/<path>
 //! ├── web                 web.tools          the HTTP host, loopback, `port` picked once
-//! │   ├── canvas_ws       web_ws.tools       the page's leg: a page socket acts as its canvas
+//! │   ├── canvas_ws       web_ws.tools       the page's leg: web_call, reflect, watch on canvas_root
 //! │   ├── canvas_page     canvas_page.tools  THE CANVAS PAGE, embedded in the binary
 //! │   └── mcp             web_mcp.tools      the coding CLI's leg
 //! └── canvas_root         canvas.tools       THE USER SPACE: the main canvas (`main: true`)
@@ -19,11 +19,13 @@
 //! canvas deletes its whole subtree. Each canvas keeps its own state (places, flags,
 //! order, background) in the memory store (`kern/backend/state`). The page opens ONE
 //! canvas: `/canvas_page/file/index.html?canvas=<id>`, and its socket
-//! (`/<canvas id>/ws`) acts as that canvas, calling nothing but its `web_call`.
+//! (`/<canvas id>/ws`) runs as the page's leg, `canvas_ws`.
 //!
-//! THE PAGE'S LEG HOLDS NO LINE: what a page does is its canvas's, under the canvas's
-//! own lines. No code writes a line: the blueprint seeds them, and a canvas
-//! [`new_canvas`] makes holds its parent's own ([`child_canvas_lines`]).
+//! THE PAGE'S LEG HOLDS ONE LINE: `web_call`, `reflect` and `watch` on the `canvas_root`
+//! subtree (no canvas isolation: any page may `web_call` any agent in any canvas, the
+//! user's responsibility). `web`, its parent, holds the same reach (its cap). No code
+//! writes a line: the blueprint seeds them, and a canvas [`new_canvas`] makes holds its
+//! parent's own ([`child_canvas_lines`]).
 //!
 //! `port`: the first boot picks a free port, or takes `--port N`, and records it on
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
@@ -507,5 +509,108 @@ pub(crate) mod canvas_tree_tests {
         crate::kern::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": crate::kern::backend::HANDLER_MODULE}), d)).await.unwrap();
         assert!(!canvases(&h).iter().any(|n| n == "stray"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// THE BLUEPRINT'S GRANTS, judged by the kernel's own gate: the tree and every `can` line
+/// of `blueprint.yaml` stood up on a bare kernel (`@root` is the kernel's root, as the
+/// seed writes it), then `Kernel::may_call` for the page's leg, the coding CLI's leg and
+/// the main canvas.
+#[cfg(test)]
+mod blueprint_grant_tests {
+    use fantastic_kernel::{AgentId, Kernel};
+    use serde_json::{Map, Value};
+
+    const ROOT: &str = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
+
+    fn stand_up(kernel: &Kernel, list: &[Value], parent: &str) {
+        for e in list {
+            let mut rec: Map<String, Value> = e.as_object().cloned().expect("an entry is a map");
+            let kids = rec.remove("agents");
+            let id = rec["id"].as_str().expect("an id").to_string();
+            let hm = rec.get("handler_module").and_then(Value::as_str).map(str::to_string);
+            if let Some(Value::Object(can)) = rec.get_mut("can") {
+                if let Some(v) = can.remove(crate::boot::seed::ROOT_PLACEHOLDER) {
+                    can.insert(ROOT.to_string(), v);
+                }
+            }
+            fantastic_kernel::test_support::adopt(kernel, fantastic_kernel::Agent::new(
+                AgentId::from(id.as_str()),
+                hm,
+                Some(AgentId::from(parent)),
+                rec,
+                std::path::PathBuf::new(),
+                true,
+            ));
+            if let Some(Value::Array(k)) = kids {
+                stand_up(kernel, &k, &id);
+            }
+        }
+    }
+
+    /// The blueprint's tree on a kernel, with a chat cell `cell_1` under the main canvas.
+    fn blueprint_kernel() -> Kernel {
+        let kernel = Kernel::new();
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from(ROOT),
+            Some("kernel_state.tools".to_string()),
+            None,
+            Map::new(),
+            std::path::PathBuf::new(),
+            true,
+        );
+        fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
+        kernel.set_root(root);
+        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        stand_up(&kernel, doc["agents"].as_array().expect("agents"), ROOT);
+        stand_up(&kernel, &[serde_json::json!({"id": "cell_1", "handler_module": "ai_chat.tools"})], "canvas_root");
+        kernel
+    }
+
+    fn may(k: &Kernel, caller: &str, verb: &str, target: &str) -> bool {
+        k.may_call(&AgentId::from(caller), verb, &AgentId::from(target))
+    }
+
+    #[test]
+    fn the_main_canvas_loads_a_tree_from_home() {
+        let k = blueprint_kernel();
+        assert!(may(&k, "canvas_root", "load_tree", "home"));
+        assert!(!may(&k, "canvas_root", "list", "home"), "only load_tree");
+    }
+
+    #[test]
+    fn the_main_canvas_hands_its_chats_the_persons_questions() {
+        let k = blueprint_kernel();
+        for verb in ["inquiry", "inquiries", "export_subtree", "import_subtree"] {
+            assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
+        }
+        assert!(!may(&k, "canvas_root", "answer_inquiry", "user"), "not the person's answer");
+    }
+
+    #[test]
+    fn the_coding_cli_exports_through_user_and_the_root() {
+        let k = blueprint_kernel();
+        assert!(may(&k, "mcp", "export_subtree", "user"));
+        assert!(may(&k, "mcp", "import_subtree", "user"));
+        assert!(may(&k, "mcp", "export_subtree", ROOT), "its reach to the root");
+        assert!(!may(&k, "mcp", "kernel_stop", ROOT), "only export_subtree on the root");
+    }
+
+    #[test]
+    fn the_pages_leg_calls_web_call_and_reflect_on_the_canvas_root_subtree() {
+        let k = blueprint_kernel();
+        for target in ["canvas_root", "canvas_garage", "cell_1"] {
+            for verb in ["web_call", "reflect", "watch"] {
+                assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
+            }
+            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
+            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
+        }
+        // nothing outside the canvases
+        for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+            assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
+            assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
+            assert!(!may(&k, "canvas_ws", "watch", target), "watch on {target}");
+        }
     }
 }

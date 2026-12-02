@@ -1,6 +1,6 @@
 # Aisixteen Fantastic, the desktop app
 
-The Tauri 2 shell: one window on a running canvas, opened by `fantastic-app [--fullscreen] [<folder> | <url>]` (a folder opens the canvas its `.fantastic/cli/canvas.yaml` names; the app starts none). `scripts/build/app.sh` builds it (a plain `cargo build`, no npm; installers need `cargo install tauri-cli --version 2.12.1 --locked`); `SMOKE.md` is
+The Tauri 2 shell: one window on a canvas, opened by `fantastic-app [--fullscreen] [<folder> | <url>]`. A folder's canvas kernel runs IN THE APP'S OWN PROCESS (the fantastic kernel crates are linked in; there is no `fantastic` subprocess and no CLI): the app seeds a fresh folder, boots its kernel, serves its web on localhost, writes the run file `<folder>/.fantastic/cli/canvas.yaml` while it serves, and the window opens that canvas's URL. A later folder stops the running kernel and boots its own; quitting the app stops it. A URL is opened as it is. `scripts/build/app.sh` builds it (a plain `cargo build`, no npm; installers need `cargo install tauri-cli --version 2.12.1 --locked`); `SMOKE.md` is
 the by-hand check.
 
 ## Build the Flatpak locally

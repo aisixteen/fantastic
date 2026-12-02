@@ -10,11 +10,19 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.id                      the agent's id
 //   ctx.root                    the frame body's ShadowRoot (query here)
 //   ctx.body                    a <div class="view"> in ctx.root, where it draws
+//   ctx.reflect                 the agent's reflect, read by the page (the kernel's plain
+//                               `reflect`, not a web method) before mount
+//   ctx.fit({max_width?})       sizes the frame to what the body draws: the page measures
+//                               the body and asks the canvas (its `move` web_call) for that
+//                               w/h → Promise<{width, height, overflowed}>
 //   ctx.agent.call(payload)     web_call on ctx.id → Promise<data> (a refusal resolves as data)
+//   ctx.agent.reflect(flags?)   the agent's reflect again (a fresh read)
 //   ctx.agent.on(fn) -> off     fn(payload) for every event emitted on ctx.id
 //   ctx.bus.post / ctx.bus.on   the page bus
 //   ctx.page.terminal(ctx)      the page's xterm in ctx.root (shared WebGL atlas)
-//   ctx.page.gl(ctx, fn)        fn(THREE, scene, t, onFrame, cleanup) in the page's GL host
+//   ctx.page.gl(ctx, part)      a part in the page's ONE shared GL scene: `part` is a gl
+//                               source (text) or fn(THREE, scene, t, onFrame, cleanup);
+//                               a GL cell is a py_agent whose renderer runs its gl here
 //   ctx.page.mount(id, el)      ANOTHER agent's renderer into el (chat embed cards)
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
@@ -28,11 +36,14 @@ import type { Bus, ScopedBus } from "./bus.ts";
 /** What the renderer host needs of the socket. */
 export interface Calls {
   call(target: string, payload: Record<string, unknown>): Promise<unknown>;
+  /** the kernel's plain `reflect` of `target` (not a web_call) */
+  reflect(target: string, args?: Record<string, unknown>): Promise<unknown>;
   watch(src: string, fn: (payload: Record<string, unknown>) => void): () => void;
 }
 
 export interface AgentApi {
   call(payload: Record<string, unknown>): Promise<unknown>;
+  reflect(args?: Record<string, unknown>): Promise<unknown>;
   on(fn: (payload: Record<string, unknown>) => void): () => void;
 }
 
@@ -44,7 +55,7 @@ export type Unmount = () => void;
 /** The page services a renderer may use. */
 export interface PageServices {
   terminal(ctx: RendererCtx): Unmount;
-  gl(ctx: RendererCtx, fn: GlFn): Unmount;
+  gl(ctx: RendererCtx, part: GlFn | string): Unmount;
   files(ctx: RendererCtx, o?: ServiceOptions): Unmount;
   preview(ctx: RendererCtx, o?: ServiceOptions): Unmount;
   readonly skin: string;
@@ -57,10 +68,26 @@ export interface PageApi extends PageServices {
   mount(id: string, el: HTMLElement): Unmount;
 }
 
+/** What `ctx.fit` measured (and asked the canvas for). */
+export interface Fit {
+  width: number;
+  height: number;
+  /** the body still overflows at that size (content wider than `max_width` cannot wrap) */
+  overflowed: boolean;
+  /** the canvas refused the resize: its answer */
+  refusal?: unknown;
+}
+
+export interface FitOptions {
+  max_width?: number;
+}
+
 export interface RendererCtx {
   readonly id: string;
   readonly root: ShadowRoot;
   readonly body: HTMLElement;
+  readonly reflect: unknown;
+  fit(o?: FitOptions): Promise<Fit>;
   readonly agent: AgentApi;
   readonly bus: ScopedBus;
   readonly page: PageApi;
@@ -88,7 +115,38 @@ export interface RenderersOptions {
   canvas: string;
   services: PageServices;
   load?: Loader;
+  /** where the canvas holds frame `id` now (its x/y): `ctx.fit` keeps it there. None
+   *  (a page with no placement): `ctx.fit` measures and asks nothing. */
+  placeOf?: (id: string) => { x: number; y: number } | null;
 }
+
+/** The body's natural size: as wide as it draws (at most `maxWidth`, wrapping there),
+ *  as tall as that width makes it; and whether it still overflows that box. Layout
+ *  pixels (the canvas zoom is a transform and does not count). The body's own style
+ *  is put back as it was. */
+export function measure(body: HTMLElement, maxWidth?: number): Pick<Fit, "width" | "height" | "overflowed"> {
+  const s = body.style;
+  const was = { width: s.width, height: s.height, overflow: s.overflow };
+  try {
+    s.overflow = "visible";
+    s.height = "auto";
+    s.width = "max-content";
+    const natural = Math.ceil(body.offsetWidth);
+    const width = typeof maxWidth === "number" && maxWidth > 0 ? Math.min(natural, Math.floor(maxWidth)) : natural;
+    s.width = `${width}px`;
+    const height = Math.ceil(body.offsetHeight);
+    s.height = `${height}px`;
+    s.overflow = was.overflow;
+    const overflowed = body.scrollWidth > body.clientWidth + 1 || body.scrollHeight > body.clientHeight + 1;
+    return { width, height, overflowed };
+  } finally {
+    s.width = was.width;
+    s.height = was.height;
+    s.overflow = was.overflow;
+  }
+}
+
+const refusalOf = (r: unknown): boolean => r !== null && typeof r === "object" && typeof (r as Record<string, unknown>)["error"] === "string";
 
 export interface MountOptions {
   /** the name the frame shows when the agent has no renderer */
@@ -98,6 +156,8 @@ export interface MountOptions {
 }
 
 interface Mounted {
+  /** the frame's key: the agent id, or an embed's own */
+  key: string;
   agent: string;
   host: HTMLElement;
   root: ShadowRoot;
@@ -133,7 +193,7 @@ export class Renderers {
   private async mountAs(key: string, agent: string, host: HTMLElement, o: MountOptions): Promise<void> {
     this.unmount(key);
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const m: Mounted = { agent, host, root, o, off: null, ears: new Set(), seq: 0 };
+    const m: Mounted = { key, agent, host, root, o, off: null, ears: new Set(), seq: 0 };
     this.mounted.set(key, m);
     await this.draw(key, m);
   }
@@ -187,6 +247,8 @@ export class Renderers {
     const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"] as string) : null;
     if (r !== null && typeof r === "object" && typeof r["error"] === "string") console.error(`[renderer] ${m.agent}: ${r["error"]}`);
     if (source === null) return this.nameOnly(m);
+    // the agent's reflect (the kernel's own read) comes with the module: handed in as ctx.reflect
+    const reflected = this.o.calls.reflect(m.agent);
     let mod: { mount?: unknown };
     try {
       mod = await this.o.load(source);
@@ -205,7 +267,9 @@ export class Renderers {
     const body = document.createElement("div");
     body.className = "view";
     m.root.replaceChildren(style, body);
-    const ctx = this.ctxOf(m, body);
+    const reflect = await reflected;
+    if (my !== m.seq || this.mounted.get(key) !== m) return;
+    const ctx = this.ctxOf(m, body, reflect);
     try {
       const off = await (mod.mount as MountFn)(ctx);
       if (my !== m.seq || this.mounted.get(key) !== m) {
@@ -218,10 +282,11 @@ export class Renderers {
     }
   }
 
-  private ctxOf(m: Mounted, body: HTMLElement): RendererCtx {
-    const { calls, bus, services } = this.o;
+  private ctxOf(m: Mounted, body: HTMLElement, reflect: unknown): RendererCtx {
+    const { calls, bus, services, canvas, placeOf } = this.o;
     const agent: AgentApi = {
       call: (payload) => calls.call(m.agent, payload),
+      reflect: (args) => calls.reflect(m.agent, args),
       on: (fn) => {
         const off = calls.watch(m.agent, fn);
         const ear = (): void => {
@@ -234,7 +299,7 @@ export class Renderers {
     };
     const page: PageApi = {
       terminal: (c) => services.terminal(c),
-      gl: (c, fn) => services.gl(c, fn),
+      gl: (c, part) => services.gl(c, part),
       files: (c, o) => services.files(c, o),
       preview: (c, o) => services.preview(c, o),
       get skin() {
@@ -251,7 +316,16 @@ export class Renderers {
         return ear;
       },
     };
-    return { id: m.agent, root: m.root, body, agent, bus: bus.scoped(m.agent), page };
+    // FIT: only a frame of its own moves (an embed card measures, the canvas keeps its host)
+    const fit = async (o: FitOptions = {}): Promise<Fit> => {
+      const got: Fit = measure(body, o.max_width);
+      const at = m.key === m.agent && placeOf !== undefined ? placeOf(m.agent) : null;
+      if (at === null) return got;
+      const r = await calls.call(canvas, { type: "move", id: m.agent, x: Math.round(at.x), y: Math.round(at.y), w: got.width, h: got.height });
+      if (refusalOf(r)) got.refusal = r;
+      return got;
+    };
+    return { id: m.agent, root: m.root, body, reflect, fit, agent, bus: bus.scoped(m.agent), page };
   }
 
   /** ANOTHER agent's renderer into `el` (an embed card): its own key, its own shadow root. */

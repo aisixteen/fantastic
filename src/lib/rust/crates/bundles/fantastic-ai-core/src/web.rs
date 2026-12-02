@@ -22,8 +22,9 @@ use serde_json::{json, Value};
 
 use crate::declared::chat::Call;
 
-/// The types the renderer asks that are the chat's own verbs.
-pub const OWN: [&str; 7] = ["reflect", "history", "rows", "status", "send", "stop", "context_clear"];
+/// The types the renderer asks that are the chat's own verbs. Its `reflect` is not one:
+/// the renderer reads the plain `reflect` (`ctx.reflect`, `ctx.agent.reflect`).
+pub const OWN: [&str; 6] = ["history", "rows", "status", "send", "stop", "context_clear"];
 
 /// The types the chat sends on to [`PERSON`] as itself.
 pub const TO_USER: [&str; 2] = ["inquiries", "answer_inquiry"];

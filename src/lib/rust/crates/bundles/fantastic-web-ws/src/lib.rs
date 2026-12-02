@@ -12,12 +12,10 @@
 //!   — the INBOUND half (`fantastic_io_bridge::inbound`): the socket loop hands
 //!   each admitted frame to this leg, which acts AS ITSELF, gated as the leg
 //!
-//! A CANVAS SOCKET bypasses the leg's identity: on `ws://host/<canvas>/ws`, where
-//! the host is a canvas agent, the socket loop sends each admitted `web_call` and
-//! watch AS THE OPENED CANVAS (`Kernel::call_as` / `Kernel::watch_as`), judged by
-//! the canvas's own lines, and nothing is handed to this leg. The leg's
-//! `ingress_rule` still judges every frame first; its own `can` lines serve only
-//! the sockets that are not canvas sockets.
+//! Every socket runs as this leg, whatever page it serves: a canvas page, or any
+//! agent whose bundle declares a `renderer`, opened at its own URL. Its `can` lines
+//! are what the page reaches (`canvas_ws`: `web_call`, `reflect` and `watch` on the
+//! `canvas_root` subtree).
 
 #![deny(missing_docs)]
 
