@@ -620,6 +620,8 @@ async fn run(rig: &mut Rig, stub_url: &str, shots: &Shots, r: &mut Checks, info:
     std::fs::write(rig.proj.join("docs").join("a.md"), "# a\n")?;
     std::fs::write(rig.proj.join("notes.txt"), "notes\n")?;
     rig.init(&[], &[], true).await?;
+    // the sidebar sees only the canvas: the project's `files` agent is placed inside it
+    rig.adopt(&["files"]).await?;
     let rp = rig.page(1400, 900, &[]).await?;
     let res = drive(rig, &rp, stub_url, shots, r, info).await;
     rig.close_page(rp).await?;

@@ -494,6 +494,30 @@ impl Rig {
         host.stop().await;
     }
 
+    /// Place host agents INSIDE the main canvas: the page and the sidebar see only what the
+    /// canvas holds, so a test that draws `files` (or any other agent of the user tree) in
+    /// its tree has it moved under `canvas_root`, host stopped, and the host started again.
+    /// An agent already there stays.
+    ///
+    /// # Errors
+    /// No such record on disk, or a folder cannot be moved.
+    pub async fn adopt(&mut self, ids: &[&str]) -> crate::Result<()> {
+        self.stop().await;
+        let home = self.state().join(FOLDER).join("agents");
+        std::fs::create_dir_all(&home)?;
+        for id in ids {
+            let to = home.join(id);
+            if to.join("agent.yaml").is_file() {
+                continue;
+            }
+            let Some(from) = self.host_files(id).into_iter().next().and_then(|f| f.parent().map(Path::to_path_buf)) else {
+                return Err(format!("no host record {id} to place in the canvas").into());
+            };
+            std::fs::rename(&from, &to)?;
+        }
+        self.start().await
+    }
+
     /// The page of canvas `canvas` (one canvas per tab, opened by URL).
     #[must_use]
     pub fn url_of(&self, canvas: &str) -> String {

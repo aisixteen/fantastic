@@ -11,10 +11,12 @@ export type Json = unknown;
 
 export interface FileBridge {
   call(p: Record<string, unknown>): Promise<Json>;
+  /** true once the agent behind the bridge is gone: nothing is left to unwatch */
+  gone?(): boolean;
 }
 
 /** The bridge a renderer's file agent is: its `web_call`. */
-export const agentBridge = (agent: AgentApi): FileBridge => ({ call: (p) => agent.call(p) });
+export const agentBridge = (agent: AgentApi): FileBridge => ({ call: (p) => agent.call(p), gone: () => agent.gone?.() === true });
 
 /** A renderer's file agent's change events (a folder view's too), as a hub's subscription. */
 export const agentChanges = (agent: AgentApi): Subscribe => (fn) =>
@@ -188,6 +190,7 @@ export class WatchHub {
   }
 
   private async disarm(p: string): Promise<void> {
+    if (this.bridge.gone?.() === true) return; // the agent went with its watches
     const r = await this.bridge.call({ type: "unwatch_path", path: wire(p) });
     if (isRefusal(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
   }

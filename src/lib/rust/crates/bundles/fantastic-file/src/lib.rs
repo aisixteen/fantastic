@@ -730,15 +730,24 @@ pub(crate) fn allow_list(meta: &Map<String, Value>) -> Vec<String> {
 /// Is `path` exposed — a listed path, or under a listed directory?
 pub(crate) fn exposed(allow: &[String], path: &str) -> bool {
     let Some(p) = norm(path) else { return false };
+    if is_state_path(&p) {
+        return false;
+    }
     allow
         .iter()
         .any(|s| s == "." || *s == p || p.starts_with(&format!("{s}/")))
 }
 
+/// The kernel's own state folder (`.fantastic/`: records, the operator channel
+/// token `cli/send.yaml`). No `allow` list exposes it, at any depth.
+pub(crate) fn is_state_path(norm_path: &str) -> bool {
+    norm_path.split('/').any(|s| s == ".fantastic")
+}
+
 /// Is `path` a directory on the way to an exposed path? (`list` shows it.)
 fn leads_to(allow: &[String], path: &str) -> bool {
     let Some(p) = norm(path) else { return false };
-    !allow.is_empty() && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
+    !is_state_path(&p) && !allow.is_empty() && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
 }
 
 /// Where `path` actually LANDS (symlinks followed) must be under the RESOLVED
@@ -749,6 +758,14 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
     let Ok(target) = fs::resolve(root, path) else {
         return false;
     };
+    // a link that lands in the state folder serves nothing
+    if root
+        .join(".fantastic")
+        .canonicalize()
+        .is_ok_and(|state| target.starts_with(&state))
+    {
+        return false;
+    }
     allow.iter().any(|s| {
         // an entry that itself leads out of the root exposes nothing
         fs::resolve(root, s).is_ok_and(|entry| target.starts_with(&entry))

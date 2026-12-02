@@ -240,3 +240,25 @@ async fn binary_and_json_channels_give_the_same_refusal() {
     let t = txt(&k, header).await;
     assert_eq!(b, t);
 }
+
+/// The kernel state folder is never exposed, even by `allow: ["."]`: it holds
+/// the operator channel token (`cli/send.yaml`).
+#[tokio::test]
+async fn the_state_folder_is_refused_under_a_whole_project_allow() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = bridge(&tmp, json!({"allow": ["."]})).await;
+    let token = served(&tmp, ".fantastic/cli/send.yaml");
+    std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+    std::fs::write(&token, "token: secret\n").unwrap();
+    let p = ".fantastic/cli/send.yaml";
+    for verb in ["read", "read_stream", "watch_path", "list"] {
+        let path = if verb == "list" { ".fantastic/cli" } else { p };
+        let r = bin(&k, json!({"type": verb, "path": path}), b"").await;
+        refused(&r);
+        assert!(!r.to_string().contains("secret"), "{verb}: {r}");
+    }
+    let top = bin(&k, json!({"type": "list", "path": "."}), b"").await;
+    assert!(!top.to_string().contains(".fantastic"), "{top}");
+    assert!(top.to_string().contains("other.txt"), "{top}");
+    assert!(txt(&k, json!({"type": "read", "path": "other.txt"})).await.get("error").is_none());
+}

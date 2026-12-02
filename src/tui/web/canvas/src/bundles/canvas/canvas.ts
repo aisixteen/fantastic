@@ -615,10 +615,10 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     void renderers.mount(id, body, { name: titleOf(cell), hasRenderer: cell.has_renderer });
     return f;
   };
-  const removeFrame = (id: string): void => {
+  const removeFrame = (id: string, gone = false): void => {
     const f = frames.get(id);
     if (f === undefined) return;
-    renderers.unmount(id);
+    renderers.unmount(id, gone);
     f.el.remove();
     frames.delete(id);
   };
@@ -757,7 +757,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
         makeShell(c, rects[id]!);
       }
     }
-    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id);
+    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, true);
     // DOM order follows the canvas's order (later on top) — moved only when it differs:
     // a moved node reloads what it holds (a renderer's <iframe>)
     const want = members.map((id) => frames.get(id)?.el).filter((el): el is HTMLElement => el !== undefined);

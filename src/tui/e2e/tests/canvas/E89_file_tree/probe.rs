@@ -332,6 +332,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
             at(cell_rec(FOLLOW, "file", "src/one.txt"), 600, 460, 520, 420),
         ];
         rig.init(&cells, &[], false).await?;
+        // the page sees only the canvas: the project's `files` agent is placed inside it
+        rig.adopt(&["files"]).await?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;

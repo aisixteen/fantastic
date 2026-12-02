@@ -223,6 +223,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let res: Result<()> = async {
         // a seeded record: the operator's leg holds no line on `files` to hand the view
         rig.init(&[with(tree.clone(), json!({"x": 40, "y": 60, "w": 320, "h": 640}))], &[], false).await?;
+        // the page sees only the canvas: the project's `files` agent is placed inside it
+        rig.adopt(&["files"]).await?;
         info.insert("start_a".into(), terminal(&rig, CELL_A, 420, 60).await?);
         info.insert("start_b".into(), terminal(&rig, CELL_B, 420, 340).await?);
         run(&mut rig, &mut r, &mut info, &mut reveal_log).await

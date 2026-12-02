@@ -45,6 +45,9 @@ export interface AgentApi {
   call(payload: Record<string, unknown>): Promise<unknown>;
   reflect(args?: Record<string, unknown>): Promise<unknown>;
   on(fn: (payload: Record<string, unknown>) => void): () => void;
+  /** true once the agent itself is gone (its frame was removed as the canvas dropped it):
+   *  a dispose then has nothing to tell it, and the kernel dropped its watches with it */
+  gone?(): boolean;
 }
 
 /** A page service's options bag (the file tree's root, a preview's path…). */
@@ -167,6 +170,8 @@ interface Mounted {
   ears: Set<Unmount>;
   /** bumped by each (re)mount and unmount: a stale mount lets go */
   seq: number;
+  /** the agent is gone: unmounted because the canvas dropped it */
+  gone: boolean;
 }
 
 const NAME_CSS = `.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
@@ -193,7 +198,7 @@ export class Renderers {
   private async mountAs(key: string, agent: string, host: HTMLElement, o: MountOptions): Promise<void> {
     this.unmount(key);
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const m: Mounted = { key, agent, host, root, o, off: null, ears: new Set(), seq: 0 };
+    const m: Mounted = { key, agent, host, root, o, off: null, ears: new Set(), seq: 0, gone: false };
     this.mounted.set(key, m);
     await this.draw(key, m);
   }
@@ -205,9 +210,10 @@ export class Renderers {
   }
 
   /** Take frame `key`'s renderer down; its shadow root stays on the host, empty. */
-  unmount(key: string): void {
+  unmount(key: string, gone = false): void {
     const m = this.mounted.get(key);
     if (m === undefined) return;
+    m.gone = gone;
     this.mounted.delete(key);
     m.seq++;
     this.release(m);
@@ -287,6 +293,7 @@ export class Renderers {
     const agent: AgentApi = {
       call: (payload) => calls.call(m.agent, payload),
       reflect: (args) => calls.reflect(m.agent, args),
+      gone: () => m.gone,
       on: (fn) => {
         const off = calls.watch(m.agent, fn);
         const ear = (): void => {
