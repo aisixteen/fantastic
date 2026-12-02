@@ -98,7 +98,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     // 0.3s beat, so a survivor ALWAYS adds bytes.
     let size = |rig: &Rig| std::fs::metadata(rig.path("hb.txt")).map_or(-1, |m| m.len() as i64);
     let size_a = size(rig);
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_secs(2)).await; // an ABSENCE window: a dead process writes nothing; no event says so
     let size_b = size(rig);
     let checks = vec![
         check("the job actually ran (heartbeat exists)", size_a > 0),

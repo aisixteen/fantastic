@@ -111,6 +111,7 @@ async fn refused_by_name(hk: &HostKernel, cid: &str, pid: &str, bound: Duration)
     let end = Instant::now() + bound;
     let mut seen = out.data.to_string();
     while !seen.contains(&want) && Instant::now() < end {
+        // NO EVENT: the refusal is read off `history` and `status`, calls with no push to the run
         tokio::time::sleep(Duration::from_millis(200)).await;
         seen = format!("{}{}{}", out.data, history_text(hk, cid).await?, hk.send(cid, json!({"type": "status"})).await?.data);
     }

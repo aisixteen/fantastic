@@ -80,12 +80,8 @@ impl Env<'_> {
     async fn one_pass(&self) -> Result<String> {
         let before = self.stub.passes().len();
         self.hk.send("ai", json!({"type": "send", "text": "go"})).await?;
-        for _ in 0..300 {
-            if self.stub.passes().len() > before {
-                break;
-            }
-            sleep_ms(50).await;
-        }
+        // the request's ARRIVAL at the stub is its event; 15 s is the guard
+        self.stub.until(|m| m.passes().len() > before, std::time::Duration::from_secs(15)).await;
         let seen = self.stub.passes();
         if seen.len() <= before {
             return Ok("<no request>".into());
@@ -103,13 +99,15 @@ impl Env<'_> {
             if pred(&got) {
                 break;
             }
+            // NO EVENT: the kernel's file watcher marks the text stale with no notice to
+            // the run; the next pass is the read
             sleep_ms(250).await;
         }
         Ok(got)
     }
 
     async fn save(&self, text: &str) -> Result<()> {
-        sleep_ms(300).await; // one save per watcher burst
+        sleep_ms(300).await; // NO EVENT: one save per watcher burst (the watcher's debounce shows nowhere)
         std::fs::write(self.work.join(PATH), text)?;
         Ok(())
     }
@@ -125,7 +123,7 @@ impl Env<'_> {
     async fn failed_pass(&self, c: &mut Checks) -> Result<String> {
         let before = self.stub.passes().len();
         let out = run_pass(self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
-        sleep_ms(300).await;
+        sleep_ms(300).await; // an ABSENCE window: no request reaches the model; no event says none came
         c.need(self.stub.passes().len() == before, "the model was not called on another block");
         Ok(out.error.unwrap_or_default())
     }
@@ -137,6 +135,7 @@ impl Env<'_> {
             if pred(&r.0) {
                 break;
             }
+            // NO EVENT: the file watcher's view of the deletion shows nowhere; the next pass reads it
             sleep_ms(250).await;
         }
         Ok(r)
@@ -261,7 +260,7 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
     c.need(b.starts_with("ROLE-TWO You are `ai`."), format!("an editor's save is live: {:?}", cut(&b, 120)));
 
     // 3 · an atomic save (temp + rename over)
-    sleep_ms(300).await;
+    sleep_ms(300).await; // NO EVENT: a new watcher burst (the debounce shows nowhere)
     let tmp = e.work.join(".prompt.md.tmp");
     std::fs::write(&tmp, "ROLE-THREE\n")?;
     std::fs::rename(&tmp, &prompt)?;
@@ -288,7 +287,7 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
     // 6 · deleted → the pass fails + the error; written again → the file
     e.save("BACK\n").await?;
     e.pass_until(|s| s == "BACK\n").await?;
-    sleep_ms(300).await;
+    sleep_ms(300).await; // NO EVENT: a new watcher burst (the debounce shows nowhere)
     std::fs::remove_file(&prompt)?;
     let (err, called) = e.failed_until(|s| s.contains("prompt.md")).await?;
     c.need(err.contains("prompt.md") && !called, format!("the file deleted: the pass fails loud: {}", cut(&json!({"error": err, "_called": called}).to_string(), 200)));

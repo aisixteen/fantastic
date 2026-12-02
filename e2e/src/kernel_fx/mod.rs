@@ -32,6 +32,7 @@ where
         if tokio::time::Instant::now() >= end {
             return Ok(None);
         }
+        // NO EVENT: `f` reads the kernel (a call, ps, a dump) or the disk; a closure carries no event. A probe with an event (a mock's arrivals, a ws watch) waits on it
         tokio::time::sleep(step).await;
     }
 }
@@ -53,20 +54,16 @@ where
         if tokio::time::Instant::now() >= end {
             return Ok(false);
         }
+        // NO EVENT: as `poll`: `f` reads state with no push to the run
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
 /// Wait until `m` has recorded at least `n` passes (60 s bound is the usual `bound`);
-/// returns whatever it has when the bound ends.
+/// returns whatever it has when the bound ends. EVENT-DRIVEN: re-read on each request
+/// the mock records ([`Mock::until`]); `bound` is the failure guard.
 pub async fn passes_at_least(m: &Mock, n: usize, bound: Duration) -> Vec<Request> {
-    let end = tokio::time::Instant::now() + bound;
-    while tokio::time::Instant::now() < end {
-        if m.pass_count() >= n {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    m.until(|m| m.pass_count() >= n, bound).await;
     m.passes()
 }
 

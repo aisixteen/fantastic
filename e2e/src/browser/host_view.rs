@@ -34,6 +34,7 @@ pub async fn until_line(pg: &Page, name: &str, want: impl Fn(&str) -> bool, secs
         if lines(pg, name).await?.iter().any(|t| want(t)) {
             return Ok(true);
         }
+        // NO EVENT: CDP has no event for a row of a view; it is read on this grain
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     Ok(false)

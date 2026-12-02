@@ -63,6 +63,7 @@ impl Relayd {
             if r.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(Some(_)))) {
                 return Err("relayd exited before it listened".into());
             }
+            // NO EVENT: relayd's port opens with no notice to the run
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(format!("relayd did not listen on :{port}").into())

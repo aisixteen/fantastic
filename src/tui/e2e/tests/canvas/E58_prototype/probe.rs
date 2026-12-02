@@ -56,6 +56,7 @@ async fn top(pg: &Page) -> Result<i64> {
 async fn grows(pg: &Page, secs: f64) -> Result<bool> {
     let start = top(pg).await?;
     for _ in 0..(secs * 2.0) as u64 {
+        // NO EVENT: the page's count is pixels/text with no event to the run
         tokio::time::sleep(Duration::from_millis(500)).await;
         if top(pg).await? >= start + 2 {
             return Ok(true);
@@ -66,8 +67,10 @@ async fn grows(pg: &Page, secs: f64) -> Result<bool> {
 
 /// After a 3 s grace, the largest number holds for 5 s.
 async fn still(pg: &Page) -> Result<bool> {
+    // an ABSENCE window: the grace before a hold that must NOT change
     tokio::time::sleep(Duration::from_secs(3)).await;
     let a = top(pg).await?;
+    // an ABSENCE window: the number must not change; no event says it did not
     tokio::time::sleep(Duration::from_secs(5)).await;
     Ok(top(pg).await? == a)
 }
@@ -81,6 +84,7 @@ async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
         if seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))) {
             return Ok(true);
         }
+        // NO EVENT: the page's count is text with no event to the run
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Ok(false)
@@ -135,6 +139,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     let rp = rig.page(1900, 1100, &[]).await?;
     // pass 1: its limit, less pass 2 and both passes' clicks
     let (done1, said1) = ask(rig, &rp, 250, 300, ASK, rig.budget(p1, p2 + 90.0), quiet).await?;
+    // NO EVENT: the made scripts land on disk with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let scripts = made_script(rig, t0);
     let names: Vec<String> = scripts.iter().map(|s| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
@@ -153,6 +158,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
     say(&rp, CHANGE, 0).await?;
     let done2 = wait_quiet(&rp, rig.budget(p2, 45.0), quiet, 0).await?;
+    // NO EVENT: the changed panel's frame reloads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let start2 = click_button(&rp, "start", 8.0).await?;
     r.insert("start2_clicked".into(), json!(start2));

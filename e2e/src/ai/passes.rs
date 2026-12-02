@@ -288,6 +288,64 @@ pub async fn follow(k: &HostKernel, aid: &str, on_end: Option<EndCallback>) -> R
     Ok(p)
 }
 
+/// EVENT-DRIVEN WAKES ON SEVERAL AGENTS' PASSES: one follower per agent ([`follow`]);
+/// every pass END of any of them bumps one counter, and [`Ends::next`] moves on it. A
+/// pass end is when an agent's rows and calls have landed, so a loop that re-reads on
+/// it reads at the moment something changed, never on a timer.
+pub struct Ends {
+    rx: watch::Receiver<u64>,
+    // held here so the channel stays open with no follower: `next` then waits its bound
+    // (the guard) instead of returning at once and turning a caller's loop hot
+    _tx: Arc<watch::Sender<u64>>,
+    followers: Vec<Passes>,
+}
+
+impl Ends {
+    /// Follow `ids` (each watch is live when this returns). An id whose watch cannot come
+    /// live (it is gone) is left out and said: its passes are over, and [`Ends::next`]
+    /// then waits its bound (the guard) when no id is followed at all.
+    pub async fn follow_all(k: &HostKernel, ids: &[&str]) -> Self {
+        let (tx, rx) = watch::channel(0u64);
+        let tx = Arc::new(tx);
+        let mut followers = Vec::new();
+        // a gone id is not watched (its watch would wait out its own ready bound)
+        let live: Option<HashSet<String>> = super::wire::agent_ids(k).await.ok().map(|v| v.into_iter().collect());
+        for aid in ids {
+            if live.as_ref().is_some_and(|l| !l.contains(*aid)) {
+                println!("  [ends] {aid} is gone: not followed");
+                continue;
+            }
+            let t = tx.clone();
+            let cb: EndCallback = Arc::new(move || {
+                t.send_modify(|v| *v += 1);
+                Box::pin(async {})
+            });
+            match follow(k, aid, Some(cb)).await {
+                Ok(p) => followers.push(p),
+                Err(e) => println!("  [ends] {aid} not followed: {e}"),
+            }
+        }
+        if followers.is_empty() {
+            println!("  [ends] no agent followed: every wait runs to its bound");
+        }
+        Self { rx, _tx: tx, followers }
+    }
+
+    /// The next pass end of any followed agent since the last call (one that landed
+    /// meanwhile returns at once), at most `bound` — the guard. Whether one came.
+    pub async fn next(&mut self, bound: std::time::Duration) -> bool {
+        let came = matches!(tokio::time::timeout(bound, self.rx.changed()).await, Ok(Ok(())));
+        self.rx.borrow_and_update();
+        came
+    }
+
+    /// Is a pass of any followed agent in flight?
+    #[must_use]
+    pub fn live(&self) -> bool {
+        self.followers.iter().any(Passes::live)
+    }
+}
+
 /// Every connected AI's passes, by id — what [`at_work`] asks.
 fn registry() -> &'static Mutex<HashMap<String, Passes>> {
     static R: OnceLock<Mutex<HashMap<String, Passes>>> = OnceLock::new();
@@ -647,6 +705,7 @@ mod tests {
         let feeder = p.clone();
         let t0 = Instant::now();
         tokio::spawn(async move {
+            // NOT A WAIT: the feeder PLAYS a pass's phases in time (the subject: `quiet` measures a grace with no event)
             tokio::time::sleep(Duration::from_millis(100)).await;
             feeder.note(&status("thinking"));
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -681,6 +740,7 @@ mod tests {
         p.note(&status("thinking"));
         p.note(&status("done"));
         p.note(&status("done"));
+        // the callbacks run in spawned tasks: the beat lets them run (a second, wrong run would show)
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(*n.lock().unwrap(), 1);
     }

@@ -573,6 +573,8 @@ async fn watch_grants(k: &HostKernel, readers: &[String], every: f64) {
                 }
             }
         }
+        // NO EVENT: a record's grant change is not pushed to a watcher on main; this LOG
+        // samples it on its period
         tokio::time::sleep(Duration::from_secs_f64(every)).await;
     }
 }
@@ -742,9 +744,9 @@ pub async fn score(
 
     // ── 3. IT RUNS UNATTENDED and the value is hour × MULTIPLIER ──
     // EVENT-DRIVEN: the routine's AIs are followed off their own `status` events, and
-    // checks 3 and 4 re-read the moment one of their passes ends (a stored value and a
-    // reaction both land in a pass). `opts.unattended` is each check's failure guard,
-    // never its normal path.
+    // checks 3 and 4 re-read the moment one of their passes ends (a reaction lands in a
+    // pass; the stored value is written by the job a pass started, see check 3's grain).
+    // `opts.unattended` is each check's failure guard, never its normal path.
     let ended = Arc::new(Notify::new());
     let mut followed = Vec::new();
     for aid in &ai_ids {
@@ -765,9 +767,14 @@ pub async fn score(
         tokio::pin!(woke);
         woke.as_mut().enable();
         found = stored_value(work, &want, since);
-        if found.is_some() || tokio::time::timeout_at(guard, woke).await.is_err() {
+        if found.is_some() || tokio::time::Instant::now() >= guard {
             break;
         }
+        // NO EVENT for the value itself: the started program (a job on the code agent)
+        // writes the file on disk after the pass that started it ended, so a pass end
+        // wakes the read and `opts.poll` is the grain for the write; `guard` the ceiling
+        let grain = (tokio::time::Instant::now() + Duration::from_secs_f64(opts.poll)).min(guard);
+        let _ = tokio::time::timeout_at(grain, woke).await;
     }
     if found.is_none() {
         found = stored_value(work, &want, since); // what the guard's last moment holds
@@ -829,7 +836,7 @@ pub async fn score(
         if after_end {
             // the last tick's `start` row lands a beat after its pass's end: wait on the
             // flusher's marker (every row before it is in the store) before the read
-            k.flushed(Duration::from_secs(10)).await?;
+            let _ = k.flushed(Duration::from_secs(10)).await; // a wait, never a failure
         }
         after_end = true;
         fired = fired_now().await?;

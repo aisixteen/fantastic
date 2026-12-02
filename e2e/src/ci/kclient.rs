@@ -265,6 +265,7 @@ mod tests {
         tokio::spawn(async move {
             let (s, _) = l.accept().await.unwrap();
             let _ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            // NOT A WAIT: the test server holds the socket open (the subject: a peer that never answers)
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
         let e = forward_call(1, "home", json!({}), 0.3, port, None, None).await.unwrap_err();

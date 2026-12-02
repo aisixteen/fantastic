@@ -58,6 +58,7 @@ async fn quiet(k: &HostKernel, bound: Duration) -> Result<()> {
     let end = tokio::time::Instant::now() + bound;
     let mut still = 0;
     while tokio::time::Instant::now() < end {
+        // NO EVENT: QUIET is the absence of work held over six reads of `ps` in a row
         tokio::time::sleep(Duration::from_millis(50)).await;
         still = if k.quiet(&["ai"]).await? { still + 1 } else { 0 };
         if still >= 6 {
@@ -121,16 +122,19 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     for t in &MSGS[..3] {
         sends.push(call(&rig.k, json!({"type": "send", "text": t})).await?);
     }
+    // an ABSENCE window: no event says a paused agent ran nothing, so the watch is the check
     tokio::time::sleep(opts.watch).await;
     let leaked: Vec<Request> = m.passes().into_iter().skip(n0).filter(|r| mentions(&whole(r))).collect();
     let n1 = m.pass_count();
 
     restart(env, rig).await?;
     let k = &rig.k;
+    // an ABSENCE window: nothing of the held messages runs at boot; no event says so
     tokio::time::sleep(opts.watch).await;
     let boot_leak: Vec<Request> = m.passes().into_iter().skip(n1).filter(|r| mentions(&whole(r))).collect();
     let again = call(k, json!({"type": "pause"})).await?;
     let fourth = call(k, json!({"type": "send", "text": MSGS[3]})).await?;
+    // an ABSENCE window: the re-paused agent takes no pass; no event says so
     tokio::time::sleep(Duration::from_millis(300)).await;
     let held_still = m.pass_count() == n1;
     let resumed = call(k, json!({"type": "resume"})).await?;

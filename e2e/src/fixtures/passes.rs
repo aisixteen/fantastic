@@ -185,6 +185,11 @@ pub async fn run_pass(hk: &HostKernel, aid: &str, payload: Value, bound: f64) ->
         }
         Some(_) => {}
     }
+    if at.is_some() {
+        // the pass's answer row lands a beat after its end: wait on the flusher's marker
+        // (every row minted before it is in the store), never on a beat; 5 s the guard
+        let _ = hk.flushed(Duration::from_secs(5)).await; // a wait, never a failure
+    }
     let re = ack["re"].as_i64().unwrap_or(0);
     let h = hk.send(aid, json!({"type": "history", "limit": 500})).await?;
     let answer = h["rows"]

@@ -70,11 +70,14 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, "Wire Kick, Snare and Hat to the Mixer so their hits reach it. Leave Noise unwired.", total, quiet).await?;
+    // NO EVENT: the wired cells' frames load with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
     for cid in ["kick", "snare", "hat", "noise"] {
         in_frame(&rp, cid, "(doc.getElementById('hit')?.click(), true)").await?;
+        // NO EVENT: a hit travels the bus to the mixer's frame, which marks nothing
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    // NO EVENT: the last hit reaches the mixer's frame with no mark
     tokio::time::sleep(Duration::from_millis(1500)).await;
     // what reached the mixer: its own count, asked through the canvas
     let counts = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;

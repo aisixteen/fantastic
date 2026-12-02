@@ -103,6 +103,7 @@ When you have sent the steer, {DONE}."
     // THE HUMAN who wants the work done — the task comes FROM here.
     let can = map(&[(RUNNER, lines::all()), ("user", lines::all())]);
     let (_, transcript) = rig.solo(bk, Solo { can, record: map(&[]), task: &task, client: "mail" }).await?;
+    // NO EVENT: the mailed worker writes its file after `solo` returns; the disk tells the run nothing
     tokio::time::sleep(Duration::from_millis(1500)).await; // let the mailed worker write + exit
     let steered = rig.read("steered.txt").map(|t| t.trim().to_string()).unwrap_or_default();
     let checks = vec![

@@ -30,7 +30,7 @@ use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, make_chat, probe_agent, relay, split_record, ConnectOpts, CHAT_MODULE, KNOBS};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
-use crate::ai::passes::{follow, Passes, QuietWatch, IDLE_END};
+use crate::ai::passes::{follow, Ends, Passes, QuietWatch, IDLE_END};
 use crate::ai::proxy::{Limits, W};
 use crate::ai::wire::{self, HOME};
 use crate::fixtures;
@@ -449,8 +449,11 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
     let mut answer: Option<String> = None;
     let mut seen_rows: HashSet<i64> = HashSet::new();
     let mut watch = QuietWatch::with(kn.quiet_end);
+    // EVENT-DRIVEN: each tick wakes on a solver's pass end (its rows and calls have
+    // landed); `kn.tick` is only the guard for a stretch with none (the quiet stop)
+    let mut ends = Ends::follow_all(k, &SOLVERS).await;
     while t0.elapsed().as_secs_f64() < kn.unattended {
-        tokio::time::sleep(Duration::from_secs_f64(kn.tick)).await;
+        ends.next(Duration::from_secs_f64(kn.tick)).await;
         if let Some(a) = answer_code(rig) {
             answer = Some(a);
         }
@@ -473,7 +476,9 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
             }
         }
         if answer.is_some() {
-            // let the agreement passes land, then stop
+            // let the agreement passes land, then stop. NO EVENT: nothing says the peers'
+            // agreement passes are all done (they may not have started yet, and one can
+            // chain another), so `kn.settle` is the window
             tokio::time::sleep(Duration::from_secs_f64(kn.settle)).await;
             break;
         }
@@ -711,6 +716,7 @@ pub async fn template_text(k: &HostKernel) -> Result<String> {
             if crate::value::truthy(&stored) {
                 break;
             }
+            // NO EVENT: the record file lands on disk with no notice to the run
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         if !crate::value::truthy(&stored) {
@@ -841,9 +847,10 @@ fn builder_can(present: &BTreeSet<String>) -> Map<String, Value> {
 /// The operator's `brain → <solver>` line, the moment the creator has made each solver (a
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
-async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, Value>>) -> Result<()> {
+async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, Value>>, mut phases: tokio::sync::watch::Receiver<u64>) -> Result<()> {
     let mut pending: Vec<&str> = SOLVERS.to_vec();
     loop {
+        phases.borrow_and_update();
         let live: HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
         for sid in SOLVERS {
             if live.contains(sid) {
@@ -860,7 +867,9 @@ async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, 
                 pending.retain(|p| *p != sid);
             }
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // EVENT-DRIVEN: a create's answer wakes the creator's next pass, so the fleet is
+        // re-read on each of its pass phases; 2 s guards a create no pass follows
+        let _ = tokio::time::timeout(Duration::from_secs(2), phases.changed()).await;
     }
 }
 
@@ -922,6 +931,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
     println!("{}", "=".repeat(W + 4));
 
     let seen = std::sync::Mutex::new(BTreeMap::new());
+    let phases = conn.pass_watch.subscribe();
     let flow = async {
         let capped = drive(k, &mut conn, &task, DriveOpts::default()).await?;
         println!("\n  builder finished after {} passes — walking away now", conn.passes());
@@ -931,7 +941,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
         score(rig, bk, kn, limits, &puzzle, &mut b, &seen, &mut conn).await
     };
     let operator = async {
-        operator_loop(k, &seen).await?;
+        operator_loop(k, &seen, phases).await?;
         Ok::<_, crate::Error>(())
     };
     let out = tokio::select! {
@@ -968,6 +978,9 @@ async fn score(
     let t0 = Instant::now();
     let mut answer: Option<String> = None;
     let mut watch = QuietWatch::with(kn.quiet_end);
+    // EVENT-DRIVEN: re-read on each pass end of the team (the answer is written in a
+    // pass); `kn.poll` guards the quiet stop, which is an ABSENCE of events
+    let mut ends = Ends::follow_all(k, &SOLVERS.iter().copied().chain([CREATOR]).collect::<Vec<_>>()).await;
     while t0.elapsed().as_secs_f64() < kn.unattended {
         if let Some(a) = answer_code(rig) {
             answer = Some(a);
@@ -977,7 +990,7 @@ async fn score(
             println!("       … nothing in flight for {:.0}s — the team stopped", kn.quiet_end);
             break;
         }
-        tokio::time::sleep(Duration::from_secs_f64(kn.poll)).await;
+        ends.next(Duration::from_secs_f64(kn.poll)).await;
     }
     let c3 = answer.as_deref() == Some(puzzle.code.as_str());
     println!("    3. the code is right                {} answer={} want={} after={:.0}s", ok_no(c3), py_opt(answer.as_deref()), puzzle.code, t0.elapsed().as_secs_f64());
@@ -1006,7 +1019,8 @@ async fn score(
                 break;
             }
             if !stopped {
-                tokio::time::sleep(Duration::from_secs_f64(kn.poll)).await;
+                // the creator's next pass end, `kn.poll` the guard of the quiet stop
+                ends.next(Duration::from_secs_f64(kn.poll)).await;
             }
         }
     }

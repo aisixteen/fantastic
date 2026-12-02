@@ -569,6 +569,8 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
         let reply = start(k, &runner_id, job["command"].as_str().unwrap_or(""), &args).await?;
         let mut waited = 0.0;
         while waited < opts.canary_wait && !canary_ok {
+            // NO EVENT: the program writes its value to a file with no notice to the run
+            // (a service never exits, so the job's end is no event for it either)
             tokio::time::sleep(Duration::from_secs_f64(opts.canary_step)).await;
             waited += opts.canary_step;
             canary_ok = find_value(&rig.work, new_total).2;

@@ -123,6 +123,7 @@ impl Driver {
                 proc.stop().await;
                 return Err(format!("{}: no /status in {secs:.0} s; log tail:\n{}", argv[0], tail(log, 20)).into());
             }
+            // NO EVENT: the driver's /status answers with no notice to the run; a refused read is the only read of it
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
@@ -344,6 +345,7 @@ impl WebKitGtk {
                 if self.session.eval("document.readyState === 'complete'").await.is_ok_and(|v| crate::value::truthy(&v)) {
                     return;
                 }
+                // NO EVENT: WebDriver pushes no load event; readyState is read on this grain
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         })
@@ -374,6 +376,7 @@ impl WebKitGtk {
             if crate::value::truthy(&self.js(expr).await?) {
                 return Ok(true);
             }
+            // NO EVENT: WebDriver has no event for an expression turning true; it is read on this grain
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let short: String = expr.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();

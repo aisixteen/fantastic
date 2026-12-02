@@ -70,6 +70,7 @@ async fn idle(hk: &HostKernel, who: &str, bound: f64) -> bool {
         if hk.quiet(&[who]).await.unwrap_or(false) {
             return true;
         }
+        // NO EVENT: `ps` pushes nothing; quiet is read on this grain
         sleep_ms(50).await;
     }
     false
@@ -156,6 +157,7 @@ async fn steps(hk: &mut HostKernel, mocks: &[(&'static str, Mock)], key: &str, w
         let landed = |got: &Value| read.as_object().is_some_and(|r| r.iter().all(|(k, v)| got.get(k).is_some_and(|g| same(g, v))));
         let mut got = hk.stored(&pid)?;
         while Instant::now() < end && !landed(&got) {
+            // NO EVENT: the record lands on disk with no notice to the run
             sleep_ms(100).await;
             got = hk.stored(&pid)?;
         }

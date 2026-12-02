@@ -108,9 +108,15 @@ pub async fn stop_all() {
     }
     let end = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut left: Vec<u32> = live.iter().map(|(p, _)| *p).collect();
-    while !left.is_empty() && tokio::time::Instant::now() < end {
+    // each exit is a SIGCHLD: the wait moves on it; 10 s is the guard before the kill
+    let mut exits = oslayer::ChildExits::arm();
+    loop {
         left.retain(|p| !oslayer::reaped(*p));
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = tokio::time::Instant::now();
+        if left.is_empty() || now >= end {
+            break;
+        }
+        exits.next(end - now).await;
     }
     for (pid, log) in &live {
         oslayer::kill_group(*pid);
@@ -260,6 +266,8 @@ impl HostKernel {
             if let Some(Ok(Some(st))) = k.child.as_mut().map(Child::try_wait) {
                 return Err(format!("kernel exited before it served on :{} ({st})", k.port).into());
             }
+            // NO EVENT: the port opens with no notice to the run (the kernel's output
+            // goes to its log file); a refused connect is the only read of it
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Err(format!("kernel did not serve on :{}", k.port).into())
@@ -491,11 +499,19 @@ impl HostKernel {
             return Err(format!("flushed: the marker call was refused: {ack}").into());
         };
         let left = || end.saturating_duration_since(tokio::time::Instant::now());
-        self.settles().await?.wait(&ack["pid"], left()).await?;
+        // a step cut by the bound is the marker not landing in time (`Ok(false)`), not
+        // an error: only a failure with time still left is one
+        let past = |e: crate::Error| if left().is_zero() { Ok(false) } else { Err(e) };
+        if let Err(e) = self.settles().await?.wait(&ack["pid"], left()).await {
+            return past(e);
+        }
         // each dump is itself a new row, so it wakes the flusher: the marker lands
         // on the next batch, and every dump's own settle paces the loop
         while !left().is_zero() {
-            let d = self.send_timeout(MEMORY, json!({"type": "dump"}), left()).await?;
+            let d = match self.send_timeout(MEMORY, json!({"type": "dump"}), left()).await {
+                Ok(d) => d,
+                Err(e) => return past(e),
+            };
             if d["tables"]["rows"].as_array().into_iter().flatten().any(|r| r["row"]["id"].as_i64() == Some(marker)) {
                 return Ok(true);
             }
@@ -524,16 +540,22 @@ impl HostKernel {
     /// No kernel process, or one that did not stop in 30 s.
     pub async fn stop(&mut self) -> Result<i32> {
         let child = self.child.as_mut().ok_or("stop: no kernel process")?;
+        let mut exits = oslayer::ChildExits::arm();
         if child.try_wait()?.is_none() {
             oslayer::stop_group(child.id());
         }
-        for _ in 0..300 {
+        // the exit is a SIGCHLD: the wait moves on it; 30 s is the failure guard
+        let end = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
             if let Some(st) = child.try_wait()? {
                 return Ok(st.code().unwrap_or(-1));
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = tokio::time::Instant::now();
+            if now >= end {
+                return Err("stop: the kernel did not exit in 30 s".into());
+            }
+            exits.next(end - now).await;
         }
-        Err("stop: the kernel did not exit in 30 s".into())
     }
 
     /// Wait up to `bound` for the kernel to exit on its own (the operator signalled it
@@ -544,14 +566,17 @@ impl HostKernel {
     pub async fn wait_exit(&mut self, bound: Duration) -> Result<Option<i32>> {
         let child = self.child.as_mut().ok_or("wait_exit: no kernel process")?;
         let end = tokio::time::Instant::now() + bound;
+        // the exit is a SIGCHLD: the wait moves on it; `bound` is the guard
+        let mut exits = oslayer::ChildExits::arm();
         loop {
             if let Some(st) = child.try_wait()? {
                 return Ok(Some(st.code().unwrap_or(-1)));
             }
-            if tokio::time::Instant::now() >= end {
+            let now = tokio::time::Instant::now();
+            if now >= end {
                 return Ok(None);
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            exits.next(end - now).await;
         }
     }
 
@@ -560,16 +585,22 @@ impl HostKernel {
     pub async fn close(&mut self) {
         if let Some(mut child) = self.child.take() {
             let pid = child.id();
+            // each exit is a SIGCHLD: the waits move on it; 10 s is the guard before the kill
+            let mut exits = oslayer::ChildExits::arm();
             if matches!(child.try_wait(), Ok(None)) {
                 oslayer::stop_group(pid);
                 let end = tokio::time::Instant::now() + Duration::from_secs(10);
-                while matches!(child.try_wait(), Ok(None)) && tokio::time::Instant::now() < end {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                loop {
+                    let now = tokio::time::Instant::now();
+                    if !matches!(child.try_wait(), Ok(None)) || now >= end {
+                        break;
+                    }
+                    exits.next(end - now).await;
                 }
                 if matches!(child.try_wait(), Ok(None)) {
                     oslayer::kill_group(pid);
                     while matches!(child.try_wait(), Ok(None)) {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        exits.next(Duration::from_secs(1)).await;
                     }
                 }
             }
@@ -586,17 +617,20 @@ impl HostKernel {
             return;
         };
         let pid = child.id();
-        let mut stop = move || {
+        let stop = move || {
             if matches!(child.try_wait(), Ok(None)) {
                 oslayer::stop_group(pid);
-                let end = std::time::Instant::now() + Duration::from_secs(10);
-                while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                if matches!(child.try_wait(), Ok(None)) {
-                    oslayer::kill_group(pid);
+                // the exit is the event: a thread blocks in `wait` and says so; 10 s is
+                // the guard before the kill
+                let (tx, rx) = std::sync::mpsc::channel();
+                let waiter = std::thread::spawn(move || {
                     let _ = child.wait();
+                    let _ = tx.send(());
+                });
+                if rx.recv_timeout(Duration::from_secs(10)).is_err() {
+                    oslayer::kill_group(pid);
                 }
+                let _ = waiter.join();
             }
         };
         match tokio::runtime::Handle::try_current() {

@@ -47,6 +47,7 @@ where
         if Instant::now() >= end {
             return Ok(None);
         }
+        // NO EVENT: `f` reads the schedule's history by a call, which pushes nothing
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

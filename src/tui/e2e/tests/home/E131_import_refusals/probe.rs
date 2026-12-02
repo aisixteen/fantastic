@@ -148,6 +148,7 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
         if record_ids(rig).iter().any(|i| i == "x_1") {
             break;
         }
+        // NO EVENT: the imported record lands on disk with no notice to the run
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let saved = record_ids(rig);

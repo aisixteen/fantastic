@@ -29,6 +29,7 @@ async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
         return Err(format!("the dialog was not reopened: {placed}").into());
     }
     rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.getElementById('dialog'))", 20.0).await?;
+    // NO EVENT: the reopened dialog's renderer mounts with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
     say(&rp, "What is my build code?", 0).await?;
     wait_quiet(&rp, rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;

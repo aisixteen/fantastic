@@ -194,6 +194,7 @@ impl Rig<'_> {
         c.need(!truthy(&out["error"]), format!("{label}: the send is accepted: {}", cut(&out.to_string(), 200)));
         passes_at_least(m, want, Duration::from_secs(90)).await;
         c.need(idle(self.hk, &[aid], Duration::from_secs(90)).await?, format!("{label}: the chain settles"));
+        // an ABSENCE window: no event says nothing more came, so a short beat is the check
         tokio::time::sleep(Duration::from_millis(500)).await;
         let passes = m.passes();
         c.need(passes.len() == want, format!("{label}: {want} requests: {}", passes.len()));

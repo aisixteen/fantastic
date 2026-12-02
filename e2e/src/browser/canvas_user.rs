@@ -141,6 +141,7 @@ pub async fn wait_for(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
         if cond() {
             return true;
         }
+        // NO EVENT: `cond` reads the disk, which changes with no notice to the run
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     false
@@ -158,6 +159,7 @@ pub async fn wait_frames(p: &Page, cwd: &Path, want: u64, timeout: f64) -> crate
         if p.js(&frames(cwd)).await?.as_u64() == Some(want) {
             return Ok(true);
         }
+        // NO EVENT: CDP has no event for a frame count; the selector is re-read from the disk each time
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     Ok(false)

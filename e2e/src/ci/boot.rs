@@ -295,6 +295,7 @@ pub async fn check_canvas<G: Guest>(vm: &G, run: &RunFile, home_img: &Image, ste
         return Err(fail!("the canvas pid {pid}'s comm is {c:?}, not fantastic (the app's sidecar)"));
     }
     log(&format!("step 8: {CANVAS_DIR} runs as pid {pid} (fantastic, the sidecar)"));
+    // NO EVENT: the screen's slide-in is pixels; the screendump after it is the read
     tokio::time::sleep(Duration::from_secs(SLIDE_SECS)).await;
     let img = vm.screendump("screen-canvas").await?;
     let frac = changed_fraction(home_img, &img).map_err(Fail)?;

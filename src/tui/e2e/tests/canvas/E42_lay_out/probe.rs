@@ -23,7 +23,9 @@ async fn drive(rig: &mut Rig) -> Result<((bool, String), Map<String, Value>)> {
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let r = ask(rig, &rp, 250, 300, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await; // the canvas writes its state
+    // NO EVENT: the canvas applies its children's `agent_updated` after the model's
+    // pass ends, and no mark says it has applied the last one
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // where the cells sit: the canvas's own state, read while the host runs
     let rects = rig.rects("canvas_root").await?;
     rig.close_page(rp).await?;

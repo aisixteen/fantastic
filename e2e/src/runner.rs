@@ -390,6 +390,7 @@ async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio:
             println!("═══ meter: {url} → {}", logdir.join("meter.jsonl").display());
             return Ok((child, url));
         }
+        // NO EVENT: the meter's /health answers with no notice to the run
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let _ = child.kill().await;
@@ -599,6 +600,8 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         for p in &pids {
             oslayer::stop_group(*p);
         }
+        // NO EVENT: a kernel a probe spawned in a group of its own is not the runner's
+        // child, so its exit sends no notice here; 12 s is the probes' own cleanup grace
         tokio::time::sleep(Duration::from_secs(12)).await;
         for p in &pids {
             oslayer::kill_group(*p);

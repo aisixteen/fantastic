@@ -29,6 +29,7 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<Str
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, &format!("Show the page at {url} in a panel next to you."), total, quiet).await?;
+    // NO EVENT: the embedded page's frame loads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let urls = frame_urls(&rp).await?;
     let bodies: Vec<String> = rp.js(BODIES).await?.as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect();

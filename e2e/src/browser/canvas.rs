@@ -304,6 +304,7 @@ pub async fn wait_disk(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
         if cond() {
             return true;
         }
+        // NO EVENT: a file on disk changes with no notice to the run
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     cond()
@@ -805,6 +806,9 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     if let Some(n) = exp.get("page_frames") {
         // the frame count lands at `n` the moment the page draws it; the guard bounds a miss
         page.until(&format!("document.querySelectorAll({}).length === {n}", js_str(&cell_sel(cwd))), 5.0).await?;
+        // NO EVENT: the count is read after the page has settled, so an extra frame drawn
+        // late (got = n + 1) is caught; no event says "nothing more will be drawn"
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let got = page.js(&format!("document.querySelectorAll({}).length", js_str(&cell_sel(cwd)))).await?;
         if &got != n {
             bad.push(format!("{got} frames on the page, want {n}"));

@@ -108,6 +108,7 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
     info.insert("edit".into(), edit);
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end && record(rig, "lead_1", 1.0).await["description"] != "edited" {
+        // NO EVENT: the edited record lands on disk with no notice to the run
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     put(r, "d5 editing copy 1 changes copy 1", record(rig, "lead_1", 10.0).await["description"] == "edited");

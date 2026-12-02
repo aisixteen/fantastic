@@ -104,20 +104,25 @@ pub async fn on_terminal(rig: &Rig, answer: &str, args: &[&str]) -> crate::Resul
             if child.try_wait()?.is_some() {
                 break;
             }
+            // NO EVENT: the pty has nothing to read yet; its next bytes or the exit are
+            // read on this grain
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
     let wait_end = Instant::now() + Duration::from_secs(30);
+    // the exit is a SIGCHLD: the wait moves on it; 30 s is the guard before the kill
+    let mut exits = crate::oslayer::ChildExits::arm();
     let code = loop {
         if let Some(st) = child.try_wait()? {
             break st.code().unwrap_or(-1);
         }
-        if Instant::now() > wait_end {
+        let now = Instant::now();
+        if now > wait_end {
             let _ = child.kill();
             let _ = child.wait();
             break -9;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        exits.next(wait_end - now).await;
     };
     Ok((code, String::from_utf8_lossy(&out).into_owned(), asked))
 }

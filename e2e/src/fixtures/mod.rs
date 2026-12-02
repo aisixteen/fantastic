@@ -33,6 +33,7 @@ pub fn token_hex(bytes: usize) -> String {
 
 /// Sleep `ms` milliseconds.
 pub async fn sleep_ms(ms: u64) {
+    // a plain beat for a caller that names its own reason
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 

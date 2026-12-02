@@ -6,6 +6,7 @@
 //! fold landed while the window was shrunk, and the four rules still bind at the end.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
+use fantastic_e2e::ai::passes::Ends;
 use fantastic_e2e::coding::arm::{alongside, base_checks, conclude, fixture, fold_arms, report, rules_for, rules_md, run_arm, score_rules, store_rows, window, without, Fillers, RunOpts};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{file_reads, plant_store, planted_reads, read_reply, PlantOpts};
@@ -57,10 +58,18 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         let aid = def.id;
         let k = &rig.k;
         let restore = async move {
+            // EVENT-DRIVEN: the fold lands in one of the agent's passes; re-read on each pass
+            // end, once the flusher's marker says its rows are stored (2 s is the guard; an
+            // agent whose watch never came live is not followed, and every wait runs to it)
+            let mut ends = Ends::follow_all(k, &[aid]).await;
             loop {
                 match store_rows(k, aid).await {
                     Ok(rows) if rows.iter().any(|m| m["kind"] == "fold") => break,
-                    _ => tokio::time::sleep(Duration::from_secs(2)).await,
+                    _ => {
+                        if ends.next(Duration::from_secs(2)).await {
+                            let _ = k.flushed(Duration::from_secs(5)).await;
+                        }
+                    }
                 }
             }
             let w = window();

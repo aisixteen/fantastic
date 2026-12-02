@@ -56,6 +56,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
         quiet,
     )
     .await?;
+    // NO EVENT: the pdf frame loads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     // what each renderer drew, read in its frame body's shadow root
     let bodies: Vec<Value> = rp.js(BODIES).await?.as_array().cloned().unwrap_or_default();

@@ -154,6 +154,7 @@ where
         if Instant::now() > end {
             return Err(fail!("{what}: not within {timeout} s"));
         }
+        // NO EVENT: `check` reads the guest over the guest agent, which pushes nothing
         tokio::time::sleep(Duration::from_secs_f64(every)).await;
     }
 }

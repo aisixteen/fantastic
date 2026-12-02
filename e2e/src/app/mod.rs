@@ -103,6 +103,7 @@ where
         if Instant::now() > end {
             return Err(format!("{what}: not within {timeout:.0} s").into());
         }
+        // NO EVENT: `check` reads the app's state (a process, a file, a call) with no push to the run
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
