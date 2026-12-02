@@ -118,11 +118,16 @@ fn default_dialect() -> Dialect {
             while let Some(i) = rest.find(OPEN) {
                 prose.push_str(&rest[..i]);
                 let body = &rest[i + OPEN.len()..];
-                let j = body.find(CLOSE).ok_or("a <call> is not closed")?;
-                let v: Value = serde_json::from_str(body[..j].trim()).map_err(|e| format!("a call is not JSON: {e}"))?;
+                // the JSON value ends the call, not the first `</call>`: a file's text may hold one
+                let lead = body.len() - body.trim_start().len();
+                let mut de = serde_json::Deserializer::from_str(&body[lead..]).into_iter::<Value>();
+                let v = de.next().ok_or("a <call> holds no JSON")?.map_err(|e| format!("a call is not JSON: {e}"))?;
+                let after = &body[lead + de.byte_offset()..];
+                let j = after.find(|c: char| !c.is_whitespace()).unwrap_or(after.len());
+                let tail = after[j..].strip_prefix(CLOSE).ok_or("a <call> is not closed after its JSON")?;
                 let name = v["name"].as_str().ok_or("a call names no tool")?.to_string();
                 calls.push(Call { name, arguments: v.get("arguments").cloned().unwrap_or(json!({})) });
-                rest = &body[j + CLOSE.len()..];
+                rest = tail;
             }
             prose.push_str(rest);
             Ok((prose, calls))

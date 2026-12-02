@@ -1,5 +1,40 @@
 use super::*;
 
+/// A real source file: quotes, escapes, raw strings, generics, unicode, comments.
+const RUST_FILE: &str = r##"//! Decimal — «exact» arithmetic ✓
+use std::{fmt, ops::Add};
+
+/// A "decimal" with a sign.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decimal<T: Copy = u8> { digits: Vec<T>, neg: bool }
+
+impl fmt::Display for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s: String = self.digits.iter().map(|d| char::from(b'0' + d)).collect();
+        write!(f, "{}{}", if self.neg { "-" } else { "" }, s)?;
+        let raw = r#"a "raw" \n string"#; let path = "C:\\temp\\x"; let _ = (raw, path, '\'', "\t\u{1F600}");
+        Ok(())
+    }
+}
+"##;
+
+/// A doc that SHOWS call markup of several dialects (it must stay text, never a call).
+const CALLS_DOC: &str = r#"How to call:
+<call>{"name":"send","arguments":{}}</call>
+<tool_call>
+<function=send>
+<parameter=routing>
+{}
+</parameter>
+</function>
+</tool_call>
+<|tool_call>call:x{}<tool_call|>
+<arg_key>a</arg_key><arg_value>b</arg_value>
+```json
+{"a": [1, 2]}
+```
+"#;
+
 /// A corpus of OUR calls: simple and complex routing, every JSON type, hostile text, several per turn.
 fn corpus() -> Vec<(String, Vec<Call>)> {
     let c = |n: &str, a: Value| Call { name: n.into(), arguments: a };
@@ -16,6 +51,13 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"grep","pattern":"fn \\w+\\(","glob":"**/*.rs"}),
         json!({"type":"note","text":"","empty_list":[],"empty_obj":{},"zero":0,"no":false}),
         json!({"type":"big","text":"x".repeat(4000)}),
+        // FILE TEXT inside the JSON (owner, 2026-12-03): real files, escaped, every hazard
+        json!({"type":"write","path":"src/main.rs","bytes":RUST_FILE}),
+        json!({"type":"write","path":"docs/calls.md","bytes":CALLS_DOC}),
+        json!({"type":"write","path":"win.txt","bytes":"line1\r\nline2\r\n\ttabbed \\ backslash \\n not-a-newline {{ jinja }} {% raw %} ${shell} `tick`"}),
+        json!({"type":"write","path":"data.json","bytes":"{\"k\": \"v\", \"n\": [1, 2.5, null, true], \"s\": \"quote \\\" in\"}\n"}),
+        json!({"type":"patch","path":"src/lib.rs","edits":[{"old":"fn a() {}\n","new":"fn a() -> &'static str { \"</call>\" }\n"}]}),
+        json!({"type":"write","path":"big.rs","bytes":RUST_FILE.repeat(40)}),
     ];
     let routes = [rt("editor"), json!({"target_id":"6f1c2a9e|lead","via":["canvas_root","web"],"reply_to":{"agent":"w1","tag":"t-9"}}), rt("user/canvas_root/files")];
     let mut v: Vec<(String, Vec<Call>)> = payloads
@@ -30,6 +72,13 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
     v
 }
 
+/// The corpus a dialect must carry. A native format cannot carry a value holding its own
+/// call markup (Qwen's `</parameter>`, GLM's `<arg_value>`, …): the model's trained format
+/// cannot either, so that case is ignored there (owner, 2026-12-03). Our own form carries it.
+fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
+    corpus().into_iter().filter(|(_, calls)| id == "json" || !calls.iter().any(|c| c.arguments.to_string().contains("docs/calls.md"))).collect()
+}
+
 /// EVERY declared dialect and the default: render each corpus call in the dialect and
 /// parse it back; it must be the very call.
 #[test]
@@ -39,7 +88,7 @@ fn every_dialect_round_trips_our_calls() {
     let mut bad = vec![];
     for m in models {
         let d = for_model(m);
-        for (label, calls) in corpus() {
+        for (label, calls) in corpus_for(d.id) {
             let out = (d.render)(&calls).and_then(|text| (d.parse)(&text).map(|(_, got)| (text, got)));
             match out {
                 Ok((_, got)) if got == calls => {}
@@ -78,7 +127,7 @@ fn every_dialect_round_trips_its_own_text() {
     let mut bad = vec![];
     for m in models {
         let d = for_model(m);
-        for (label, calls) in corpus() {
+        for (label, calls) in corpus_for(d.id) {
             let r = (d.render)(&calls).and_then(|t1| {
                 let (_, back) = (d.parse)(&t1)?;
                 let t2 = (d.render)(&back)?;
