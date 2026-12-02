@@ -66,9 +66,9 @@ pub fn run_text(pid: u32, port: u16, url: &str) -> String {
 }
 
 /// The URL of the main canvas the `web` record `web` serves, and its port: the page on
-/// the address it listens on (`fantastic_web::listen_host`; a wildcard is reached at
-/// `localhost`, an IPv6 literal bracketed). A record with no port, or one listening
-/// off this machine's loopback, is refused.
+/// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
+/// A record with no port, or one listening off this machine's loopback, is refused; a
+/// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.
 pub fn canvas_url(web: &Map<String, Value>) -> Result<(String, u16), String> {
     let port = web
         .get("port")
@@ -78,7 +78,11 @@ pub fn canvas_url(web: &Map<String, Value>) -> Result<(String, u16), String> {
         .ok_or("the `web` record has no port")?;
     let host = fantastic_web::listen_host(web);
     let authority = match host.as_str() {
-        "0.0.0.0" | "::" => format!("localhost:{port}"),
+        "0.0.0.0" | "::" => {
+            return Err(format!(
+                "the folder's `web` listens on {host}, every interface, not only this machine's loopback"
+            ))
+        }
         h if h.contains(':') => format!("[{h}]:{port}"),
         h => format!("{h}:{port}"),
     };

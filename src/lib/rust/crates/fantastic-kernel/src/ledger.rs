@@ -28,7 +28,7 @@
 use crate::agent::AgentId;
 use crate::outcome::{Outcome, Status};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// A JOINER's delivery: run once with the joined execution's settle
@@ -65,8 +65,6 @@ struct Row {
     /// The JOINERS of this execution in flight, by token: each is delivered the
     /// settle once it comes. Nothing waits for it.
     joiners: Vec<(u64, Joined)>,
-    /// Its place in [`Inner::order`].
-    seq: u64,
 }
 
 /// What [`Ledger::open`] decided for one item.
@@ -93,11 +91,8 @@ struct Inner {
     /// outside callers supply names, the kernel makes ids, and an id arriving
     /// from outside is a reference to check, never a claim.
     names: HashMap<String, i64>,
-    /// Insertion order, for the ring: place → id. Mirrors python's dict
-    /// ordering; a row leaves it by its place, never by a scan.
-    order: BTreeMap<u64, i64>,
-    /// The next place in [`Self::order`].
-    next_seq: u64,
+    /// Insertion order, for the ring. Mirrors python's dict ordering.
+    order: Vec<i64>,
     cap: Option<usize>,
     /// The last joiner token handed out.
     joiner_seq: u64,
@@ -123,8 +118,7 @@ impl Ledger {
             inner: Mutex::new(Inner {
                 rows: HashMap::new(),
                 names: HashMap::new(),
-                order: BTreeMap::new(),
-                next_seq: 0,
+                order: Vec::new(),
                 cap,
                 joiner_seq: 0,
             }),
@@ -189,7 +183,6 @@ impl Ledger {
         if let Some(n) = name {
             g.names.insert(n.to_string(), execution_id);
         }
-        let seq = g.next_seq;
         g.rows.insert(
             execution_id,
             Row {
@@ -202,10 +195,9 @@ impl Ledger {
                 acked: false,
                 outcome: None,
                 joiners: Vec::new(),
-                seq,
             },
         );
-        g.place(execution_id);
+        g.order.push(execution_id);
         Self::evict(&mut g);
         Opened::Fresh
     }
@@ -358,7 +350,7 @@ impl Ledger {
     pub fn unsettled(&self) -> Vec<i64> {
         let g = self.inner.lock().expect("ledger poisoned");
         g.order
-            .values()
+            .iter()
             .filter(|id| g.rows.get(id).is_some_and(|r| r.outcome.is_none()))
             .copied()
             .collect()
@@ -390,19 +382,12 @@ impl Ledger {
     /// now. The name binding goes with it, but only if it still points HERE.
     pub fn forget(&self, execution_id: i64) {
         let mut g = self.inner.lock().expect("ledger poisoned");
-        g.drop_row(execution_id);
-    }
-
-    /// FORGET every execution of `ids` that is settled ([`Self::forget`] of
-    /// each done one), under one lock: what a flush that landed their settle rows
-    /// does.
-    pub fn forget_done(&self, ids: impl IntoIterator<Item = i64>) {
-        let mut g = self.inner.lock().expect("ledger poisoned");
-        for id in ids {
-            if g.rows.get(&id).is_some_and(|r| r.outcome.is_some()) {
-                g.drop_row(id);
+        if let Some(name) = g.rows.remove(&execution_id).and_then(|r| r.name) {
+            if g.names.get(&name) == Some(&execution_id) {
+                g.names.remove(&name);
             }
         }
+        g.order.retain(|i| *i != execution_id);
     }
 
     /// The RAM half of the `ledger` PROJECTION, oldest first — python
@@ -413,7 +398,7 @@ impl Ledger {
     pub fn entries(&self) -> Vec<(i64, Map<String, Value>, bool)> {
         let g = self.inner.lock().expect("ledger poisoned");
         g.order
-            .values()
+            .iter()
             .filter_map(|id| g.rows.get(id).map(|r| (*id, r)))
             .map(|(id, r)| {
                 let mut e = Map::new();
@@ -527,7 +512,6 @@ impl Ledger {
         if let Some(n) = &name {
             g.names.insert(n.clone(), execution_id);
         }
-        let seq = g.next_seq;
         g.rows.insert(
             execution_id,
             Row {
@@ -545,10 +529,9 @@ impl Ledger {
                 acked: false,
                 outcome: Some(out),
                 joiners: Vec::new(),
-                seq,
             },
         );
-        g.place(execution_id);
+        g.order.push(execution_id);
         Self::evict(&mut g);
         true
     }
@@ -561,44 +544,29 @@ impl Ledger {
             return;
         }
         for named_pass in [false, true] {
-            let over = g.rows.len() - cap;
-            let gone: Vec<i64> = g
-                .order
-                .values()
-                .copied()
-                .filter(|id| {
-                    g.rows
-                        .get(id)
-                        .is_some_and(|r| r.outcome.is_some() && r.name.is_some() == named_pass)
-                })
-                .take(over)
-                .collect();
-            for id in gone {
-                g.drop_row(id);
+            let mut i = 0;
+            while g.rows.len() > cap && i < g.order.len() {
+                let id = g.order[i];
+                let evictable = g
+                    .rows
+                    .get(&id)
+                    .is_some_and(|r| r.outcome.is_some() && r.name.is_some() == named_pass);
+                if evictable {
+                    // DROP THE NAME BINDING WITH THE ROW — but only if it still
+                    // points HERE. A name rebound to a newer execution must not
+                    // be orphaned by the eviction of the older one it once named.
+                    if let Some(name) = g.rows.remove(&id).and_then(|r| r.name) {
+                        if g.names.get(&name) == Some(&id) {
+                            g.names.remove(&name);
+                        }
+                    }
+                    g.order.remove(i);
+                } else {
+                    i += 1;
+                }
             }
             if g.rows.len() <= cap {
                 return;
-            }
-        }
-    }
-}
-
-impl Inner {
-    /// Give the row just inserted under `id` its place in the order.
-    fn place(&mut self, id: i64) {
-        self.order.insert(self.next_seq, id);
-        self.next_seq += 1;
-    }
-
-    /// Drop one row, its place, and its NAME BINDING — but the binding only if it
-    /// still points HERE: a name rebound to a newer execution must not be
-    /// orphaned by the drop of the older one it once named.
-    fn drop_row(&mut self, id: i64) {
-        let Some(r) = self.rows.remove(&id) else { return };
-        self.order.remove(&r.seq);
-        if let Some(name) = r.name {
-            if self.names.get(&name) == Some(&id) {
-                self.names.remove(&name);
             }
         }
     }

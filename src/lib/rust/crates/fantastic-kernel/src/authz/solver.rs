@@ -10,30 +10,24 @@
 //!   The `wide` set keeps only the written lines that reach a target's whole
 //!   tree: a handed-out `call`/`update` line on a literal id reaches that id's
 //!   whole tree, so only such a hold may justify it.
-//! - A request is decided against TWO entities, its principal's and its
-//!   resource's, each carrying its whole ancestor chain as parents: the tree is
-//!   its own transitive closure, so nothing is computed across agents and a new
-//!   agent costs its own chain, never a rebuild of every entity. The entities are
-//!   cached per agent (`Kernel::register` adds one, `Kernel::unregister` drops
-//!   one); a principal's sets are rebuilt when its live `meta["can"]` differs
-//!   from the value they were built from. One global set is never built.
+//! - The index follows the tree by itself: `Kernel::register` and
+//!   `Kernel::unregister` mark the entities dirty, and a principal's sets are
+//!   rebuilt when its live `meta["can"]` differs from the value they were built
+//!   from. One global set is never built.
 
 use super::line::{parse_can, Level, Line, Target, What};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
 use cedar_policy::{
     Authorizer, Context, Decision, Entities, Entity, EntityId, EntityTypeName, EntityUid,
-    PolicySet, Request, RestrictedExpression,
+    PolicySet, Request, RestrictedExpression, Schema,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::Arc;
 
-/// The Cedar schema of the grant model. The entities are built by the kernel in
-/// this shape alone ([`Kernel::grant_entity`]), so a request is not validated
-/// against it at run time; the tests check that every entity conforms.
-#[cfg(test)]
+/// The Cedar schema of the grant model.
 pub(crate) const SCHEMA: &str = r#"
 entity Agent in [Agent] { id: String, bundle: String, parent?: Agent };
 action call appliesTo { principal: Agent, resource: Agent, context: { verb: String } };
@@ -105,9 +99,10 @@ pub(crate) enum Slot {
 
 /// The solver index the kernel keeps beside its agents.
 pub(crate) struct Index {
-    /// Per local agent whose chain reaches the root: its entity (every ancestor
-    /// a parent) and its ancestors, root-ward ([`GrantEntity`]).
-    pub(crate) ents: HashMap<AgentId, Arc<GrantEntity>>,
+    /// One entity per local agent.
+    pub(crate) entities: Entities,
+    /// The agents changed since [`Self::entities`] was built.
+    pub(crate) entities_dirty: bool,
     /// Per principal: the `can` its set was built from, and GENERIC + its lines.
     pub(crate) per: HashMap<AgentId, (Value, PolicySet)>,
     /// Per principal: the same lines without the position permit (the writer
@@ -115,17 +110,6 @@ pub(crate) struct Index {
     pub(crate) written: HashMap<AgentId, (Value, PolicySet)>,
     /// Per principal: the written lines that reach a whole tree ([`Basis::Wide`]).
     pub(crate) wide: HashMap<AgentId, (Value, PolicySet)>,
-    /// Per principal, per resource: the decisions made, each with what it asked
-    /// ([`Asked`]) and on which basis. A decision is a pure function of the
-    /// principal's set and the two entities, so it holds until the principal's
-    /// sets are rebuilt (its entry goes) or the tree changes (every entry goes).
-    pub(crate) decisions: HashMap<AgentId, Decisions>,
-    /// How many decisions [`Self::decisions`] holds; past [`DECISIONS_HELD`] it
-    /// starts over.
-    pub(crate) decided: usize,
-    /// Bumped whenever decisions are forgotten: a decision evaluated across a bump
-    /// is not kept.
-    pub(crate) generation: u64,
     /// Per caller: the probe candidates of [`Kernel::held`] (the literals of its
     /// own and its ancestors' lines), with the chain and the `can` of each agent
     /// on it they were built from. Reused while every `can` on the chain is the
@@ -136,35 +120,12 @@ pub(crate) struct Index {
     pub(crate) base: PolicySet,
     /// The Cedar authorizer.
     authorizer: Authorizer,
+    /// The schema the entities are built against.
+    schema: Schema,
     /// `Agent`.
     agent_type: EntityTypeName,
     /// `Action::"call"`, `"update"`, `"create"`, `"delete"`.
     actions: [EntityUid; 4],
-}
-
-/// One principal's decisions: per resource, each basis and ask with its answer.
-pub(crate) type Decisions = HashMap<AgentId, Vec<(Basis, Asked, bool)>>;
-
-/// What one decision asked: an act, or every value of a slot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Asked {
-    /// [`Kernel::cedar_on`]'s act.
-    Act(Act),
-    /// [`Kernel::cedar_all`]'s slot.
-    All(Slot),
-}
-
-/// The decisions the index keeps before it starts over: a bound on what a
-/// stream of distinct asks (a create per fresh id) can hold.
-const DECISIONS_HELD: usize = 1 << 16;
-
-/// One agent's grant entity: `Agent in [every ancestor] {id, bundle, parent?}`,
-/// the closure written out, and the same ancestors as ids.
-pub(crate) struct GrantEntity {
-    /// The Cedar entity.
-    pub(crate) entity: Entity,
-    /// Its ancestors, root-ward (the parent first).
-    pub(crate) chain: Vec<AgentId>,
 }
 
 /// One caller's cached probe candidates ([`Index::cands`]).
@@ -421,8 +382,9 @@ fn s(v: &str) -> RestrictedExpression {
 }
 
 impl Index {
-    /// An empty index: no entities yet (each is built at its agent's register).
+    /// An empty index: no entities yet (dirty, so the first check builds them).
     pub(crate) fn new() -> Self {
+        let (schema, _) = Schema::from_cedarschema_str(SCHEMA).expect("grant schema parses");
         let action = |n: &str| -> EntityUid {
             EntityUid::from_type_name_and_id(
                 EntityTypeName::from_str("Action").expect("Action is a type name"),
@@ -430,16 +392,15 @@ impl Index {
             )
         };
         Index {
-            ents: HashMap::new(),
-            decisions: HashMap::new(),
-            decided: 0,
-            generation: 0,
+            entities: Entities::empty(),
+            entities_dirty: true,
             per: HashMap::new(),
             written: HashMap::new(),
             wide: HashMap::new(),
             cands: HashMap::new(),
             base: parse_set(&generic()),
             authorizer: Authorizer::new(),
+            schema,
             agent_type: EntityTypeName::from_str("Agent").expect("Agent is a type name"),
             actions: [
                 action("call"),
@@ -455,25 +416,34 @@ impl Index {
         EntityUid::from_type_name_and_id(self.agent_type.clone(), EntityId::new(id))
     }
 
-    /// The entity of `a` with `chain` (its ancestors, root-ward) as its parents:
-    /// the closure the tree gives, written out.
-    fn entity(&self, a: &Agent, chain: &[AgentId]) -> Option<Entity> {
-        let mut attrs: HashMap<String, RestrictedExpression> = HashMap::with_capacity(3);
-        attrs.insert("id".to_string(), s(a.id.as_str()));
-        attrs.insert(
-            "bundle".to_string(),
-            s(a.handler_module.as_deref().unwrap_or("")),
-        );
-        if let Some(p) = &a.parent_id {
+    /// Rebuild the entities from `agents` (remote agents are never entities).
+    fn build_entities(&mut self, agents: &[Arc<Agent>]) {
+        let mut es = Vec::with_capacity(agents.len());
+        for a in agents.iter().filter(|a| !a.is_remote()) {
+            let mut attrs: HashMap<String, RestrictedExpression> = HashMap::new();
+            attrs.insert("id".to_string(), s(a.id.as_str()));
             attrs.insert(
-                "parent".to_string(),
-                RestrictedExpression::new_entity_uid(self.uid(p.as_str())),
+                "bundle".to_string(),
+                s(a.handler_module.as_deref().unwrap_or("")),
             );
+            let mut parents = HashSet::new();
+            if let Some(p) = &a.parent_id {
+                let pu = self.uid(p.as_str());
+                attrs.insert(
+                    "parent".to_string(),
+                    RestrictedExpression::new_entity_uid(pu.clone()),
+                );
+                parents.insert(pu);
+            }
+            match Entity::new(self.uid(a.id.as_str()), attrs, parents) {
+                Ok(e) => es.push(e),
+                Err(e) => eprintln!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str()),
+            }
         }
-        let parents: HashSet<EntityUid> = chain.iter().map(|id| self.uid(id.as_str())).collect();
-        Entity::new(self.uid(a.id.as_str()), attrs, parents)
-            .map_err(|e| eprintln!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str()))
-            .ok()
+        self.entities = Entities::from_entities(es, Some(&self.schema)).unwrap_or_else(|e| {
+            eprintln!("  [kernel] grant entities do not build: {e}");
+            Entities::empty()
+        });
     }
 
     /// Rebuild `principal`'s two sets from `can`.
@@ -490,46 +460,10 @@ impl Index {
             "{FORBIDS}{}",
             wide_policies(principal.as_str(), &lines)
         ));
-        if let Some(gone) = self.decisions.remove(principal) {
-            self.decided -= gone.values().map(Vec::len).sum::<usize>();
-        }
-        self.generation += 1;
         self.per.insert(principal.clone(), (can.clone(), per));
         self.written
             .insert(principal.clone(), (can.clone(), written));
         self.wide.insert(principal.clone(), (can, wide));
-    }
-
-    /// Forget every decision: the tree changed.
-    pub(crate) fn forget_decisions(&mut self) {
-        self.decisions.clear();
-        self.decided = 0;
-        self.generation += 1;
-    }
-
-    /// The decision made before on `principal` asking `asked` of `resource` on
-    /// `basis`, if any.
-    fn decided(&self, principal: &AgentId, resource: &AgentId, basis: Basis, asked: &Asked) -> Option<bool> {
-        self.decisions
-            .get(principal)?
-            .get(resource)?
-            .iter()
-            .find(|(b, a, _)| *b == basis && a == asked)
-            .map(|(_, _, d)| *d)
-    }
-
-    /// Keep one decision.
-    fn keep(&mut self, principal: &AgentId, resource: &AgentId, basis: Basis, asked: Asked, d: bool) {
-        if self.decided >= DECISIONS_HELD {
-            self.forget_decisions();
-        }
-        self.decisions
-            .entry(principal.clone())
-            .or_default()
-            .entry(resource.clone())
-            .or_default()
-            .push((basis, asked, d));
-        self.decided += 1;
     }
 
     /// The set `principal` is checked against on `basis`: for [`Basis::Whole`]
@@ -542,16 +476,24 @@ impl Index {
         }
     }
 
-    /// Does `ps` allow `principal` to do `act` on `resource`, over `es` (the two
-    /// ends' entities, [`Kernel::request_entities`])?
+    /// Both ends are entities.
+    fn known(&self, principal: &AgentId, resource: &AgentId) -> bool {
+        self.entities.get(&self.uid(principal.as_str())).is_some()
+            && self.entities.get(&self.uid(resource.as_str())).is_some()
+    }
+
+    /// Does `ps` allow `principal` to do `act` on `resource`? A principal or
+    /// resource with no entity answers `false`.
     pub(crate) fn decide(
         &self,
         ps: &PolicySet,
-        es: &Entities,
         principal: &AgentId,
         act: &Act,
         resource: &AgentId,
     ) -> bool {
+        if !self.known(principal, resource) {
+            return false;
+        }
         let (i, ctx) = match act {
             Act::Call(v) => (0, Context::from_pairs([("verb".to_string(), s(v))])),
             Act::Update(f) => (1, Context::from_pairs([("field".to_string(), s(f))])),
@@ -575,7 +517,7 @@ impl Index {
             return false;
         };
         self.authorizer
-            .is_authorized(&req, ps, es)
+            .is_authorized(&req, ps, &self.entities)
             .decision()
             == Decision::Allow
     }
@@ -585,11 +527,13 @@ impl Index {
     pub(crate) fn decide_all(
         &self,
         ps: &PolicySet,
-        es: &Entities,
         principal: &AgentId,
         slot: Slot,
         resource: &AgentId,
     ) -> bool {
+        if !self.known(principal, resource) {
+            return false;
+        }
         let (i, key) = match slot {
             Slot::Verb => (0, "verb"),
             Slot::Field => (1, "field"),
@@ -609,132 +553,51 @@ impl Index {
             return false;
         };
         self.authorizer
-            .is_authorized_partial(&req, ps, es)
+            .is_authorized_partial(&req, ps, &self.entities)
             .decision()
             == Some(Decision::Allow)
     }
 }
 
 impl Kernel {
-    /// `a`'s ancestors, root-ward, and whether the chain is whole: it ends at the
-    /// root or at a remote agent (never an entity, so the closure stops there,
-    /// its id still an ancestor). A missing ancestor or a loop leaves it partial.
-    fn grant_chain(&self, a: &Agent) -> (Vec<AgentId>, bool) {
-        let mut chain: Vec<AgentId> = Vec::new();
-        let mut next = a.parent_id.clone();
-        while let Some(pid) = next {
-            if pid == a.id || chain.contains(&pid) {
-                return (chain, false);
-            }
-            let Some(p) = self.agents.get(&pid).map(|e| Arc::clone(&e)) else {
-                chain.push(pid);
-                return (chain, false);
-            };
-            chain.push(pid);
-            if p.is_remote() {
-                return (chain, true);
-            }
-            next = p.parent_id.clone();
-        }
-        (chain, true)
-    }
-
-    /// The grant entity of local agent `a`, built from the live tree; `None` for a
-    /// remote agent (never an entity). The second value: whether the chain is
-    /// whole, so the entity may be cached.
-    fn build_grant_entity(&self, ix: &Index, a: &Agent) -> Option<(Arc<GrantEntity>, bool)> {
-        if a.is_remote() {
-            return None;
-        }
-        let (chain, whole) = self.grant_chain(a);
-        let entity = ix.entity(a, &chain)?;
-        Some((Arc::new(GrantEntity { entity, chain }), whole))
-    }
-
-    /// Cache `a`'s grant entity at its register (under the index's write lock): a
-    /// fresh id adds its own entry only; an id that replaces a live agent
-    /// (`replaced`) or one already cached drops every entry and every decision,
-    /// since a chain through it may have changed.
-    pub(crate) fn index_agent(&self, ix: &mut Index, a: &Agent, replaced: bool) {
-        if replaced || ix.ents.contains_key(&a.id) {
-            ix.ents.clear();
-            ix.forget_decisions();
-        }
-        if let Some((e, true)) = self.build_grant_entity(ix, a) {
-            ix.ents.insert(a.id.clone(), e);
-        }
-    }
-
-    /// The grant entity of agent `id`: the cached one, else built (and cached when
-    /// its chain is whole). `None` for a missing or remote agent.
-    pub(crate) fn grant_entity(&self, id: &AgentId) -> Option<Arc<GrantEntity>> {
-        self.grant_entity_whole(id).map(|(e, _)| e)
-    }
-
-    /// [`Self::grant_entity`] and whether its chain is whole (a cached entity
-    /// always is). The build runs under the index's write lock from the agent
-    /// LIVE at that moment, never from one read before the lock: a register or
-    /// unregister of `id` in between would otherwise get an entity of the old
-    /// agent cached over the new one's.
-    fn grant_entity_whole(&self, id: &AgentId) -> Option<(Arc<GrantEntity>, bool)> {
-        if let Some(e) = self.authz.read().expect("authz index poisoned").ents.get(id) {
-            return Some((Arc::clone(e), true));
-        }
-        let mut ix = self.authz.write().expect("authz index poisoned");
-        if let Some(e) = ix.ents.get(id) {
-            return Some((Arc::clone(e), true));
-        }
-        let a = self.agents.get(id).map(|e| Arc::clone(&e))?;
-        let (e, whole) = self.build_grant_entity(&ix, &a)?;
-        if whole {
-            ix.ents.insert(id.clone(), Arc::clone(&e));
-        }
-        Some((e, whole))
-    }
-
-    /// The entities one request is decided over: its principal's and its
-    /// resource's, and whether both chains are whole (a decision over a partial
-    /// chain is not kept: a later register of the missing ancestor is a fresh id
-    /// and forgets nothing). `None` when either is missing or remote (no entity:
-    /// the check answers `false`).
-    pub(crate) fn request_entities(&self, principal: &AgentId, resource: &AgentId) -> Option<(Entities, bool)> {
-        let (p, p_whole) = self.grant_entity_whole(principal)?;
-        let (es, whole) = if principal == resource {
-            (vec![p.entity.clone()], p_whole)
-        } else {
-            let (r, r_whole) = self.grant_entity_whole(resource)?;
-            (vec![p.entity.clone(), r.entity.clone()], p_whole && r_whole)
-        };
-        Entities::from_entities(es, None)
-            .map_err(|e| eprintln!("  [kernel] grant entities do not build: {e}"))
-            .ok()
-            .map(|es| (es, whole))
-    }
-
-    /// Bring `principal`'s sets up to date: rebuilt when its live `can` differs
-    /// from the one they were built from.
-    fn refresh_authz(&self, principal: &AgentId) {
-        let Some(live) = self.agents.get(principal).map(|e| Arc::clone(&e)) else {
-            return;
-        };
+    /// Bring the index up to date for `principal`: the entities when an agent was
+    /// registered or unregistered since they were built, and its sets when its
+    /// live `can` differs from the one they were built from.
+    fn refresh_authz(&self, principal: Option<&AgentId>) {
+        let live = principal.and_then(|p| self.agents.get(p).map(|e| Arc::clone(&e)));
         {
             let ix = self.authz.read().expect("authz index poisoned");
-            let meta = live.meta.read().expect("meta lock poisoned");
-            let can = meta.get("can").unwrap_or(&Value::Null);
-            if ix.per.get(principal).is_some_and(|(built, _)| built == can) {
+            let fresh_sets = match (principal, &live) {
+                (Some(p), Some(a)) => {
+                    let meta = a.meta.read().expect("meta lock poisoned");
+                    let can = meta.get("can").unwrap_or(&Value::Null);
+                    ix.per.get(p).is_some_and(|(built, _)| built == can)
+                }
+                _ => true,
+            };
+            if fresh_sets && !ix.entities_dirty {
                 return;
             }
         }
-        let can = live
-            .meta
-            .read()
-            .expect("meta lock poisoned")
-            .get("can")
-            .cloned()
-            .unwrap_or(Value::Null);
         let mut ix = self.authz.write().expect("authz index poisoned");
-        if ix.per.get(principal).map(|(built, _)| built) != Some(&can) {
-            ix.build_sets(principal, can);
+        if ix.entities_dirty {
+            // cleared before the walk: a register racing it marks it dirty again
+            ix.entities_dirty = false;
+            let agents: Vec<Arc<Agent>> =
+                self.agents.iter().map(|e| Arc::clone(e.value())).collect();
+            ix.build_entities(&agents);
+        }
+        if let (Some(p), Some(a)) = (principal, live) {
+            let can = a
+                .meta
+                .read()
+                .expect("meta lock poisoned")
+                .get("can")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if ix.per.get(p).map(|(built, _)| built) != Some(&can) {
+                ix.build_sets(p, can);
+            }
         }
     }
 
@@ -763,7 +626,10 @@ impl Kernel {
         resource: &AgentId,
         basis: Basis,
     ) -> bool {
-        self.decide_on(principal, resource, basis, Asked::Act(act.clone()))
+        self.refresh_authz(Some(principal));
+        let ix = self.authz.read().expect("authz index poisoned");
+        ix.set_of(principal, basis)
+            .is_some_and(|ps| ix.decide(ps, principal, act, resource))
     }
 
     /// Is every value of `slot` allowed to `principal` on `resource` (a `*` slot)?
@@ -776,61 +642,20 @@ impl Kernel {
         resource: &AgentId,
         basis: Basis,
     ) -> bool {
-        self.decide_on(principal, resource, basis, Asked::All(slot))
+        self.refresh_authz(Some(principal));
+        let ix = self.authz.read().expect("authz index poisoned");
+        ix.set_of(principal, basis)
+            .is_some_and(|ps| ix.decide_all(ps, principal, slot, resource))
     }
 
-    /// THE ONE DECISION: `asked` of `principal` on `resource`, against its set on
-    /// `basis`. A decision made before is answered from the index; a new one is
-    /// evaluated over the two entities and kept. A missing or remote end answers
-    /// `false` (never kept: it has no entity).
-    fn decide_on(&self, principal: &AgentId, resource: &AgentId, basis: Basis, asked: Asked) -> bool {
-        self.refresh_authz(principal);
-        // The generation is read BEFORE the entities are built: a tree change
-        // (an unregister, a replacing register) between the two bumps it, so a
-        // decision over the old entities is never kept under the new generation.
-        let generation = {
-            let ix = self.authz.read().expect("authz index poisoned");
-            if let Some(d) = ix.decided(principal, resource, basis, &asked) {
-                return d;
-            }
-            ix.generation
-        };
-        let Some((es, whole)) = self.request_entities(principal, resource) else {
-            return false;
-        };
-        let d = {
-            let ix = self.authz.read().expect("authz index poisoned");
-            ix.set_of(principal, basis).is_some_and(|ps| match &asked {
-                Asked::Act(act) => ix.decide(ps, &es, principal, act, resource),
-                Asked::All(slot) => ix.decide_all(ps, &es, principal, *slot, resource),
-            })
-        };
-        if whole {
-            let mut ix = self.authz.write().expect("authz index poisoned");
-            if ix.generation == generation {
-                ix.keep(principal, resource, basis, asked, d);
-            }
-        }
-        d
-    }
-
-    /// Is `res` in `anc`'s tree (`anc` itself included)? Read off `res`'s
-    /// ancestor chain; a missing or remote `res` is in no tree but its own.
+    /// Is `res` in `anc`'s tree (`anc` itself included)?
     pub(crate) fn in_tree(&self, res: &AgentId, anc: &AgentId) -> bool {
         if res == anc {
             return true;
         }
-        self.grant_entity(res)
-            .is_some_and(|e| e.chain.iter().any(|a| a == anc))
-    }
-
-    /// [`Index::decide`] of `ps` over the request's two entities (tests: a
-    /// global set against the per-principal ones).
-    #[cfg(test)]
-    pub(crate) fn decide_with(&self, ps: &PolicySet, principal: &AgentId, act: &Act, resource: &AgentId) -> bool {
-        let Some((es, _)) = self.request_entities(principal, resource) else {
-            return false;
-        };
-        self.authz.read().expect("authz index poisoned").decide(ps, &es, principal, act, resource)
+        self.refresh_authz(None);
+        let ix = self.authz.read().expect("authz index poisoned");
+        ix.entities
+            .is_ancestor_of(&ix.uid(anc.as_str()), &ix.uid(res.as_str()))
     }
 }

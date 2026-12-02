@@ -174,8 +174,11 @@ pub async fn arm(h: &Host, name: &str, done: Done<()>) {
     match store_of(h) {
         // THE SHELL'S OWN WATCH (its bundle watcher, as at boot), never the asker's: a
         // spawn asked through a canvas runs inside the canvas's dispatch, whose lines
-        // do not reach the store. A task of its own starts outside any dispatch.
+        // do not reach the store. Only the watch runs as the operator, in a task of its
+        // own; `done` runs back under the caller's captured identity.
         Some(store) => {
+            let back = fantastic_kernel::Inherited::capture();
+            let done = crate::kern::cps::done(move |()| async move { back.scope(done(())).await });
             let (h, path) = (h.clone(), format!("{BUNDLES}/{name}"));
             tokio::spawn(fantastic_kernel::send::as_operator(async move { watch_path(&h, &store, &path, done).await }));
         }

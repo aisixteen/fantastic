@@ -35,11 +35,6 @@ fn the_web_record_names_the_main_canvas_url() {
         "no host: loopback"
     );
     assert_eq!(
-        canvas_url(&web(json!({"port": 8088, "bind": "0.0.0.0"}))),
-        Ok((format!("http://localhost:8088{page}"), 8088)),
-        "a wildcard is reached at localhost"
-    );
-    assert_eq!(
         canvas_url(&web(json!({"port": 8088, "bind": "::1"}))),
         Ok((format!("http://[::1]:8088{page}"), 8088)),
         "an IPv6 literal is bracketed"
@@ -56,6 +51,13 @@ fn a_web_record_with_no_port_or_off_loopback_is_refused() {
         canvas_url(&web(json!({"port": 0}))),
         Err("the `web` record has no port".into())
     );
+    for any in ["0.0.0.0", "::"] {
+        assert_eq!(
+            canvas_url(&web(json!({"port": 8088, "bind": any}))),
+            Err(format!("the folder's `web` listens on {any}, every interface, not only this machine's loopback")),
+            "a wildcard listens off the loopback too"
+        );
+    }
     assert_eq!(
         canvas_url(&web(json!({"port": 8088, "bind": "192.168.1.5"}))),
         Err("the folder's `web` listens on 192.168.1.5, not on this machine's loopback".into())

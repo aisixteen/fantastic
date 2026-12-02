@@ -59,16 +59,10 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     info.insert("cell".into(), json!(cell));
     r.push(("created".into(), ok && pg.until(&has(&cell, "python agent"), 10.0).await?));
     // b) edited through the host, as a coding agent's send: its record names a new renderer
-    // its record reaches the disk after the create settled (the store writes it async)
-    let mut rec = rig.host_record(&cell);
-    for _ in 0..40 {
-        if rec.is_some() || cell.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        rec = rig.host_record(&cell);
-    }
-    let folder = rec.and_then(|rec| rec["handler_module"].as_str().map(|b| bundles.join(b)));
+    // its bundle, from the canvas's `state` (the live cell: no wait on the record's disk write)
+    let state = rig.canvas_state("canvas_root").await?;
+    let module = state["cells"].as_array().into_iter().flatten().find(|c| c["id"] == cell.as_str()).and_then(|c| c["handler_module"].as_str());
+    let folder = module.map(|b| bundles.join(b));
     if let Some(f) = &folder {
         std::fs::write(f.join(EDITED), renderer_js(BODY_A))?;
     }

@@ -608,7 +608,10 @@ async fn an_ungranted_agent_cannot_watch_another() {
     );
     // ...and nothing was registered, so no payload can ever reach it.
     assert!(!secret
-        .watchers().contains(&AgentId::from("nosy")));
+        .watcher_ids
+        .read()
+        .await
+        .contains(&AgentId::from("nosy")));
 }
 
 #[tokio::test]
@@ -627,7 +630,7 @@ async fn an_operator_watch_stays_ungated() {
         .watch(&AgentId::from("src"), AgentId::from("cli")))
         .await
         .is_none());
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watcher_ids.read().await.contains(&AgentId::from("cli")));
 }
 
 #[tokio::test]
@@ -710,7 +713,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     .await
     .unwrap();
     assert_eq!(watched, Some(crate::refusal::unknown_agent("src")));
-    assert!(!src.watchers().contains(&AgentId::from("cli")));
+    assert!(!src.watcher_ids.read().await.contains(&AgentId::from("cli")));
     assert!(rx.try_recv().is_none(), "an emit with no origin scope landed");
     let k = Arc::clone(&kernel);
     tokio::spawn(crate::send::as_operator(async move {
@@ -719,7 +722,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     }))
     .await
     .unwrap();
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watcher_ids.read().await.contains(&AgentId::from("cli")));
     assert_eq!(rx.try_recv().expect("the shell's emit").payload["type"], "shell");
 }
 
@@ -1202,7 +1205,10 @@ async fn a_registered_agent_without_a_reader_cannot_be_a_watcher() {
             .agents
             .get(&AgentId::from("src"))
             .expect("src")
-            .watchers().contains(&AgentId::from("ghost")),
+            .watcher_ids
+            .read()
+            .await
+            .contains(&AgentId::from("ghost")),
         "a refused watch registered the mirror anyway"
     );
 }

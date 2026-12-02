@@ -56,11 +56,16 @@ async fn serve(app: &AppHandle, folder: &std::path::Path) -> Result<String, Stri
     Ok(url)
 }
 
-/// At the app's exit: stop the kernel this process runs, if any.
+/// At the app's exit: stop the kernel this process runs, if any. A folder's boot still
+/// in flight holds the kernel slot: the quit waits for it at most [`kernel::STOP_GRACE`],
+/// then ends without the orderly stop (the main thread never blocks for a whole boot).
 pub async fn close(app: &AppHandle) {
     let shell = shell::shell(app);
-    let held = shell.served.lock().await.take();
-    if let Some(s) = held {
+    let Ok(mut slot) = tokio::time::timeout(kernel::STOP_GRACE, shell.served.lock()).await else {
+        eprintln!("fantastic-app: a canvas was still starting at the quit; not stopped in order");
+        return;
+    };
+    if let Some(s) = slot.take() {
         kernel::stop(s).await;
     }
 }

@@ -21,7 +21,7 @@ use crate::open;
 
 /// The longest the kernel's orderly stop may take at a quit or a switch; past it, the
 /// process exit releases the lock.
-const STOP_GRACE: Duration = Duration::from_secs(10);
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// A folder whose canvas this process serves.
 pub struct Served {

@@ -129,10 +129,21 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
             return done(Err(format!("could not create `{node}`: {e}"))).await;
         }
         let lines = json!({"type": "update_agent", "id": node, "can": can});
+        let (h3, by3) = (h2.clone(), by2.clone());
         by2.own(&h2, "kernel", lines, move |out| async move {
-            done(match fantastic_kernel::refusal::error_text(&out.result) {
-                Some(e) => Err(format!("could not give `{node}` its lines: {e}")),
-                None => Ok(node),
+            let Some(e) = fantastic_kernel::refusal::error_text(&out.result) else {
+                return done(Ok(node)).await;
+            };
+            // ALL OR NOTHING: a canvas without its lines is not left standing (a retry
+            // would hit "already exists"); the parent made it, the parent deletes it
+            let refused = format!("could not give `{node}` its lines: {e}");
+            let gone = json!({"type": "delete_agent", "id": node});
+            by3.own(&h3, "kernel", gone, move |out| async move {
+                done(Err(match fantastic_kernel::refusal::error_text(&out.result) {
+                    Some(d) => format!("{refused}; and it could not be deleted: {d}"),
+                    None => refused,
+                }))
+                .await;
             })
             .await;
         })

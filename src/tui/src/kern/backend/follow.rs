@@ -228,13 +228,20 @@ async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<St
                 doc.put(&id, place.clone());
             }
             let frame = replaced || changed.iter().any(|c| c == "display_name" || c == "delete_lock");
-            // a renderer named anew, or a compiled one its record's fields changed
-            let redraw = changed.iter().any(|c| c == "renderer") || (!changed.is_empty() && compiled_changed(&h.kernel, &id));
+            // a renderer named anew, or a compiled one its record's fields changed (a
+            // folder bundle's renderer is a file: read off the async runtime, and never
+            // under the state lock)
+            let named = changed.iter().any(|c| c == "renderer");
+            let check = !named && !changed.is_empty();
             async move {
                 if frame {
                     let c = cell(&h.kernel, &id, &place);
                     emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
                 }
+                let redraw = named || (check && {
+                    let (k, i) = (Arc::clone(&h.kernel), id.clone());
+                    tokio::task::spawn_blocking(move || compiled_changed(&k, &i)).await.unwrap_or(false)
+                });
                 if redraw {
                     emit(&h, &by2, &me2, json!({"type": REDRAW, "id": id})).await;
                 }
@@ -257,6 +264,7 @@ async fn deleted(host: &Host, by: &By, me: &AgentId, id: String) {
         me,
         Box::new(move |doc: &mut Doc| {
             let had = doc.drop_cell(&id);
+            drawn(&h.kernel).0.lock().expect("canvas drawn poisoned").remove(&id);
             async move {
                 if had {
                     emit(&h, &by2, &me2, json!({"type": DROP, "id": id})).await;

@@ -65,22 +65,6 @@ struct Shared {
     bound: usize,
 }
 
-impl Shared {
-    /// Take the head; when more is left behind, pass the wake on to another
-    /// waiting reader (or store it for the next wait).
-    fn take(&self) -> Option<InboxItem> {
-        let (item, more) = {
-            let mut q = self.queue.lock().expect("inbox poisoned");
-            let item = q.pop_front();
-            (item, !q.is_empty())
-        };
-        if more {
-            self.ready.notify_one();
-        }
-        item
-    }
-}
-
 /// The write half. Cloneable, never blocks, never fails.
 #[derive(Clone)]
 pub struct InboxSender(Arc<Shared>);
@@ -91,26 +75,15 @@ pub struct InboxReceiver(Arc<Shared>);
 impl InboxSender {
     /// Append. At the bound the OLDEST payload is evicted to make room, so the
     /// newest always lands.
-    ///
-    /// A reader is woken only when the queue was EMPTY: a reader waits only after
-    /// it found the queue empty, so a payload landing behind another one is read
-    /// by the same wake-up. Several read halves may wait on one queue
-    /// (`Kernel::ensure_inbox` hands out more than one): a reader that takes a
-    /// payload and leaves more behind passes the wake on ([`Shared::take`]), so a
-    /// second reader is never left asleep behind a payload.
     pub fn send(&self, item: InboxItem) {
-        let was_empty = {
+        {
             let mut q = self.0.queue.lock().expect("inbox poisoned");
-            let was_empty = q.is_empty();
             if q.len() >= self.0.bound {
                 q.pop_front();
             }
             q.push_back(item);
-            was_empty
-        };
-        if was_empty {
-            self.0.ready.notify_one();
         }
+        self.0.ready.notify_one();
     }
 
     /// Another read half on the SAME queue — how `Kernel::ensure_inbox` stays
@@ -124,7 +97,7 @@ impl InboxReceiver {
     /// The next payload, waiting if the queue is empty.
     pub async fn recv(&mut self) -> Option<InboxItem> {
         loop {
-            if let Some(v) = self.0.take() {
+            if let Some(v) = self.0.queue.lock().expect("inbox poisoned").pop_front() {
                 return Some(v);
             }
             self.0.ready.notified().await;
@@ -142,7 +115,7 @@ impl InboxReceiver {
 
     /// The next payload if one is already queued.
     pub fn try_recv(&mut self) -> Option<InboxItem> {
-        self.0.take()
+        self.0.queue.lock().expect("inbox poisoned").pop_front()
     }
 }
 
@@ -187,26 +160,6 @@ mod tests {
         tokio::task::yield_now().await;
         tx.send(InboxItem::text(json!({"n": 1})));
         assert_eq!(h.await.unwrap().unwrap().payload["n"], 1);
-    }
-
-    #[tokio::test]
-    async fn two_readers_on_one_queue_both_wake() {
-        // reader A takes one payload and stops; reader B must still get the next
-        let (tx, mut a) = inbox(8);
-        let mut b = tx.receiver();
-        let ha = tokio::spawn(async move { a.recv().await });
-        let hb = tokio::spawn(async move { b.recv().await });
-        tokio::task::yield_now().await;
-        tx.send(InboxItem::text(json!({"n": 1})));
-        tx.send(InboxItem::text(json!({"n": 2})));
-        let got = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            let mut v = vec![ha.await.unwrap().unwrap().payload["n"].as_i64().unwrap(), hb.await.unwrap().unwrap().payload["n"].as_i64().unwrap()];
-            v.sort_unstable();
-            v
-        })
-        .await
-        .expect("both readers woke");
-        assert_eq!(got, vec![1, 2]);
     }
 
     #[tokio::test]

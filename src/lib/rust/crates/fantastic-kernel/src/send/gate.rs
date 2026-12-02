@@ -147,20 +147,7 @@ impl Kernel {
         target: &Agent,
         basis: Basis,
     ) -> bool {
-        if target.is_remote() {
-            return false;
-        }
-        // POSITION decides a call on the caller's own tree without a request: the
-        // whole set permits it, no forbid names `call`, and every ancestor's tree
-        // holds the target, so no cap applies.
-        if basis == Basis::Whole
-            && matches!(act, Act::Call(_))
-            && self.agents.get(caller).is_some_and(|c| !c.is_remote())
-            && self.in_tree(&target.id, caller)
-        {
-            return true;
-        }
-        if !self.cedar_on(caller, act, &target.id, basis) {
+        if target.is_remote() || !self.cedar_on(caller, act, &target.id, basis) {
             return false;
         }
         let Some(c) = self.agents.get(caller).map(|e| Arc::clone(&e)) else {

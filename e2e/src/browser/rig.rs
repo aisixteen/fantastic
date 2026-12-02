@@ -42,6 +42,10 @@ pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses",
 /// A seeded record's geometry keys: taken OFF the record and sent as the create's `meta`
 /// (`{x, y, w, h}`, pixels); the canvas keeps them in its state, never on the record.
 pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
+
+/// The tree cell [`Rig::init`] places when asked for one: the sidebar agent as a cell of the
+/// main canvas, at its left edge, (x, y, w, h).
+pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("sidebar", (0, 0, 360, 860));
 /// The main canvas's folder on the host (`canvas_root`, under `user`), under `.fantastic`: its children live in `agents/`.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
 /// The blueprint's garage: a nested canvas on the main canvas.
@@ -499,8 +503,10 @@ impl Rig {
     }
 
     /// A fresh project, then SEEDED: first boot (inits the dir), the tree cell closed
-    /// unless `tree`; then — when there are any — each of `cells` (a child of the main
-    /// canvas, its [`GEOMETRY`] left out) and the `host_agents` written to disk with the
+    /// unless `tree`, and with `tree` placed when the canvas has none (the blueprint seeds
+    /// no sidebar: a view that needs the tree makes it a cell, [`TREE_CELL`]); then —
+    /// when there are any — each of `cells` (a child of the main canvas, its
+    /// [`GEOMETRY`] left out) and the `host_agents` written to disk with the
     /// host stopped, and a second boot (the canvas places them in free space). A seed's
     /// `can` lines are records, as the blueprint's are: the operator's leg holds no line
     /// to hand them out (a file view's line on `files`). Each cell that named a
@@ -513,6 +519,9 @@ impl Rig {
         self.start().await?;
         if !tree {
             self.close_tree().await?;
+        } else if self.tree_cells().is_empty() {
+            let (x, y, w, h) = TREE_CELL.1;
+            self.place(CANVAS, &json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE}), x, y, w, h).await?;
         }
         self.hide_garage().await?;
         if !cells.is_empty() || !host_agents.is_empty() {

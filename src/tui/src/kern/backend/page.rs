@@ -135,8 +135,8 @@ fn child(host: &Host, me: &AgentId, ty: &str, id: &str) -> Result<(), Value> {
 
 /// ANSWER ONE `web_call` of the canvas `me`.
 pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, done: Done<Value>) {
-    // the page's leg holds only `web_call`: everything here is the canvas's own work
-    let by = &by.as_own();
+    // what the page's leg asks is the canvas's own work; any other asker stays itself
+    let by = &by.for_page();
     let ty = payload.r#type;
     let rest = payload.rest;
     macro_rules! take {

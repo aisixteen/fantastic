@@ -125,8 +125,9 @@ pub(crate) enum By {
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
     Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
-    /// The canvas node itself, for its page (`web_call`): the page's leg holds nothing
-    /// but `web_call`, and the canvas does the work under its own `can` lines (spec §5).
+    /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
+    /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
+    /// the work under its own `can` lines (spec §5).
     Own { agent: fantastic_kernel::Inherited },
 }
 
@@ -140,11 +141,16 @@ impl By {
         matches!(self, By::Asker { .. })
     }
 
-    /// The same dispatch, acting as the canvas node itself ([`By::Own`]).
-    pub(crate) fn as_own(&self) -> Self {
+    /// The same dispatch, acting as the canvas node itself ([`By::Own`]) when its asker is
+    /// the page's leg (`canvas_ws`, [`super::web::CANVAS_WS_ID`]): what a page asks is the
+    /// canvas's own work (spec §5). Any other asker (another holder of `web_call`, the
+    /// operator) stays itself, so the asker checks judge it, never the canvas.
+    pub(crate) fn for_page(&self) -> Self {
         match self {
-            By::Operator => By::Operator,
-            By::Asker { agent, .. } | By::Own { agent } => By::Own { agent: agent.clone() },
+            By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
+                By::Own { agent: agent.clone() }
+            }
+            other => other.clone(),
         }
     }
 
@@ -193,6 +199,17 @@ impl By {
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
             By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
+    }
+}
+
+/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). From the page's leg
+/// ([`By::Own`]: the person at the page) or the shell it is the shell's store, as the
+/// set-up wizard's ([`crate::kern::keys::store_as_shell`]); any other asker's store runs
+/// in the canvas's dispatch, under its own lines (which do not reach the key store).
+async fn store_key(host: &Host, by: &By, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    match by {
+        By::Operator | By::Own { .. } => crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await,
+        By::Asker { .. } => crate::kern::keys::store(host, module, endpoint, key, done).await,
     }
 }
 
@@ -735,9 +752,8 @@ impl BackendBundle {
             can.insert(p.to_string(), json!({"call": PROMPT_VERBS}));
             // the project's system block, named as it is made (`kern/prompt`: stamped on
             // every chat that names neither a file nor a bridge of its own)
-            if !["system_prompt_file", "file_bridge_id"].iter().any(|k| chat.get(*k).is_some_and(|v| !v.is_null())) {
-                chat.insert("file_bridge_id".into(), json!(p));
-                chat.insert("system_prompt_file".into(), json!(crate::kern::prompt::FILE));
+            if !crate::kern::prompt::names_own(&chat) {
+                chat.extend(crate::kern::prompt::fields());
             }
         }
         let provider_spec = if alone {
@@ -887,7 +903,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                crate::kern::keys::store(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -947,7 +963,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                crate::kern::keys::store(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
