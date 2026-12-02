@@ -90,7 +90,7 @@ pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value>
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
 /// content) — or 0 when there is none.
-fn stray_end(text: &str) -> usize {
+pub(crate) fn stray_end(text: &str) -> usize {
     let (mut i, mut start) = (0usize, 0usize);
     loop {
         let open = text[i..].find(THINK_OPEN).map(|r| i + r);
@@ -407,10 +407,10 @@ mod tests {
     fn a_call_written_inside_a_span_is_neither_dispatched_nor_stored() {
         // ONLY THE ANSWER ACTS: dispatch and history both read
         // the answer, so a call inside a thought does neither.
-        let envelope = r#"<call name="send"><routing><target_id>self</target_id></routing><payload><type>recall</type></payload></call>"#;
+        let envelope = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}</call>"#;
         let kept = without_thinking(&format!("<think>I should {envelope}</think>done"));
         assert_eq!(kept, "done");
-        assert!(crate::tool_parse::extract_tool_calls(&kept).is_empty());
+        assert!(crate::tool_parse::calls_of(&kept).is_empty());
         // ...an unterminated span runs to the end, its call included
         assert_eq!(
             without_thinking(&format!("visible<think>cut mid {envelope}")),
@@ -418,7 +418,7 @@ mod tests {
         );
         // ...and only the answer's own call counts
         let both = without_thinking(&format!("<think>a {envelope} b</think>{envelope}"));
-        assert_eq!(crate::tool_parse::extract_tool_calls(&both).len(), 1);
+        assert_eq!(crate::tool_parse::calls_of(&both).len(), 1);
     }
 
     #[test]

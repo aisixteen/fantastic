@@ -86,10 +86,10 @@ pub(crate) struct Pass {
     /// The model type of the pass.
     pub(crate) kind: &'static str,
     /// The type's declaration: its call renderer and reader, markers and sections.
-    pub(crate) decl: &'static Decl<'static>,
+    pub(crate) decl: &'static Decl,
     /// The chat's own id: the `{self}` of a marker's unfold call.
     pub(crate) own: String,
-    /// The model id the type was chosen by ([`super::rules::model_of`]).
+    /// The model id the type was chosen by ([`super::model_id::model_of`]).
     pub(crate) model: Option<String>,
     /// The chat record's `provider_id`.
     pub(crate) provider_id: Option<String>,
@@ -127,8 +127,8 @@ struct Book {
 
 impl Pass {
     /// THE PASS OF `self_id`'S NEXT REQUEST, as a STEP (#795): its type from the model id
-    /// ([`super::rules::model_of`], whose `models` ask is a call of its own;
-    /// [`super::rules::type_of`]), `rows` the history the pass read; `next` gets it.
+    /// ([`super::model_id::model_of`], whose `models` ask is a call of its own;
+    /// [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
     pub(crate) async fn begin<R, F, Fut>(
         provider: Arc<dyn Provider>,
         self_id: &AgentId,
@@ -144,7 +144,7 @@ impl Pass {
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let (st, me, m) = (Arc::clone(state), self_id.clone(), meta.clone());
-        super::rules::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
+        super::model_id::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
             let pass = Self::with_model(provider, &me, &st, &m, model);
             next(rec, pass).await;
         })
@@ -176,10 +176,7 @@ impl Pass {
         meta: &Map<String, Value>,
         model: Option<String>,
     ) -> Self {
-        let kind = super::rules::type_of(
-            super::rules::shipped(),
-            model.as_deref().unwrap_or_default(),
-        );
+        let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default()).id;
         let provider_id = meta
             .get(crate::remote_provider::PROVIDER_FIELD)
             .and_then(Value::as_str)
@@ -208,7 +205,7 @@ impl Pass {
         Self {
             provider,
             state,
-            kind: decl.name,
+            kind: decl.name(),
             decl,
             own: own.to_string(),
             model,
@@ -267,7 +264,7 @@ impl Pass {
         if model.is_empty() {
             return None;
         }
-        let kind = super::rules::type_of(super::rules::shipped(), model);
+        let kind = crate::dialect::for_model(model).id;
         if kind == self.kind {
             return None;
         }
@@ -356,7 +353,7 @@ impl Pass {
                 .push(mode.name(), self.kind, "prefix_cache", fields);
         }
         if mode == Mode::Pass {
-            super::rules::note_seen(&self.state, &self.provider.model());
+            super::model_id::note_seen(&self.state, &self.provider.model());
         }
         report
     }

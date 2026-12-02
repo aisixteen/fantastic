@@ -13,7 +13,6 @@ use crate::model_format::pass::Pass;
 use crate::projection::{round3, TRIGGER};
 use crate::provider::Provider;
 use crate::state::{state_for, status_snapshot, CurrentEntry};
-use crate::stream_parts::{Part, PartKind};
 use fantastic_bundle::{py_json_dumps, py_repr};
 use fantastic_kernel::bundle::BundleError;
 use fantastic_kernel::call_guard::{check_call_stack, CallStackRefusal};
@@ -186,19 +185,11 @@ pub(crate) async fn close_stopped<R, F, Fut>(
     F: FnOnce(R, Result<(), BundleError>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let mut unsent: Vec<Part> = Vec::new();
     // HELD TO THE END OF THE CLOSE: the doomed stream loop runs on another worker
     // until the kernel drops it, and must not open a part after these aborts.
     let mut parts_guard = None;
     if let Some(parts) = &entry.parts {
         let mut p = Arc::clone(parts).lock_owned().await;
-        unsent = p
-            .splitter
-            .parts
-            .iter()
-            .filter(|x| x.kind == PartKind::Call)
-            .cloned()
-            .collect();
         let evs = p.splitter.stop("stopped");
         p.publisher.push(evs, true).await;
         parts_guard = Some(p);
@@ -208,7 +199,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
         .clone()
         .filter(|w| !w.is_empty())
         .unwrap_or_else(|| "cancel".to_string());
-    let (shown, notice) = crate::stream_parts::stop_rows(&entry.text_so_far, &who, &unsent);
+    let (shown, notice) = crate::stream_parts::stop_rows(&entry.text_so_far, &who);
     let mut rows = Vec::new();
     let mut prev = entry.answers;
     if let Some(text) = shown {
@@ -963,7 +954,7 @@ impl Accepting {
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
     format!(
         "[inquiry from {asker} · re {pid} — do any work it needs, then answer with \
-         <call name=\"inquiry_answer\"><answer>…</answer></call> before done: nothing \
+         <call>{{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"…\"}}}}</call> before done: nothing \
          else counts as your answer]"
     )
 }

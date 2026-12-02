@@ -84,7 +84,7 @@ pub fn context_notice(
     stripped: usize,
     stripped_bytes: i64,
 ) -> Value {
-    // its words are the type's (`res/<type>/notice_tail.txt`, `res/shared/notice_*.txt`),
+    // its words are the type's (`res/texts/notice_tail.txt`, `res/shared/notice_*.txt`),
     // written by the map: the default type's are python's bytes
     crate::model_format::map::with_pieces(
         json!({"role": "user"}),
@@ -605,7 +605,7 @@ pub fn reaction_from(self_id: &str, rows: &[Value]) -> Value {
         // Tool calls live as envelope TEXT inside the assistant content — extract
         // them with the shared parser, which is the one authority on the shapes.
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-        for call in crate::tool_parse::extract_tool_calls(content) {
+        for call in crate::tool_parse::calls_of(content) {
             let args = &call.arguments;
             let target = args.get("target_id").and_then(Value::as_str);
             let ptype = args
@@ -642,10 +642,10 @@ mod tests {
         // skips it, and the reaction reader must see the same thing dispatch saw.
         let rows = [
             message(
-                r#"<call name="send"><routing><target_id>me</target_id></routing><payload><type>recall</type></payload>"#,
+                r#"<call>{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}}"#,
             ),
             message(
-                r#"<call name="send"><routing><target_id>notes</target_id></routing><payload><type>write</type><path>facts.md</path><bytes>x</bytes></payload></call>"#,
+                r#"<call>{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"write","path":"facts.md","bytes":"x"}}}</call>"#,
             ),
         ];
         let r = reaction_from("me", &rows);
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn a_recall_addressed_elsewhere_is_not_this_agents_reaction() {
         let rows = [message(
-            r#"<call name="send"><routing><target_id>other</target_id></routing><payload><type>recall</type></payload></call>"#,
+            r#"<call>{"name":"send","arguments":{"routing":{"target_id":"other"},"payload":{"type":"recall"}}}</call>"#,
         )];
         let r = reaction_from("me", &rows);
         assert_eq!(r["recalled"], false, "{r}");

@@ -1,8 +1,8 @@
 //! THE LINE SUMMARY (#709): one short line in which the model says what it is doing
 //! now, offered only when the chat's record sets [`FIELD`].
 //!
-//! The model writes `<call name="line_summary"><text>…</text></call>` in its answer, in
-//! our call grammar. The chat handles it itself: no agent is called and nothing is
+//! The model writes a `line_summary` call with its line in `text` in its answer, in
+//! our call form. The chat handles it itself: no agent is called and nothing is
 //! stored but the answer row the call is written in, so the line stays in the history
 //! like any call. The latest line is the chat's current line, kept as its state
 //! ([`crate::state::BackendState::line_summary`]), read back from the history at boot,
@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 
 use crate::memory::MemResult;
 use crate::state::state_for;
-use crate::tool_parse::{extract_tool_calls, ToolCall};
+use crate::tool_parse::{calls_of, ToolCall};
 
 /// The record option that offers the call (off by default).
 pub const FIELD: &str = "line_summaries";
@@ -60,7 +60,7 @@ fn line_of(call: &ToolCall) -> Option<String> {
 /// The last line an answer's text writes, if any.
 #[must_use]
 pub fn last_in(text: &str) -> Option<String> {
-    extract_tool_calls(text)
+    calls_of(text)
         .iter()
         .filter(|c| c.name == CALL)
         .filter_map(line_of)

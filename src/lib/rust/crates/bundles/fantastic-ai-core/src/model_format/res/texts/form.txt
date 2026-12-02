@@ -1,0 +1,1 @@
+A call is <call>{"name":"done","arguments":{}}</call>: one JSON object with the tool's `name` and its `arguments`, closed by </call>.

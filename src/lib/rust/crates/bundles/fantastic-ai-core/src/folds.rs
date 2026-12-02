@@ -22,7 +22,7 @@
 //!
 //! Mirrors python `ai_core/folds.py`, which is the immutable reference.
 
-use crate::tool_parse::extract_tool_calls;
+use crate::tool_parse::calls_of;
 use fantastic_bundle::py_json_dumps;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -120,7 +120,7 @@ pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
     if row_role(last) != "assistant" {
         return false;
     }
-    extract_tool_calls(row_content(last))
+    calls_of(row_content(last))
         .iter()
         .any(|c| c.name == "send")
 }

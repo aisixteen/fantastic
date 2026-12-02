@@ -9,7 +9,7 @@
 
 use crate::helpers::now_secs;
 use crate::state::BackendState;
-use crate::stream_parts::{Part, PartEvent, PartKind, PartSplitter};
+use crate::stream_parts::{Part, PartEvent, PartSplitter};
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -124,13 +124,10 @@ pub async fn emit_status(
     to_caller(kernel, self_id, client_id, ev).await;
 }
 
-/// Routes part events ([`crate::stream_parts`]) to their addressees, deltas
-/// BATCHED so a token-rate stream does not become a token-rate event stream —
-/// python `_PartPublisher`.
+/// Routes part events ([`crate::stream_parts`]), deltas BATCHED so a token-rate stream
+/// does not become a token-rate event stream — python `_PartPublisher`.
 ///
-/// A call part with an addressee goes to that inbox (each of `to`), as an emit —
-/// gated like any emit on another agent; a refused one is dropped. Prose, thought
-/// and calls without an addressee (done, inquiry_answer) go on the
+/// Every part (prose and thought: the live stream shows text only, #854) goes on the
 /// agent's own inbox, tagged with `client_id` (none for the terminal caller).
 pub struct PartPublisher {
     kernel: Arc<Kernel>,
@@ -165,30 +162,14 @@ impl PartPublisher {
     async fn send(&self, part: &Part, mut ev: Map<String, Value>) {
         ev.insert("stream_id".to_string(), json!(part.stream_id));
         ev.insert("source".to_string(), json!(self.self_id.as_str()));
-        let addrs: Vec<String> = match (&part.to, &part.target) {
-            (Some(to), _) if !to.is_empty() => to.clone(),
-            (_, Some(t)) if !t.is_empty() => vec![t.clone()],
-            _ => Vec::new(),
-        };
-        // DELTAS ARE QUIET: the addressee's inbox (and its
-        // watchers) only, never the state stream — a token-rate stream would flood
-        // every subscriber. `part_start`/`part_end`/`part_abort` stay on it.
+        // DELTAS ARE QUIET: the agent's inbox (and its watchers) only, never the state
+        // stream — a token-rate stream would flood every subscriber. `part_start`/
+        // `part_end`/`part_abort` stay on it.
         let quiet = ev.get("type").and_then(Value::as_str) == Some("part_delta");
-        if part.kind != PartKind::Call || addrs.is_empty() {
-            // on the agent's inbox for every caller: the terminal's own feed renders
-            // tokens, and a web view watching the agent draws the parts
-            ev.insert("client_id".to_string(), json!(self.client_id));
-            self.emit(&self.self_id, Value::Object(ev), quiet).await;
-            return;
-        }
-        for addr in addrs {
-            let target = if addr == "self" {
-                self.self_id.clone()
-            } else {
-                AgentId::from(addr)
-            };
-            self.emit(&target, Value::Object(ev.clone()), quiet).await;
-        }
+        // on the agent's inbox for every caller: the terminal's own feed renders tokens,
+        // and a web view watching the agent draws the parts
+        ev.insert("client_id".to_string(), json!(self.client_id));
+        self.emit(&self.self_id, Value::Object(ev), quiet).await;
     }
 
     async fn emit(&self, target: &AgentId, ev: Value, quiet: bool) {

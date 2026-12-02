@@ -131,9 +131,8 @@ fn content_of(message: &Value) -> &str {
 /// prose. Python `point_to_docs`.
 ///
 /// A missing BODY (`missing_arg` naming `bytes`, #818) shows where the body goes
-/// instead, after the refusal's own hint when it has one: the tag form
-/// ([`crate::model_format::default::BODY`]), which each type's render swaps for its
-/// own.
+/// instead, after the refusal's own hint when it has one
+/// ([`crate::model_format::texts::BODY`]).
 #[must_use]
 pub fn point_to_docs(target: &str, verb: &str, result: &Value) -> Option<Value> {
     let o = result.as_object()?;
@@ -141,7 +140,7 @@ pub fn point_to_docs(target: &str, verb: &str, result: &Value) -> Option<Value> 
     if reason == Some("missing_arg")
         && o.get("arg").and_then(Value::as_str) == Some(crate::tool_parse::BODY)
     {
-        let body = crate::model_format::default::BODY;
+        let body = crate::model_format::texts::BODY;
         let hint = match o.get("hint").and_then(Value::as_str) {
             Some(h) if !h.is_empty() => format!("{h}\n{body}"),
             _ => body.to_string(),
@@ -205,10 +204,9 @@ fn recalled_what(store: &[Value], tag_line: &str, agent: &str, nth: usize) -> St
             r.get("id").and_then(Value::as_i64) == Some(n)
                 && r.get("role").and_then(Value::as_str) == Some("assistant")
         })?;
-        let calls = crate::tool_parse::terminated_calls(content_of(row));
+        let calls = crate::tool_parse::calls_of(content_of(row));
         let call = calls
             .iter()
-            .map(|(c, _)| c)
             .filter(|c| {
                 c.name == "send"
                     && c.arguments.get("target_id").and_then(Value::as_str) == Some(agent)
@@ -500,10 +498,10 @@ mod tests {
 
     /// A send to `ai`, as the model writes it.
     fn send_call(payload: Value) -> String {
-        let mut args = serde_json::Map::new();
-        args.insert("target_id".into(), json!("ai"));
-        args.insert("payload".into(), payload);
-        crate::tool_parse::render_call("send", &args)
+        crate::tool_parse::render_call(&crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "ai"}, "payload": payload}),
+        })
     }
 
     fn big_body(chars: usize) -> String {
@@ -765,12 +763,12 @@ mod tests {
         assert_eq!(marked["content"], json!(format!("{small}\n\n{big}")));
         assert_eq!(mark_keep(arriving(small)), arriving(small));
         assert_eq!(mark_keep(arriving("plain text")), arriving("plain text"));
-        // under the default type the cue is the call template after its block
+        // under our own form the cue is the call template after its block
         let decl = crate::model_format::of(crate::model_format::DEFAULT);
         let text = crate::model_format::map::row(decl, "ai", &pieces_of(&marked));
         assert!(
             text.ends_with(&format!(
-                "{big}\n<call name=\"keep\"><of>3</of><summary>\u{2026}</summary></call>"
+                "{big}\n<call>{{\"name\":\"keep\",\"arguments\":{{\"of\":3,\"summary\":\"\u{2026}\"}}}}</call>"
             )),
             "{text}"
         );
@@ -834,11 +832,11 @@ mod tests {
         assert!(matches!(&folded(&store, 0)[0], Piece::Folded { kept: Some(k), .. } if *k == at));
     }
 
-    /// #818: a refusal for a missing BODY shows where the body goes, in the tag form,
+    /// #818: a refusal for a missing BODY shows where the body goes,
     /// the refusal's own hint stays first.
     #[test]
-    fn a_missing_body_shows_the_types_form_and_other_args_keep_todays_hint() {
-        use crate::model_format::{default, Renderer};
+    fn a_missing_body_shows_where_the_body_goes_and_other_args_keep_todays_hint() {
+        use crate::model_format::texts as default;
         let bare = json!({"error": "write: bytes (document — str is utf-8-encoded) required",
                           "reason": "missing_arg", "arg": "bytes"});
         let pointed = point_to_docs("files", "write", &bare).expect("pointed");
@@ -847,8 +845,8 @@ mod tests {
             "[reply to 3 \u{b7} files write]\n{}",
             crate::tool_parse::render_reply(&pointed)
         );
-        assert_eq!(default::Tags.render(&text), text);
-        assert!(text.contains(default::BODY), "{text}");
+        let escaped = json!(default::BODY).to_string();
+        assert!(text.contains(&escaped[1..escaped.len() - 1]), "{text}");
         // a schema refusal's own hint stays, the body's place follows it
         let hinted = json!({"error": "write: missing argument 'bytes'", "reason": "missing_arg",
                             "arg": "bytes", "hint": "write takes — path, bytes"});

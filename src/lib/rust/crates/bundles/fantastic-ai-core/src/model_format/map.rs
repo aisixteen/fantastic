@@ -7,12 +7,12 @@
 //! text and the tag lines, no marker), what a strategy reads of it; a message with no
 //! `pieces` shows its `content` whole.
 //!
-//! MAP writes a message for one model type ([`Decl`]): a stored text through the type's
-//! call renderer, every other piece through the type's marker template, the system block
-//! from the type's section texts. It is a pure function of (pieces, decl, the chat's own
+//! MAP writes a message for one dialect ([`Decl`]): a stored text through the dialect's
+//! `render` (our calls written as the model's own), every other piece through the marker
+//! template, the system block from the section texts. It is a pure function of (pieces, decl, the chat's own
 //! id): no clock, no process time zone, no unordered map, so a restart maps the same bytes.
 //!
-//! The rules, the same for every type:
+//! The rules, the same for every dialect:
 //! - An assistant message is the model's own stored text and nothing else.
 //! - A marker sits in a user-side message, in the type's reply form, and names the row's
 //!   id, its size and the call that unfolds it: the existing `recall` with that `id`.
@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{fill, Decl, Section};
+use super::{fill, texts, Decl, Section};
 
 /// What a folded reply block was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,8 +267,8 @@ fn reflect_detail() -> String {
 }
 
 /// One section in the type's words.
-fn section(decl: &Decl<'_>, s: Section, h: &Howto) -> String {
-    let text = (decl.texts)(s);
+fn section(decl: &Decl, s: Section, h: &Howto) -> String {
+    let text = texts::texts(s);
     match s {
         Section::Env => {
             let (date, offset) = h
@@ -285,7 +285,7 @@ fn section(decl: &Decl<'_>, s: Section, h: &Howto) -> String {
 
 /// The how-to as `decl` writes it: its sections, a blank line between. An environment
 /// section with no row to read is left out.
-fn howto_text(decl: &Decl<'_>, h: &Howto) -> String {
+fn howto_text(decl: &Decl, h: &Howto) -> String {
     h.sections
         .iter()
         .filter(|s| **s != Section::Env || h.env.is_some())
@@ -296,13 +296,13 @@ fn howto_text(decl: &Decl<'_>, h: &Howto) -> String {
 
 /// The system block as `decl` writes it, piece by piece: `(part, text)`.
 #[must_use]
-pub(crate) fn system_parts(decl: &Decl<'_>, pieces: &[SysPiece]) -> Vec<(String, String)> {
+pub(crate) fn system_parts(decl: &Decl, pieces: &[SysPiece]) -> Vec<(String, String)> {
     pieces
         .iter()
         .map(|p| {
             let text = match &p.body {
-                SysBody::Text(t) => decl.calls.render(t),
-                SysBody::Howto(h) => decl.calls.render(&howto_text(decl, h)),
+                SysBody::Text(t) => decl.dialect.render_text(t),
+                SysBody::Howto(h) => decl.dialect.render_text(&howto_text(decl, h)),
             };
             (p.part.clone(), text)
         })
@@ -311,7 +311,7 @@ pub(crate) fn system_parts(decl: &Decl<'_>, pieces: &[SysPiece]) -> Vec<(String,
 
 /// The system block as `decl` writes it: the pieces' texts end to end.
 #[must_use]
-pub(crate) fn system(decl: &Decl<'_>, pieces: &[SysPiece]) -> String {
+pub(crate) fn system(decl: &Decl, pieces: &[SysPiece]) -> String {
     system_parts(decl, pieces)
         .into_iter()
         .map(|(_, t)| t)
@@ -391,18 +391,19 @@ pub(crate) fn canonical(shown: &Shown) -> Vec<u8> {
 }
 
 /// A template filled: its trailing newline dropped; `{self}` the chat's own id; every
-/// value given as `{key}` and, quoted for the type, as `{key_q}`.
-fn marker(decl: &Decl<'_>, template: &str, own: &str, vals: &[(&str, String)]) -> String {
+/// value given as `{key}` and, quoted for the reply notation, as `{key_q}`. The call it
+/// shows is OURS, written in the model's dialect.
+fn marker(decl: &Decl, template: &str, own: &str, vals: &[(&str, String)]) -> String {
     let mut all: Vec<(String, String)> = vec![
-        ("self_q".to_string(), (decl.quote)(own)),
+        ("self_q".to_string(), texts::quote(own)),
         ("self".to_string(), own.to_string()),
     ];
     for (k, v) in vals {
-        all.push((format!("{k}_q"), (decl.quote)(v)));
+        all.push((format!("{k}_q"), texts::quote(v)));
         all.push(((*k).to_string(), v.clone()));
     }
     let pairs: Vec<(&str, &str)> = all.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    fill(template.strip_suffix('\n').unwrap_or(template), &pairs)
+    decl.dialect.render_text(&fill(template.strip_suffix('\n').unwrap_or(template), &pairs))
 }
 
 /// An optional id as a template writes it: the number, or `null`.
@@ -411,10 +412,10 @@ fn id_text(id: Option<i64>) -> String {
 }
 
 /// One piece that is not text, as `decl` writes it.
-fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
-    let m = &decl.markers;
+fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
+    let m = texts::MARKERS;
     match p {
-        Piece::Text { text } => decl.calls.render(text),
+        Piece::Text { text } => decl.dialect.render_text(text),
         Piece::Folded {
             kind,
             agent,
@@ -497,7 +498,7 @@ fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
             }
             lines.push(m.notice_tail.to_string());
             // the summary is model text: its calls in the type's form, as any stored text
-            decl.calls.render(&lines.join("\n"))
+            decl.dialect.render_text(&lines.join("\n"))
         }
         Piece::Image {
             form,
@@ -532,7 +533,7 @@ fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
 /// marker template filled; a blank line between pieces, a line break before a cue or an
 /// image line.
 #[must_use]
-pub(crate) fn row(decl: &Decl<'_>, own: &str, pieces: &[Piece]) -> String {
+pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -549,20 +550,20 @@ pub(crate) fn row(decl: &Decl<'_>, own: &str, pieces: &[Piece]) -> String {
             continue;
         }
         if !run.is_empty() {
-            push(&mut out, &decl.calls.render(&run.join("\n\n")), false);
+            push(&mut out, &decl.dialect.render_text(&run.join("\n\n")), false);
             run.clear();
         }
         push(&mut out, &marker_of(decl, own, p), p.joins_closely());
     }
     if !run.is_empty() {
-        push(&mut out, &decl.calls.render(&run.join("\n\n")), false);
+        push(&mut out, &decl.dialect.render_text(&run.join("\n\n")), false);
     }
     out
 }
 
 /// The content `shown` maps to under `decl`.
 #[must_use]
-pub(crate) fn content(decl: &Decl<'_>, own: &str, shown: &Shown) -> Value {
+pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
         Body::Pieces(p) => Value::String(row(decl, own, p)),
         Body::System(p) => Value::String(system(decl, p)),
@@ -586,13 +587,13 @@ pub(crate) fn message_with(shown: &Shown, content: Value) -> Value {
 
 /// The message a request carries for `shown` under `decl`, uncached.
 #[must_use]
-pub(crate) fn message(decl: &Decl<'_>, own: &str, shown: &Shown) -> Value {
+pub(crate) fn message(decl: &Decl, own: &str, shown: &Shown) -> Value {
     message_with(shown, content(decl, own, shown))
 }
 
 /// `messages` in flight as `decl` writes them for the chat `own`, uncached.
 #[must_use]
-pub(crate) fn messages(decl: &Decl<'_>, own: &str, messages: &[Value]) -> Vec<Value> {
+pub(crate) fn messages(decl: &Decl, own: &str, messages: &[Value]) -> Vec<Value> {
     messages
         .iter()
         .map(|m| message(decl, own, &Shown::of(m)))

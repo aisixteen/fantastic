@@ -43,6 +43,8 @@ pub struct Dialect {
 
 /// Where a declared model's two functions come from.
 enum Source {
+    /// Our own pure-JSON form (`<call>{json}</call>`), for the ids that must stay on it.
+    Default,
     /// The crate's parser `parser`, the bundled chat template `template`.
     Crate { parser: &'static str, template: &'static str },
     /// A hand-written pair (none yet).
@@ -53,6 +55,12 @@ enum Source {
 /// THE DECLARATIONS: (id, model-id fragments matched case-insensitively, source). Order
 /// matters: the first entry with a matching fragment wins.
 const DIALECTS: &[(&str, &[&str], Source)] = &[
+    // the ids a family's fragment would take that read no call form of that family
+    (
+        "json",
+        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill"],
+        Source::Default,
+    ),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
     ("qwen35", &["qwen3.5", "qwen3.6"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
     ("qwen3coder", &["qwen3-coder"], crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja"))),
@@ -75,64 +83,273 @@ const fn crate_src(parser: &'static str, template: &'static str) -> Source {
     Source::Crate { parser, template }
 }
 
-/// The dialect for `model` (built once per declared id).
-pub fn for_model(model: &str) -> Arc<Dialect> {
-    static BUILT: OnceLock<Vec<(&'static str, &'static [&'static str], Arc<Dialect>)>> = OnceLock::new();
-    static DEFAULT: OnceLock<Arc<Dialect>> = OnceLock::new();
-    let all = BUILT.get_or_init(|| {
+type Built = Vec<(&'static str, &'static [&'static str], Arc<Dialect>)>;
+
+/// Every declared dialect, built once.
+fn built() -> &'static Built {
+    static BUILT: OnceLock<Built> = OnceLock::new();
+    BUILT.get_or_init(|| {
         DIALECTS
             .iter()
             .map(|(id, frags, src)| {
                 let d = match src {
+                    Source::Default => default_dialect(),
                     Source::Crate { parser, template } => crate_dialect(id, parser, template),
                     Source::Custom(make) => make(),
                 };
                 (*id, *frags, Arc::new(d))
             })
             .collect()
-    });
+    })
+}
+
+/// The dialect for `model`: the first declared id with a matching fragment, else our own
+/// form ([`DEFAULT_ID`]).
+pub fn for_model(model: &str) -> &'static Dialect {
     let m = model.to_ascii_lowercase();
-    all.iter()
+    built()
+        .iter()
         .find(|(_, frags, _)| frags.iter().any(|f| m.contains(f)))
-        .map(|(_, _, d)| d.clone())
-        .unwrap_or_else(|| DEFAULT.get_or_init(|| Arc::new(default_dialect())).clone())
+        .map_or_else(|| by_id(DEFAULT_ID), |(_, _, d)| &**d)
+}
+
+/// The id of our own form: the dialect of every model not declared.
+pub const DEFAULT_ID: &str = "json";
+
+/// The dialect declared as `id`. A pass keeps its dialect's id; this reads it back.
+///
+/// # Panics
+/// `id` is not declared: ids come from [`ids`] or [`Dialect::id`].
+pub fn by_id(id: &str) -> &'static Dialect {
+    built().iter().find(|(i, _, _)| *i == id).map(|(_, _, d)| &**d).unwrap_or_else(|| panic!("dialect `{id}` is not declared"))
+}
+
+/// Every declared id, in declaration order.
+pub fn ids() -> Vec<&'static str> {
+    DIALECTS.iter().map(|(id, _, _)| *id).collect()
+}
+
+/// A hash of everything the layer writes with: ids, fragments, parser names and the bytes
+/// of every bundled template. The render cache's epoch holds it, so editing a template
+/// drops what was cached under the old one.
+pub fn fingerprint() -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut part = |b: &[u8]| {
+        h.update((b.len() as u64).to_le_bytes());
+        h.update(b);
+    };
+    for (id, frags, src) in DIALECTS {
+        part(id.as_bytes());
+        for f in *frags {
+            part(f.as_bytes());
+        }
+        match src {
+            Source::Default => part(b"default"),
+            Source::Crate { parser, template } => {
+                part(parser.as_bytes());
+                part(template.as_bytes());
+            }
+            Source::Custom(_) => part(b"custom"),
+        }
+    }
+    h.finalize().into()
+}
+
+impl Dialect {
+    /// `text` (prose and OUR calls, as stored) written for this model: every call of ours
+    /// is the model's own call text, the prose byte for byte. A run of calls with only
+    /// white space between them is rendered as one turn. Pure: the same text gives the
+    /// same bytes. Identity for our own form.
+    pub fn render_text(&self, text: &str) -> String {
+        if self.id == DEFAULT_ID {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        for seg in split(text) {
+            match seg {
+                Seg::Text(t) => out.push_str(t),
+                // a call the template refuses stays as it was stored
+                Seg::Calls(calls, raw) => match (self.render)(&calls) {
+                    Ok(s) => out.push_str(&s),
+                    Err(_) => out.push_str(raw),
+                },
+            }
+        }
+        out
+    }
 }
 
 // ─── DEFAULT: our pure JSON ──────────────────────────────────────────────────
 
-const OPEN: &str = "<call>";
-const CLOSE: &str = "</call>";
+/// Our call form's opener.
+pub const OPEN: &str = "<call>";
+/// Our call form's closer.
+pub const CLOSE: &str = "</call>";
 
 fn default_dialect() -> Dialect {
     Dialect {
-        id: "json",
-        render: Box::new(|calls| {
-            Ok(calls
-                .iter()
-                .map(|c| format!("{OPEN}{}{CLOSE}", json!({"name": c.name, "arguments": c.arguments})))
-                .collect::<Vec<_>>()
-                .join("\n"))
-        }),
+        id: DEFAULT_ID,
+        render: Box::new(|calls| Ok(calls.iter().map(render_one).collect::<Vec<_>>().join("\n"))),
         parse: Box::new(|text| {
-            let (mut prose, mut calls, mut rest) = (String::new(), vec![], text);
-            while let Some(i) = rest.find(OPEN) {
-                prose.push_str(&rest[..i]);
-                let body = &rest[i + OPEN.len()..];
-                // the JSON value ends the call, not the first `</call>`: a file's text may hold one
-                let lead = body.len() - body.trim_start().len();
-                let mut de = serde_json::Deserializer::from_str(&body[lead..]).into_iter::<Value>();
-                let v = de.next().ok_or("a <call> holds no JSON")?.map_err(|e| format!("a call is not JSON: {e}"))?;
-                let after = &body[lead + de.byte_offset()..];
-                let j = after.find(|c: char| !c.is_whitespace()).unwrap_or(after.len());
-                let tail = after[j..].strip_prefix(CLOSE).ok_or("a <call> is not closed after its JSON")?;
-                let name = v["name"].as_str().ok_or("a call names no tool")?.to_string();
-                calls.push(Call { name, arguments: v.get("arguments").cloned().unwrap_or(json!({})) });
-                rest = tail;
+            let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
+            for f in scan(text) {
+                prose.push_str(&text[at..f.start]);
+                at = f.end;
+                match f.body {
+                    Body::Call(c) => calls.push(c),
+                    Body::Bad(why) => return Err(why),
+                    Body::Open => return Err("a <call> is not closed after its JSON".to_string()),
+                }
             }
-            prose.push_str(rest);
+            prose.push_str(&text[at..]);
             Ok((prose, calls))
         }),
     }
+}
+
+/// One call as our form writes it.
+pub fn render_one(c: &Call) -> String {
+    format!("{OPEN}{}{CLOSE}", json!({"name": c.name, "arguments": c.arguments}))
+}
+
+/// What a stretch of text that opened as our form holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    /// A call, whole.
+    Call(Call),
+    /// A call written wrong: why.
+    Bad(String),
+    /// A call cut off: the text ended before its JSON or its `</call>` did.
+    Open,
+}
+
+/// One place in a text where our form was written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// Byte index of the `<call>` opener.
+    pub start: usize,
+    /// Byte index just past the call (past `</call>`, or the end of the text).
+    pub end: usize,
+    /// What it holds.
+    pub body: Body,
+}
+
+/// Every place our form is written in `text`, in order. The call ends at its JSON (a
+/// file's text inside it may hold `</call>`). A `<call>` not followed by `{` is prose, a
+/// mention. A `<call>` inside a `<think>` span is thinking, and text before a stray
+/// `</think>` is too: only the answer holds calls.
+pub fn scan(text: &str) -> Vec<Found> {
+    use crate::think::{stray_end, THINK_CLOSE, THINK_OPEN};
+    let mut out = Vec::new();
+    let mut i = stray_end(text);
+    while i < text.len() {
+        let rest = &text[i..];
+        let call = rest.find(OPEN);
+        if let Some(t) = rest.find(THINK_OPEN).filter(|t| call.is_none_or(|c| *t < c)) {
+            match rest[t..].find(THINK_CLOSE) {
+                Some(e) => i += t + e + THINK_CLOSE.len(),
+                None => break,
+            }
+            continue;
+        }
+        let Some(c) = call else { break };
+        let start = i + c;
+        let body = &text[start + OPEN.len()..];
+        let lead = body.len() - body.trim_start().len();
+        let json = &body[lead..];
+        if json.is_empty() {
+            out.push(Found { start, end: text.len(), body: Body::Open });
+            break;
+        }
+        if !json.starts_with('{') {
+            i = start + OPEN.len();
+            continue;
+        }
+        let mut de = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+        let json_end = start + OPEN.len() + lead;
+        match de.next() {
+            Some(Ok(v)) => {
+                let after = json_end + de.byte_offset();
+                let tail = &text[after..];
+                let ws = tail.len() - tail.trim_start().len();
+                if tail[ws..].starts_with(CLOSE) {
+                    let end = after + ws + CLOSE.len();
+                    let body = match v.get("name").and_then(Value::as_str) {
+                        Some(name) => Body::Call(Call {
+                            name: name.to_string(),
+                            arguments: v.get("arguments").cloned().unwrap_or_else(|| json!({})),
+                        }),
+                        None => Body::Bad("a call names no tool: it is {\"name\": …, \"arguments\": …}".to_string()),
+                    };
+                    out.push(Found { start, end, body });
+                    i = end;
+                } else if tail[ws..].is_empty() {
+                    out.push(Found { start, end: text.len(), body: Body::Open });
+                    break;
+                } else {
+                    out.push(Found { start, end: after, body: Body::Bad("a <call> is not closed after its JSON".to_string()) });
+                    i = after;
+                }
+            }
+            Some(Err(e)) if e.is_eof() => {
+                out.push(Found { start, end: text.len(), body: Body::Open });
+                break;
+            }
+            Some(Err(e)) => {
+                let end = text[start + OPEN.len()..].find(CLOSE).map_or(text.len(), |p| start + OPEN.len() + p + CLOSE.len());
+                out.push(Found { start, end, body: Body::Bad(format!("a call is not JSON: {e}")) });
+                i = end;
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+/// A piece of a stored text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Seg<'a> {
+    /// Prose, thinking, and anything that opened as a call and was not one, as written.
+    Text(&'a str),
+    /// A run of whole calls with only white space between them, and the text they were
+    /// written as.
+    Calls(Vec<Call>, &'a str),
+}
+
+/// A stored text as prose and runs of our calls, in order.
+pub fn split(text: &str) -> Vec<Seg<'_>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    // the open run: (first start, last end, calls)
+    let mut run: Option<(usize, usize, Vec<Call>)> = None;
+    let flush = |out: &mut Vec<Seg<'_>>, run: &mut Option<(usize, usize, Vec<Call>)>, at: &mut usize| {
+        if let Some((s, e, calls)) = run.take() {
+            if *at < s {
+                out.push(Seg::Text(&text[*at..s]));
+            }
+            out.push(Seg::Calls(calls, &text[s..e]));
+            *at = e;
+        }
+    };
+    for f in scan(text) {
+        let Body::Call(c) = f.body else { continue };
+        match run.as_mut() {
+            Some((_, e, calls)) if text[*e..f.start].trim().is_empty() => {
+                calls.push(c);
+                *e = f.end;
+            }
+            _ => {
+                flush(&mut out, &mut run, &mut at);
+                run = Some((f.start, f.end, vec![c]));
+            }
+        }
+    }
+    flush(&mut out, &mut run, &mut at);
+    if at < text.len() {
+        out.push(Seg::Text(&text[at..]));
+    }
+    out
 }
 
 // ─── CRATE: the crate parses, the model's own template renders ───────────────
@@ -166,7 +383,7 @@ fn decode(mut args: Value) -> Value {
 /// The tool schema the crate is given: every key a string (the AS_STRING keys) or untyped.
 fn tools() -> Vec<openai_protocol::common::Tool> {
     let props: Map<String, Value> = AS_STRING.iter().map(|k| (k.to_string(), json!({"type": "string"}))).collect();
-    ["send", "done", "stop"]
+    crate::tool_parse::TOOLS
         .iter()
         .filter_map(|n| {
             serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).ok()

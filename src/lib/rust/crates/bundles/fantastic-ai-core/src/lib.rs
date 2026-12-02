@@ -6,8 +6,9 @@
 //! An AI agent is a MACHINE WOKEN BY MESSAGES (#795, [`life`]): every message is
 //! stored and acked, and one pass at a time reads every message not read yet — **no
 //! loop, no agent menu, no waits**. Tool-calling IS this crate's, and RAW: the
-//! provider's answer is plain text, [`tool_parse`] reads the `<call name=…>` envelope
-//! out of it, and [`route`] sends each call the answer named; each reply comes back
+//! provider's answer is plain text, the dialect layer ([`dialect`]) reads the model's own
+//! call form out of it once, whole (calls are pure JSON, `<call>{json}</call>` in a stored
+//! text, [`tool_parse`]), and [`route`] sends each call the answer named; each reply comes back
 //! later as a message to its own `reply_to`. The model decides what to answer, when
 //! and to whom. Nothing iterates on the model's behalf, and no provider's native tool
 //! API is ever used.
@@ -36,7 +37,7 @@
 //!
 //! Declared once in [`declared`] (one struct per verb); `reflect` and `docs` render
 //! them. A `send` stores its message and acks (`{accepted, re, client_id}`); the pass
-//! that reads it routes the model's own `<call>`s ([`route`]). A message that lands
+//! that reads it routes the model's own calls ([`route`]). A message that lands
 //! while a pass runs is read by exactly one next pass.
 //!
 //! There is NO `interrupt` verb: a pass's request is a kernel execution (the
@@ -56,16 +57,12 @@
 //! - `{type:"done", source, client_id}` — final event.
 //! - `{type:"context", ...}` — the compaction push half (see [`projection`]).
 //! - STREAMING PARTS ([`stream_parts`]): the output split as it
-//!   is written into `text` / `thinking` / `call` parts — `part_start {stream_id,
-//!   source, kind, name?, target?, to?, re?}` (`re`: the message this pass
-//!   answers) → `part_delta {text}` (batched 50 ms) → `part_end {ok?}` (`ok` on a
-//!   call: whether it parsed) | `part_abort {reason}`. A call part goes to its
-//!   addressee's inbox (each of `to`) as an emit once `<target_id>`/`<to>` has
-//!   closed; every other part goes where the tokens go. ANIMATION, never action:
-//!   a call with no `</call>` is not a call, and a CUT pass leaves a marker row
-//!   ([`stream_parts::cut_marker`]), never a half answer. The MESSAGE a call part
-//!   becomes carries its `stream_id` (matched by exact body), and the receiving
-//!   AI's header names it: `[from X · msg N · re M · stream <id>]`.
+//!   is written into `text` / `thinking` parts — `part_start {stream_id,
+//!   source, kind, re?}` (`re`: the message this pass answers) → `part_delta {text}`
+//!   (batched 50 ms) → `part_end` | `part_abort {reason}`. The live stream shows TEXT
+//!   only (a call is read once, from the whole answer): every part goes where the tokens
+//!   go. ANIMATION, never action: a call with no end is not a call, and a CUT pass leaves
+//!   a marker row ([`stream_parts::cut_marker`]), never a half answer.
 //!
 //! ### Reasoning channel
 //!

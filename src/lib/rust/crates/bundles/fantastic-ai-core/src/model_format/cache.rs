@@ -82,36 +82,24 @@ fn sha(parts: &[&[u8]]) -> Hash {
     h.finalize().into()
 }
 
-/// The epoch of a build: the rule file's bytes and, for each type, its name, its rev,
-/// its call renderer's rev, and every resource text it maps with (sections, markers).
-pub(crate) fn epoch_of(rules: &[u8], decls: &[&Decl<'_>]) -> Hash {
-    let mut h = Sha256::new();
-    let mut part = |b: &[u8]| {
-        h.update((b.len() as u64).to_le_bytes());
-        h.update(b);
-    };
-    part(rules);
-    for d in decls {
-        part(d.name.as_bytes());
-        part(&d.rev.to_le_bytes());
-        part(d.calls.name().as_bytes());
-        part(&d.calls.rev().to_le_bytes());
-        for s in Section::ALL {
-            part((d.texts)(s).as_bytes());
-        }
-        for (_, t) in d.markers.all() {
-            part(t.as_bytes());
-        }
-    }
-    h.finalize().into()
-}
-
-/// The epoch of this binary: the shipped rule file and every registered type.
+/// The epoch of this binary: the dialect layer's fingerprint (its ids, parsers and
+/// template bytes) and every resource text the map writes with (sections, markers).
 pub(crate) fn epoch() -> Hash {
     static EPOCH: OnceLock<Hash> = OnceLock::new();
     *EPOCH.get_or_init(|| {
-        let decls: Vec<&Decl<'_>> = super::REGISTRY.iter().collect();
-        epoch_of(super::rules::RULES_JSON.as_bytes(), &decls)
+        let mut h = Sha256::new();
+        let mut part = |b: &[u8]| {
+            h.update((b.len() as u64).to_le_bytes());
+            h.update(b);
+        };
+        part(&crate::dialect::fingerprint());
+        for s in Section::ALL {
+            part(super::texts::texts(s).as_bytes());
+        }
+        for (_, t) in super::texts::MARKERS.all() {
+            part(t.as_bytes());
+        }
+        h.finalize().into()
     })
 }
 
@@ -403,7 +391,7 @@ impl<H: Hasher> RenderCache<H> {
     #[cfg(test)]
     pub(crate) fn view<'c>(
         &'c self,
-        decl: &Decl<'_>,
+        decl: &Decl,
         own: &str,
         shown: &[Shown],
         ctx: &Ctx<'_>,
@@ -415,7 +403,7 @@ impl<H: Hasher> RenderCache<H> {
     /// it (a pass waits for its request's settle as a message, #795).
     pub(crate) fn view_shared(
         self: &Arc<Self>,
-        decl: &Decl<'_>,
+        decl: &Decl,
         own: &str,
         shown: &[Shown],
         ctx: &Ctx<'_>,
@@ -429,12 +417,12 @@ impl<H: Hasher> RenderCache<H> {
     fn build<'c>(
         this: &Self,
         cache: CacheRef<'c, H>,
-        decl: &Decl<'_>,
+        decl: &Decl,
         own: &str,
         shown: &[Shown],
         ctx: &Ctx<'_>,
     ) -> View<'c, H> {
-        let kind = decl.name;
+        let kind = decl.name();
         let (pass, kept_chain, last) = {
             let mut inner = this.lock();
             if inner.epoch != Some(ctx.epoch) {
@@ -534,7 +522,7 @@ impl<H: Hasher> RenderCache<H> {
     #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
-        decl: &Decl<'_>,
+        decl: &Decl,
         own: &str,
         view: &mut View<'_, H>,
         key: Key,

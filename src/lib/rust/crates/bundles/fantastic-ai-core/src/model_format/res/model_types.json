@@ -1,8 +1,0 @@
-[
-  {"contains": "embedding", "type": "default"},
-  {"contains": "reranker", "type": "default"},
-  {"contains": "qwen2.5-vl", "type": "default"},
-  {"contains": "qwen2.5-omni", "type": "default"},
-  {"contains": "qwen2.5-math", "type": "default"},
-  {"contains": "deepseek-r1-distill", "type": "default"}
-]
