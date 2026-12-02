@@ -3,13 +3,13 @@
 //! the chain through the same give-up.
 
 use super::*;
-use crate::model_format::hermes::Hermes;
+use crate::model_format::native::QWEN as QWEN_TYPE;
 use crate::model_format::Renderer;
 
 const DONE: &str = r#"<call name="done"></call>"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
-/// The model id of a `hermes` chat.
+/// The model id of a `qwen` chat.
 const QWEN: &str = "qwen3-8b";
 
 /// The harness's reason for `n` malformed attempts, in the `default` wording.
@@ -238,7 +238,7 @@ async fn stopped_row_is_a_stop_call() {
         .collect::<Vec<_>>();
     assert!(shown.contains(&stop_call(&reason)), "{shown:?}");
 
-    // H: the same row in the hermes form
+    // the same row under a qwen model
     set_model(&kernel, &a, QWEN).await;
     *s.model.lock().unwrap() = QWEN.to_string();
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -254,7 +254,7 @@ async fn stopped_row_is_a_stop_call() {
         .map(|c| c.to_string())
         .collect::<Vec<_>>();
     assert!(
-        shown.contains(&Hermes.render(&stop_call(&reason))),
+        shown.contains(&QWEN_TYPE.render(&stop_call(&reason))),
         "{shown:?}"
     );
 }
@@ -362,7 +362,7 @@ async fn model_stop_fails_chain() {
     let out = run_chain(
         "st_t24h",
         Some(QWEN),
-        vec![pass(Hermes.render(&stop_call(why))), pass(DONE)],
+        vec![pass(QWEN_TYPE.render(&stop_call(why))), pass(DONE)],
     )
     .await;
     assert_eq!(out.passes, 1, "no retry, no nudge");

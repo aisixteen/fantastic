@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
+use crate::model_format::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE};
 use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
 use futures_util::StreamExt;
@@ -20,7 +21,7 @@ const DONE: &str = r#"<call name="done"></call>"#;
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// A model id of the `default` type.
 const PLAIN: &str = "test-model";
-/// A model id of the `hermes` type.
+/// A model id of the `qwen` type.
 const QWEN: &str = "qwen3-8b";
 
 /// The endpoint's reply counts: `prompt_tokens`, `completion_tokens` and the cache
@@ -792,16 +793,16 @@ async fn cache_counts_exceed_prompt() {
 }
 
 // U16
-/// A `default` pass leaves a large calibration; the next pass is `hermes`: the ratio is
+/// A `default` pass leaves a large calibration; the next pass is `qwen`: the ratio is
 /// cleared before its projection (the budget runs at 1.0). A model switch inside
-/// `hermes` keeps it.
+/// `qwen` keeps it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calib_cleared_on_type_change() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_calib").await;
     let state = crate::state::state_for(&a);
-    // a hermes model's answer is its own form of `done` (#795: an answer has a call)
-    let h_done = crate::model_format::Renderer::render(&crate::model_format::hermes::Hermes, DONE);
+    // a qwen model's answer is a `done` call (#795: an answer has a call)
+    let h_done = H_DONE.to_string();
     let p = Metered::new(vec![
         Step::says(DONE, no_usage()),
         Step::says(&h_done, no_usage()).named_model(QWEN),
@@ -915,9 +916,9 @@ async fn restart_counts() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_retype").await;
     set_model(&kernel, &a, QWEN).await;
-    // a hermes pass; the reply names a `default` model and its call is not hermes
+    // a qwen pass; the reply names a `default` model and its call is not a qwen call
     let p = Metered::new(vec![
-        Step::says(DONE, rep(100, 10, None, None)).named_model(PLAIN),
+        Step::says(H_BAD, rep(100, 10, None, None)).named_model(PLAIN),
         Step::says(DONE, rep(200, 20, None, None)).named_model(PLAIN),
     ]);
     answers(&kernel, &a, &p).await;

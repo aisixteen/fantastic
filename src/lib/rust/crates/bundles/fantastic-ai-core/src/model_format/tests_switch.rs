@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::cache::{epoch_of, Hash, RenderCache};
 use super::default::{self, Tags};
-use super::hermes::{self, Hermes};
+use super::native::QWEN as QWEN_TYPE;
 use super::rules::{load, model_of_with, note_seen, shipped, type_of, RULES_JSON};
 use super::tests_cache::{plain, run, Done, Opts};
 use super::tests_trace::{
@@ -19,9 +19,9 @@ use super::tests_trace::{
 use super::{Out, Reader, Renderer, DEFAULT};
 use crate::tool_parse::render_call;
 
-/// A model id of the `hermes` type (Qwen 2.5).
+/// A model id of the `qwen` type (Qwen 2.5).
 const QWEN25: &str = "qwen2.5-7b-instruct";
-/// The hermes `done` call, as a hermes model writes it.
+/// The `done` call, as a `qwen` model writes it.
 const H_DONE: &str = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
 
 // ─── the history ─────────────────────────────────────────────────────────────
@@ -159,13 +159,13 @@ fn read_back(reader: &dyn Reader, rendered: &str) -> String {
 /// `render_warm {rows: 0}`; at the pass, no `model_switched`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn same_type_keeps_all() {
-    assert_eq!(type_of(shipped(), QWEN25), hermes::NAME);
-    assert_eq!(type_of(shipped(), QWEN), hermes::NAME);
+    assert_eq!(type_of(shipped(), QWEN25), "qwen");
+    assert_eq!(type_of(shipped(), QWEN), "qwen");
     let c = <RenderCache>::new();
     let m = view(&stored(), &arriving());
-    let first = run(&c, &Hermes, &m, &model(QWEN25));
+    let first = run(&c, &QWEN_TYPE, &m, &model(QWEN25));
     let entries = keys(&c);
-    let next = run(&c, &Hermes, &m, &model(QWEN));
+    let next = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert_eq!(next.rows, 0);
     assert_eq!(next.messages, first.messages);
     assert_eq!(next.links, first.links);
@@ -200,7 +200,7 @@ async fn same_type_keeps_all() {
         "{rows:?}"
     );
     assert!(
-        rows.iter().all(|r| r["type"] == json!("hermes")),
+        rows.iter().all(|r| r["type"] == json!("qwen")),
         "{rows:?}"
     );
     assert_eq!(names(&rows).last().map(String::as_str), Some("render_warm"));
@@ -221,14 +221,14 @@ fn other_type_renders_once() {
         (rows, rows),
         "D maps and keeps its rows"
     );
-    let h1 = run(&c, &Hermes, &m, &model(QWEN));
+    let h1 = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert!(h1.cold);
     assert_eq!(h1.rows, rows);
     assert_eq!(c.stats().entries, 2 * rows, "keyed by type");
-    let h2 = run(&c, &Hermes, &m, &model(QWEN));
+    let h2 = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert_eq!(h2.rows, 0);
     assert_eq!(h2.messages, h1.messages);
-    assert_eq!(h1.messages, plain(&Hermes, &m));
+    assert_eq!(h1.messages, plain(&QWEN_TYPE, &m));
 }
 
 // M8
@@ -239,15 +239,15 @@ fn back_gives_identical_bytes() {
     let m = view(&stored(), &arriving());
     let c = <RenderCache>::new();
     let d1 = run(&c, &Tags, &m, &model(PLAIN));
-    run(&c, &Hermes, &m, &model(QWEN));
+    run(&c, &QWEN_TYPE, &m, &model(QWEN));
     let d2 = run(&c, &Tags, &m, &model(PLAIN));
     assert_eq!(d2.messages, d1.messages);
     assert_eq!(d2.rows, 0);
 
     let c = <RenderCache>::new();
-    let h1 = run(&c, &Hermes, &m, &model(QWEN));
+    let h1 = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     run(&c, &Tags, &m, &model(PLAIN));
-    let h2 = run(&c, &Hermes, &m, &model(QWEN));
+    let h2 = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert_eq!(h2.messages, h1.messages);
     assert_eq!(h2.rows, 0, "the return renders nothing");
     assert_eq!(h2.kept, m.len(), "H's chain was kept across the D pass");
@@ -297,45 +297,18 @@ fn the_system_block_maps_again_under_the_new_type() {
     let c = <RenderCache>::new();
     let text = |d: &Done| d.messages[0]["content"].as_str().unwrap().to_string();
     let d1 = run(&c, &Tags, &m, &model(PLAIN));
-    let h = run(&c, &Hermes, &m, &model(QWEN));
+    let h = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     let d2 = run(&c, &Tags, &m, &model(PLAIN));
     assert!(text(&d1).contains(default::HOWTO_SEND));
-    assert!(!text(&d1).contains(hermes::HOWTO_SEND));
-    assert!(text(&h).contains(hermes::HOWTO_SEND));
-    assert!(!text(&h).contains(default::HOWTO_SEND));
-    assert!(text(&h).contains(hermes::HOWTO_WORKING));
-    assert!(!text(&h).contains(default::HOWTO_WORKING));
+    // a crate-read type's block teaches the same grammar
+    assert!(text(&h).contains(default::HOWTO_SEND));
+    assert!(text(&h).contains(default::HOWTO_WORKING));
     // the shared sections are the same text under both
     for t in [text(&d1), text(&h)] {
         assert!(t.contains("2026-11-19 (UTC+02:00)"), "{t}");
         assert!(t.contains("`mem`"), "{t}");
     }
     assert_eq!(text(&d2), text(&d1), "back: the same bytes");
-}
-
-// M9
-/// Nothing of the old type is left: the H view holds no `<call name=`, the D view no
-/// `<tool_call>`, over calls, replies, a refusal, a nudge, an escalation, a keep template,
-/// a stop call and an old correction block.
-#[test]
-fn no_foreign_form_left() {
-    let m = view(&stored(), &arriving());
-    for text in contents(&m) {
-        assert!(
-            !text.contains("<tool_call>"),
-            "a fixture holds H's form: {text}"
-        );
-    }
-    let c = <RenderCache>::new();
-    let h = run(&c, &Hermes, &m, &model(QWEN));
-    for (i, text) in contents(&h.messages).iter().enumerate() {
-        assert!(!text.contains("<call name="), "H message {i}: {text}");
-    }
-    let d = run(&c, &Tags, &m, &model(PLAIN));
-    for (i, text) in contents(&d.messages).iter().enumerate() {
-        assert!(!text.contains("<tool_call>"), "D message {i}: {text}");
-    }
-    assert_eq!(d.messages, plain(&Tags, &m));
 }
 
 // M10
@@ -346,7 +319,7 @@ async fn unexpected_match_is_traced() {
     let id = "NousResearch/Hermes-Qwen3-Coder-7B";
     let lower = id.to_lowercase();
     assert!(lower.contains("hermes") && lower.contains("qwen3-coder"));
-    assert_eq!(type_of(shipped(), id), DEFAULT, "`qwen3-coder` comes first");
+    assert_eq!(type_of(shipped(), id), "qwen_xml", "`qwen3-coder` comes first");
     let tmp = TempDir::new().unwrap();
     let (kernel, _) = crate::tests::mk_kernel(&tmp, "sw_m10_base").await;
     let a = chat_on(
@@ -360,8 +333,8 @@ async fn unexpected_match_is_traced() {
     answered(&kernel, &a, &p, "m10_a").await;
     let rows = traces_of(&kernel, &a, "m10_a").await;
     assert!(!rows.is_empty());
-    assert!(rows.iter().all(|r| r["type"] == json!(DEFAULT)), "{rows:?}");
-    // the system block carries the default how-to, not the hermes one
+    assert!(rows.iter().all(|r| r["type"] == json!("qwen_xml")), "{rows:?}");
+    // the system block carries the default how-to
     let sys = p.asked()[0][0]["content"]
         .as_str()
         .unwrap_or("")
@@ -390,7 +363,7 @@ fn epoch_with(rules: &str) -> Hash {
 #[test]
 fn rule_change_resets() {
     let moved = load(&moved_rules()).expect("the moved list loads");
-    assert_eq!(type_of(shipped(), QWEN), hermes::NAME);
+    assert_eq!(type_of(shipped(), QWEN), "qwen");
     assert_eq!(type_of(&moved, QWEN), DEFAULT);
     let (e1, e2) = (epoch_with(RULES_JSON), epoch_with(&moved.source));
     assert_ne!(e1, e2);
@@ -401,8 +374,8 @@ fn rule_change_resets() {
         epoch: e,
         ..model(QWEN)
     };
-    run(&c, &Hermes, &m, &at(e1));
-    let before = run(&c, &Hermes, &m, &at(e1));
+    run(&c, &QWEN_TYPE, &m, &at(e1));
+    let before = run(&c, &QWEN_TYPE, &m, &at(e1));
     assert_eq!(before.rows, 0);
     assert!(c.stats().entries > 0);
     // the new build: the id is `default`
@@ -430,13 +403,13 @@ fn back_after_rule_change() {
         epoch: e,
         ..model(QWEN)
     };
-    let recorded = run(&c, &Hermes, &m, &at(e1));
+    let recorded = run(&c, &QWEN_TYPE, &m, &at(e1));
     run(&c, &Tags, &m, &at(e2));
     let back = run(&c, super::of(type_of(shipped(), QWEN)).calls, &m, &at(e1));
     assert!(back.cold, "cold again: the epoch changed again");
     assert_eq!((back.rows, back.kept), (m.len() - 2, 0));
     assert_eq!(back.messages, recorded.messages);
-    assert_eq!(back.messages, plain(&Hermes, &m));
+    assert_eq!(back.messages, plain(&QWEN_TYPE, &m));
 }
 
 // M13
@@ -472,8 +445,8 @@ async fn unknown_model_is_default() {
 }
 
 // M15
-/// The first reply names a hermes model after a default pass: that pass stands; the next
-/// pass is H, cold, after `model_switched {from: default, to: hermes}`.
+/// The first reply names a qwen model after a default pass: that pass stands; the next
+/// pass is H, cold, after `model_switched {from: default, to: qwen}`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reply_names_the_type() {
     let tmp = TempDir::new().unwrap();
@@ -498,14 +471,8 @@ async fn reply_names_the_type() {
     assert_eq!(names(&rows), ["model_switched", "render_cold"], "{rows:?}");
     assert_eq!(
         (&rows[0]["from"], &rows[0]["to"], &rows[0]["model"]),
-        (&json!("default"), &json!("hermes"), &json!(QWEN))
+        (&json!("default"), &json!("qwen"), &json!(QWEN))
     );
-    // the second request is in H's form: its system block carries the tools block
-    let sys = p.asked()[1][0]["content"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    assert!(sys.contains("<tools>"), "{sys}");
     crate::state::drop_state(&a);
 }
 
@@ -535,7 +502,7 @@ async fn provider_change_forgets_model() {
         none,
     );
     assert_eq!(got.as_deref(), Some(QWEN));
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), hermes::NAME);
+    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "qwen");
     // the record names another provider
     let got = model_of_with(
         &meta("p2"),
@@ -595,14 +562,7 @@ async fn custom_system_prompt_no_howto() {
         let sys = req[0]["content"].as_str().unwrap_or("");
         assert!(sys.contains(PROMPT), "request {i}: {sys}");
         assert!(!sys.contains("## Reaching"), "request {i}: a how-to: {sys}");
-        assert!(!sys.contains(hermes::HOWTO_SEND), "request {i}");
         assert!(!sys.contains(default::HOWTO_SEND), "request {i}");
-    }
-    // the H requests show both stored calls in H's form
-    for req in &p.asked()[1..] {
-        let body: Vec<String> = contents(&req[1..]);
-        assert!(body.iter().any(|t| t.contains(H_DONE)), "{body:?}");
-        assert!(body.iter().all(|t| !t.contains("<call name=")), "{body:?}");
     }
     crate::state::drop_state(&a);
 }
@@ -633,12 +593,9 @@ fn during_fold() {
         .collect();
     rows.insert(1, (20, "user", folded_text.clone()));
     let m2 = view(&rows, &arriving());
-    let h = run(&c, &Hermes, &m2, &model(QWEN));
-    assert_eq!(h.messages, plain(&Hermes, &m2));
-    assert_eq!(h.messages[2]["content"], json!(Hermes.render(&folded_text)));
-    for text in contents(&h.messages) {
-        assert!(!text.contains("<call name="), "{text}");
-    }
+    let h = run(&c, &QWEN_TYPE, &m2, &model(QWEN));
+    assert_eq!(h.messages, plain(&QWEN_TYPE, &m2));
+    assert_eq!(h.messages[2]["content"], json!(QWEN_TYPE.render(&folded_text)));
 }
 
 // H2
@@ -663,15 +620,11 @@ fn after_recall() {
     );
     let h = run(
         &c,
-        &Hermes,
+        &QWEN_TYPE,
         &m,
         &model(QWEN).form(3, "recalled").form(7, "anchor"),
     );
-    assert_eq!(h.messages, plain(&Hermes, &m));
-    let shown = contents(&h.messages);
-    assert!(shown[3].contains("<tool_response>"), "{}", shown[3]);
-    assert!(shown[7].contains("<tool_call>"), "{}", shown[7]);
-    assert!(!shown[7].contains("<call name="), "{}", shown[7]);
+    assert_eq!(h.messages, plain(&QWEN_TYPE, &m));
 }
 
 // H3
@@ -683,40 +636,15 @@ fn after_cut() {
     run(&c, &Tags, &view(&all, &arriving()), &model(PLAIN));
     let kept: Vec<(i64, &str, String)> = all.into_iter().filter(|(i, ..)| *i >= 5).collect();
     let m = view(&kept, &arriving());
-    let h = run(&c, &Hermes, &m, &model(QWEN));
+    let h = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert_eq!(h.rows, kept.len());
     let ids: Vec<i64> = keys(&c)
         .into_iter()
-        .filter(|(t, _)| t == hermes::NAME)
+        .filter(|(t, _)| t == "qwen")
         .map(|(_, id)| id)
         .collect();
     assert_eq!(ids, vec![5, 6, 7], "H entries only for the rows in view");
-    assert_eq!(h.messages, plain(&Hermes, &m));
-}
-
-// H4
-/// Replies in flight: calls sent on D, the reply batch arrives on H; the reply blocks are
-/// in H's reply form and their pids unchanged.
-#[test]
-fn replies_in_flight() {
-    let c = <RenderCache>::new();
-    let sent: Vec<(i64, &str, String)> = stored().into_iter().take(2).collect();
-    run(&c, &Tags, &view(&sent, "go"), &model(PLAIN));
-    let mut rows = sent;
-    rows.push(stored().remove(2));
-    let m = view(&rows, "go");
-    let h = run(&c, &Hermes, &m, &model(QWEN));
-    let batch = h.messages[3]["content"].as_str().unwrap();
-    assert!(
-        batch
-            .starts_with("[reply to 11 · notes write · ↑2 · 1 of 2 in batch 2]\n<tool_response>\n"),
-        "{batch}"
-    );
-    assert!(
-        batch.contains("\n</tool_response>\n\n[reply to 12 · kernel grep · ↑2 · 2 of 2 in batch 2]\n<tool_response>\n"),
-        "{batch}"
-    );
-    assert_eq!(batch.matches("<tool_response>").count(), 2, "{batch}");
+    assert_eq!(h.messages, plain(&QWEN_TYPE, &m));
 }
 
 // H5
@@ -725,7 +653,7 @@ fn replies_in_flight() {
 #[test]
 fn mixed_rows_uniform() {
     // rows are stored in the internal form whichever type wrote them
-    let h_written = read_back(&Hermes, &format!("Читаю.\n{H_DONE}"));
+    let h_written = read_back(&QWEN_TYPE, &format!("Читаю.\n{H_DONE}"));
     assert_eq!(h_written, format!("Читаю.\n{}", call("done", json!({}))));
     let rows: Vec<(i64, &str, String)> = vec![
         (1, "user", "a".into()),
@@ -752,11 +680,9 @@ fn mixed_rows_uniform() {
     let m = view(&rows, "go");
     let before = m.clone();
     let c = <RenderCache>::new();
-    let h = run(&c, &Hermes, &m, &model(QWEN));
+    let h = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     assert_eq!(m, before, "the stored rows are unchanged");
-    for text in contents(&h.messages) {
-        assert!(!text.contains("<call name="), "{text}");
-    }
+    assert_eq!(h.messages, plain(&QWEN_TYPE, &m));
     let d = run(&c, &Tags, &m, &model(PLAIN));
     for text in contents(&d.messages) {
         assert!(!text.contains("<tool_call>"), "{text}");
@@ -764,16 +690,15 @@ fn mixed_rows_uniform() {
 }
 
 // H14
-/// A stored stop call, one written by a model and one by the harness: verbatim for D; for
-/// H the call form `{"name": "stop", "arguments": {"reason": ..}}`; both round-trip and
-/// are treated alike.
+/// A stored stop call, one written by a model and one by the harness: verbatim for every
+/// type; both round-trip and are treated alike.
 #[test]
 fn stop_call_uniform() {
     let harness = stop(&harness_reason(DEFAULT, 3));
-    // the model's, as the hermes reader stores it
+    // the model's, as the qwen type's reader stores it
     let reason = "Немає доступу до kernel.";
     let model_written = read_back(
-        &Hermes,
+        &QWEN_TYPE,
         &format!("<tool_call>\n{{\"name\": \"stop\", \"arguments\": {{\"reason\": \"{reason}\"}}}}\n</tool_call>"),
     );
     assert_eq!(model_written, stop(reason));
@@ -782,13 +707,8 @@ fn stop_call_uniform() {
         ("model", model_written.clone(), reason.to_string()),
     ] {
         assert_eq!(Tags.render(&text), text, "{who}: D verbatim");
-        let h = Hermes.render(&text);
-        let mut args = Map::new();
-        args.insert("reason".into(), json!(why));
-        let mut want = String::new();
-        hermes::write_json(&json!({"name": "stop", "arguments": args}), &mut want);
-        assert_eq!(h, format!("<tool_call>\n{want}\n</tool_call>"), "{who}");
-        assert_eq!(read_back(&Hermes, &h), text, "{who}: H round trip");
+        assert_eq!(QWEN_TYPE.render(&text), text, "{who}: shown as stored");
+        assert_eq!(read_back(&QWEN_TYPE, &text), text, "{who}: round trip");
         assert_eq!(read_back(&Tags, &text), text, "{who}: D round trip");
         let parsed = crate::tool_parse::extract_tool_calls(&text);
         assert_eq!(parsed.len(), 1, "{who}");
@@ -797,5 +717,5 @@ fn stop_call_uniform() {
     }
     // alike: the same reason gives the same bytes, whoever wrote it
     let same = stop(&harness_reason(DEFAULT, 3));
-    assert_eq!(Hermes.render(&same), Hermes.render(&harness));
+    assert_eq!(QWEN_TYPE.render(&same), QWEN_TYPE.render(&harness));
 }

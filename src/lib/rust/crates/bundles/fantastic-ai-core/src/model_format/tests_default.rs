@@ -297,7 +297,6 @@ fn golden_corpus() {
 // R9: the not-a-tool refusal lists the tools as `TOOLS` has them.
 #[test]
 fn golden_tool_list() {
-    assert_eq!(Tags.tools(), TOOLS.as_slice());
     let r = router_report("<call name=\"grep\"></call>").expect("a refusal");
     assert!(
         r.contains(&format!("the tools are {}.", TOOLS.join(", "))),

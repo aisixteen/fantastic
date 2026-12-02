@@ -11,7 +11,8 @@ use serde_json::{json, Map, Value};
 use crate::state::BackendState;
 
 /// The bundled rule list: an ordered array of `{"contains": "<substring>", "type":
-/// "<adapter type>"}`. It changes only with a build.
+/// "<adapter type>"}`, the ids kept off the crate's model mapping. It changes only with a
+/// build.
 pub(crate) const RULES_JSON: &str = include_str!("res/model_types.json");
 
 /// One rule: an id that contains `contains` (lower case) is of type `kind`.
@@ -84,14 +85,17 @@ pub(crate) fn shipped() -> &'static Rules {
 }
 
 /// The type of `model_id`: the type of the first rule whose `contains` is a substring of
-/// the lower-cased id; no match, [`super::DEFAULT`].
+/// the lower-cased id (the exclusions: ids the crate's mapping would take that stay
+/// `default`); no rule, the type of the crate's parser for the id (#854), and
+/// [`super::DEFAULT`] where the crate names none, or names one that reads no model's own
+/// call form (`json`, `passthrough`).
 pub(crate) fn type_of(rules: &Rules, model_id: &str) -> &'static str {
     let id = model_id.to_lowercase();
     rules
         .rules
         .iter()
         .find(|r| id.contains(r.contains.as_str()))
-        .map_or(super::DEFAULT, |r| r.kind)
+        .map_or_else(|| super::native::type_for(model_id), |r| r.kind)
 }
 
 // ── the model id of a pass ───────────────────────────────────────────────────

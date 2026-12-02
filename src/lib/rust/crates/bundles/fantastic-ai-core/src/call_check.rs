@@ -230,7 +230,7 @@ fn rewrite(name: &str, args: &[(String, Value)]) -> Vec<String> {
 }
 
 /// A rewrite's payload with a destructive exec command left out (#255), for every call
-/// type's rewrite (the default checker's and `hermes`'s): the `careful:` line and the
+/// type's rewrite (the default checker's and the crate-read types'): the `careful:` line and the
 /// payload to show, `command` and `args` as [`LEFT_OUT`]. `None` when nothing is risky.
 pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
     let what = risky(payload)?;
