@@ -17,7 +17,7 @@
 //!    directory untouched — no `.fantastic`.
 
 use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};
-use fantastic_e2e::browser::rig::{open_tree, Rig};
+use fantastic_e2e::browser::rig::{in_cell, open_tree, reveal, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -36,31 +36,10 @@ const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
 /// A frame's terminal text, from its buffer.
 const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
 
-/// JS: the element matching `sel` in cell `cell`'s frame — its page DOM, else its body's
-/// shadow root — or `null`. The selectors go in JSON strings: their own quotes would end a JS string literal.
-fn in_cell(cell: &str, sel: &str) -> String {
-    let q = |s: &str| serde_json::to_string(s).expect("json");
-    format!(
-        "((f)=>f ? (f.querySelector({s}) || f.querySelector('.frame-body')?.shadowRoot?.querySelector({s}) || null) : null)(document.querySelector({c}))",
-        s = q(sel),
-        c = q(&format!(".agent-frame[data-id=\"{cell}\"]"))
-    )
-}
-
 /// The JS that finds `agent`'s row in the file tree cell `cell`.
 fn agent_row(cell: &str, agent: &str) -> String {
     in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"))
 }
-
-/// The folders, from the project's, a tree opens to show the main canvas's children.
-const CANVAS_FOLDERS: [&str; 6] = [
-    ".fantastic",
-    ".fantastic/agents",
-    ".fantastic/agents/user",
-    ".fantastic/agents/user/agents",
-    ".fantastic/agents/user/agents/canvas_root",
-    ".fantastic/agents/user/agents/canvas_root/agents",
-];
 
 /// `pat` with its escape pairs (`\x`) removed holds none of the regex specials.
 fn is_literal(pat: &str) -> bool {
@@ -99,23 +78,6 @@ async fn tile(pg: &Page, x: f64, y: f64, label: &str) -> Result<bool> {
     pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
     tokio::time::sleep(Duration::from_secs(1)).await; // the coding agents come with the presets
     pg.js_true(&format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile')].find(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}'); if(!t) return false; t.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}})); return true}})()")).await
-}
-
-/// Show agent `agent`'s row in the tree cell `cell` BY CLICK, as a person does: each
-/// folder of [`CANVAS_FOLDERS`] waited for (its listing is async) and opened by its ▸,
-/// then the agent's row waited for. Each step's outcome goes to `log`; at most `secs` per step.
-async fn reveal(pg: &Page, log: &mut Vec<Value>, cell: &str, agent: &str, secs: f64) -> Result<bool> {
-    for dir in CANVAS_FOLDERS {
-        let row = in_cell(cell, &format!(".ft-row[data-path=\"{dir}\"]"));
-        if !pg.until(&format!("!!{row}"), secs).await? {
-            log.push(json!({"agent": agent, "missing": dir}));
-            return Ok(false);
-        }
-        pg.js(&format!("(()=>{{const tw={row}?.querySelector('.tw'); if(tw && tw.textContent==='▸') tw.click(); return true}})()")).await?;
-    }
-    let shown = pg.until(&format!("!!{}", agent_row(cell, agent)), secs).await?;
-    log.push(json!({"agent": agent, "revealed": shown}));
-    Ok(shown)
 }
 
 /// Every job agent `id` (an exec agent) runs: its `[command, ...args]`.
@@ -319,7 +281,7 @@ mod tests {
         let r = agent_row("t1", "x");
         assert!(r.contains(r#"querySelector(".files-view .ft-row.agent[data-agent=\"x\"]")"#), "{r}");
         assert!(r.ends_with(r#"(document.querySelector(".agent-frame[data-id=\"t1\"]"))"#), "{r}");
-        assert!(CANVAS_FOLDERS.windows(2).all(|w| w[1].starts_with(w[0])));
+        assert!(fantastic_e2e::browser::rig::CANVAS_FOLDERS.windows(2).all(|w| w[1].starts_with(w[0])));
     }
 
     #[test]

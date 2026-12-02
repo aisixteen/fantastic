@@ -52,11 +52,58 @@ pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
 }
 
 /// The `payload.type`s a view's `web_call` answers, by kind: its own verbs its renderer
-/// uses, and `kernel_reflect` (the kernel's `reflect {detail: full}`, sent on AS THE VIEW
-/// under its own lines: the agent names of the breadcrumb).
-pub(crate) const FILE_WEB: [&str; 3] = ["read", "watch", KERNEL_REFLECT];
-pub(crate) const FOLDER_WEB: [&str; 3] = ["list", "watch", KERNEL_REFLECT];
+/// uses (`watch`, a folder's `reveal`), `kernel_reflect` (the kernel's `reflect {detail:
+/// full}`, sent on AS THE VIEW under its own lines: the agent names of the breadcrumb),
+/// and [`BRIDGE_WEB`].
+pub(crate) const FILE_WEB: [&str; 9] = ["watch", KERNEL_REFLECT, "list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
+pub(crate) const FOLDER_WEB: [&str; 10] =
+    ["watch", "reveal", KERNEL_REFLECT, "list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
 const KERNEL_REFLECT: &str = "kernel_reflect";
+
+/// THE BRIDGE'S VERBS a view's renderer reaches through the view (the page's file tree
+/// and previewer, `ctx.page.files` / `ctx.page.preview`): each is SENT ON AS THE VIEW to
+/// its bridge, under the view's own line there, its `path` the bridge's (the project's)
+/// own. A folder view reaches only paths inside its folder; a file view reads, writes
+/// and watches only its own file, and lists (names only: the agent badges of its
+/// header) what its line on the bridge reaches. The bridge's answer, its raw chunk
+/// included, is the view's.
+const BRIDGE_WEB: [&str; 7] = ["list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
+
+fn plain(x: &str) -> String {
+    let x = x.trim_start_matches("./").trim_matches('/');
+    if x == "." { String::new() } else { x.to_string() }
+}
+
+/// Is bridge path `p` inside folder `own` (both the bridge's own, `.` its root)?
+fn within_folder(own: &str, p: &str) -> bool {
+    let (own, p) = (plain(own), plain(p));
+    !p.split('/').any(|s| s == "..") && (own.is_empty() || p == own || p.starts_with(&format!("{own}/")))
+}
+
+/// Is bridge path `p` file `own` itself?
+fn same(own: &str, p: &str) -> bool {
+    plain(own) == plain(p)
+}
+
+/// One call sent on to the bridge AS THE VIEW, async (#795): the view's call defers, and
+/// the bridge's outcome — its result and its raw body — settles it as it came.
+async fn forward_bridge(kernel: &Arc<Kernel>, bridge: &str, payload: Value) -> Value {
+    let d = match kernel.defer() {
+        Ok(d) => d,
+        Err(refused) => return refused,
+    };
+    let k = Arc::clone(kernel);
+    crate::call_or_now(kernel, Item::new(AgentId::from(bridge), payload), move |o| async move {
+        let status = if fantastic_kernel::is_refused(&o.result) {
+            fantastic_kernel::Status::Errored
+        } else {
+            fantastic_kernel::Status::Completed
+        };
+        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, o.result).with_body(o.body));
+    })
+    .await;
+    Value::Null
+}
 
 /// The verbs only a view answers, declared like any other (`watch`, `reveal`).
 static WATCH: Verb = Verb::of::<verbs::Watch>("watch");
@@ -422,12 +469,10 @@ pub(crate) fn relay_event(kind: &str, own: &str, ev: &Value) -> Option<Value> {
         }
         return Some(json!({"type": "changed", "path": own, "kind": raw}));
     }
-    let parent = match p.rsplit_once('/') {
-        Some((d, _)) => d,
-        None => ".",
-    };
-    if p == own || parent != own {
-        return None; // the folder itself, or something deeper than its entries
+    // its entries, and deeper: a change reaches the relay only for a path the view
+    // watches (its own folder, or one its page's file tree opened through it)
+    if same(own, p) || !within_folder(own, p) {
+        return None; // the folder itself, or outside it
     }
     let name = p.rsplit('/').next().unwrap_or(p);
     Some(json!({"type": folder_event(raw)?, "path": p, "name": name}))
@@ -638,6 +683,21 @@ async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, 
         return Web::Answered(fantastic_kernel::declared::web::unknown_web(id.as_str(), &ty, known));
     }
     let mut args = w.payload.rest;
+    if BRIDGE_WEB.contains(&ty.as_str()) {
+        let own = meta.get("path").and_then(Value::as_str).unwrap_or("");
+        let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        let reaches = if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
+        if !reaches {
+            let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", py_repr(&path), py_repr(own)));
+            rf::with(&mut v, "path", Value::String(path));
+            return Web::Answered(v);
+        }
+        let Some(bridge) = meta.get("bridge").and_then(Value::as_str) else {
+            return Web::Answered(rf::bad(&ty, "bridge", "this view names no bridge"));
+        };
+        args.insert("type".to_string(), Value::String(ty));
+        return Web::Answered(forward_bridge(kernel, bridge, Value::Object(args)).await);
+    }
     if ty == KERNEL_REFLECT {
         if let Some(k) = args.keys().next() {
             return Web::Answered(rf::bad("web_call", k, "absent: kernel_reflect takes no field"));

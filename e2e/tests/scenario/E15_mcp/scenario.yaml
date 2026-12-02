@@ -52,13 +52,14 @@ runs:
           tool_names: [reflect, send]
       # the zero-arg reflect names the root; the leg holds one line on it (owner
       # 2026-12-01, canvas round 2: `export_subtree`, the coding CLI's export), so
-      # it sees the root and, of its verbs, that one
+      # it sees the root and, of its verbs, that one plus the CRUD its create line
+      # on `canvas_root` lets it send there
       - tool: reflect
         args: {}
         expect:
           is_error: false
           body_has_keys: [id, handler_module]
-          body_verbs: [export_subtree]
+          body_verbs: [create_agent, delete_agent, export_subtree, update_agent]
       # the leg's one line on `user` (`import_subtree`: the import goes through the
       # legs) covers user's tree at call level, `files` included: its identity,
       # its record fields and the tree, none of its verbs (the leg holds none

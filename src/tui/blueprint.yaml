@@ -70,7 +70,8 @@ agents:
     can:
       credentials: {call: [get]}
       # the cap of mcp's reach to the root (`web/mcp` calls the root's export_subtree)
-      "@root": {call: [export_subtree]}
+      # and of the main canvas's (`spawn` of a starter loads its bundle)
+      "@root": {call: [export_subtree, reload_bundle]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -206,10 +207,18 @@ agents:
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
-          # a cell's subtree out and in, and the person's questions for its chats
-          user: {call: [export_subtree, import_subtree, inquiry, inquiries]}
+          # a cell's subtree out and in, the person's questions for its chats, and
+          # `send`, which it hands its chats as their `$parent` line (a create line gives
+          # nothing on the canvas itself, so its own `send` is held here, in writing)
+          user: {call: [export_subtree, import_subtree, inquiry, inquiries, send]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
+          # the canvas `spawn` of a starter loads its new bundle (rule 12: as the asker,
+          # here the canvas its page asked)
+          "@root": {call: [reload_bundle]}
+          # the project's files: the line its file views (a file tree, a previewer, a
+          # dropped file) get from it, their trees and previewers sent on through them
+          files: {call: [list, read, read_stream, watch_path, unwatch_path, write, edit, undo, watch]}
         agents:
           # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage

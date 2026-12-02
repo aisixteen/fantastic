@@ -412,14 +412,18 @@ pub async fn click(page: &Page, sel: &str, bad: &mut Vec<String>, shift: bool) -
     // a target SHOWN a moment after the page: a stopped terminal's ▶ is in the DOM from
     // the start, hidden (0×0 at the corner) until its attach finds the program stopped —
     // a click at that rect lands on nothing
+    // in the page, else in a frame body's shadow root (what a renderer drew)
     let q = serde_json::to_string(sel)?;
-    page.until(&format!("(()=>{{const e=document.querySelector({q});if(!e) return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0;}})()"), 10.0).await?;
-    let Some(r) = page.rect(sel).await?.filter(crate::cdp::Rect::shown) else {
+    let find = format!("((s)=>document.querySelector(s) || [...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot&&b.shadowRoot.querySelector(s)).find(Boolean) || null)({q})");
+    page.until(&format!("(()=>{{const e={find};if(!e) return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0;}})()"), 10.0).await?;
+    let b = page.js(&format!("(()=>{{const e={find};if(!e) return null; const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];}})()")).await?;
+    let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+    if !b.is_array() || n(2) <= 0.0 || n(3) <= 0.0 {
         bad.push(format!("nothing shown to click at {sel}"));
         return Ok(());
-    };
+    }
     let mods = if shift { 8 } else { 0 }; // CDP modifier bit 8: Shift
-    let (x, y) = r.center();
+    let (x, y) = (n(0) + n(2) / 2.0, n(1) + n(3) / 2.0);
     page.mouse("mousePressed", x, y, 1, mods).await?;
     page.mouse("mouseReleased", x, y, 1, mods).await
 }
@@ -857,6 +861,15 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         page.cdp("Page.enable", json!({})).await?;
         page.viewport(i64::from(ww), i64::from(wh)).await?;
         page.open(&url).await?;
+        // the page drew its canvas (it read the canvas's state first) before a run acts on it
+        page.until("!!document.getElementById('canvas')", 30.0).await?;
+        // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
+        // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
+        let hid = web_call(port, CANVAS, CANVAS, json!({"type": "hide", "id": super::rig::GARAGE}), 30.0).await?;
+        if hid.get("error").is_some() {
+            return Err(format!("{CANVAS} hide {}: {hid}", super::rig::GARAGE).into());
+        }
+        page.until(&format!("!document.querySelector('.agent-frame[data-id=\"{}\"]')", super::rig::GARAGE), 10.0).await?;
         let mut state = State::default();
         for run in sc["runs"].as_array().into_iter().flatten() {
             let bad = step(run, &page, &mut host, &cwd, &url, &mut state).await?;

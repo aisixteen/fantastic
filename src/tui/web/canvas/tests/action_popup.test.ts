@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COLS, exactLine, layout, move, tiles } from "../src/bundles/canvas/action_popup.ts";
+import { COLS, codingAgents, exactLine, layout, move, tiles } from "../src/bundles/canvas/action_popup.ts";
 import type { Presets } from "../src/bundles/canvas/action_popup.ts";
 
 const P: Presets = {};
 
-test("empty: one group — host (terminal, python agent, mcp connector); every pick makes an agent", () => {
+test("empty: one group — host (terminal, python agent, mcp connector, file tree); every pick makes an agent", () => {
   const t = tiles("", P);
-  assert.deepEqual(t.map((x) => x.label), ["terminal", "python agent", "mcp connector"]);
+  assert.deepEqual(t.map((x) => x.label), ["terminal", "python agent", "mcp connector", "file tree"]);
+  assert.deepEqual(t.find((x) => x.label === "file tree")!.pick, { kind: "files" });
   assert.deepEqual(t.find((x) => x.label === "python agent")!.pick, { kind: "bundle", starter: "python_agent" });
   assert.deepEqual([...new Set(t.map((x) => x.section))], ["host"]);
 });
@@ -50,6 +51,16 @@ test("coding agents found on PATH: their own group, after host, launching the fu
   assert.equal(coding[0]!.icon, "claude");
   assert.deepEqual([...new Set(t.map((x) => x.section))], ["host", "coding"]);
   assert.deepEqual(tiles("cl", { ...P, coding: [{ name: "claude", path: "/c" }] }).filter((x) => x.section === "coding").map((x) => x.label), ["claude"]);
+});
+
+test("codingAgents: the known coding agents among the PATH programs, in their order", () => {
+  const exes = { ls: "/bin/ls", aider: "/u/aider", claude: "/opt/claude", fantastic: "/u/fantastic", codex: 3 };
+  assert.deepEqual(codingAgents(exes), [
+    { name: "fantastic", path: "/u/fantastic" },
+    { name: "claude", path: "/opt/claude" },
+    { name: "aider", path: "/u/aider" },
+  ]);
+  assert.deepEqual(codingAgents({}), []);
 });
 
 test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, regex-escaped)", () => {

@@ -172,7 +172,13 @@ pub async fn arm(h: &Host, name: &str, done: Done<()>) {
         .expect("armed folders")
         .insert(name.to_string());
     match store_of(h) {
-        Some(store) => watch_path(h, &store, &format!("{BUNDLES}/{name}"), done).await,
+        // THE SHELL'S OWN WATCH (its bundle watcher, as at boot), never the asker's: a
+        // spawn asked through a canvas runs inside the canvas's dispatch, whose lines
+        // do not reach the store. A task of its own starts outside any dispatch.
+        Some(store) => {
+            let (h, path) = (h.clone(), format!("{BUNDLES}/{name}"));
+            tokio::spawn(fantastic_kernel::send::as_operator(async move { watch_path(&h, &store, &path, done).await }));
+        }
         None => done(()).await,
     }
 }

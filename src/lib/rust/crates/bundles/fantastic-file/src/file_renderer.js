@@ -112,6 +112,16 @@ const FOLDER_GLYPH = '<svg width="22" height="22" viewBox="0 0 16 16" fill="none
 export function mount(ctx) {
   const PATH = {{path}};
   const KIND = {{kind}};
+  // ON A PAGE WITH THE FILE SERVICES (the canvas): a folder is the live file tree, a file
+  // the previewer pinned to it; every listing, read, write and watch is this view's
+  // `web_call`, sent on to its bridge. Elsewhere this module draws the view itself.
+  const page = ctx.page || {};
+  const service = KIND === "folder" ? page.files : page.preview;
+  if (typeof service === "function") {
+    // the view's change relay first: the services hear the bridge's changes as its emits
+    void ctx.agent.call({ type: "watch" });
+    return KIND === "folder" ? service(ctx, { root: PATH === "." ? "" : PATH }) : service(ctx, { pinned: PATH });
+  }
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -232,7 +242,7 @@ export function mount(ctx) {
     }
     st.busy = true;
     const keep = offset === 0 ? st.lines.length : 0;
-    call({ type: "read", offset, limit: Math.max(PAGE, keep) }).then((r) => {
+    call({ type: "read", path: PATH, offset, limit: Math.max(PAGE, keep) }).then((r) => {
       st.busy = false;
       if (gone) return;
       const s = nextState(st.lines, offset, r);
@@ -247,7 +257,7 @@ export function mount(ctx) {
     });
   }
   function list() {
-    call({ type: "list", path: "." }).then((r) => {
+    call({ type: "list", path: PATH }).then((r) => {
       if (gone) return;
       if (r && r.reason === "not_found") st.state = { kind: "gone" };
       else if (!r || typeof r.error === "string") st.state = { kind: "error", error: r ? r.error : "no answer" };

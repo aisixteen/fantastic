@@ -115,12 +115,26 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
         return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
     let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
+    // TWO STEPS: a line on the new canvas itself names an id that is not there yet, so
+    // no writer holds it at the create (non-elevating: the writer must hold every line
+    // it hands out). The create carries the other lines; the update then adds the
+    // whole set, once the parent's create line selects the new canvas.
+    let mut first = can.as_object().cloned().unwrap_or_default();
+    first.remove(&node);
     let spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
-        "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false, "can": can});
+        "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false, "can": first});
+    let (h2, by2) = (h.clone(), by.clone());
     by.own(h, "kernel", spec, move |out| async move {
-        done(match fantastic_kernel::refusal::error_text(&out.result) {
-            Some(e) => Err(format!("could not create `{node}`: {e}")),
-            None => Ok(node),
+        if let Some(e) = fantastic_kernel::refusal::error_text(&out.result) {
+            return done(Err(format!("could not create `{node}`: {e}"))).await;
+        }
+        let lines = json!({"type": "update_agent", "id": node, "can": can});
+        by2.own(&h2, "kernel", lines, move |out| async move {
+            done(match fantastic_kernel::refusal::error_text(&out.result) {
+                Some(e) => Err(format!("could not give `{node}` its lines: {e}")),
+                None => Ok(node),
+            })
+            .await;
         })
         .await;
     })
@@ -579,11 +593,29 @@ mod blueprint_grant_tests {
     }
 
     #[test]
+    fn the_main_canvas_loads_a_starter_bundle_it_spawned() {
+        let k = blueprint_kernel();
+        assert!(may(&k, "canvas_root", "reload_bundle", ROOT));
+        assert!(!may(&k, "canvas_root", "kernel_stop", ROOT), "only reload_bundle on the root");
+    }
+
+    #[test]
+    fn the_main_canvas_reaches_the_project_files_for_its_file_views() {
+        let k = blueprint_kernel();
+        for verb in ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo"] {
+            assert!(may(&k, "canvas_root", verb, "files"), "{verb}");
+        }
+        assert!(!may(&k, "canvas_root", "delete", "files"), "no delete");
+    }
+
+    #[test]
     fn the_main_canvas_hands_its_chats_the_persons_questions() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "export_subtree", "import_subtree"] {
+        for verb in ["inquiry", "inquiries", "export_subtree", "import_subtree", "send"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
+        // what it hands its chats as their `$parent` line: `send` on itself
+        assert!(may(&k, "canvas_root", "send", "canvas_root"));
         assert!(!may(&k, "canvas_root", "answer_inquiry", "user"), "not the person's answer");
     }
 

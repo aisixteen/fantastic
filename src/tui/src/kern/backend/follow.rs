@@ -29,6 +29,35 @@ pub const REDRAW: &str = "redraw";
 pub const DROP: &str = "drop";
 pub const CANVAS: &str = "canvas";
 
+/// THE COMPILED RENDERER each cell was last described with, as a hash, by agent id: a
+/// bundle's renderer made from its record (a file view's, from its `path`) changes when
+/// such a field does, and an update that changes it redraws the cell like a new
+/// `renderer` does.
+#[derive(Default)]
+pub struct Drawn(Mutex<HashMap<String, u64>>);
+
+fn drawn(kernel: &Kernel) -> Arc<Drawn> {
+    kernel.extension::<Drawn>("canvas.drawn")
+}
+
+fn hash_of(src: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut h);
+    h.finish()
+}
+
+/// Did `id`'s compiled renderer change since its cell was last described? Records the new one.
+fn compiled_changed(kernel: &Kernel, id: &str) -> bool {
+    let Some(src) = super::renderer_of(kernel, id) else {
+        return false;
+    };
+    let now = hash_of(&src);
+    let d = drawn(kernel);
+    let mut all = d.0.lock().expect("canvas drawn poisoned");
+    all.insert(id.to_string(), now).is_some_and(|was| was != now)
+}
+
 /// Each canvas's follower on this kernel.
 #[derive(Default)]
 pub struct Follows(Mutex<HashMap<String, tokio::task::AbortHandle>>);
@@ -68,7 +97,13 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
     let has_renderer = match meta.get("renderer") {
         Some(Value::String(f)) => !f.is_empty(),
         Some(_) => false,
-        None => super::renderer_of(kernel, id).is_some(),
+        None => match super::renderer_of(kernel, id) {
+            Some(src) => {
+                drawn(kernel).0.lock().expect("canvas drawn poisoned").insert(id.to_string(), hash_of(&src));
+                true
+            }
+            None => false,
+        },
     };
     let truthy = |v: Option<&Value>| match v {
         Some(Value::Bool(b)) => *b,
@@ -193,7 +228,8 @@ async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<St
                 doc.put(&id, place.clone());
             }
             let frame = replaced || changed.iter().any(|c| c == "display_name" || c == "delete_lock");
-            let redraw = changed.iter().any(|c| c == "renderer");
+            // a renderer named anew, or a compiled one its record's fields changed
+            let redraw = changed.iter().any(|c| c == "renderer") || (!changed.is_empty() && compiled_changed(&h.kernel, &id));
             async move {
                 if frame {
                     let c = cell(&h.kernel, &id, &place);

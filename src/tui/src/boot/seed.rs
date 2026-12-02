@@ -326,7 +326,7 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
-            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -366,8 +366,10 @@ mod tests {
                     "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
-                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries"]},
+                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "send"]},
                     "home": {"call": ["load_tree"]},
+                    ROOT_ID: {"call": ["reload_bundle"]},
+                    "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
                 }),
             ),
             (
@@ -470,8 +472,9 @@ mod tests {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        // the key line, and the cap of mcp's reach to the root's export_subtree
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}}));
+        // the key line, and the cap of mcp's reach to the root's export_subtree and of the
+        // main canvas's to its reload_bundle
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

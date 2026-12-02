@@ -167,6 +167,15 @@ async fn declare(h: &Host, r: &str, host: &str, done: Done<Result<(), String>>) 
 /// chain, each sent when the one before settled: the store's record, the ref's declaration
 /// (`set` never creates one), the value.
 pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+    // THE SHELL'S OWN WRITES (the store's refs, the secret): a store asked inside an
+    // agent's dispatch (a canvas's `add_mcp` for its page) would run as that agent, whose
+    // lines do not reach the key store. A task of its own starts outside any dispatch.
+    let (h, module, endpoint, secret) = (h.clone(), module.to_string(), endpoint.to_string(), secret.to_string());
+    tokio::spawn(fantastic_kernel::send::as_operator(async move { store_now(&h, &module, &endpoint, &secret, done).await }));
+}
+
+/// [`store`], in the shell's own scope.
+async fn store_now(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}

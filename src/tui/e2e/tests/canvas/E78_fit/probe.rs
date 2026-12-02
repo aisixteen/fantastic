@@ -109,7 +109,10 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
         rep.get("width").and_then(Value::as_f64) == Some(400.0) && num(&rep, "height", 0.0) > 120.0 && rep.get("overflowed") == Some(&json!(false)),
     ));
     r.push(("tx: nothing overflows at that size".into(), info["tx_overflow"] == json!([false, false])));
-    r.push(("fit refuses what is not its cell".into(), send(rig, "nope", json!({"type": "fit"})).await.get("reason") == Some(&json!("not_found"))));
+    // a fit's resize is the canvas's `move` (what `ctx.fit` sends): of no cell, refused
+    let nope = rig.web_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
+    info.insert("nope_reply".into(), nope.clone());
+    r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
     // the canvas state holds it (a reload keeps it)
     let mut rects = places(rig).await?;
     for _ in 0..40 {

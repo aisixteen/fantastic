@@ -16,6 +16,7 @@ import { tint, tok } from "../skin/css.ts";
 export type Pick =
   | { kind: "terminal" }
   | { kind: "mcp" }
+  | { kind: "files" }
   | { kind: "bundle"; starter: string }
   | { kind: "instance"; bundle: string }
   | { kind: "coding"; name: string; path: string };
@@ -39,6 +40,12 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
   { name: "aider", icon: "aider" },
   { name: "opencode", icon: "opencode" },
 ];
+
+/** The coding agents among the human's programs on PATH (`{name: full path}`, the
+ *  canvas's `presets` `executables`), in [`CODING_AGENTS`] order. Pure. */
+export function codingAgents(exes: Record<string, unknown>): Array<{ name: string; path: string }> {
+  return CODING_AGENTS.filter((a) => typeof exes[a.name] === "string").map((a) => ({ name: a.name, path: exes[a.name] as string }));
+}
 
 /** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
  *  escaped) — `kern/terminal.rs` `line_record`. */
@@ -68,6 +75,8 @@ const KINDS: Array<[string, Pick, Icon, Section]> = [
   ["python agent", { kind: "bundle", starter: "python_agent" }, "bundle", "host"],
   // ONE remote MCP server as a host agent: its tools are its verbs
   ["mcp connector", { kind: "mcp" }, "mcp", "host"],
+  // the project's files, live: a folder view agent of the project (its renderer the tree)
+  ["file tree", { kind: "files" }, "tree", "host"],
 ];
 /** The groups in DRAWN order — the flat tile order follows it (arrow keys walk it). */
 const SECTIONS: Section[] = ["host", "coding", "bundles"];

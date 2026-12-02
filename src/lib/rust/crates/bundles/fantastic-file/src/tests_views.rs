@@ -408,7 +408,7 @@ async fn open_view_refuses_a_path_the_bridge_does_not_expose() {
 }
 
 #[test]
-fn a_folder_view_relays_only_its_entries() {
+fn a_folder_view_relays_what_is_inside_it() {
     let at = |p: &str| json!({"path": p, "kind": "added"});
     // the folder's own entries: an added/changed/removed event, named
     let got = crate::views::relay_event(crate::views::FOLDER, "box", &at("box/n.md")).unwrap();
@@ -422,13 +422,15 @@ fn a_folder_view_relays_only_its_entries() {
     let modified = json!({"path": "box/m.md", "kind": "modified"});
     let got = crate::views::relay_event(crate::views::FOLDER, "box", &modified).unwrap();
     assert_eq!(got["type"], "changed");
-    // the folder itself, something deeper, and another folder are not its events
+    // something deeper (a folder its page's tree opened through it) is its event too
+    assert_eq!(crate::views::relay_event(crate::views::FOLDER, "box", &at("box/a/deep.md")).unwrap()["path"], "box/a/deep.md");
+    // the folder itself, and another folder, are not its events
     assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("box")).is_none());
-    assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("box/a/deep.md")).is_none());
     assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("other/n.md")).is_none());
-    // the root folder's entries are the top level only
+    assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("boxer/n.md")).is_none());
+    // the root folder's: everything
     assert!(crate::views::relay_event(crate::views::FOLDER, ".", &at("top.md")).is_some());
-    assert!(crate::views::relay_event(crate::views::FOLDER, ".", &at("a/top.md")).is_none());
+    assert!(crate::views::relay_event(crate::views::FOLDER, ".", &at("a/top.md")).is_some());
 }
 
 #[test]
@@ -721,15 +723,16 @@ async fn renderer_is_declared() {
 }
 
 #[tokio::test]
-async fn web_call_read_answers_like_read() {
+async fn web_call_read_is_the_bridges_read_of_its_own_file_sent_as_the_view() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "one\ntwo\n").unwrap();
     std::fs::write(served(&tmp).join("b.txt"), "secret\n").unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
     let direct = call(&k, &f, json!({"type": "read", "offset": 0, "limit": 200})).await;
-    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "offset": 0, "limit": 200}})).await;
-    assert_eq!(web, direct);
+    // the page's previewer names the bridge's (the project's) path
+    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "path": "a.txt", "offset": 0, "limit": 200}})).await;
+    assert_eq!(web["lines"], direct["lines"], "{web}");
     assert_eq!(web["lines"][1]["text"], "two", "{web}");
     // the view's own scope holds through its web side
     let other = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "path": "b.txt"}})).await;
@@ -738,16 +741,18 @@ async fn web_call_read_answers_like_read() {
 }
 
 #[tokio::test]
-async fn web_call_list_answers_like_list() {
+async fn web_call_list_is_the_bridges_list_inside_its_folder() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
     let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
     let direct = call(&k, &d, json!({"type": "list", "path": "."})).await;
-    let web = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "."}})).await;
-    assert_eq!(web, direct);
-    let escape = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "../"}})).await;
-    assert_eq!(escape["reason"], "unauthorized", "{escape}");
+    let web = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "docs"}})).await;
+    assert_eq!(web["files"], direct["files"], "{web}");
+    for out in [".", "../", "docs/../x"] {
+        let escape = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": out}})).await;
+        assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+    }
 }
 
 #[tokio::test]
@@ -784,15 +789,15 @@ async fn web_call_unknown_type_is_refused() {
     std::fs::create_dir(served(&tmp).join("box")).unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
     let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
-    for ty in ["write", "list", "reflect", "web_call"] {
+    for ty in ["reveal", "edit", "reflect", "web_call"] {
         let out = call(&k, &f, json!({"type": "web_call", "payload": {"type": ty}})).await;
         assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("read, watch, kernel_reflect"), "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("watch, kernel_reflect, list, read"), "{ty}: {out}");
     }
-    for ty in ["read", "reveal", "web_call"] {
+    for ty in ["edit", "reflect", "web_call"] {
         let out = call(&k, &d, json!({"type": "web_call", "payload": {"type": ty}})).await;
         assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("list, watch, kernel_reflect"), "{ty}: {out}");
+        assert!(out["hint"].as_str().unwrap().contains("watch, reveal, kernel_reflect, list"), "{ty}: {out}");
     }
     // a bridge has no web side
     let out = call(&k, "fb", json!({"type": "web_call", "payload": {"type": "list"}})).await;

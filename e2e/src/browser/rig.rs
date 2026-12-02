@@ -1049,6 +1049,49 @@ pub async fn open_tree(pg: &Page, x: f64, y: f64) -> crate::Result<Option<String
     Ok(pg.js(&format!("{frames}.pop().dataset.id")).await?.as_str().map(str::to_string))
 }
 
+/// JS: the element matching `sel` in cell `cell`'s frame — its page DOM, else its body's
+/// shadow root — or `null`. The selectors go in JSON strings: their own quotes would end a JS string literal.
+#[must_use]
+pub fn in_cell(cell: &str, sel: &str) -> String {
+    let q = |s: &str| serde_json::to_string(s).expect("json");
+    format!(
+        "((f)=>f ? (f.querySelector({s}) || f.querySelector('.frame-body')?.shadowRoot?.querySelector({s}) || null) : null)(document.querySelector({c}))",
+        s = q(sel),
+        c = q(&format!(".agent-frame[data-id=\"{cell}\"]"))
+    )
+}
+
+/// The folders, from the project's, a tree opens to show the main canvas's children.
+pub const CANVAS_FOLDERS: [&str; 6] = [
+    ".fantastic",
+    ".fantastic/agents",
+    ".fantastic/agents/user",
+    ".fantastic/agents/user/agents",
+    ".fantastic/agents/user/agents/canvas_root",
+    ".fantastic/agents/user/agents/canvas_root/agents",
+];
+
+/// Show agent `agent`'s row in the tree cell `cell` BY CLICK, as a person does: each
+/// folder of [`CANVAS_FOLDERS`] waited for (its listing is async) and opened by its ▸,
+/// then the agent's row waited for. Each step's outcome goes to `log`; at most `secs` per step.
+///
+/// # Errors
+/// As [`Page::js`].
+pub async fn reveal(pg: &Page, log: &mut Vec<Value>, cell: &str, agent: &str, secs: f64) -> crate::Result<bool> {
+    for dir in CANVAS_FOLDERS {
+        let row = in_cell(cell, &format!(".ft-row[data-path=\"{dir}\"]"));
+        if !pg.until(&format!("!!{row}"), secs).await? {
+            log.push(json!({"agent": agent, "missing": dir}));
+            return Ok(false);
+        }
+        pg.js(&format!("(()=>{{const tw={row}?.querySelector('.tw'); if(tw && tw.textContent==='▸') tw.click(); return true}})()")).await?;
+    }
+    let row = in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"));
+    let shown = pg.until(&format!("!!{row}"), secs).await?;
+    log.push(json!({"agent": agent, "revealed": shown}));
+    Ok(shown)
+}
+
 // THE CHAT is its agent's renderer (`fantastic-ai-core` `chat_renderer.js`), drawn in the
 // shadow root of its frame's body: the dialog `#dialog` (a bubble is `.who.user > .msg` or
 // `.who.assistant > .msg`, a tool-call run `details.tools`, an inquiry `.inq`), the input

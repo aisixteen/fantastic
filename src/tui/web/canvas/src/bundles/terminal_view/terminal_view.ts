@@ -50,6 +50,8 @@ export interface TerminalEnv {
   placed(id: string): Promise<{ start: boolean; argv: string[] }>;
   /** called each time the page's socket comes back after a drop */
   onReconnect(fn: () => void): () => void;
+  /** the shown program's job ended (its `exit`): the canvas closes the cell, the agent lives on */
+  ended?(id: string): void;
 }
 
 /** The terminal's own CSS, inside the frame's shadow root (the page's CSS stops at it). */
@@ -294,7 +296,8 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
   };
   drawLast();
 
-  // a job's end: the program stopped, the frame stays — ▶ starts it again
+  // a job's end: the program stopped and the cell closes (its exec agent lives on; shown
+  // again, it is STOPPED — ▶ starts it)
   let done = false;
   const ended = (e: Record<string, unknown>): void => {
     if (e["job_id"] !== jobId || done) return;
@@ -302,6 +305,7 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
     jobId = undefined;
     last = { cmd: last.cmd, stopped: true };
     drawLast();
+    env.ended?.(ctx.id);
   };
 
   let attaching = false;

@@ -25,7 +25,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let rows: Vec<(&str, Option<&str>, Value)> = vec![
         (DEFAULT_ROOT_ID, None, none.clone()),
         ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),
@@ -65,8 +65,10 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
-                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries"]},
+                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "send"]},
                 "home": {"call": ["load_tree"]},
+                DEFAULT_ROOT_ID: {"call": ["reload_bundle"]},
+                "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
             }),
         ),
         (

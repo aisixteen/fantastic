@@ -96,6 +96,14 @@ const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
 /// the window it fits the conversation to.
 const BOTH: [&str; 2] = ["model", "context_window"];
 
+/// THE HUMAN'S PROGRAMS on PATH (`{name: full path}`, `fantastic_user::path::scan`, as
+/// `user path` answers): scanned once, at the first `presets`, and kept. The page picks
+/// the coding agents it knows out of them (`action_popup.ts` `codingAgents`).
+async fn programs() -> Value {
+    static PROGRAMS: tokio::sync::OnceCell<Value> = tokio::sync::OnceCell::const_new();
+    PROGRAMS.get_or_init(|| async { fantastic_user::path::scan().await["executables"].clone() }).await.clone()
+}
+
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
 /// as. The shell's own calls (the root AI, the saved set-ups) are the operator's. A verb
 /// that acts for an asker is checked as the asker, rule 5 included (gm rule 7, Q39):
@@ -323,10 +331,12 @@ impl BackendBundle {
         crate::kern::saved::shelf(
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
+                let executables = programs().await;
                 done(match r {
                     Ok(sh) => json!({
                         "preferred": sh.preferred,
                         "bundles": Self::project_bundles(&h),
+                        "executables": executables,
                     }),
                     Err(e) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
                 })
@@ -723,6 +733,12 @@ impl BackendBundle {
         can.insert(store.to_string(), json!({"call": STORE_VERBS}));
         if let Some(p) = prompt {
             can.insert(p.to_string(), json!({"call": PROMPT_VERBS}));
+            // the project's system block, named as it is made (`kern/prompt`: stamped on
+            // every chat that names neither a file nor a bridge of its own)
+            if !["system_prompt_file", "file_bridge_id"].iter().any(|k| chat.get(*k).is_some_and(|v| !v.is_null())) {
+                chat.insert("file_bridge_id".into(), json!(p));
+                chat.insert("system_prompt_file".into(), json!(crate::kern::prompt::FILE));
+            }
         }
         let provider_spec = if alone {
             if let Some(p) = chat.get(PROVIDER_FIELD).and_then(Value::as_str) {
@@ -1221,6 +1237,10 @@ impl Handler for BackendBundle {
         // as the canvas, its calls settling later (#795)
         if let verbs::Call::Boot(_) = call {
             follow::start(&host, agent_id);
+            // the human's programs, scanned now: the page's first popup does not wait on it
+            tokio::spawn(async {
+                programs().await;
+            });
             let me = agent_id.clone();
             fantastic_kernel::spawn_inherit(async move {
                 follow::hydrate(&host, &By::here(), &me).await;

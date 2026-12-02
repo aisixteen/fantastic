@@ -27,7 +27,7 @@
 //! `create` with `meta`.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{with, Rig};
+use fantastic_e2e::browser::rig::{reveal, with, Rig};
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -35,7 +35,7 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "tree_drag", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -117,25 +117,6 @@ async fn frames(pg: &Page) -> Result<i64> {
     Ok(pg.js("document.querySelectorAll('.agent-frame').length").await?.as_i64().unwrap_or(0))
 }
 
-/// Show `agent`'s folder in the tree cell `cell` through its `reveal` web_call type, the way E61 does:
-/// a first `not_found` (the bridge's `list` is still walking the disk) is asked again for
-/// at most `secs`; any other refusal ends it.
-async fn reveal(rig: &Rig, log: &mut Vec<Value>, cell: &str, agent: &str, secs: f64) -> Result<bool> {
-    let end = Instant::now() + Duration::from_secs_f64(secs);
-    while Instant::now() < end {
-        let a = rig.web_call(CANVAS, cell, json!({"type": "reveal", "agent": agent})).await?;
-        log.push(json!({"agent": agent, "reply": a}));
-        if a.get("revealed").is_some() {
-            return Ok(true);
-        }
-        if a["reason"] != "not_found" {
-            return Ok(false);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
-}
-
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     let src = rig.proj.join("src");
     let tick = Regex::new(r"TICK (\d+)")?;
@@ -148,8 +129,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         // the tree cell is on screen before its first verb: a verb to a cell not yet mounted is refused
         // `not_mounted`, and `reveal` only asks again on `not_found`
         r.set("a0 the tree cell is on screen", pg.until(&format!("!!{}", frame(TREE)), 20.0).await?);
-        // the agent folders are collapsed until revealed: each is shown through the tree cell's own verb
-        let revealed = reveal(rig, reveal_log, TREE, CELL_A, 10.0).await? && reveal(rig, reveal_log, TREE, CELL_B, 10.0).await?;
+        // the agent folders are collapsed until revealed: each is shown by clicking its folders open
+        let revealed = reveal(&pg, reveal_log, TREE, CELL_A, 10.0).await? && reveal(&pg, reveal_log, TREE, CELL_B, 10.0).await?;
         r.set("a1 the tree lists both agents", revealed && pg.until(&format!("!!{} && !!{}", agent_row(CELL_A), agent_row(CELL_B)), 30.0).await?);
         r.set(
             "a2 both cells draw their ticks",

@@ -1,6 +1,6 @@
 import { DEFAULT_BG_SOURCE } from "./default_bg.ts";
 import { CANVAS_CSS } from "./styles.ts";
-import { exactLine, openActionPopup } from "./action_popup.ts";
+import { codingAgents, exactLine, openActionPopup } from "./action_popup.ts";
 import type { Pick, Presets } from "./action_popup.ts";
 import { onMac } from "./viewer.ts";
 import { createGlHost } from "./gl_host.ts";
@@ -119,13 +119,18 @@ export const bgSourceOf = (bg: { source: string | null }): string => (bg.source 
  *  environment, and its login shell as the one line it may start. */
 export const TERMINAL_RECORD = { handler_module: "exec_bridge.tools", cwd: ".", inherit_env: ["*"], shell: "login" } as const;
 
+/** A file view's line on the project's `files` bridge: what its tree or previewer sends
+ *  on through it (the canvas holds this line and hands it out). */
+export const FILE_LINE = { files: { call: ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"] } } as const;
+
 /** The file agent a dropped project file or folder becomes (`file_bridge.tools`, `view: file|folder`). */
 export const fileRecord = (kind: "file" | "dir", path: string): Record<string, unknown> => ({
   handler_module: "file_bridge.tools",
   view: kind === "dir" ? "folder" : "file",
-  path,
+  path: path === "" ? "." : path,
   bridge: "files",
   display_name: path === "" ? "project" : nameOf(path),
+  can: FILE_LINE,
 });
 
 // THE SLOT a dropped item takes around the drop point (#134): the largest cell the tree opens
@@ -401,6 +406,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
           choiceEars.add(fn);
           return () => choiceEars.delete(fn);
         },
+        ended: (id) => controls.hide(id),
         placed: async (id) => {
           await Promise.all([...placing]);
           const argv = placedNow.get(id);
@@ -774,6 +780,9 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       if (max) max.textContent = id === fullId ? "⤡" : "⤢";
     }
     canvas.classList.toggle("full-view", fullId !== null);
+    // the address names the cell viewed full (`#<id>`), and nothing once it is back
+    const hash = fullId === null ? "" : `#${encodeURIComponent(fullId)}`;
+    if (typeof history !== "undefined" && location.hash !== hash) history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
     fullHint.hidden = fullId === null;
     if (fullId !== null) fullName.textContent = titleOf(cells.get(fullId)!);
     applyView();
@@ -871,7 +880,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
     return {
       bundles: (r["bundles"] as Presets["bundles"]) ?? [],
-      ...(Array.isArray(r["coding"]) ? { coding: r["coding"] as Presets["coding"] } : {}),
+      ...(r["executables"] !== null && typeof r["executables"] === "object" ? { coding: codingAgents(r["executables"] as Record<string, unknown>) } : {}),
     };
   };
   const onPick = (p: Pick, w: { x: number; y: number }): void => {
@@ -879,6 +888,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     // a CODING AGENT: the human's own program, started in a terminal (its exec agent runs EXACTLY that line)
     else if (p.kind === "coding")
       make({ type: "create", record: { ...TERMINAL_RECORD, display_name: p.name, allowed: [exactLine([p.path])] }, meta: placeAt(w, { w: 760, h: 480 }) }, [p.path]);
+    else if (p.kind === "files") make({ type: "create", record: { ...fileRecord("dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, null);
     else if (p.kind === "bundle") make({ type: "spawn", bundle: p.starter, meta: placeAt(w, { w: 480, h: 360 }) }, null);
     else if (p.kind === "instance") make({ type: "spawn", instance_of: p.bundle, meta: placeAt(w, { w: 480, h: 360 }) }, null);
     else if (p.kind === "mcp") {

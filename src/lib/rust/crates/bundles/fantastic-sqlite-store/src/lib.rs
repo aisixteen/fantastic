@@ -538,11 +538,12 @@ impl SqliteStoreBundle {
             std::fs::create_dir_all(dir).map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
         }
         let c = Connection::open(&path).map_err(db_err)?;
+        // first: switching to WAL takes a lock another opener may hold for a moment
+        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         c.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
         c.pragma_update(None, "synchronous", "NORMAL").map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
         c.pragma_update(None, "secure_delete", "ON").map_err(db_err)?;
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         c.execute_batch(SCHEMA).map_err(db_err)?;
         let c = Arc::new(Mutex::new(c));
         conns(kernel)
