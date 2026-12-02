@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::cache::RenderCache;
 use super::default::Tags;
-use super::hermes::Hermes;
+use super::native::QWEN;
 use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts};
 use super::Renderer;
 
@@ -79,7 +79,7 @@ fn types_do_not_share_links() {
     let m = conv(&refs(&rows_n(1, 6, 3)), "go");
     let c = cache();
     let pairs: [(&dyn Renderer, &dyn Renderer); 2] =
-        [(&Count::new("a"), &Count::new("b")), (&Tags, &Hermes)];
+        [(&Count::new("a"), &Count::new("b")), (&Tags, &QWEN)];
     for (x, y) in pairs {
         let (dx, dy) = (
             run(&c, x, &m, &Opts::default()),
@@ -190,10 +190,10 @@ fn chain_kept_per_type() {
 fn restart_links_identical() {
     let m = conv(&refs(&rows_n(1, 5, 1)), "go");
     let before = cache();
-    run(&before, &Hermes, &m, &Opts::default());
-    let pre = run(&before, &Hermes, &m, &Opts::default());
+    run(&before, &QWEN, &m, &Opts::default());
+    let pre = run(&before, &QWEN, &m, &Opts::default());
     drop(before);
-    let after = run(&cache(), &Hermes, &m, &Opts::default());
+    let after = run(&cache(), &QWEN, &m, &Opts::default());
     assert_eq!(after.kept, 0, "no kept chain after a restart");
     assert_eq!(after.links, pre.links);
 }
@@ -304,7 +304,7 @@ fn endpoint_cold_after_lifetime() {
 #[tokio::test]
 async fn reported_read_is_not_kept() {
     use super::pass::Mode;
-    use super::tests_cache::{hermes_pass, pass_view, Canned};
+    use super::tests_cache::{qwen_pass, pass_view, Canned};
     use crate::provider::ProviderReport;
     use serde_json::{json, Map};
 
@@ -314,7 +314,7 @@ async fn reported_read_is_not_kept() {
         conv(&refs(&rows_n(1, 10, 40)), "then"),
     ];
     // the same passes with no report: what the chat predicts from its bytes alone
-    let (control, control_state) = hermes_pass(Canned::new("ok"), "c15_control");
+    let (control, control_state) = qwen_pass(Canned::new("ok"), "c15_control");
     *control_state.last_send_secs.lock().unwrap() = Some(crate::helpers::now_secs());
     let want: Vec<(usize, usize)> = views
         .iter()
@@ -328,7 +328,7 @@ async fn reported_read_is_not_kept() {
     for reported in [1_i64, 1_000_000] {
         let chat = format!("c15_{reported}");
         let provider = Canned::new("ok");
-        let (pass, state) = hermes_pass(provider.clone(), &chat);
+        let (pass, state) = qwen_pass(provider.clone(), &chat);
         *state.last_send_secs.lock().unwrap() = Some(crate::helpers::now_secs());
         assert_eq!(pass_view(&pass, &views[0]).kept, want[0].0);
 
@@ -364,7 +364,7 @@ async fn reported_read_is_not_kept() {
         assert_eq!(measured[0]["cache_read"], json!(reported));
         assert_eq!(measured[0]["cache_write"], json!(0));
         assert_eq!(measured[0]["mode"], json!("pass"));
-        assert_eq!(measured[0]["type"], json!(super::hermes::NAME));
+        assert_eq!(measured[0]["type"], json!("qwen"));
         let render = rows
             .iter()
             .find(|r| r["event"] == json!("render_warm"))

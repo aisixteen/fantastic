@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 use super::{Markers, Out, Outbound, Reader, Renderer, Section, DEFAULT};
 use crate::think::{THINK_CLOSE, THINK_OPEN};
 use crate::tool_parse::grammar::{envelopes, envelopes_in};
-use crate::tool_parse::{extract_tool_calls, malformed_calls, CLOSE, TOOLS};
+use crate::tool_parse::{extract_tool_calls, malformed_calls, CLOSE};
 
 // ── resources (res/default, #760) ────────────────────────────────────────────
 
@@ -69,8 +69,8 @@ pub(crate) const MARKERS: Markers = Markers {
 };
 /// The last line of every checker report: the form, in one sentence.
 pub(crate) const FORM: &str = include_str!("res/default/form.txt");
-/// The placeholder form of a call opener, as notices write it. Another type swaps it by
-/// exact match (Q22).
+/// The placeholder form of a call opener, as notices write it.
+#[cfg(test)]
 pub(crate) const FORM_OPEN: &str = include_str!("res/default/form_open.txt");
 /// The shape appended to every parser refusal: literal, minimal, copyable. Advice, not a
 /// repair: the block is never re-parsed leniently.
@@ -165,10 +165,6 @@ impl Renderer for Tags {
 impl Reader for Tags {
     fn outbound(&self) -> Box<dyn Outbound> {
         Box::new(Stream::default())
-    }
-
-    fn tools(&self) -> &'static [&'static str] {
-        &TOOLS
     }
 }
 

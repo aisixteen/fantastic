@@ -15,7 +15,7 @@ use super::cache::{
     bound_of, epoch, epoch_of, why, Ctx, Hash, Hasher, RenderCache, Sha, View, Why,
 };
 use super::default::Tags;
-use super::hermes::Hermes;
+use super::native::QWEN;
 use super::map::Shown;
 use super::{trace, Decl, Renderer};
 
@@ -294,13 +294,13 @@ fn two_types_do_not_share() {
         "default keeps its entries too"
     );
     assert_eq!(d.messages, plain(&Tags, &m));
-    let h = run(&c, &Hermes, &m, &Opts::default());
-    assert_eq!(ids_of(&c, "hermes"), vec![1, 2]);
+    let h = run(&c, &QWEN, &m, &Opts::default());
+    assert_eq!(ids_of(&c, "qwen"), vec![1, 2]);
     assert_eq!(h.rows, 2);
-    assert_eq!(h.messages, plain(&Hermes, &m));
+    assert_eq!(h.messages, plain(&QWEN, &m));
     let t = Count::new("t");
     let d = run(&c, &t, &m, &Opts::default());
-    assert_eq!(d.rows, 2, "no hermes entry serves another type");
+    assert_eq!(d.rows, 2, "no qwen entry serves another type");
     assert_eq!(ids_of(&c, "t"), vec![1, 2]);
 }
 
@@ -632,15 +632,15 @@ fn reply_batch_one_entry() {
     let c = cache();
     let batch = "[reply to 11 · notes write · ↑2 · 1 of 2 in batch 2]\n{\"ok\": true}\n\n[reply to 12 · kernel reflect · ↑2 · 2 of 2 in batch 2]\ncall NOT dispatched: refused. Nothing ran.";
     let m = conv(&[(1, "go"), (2, batch)], "next");
-    run(&c, &Hermes, &m, &Opts::default());
+    run(&c, &QWEN, &m, &Opts::default());
     assert_eq!(
-        ids_of(&c, "hermes"),
+        ids_of(&c, "qwen"),
         vec![1, 2],
         "one entry for the batch row"
     );
-    let d = run(&c, &Hermes, &m, &Opts::default());
+    let d = run(&c, &QWEN, &m, &Opts::default());
     assert_eq!(d.rows, 0);
-    assert_eq!(d.messages, plain(&Hermes, &m));
+    assert_eq!(d.messages, plain(&QWEN, &m));
 }
 
 // K19
@@ -812,14 +812,14 @@ fn old_type_evicted_first() {
 fn restart_cold_then_warm() {
     let m = conv(&refs(&rows_n(1, 5, 4)), "go");
     let before = cache();
-    run(&before, &Hermes, &m, &Opts::default());
-    let pre = run(&before, &Hermes, &m, &Opts::default());
+    run(&before, &QWEN, &m, &Opts::default());
+    let pre = run(&before, &QWEN, &m, &Opts::default());
     drop(before);
     let after = cache();
-    let cold = run(&after, &Hermes, &m, &Opts::default());
+    let cold = run(&after, &QWEN, &m, &Opts::default());
     assert!(cold.cold);
     assert_eq!(cold.rows, 5);
-    let warm = run(&after, &Hermes, &m, &Opts::default());
+    let warm = run(&after, &QWEN, &m, &Opts::default());
     assert_eq!(warm.rows, 0);
     assert_eq!(cold.messages, pre.messages);
     assert_eq!(warm.messages, pre.messages);
@@ -888,7 +888,7 @@ fn cached_history<H: Hasher>(c: &RenderCache<H>, r: &dyn Renderer) -> String {
 // K29
 #[test]
 fn render_twice_identical() {
-    for r in [&Tags as &dyn Renderer, &Hermes] {
+    for r in [&Tags as &dyn Renderer, &QWEN] {
         let c = cache();
         let first = cached_history(&c, r);
         assert_eq!(cached_history(&c, r), first, "{}: warm", r.name());
@@ -911,22 +911,18 @@ fn render_twice_identical() {
 #[test]
 fn recorded_prefix() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model_format/res/test");
-    for (r, file) in [
-        (&Tags as &dyn Renderer, "prefix_d.txt"),
-        (&Hermes, "prefix_h.txt"),
-    ] {
-        let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
-            panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
-        });
-        let (rev, digest, body) = super::tests_determinism::recorded(&text);
-        assert_eq!(rev, r.rev(), "{file}: recorded under another rev");
-        assert_eq!(
-            digest,
-            super::tests_determinism::rules_digest(),
-            "{file}: another rule file"
-        );
-        assert_eq!(cached_history(&cache(), r), body, "{file}");
-    }
+    let (r, file) = (&Tags as &dyn Renderer, "prefix_d.txt");
+    let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
+        panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
+    });
+    let (rev, digest, body) = super::tests_determinism::recorded(&text);
+    assert_eq!(rev, r.rev(), "{file}: recorded under another rev");
+    assert_eq!(
+        digest,
+        super::tests_determinism::rules_digest(),
+        "{file}: another rule file"
+    );
+    assert_eq!(cached_history(&cache(), r), body, "{file}");
 }
 
 // K30
@@ -1644,8 +1640,8 @@ impl crate::provider::Provider for Canned {
     }
 }
 
-/// A hermes pass over `provider` on the chat `chat`'s own state.
-pub(super) fn hermes_pass(
+/// A qwen pass over `provider` on the chat `chat`'s own state.
+pub(super) fn qwen_pass(
     provider: Arc<Canned>,
     chat: &str,
 ) -> (super::pass::Pass, Arc<crate::state::BackendState>) {
@@ -1653,7 +1649,7 @@ pub(super) fn hermes_pass(
     let pass = super::pass::Pass::typed_for_test(
         provider,
         Arc::clone(&state),
-        super::hermes::NAME,
+        "qwen",
         Some("qwen3-8b"),
     );
     (pass, state)
@@ -1693,7 +1689,7 @@ async fn task_pass_leaves_cache() {
     let second = conv(&refs(&more), "next");
 
     let provider = Canned::new("TITLE\n\nthe summary");
-    let (pass, state) = hermes_pass(provider.clone(), "k34_task");
+    let (pass, state) = qwen_pass(provider.clone(), "k34_task");
     let a = pass_view(&pass, &first);
     assert!(a.cold && a.rows == rows.len());
     let before = state.render_cache.stats();
@@ -1709,7 +1705,7 @@ async fn task_pass_leaves_cache() {
     let b = pass_view(&pass, &second);
 
     // the same two passes with no task pass between them
-    let (control, _) = hermes_pass(Canned::new("x"), "k34_control");
+    let (control, _) = qwen_pass(Canned::new("x"), "k34_control");
     let _ = pass_view(&control, &first);
     let c = pass_view(&control, &second);
     assert_eq!(b.rows, 1, "the pass's warm count: its one new row");
@@ -1733,7 +1729,7 @@ async fn queued_pass_serial() {
     let first = conv(&refs(&called_rows(6)), "go");
     let second = conv(&refs(&called_rows(8)), "next");
 
-    let (pass, state) = hermes_pass(Canned::new("ok"), "k35_queued");
+    let (pass, state) = qwen_pass(Canned::new("ok"), "k35_queued");
     let pass = Arc::new(pass);
     let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
     let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
@@ -1770,7 +1766,7 @@ async fn queued_pass_serial() {
     assert_eq!(at_start.pins, 0, "the first pass had ended");
     assert_eq!(state.render_cache.stats().pins, 0);
 
-    let (serial, _) = hermes_pass(Canned::new("ok"), "k35_serial");
+    let (serial, _) = qwen_pass(Canned::new("ok"), "k35_serial");
     let sa = pass_view(&serial, &first);
     let sb = pass_view(&serial, &second);
     assert_eq!(a.messages, sa.messages);

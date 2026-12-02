@@ -835,10 +835,10 @@ mod tests {
     }
 
     /// #818: a refusal for a missing BODY shows where the body goes, in the tag form,
-    /// which the hermes render swaps for its own; the refusal's own hint stays first.
+    /// the refusal's own hint stays first.
     #[test]
     fn a_missing_body_shows_the_types_form_and_other_args_keep_todays_hint() {
-        use crate::model_format::{default, hermes, Renderer};
+        use crate::model_format::{default, Renderer};
         let bare = json!({"error": "write: bytes (document — str is utf-8-encoded) required",
                           "reason": "missing_arg", "arg": "bytes"});
         let pointed = point_to_docs("files", "write", &bare).expect("pointed");
@@ -849,11 +849,6 @@ mod tests {
         );
         assert_eq!(default::Tags.render(&text), text);
         assert!(text.contains(default::BODY), "{text}");
-        let h = hermes::Hermes.render(&text);
-        assert!(h.contains(hermes::BODY), "{h}");
-        assert!(!h.contains(default::BODY), "{h}");
-        assert!(h.contains("<bytes>…</bytes> block right after the JSON line"), "{h}");
-        assert!(h.contains("\"bytes\": \"…\""), "{h}");
         // a schema refusal's own hint stays, the body's place follows it
         let hinted = json!({"error": "write: missing argument 'bytes'", "reason": "missing_arg",
                             "arg": "bytes", "hint": "write takes — path, bytes"});

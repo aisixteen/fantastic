@@ -1,5 +1,5 @@
 //! The model type of a pass and the model id it is chosen by (#766, M1-M5, M14, M20-M22;
-//! the qwen rules of 2026-11-25).
+//! the qwen rules of 2026-11-25, and the crate's own mapping of #854).
 
 use super::rules::{default_in, first_set, load, model_of_with, note_seen, shipped, type_of};
 use super::{declared, DEFAULT, REGISTRY};
@@ -96,19 +96,22 @@ fn no_match_is_default() {
 #[test]
 fn first_rule_wins() {
     let rules = shipped();
-    assert_eq!(type_of(rules, "qwen3-coder-30b"), "default");
-    assert_eq!(type_of(rules, "qwen3-8b"), "hermes");
+    // the exclusions come first: the crate would map this id to `qwen`
+    assert_eq!(type_of(rules, "Qwen/Qwen3-Embedding-8B"), "default");
+    assert_eq!(type_of(rules, "qwen3-8b"), "qwen");
     // the same id under a hand-written list: the earlier rule wins either way round
     let a = load(
-        r#"[{"contains":"qwen","type":"hermes"},{"contains":"qwen3-coder","type":"default"}]"#,
+        r#"[{"contains":"qwen","type":"qwen_xml"},{"contains":"qwen3-coder","type":"default"}]"#,
     )
     .unwrap();
-    assert_eq!(type_of(&a, "qwen3-coder-30b"), "hermes");
+    assert_eq!(type_of(&a, "qwen3-coder-30b"), "qwen_xml");
     let b = load(
-        r#"[{"contains":"qwen3-coder","type":"default"},{"contains":"qwen","type":"hermes"}]"#,
+        r#"[{"contains":"qwen3-coder","type":"default"},{"contains":"qwen","type":"qwen_xml"}]"#,
     )
     .unwrap();
     assert_eq!(type_of(&b, "qwen3-coder-30b"), "default");
+    // no rule names the id: the crate's mapping does
+    assert_eq!(type_of(&load("[]").unwrap(), "qwen3-coder-30b"), "qwen_xml");
 }
 
 // M3
@@ -116,10 +119,11 @@ fn first_rule_wins() {
 fn case_insensitive() {
     let rules = shipped();
     for (id, want) in [
-        ("QWEN3-8B", "hermes"),
-        ("Qwen/Qwen3-8B", "hermes"),
-        ("Qwen3-Coder-30B", "default"),
-        ("HERMES-3-LLAMA-3.1-8B", "hermes"),
+        ("QWEN3-8B", "qwen"),
+        ("Qwen/Qwen3-8B", "qwen"),
+        ("Qwen3-Coder-30B", "qwen_xml"),
+        ("QWEN3-EMBEDDING-8B", "default"),
+        ("HERMES-3-LLAMA-3.1-8B", "default"),
     ] {
         assert_eq!(type_of(rules, id), want, "{id}");
     }
@@ -132,14 +136,14 @@ fn unknown_type_is_error() {
     assert!(err.contains("unknown type `nope`"), "{err}");
     for bad in [
         "not json",
-        r#"{"contains":"qwen","type":"hermes"}"#,
+        r#"{"contains":"qwen","type":"qwen"}"#,
         r#"["qwen"]"#,
         r#"[{"contains":"qwen"}]"#,
-        r#"[{"type":"hermes"}]"#,
-        r#"[{"contains":"qwen","type":"hermes","extra":1}]"#,
-        r#"[{"contains":"","type":"hermes"}]"#,
-        r#"[{"contains":"Qwen","type":"hermes"}]"#,
-        r#"[{"contains":7,"type":"hermes"}]"#,
+        r#"[{"type":"qwen"}]"#,
+        r#"[{"contains":"qwen","type":"qwen","extra":1}]"#,
+        r#"[{"contains":"","type":"qwen"}]"#,
+        r#"[{"contains":"Qwen","type":"qwen"}]"#,
+        r#"[{"contains":7,"type":"qwen"}]"#,
     ] {
         assert!(load(bad).is_err(), "{bad} loaded");
     }
@@ -155,9 +159,36 @@ fn shipped_rules_load() {
         assert!(declared(r.kind).is_some(), "{} is not registered", r.kind);
     }
     let names: Vec<&str> = REGISTRY.iter().map(|e| e.name).collect();
-    assert_eq!(names, ["default", "hermes"]);
-    // the owner's qwen list (2026-11-25), then `hermes`: exactly these rules, in this
-    // order; no catch-all `qwen` rule
+    // `default`, then one type per parser of the crate that reads a model's own call form
+    assert_eq!(
+        names,
+        [
+            "default",
+            "qwen",
+            "inkling",
+            "gemma4",
+            "qwen_xml",
+            "mistral",
+            "llama",
+            "pythonic",
+            "deepseek",
+            "deepseek31",
+            "deepseek32",
+            "deepseek_v4",
+            "deepseek_v41",
+            "glm45_moe",
+            "glm47_moe",
+            "step3",
+            "sarashina",
+            "kimik2",
+            "kimi_k3",
+            "minimax_m2",
+            "minimax_m3",
+            "hy_v4",
+            "cohere",
+        ]
+    );
+    // only the exclusions: ids kept off the crate's mapping, in this order
     let got: Vec<(&str, &str)> = rules
         .rules
         .iter()
@@ -166,33 +197,28 @@ fn shipped_rules_load() {
     assert_eq!(
         got,
         [
-            ("qwen3-coder", "default"),
             ("embedding", "default"),
             ("reranker", "default"),
             ("qwen2.5-vl", "default"),
             ("qwen2.5-omni", "default"),
             ("qwen2.5-math", "default"),
             ("deepseek-r1-distill", "default"),
-            ("qwen3", "hermes"),
-            ("qwq", "hermes"),
-            ("qwen2.5", "hermes"),
-            ("hermes", "hermes"),
         ]
     );
 }
 
 // M5, the qwen rules
-/// Each qwen rule decides its ids, and its place matters: an id that also holds a later
-/// rule's substring takes the earlier rule's type; an id no rule names is `default`.
+/// Each exclusion decides its ids before the crate's mapping, which gives the rest of the
+/// qwen ids their type.
 #[test]
 fn qwen_rules_each_and_order() {
     let rules = shipped();
     for (id, want, why) in [
-        // 1 before 5: qwen3-coder holds `qwen3`
+        // the crate gives qwen3-coder its XML parser
         (
             "Qwen/Qwen3-Coder-30B-A3B-Instruct",
-            "default",
-            "qwen3-coder before qwen3",
+            "qwen_xml",
+            "qwen3-coder is the crate's qwen_xml",
         ),
         // 2 before 5: embedding / reranker ids hold `qwen3`
         (
@@ -236,54 +262,42 @@ fn qwen_rules_each_and_order() {
             "deepseek-r1-distill before qwen2.5",
         ),
         // 5
-        ("Qwen/Qwen3-8B", "hermes", "qwen3"),
-        ("Qwen/Qwen3-30B-A3B-Instruct-2507", "hermes", "qwen3"),
-        ("Qwen/Qwen3-VL-8B-Instruct", "hermes", "qwen3"),
-        ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "hermes", "qwen3"),
-        ("qwen3:8b", "hermes", "qwen3"),
+        ("Qwen/Qwen3-8B", "qwen", "qwen3"),
+        ("Qwen/Qwen3-30B-A3B-Instruct-2507", "qwen", "qwen3"),
+        ("Qwen/Qwen3-VL-8B-Instruct", "qwen", "qwen3"),
+        ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "qwen", "qwen3"),
+        ("qwen3:8b", "qwen", "qwen3"),
         // 6
-        ("Qwen/QwQ-32B", "hermes", "qwq"),
-        ("qwq:32b", "hermes", "qwq"),
+        ("Qwen/QwQ-32B", "qwen", "qwq"),
+        ("qwq:32b", "default", "the crate maps no `qwq`"),
         // 7
-        ("Qwen/Qwen2.5-7B-Instruct", "hermes", "qwen2.5"),
-        ("Qwen/Qwen2.5-Coder-7B-Instruct", "hermes", "qwen2.5"),
-        ("qwen2.5:7b", "hermes", "qwen2.5"),
-        // 8: anything else
-        ("Qwen/Qwen2-7B-Instruct", "default", "qwen2 has no rule"),
-        ("qwen2:7b", "default", "qwen2 has no rule"),
-        ("Qwen/Qwen1.5-7B-Chat", "default", "qwen1.5 has no rule"),
-        ("qwen1.5:7b", "default", "qwen1.5 has no rule"),
-        ("Qwen/Qwen-7B-Chat", "default", "qwen has no rule"),
-        ("qwen:7b", "default", "qwen has no rule"),
+        ("Qwen/Qwen2.5-7B-Instruct", "qwen", "qwen2.5"),
+        ("Qwen/Qwen2.5-Coder-7B-Instruct", "qwen", "qwen2.5"),
+        ("qwen2.5:7b", "qwen", "qwen2.5"),
+        // the crate's `qwen*`: older ids read the same JSON form
+        ("Qwen/Qwen2-7B-Instruct", "qwen", "qwen2"),
+        ("Qwen/Qwen1.5-7B-Chat", "qwen", "qwen1.5"),
+        ("qwen:7b", "qwen", "qwen"),
     ] {
         assert_eq!(type_of(rules, id), want, "{id}: {why}");
     }
-    // the order is load-bearing: with each pair swapped, the later rule would win
-    for (first, then, id) in [
-        ("qwen3-coder", "qwen3", "qwen3-coder-30b"),
-        ("embedding", "qwen3", "qwen3-embedding-8b"),
-        ("reranker", "qwen3", "qwen3-reranker-4b"),
-        ("qwen2.5-vl", "qwen2.5", "qwen2.5-vl-7b"),
-        ("qwen2.5-omni", "qwen2.5", "qwen2.5-omni-7b"),
-        ("qwen2.5-math", "qwen2.5", "qwen2.5-math-7b"),
-        (
-            "deepseek-r1-distill",
-            "qwen2.5",
-            "deepseek-r1-distill-qwen2.5-7b",
-        ),
+    // each exclusion is load-bearing: without it the crate's mapping takes the id
+    for (rule, id) in [
+        ("embedding", "qwen3-embedding-8b"),
+        ("reranker", "qwen3-reranker-4b"),
+        ("qwen2.5-vl", "qwen2.5-vl-7b"),
+        ("qwen2.5-omni", "qwen2.5-omni-7b"),
+        ("qwen2.5-math", "qwen2.5-math-7b"),
+        ("deepseek-r1-distill", "deepseek-r1-distill-qwen2.5-7b"),
     ] {
-        let pos = |c: &str| rules.rules.iter().position(|r| r.contains == c).unwrap();
-        assert!(pos(first) < pos(then), "{first} before {then}");
-        let hit = |r: &super::rules::Rule| id.contains(r.contains.as_str());
-        assert!(
-            hit(&rules.rules[pos(first)]) && hit(&rules.rules[pos(then)]),
-            "{id}"
-        );
+        assert!(rules.rules.iter().any(|r| r.contains == rule), "{rule}");
+        assert!(id.contains(rule), "{id}");
         assert_ne!(
-            rules.rules[pos(first)].kind,
-            rules.rules[pos(then)].kind,
-            "{id}"
+            super::native::type_for(id),
+            DEFAULT,
+            "{id}: the crate would read it"
         );
+        assert_eq!(type_of(rules, id), DEFAULT, "{id}");
     }
 }
 
@@ -389,15 +403,6 @@ fn real_id_table() {
     let table = real_ids();
     for (id, want) in &table {
         assert_eq!(type_of(rules, id), want.as_str(), "{id}");
-        // the type the file states: its first rule in file order, read off the file itself
-        let file: Value = serde_json::from_str(super::rules::RULES_JSON).unwrap();
-        let first = file
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| id.to_lowercase().contains(r["contains"].as_str().unwrap()))
-            .map_or("default", |r| r["type"].as_str().unwrap());
-        assert_eq!(first, want.as_str(), "{id}");
     }
     // every rule has an id of its own in the table: one whose first match is that rule
     for (i, rule) in rules.rules.iter().enumerate() {
@@ -415,7 +420,7 @@ fn real_id_table() {
             rule.contains
         );
     }
-    // the 14 templates read (res/hermes/source.txt), and the ids the tests use
+    // the ids the tests use
     for must in [
         "Qwen/Qwen3-8B",
         "Qwen/Qwen2.5-7B-Instruct",
@@ -452,7 +457,7 @@ async fn models_default_before_first_pass() {
         newest(&rows, None),
     );
     assert_eq!(got.as_deref(), Some("Qwen/Qwen3-8B"));
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "hermes");
+    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "qwen");
     // asked once per pair: the next pass keeps the answer
     let got = model_of_with(&m, &st, asker(&asks, Some("other")), newest(&rows, None));
     assert_eq!(got.as_deref(), Some("Qwen/Qwen3-8B"));
@@ -526,7 +531,7 @@ async fn models_unanswered_is_default() {
         newest(&rows, None),
     );
     assert_eq!(got.as_deref(), Some("Qwen/Qwen3-8B"));
-    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "hermes");
+    assert_eq!(type_of(shipped(), got.as_deref().unwrap()), "qwen");
     assert_eq!(asks.load(Ordering::SeqCst), 3);
     // the answer is now kept
     let got = model_of_with(&m, &st, unanswered(&asks), newest(&rows, None));

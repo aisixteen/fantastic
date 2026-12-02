@@ -824,18 +824,6 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
         read.take(reader.finish());
     }
     let attempt = rec.attempt;
-    for (added, removed) in std::mem::take(&mut read.repaired) {
-        let mut fields = Map::new();
-        fields.insert("attempt".into(), json!(attempt));
-        if !added.is_empty() {
-            fields.insert("added".into(), json!(added));
-        }
-        if !removed.is_empty() {
-            fields.insert("removed".into(), json!(removed));
-        }
-        let kind = rec.cur().kind;
-        rec.cur().events().push(Mode::Pass.name(), kind, "repaired", fields);
-    }
     let report = rec.cur().report(Mode::Pass);
     if attempt == 1 {
         rec.window = Window::of(&report);
@@ -941,7 +929,6 @@ struct Read {
     text: String,
     bad: Option<String>,
     open: bool,
-    repaired: Vec<(String, String)>,
 }
 
 impl Read {
@@ -955,7 +942,6 @@ impl Read {
                 Out::Text(t) | Out::Call { text: t } => self.text.push_str(&t),
                 Out::Bad { report } => self.bad = Some(report),
                 Out::Open { .. } => self.open = true,
-                Out::Repaired { added, removed } => self.repaired.push((added, removed)),
             }
         }
     }
@@ -1472,7 +1458,7 @@ impl LiveView {
             match out {
                 Out::Text(t) | Out::Call { text: t } => self.send(&t, first).await,
                 Out::Bad { .. } => *bad = true,
-                Out::Open { .. } | Out::Repaired { .. } => {}
+                Out::Open { .. } => {}
             }
         }
     }

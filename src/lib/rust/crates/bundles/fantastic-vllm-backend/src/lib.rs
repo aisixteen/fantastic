@@ -72,38 +72,11 @@ const CFG: BackendConfig = BackendConfig {
 
 // ─── sampling ───────────────────────────────────────────────────────────────
 
-/// THE SAMPLING A REQUEST SENDS: the calling chat's knobs (#632: the request knobs are
-/// the chat's, sent with each `complete`), each one the chat leaves out at this default,
-/// in python's key order — the order the request body lists them in. `reasoning_effort`
-/// is a CHAT-TEMPLATE input (a soft steer on how much the model wants to think). The
-/// HARD limit, `thinking_token_budget`, is the chat's alone: every chat pass carries one
-/// unless its record says `null` (ai-core's default, #782), and vLLM enforces it.
-/// vLLM takes `reasoning_effort` low, medium or xhigh ("high" answers 400): the chat's
-/// record declares that set.
-const SAMPLING_DEFAULTS: [(&str, Defaulted); 4] = [
-    ("temperature", Defaulted::F(0.2)),
-    ("top_p", Defaulted::F(0.8)),
-    ("top_k", Defaulted::I(20)),
-    ("reasoning_effort", Defaulted::S("medium")),
-];
-
-/// A sampling default.
-#[derive(Clone, Copy)]
-enum Defaulted {
-    F(f64),
-    I(i64),
-    S(&'static str),
-}
-
-impl Defaulted {
-    fn value(self) -> Value {
-        match self {
-            Defaulted::F(f) => json!(f),
-            Defaulted::I(i) => json!(i),
-            Defaulted::S(t) => json!(t),
-        }
-    }
-}
+/// THE SAMPLING KNOBS A REQUEST MAY CARRY: the calling chat's (#632: the request knobs are
+/// the chat's, sent with each `complete`), in python's key order. A knob the chat leaves out
+/// is NOT sent: the server's own defaults (the model card) apply. `reasoning_effort` is a
+/// CHAT-TEMPLATE input. The HARD thinking limit is the chat's alone (#782).
+const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "reasoning_effort"];
 
 /// Below this, NO thinking budget is sent: a handful of tokens of thinking is
 /// no thinking, and a model starved of it stops with an empty answer.
@@ -1047,14 +1020,15 @@ fn required_int(meta: &Map<String, Value>, key: &str) -> Result<i64, ProviderErr
     }
 }
 
-/// The effective sampling — the pass's knobs (the calling chat's, laid over the
-/// provider's record by `complete`) over the defaults, then any PASSTHROUGH knob the
-/// chat set.
+/// The effective sampling — only the knobs the pass sets (the calling chat's, laid over
+/// the provider's record by `complete`), then any PASSTHROUGH knob the chat set. Nothing is
+/// defaulted here: an unset knob is left to the server.
 fn sampling(meta: &Map<String, Value>) -> Map<String, Value> {
     let mut eff = Map::new();
-    for (k, d) in SAMPLING_DEFAULTS {
-        let v = meta.get(k).filter(|v| !v.is_null()).cloned().unwrap_or_else(|| d.value());
-        eff.insert(k.to_string(), v);
+    for k in SAMPLING_KEYS {
+        if let Some(v) = meta.get(k).filter(|v| !v.is_null()) {
+            eff.insert(k.to_string(), v.clone());
+        }
     }
     for k in PASSTHROUGH {
         if let Some(v) = meta.get(k).filter(|v| !v.is_null()) {

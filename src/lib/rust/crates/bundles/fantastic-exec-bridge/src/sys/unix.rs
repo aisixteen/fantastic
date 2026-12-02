@@ -288,7 +288,12 @@ pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(PtyMaster, PtyS
         libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
     }
     set_nonblocking(&master)?;
-    Ok((PtyMaster(AsyncFd::new(master)?), PtySlave(slave)))
+    // SAFETY: `master` is an owned fd of its own, nonblocking, and `AsyncFd` takes it: it is
+    // neither closed nor replaced while the `AsyncFd` holds it. (`AsyncFd::new` is
+    // deprecated for the lack of this contract, tokio 1.54, the version `tool-parser`
+    // requires.)
+    let master = unsafe { AsyncFd::register(master) }.map_err(|e| e.into_parts().1)?;
+    Ok((PtyMaster(master), PtySlave(slave)))
 }
 
 impl PtyMaster {
