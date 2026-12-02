@@ -511,10 +511,10 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let hh = Arc::clone(&h);
     tokio::spawn(async move {
         let mut tail = hh.kernel.rows.subscribe(hh.kernel.rows.next_id() - 1);
-        while let Some(id) = tail.recv().await {
-            if let Some(row) = hh.kernel.rows.get_one(id) {
-                tail_boot.say(&stream_line(&serde_json::Value::Object(row)));
-            }
+        // The row rides the tail: the flusher may drop it from RAM before this
+        // task reads a burst, and a read by id would lose the line.
+        while let Some((_, row)) = tail.recv_row().await {
+            tail_boot.say(&stream_line(&serde_json::Value::Object(row)));
         }
     });
     let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.user).as_str());
