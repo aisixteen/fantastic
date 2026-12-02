@@ -39,7 +39,7 @@ struct Inner {
     /// are reserved. Minting AT it reserves the next block.
     id_reserved: i64,
     rows: BTreeMap<i64, Row>,
-    tails: Vec<mpsc::UnboundedSender<i64>>,
+    tails: Vec<mpsc::UnboundedSender<(i64, Row)>>,
 }
 
 /// The table. ONE mutex: minting an id and inserting the row must be a single
@@ -134,7 +134,7 @@ impl RowStore {
         // A DROPPED TAIL LEAVES A DEAD SENDER. Python removes the queue in the
         // generator's `finally`; here the receiver's drop closes the channel and
         // the next append prunes it.
-        inner.tails.retain(|tx| tx.send(rid).is_ok());
+        inner.tails.retain(|tx| tx.send((rid, stored.clone())).is_ok());
         inner.rows.insert(rid, stored);
         Ok((rid, bound))
     }
@@ -192,14 +192,14 @@ impl RowStore {
         let mut inner = self.lock();
         let (tx, rx) = mpsc::unbounded_channel();
         inner.tails.push(tx);
-        let replay: Vec<i64> = inner
+        let replay: Vec<(i64, Row)> = inner
             .rows
             .range((Bound::Excluded(after), Bound::Unbounded))
-            .map(|(id, _)| *id)
+            .map(|(id, row)| (*id, row.clone()))
             .collect();
         RowTail {
             rx,
-            seen: replay.iter().copied().collect(),
+            seen: replay.iter().map(|(id, _)| *id).collect(),
             replay: replay.into_iter(),
             after,
         }
@@ -224,8 +224,8 @@ fn mint_locked(inner: &mut Inner) -> (i64, Option<i64>) {
 
 /// A live subscription: the replay, then the appends.
 pub struct RowTail {
-    rx: mpsc::UnboundedReceiver<i64>,
-    replay: std::vec::IntoIter<i64>,
+    rx: mpsc::UnboundedReceiver<(i64, Row)>,
+    replay: std::vec::IntoIter<(i64, Row)>,
     /// The REPLAY set only — an id appended live is yielded once.
     seen: HashSet<i64>,
     after: i64,
@@ -234,15 +234,23 @@ pub struct RowTail {
 impl RowTail {
     /// The next row id, replay first. `None` only when the store is gone.
     pub async fn recv(&mut self) -> Option<i64> {
-        if let Some(id) = self.replay.next() {
-            return Some(id);
+        self.recv_row().await.map(|(id, _)| id)
+    }
+
+    /// The next row itself, as it was appended, replay first. The flusher may
+    /// remove a row from RAM before a slow consumer asks for it by id; this copy
+    /// travels with the id, so a burst is never lost to a late read. `None` only
+    /// when the store is gone.
+    pub async fn recv_row(&mut self) -> Option<(i64, Row)> {
+        if let Some(item) = self.replay.next() {
+            return Some(item);
         }
         loop {
-            let id = self.rx.recv().await?;
+            let (id, row) = self.rx.recv().await?;
             if id <= self.after || !self.seen.insert(id) {
                 continue;
             }
-            return Some(id);
+            return Some((id, row));
         }
     }
 }
