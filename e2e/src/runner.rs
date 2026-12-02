@@ -404,9 +404,39 @@ fn refuse(head: &str, lines: &[String]) -> i32 {
     1
 }
 
-/// The launcher. Returns the process exit code: 0 iff no fail and no `no verdict`.
-pub async fn main(argv: &[String], reg: &'static Registry) -> i32 {
-    match launch(argv, reg).await {
+/// A HARNESS BINARY'S ENTRY, after its own subcommands: `probe <test dir>` runs that
+/// one probe in this process (what the launcher spawns per test); `meter …` is the usage
+/// meter (what the launcher spawns under `E2E_METER=1`); anything else is the launcher
+/// over this process's [`crate::harness`]. `reg` is the binary's generated registry
+/// ([`crate::probe_registry`]). Returns the process exit code.
+#[must_use]
+pub fn entry(argv: &[String], reg: &'static Registry) -> i32 {
+    if argv.first().map(String::as_str) == Some("meter") {
+        return crate::meter::serve_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("probe") {
+        let Some(rel) = argv.get(1) else {
+            println!("{USAGE}");
+            return 2;
+        };
+        let rel = rel.trim_end_matches('/');
+        let Some((_, probe)) = reg.iter().find(|(r, _)| *r == rel) else {
+            let known: Vec<&str> = reg.iter().map(|(r, _)| *r).collect();
+            println!("no probe compiled in for {rel:?}; known: {known:?}");
+            return 2;
+        };
+        return crate::probe::main(probe, crate::harness().repo.join(rel));
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
+    rt.block_on(main(crate::harness(), argv, reg))
+}
+
+/// The launcher over harness `h` — the ONLY harness it reads (repo, harness dir, test
+/// roots, plug configs, kernel build). The probes it spawns are this binary again,
+/// whose `main` sets the same harness before they read it. Returns the process exit
+/// code: 0 iff no fail and no `no verdict`.
+pub async fn main(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> i32 {
+    match launch(h, argv, reg).await {
         Ok(code) => code,
         Err(e) => {
             println!("{e}");
@@ -415,11 +445,12 @@ pub async fn main(argv: &[String], reg: &'static Registry) -> i32 {
     }
 }
 
-async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
+async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> Result<i32> {
     let a = parse_args(argv)?;
-    let repo = crate::repo_root();
-    let e2e = crate::e2e_root();
-    if let Some(dir) = artifacts::prebuilt_dir() {
+    let repo = h.repo.clone();
+    let e2e = h.e2e.clone();
+    // the other prebuilt binaries are base's own (its packaged release set)
+    if let Some(dir) = artifacts::prebuilt_dir().filter(|_| h.kernel == artifacts::Kernel::Packaged) {
         for (var, bin) in PREBUILT_BINS {
             let p = oslayer::exe(&dir.join(bin));
             if !p.is_file() {
@@ -438,12 +469,12 @@ async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
     let plug = if bk.name == "none" {
         None
     } else {
-        match crate::ai::backends::backend(Some(&bk.name)) {
+        match crate::ai::backends::backend_in(&bk.name, &|k| std::env::var(k).ok(), &h.backends) {
             Ok(p) => Some(p),
             Err(e) => return Ok(refuse("no model plug:", &[e.to_string()])),
         }
     };
-    let all = suite::load(&repo)?;
+    let all = suite::load(&repo, &h.test_roots)?;
     let bad = check_registry(&all, reg);
     if !bad.is_empty() {
         return Ok(refuse("the probe registry and the suite disagree:", &bad));
@@ -522,24 +553,14 @@ async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
     // serialise on the toolchain's lock and charge that time to the tests.
-    let mut prebuilt: Vec<String> = picked.iter().filter_map(|t| t.runtime.clone())
-        .filter(|r| crate::host::RUNTIMES.contains(&r.as_str())).collect();
-    prebuilt.sort();
-    prebuilt.dedup();
-    for rt in &prebuilt {
-        let t0 = Instant::now();
-        let r2 = repo.clone();
-        let rt2 = rt.clone();
-        tokio::task::spawn_blocking(move || artifacts::stage(&r2, &rt2)).await??;
-        println!("═══ built {rt} in {:.1}s", t0.elapsed().as_secs_f64());
-    }
+    let built = stage_kernels(&h.kernel, &repo, &picked).await?;
     let mut meter = None;
     if std::env::var("E2E_METER").as_deref() == Ok("1") {
         let (child, url) = start_meter(&logdir, &bk, &repo).await?;
         std::env::set_var("E2E_METER_URL", &url);
         meter = Some((child, url));
     }
-    if !prebuilt.is_empty() {
+    if built {
         println!();
     }
     let chrome = std::env::var("E2E_CHROME_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(12usize);
@@ -606,6 +627,37 @@ async fn launch(argv: &[String], reg: &'static Registry) -> Result<i32> {
     }
     let results = run.results.lock().expect("results").clone();
     report(&results, &logdir, began.elapsed().as_secs_f64())
+}
+
+/// BUILD EACH KERNEL ONCE, before any probe: base's packaged artifact per runtime the
+/// picked tests name, or a product's one build when an unmuted picked test spawns a
+/// kernel (a runtime cell) — a muted-only or kernel-less selection builds none.
+/// Returns whether anything was built.
+async fn stage_kernels(kernel: &artifacts::Kernel, repo: &Path, picked: &[TestCase]) -> Result<bool> {
+    let on_kernel = |t: &&TestCase| t.runtime.as_deref().is_some_and(|r| crate::host::RUNTIMES.contains(&r));
+    match kernel {
+        artifacts::Kernel::Packaged => {
+            let mut prebuilt: Vec<String> = picked.iter().filter(on_kernel).filter_map(|t| t.runtime.clone()).collect();
+            prebuilt.sort();
+            prebuilt.dedup();
+            for rt in &prebuilt {
+                let t0 = Instant::now();
+                let r2 = repo.to_path_buf();
+                let rt2 = rt.clone();
+                tokio::task::spawn_blocking(move || artifacts::stage(&r2, &rt2)).await??;
+                println!("═══ built {rt} in {:.1}s", t0.elapsed().as_secs_f64());
+            }
+            Ok(!prebuilt.is_empty())
+        }
+        artifacts::Kernel::Product { build, bin } if picked.iter().filter(on_kernel).any(|t| t.muted().is_none()) => {
+            let t0 = Instant::now();
+            let (r2, b2, bin2) = (repo.to_path_buf(), build.clone(), bin.clone());
+            let p = tokio::task::spawn_blocking(move || artifacts::build_product(&r2, &b2, &bin2)).await??;
+            println!("═══ built {} in {:.1}s", p.display(), t0.elapsed().as_secs_f64());
+            Ok(true)
+        }
+        artifacts::Kernel::Product { .. } => Ok(false),
+    }
 }
 
 fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<i32> {
@@ -766,5 +818,94 @@ mod tests {
         let log = std::fs::read_to_string(d.join(suite::log_name(&t.name()))).unwrap();
         assert!(log.contains("muted #616: waits for the redesign") && !log.contains("launch failed"), "{log}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    static P_EXT: Probe = Probe { id: "ext", endpoints: &[], roster: &[], run: nothing };
+    static REG_EXT: &Registry = &[("t/grp/X1_ext", &P_EXT)];
+    static REG_OK: &Registry = &[("e2e/tests/kernel/A", &P_OK)];
+
+    /// ANOTHER REPO'S HARNESS (#848): its own repo, harness dir, test roots and product
+    /// kernel — discovered, registered, listed, run and logged under its own tree.
+    #[tokio::test]
+    async fn an_external_harness_runs_its_own_tree() {
+        let repo = oslayer::mkdtemp("e2e-unit-ext-").unwrap();
+        let d = repo.join("t/grp/X1_ext");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("probe.rs"), "").unwrap();
+        std::fs::write(d.join("test.yaml"), "id: ext\ngroup: grp\nrunner: probe.rs\ncosts: free\nmuted: \"#848: unit\"\n").unwrap();
+        // base's own roots find nothing here; the harness's roots find the one test
+        assert!(suite::load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap().is_empty());
+        let roots = vec!["t".to_string()];
+        let found = crate::probe_registry::discover(&repo, &roots);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "t/grp/X1_ext");
+        assert!(crate::probe_registry::source(&found).contains("(\"t/grp/X1_ext\", &probe_0::PROBE),"));
+        let build = ["sh", "-c", "mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k"].map(String::from).to_vec();
+        let h = crate::Harness::product(
+            repo.clone(),
+            repo.join("e2e"),
+            roots,
+            artifacts::Kernel::Product { build: build.clone(), bin: PathBuf::from("out/k") },
+        );
+        assert_eq!(h.backends, crate::crate_root().join("backends"), "base's plug configs: nothing copied");
+        let all = suite::load(&h.repo, &h.test_roots).unwrap();
+        assert_eq!((all.len(), all[0].rel.as_str()), (1, "t/grp/X1_ext"));
+        assert!(check_registry(&all, REG_EXT).is_empty());
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(main(&h, &s(&["--only-free", "--list"]), REG_EXT).await, 0);
+        assert_eq!(main(&h, &s(&["--only-free", "--list"]), REG_OK).await, 1, "a registry that is not this tree's is refused");
+        // a run: the muted test is skipped, nothing is built, the logs land under the harness's own dir
+        assert_eq!(main(&h, &s(&["--only-free", "--lanes", "999"]), REG_EXT).await, 0);
+        assert!(!repo.join("out/k").exists(), "a muted-only run builds no kernel");
+        let runs: Vec<PathBuf> = std::fs::read_dir(repo.join("e2e/runs")).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(std::fs::read_to_string(runs[0].join("SUMMARY.txt")).unwrap(), "skip\tgrp.ext\tmuted #848: unit\n");
+        // the product kernel: none until its one build, then the binary every probe spawns
+        assert!(artifacts::product_bin(&repo, Path::new("out/k")).is_err());
+        let built = artifacts::build_product(&repo, &build, Path::new("out/k")).unwrap();
+        assert_eq!(built, oslayer::exe(&repo.join("out/k")));
+        assert_eq!(artifacts::product_bin(&repo, Path::new("out/k")).unwrap(), built);
+        assert!(artifacts::build_product(&repo, &[], Path::new("out/k")).is_err());
+        assert!(artifacts::build_product(&repo, &s(&["sh", "-c", "exit 3"]), Path::new("out/k")).unwrap_err().to_string().contains("failed"));
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    /// A PRODUCT KERNEL THROUGH THE RUN (#848): the launcher's staging builds it ONCE
+    /// when an unmuted picked test spawns a kernel, none for a muted-only or kernel-less
+    /// selection, and every probe's kernel ([`artifacts::kernel_bin`]) is that binary.
+    #[tokio::test]
+    async fn a_product_kernel_is_built_once_for_its_kernel_cells() {
+        let repo = oslayer::mkdtemp("e2e-unit-kern-").unwrap();
+        for (id, extra) in [("muted", "runtimes: [rust]\nmuted: \"#848: unit\"\n"), ("bare", ""), ("k1", "runtimes: [rust]\n"), ("k2", "runtimes: [rust]\n")] {
+            let d = repo.join("t/grp").join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("test.yaml"), format!("id: {id}\ngroup: grp\nrunner: probe.rs\ncosts: free\n{extra}")).unwrap();
+        }
+        let all = suite::load(&repo, &["t".to_string()]).unwrap();
+        let pick = |ids: &[&str]| all.iter().filter(|t| ids.iter().any(|i| t.id.starts_with(i))).cloned().collect::<Vec<_>>();
+        // each build appends a line to `builds`
+        let build = ["sh", "-c", "echo b >> builds && mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k"].map(String::from).to_vec();
+        let kernel = artifacts::Kernel::Product { build, bin: PathBuf::from("out/k") };
+        let builds = || std::fs::read_to_string(repo.join("builds")).unwrap_or_default().lines().count();
+        assert!(artifacts::kernel_bin(&kernel, &repo, "rust").is_err(), "no kernel before its build");
+        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted"])).await.unwrap());
+        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted", "bare"])).await.unwrap(), "a kernel-less test needs no build");
+        assert_eq!(builds(), 0);
+        assert!(stage_kernels(&kernel, &repo, &pick(&["muted", "bare", "k1", "k2"])).await.unwrap());
+        assert_eq!(builds(), 1, "two kernel cells, one build");
+        let bin = artifacts::kernel_bin(&kernel, &repo, "rust").unwrap();
+        assert_eq!(bin, oslayer::exe(&repo.join("out/k")));
+        assert!(bin.is_file());
+        std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    /// The binary sets its harness once, first; a second set (or one after a read) is refused.
+    #[test]
+    fn the_harness_is_set_once() {
+        let h = crate::harness();
+        assert_eq!(h.kernel, artifacts::Kernel::Packaged);
+        assert_eq!(h.test_roots, crate::probe_registry::BASE_ROOTS.map(String::from).to_vec());
+        assert_eq!((crate::repo_root(), crate::e2e_root()), (h.repo.clone(), h.e2e.clone()));
+        assert!(crate::init(crate::Harness::base()).is_err());
     }
 }

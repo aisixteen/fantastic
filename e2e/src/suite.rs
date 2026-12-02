@@ -8,8 +8,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The test roots, repo-relative: the kernel suite's own, the CLI's and the kiosk's.
-pub const ROOTS: [&str; 3] = ["e2e/tests", "src/tui/e2e/tests", "kiosk/e2e/tests"];
 /// The runner a ported test declares.
 pub const RUST_RUNNER: &str = "probe.rs";
 /// The think budget every test runs with — the suite's ONE constant: `ai::backends`
@@ -188,15 +186,16 @@ pub fn check_muted(tests: &[TestCase]) -> Vec<String> {
         .collect()
 }
 
-/// Every test dir under the roots that declares `runner: probe.rs`, crossed with
-/// its runtimes.
+/// Every test dir under `roots` (repo-relative: a harness's
+/// [`crate::Harness::test_roots`]) that declares `runner: probe.rs`, crossed with its
+/// runtimes.
 ///
 /// # Errors
 /// A `test.yaml` that is not YAML, or one with no `id` or `group`.
-pub fn load(repo: &Path) -> crate::Result<Vec<TestCase>> {
+pub fn load<S: AsRef<str>>(repo: &Path, roots: &[S]) -> crate::Result<Vec<TestCase>> {
     let mut files = Vec::new();
-    for root in ROOTS {
-        for group in sorted_dirs(&repo.join(root)) {
+    for root in roots {
+        for group in sorted_dirs(&repo.join(root.as_ref())) {
             for test in sorted_dirs(&group) {
                 if test.join("test.yaml").is_file() {
                     files.push(test.join("test.yaml"));
@@ -351,12 +350,12 @@ mod tests {
         let d = repo.join("e2e/tests/kernel/E1_x");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\ncosts: free\nruntimes: [rust]\n").unwrap();
-        let t = load(&repo).unwrap();
+        let t = load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap();
         assert_eq!((t.len(), t[0].id.as_str(), t[0].rel.as_str()), (1, "x:rust", "e2e/tests/kernel/E1_x"));
         std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\nselftest: {runner: selftest.py}\n").unwrap();
-        assert!(load(&repo).unwrap_err().to_string().contains("declares `selftest`"));
+        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap_err().to_string().contains("declares `selftest`"));
         std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\n").unwrap();
-        assert!(load(&repo).unwrap_err().to_string().contains("every test declares"));
+        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap_err().to_string().contains("every test declares"));
         std::fs::remove_dir_all(&repo).unwrap();
     }
 

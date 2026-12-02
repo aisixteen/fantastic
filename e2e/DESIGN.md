@@ -11,6 +11,28 @@
 - `build.rs` registers every `<root>/<group>/<id>/probe.rs` by its directory, for the
   roots `e2e/tests`, `src/tui/e2e/tests` and `kiosk/e2e/tests`. Adding a test is still adding a directory.
 
+## Another repo's harness (#848)
+
+A product over base's kernel (fantastic_team) runs its suite with this lib, copying nothing:
+
+- its `build.rs` (`fantastic-e2e` as a build-dependency) calls
+  `fantastic_e2e::probe_registry::write(&repo, &["e2e/tests"])`, and its `main.rs`
+  `include!`s `$OUT_DIR/probes.rs` as base's does;
+- its `main` first calls `fantastic_e2e::init(Harness::product(repo, e2e_dir, test_roots,
+  Kernel::Product { build, bin }))`, then `fantastic_e2e::runner::entry(&argv, PROBES)`;
+- `entry` also serves `probe <test dir>` and `meter …` (the two subcommands the launcher
+  spawns), so the binary's `main` is `init` + `entry` and nothing else;
+- the build-dependency compiles the whole `fantastic-e2e` lib once more for the build
+  script (a release build's `build-override` profile differs, so it is not shared) —
+  the accepted cost of the generator living in the lib; `probe_registry.rs` itself is
+  std-only;
+- the launcher runs `build` in the repo ONCE per run (when an unmuted picked test is a
+  runtime cell, i.e. spawns a kernel), and every probe's
+  `host::ensure_runtime` spawns `bin`; logs go to `<e2e_dir>/runs/<stamp>/`; the plug
+  configs are base's `backends/` unless `Harness::backends` is set.
+
+Base's own binary sets `Harness::base()`: base's repo, its three roots, the packaged kernel.
+
 ## Workspace placement
 
 `e2e/Cargo.toml` is its own workspace, with its own `Cargo.lock`, and has **no path

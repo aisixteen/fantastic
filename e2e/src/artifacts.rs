@@ -22,6 +22,58 @@ use std::time::SystemTime;
 /// Where staged artifacts live (repo-relative). Wipe-and-rebuild safe.
 pub const DIST: &str = "e2e/dist";
 
+/// How a run stages the kernel under test ([`crate::Harness::kernel`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kernel {
+    /// Base's: `scripts/build/<runtime>.sh` → its tarball → `e2e/dist/<runtime>/fantastic_kernel`
+    /// ([`stage`]), `E2E_ARTIFACTS` honoured.
+    Packaged,
+    /// A product's binary: `build` (argv, run in the repo) ONCE PER RUN by the launcher
+    /// ([`build_product`]), then `bin` (repo-relative or absolute; `.exe` added on
+    /// Windows) is the kernel every probe spawns.
+    Product {
+        /// The build command, e.g. `["cargo", "build", "--bin", "fantastic_team"]`.
+        build: Vec<String>,
+        /// The binary it leaves, e.g. `target/debug/fantastic_team`.
+        bin: PathBuf,
+    },
+}
+
+/// The kernel binary for runtime `name` under `kernel`: base's staged artifact, or the
+/// product binary the launcher built.
+///
+/// # Errors
+/// A failed staging, or a product binary not built yet.
+pub fn kernel_bin(kernel: &Kernel, repo: &Path, name: &str) -> crate::Result<PathBuf> {
+    match kernel {
+        Kernel::Packaged => stage(repo, name),
+        Kernel::Product { bin, .. } => product_bin(repo, bin),
+    }
+}
+
+/// The product binary `bin` in `repo`, as built.
+///
+/// # Errors
+/// No binary there: the launcher builds it once per run, before any probe.
+pub fn product_bin(repo: &Path, bin: &Path) -> crate::Result<PathBuf> {
+    let p = oslayer::exe(&repo.join(bin));
+    if p.is_file() {
+        Ok(p)
+    } else {
+        Err(format!("no kernel binary at {} (the launcher builds it once per run)", p.display()).into())
+    }
+}
+
+/// THE ONE BUILD OF A PRODUCT KERNEL PER RUN: `build` in `repo`, then the binary.
+///
+/// # Errors
+/// An empty command, a failed build (its output's tail), or no binary after it.
+pub fn build_product(repo: &Path, build: &[String], bin: &Path) -> crate::Result<PathBuf> {
+    let (prog, args) = build.split_first().ok_or("the product kernel's build command is empty")?;
+    run(Command::new(prog).args(args).current_dir(repo), &build.join(" "))?;
+    product_bin(repo, bin)
+}
+
 /// The build profile of the kernels under test.
 #[must_use]
 pub fn profile() -> String {
