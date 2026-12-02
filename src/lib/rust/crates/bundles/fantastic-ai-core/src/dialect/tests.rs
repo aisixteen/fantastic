@@ -93,3 +93,67 @@ fn every_dialect_round_trips_its_own_text() {
     }
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// One stored turn: what history keeps (our calls, never a dialect's text).
+enum Turn {
+    User(String),
+    Model(Vec<Call>),
+}
+
+/// The context a model of `model` is sent: every turn rendered in its dialect.
+fn context(model: &str, turns: &[Turn]) -> String {
+    let d = for_model(model);
+    turns
+        .iter()
+        .map(|t| match t {
+            Turn::User(s) => format!("[user]{s}"),
+            Turn::Model(calls) => format!("[model]{}", (d.render)(calls).expect("renders")),
+        })
+        .collect()
+}
+
+/// A model of `model` answers with `calls`: it writes them in its own dialect, the reply is
+/// parsed, and history stores what came back.
+fn answer(model: &str, calls: &[Call]) -> Turn {
+    let d = for_model(model);
+    let text = (d.render)(calls).expect("renders");
+    let (_, got) = (d.parse)(&text).expect("parses");
+    assert_eq!(got, calls, "{model}: the reply parses to the calls it was written from");
+    Turn::Model(got)
+}
+
+/// THE CACHE: the model changes mid-chat (Claude → Qwen → Claude, and the other ways) while
+/// turns keep being added. Back on a model, the context it was sent before is a byte-identical
+/// prefix of the one it is sent now, so its provider's prompt cache still hits.
+#[test]
+fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
+    let calls: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
+    for seq in [
+        ["claude-sonnet-5-5", "qwen3.8-flash-next-iq3_s", "claude-sonnet-5-5"],
+        ["qwen3.8-flash-next-iq3_s", "claude-sonnet-5-5", "qwen3.8-flash-next-iq3_s"],
+        ["gemma-4-27b-it", "glm-4.7", "gemma-4-27b-it"],
+        ["deepseek-v3.1", "claude-sonnet-5-5", "deepseek-v3.1"],
+    ] {
+        let mut turns: Vec<Turn> = vec![];
+        let mut seen: Vec<(&str, String)> = vec![];
+        for (step, model) in seq.iter().enumerate() {
+            // this model's stretch: a few user turns and answers, each with calls
+            for k in 0..3 {
+                let i = (step * 3 + k) % calls.len();
+                turns.push(Turn::User(format!("step {step} turn {k}")));
+                turns.push(answer(model, &calls[i]));
+                let now = context(model, &turns);
+                for (m, before) in &seen {
+                    if m == model {
+                        assert!(now.starts_with(before.as_str()), "{seq:?}: {model}'s context changed under its cache at step {step}");
+                    }
+                }
+                seen.push((model, now));
+            }
+        }
+        // every model in the chat, rendered again now, still extends what it was sent
+        for (m, before) in &seen {
+            assert!(context(m, &turns).starts_with(before.as_str()), "{seq:?}: {m}");
+        }
+    }
+}
