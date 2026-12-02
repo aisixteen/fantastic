@@ -395,6 +395,7 @@ pub async fn run_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, task: &str
         if std::fs::read_to_string(&p).is_ok_and(|t| !t.trim().is_empty()) {
             break;
         }
+        // NO EVENT: the detached write lands on disk with no notice to the run
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let body = std::fs::read_to_string(&p).unwrap_or_default();
@@ -769,6 +770,7 @@ async fn human_send(k: &HostKernel, aid: &str, text: &str, client_id: &str) -> R
 pub fn send_later<'a>(k: &'a HostKernel, aid: &str, text: &str, delay: f64, client_id: Option<&str>) -> Pending<'a> {
     let (aid_s, text, client) = (aid.to_string(), text.to_string(), client_id.unwrap_or(aid).to_string());
     pending(aid, async move {
+        // NOT A WAIT: the human sends mid-run after `delay` (the scenario's subject: two interleaved chains)
         tokio::time::sleep(Duration::from_secs_f64(delay)).await;
         human_send(k, &aid_s, &text, &client).await
     })
@@ -791,6 +793,7 @@ where
             if ready().await? {
                 break;
             }
+            // NO EVENT: `ready` reads kernel state with no push to the run
             tokio::time::sleep(Duration::from_secs_f64(poll)).await;
         }
         human_send(k, &aid_s, &text, &aid_s).await

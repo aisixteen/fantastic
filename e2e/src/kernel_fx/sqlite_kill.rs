@@ -30,13 +30,19 @@ pub fn make_memory_durable(work: &Path) -> Result<()> {
 /// to be gone; true when it is.
 pub async fn kill_group_and_wait(hk: &HostKernel) -> bool {
     let Some(pid) = hk.pid() else { return false };
+    // the exit is a SIGCHLD (the kernel is this process's child): the wait moves on it;
+    // 10 s is the guard
+    let mut exits = oslayer::ChildExits::arm();
     oslayer::kill_group(pid);
     let end = tokio::time::Instant::now() + Duration::from_secs(10);
-    while tokio::time::Instant::now() < end {
+    loop {
         if oslayer::reaped(pid) {
             return true;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = tokio::time::Instant::now();
+        if now >= end {
+            return oslayer::reaped(pid);
+        }
+        exits.next(end - now).await;
     }
-    oslayer::reaped(pid)
 }

@@ -717,10 +717,9 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     .await?;
     c.need(out["accepted"] == true, format!("the send is accepted: {}", sh(&out)));
     passes_at_least(m, script.len(), Duration::from_secs(90)).await;
-    let end = tokio::time::Instant::now() + Duration::from_secs(60);
-    while tokio::time::Instant::now() < end && served.lock().expect("served").len() < script.len() {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    // the responder files each answer before the mock records the pass: the mock's own
+    // arrival event wakes this read (60 s is the guard)
+    m.until(|_| served.lock().expect("served").len() >= script.len(), Duration::from_secs(60)).await;
     c.need(idle(k, &[AID], Duration::from_secs(60)).await?, "the chain settles (no AI task left in `ps`)");
     let passes: Vec<Value> = served.lock().expect("served").clone();
     for (i, t) in m.passes().iter().enumerate() {

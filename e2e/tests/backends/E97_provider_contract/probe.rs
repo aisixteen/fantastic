@@ -183,6 +183,7 @@ async fn steps(k: &HostKernel, bk: &Backend, work: &std::path::Path) -> Result<O
     // token already on the wire gets half a second to land)
     tokio::time::sleep(Duration::from_millis(500)).await;
     let settled = spy_c.of("token").len();
+    // (the ABSENCE window itself: no event says no token came)
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let late = spy_c.of("token").len() - settled;
     check(c, "ai_cancel: the token stream stopped", streaming && late == 0, &format!("{late} tokens after cancel"));

@@ -4,7 +4,7 @@
 //! `kill_on_drop`; dropping it signals the whole group and waits for nothing.
 
 use crate::oslayer;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::process::{Child, Command};
 
 /// A spawned group leader.
@@ -46,15 +46,16 @@ impl Proc {
 
     /// Wait up to `secs` for it to exit: its code, or `None`.
     pub async fn wait(&mut self, secs: f64) -> Option<i32> {
-        let end = Instant::now() + Duration::from_secs_f64(secs);
-        loop {
-            if let Some(c) = self.exited() {
-                return Some(c);
+        if let Some(c) = self.exited() {
+            return Some(c);
+        }
+        // the exit is the event: the runtime's own wait on the child; `secs` is the guard
+        match tokio::time::timeout(Duration::from_secs_f64(secs), self.child.wait()).await {
+            Ok(Ok(st)) => {
+                self.gone = true;
+                Some(crate::mcp::client::exit_code(st))
             }
-            if Instant::now() >= end {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            _ => self.exited(),
         }
     }
 
@@ -102,6 +103,7 @@ mod tests {
             if !oslayer::pid_alive(pid) {
                 return;
             }
+            // NO EVENT: the dropped guard's leader is reaped by the runtime, not by this test
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("the group leader outlived its guard");

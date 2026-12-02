@@ -168,6 +168,7 @@ pub async fn record(rig: &Rig, agent_id: &str, secs: f64) -> Value {
         if let Some(rec) = rig.host_record(agent_id) {
             return rec;
         }
+        // NO EVENT: the record lands on disk with no notice to the run
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     json!({})

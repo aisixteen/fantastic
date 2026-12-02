@@ -89,6 +89,7 @@ async fn gone(pid: &Value) -> bool {
         if !alive(pid) {
             return true;
         }
+        // NO EVENT: the pid is the kernel's child, not this probe's (no SIGCHLD here)
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     false

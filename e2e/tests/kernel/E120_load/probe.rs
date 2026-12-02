@@ -246,17 +246,21 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
     c.need(out["accepted"] == true, format!("the send is acked: {}", short(&out, 160)));
 
     let end = t_sent + Duration::from_secs_f64(BOUND_BATCH_500 * 2.0);
-    while Instant::now() < end {
+    // the pass carrying every reply is the MOCK'S arrival (its event); then the chain's
+    // end in `ps`, which pushes nothing (NO EVENT: read on a 20 ms grain)
+    let replied = |m: &Mock| {
         let ps = m.passes();
-        if ps.len() >= 2 {
+        ps.len() >= 2 && {
             let mut last = read_replies(&ps[ps.len() - 1]);
             last.sort();
             last.dedup();
-            if last == batch && truthy(&json!(hk.quiet(&[AI]).await?)) {
-                break;
-            }
+            last == batch
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    if m.until(replied, end.saturating_duration_since(Instant::now())).await {
+        while Instant::now() < end && !truthy(&json!(hk.quiet(&[AI]).await?)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
     let batch_500 = t_sent.elapsed().as_secs_f64();
     nums.insert("batch_500".into(), json!(batch_500));

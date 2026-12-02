@@ -48,6 +48,7 @@ impl Headless {
             if status == 200 {
                 break;
             }
+            // NO EVENT: the headless host serves its page with no notice to the run; a refused GET is the only read
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         Ok((host, status, body))

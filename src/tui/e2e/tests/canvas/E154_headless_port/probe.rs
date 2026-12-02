@@ -54,6 +54,7 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
                     return Ok((Some(port), true));
                 }
             }
+            // NO EVENT: the headless host serves its page with no notice to the run; a refused GET is the only read
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         Ok((want.or_else(|| recorded(web)), false))

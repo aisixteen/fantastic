@@ -20,6 +20,8 @@ pub async fn emit_state(port: u16, target: &str, state: &Value) -> crate::Result
         .await
         .map_err(|_| "emit: no upgrade in 30 s")??;
     ws.send(Message::Text(json!({"type": "emit", "target": target, "payload": {"type": "state", "state": state}}).to_string())).await?;
+    // NO EVENT: an `emit` is fire-and-forget (no ack); the beat lets it leave before the
+    // close (a close first can drop it)
     tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = ws.close(None).await;
     Ok(())

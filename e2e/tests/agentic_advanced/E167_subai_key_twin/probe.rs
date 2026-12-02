@@ -113,6 +113,7 @@ async fn build(hk: &HostKernel, b: &Mock, c: &mut Checks, script: &[String]) -> 
     // asked for and nothing of the twin runs
     passes_at_least(b, start + script.len(), Duration::from_secs(90)).await;
     c.need(idle(hk, &[AI, SUB_AI], Duration::from_secs(90)).await?, "the builder's chain settles");
+    // an ABSENCE window: no event says nothing more came, so a short beat is the check
     tokio::time::sleep(Duration::from_millis(500)).await;
     c.need(
         b.pass_count() - start == script.len(),

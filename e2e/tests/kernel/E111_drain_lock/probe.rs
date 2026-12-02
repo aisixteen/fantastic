@@ -171,14 +171,17 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks, stray: &mut Vec<s
     stray.push(oslayer::group_std(&mut cmd).spawn()?);
     let second = stray.last_mut().expect("just pushed");
     let end = tokio::time::Instant::now() + Duration::from_secs(30);
+    // the exit is a SIGCHLD: the wait moves on it; 30 s is the guard
+    let mut exits = oslayer::ChildExits::arm();
     let rc = loop {
         if let Some(st) = second.try_wait()? {
             break Some(st.code().unwrap_or(-1));
         }
-        if tokio::time::Instant::now() >= end {
+        let now = tokio::time::Instant::now();
+        if now >= end {
             break None;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        exits.next(end - now).await;
     };
     let said = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).to_string();
     let _ = std::fs::remove_file(&log);

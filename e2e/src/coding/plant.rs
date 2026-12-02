@@ -139,6 +139,7 @@ async fn guid_of(work: &std::path::Path) -> Option<String> {
         if g.is_some() {
             return g;
         }
+        // NO EVENT: the root record lands on disk with no notice to the run
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     None

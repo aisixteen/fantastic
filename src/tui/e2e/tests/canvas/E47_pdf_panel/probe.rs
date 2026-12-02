@@ -48,6 +48,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
         quiet,
     )
     .await?;
+    // NO EVENT: the pdf frame loads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let embeds = rp
         .js("[...document.querySelectorAll('.agent-frame iframe')].flatMap(f=>{try{return [...f.contentDocument.querySelectorAll('iframe,embed,object')].map(e=>e.src||e.data||'')}catch(e){return []}})")

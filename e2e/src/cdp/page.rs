@@ -440,6 +440,7 @@ impl Page {
             if self.js_true(expr).await? {
                 return Ok(true);
             }
+            // NO EVENT: CDP has no event for an arbitrary expression turning true; it is read on this grain
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         if expr.trim() == "false" || timeout < 1.0 {
@@ -479,6 +480,7 @@ impl Page {
             if why.is_empty() && self.until(&loaded, 15.0).await? {
                 return Ok(());
             }
+            // NO EVENT: a refused open is retried after a beat (the page's server shows no readiness)
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         Err(format!("the page never loaded {url}: {}", if why.is_empty() { "not at its origin" } else { &why }).into())
@@ -597,6 +599,7 @@ pub async fn attach(chrome: &mut Chrome, timeout: Duration) -> crate::Result<Pag
             chrome.check(&why)?;
             return Err(chrome.evidence(&format!("Chrome on port {}: not attached in {:.0} s", chrome.port, timeout.as_secs_f64()), Some(&why)).into());
         }
+        // NO EVENT: Chrome lists a new target with no event to an unattached client
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
@@ -770,6 +773,7 @@ mod http_tests {
             let mut b = [0u8; 1024];
             let _ = s.read(&mut b).await.unwrap();
             s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type:application/json\r\nContent-Length:7\r\n\r\n[{\"a\":1").await.unwrap();
+            // NOT A WAIT: the test server holds the socket open (the subject: a reply that never ends)
             tokio::time::sleep(Duration::from_secs(30)).await; // never closes
         });
         let t = std::time::Instant::now();

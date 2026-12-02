@@ -66,6 +66,8 @@ struct Seen {
 /// watches (a dropped socket reads as end-of-stream, not as an error).
 struct Watch {
     state: Arc<Mutex<Seen>>,
+    /// Woken on each change of `state` (ready, an event, an error): the waits move on it.
+    woke: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -89,7 +91,8 @@ impl Watch {
 
     fn from_connect(aid: String, connect: impl Future<Output = std::result::Result<Events, String>> + Send + 'static) -> Self {
         let state = Arc::new(Mutex::new(Seen::default()));
-        let st = state.clone();
+        let woke = Arc::new(tokio::sync::Notify::new());
+        let (st, wk) = (state.clone(), woke.clone());
         let task = tokio::spawn(async move {
             let mut stream = match connect.await {
                 Ok(s) => s,
@@ -97,37 +100,50 @@ impl Watch {
                     let mut g = st.lock().expect("watch");
                     g.error = Some(e);
                     g.ready = true;
+                    drop(g);
+                    wk.notify_waiters();
                     return;
                 }
             };
             st.lock().expect("watch").ready = true;
+            wk.notify_waiters();
             while let Some(item) = stream.next().await {
                 let mut g = st.lock().expect("watch");
                 match item {
                     Ok(ev) => g.events.push(ev),
                     Err(e) => {
                         g.error = Some(e);
+                        drop(g);
+                        wk.notify_waiters();
                         return;
                     }
                 }
+                drop(g);
+                wk.notify_waiters();
             }
             st.lock().expect("watch").error = Some(format!("ws watch of {aid} ended: the socket closed"));
+            wk.notify_waiters();
         });
-        Self { state, task }
+        Self { state, woke, task }
     }
 
     async fn ready_or_raise(&self) -> Result<()> {
         let end = tokio::time::Instant::now() + Duration::from_secs(60);
-        while tokio::time::Instant::now() < end {
+        loop {
+            // ARMED BEFORE THE READ: a change between the read and the wait still wakes it
+            let woke = self.woke.notified();
+            tokio::pin!(woke);
+            woke.as_mut().enable();
             {
                 let g = self.state.lock().expect("watch");
                 if g.ready {
                     return g.error.clone().map_or(Ok(()), |e| Err(e.into()));
                 }
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            if tokio::time::timeout_at(end, woke).await.is_err() {
+                return Err("the ws watch did not connect in 60 s".into());
+            }
         }
-        Err("the ws watch did not connect in 60 s".into())
     }
 
     fn events(&self) -> Result<Vec<Value>> {
@@ -144,6 +160,10 @@ impl Watch {
     async fn wait_count(&self, pred: impl Fn(&Value) -> bool, n: usize, timeout: Duration) -> Result<bool> {
         let end = tokio::time::Instant::now() + timeout;
         loop {
+            // ARMED BEFORE THE READ: an event filed between the read and the wait still wakes it
+            let woke = self.woke.notified();
+            tokio::pin!(woke);
+            woke.as_mut().enable();
             {
                 let g = self.state.lock().expect("watch");
                 if g.events.iter().filter(|e| pred(e)).count() >= n {
@@ -153,10 +173,9 @@ impl Watch {
                     return Err(e.clone().into());
                 }
             }
-            if tokio::time::Instant::now() >= end {
+            if tokio::time::timeout_at(end, woke).await.is_err() {
                 return Ok(false);
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 

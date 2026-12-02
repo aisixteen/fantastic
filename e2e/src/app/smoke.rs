@@ -221,15 +221,18 @@ async fn steps(root: &Path, command: &[String], launched: &mut Proc, started: &m
         until("the run file removed", || async { Ok((!run_file.exists()).then_some(())) }, 20.0).await?;
     }
     let end = std::time::Instant::now() + Duration::from_secs(20);
+    // the exit is a SIGCHLD: the wait moves on it; 20 s is the guard
+    let mut exits = crate::oslayer::ChildExits::arm();
     let code = loop {
         let exited = launched.borrow_mut().exited();
         if let Some(c) = exited {
             break c;
         }
-        if std::time::Instant::now() >= end {
+        let now = std::time::Instant::now();
+        if now >= end {
             return Err(format!("the launch command {} outlived the app by 20 s", command[0]).into());
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        exits.next(end - now).await;
     };
     say(&format!("   the launch command exited {code}"));
 

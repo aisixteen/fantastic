@@ -15,6 +15,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>)> {
     let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, "Make the canvas background a slow blue gradient.", total, quiet).await?;
+    // NO EVENT: the scene's console logs arrive with no mark of the last one
     tokio::time::sleep(Duration::from_secs(2)).await;
     let logs = rp.logs();
     rig.close_page(rp).await?;

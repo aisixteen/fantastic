@@ -170,8 +170,6 @@ async fn run_case(env: &Env, case: &Case) -> Result<Ran> {
     opts.unattended = case.unattended;
     opts.cycles = 3;
     opts.poll = 0.5;
-    opts.step = 1.0;
-    opts.settle = 1.0;
     if case.graph {
         opts.task = subai::task() + &subai::graph_extra();
         opts.wire_builder = Some(subai::key_wiring);

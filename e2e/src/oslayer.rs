@@ -118,6 +118,49 @@ pub fn kill_group(pid: u32) {
     }
 }
 
+/// A CHILD-EXIT WAKE: armed BEFORE a child's `try_wait`, [`ChildExits::next`] returns on
+/// the next SIGCHLD (a child of this process ended) — the exit is the event, never a
+/// poll. One armed before the check keeps a signal that lands between the check and the
+/// wait. The bound is only the failure guard.
+pub struct ChildExits {
+    #[cfg(unix)]
+    sig: Option<tokio::signal::unix::Signal>,
+}
+
+impl ChildExits {
+    /// Arm the wake (a Tokio runtime with its signal driver is needed on POSIX; without
+    /// one the wake is the guard alone).
+    #[must_use]
+    pub fn arm() -> Self {
+        #[cfg(unix)]
+        {
+            Self { sig: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok() }
+        }
+        #[cfg(windows)]
+        {
+            Self {}
+        }
+    }
+
+    /// The next child exit, at most `bound`.
+    pub async fn next(&mut self, bound: std::time::Duration) {
+        #[cfg(unix)]
+        {
+            match self.sig.as_mut() {
+                Some(s) => {
+                    let _ = tokio::time::timeout(bound, s.recv()).await;
+                }
+                None => tokio::time::sleep(bound).await,
+            }
+        }
+        #[cfg(windows)]
+        {
+            // NO EVENT: Windows has no SIGCHLD; the exit is read on this grain
+            tokio::time::sleep(bound.min(std::time::Duration::from_millis(50))).await;
+        }
+    }
+}
+
 /// Is process `pid` alive (ours or not)?
 #[must_use]
 pub fn pid_alive(pid: u32) -> bool {
@@ -375,6 +418,7 @@ pub fn for_os(value: &serde_json::Value) -> serde_json::Value {
 pub fn read_text(path: &Path) -> std::io::Result<String> {
     for _ in 0..100 {
         match std::fs::read_to_string(path) {
+            // NO EVENT: a Windows sharing violation clears with no notice; the read is retried
             Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => std::thread::sleep(std::time::Duration::from_millis(20)),
             r => return r,
         }
@@ -541,6 +585,7 @@ mod tests {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !reaped(z.id()) {
             assert!(std::time::Instant::now() < end, "never reaped");
+            // NO EVENT: this test reads `reaped` itself, the subject, on its grain
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(z.wait().is_err(), "already reaped: nothing left to wait for");

@@ -212,6 +212,9 @@ pub(crate) struct Inner {
     created: u64,
     request_id: String,
     state: Mutex<State>,
+    /// Woken on every request that arrives and every answer recorded: a wait on the
+    /// mock's log moves the moment it changes, never on a poll.
+    landed: tokio::sync::Notify,
 }
 
 /// What a pass answers: the content type and the frames.
@@ -255,6 +258,7 @@ impl Mock {
             created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
             request_id: format!("req_mock{}", hex(16)),
             state: Mutex::new(State { prompt_tokens: 100, ..State::default() }),
+            landed: tokio::sync::Notify::new(),
         });
         let i2 = inner.clone();
         let server = Server::start(None, move |req, conn| -> Handled {
@@ -433,6 +437,26 @@ impl Mock {
         self.st().requests.iter().filter(|r| r.kind == Kind::Pass).count()
     }
 
+    /// Wait (bounded) until `pred` holds over this mock: re-read the moment a request
+    /// arrives or an answer is recorded. `bound` is the failure guard, never the
+    /// normal path. The last read's verdict.
+    pub async fn until(&self, pred: impl Fn(&Self) -> bool, bound: std::time::Duration) -> bool {
+        let end = tokio::time::Instant::now() + bound;
+        loop {
+            // ARMED BEFORE THE READ: a request landing between the read and the wait
+            // still wakes it
+            let landed = self.inner.landed.notified();
+            tokio::pin!(landed);
+            landed.as_mut().enable();
+            if pred(self) {
+                return true;
+            }
+            if tokio::time::timeout_at(end, landed).await.is_err() {
+                return pred(self);
+            }
+        }
+    }
+
     /// How many POSTs have arrived (a pass is counted when it arrives, held or not).
     #[must_use]
     pub fn posts(&self) -> usize {
@@ -606,6 +630,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         });
         (st.requests.len() - 1, st.key.clone())
     };
+    i.landed.notify_waiters();
     let done = |status: u16, kind: Kind| {
         let mut st = i.state.lock().expect("mock state");
         // `clear()` may have emptied the log meanwhile: a late answer is not recorded
@@ -613,6 +638,8 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
             e.answered = status;
             e.kind = kind;
         }
+        drop(st);
+        i.landed.notify_waiters();
     };
     let extra = extra_headers(i);
     if want.is_some() && key != want {
@@ -643,7 +670,11 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         let _ = conn.json(404, &json!({"error": format!("mock: no route {}", req.path)}), &extra).await;
         return;
     }
-    tokio::time::sleep(i.opts.pace).await;
+    // NOT A WAIT: the mock PLAYS a model's think time (`Opts::pace`, zero by default),
+    // the scenario's subject
+    if !i.opts.pace.is_zero() {
+        tokio::time::sleep(i.opts.pace).await;
+    }
     if let Some((status, ebody)) = take_error(i) {
         done(status, Kind::Pass);
         let b = ebody.unwrap_or_else(|| error_body(i, status, &format!("mock: HTTP {status}")));
@@ -668,6 +699,7 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     }
     let (p, c) = usage(i, &text);
     if !plan.stall.is_zero() {
+        // NOT A WAIT: the planned stall before the first byte is the scenario's subject
         tokio::time::sleep(plan.stall).await;
     }
     let wire = on_pass(i, &reqbody, &text, p, c, plan);
@@ -677,10 +709,14 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     for (n, chunk) in wire.chunks.into_iter().enumerate() {
         if let Some((at, hold)) = wire.pause_at {
             if n == at {
+                // NOT A WAIT: the planned mid-stream pause is the scenario's subject
                 tokio::time::sleep(hold).await;
             }
         }
-        tokio::time::sleep(i.opts.gap).await;
+        if !i.opts.gap.is_zero() {
+            // NOT A WAIT: a SLOW STREAM's frame gap (`Opts::gap`) is the scenario's subject
+            tokio::time::sleep(i.opts.gap).await;
+        }
         if conn.write(&chunk).await.is_err() {
             return;
         }

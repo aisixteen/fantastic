@@ -221,6 +221,7 @@ mod tests {
         let d = oslayer::mkdtemp("e2e-unit-art-").unwrap();
         std::fs::create_dir_all(d.join("src/target")).unwrap();
         std::fs::write(d.join("src/a.rs"), "x").unwrap();
+        // NO EVENT: two writes need distinct mtimes; the beat is the file system's clock grain
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(d.join("src/target/b"), "x").unwrap();
         let newest = newest_source(&d, &["src"]);

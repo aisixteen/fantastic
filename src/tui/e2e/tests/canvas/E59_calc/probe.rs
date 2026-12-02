@@ -369,6 +369,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     let sampler = tokio::spawn(async move {
         let t0 = std::time::Instant::now();
         loop {
+            // NO EVENT: the fleet SAMPLE is taken on its period (the subject: a census over time)
             tokio::time::sleep(Duration::from_secs(30)).await;
             // the ack, then the result from the session's settle notification (#795)
             let ags = result_of(&state, "kernel", json!({"type": "list_agents", "limit": 200}), 30.0).await;
@@ -387,6 +388,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     let asked = ask(rig, &rp, 250, 300, ASK, total, quiet).await;
     sampler.abort();
     let (done, said) = asked?;
+    // NO EVENT: the made panel's frame loads with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut clicked = Vec::new();
     for fn_ in FNS {
@@ -395,6 +397,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     let mut got = Map::new();
     for _ in 0..30 {
         // every output settled (each is one short process)
+        // NO EVENT: each output is a short process whose value shows in a frame, which marks nothing
         tokio::time::sleep(Duration::from_millis(500)).await;
         got = ui_values(&rp).await?;
         if !got.is_empty() && got.values().all(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "…")) {

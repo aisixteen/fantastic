@@ -133,6 +133,7 @@ async fn run(hk: &HostKernel, m: &Mock, c: &mut Checks, aid: &str, label: &str, 
     c.need(!truthy(&out["error"]), format!("{label}: the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, want, B90).await;
     c.need(idle(hk, &[aid], B90).await?, format!("{label}: the chain settles"));
+    // an ABSENCE window: no event says nothing more came, so a short beat is the check
     tokio::time::sleep(Duration::from_millis(500)).await;
     let passes = m.passes();
     c.need(passes.len() == want, format!("{label}: {want} requests: {}", passes.len()));

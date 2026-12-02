@@ -281,7 +281,23 @@ where
 {
     let mut ws = ws_connect(sys_port, "/user/ws", SYSTEM_FORWARD, None, None).await.map_err(|e| fail!("watch {src}: {e}"))?;
     ws.send(Message::Text(json!({"type": "watch", "src": src}).to_string())).await.map_err(|e| fail!("watch {src}: {e}"))?;
-    tokio::time::sleep(Duration::from_secs(1)).await; // the watch is set before the action: an event before it is lost
+    // the watch is LIVE before the action (an event before it is lost): a marker emitted on
+    // `src` comes back on this socket once it is, never a beat (as `ws::WsWatcher`)
+    let marker = crate::ws::token("watch-ready");
+    ws.send(Message::Text(json!({"type": "emit", "target": src, "payload": {"type": marker}}).to_string())).await.map_err(|e| fail!("watch {src}: {e}"))?;
+    let live = async {
+        while let Some(m) = ws.next().await {
+            let Ok(Message::Text(t)) = m else { continue };
+            let Ok(f) = serde_json::from_str::<Value>(&t) else { continue };
+            if f["type"] == "event" && f["payload"]["type"] == marker.as_str() {
+                return true;
+            }
+        }
+        false
+    };
+    if !tokio::time::timeout(Duration::from_secs(30), live).await.unwrap_or(false) {
+        return Err(fail!("watch {src}: the watch did not come live in 30 s"));
+    }
     let mut act = Box::pin(act);
     let mut act_res: Option<Res<()>> = None;
     let end = Instant::now() + Duration::from_secs_f64(timeout);

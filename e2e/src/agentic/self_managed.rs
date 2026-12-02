@@ -31,7 +31,7 @@ use super::pricing::{price_env, request_usd};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, chat_pair, connect, probe_agent, relay, ConnectOpts, CHAT_MODULE};
 use crate::ai::memstore;
-use crate::ai::passes::{QuietWatch, IDLE_END};
+use crate::ai::passes::{Ends, QuietWatch, IDLE_END};
 use crate::ai::proxy::{py_repr, Limits, W};
 use crate::ai::wire;
 use crate::fixtures::{get, text_of};
@@ -411,6 +411,8 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
             if let Ok(ids) = live_ids(k).await {
                 ledger.lock().expect("ledger").observe(t0.elapsed().as_secs_f64(), ids);
             }
+            // NO EVENT: the group ledger SAMPLES the live ids over time (main pushes no
+            // create/delete to a watcher); `sample_every` is its grain
             tokio::time::sleep(Duration::from_secs_f64(o.sample_every)).await;
         }
     };
@@ -430,8 +432,14 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         let mut watch = QuietWatch::with(o.idle_end);
         let mut finished = false;
         let mut seen = 0usize;
+        // EVENT-DRIVEN: re-read on each of the master's pass ends (its rows have landed);
+        // `poll_every` guards the quiet stop, an ABSENCE of events
+        let mut ends = Ends::follow_all(k, &[MASTER]).await;
         while t0.elapsed().as_secs_f64() < o.unattended {
-            tokio::time::sleep(Duration::from_secs_f64(o.poll_every)).await;
+            if ends.next(Duration::from_secs_f64(o.poll_every)).await {
+                // the pass's own rows land a beat after its end: the flusher's marker first
+                let _ = k.flushed(Duration::from_secs(5)).await; // a wait, never a failure
+            }
             let conv = rows(k, MASTER).await;
             for r in conv.iter().skip(seen) {
                 let body = text_of(&r["content"]).split_whitespace().collect::<Vec<_>>().join(" ");
