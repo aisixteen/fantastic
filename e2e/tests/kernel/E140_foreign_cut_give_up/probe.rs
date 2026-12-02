@@ -1,4 +1,4 @@
-//! kernel/foreign_cut_give_up — the call checker on the STREAM (#499) and its retries
+//! kernel/foreign_cut_give_up — the call checker on the FINISHED answer and its retries
 //! inside the pass (#766), against a SCRIPTED model. NO MODEL.
 //!
 //! A local OpenAI-compatible server plays the model (two: `m` for the AI, `mb` for the
@@ -7,14 +7,14 @@
 //! `web_rest`.
 //!
 //!   A. the BOSS asks the AI (`inquiry`); the model writes a foreign call tag
-//!      (`<invoke name="send">` followed by a loop of closers) on every attempt: each
+//!      (a `<call name="send">` in the old tag form, followed by a loop of closers) on every attempt: each
 //!      attempt fails at the tag and is re-asked inside the same pass (request k+1 is
 //!      request 1's messages plus one `{attempt as written, report}` pair per failed
 //!      attempt, the report `[malformed call — nothing ran]`); after exactly
 //!      `1 + CALL_RETRIES` = 3 attempts (`constants.rs` `CALL_RETRIES = 2`) the harness
 //!      stops the pass — no 4th request though the script holds more — and stores
-//!      the pass's call `<call name="stop"><reason>…</reason></call>` with the reason
-//!      `res/default/stop_reason.txt` filled with 3; no attempt and no loop is stored;
+//!      the pass's call `<call>{"name":"stop","arguments":{"reason":…}}</call>` with the reason
+//!      `res/texts/stop_reason.txt` filled with 3; no attempt and no loop is stored;
 //!      the BOSS, the sender, is told that reason;
 //!   B. nine passes in a row that each fail twice and then answer with a real call,
 //!      then a pass that fails twice and ends with `done`: no count runs across passes
@@ -24,6 +24,7 @@
 //!      thought; the stored row is the accepted attempt's, with its own thinking
 //!      (`has_thinking`); nothing of the failed attempt is stored.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, last_user, passes_at_least};
 use fantastic_e2e::lines::{all, call, ROOT};
@@ -41,17 +42,21 @@ pub const PROBE: Probe = Probe { id: "foreign_cut_give_up", endpoints: &[], rost
 const AI: &str = "ai";
 const BOSS: &str = "boss";
 const MODEL: &str = "mock-scripted";
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/bundles/fantastic-ai-core/src/constants.rs)
 const REPORT: &str = "[malformed call — nothing ran]";
 const B90: Duration = Duration::from_secs(90);
 
+/// What marks a failed attempt in the transcript.
+const ATTEMPT: &str = "Sending it.";
+
+/// A call in the old tag form, then a loop of closers: every attempt fails at the tag.
 fn foreign() -> String {
-    format!("Sending it.\n<invoke name=\"send\">\n{}", "</invoke>\n".repeat(400))
+    format!("{ATTEMPT}\n<call name=\"send\">{}", "</call>\n".repeat(400))
 }
 
 fn stop_reason() -> String {
-    // res/default/stop_reason.txt filled with ATTEMPTS
+    // res/texts/stop_reason.txt filled with ATTEMPTS
     format!("{ATTEMPTS} attempts in a row wrote malformed calls or no call, so the harness stopped the pass.")
 }
 
@@ -90,7 +95,7 @@ fn reasked(passes: &[Request], first: usize, n: usize) -> bool {
         }
         for j in 0..k {
             let (a, r) = (&got[base.len() + 2 * j], &got[base.len() + 2 * j + 1]);
-            if a.0 != "assistant" || !pys(&a.1).contains("<invoke") || r.0 != "user" || !pys(&r.1).starts_with(REPORT) {
+            if a.0 != "assistant" || !pys(&a.1).contains(ATTEMPT) || r.0 != "user" || !pys(&r.1).starts_with(REPORT) {
                 return false;
             }
         }
@@ -129,17 +134,12 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     let token = fantastic_e2e::ws::token("E140");
     let root = hk.root_id.clone();
     let stop_reason = stop_reason();
-    // the stored row is `render_call("stop", {reason})` = `<call name="stop">\n<reason>…</reason>\n</call>`
-    // (tool_parse/render.rs); the history digest's `head` flattens `\n` to a space and
-    // caps at 120 code points (verbs.rs `digest`), which this 111-char prefix fits
-    let stop_head = format!("<call name=\"stop\"> <reason>{stop_reason}</reason>");
+    // the stored row is our `stop` call as JSON (dialect `render_one`); the history digest's
+    // `head` caps at 120 code points (verbs.rs `digest`), which this prefix fits
+    let stop_head = format!("<call>{{\"name\":\"stop\",\"arguments\":{{\"reason\":\"{stop_reason}");
     let foreign = foreign();
-    let ask = format!(
-        "<call name=\"send\"><routing><target_id>{AI}</target_id></routing><payload><type>inquiry</type><text>go A</text></payload></call>"
-    );
-    let reflect = format!(
-        "Looking around.\n<call name=\"send\">\n<routing><target_id>{root}</target_id></routing>\n<payload><type>reflect</type>\n<tree>none</tree></payload>\n</call>"
-    );
+    let ask = send_text(AI, &json!({"type": "inquiry", "text": "go A"}));
+    let reflect = format!("Looking around.\n{}", send_text(&root, &json!({"type": "reflect", "tree": "none"})));
     // AI first; its line on BOSS is written once BOSS exists
     let ai_can = json!({"memory": all(), ROOT: call(&["reflect"]), "ai_prov": provider()});
     let boss_can = json!({"memory": all(), AI: call(&["inquiry"])});
@@ -179,8 +179,8 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(passes.len() == ATTEMPTS, format!("A: exactly {ATTEMPTS} requests, none after the harness stop: {}", passes.len()));
     c.need(reasked(&passes, 0, ATTEMPTS),
            "A: requests 2-3 are re-asks of request 1 inside the pass, one pair per failed attempt, each report the malformed-call report");
-    c.need(passes.iter().all(|t| pairs(t).iter().filter(|p| p.0 == "assistant").all(|p| pys(&p.1).matches("</invoke>").count() < 400)),
-           "A: no attempt is read past the delta that held the foreign tag");
+    c.need(passes.iter().all(|t| pairs(t).iter().filter(|p| p.0 == "assistant").all(|p| pys(&p.1).contains(ATTEMPT))),
+           "A: each failed attempt is held as written in its re-ask pair");
     let hist = history(hk).await?;
     let rows: Vec<&Value> = hist.iter().filter(|r| r["role"] == "assistant").collect();
     // a history head is capped (120 chars): it is the stop call's opening
@@ -188,7 +188,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(rows.len() == 1 && head.chars().count() >= 40 && (head.starts_with(&stop_head) || stop_head.starts_with(&head)),
            format!("A: the one stored assistant row is the harness's stop call: {:?}",
                    rows.iter().map(|r| pys(&r["head"]).chars().take(120).collect::<String>()).collect::<Vec<_>>()));
-    c.need(!hist.iter().any(|r| { let h = pys(&r["head"]); h.contains("<invoke") || h.contains(REPORT) }),
+    c.need(!hist.iter().any(|r| { let h = pys(&r["head"]); h.contains(ATTEMPT) || h.contains(REPORT) }),
            "A: no attempt, loop or report is stored");
     let mb_users: Vec<String> = mb.passes().iter().map(last_user).collect();
     c.need(mb_users.iter().any(|u| u.contains(&stop_reason)),
@@ -214,13 +214,13 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(passes.len() == 30, format!("B: exactly 30 requests (10 passes of 3 attempts): {}", passes.len()));
     c.need((0..10).all(|k| reasked(&passes, 3 * k, 3)), "B: in each pass requests 2-3 are re-asks of its first request");
     let firsts: Vec<String> = (0..10).filter(|k| passes.len() > 3 * k).map(|k| convo(&passes[3 * k])).collect();
-    c.need(firsts.iter().all(|s| !s.contains("<invoke") && !s.contains(REPORT)),
+    c.need(firsts.iter().all(|s| !s.contains(ATTEMPT) && !s.contains(REPORT)),
            "B: no pass's first request holds a failed attempt or report of an earlier pass");
     c.need((1..10).filter(|k| passes.len() > 3 * k).all(|k| last_user(&passes[3 * k]).contains("[reply to ")),
            "B: each later pass starts from the reflect reply of the pass before");
     c.need(firsts.first().is_some_and(|f| f.contains(&stop_reason)), "B: request 1 shows A's stored stop call");
     let new_b: Vec<Value> = history(hk).await?.into_iter().filter(|r| !seen_a.contains(&r["id"])).collect();
-    c.need(!new_b.iter().any(|r| pys(&r["head"]).starts_with("<call name=\"stop\">")), "B: no stop call was stored");
+    c.need(!new_b.iter().any(|r| pys(&r["head"]).starts_with("<call>{\"name\":\"stop\"")), "B: no stop call was stored");
     c.need(!mb.passes().iter().any(|t| t.body.as_ref().is_some_and(|b| b.to_string().contains(&stop_reason))),
            "B: nobody was told of a stop");
     let mut seen_b = seen_a.clone();
@@ -230,7 +230,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     m.clear();
     mb.clear();
     m.reply(&[
-        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<invoke name=\"send\">"),
+        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<call name=\"send\">"),
         &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
     ]);
     let out = hk.send(AI, json!({"type": "send", "text": "go C"})).await?;

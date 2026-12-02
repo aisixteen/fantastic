@@ -240,8 +240,8 @@ fn pty_job(verb: &str, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value>
 }
 
 /// `write {job_id, data | bytes}` — keystrokes / paste. `bytes` is written
-/// VERBATIM (a `<call>` strips a scalar like `data`, so a trailing Enter only
-/// survives as `bytes`); `raw` is the binary body when `bytes` rode the binary
+/// VERBATIM (a trailing Enter rides `bytes`, which is never trimmed, where a
+/// scalar like `data` is read as text); `raw` is the binary body when `bytes` rode the binary
 /// channel.
 pub async fn write_reply(owner: &AgentId, a: &verbs::Write, raw: Option<&[u8]>) -> Value {
     let pty = match pty_job("write", owner, &JobRef::of(a.job_id)) {

@@ -26,7 +26,7 @@ fn task() -> String {
         "The file agent `{FB}` holds this run's files. In `config.txt`, change \
 `port = 8080` to `port = 9090` — and change NOTHING else. Use its `edit` \
 verb (reflect `{FB}` to learn its exact shape); do NOT rewrite the whole \
-file. When the edit is applied, end your run by calling done — emit <call name=\"done\"></call>."
+file. When the edit is applied, end your run by calling done — emit <call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>."
     )
 }
 

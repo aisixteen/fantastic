@@ -5,7 +5,7 @@
 //! provider AS THE KERNEL USES IT. Three agents on one kernel, one ask each:
 //!
 //!   ai         — reads a planted file through `notes` and reports the code word in it:
-//!                tokens stream on its id, the `<call>` it wrote runs, the reply reaches
+//!                tokens stream on its id, the call it wrote runs, the reply reaches
 //!                it, the answer carries the word, the pass ends `done/ok`, and NO stored
 //!                assistant row carries thinking;
 //!   ai_cut     — the same backend with a 16-token budget: the send is taken, the cut
@@ -109,7 +109,7 @@ async fn steps(k: &HostKernel, bk: &Backend, work: &std::path::Path) -> Result<O
         .iter()
         .map(|c| c.payload["path"].as_str().unwrap_or("None").to_string())
         .collect();
-    check(c, "ai: its <call> to notes.read ran", reads.iter().any(|r| r == "probe_code.txt"), &format!("{reads:?}"));
+    check(c, "ai: its call to notes.read ran", reads.iter().any(|r| r == "probe_code.txt"), &format!("{reads:?}"));
     check(c, "ai: the read reply reached it", mem_probe::seen(&rows, "probe_")?.contains("probe_code.txt"), "");
     check(c, "ai: the answer carries the code word", said.contains(&code), &code);
     let leaked: Vec<Value> = rows.iter().filter(|r| r["role"] == "assistant" && r["content"].as_str().is_some_and(|t| t.contains(THINK_OPEN))).map(|r| r["id"].clone()).collect();

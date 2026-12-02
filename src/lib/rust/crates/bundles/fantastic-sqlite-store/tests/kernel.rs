@@ -76,7 +76,7 @@ struct Canned;
 #[async_trait]
 impl Provider for Canned {
     async fn chat(&self, _m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let ev = Ok(ProviderEvent::Token("noted <call name=\"done\"></call>".into()));
+        let ev = Ok(ProviderEvent::Token("noted <call>{\"name\":\"done\",\"arguments\":{}}</call>".into()));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }
     fn model(&self) -> String {

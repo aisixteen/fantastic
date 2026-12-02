@@ -1003,7 +1003,7 @@ async fn readonly_wins_over_root_escape() {
 async fn text_write_stream_with_a_json_bytes_is_an_unknown_argument() {
     // `bytes` IS RAW BYTES, and JSON has none: `write_stream` declares no `bytes`
     // argument, so any JSON value there is refused by name and NOTHING IS WRITTEN. A
-    // model's `<bytes>` document still works because ai_core lifts it onto the item's
+    // model's `bytes` string (a document in its call) still works because ai_core lifts it onto the item's
     // binary channel, which is the bytes-typed carrier — the case below.
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = served(&tmp);
@@ -1019,8 +1019,8 @@ async fn text_write_stream_with_a_json_bytes_is_an_unknown_argument() {
         assert_eq!(m["error"], "write_stream: unknown argument 'bytes'");
         assert!(!dir.join("a.txt").exists(), "{doc} wrote anyway");
     }
-    // THE RAW CHUNK, on the binary channel: this is the path a model's
-    // `<bytes>` document takes, and it writes.
+    // THE RAW CHUNK, on the binary channel: this is the path a
+    // `bytes` string of a model's call takes, and it writes.
     let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("fb"),
             json!({"type": "write_stream", "path": "a.txt", "truncate": true}),
@@ -1542,7 +1542,7 @@ async fn a_readonly_leg_refuses_writes_identically_on_both_channels() {
         r#"{"error":"agent is readonly","reason":"unauthorized","hint":"this leg accepts reads only; an operator may clear `readonly`"}"#
     );
     assert_eq!(body, None);
-    // a TEXT verb on the binary channel (the `<bytes>` document) too
+    // a TEXT verb on the binary channel (the `bytes` string of a call) too
     let (txt, bin, body) = both(
         &kernel,
         json!({"type": "write", "path": "a.txt"}),

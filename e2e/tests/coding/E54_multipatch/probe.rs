@@ -8,6 +8,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
+use fantastic_e2e::ai::toolparse::extract_tool_calls;
 use fantastic_e2e::lines;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -29,7 +30,7 @@ const TASK: &str = "The editor agent `editor` edits this run's files. Rename the
 `lib.py` and both uses in `app.py`. A half-renamed state is a broken \
 program, so make ALL the changes with ONE `edit` call — the edit verb \
 is a TRANSACTION over an `edits` array (reflect `editor` for the exact \
-shape). Change nothing else. When the edit is applied, end your run by calling done — emit <call name=\"done\"></call>.";
+shape). Change nothing else. When the edit is applied, end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>.";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;
@@ -46,11 +47,13 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     // THE HUMAN who wants the work done — the task comes FROM here.
     let can = map(&[(FB, lines::all()), ("editor", lines::all()), ("user", lines::all())]);
     let (_, transcript) = rig.solo(bk, Solo { can, record: map(&[("file_bridge_id", json!(FB))]), task: TASK, client: "mp" }).await?;
+    let calls = extract_tool_calls(&transcript);
+    let verb = |v: &str| calls.iter().any(|c| c.arguments["payload"]["type"] == v);
     let checks = vec![
         check("lib.py is exactly the expected result", rig.read("lib.py").as_deref() == Some(LIB_AFTER)),
         check("app.py is exactly the expected result", rig.read("app.py").as_deref() == Some(APP_AFTER)),
-        check("ONE transactional call (an `edits` array crossed the wire)", transcript.contains("<edits>")),
-        check("no whole-file rewrite", !transcript.contains("<type>write</type>")),
+        check("ONE transactional call (an `edits` array crossed the wire)", calls.iter().any(|c| c.arguments["payload"]["edits"].is_array())),
+        check("no whole-file rewrite", !verb("write")),
     ];
     Ok(verdict_of(&checks, "one transaction, two files, coordinated and atomic", "a multipatch check failed"))
 }

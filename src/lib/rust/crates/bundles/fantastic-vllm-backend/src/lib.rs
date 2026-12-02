@@ -5,7 +5,7 @@
 //! python's. It speaks vLLM's own OpenAI-compatible surface —
 //! `POST {endpoint}/chat/completions` — with no proxy and no protocol
 //! translation in between. NO native tool-calling: the provider streams raw
-//! text and ai-core parses the `<call name=…>` envelope out of it.
+//! text and ai-core reads its calls out of the finished answer through the dialect layer.
 //!
 //! What is vLLM-specific, and why each piece exists (as measured on a production
 //! deployment of Qwen3.8-27B-FP8 on vLLM 0.27.1):
@@ -944,24 +944,18 @@ impl SseState {
         if let Some(m) = self.wrap.close_marker() {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
         }
-        // A native call the server parsed for us becomes fantastic call text,
+        // A native call the server parsed for us becomes a call of ours (JSON),
         // so the pass is not read as thinking-only (#186).
         if !self.tool_calls.is_empty() {
             let mut rendered: Vec<String> = Vec::new();
             for (name, args) in &self.tool_calls {
                 match serde_json::from_str::<Value>(args) {
-                    Ok(Value::Object(map)) => {
-                        let body: String = map
-                            .iter()
-                            .map(|(k, v)| {
-                                let text = match v {
-                                    Value::String(s) => s.clone(),
-                                    other => other.to_string(),
-                                };
-                                format!("<{k}>{text}</{k}>")
-                            })
-                            .collect();
-                        rendered.push(format!("<call name=\"{name}\">{body}</call>"));
+                    Ok(arguments @ Value::Object(_)) => {
+                        // the server's parsed call is a call of ours: `arguments` as it sent them
+                        rendered.push(fantastic_ai_core::dialect::render_one(&fantastic_ai_core::dialect::Call {
+                            name: name.clone(),
+                            arguments,
+                        }));
                     }
                     _ => out.push_back(Err(ProviderError::raised(format!(
                         "{NAME}: the server sent a native tool call '{name}' whose \

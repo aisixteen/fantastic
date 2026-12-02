@@ -20,14 +20,14 @@ fn reasoning_then_content_wraps_the_thought_once() {
     for l in [
         r#"data: {"choices":[{"delta":{"reasoning_content":"let me "}}]}"#,
         r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#,
-        r#"data: {"choices":[{"delta":{"content":"<call name=\"done\"></call>"}}]}"#,
+        r#"data: {"choices":[{"delta":{"content":"<call>{\"name\":\"done\",\"arguments\":{}}</call>"}}]}"#,
         "data: [DONE]",
     ] {
         decode_line(l.as_bytes(), &mut s, &mut out);
     }
     let text = tokens(&out);
     assert!(text.contains("let me think"), "{text}");
-    assert!(text.ends_with("<call name=\"done\"></call>"), "{text}");
+    assert!(text.ends_with("<call>{\"name\":\"done\",\"arguments\":{}}</call>"), "{text}");
     assert_eq!(text.matches("think>").count(), 2, "one open and one close marker: {text}");
 }
 

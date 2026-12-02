@@ -666,7 +666,7 @@ async fn sent_body_over(model: &str, extra: Value, max: i64, chat: Value, raw: V
         ))
         .mount(&srv)
         .await;
-    let mut events = vec![start(), text("<call name=\"done\"></call>")];
+    let mut events = vec![start(), text("<call>{\"name\":\"done\",\"arguments\":{}}</call>")];
     events.extend(stop("end_turn"));
     let asked = Arc::new(tokio::sync::Notify::new());
     Mock::given(method("POST"))

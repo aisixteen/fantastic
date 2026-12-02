@@ -743,7 +743,7 @@ mod tests {
             json!({"id":1,"agent":"ai","role":"user","content":"do it"}),
             json!({"id":3,"agent":"ai","role":"assistant","parent":1,"content":"thinking out loud"}),
             json!({"id":4,"agent":"ai","role":"user","kind":"notice","parent":1,
-                   "content":"[no call was dispatched] Your answer emitted no <call> element"}),
+                   "content":"[no call was dispatched] Your answer emitted no call"}),
             json!({"id":5,"agent":"ai","role":"assistant","parent":4,"content":"done"}),
         ]);
         let o = plain(&s);

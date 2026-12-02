@@ -26,7 +26,7 @@ may run), then use it (start a job, poll \
 what changed, stage it, and \
 commit it with the exact message 'update readings'. The repo's committer \
 identity is already configured. When `git status` shows a clean tree, \
-end your run by calling done — emit <call name=\"done\"></call>.";
+end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>.";
 
 async fn git(repo: &Path, args: &[&str]) -> String {
     tokio::process::Command::new("git")

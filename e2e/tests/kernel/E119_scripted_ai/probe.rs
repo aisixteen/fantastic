@@ -4,19 +4,19 @@
 //! `reasoning_content`) plays the model; the kernel's own `ai_chat.tools` chat
 //! (ai_core), completing through a `vllm_backend` provider, on the PACKAGED rust host
 //! runs the chain, every call from the test through `web_rest`. Tool calling is the
-//! prompt-taught `<call name>` tag grammar — the request carries no `tools`. Every
+//! prompt-taught `<call>{json}</call>` form — the request carries no `tools`. Every
 //! field the backend needs is SET, so nothing is read from the server.
 //!
 //! The script, one model answer per request:
 //!
-//!   1. `<call name="send">` → `reflect` on the root: dispatched; its result comes back
+//!   1. a `send` call → `reflect` on the root: dispatched; its result comes back
 //!      as the NEXT request's last user message, carrying the root's id and NOT its guid;
-//!   2. a `write` to a file_bridge, `bytes` verbatim: the file lands on disk with exactly
+//!   2. a `write` to a file_bridge, `bytes` a JSON string: the file lands on disk with exactly
 //!      those bytes; the next request carries the `write` reply;
 //!   - 3-5 are ONE pass, re-asked inside it (#766: at most 3 attempts):
-//!   3. attempt 1, a call written WRONG: fails at the first foreign tag, nothing runs;
+//!   3. attempt 1, a call written WRONG (the old tag form): reported at its tag, nothing runs;
 //!      request 4 is the RE-ASK with the compiler-style report;
-//!   4. attempt 2, an envelope with text outside a tag: not dispatched; request 5 is
+//!   4. attempt 2, a call with text after its JSON: not dispatched; request 5 is
 //!      request 4's messages, then this attempt and its fault;
 //!   5. attempt 3, a call INSIDE the thought and a real call in the answer: accepted;
 //!      the thought's call is not dispatched; nothing of attempts 1 and 2 is stored;
@@ -26,6 +26,7 @@
 //! Across the run: every request is a streamed chat completion naming the record's
 //! model, with no `tools` array; the backend made no `/models` or `/metrics` probe.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{content_text, idle, last_user, messages, passes_at_least};
 use fantastic_e2e::lines::{all, call, ROOT};
@@ -79,19 +80,23 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, token: &str, c: &mut Checks, req2: &mut String) -> Result<()> {
     let script: Vec<String> = vec![
         // 1 · a call: reflect the root
-        format!("Looking around first.\n<call name=\"send\">\n<routing><target_id>{root}</target_id></routing>\n<payload><type>reflect</type>\n<tree>none</tree></payload>\n</call>"),
+        format!("Looking around first.\n{}", send_text(root, &json!({"type": "reflect", "tree": "none"}))),
         // 2 · a file write, bytes verbatim
-        format!("<call name=\"send\">\n<routing><target_id>{FILES}</target_id></routing>\n<payload><type>write</type>\n<path>out.txt</path>\n<bytes>{token}\n\"quoted\" & <raw></bytes></payload>\n</call>"),
+        send_text(FILES, &json!({"type": "write", "path": "out.txt", "bytes": format!("{token}\n\"quoted\" & <raw>")})),
         // 3 · attempt 1 of one pass: a call written wrong
-        "I will write it.\n<tool_call><function=call name=\"send\"><target_id>files</target_id><type>write</type><path>bad.txt</path></function></tool_call>".to_string(),
+        "I will write it.\n<call name=\"send\"><target_id>files</target_id><type>write</type><path>bad.txt</path></call>".to_string(),
         // 4 · attempt 2: an envelope with text outside a tag
-        format!("<call name=\"send\">oops<routing><target_id>{FILES}</target_id></routing><payload><type>reflect</type></payload></call>"),
+        { let good = send_text(FILES, &json!({"type": "reflect"})); format!("{}oops</call>", good.trim_end_matches("</call>")) },
         // 5 · attempt 3: a call inside the thought, a real one in the answer
-        format!("<think>I could run <call name=\"send\"><routing><target_id>{FILES}</target_id></routing><payload><type>write</type><path>think.txt</path><bytes>x</bytes></payload></call> but I will not.</think>Thinking it over.\n<call name=\"send\"><routing><target_id>{FILES}</target_id></routing><payload><type>reflect</type></payload></call>"),
+        format!(
+            "<think>I could run {} but I will not.</think>Thinking it over.\n{}",
+            send_text(FILES, &json!({"type": "write", "path": "think.txt", "bytes": "x"})),
+            send_text(FILES, &json!({"type": "reflect"}))
+        ),
         // 6 · attempt 1 of the next pass: prose only
         "Let me look at that reply first.".to_string(),
         // 7 · a plain answer, and the chain ends
-        "All finished: the file is written.\n<call name=\"done\"></call>".to_string(),
+        "All finished: the file is written.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string(),
     ];
     let n = script.len();
     let history = || async {
@@ -135,7 +140,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     // 1 → 2
     *req2 = u[1].clone();
     c.need(
-        u[1].contains("[reply to ") && u[1].contains(&format!("{root} reflect")) && u[1].contains(&format!("<id>{root}</id>")),
+        u[1].contains("[reply to ") && u[1].contains(&format!("{root} reflect")) && u[1].contains(&format!("\"id\":\"{root}\"")),
         format!("request 2 carries the root's reflect reply (its id): {:?}", cut(&u[1], 200)),
     );
     // 2 → 3
@@ -156,7 +161,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     msgs.resize(n.max(msgs.len()), Vec::new());
     c.need(!work.join("files/bad.txt").exists(), "a call written wrong ran nothing");
     c.need(
-        u[3].contains("[malformed call — nothing ran] line 2, col 12") && u[3].contains("^~") && u[3].contains("write it as:") && u[3].contains("<call name=\"send\">"),
+        u[3].contains("[malformed call — nothing ran] line 2, col 1") && u[3].contains("^~") && u[3].contains("write it as:") && u[3].contains("<call>{\"name\":\"send\""),
         format!("request 4 carries the compiler-style report: {:?}", cut(&u[3], 200)),
     );
     c.need(
@@ -165,11 +170,10 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     );
     let reask1 = if msgs[3].len() >= 2 { msgs[3][msgs[3].len() - 2].clone() } else { (String::new(), json!("")) };
     c.need(
-        reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<tool_call>"),
+        reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<call name=\"send\">"),
         format!("request 4's re-ask pair holds attempt 1 as written: {:?}", cut(&content_text(&reask1.1), 120)),
     );
-    c.need(!json!(msgs[3]).to_string().contains("bad.txt"), "attempt 1 is read no further than its first foreign tag: nothing after it is quoted");
-    c.need(u[4].contains("call NOT dispatched: text outside a tag (`oops`)"), "request 5 carries the broken envelope's fault");
+    c.need(u[4].contains("call NOT dispatched: a <call> is not closed after its JSON"), "request 5 carries the broken call's fault");
     c.need(
         msgs[4].len() == msgs[3].len() + 2
             && msgs[4][..msgs[4].len() - 2] == msgs[3][..]
@@ -179,7 +183,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     );
     // 5 → 6
     c.need(!work.join("files/think.txt").exists(), "a call inside the thought was not dispatched");
-    let gone = ["I will write it.", "<tool_call>", "oops", "[malformed call", "text outside a tag"];
+    let gone = ["I will write it.", "bad.txt", "oops", "[malformed call", "not closed after its JSON"];
     let later = json!(msgs[5.min(msgs.len())..passes.len().max(5.min(msgs.len()))]
         .iter()
         .map(|r| r.iter().filter(|x| x.0 != "system").collect::<Vec<_>>())

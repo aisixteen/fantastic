@@ -52,7 +52,7 @@ pub fn newest_message(req: &Value) -> String {
 }
 
 /// What a pass with nothing queued answers: a `done` call.
-pub const DONE: &str = r#"<call name="done"></call>"#;
+pub const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
 
 /// The provider a mock plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

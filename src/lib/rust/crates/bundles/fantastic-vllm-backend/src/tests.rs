@@ -1199,7 +1199,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     let (_server, endpoint) = server_with(
-        sse(&[delta(Some("stop"), json!({"content": "ok <call name=\"done\"></call>"}))], true),
+        sse(&[delta(Some("stop"), json!({"content": "ok <call>{\"name\":\"done\",\"arguments\":{}}</call>"}))], true),
         200,
     )
     .await;
@@ -1257,7 +1257,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         .and_then(|r| r["content"].as_str())
         .unwrap_or_default()
         .to_string();
-    assert_eq!(answer, "ok <call name=\"done\"></call>", "{rows}");
+    assert_eq!(answer, "ok <call>{\"name\":\"done\",\"arguments\":{}}</call>", "{rows}");
     // Let the chain settle, or a pass that lands after the delete below records a
     // budget for the re-created id.
     let mut quiet = 0;
@@ -1453,11 +1453,11 @@ async fn native_tool_calls_become_call_text() {
         &[
             delta(
                 None,
-                json!({"tool_calls": [{"index": 0, "function": {"name": "send", "arguments": "{\"routing\":\"<target_id>files</target_id>\","}}]}),
+                json!({"tool_calls": [{"index": 0, "function": {"name": "send", "arguments": "{\"routing\":{\"target_id\":\"files\"},"}}]}),
             ),
             delta(
                 None,
-                json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"payload\":\"<type>reflect</type>\"}"}}]}),
+                json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"payload\":{\"type\":\"reflect\"}}"}}]}),
             ),
             delta(Some("tool_calls"), json!({})),
         ],
@@ -1467,8 +1467,7 @@ async fn native_tool_calls_become_call_text() {
     let p = provider(&endpoint);
     assert_eq!(
         drain(&p, &hi(), None).await.expect("stream"),
-        "<call name=\"send\"><routing><target_id>files</target_id></routing>\
-         <payload><type>reflect</type></payload></call>"
+        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"reflect\"}}}</call>"
     );
 }
 

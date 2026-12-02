@@ -7,15 +7,17 @@
 //! the one name that shows both readings.
 //!
 //! SCRIPT, one model answer per request:
-//!   1. the routing form: `<routing>` names the target and a routing `<id>` that labels the
-//!      call; `<payload>` carries `<type>create_agent</type>` and its own `<id>`. The payload
+//!   1. the routing form: `routing` names the target and a routing `id` that labels the
+//!      call; `payload` carries `type` create_agent and its own `id`. The payload
 //!      is delivered WHOLE: the new agent `made` exists under the payload's id and the label
 //!      appears nowhere in its record;
-//!   2. the same call in the INLINE form (`<target_id>` and the verb's arguments directly in the
-//!      call, no `<routing>`, no `<payload>`): the parser refuses it (one call form, #528), the
+//!   2. the same call in the INLINE form (`target_id` and the verb's arguments directly in the
+//!      arguments, no `routing`, no `payload`): the reader refuses it (one call form, #528), the
 //!      refusal shows the routing form, and `made2` is never created;
 //!   3. a plain answer + `done`.
 
+use fantastic_e2e::ai::grammar::render as grammar_call;
+use fantastic_e2e::ai::toolparse::send_routed;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, last_user, passes_at_least, record};
 use fantastic_e2e::lines::{all, create};
@@ -36,8 +38,10 @@ const MADE: &str = "made";
 const MADE2: &str = "made2";
 const MODEL: &str = "mock-scripted";
 
-fn made(aid: &str, extra: &str) -> String {
-    format!("<type>create_agent</type><handler_module>ram_store.tools</handler_module><parent_id>rest</parent_id><id>{aid}</id>{extra}")
+fn made(aid: &str, extra: serde_json::Value) -> serde_json::Value {
+    let mut p = json!({"type": "create_agent", "handler_module": "ram_store.tools", "parent_id": "rest", "id": aid});
+    p.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+    p
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -58,11 +62,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let token = fantastic_e2e::ws::token("t");
     let label = format!("make-notes-{token}");
-    let routed = format!(
-        "<call name=\"send\"><routing><target_id>kernel</target_id><id>{label}</id></routing><payload>{}</payload></call>",
-        made(MADE, "")
-    );
-    let inline = format!("<call name=\"send\"><target_id>kernel</target_id>{}</call>", made(MADE2, ""));
+    let routed = send_routed(&json!({"target_id": "kernel", "id": label}), &made(MADE, json!({})));
+    let mut inline_args = made(MADE2, json!({}));
+    inline_args["target_id"] = json!("kernel");
+    let inline = grammar_call("send", &inline_args);
     let script = [routed, inline, format!("Saw both. {DONE}")];
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
@@ -103,8 +106,8 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
            format!("request 2 carries the create reply: {:?}", fantastic_e2e::value::cut(&u[1], 300)));
     // 2 · the inline form: refused by the parser with the routing form, nothing made
     let rec2 = record(hk, MADE2).await?;
-    c.need(u[2].contains("call NOT dispatched: `<target_id>` directly in the call")
-           && u[2].contains("<routing><target_id>agent id</target_id></routing>")
+    c.need(u[2].contains("\"target_id\" directly in the arguments")
+           && u[2].contains("\"routing\" (where it goes)")
            && !fantastic_e2e::value::truthy(&rec2),
            format!("the inline call is refused with the routing form and creates nothing: {:?} {rec2}",
                    fantastic_e2e::value::cut(&u[2], 300)));

@@ -27,14 +27,13 @@ pub const PROBE: Probe = Probe { id: "sidebar_render", endpoints: &[], roster: &
 const TREE: &str = "(()=>{const f=[...document.querySelectorAll('.agent-frame')].find(f=>f.querySelector('iframe')); return f ? f.dataset.id : null;})()";
 const CELL_IFRAME: &str = ".agent-frame iframe";
 
-const ASK: &str = "<call name=\"send\"><routing><target_id>user</target_id></routing><payload><type>inquiry</type>\
-<text>Which colour?</text><kind>single</kind><options><item>red</item><item>blue</item></options></payload></call>";
+const ASK: &str = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}</call>"#;
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
 /// A hands B a slow message and ends its answer (#795: `done`, B's answer wakes it), B thinking
 fn handoff() -> String {
-    format!("<call name=\"send\"><routing><target_id>{B}</target_id></routing><payload><type>send</type><text>S_SLOWB</text></payload></call><call name=\"done\"></call>")
+    format!(r#"<call>{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"payload":{{"type":"send","text":"S_SLOWB"}}}}}}</call><call>{{"name":"done","arguments":{{}}}}</call>"#)
 }
 
 /// The scripted model: the newest message's marker picks the answer.

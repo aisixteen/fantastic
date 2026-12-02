@@ -800,7 +800,6 @@ pub async fn score(
         }
         Result::Ok(n)
     };
-    let start_re = Regex::new(r"<type>\s*(?:start|run)\s*</type>").expect("the start regex");
     let reacted = || async {
         let (mut ticks_seen, mut starts) = (0u64, 0u64);
         for aid in &ai_ids {
@@ -819,7 +818,7 @@ pub async fn score(
             // …and a reaction is a `start` on the code agent AFTER the first tick (the
             // builder's own build-time runs do not count).
             if let Some(first) = tick_at.first() {
-                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| start_re.find_iter(&text_of(&m["content"])).count() as u64).sum::<u64>();
+                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| crate::ai::toolparse::extract_tool_calls(&text_of(&m["content"])).iter().filter(|c| matches!(c.arguments["payload"]["type"].as_str(), Some("start" | "run"))).count() as u64).sum::<u64>();
             }
         }
         Result::Ok((ticks_seen, starts))

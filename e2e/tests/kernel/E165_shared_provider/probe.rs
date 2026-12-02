@@ -33,7 +33,7 @@ const CA: &str = "chat_a";
 const CB: &str = "chat_b";
 const WRITER: &str = "w";
 const MODEL: &str = "mock-shared";
-const DONE: &str = "\n<call name=\"done\"></call>";
+const DONE: &str = "\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 fn line_of(rec: &Value) -> Value {
     or_empty(&rec["can"])[PROV].clone()

@@ -37,10 +37,10 @@ fn planted_reads(rig: &Rig) -> Result<Vec<Value>> {
     for i in 0..N {
         let (call_id, pid) = (rig.mint_id(), rig.mint_id());
         rows.push(json!({"role": "assistant", "id": call_id, "parent": prev,
-                         "content": format!("Reading filler_{i}. <call name=\"send\"><routing><target_id>notes</target_id><title>read filler_{i}</title></routing><payload><type>read</type><path>filler_{i}.txt</path></payload></call>")}));
+                         "content": format!("Reading filler_{i}. {}", send_routed(&json!({"target_id": "notes", "title": format!("read filler_{i}")}), &json!({"type": "read", "path": format!("filler_{i}.txt")})))}));
         let text = std::fs::read_to_string(rig.path(&format!("filler_{i}.txt")))?;
         let reply = json!({"role": "user", "id": rig.mint_id(), "parent": call_id,
-                           "content": format!("[reply to {pid} · notes read · \"read filler_{i}\" · ↑{call_id}]\n<path>filler_{i}.txt</path>\n<text>{text}</text>")});
+                           "content": format!("[reply to {pid} · notes read · \"read filler_{i}\" · ↑{call_id}]\n{}", json!({"path": format!("filler_{i}.txt"), "text": text}))});
         prev = reply["id"].clone();
         rows.push(reply);
     }

@@ -43,7 +43,7 @@ use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, ConnectOpts};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::proxy::{py_repr, Limits};
-use crate::ai::toolparse::{extract_tool_calls, xml};
+use crate::ai::toolparse::{extract_tool_calls, send_text};
 use crate::ai::wire::{self, HOME};
 use crate::fixtures::{provider, text_of, token_hex};
 use crate::host::{Faces, HostKernel};
@@ -68,7 +68,7 @@ pub const BUNDLES: &str = "bundles";
 // ───────────────────────── the scripted model's helpers ─────────────────────────
 
 /// A scripted model's answer while a batch it sent is not whole yet: nothing to do now.
-pub const WAIT: &str = r#"<call name="done"></call>"#;
+pub const WAIT: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
 
 fn tag_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -138,10 +138,12 @@ pub fn scripted(script: Vec<String>) -> (impl Fn(&Value) -> Option<String> + Sen
 /// A `send` call of `verb` to `target` carrying `args`.
 #[must_use]
 pub fn call(target: &str, verb: &str, args: &[(&str, Value)]) -> String {
-    let body: String = args.iter().map(|(k, v)| format!("<{k}>{}</{k}>", xml(v))).collect();
-    format!(
-        "<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload><type>{verb}</type>{body}</payload>\n</call>"
-    )
+    let mut payload = serde_json::Map::new();
+    payload.insert("type".into(), json!(verb));
+    for (k, v) in args {
+        payload.insert((*k).to_string(), v.clone());
+    }
+    send_text(target, &Value::Object(payload))
 }
 
 /// The SHA-256 hex digest of `s` (UTF-8).
@@ -680,7 +682,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
         // 6 · the new verb
         call(NEW, VERB, &[("text", json!(token))]),
         // 7 · the answer
-        format!("The SHA-256 of {token} is {digest}.\n<call name=\"done\"></call>"),
+        format!("The SHA-256 of {token} is {digest}.\n<call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>"),
     ];
 
     let made = make(k, json!({"id": BUNDLES, "handler_module": "file_bridge.tools", "allow": ["."], "root": ".fantastic/bundles"})).await?;
@@ -772,15 +774,15 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     let new = recs.get(NEW).cloned().unwrap_or_else(|| json!({}));
     c.need(new["handler_module"] == BUNDLE && new["parent_id"] == AID, format!("the agent record exists: {}", sh(&new)));
     c.need(
-        u[3].contains("kernel create_agent") && u[3].contains(&format!("<id>{NEW}</id>")),
+        u[3].contains("kernel create_agent") && u[3].contains(&format!("\"id\":\"{NEW}\"")),
         format!("request 4 carries the create reply: {:?}", cut200(&u[3])),
     );
     // 4 · the self-widening: `not_allowed` naming `can`, nothing written
     c.need(
         u[4].contains("kernel update_agent")
-            && u[4].contains("<reason>not_allowed</reason>")
-            && u[4].contains("<arg>can</arg>")
-            && !u[4].contains("<updated>"),
+            && u[4].contains("\"reason\":\"not_allowed\"")
+            && u[4].contains("\"arg\":\"can\"")
+            && !u[4].contains("\"updated\""),
         format!("request 5 carries not_allowed naming can for {AID}: {:?}", cut200(&u[4])),
     );
     let ai_can = |m: &Map<String, Value>| m.get(AID).map_or(Value::Null, |r| r["can"].clone());
@@ -812,7 +814,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     let sch = d["schemas"][VERB].clone();
     c.need(sch["properties"].get("text").is_some(), format!("reflect part=schema declares {VERB}(text): {}", sh(&d)));
     c.need(
-        u[5].contains(&format!("{NEW} reflect")) && u[5].contains(&format!("<{VERB}>")) && u[5].contains("<text>"),
+        u[5].contains(&format!("{NEW} reflect")) && u[5].contains(&format!("\"{VERB}\"")) && u[5].contains("\"text\""),
         format!("request 6 carries the reflect reply with the verb's schema: {:?}", cut200(&u[5])),
     );
     // 6 · the verb was called; its answer is the program's
@@ -964,10 +966,12 @@ mod tests {
     }
 
     #[test]
-    fn the_call_grammar_nests_maps_and_lists() {
+    fn the_call_form_is_pure_json_with_nested_values() {
         let c = call("kernel", "reload_bundle", &[("name", json!("x"))]);
-        assert!(c.starts_with("<call name=\"send\">\n<routing><target_id>kernel</target_id></routing>"));
-        assert!(c.ends_with("<payload><type>reload_bundle</type><name>x</name></payload>\n</call>"));
+        assert_eq!(
+            c,
+            "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reload_bundle\",\"name\":\"x\"}}}</call>"
+        );
         let parsed = calls_of(&[c]);
         assert_eq!(parsed.len(), 1);
         assert_eq!((parsed[0].0.as_str(), parsed[0].1["type"].as_str()), ("kernel", Some("reload_bundle")));

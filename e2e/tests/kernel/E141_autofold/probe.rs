@@ -12,16 +12,16 @@
 //!       messages (none of their text); the AI then recalls row B by id and gets the body
 //!       whole;
 //!   P2b. map-once: the read reply's marker in that request is the type's template
-//!       (`res/default/marker_folded_reply.txt`) filled with the stored row's facts, byte for
+//!       (`res/texts/marker_folded_reply.txt`) filled with the stored row's facts, byte for
 //!       byte, its unfold call naming row B;
 //!   P3. after the next answer the recall reply is a `<folded … verb="recall" … recalled="id B"`
 //!       marker; the store row B is still whole;
-//!   P4. a malformed answer after thinking (a foreign `<invoke>` and 50 closers) is
+//!   P4. a malformed answer after thinking (a call in the old tag form and 50 closers) is
 //!       re-asked inside its pass (#766): request 2 is request 1's messages, then the
-//!       attempt without its thought, read no further than the delta that held the
-//!       foreign tag, and the report; the store holds neither;
+//!       attempt without its thought, and the report; the store holds neither;
 //!   P5. the next send: no request holds the failed attempt, its thought or its report.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, passes_at_least};
 use fantastic_e2e::lines::{all};
@@ -45,7 +45,7 @@ const MODEL: &str = "mock-scripted";
 const B90: Duration = Duration::from_secs(90);
 
 /// the default type's marker templates (map-once)
-const TEMPLATES: &str = "src/lib/rust/crates/bundles/fantastic-ai-core/src/model_format/res/default";
+const TEMPLATES: &str = "src/lib/rust/crates/bundles/fantastic-ai-core/src/model_format/res/texts";
 
 /// A value as one quoted attribute of the default type's notation.
 fn quote(s: &str) -> String {
@@ -154,10 +154,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 /// `Some(note)` is an early failed verdict (nothing to go on with).
 async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<Option<&'static str>> {
     let token = format!("E141-{}", fantastic_e2e::ws::token("t"));
-    let cut = format!("<think>CUT-{token}</think>Sending it.\n<invoke name=\"send\">\n{}", "</invoke>\n".repeat(50));
-    let read = format!(
-        "<call name=\"send\"><routing><target_id>{FILES}</target_id></routing><payload><type>read</type><path>big.txt</path></payload></call>"
-    );
+    let cut = format!("<think>CUT-{token}</think>Sending it.\n<call name=\"send\">\n{}", "</call>\n".repeat(50));
+    let read = send_text(FILES, &json!({"type": "read", "path": "big.txt"}));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "file_bridge.tools", "id": FILES, "root": "files", "allow": ["."]}))
         .await?;
@@ -194,7 +192,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     // ── P2 · folded in the next request; recall by id gives it back ───────
     m.clear();
     m.reply(&[
-        &format!("<call name=\"send\"><routing><target_id>{AI}</target_id></routing><payload><type>recall</type><id>{b}</id></payload></call>"),
+        &send_text(AI, &json!({"type": "recall", "id": b.parse::<i64>().unwrap_or(0)})),
         &format!("Noted.\n{DONE}"),
     ]);
     let passes = run(hk, m, c, "P2", "next", 2).await?;
@@ -231,7 +229,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     ])?;
     c.need(!content.is_empty() && users.iter().any(|t| t.contains(&want)),
            format!("P2b: the read reply's marker is the template, byte for byte: {:?}", want.chars().take(160).collect::<String>()));
-    c.need(want.contains(&format!("<id>{b}</id></payload></call>")), "P2b: its unfold call is `recall` with row B's id");
+    c.need(want.contains(&(format!("\"id\":{b}") + "}}}</call>")), "P2b: its unfold call is `recall` with row B's id");
 
     // ── P3 · the recall reply folds after the next answer ─────────────────
     m.clear();
@@ -256,16 +254,14 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
            "P4: request 2 is the re-ask: request 1's messages unchanged, then one pair");
     let att = if p1.len() >= 2 { pys(&p1[p1.len() - 2].1) } else { String::new() };
     let rpt = if p1.len() >= 2 { pys(&p1[p1.len() - 1].1) } else { String::new() };
-    c.need(p1.len() >= 2 && p1[p1.len() - 2].0 == "assistant" && att.starts_with("Sending it.\n<invoke name=\"send\">"),
+    c.need(p1.len() >= 2 && p1[p1.len() - 2].0 == "assistant" && att.starts_with("Sending it.\n<call name=\"send\">"),
            format!("P4: the re-ask pair holds the attempt as written: {:?}", att.chars().take(120).collect::<String>()));
-    c.need(att.matches("</invoke>").count() < 50,
-           format!("P4: the attempt is read no further than the foreign tag's delta: {} of 50 closers", att.matches("</invoke>").count()));
     c.need(p1.last().is_some_and(|p| p.0 == "user") && rpt.starts_with("[malformed call — nothing ran]"),
            format!("P4: the re-ask's last user message is the report: {:?}", rpt.chars().take(120).collect::<String>()));
     c.need(!passes.get(1).map(blob).unwrap_or_default().contains(&format!("CUT-{token}")),
            "P4: the failed attempt's thought is not in the re-ask");
     let hist = history(hk).await?;
-    let heads_bad = hist.iter().filter(|r| r["role"] == "assistant").any(|r| { let h = pys(&r["head"]); h.contains("<invoke") || h.contains("Sending it.") })
+    let heads_bad = hist.iter().filter(|r| r["role"] == "assistant").any(|r| { let h = pys(&r["head"]); h.contains("Sending it.") })
         || hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
     c.need(!heads_bad, "P4: the store holds neither the failed attempt nor its report");
 
@@ -274,7 +270,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     m.reply(&[DONE]);
     let passes = run(hk, m, c, "P5", "after", 1).await?;
     let seen = Value::Array(passes.first().map(messages_of).unwrap_or_default().into_iter().filter(|x| x["role"] != "system").collect()).to_string();
-    c.need(!seen.contains("Sending it.") && !seen.contains("<invoke") && !seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
+    c.need(!seen.contains("Sending it.") && !seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
            "P5: the next request holds no byte of the failed attempt, its thought or report");
     Ok(None)
 }

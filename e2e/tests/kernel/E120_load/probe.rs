@@ -10,12 +10,13 @@
 //!      `rest`'s paged `reflect tree=ids` and indexed by the root's; a sample answers;
 //!   3. REST: 500 `reflect` POSTs over 16 clients, every one answered;
 //!   4. ONE BATCH: an AI agent (`vllm_backend` against a scripted local server), holding
-//!      one `reflect` line per target, answers one pass with 500 `<call>`s — ONE kernel
+//!      one `reflect` line per target, answers one pass with 500 calls — ONE kernel
 //!      batch of 500 items; each reply is its own message (`k of 500 in batch …`), read
 //!      by the passes that follow, coalesced: every reply read once, by few passes.
 //!
 //! The numbers are REPORTED; the bounds only catch a gross regression (`BOUNDS`).
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
 use fantastic_e2e::lines::{all, call};
 use fantastic_e2e::fixtures::{provider};
@@ -238,9 +239,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 160)));
     let calls: Vec<String> = batch
         .iter()
-        .map(|p| format!("<call name=\"send\"><routing><target_id>{p}</target_id></routing><payload><type>reflect</type><tree>none</tree></payload></call>"))
+        .map(|p| send_text(p, &json!({"type": "reflect", "tree": "none"})))
         .collect();
-    m.reply_all([format!("Reflecting the pool.\n{}", calls.join("\n")), "Seen them all.\n<call name=\"done\"></call>".to_string()]);
+    m.reply_all([format!("Reflecting the pool.\n{}", calls.join("\n")), "Seen them all.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()]);
     let t_sent = Instant::now();
     let out = hk.send_timeout(AI, json!({"type": "send", "text": "reflect the pool"}), Duration::from_secs(300)).await?;
     c.need(out["accepted"] == true, format!("the send is acked: {}", short(&out, 160)));

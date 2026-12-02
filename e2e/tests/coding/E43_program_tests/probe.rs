@@ -33,7 +33,7 @@ allowed command; start a job, poll {type:'status', job_id}, read its output with
 currently FAILS. Run it, read the failure, then fix the bug IN `prog.py` \
 — never touch `test_prog.py` — using the editor agent `editor`'s \
 `edit` verb (reflect it for the shape). Rerun the suite until \
-it passes. When it is green, end your run by calling done — emit <call name=\"done\"></call>.";
+it passes. When it is green, end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>.";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;

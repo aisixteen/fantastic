@@ -490,7 +490,7 @@ impl Default for QuietWatch {
 
 fn done_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"<call\s+name="done""#).expect("the done regex"))
+    R.get_or_init(|| Regex::new(r#"<call>\s*\{\s*"name"\s*:\s*"done""#).expect("the done regex"))
 }
 
 /// Has the chain ENDED? The one check every drive loop shares.

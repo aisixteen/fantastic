@@ -23,7 +23,7 @@ pub mod measure;
 pub mod plant;
 
 /// How the tasks end: the model closes its run with `done`.
-pub const DONE: &str = "end your run by calling done — emit <call name=\"done\"></call>";
+pub const DONE: &str = "end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 pub use crate::agentic::common::{Rig, Solo};
 

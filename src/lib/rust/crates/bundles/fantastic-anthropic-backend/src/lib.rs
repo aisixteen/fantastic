@@ -2,8 +2,8 @@
 //! `anthropic_backend` (canonical): every refusal text and reflect key is python's.
 //!
 //! `POST {endpoint}` (the record's Messages URL) with `stream: true`. NO native
-//! tools: no `tools` array is sent; ai-core parses the `<call>` elements out of the
-//! streamed text, as for every backend.
+//! tools: no `tools` array is sent; ai-core reads the calls out of the finished
+//! text through the dialect layer, as for every backend.
 //!
 //! - ONE `system` string, top level — every system message joined; `messages` holds
 //!   only `user` / `assistant`, consecutive messages of one role merged.

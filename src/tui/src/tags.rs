@@ -233,7 +233,7 @@ pub fn head_of(content: &str) -> String {
 
 /// A row's text AS THE TRANSCRIPT SHOWS IT, whole: the vouched header dropped,
 /// every `<think>…</think>` span dropped (reasoning is not shown — the panel
-/// flashes `thinking` instead), and each `<call name="X">…</call>` reduced to
+/// flashes `thinking` instead), and each `<call>{"name":"X",…}</call>` reduced to
 /// one `▸ X` line (the call's arguments are the model's plumbing, and a reply
 /// row carries what came back). A TOOL REPLY row — `[reply to …]` blocks — is
 /// its one-line head: its body is data, often a whole file.
@@ -255,7 +255,7 @@ pub fn body_of(content: &str) -> String {
     let mut s = rest;
     loop {
         let think = s.find("<think>");
-        let call = s.find("<call ");
+        let call = s.find("<call>");
         let next = match (think, call) {
             (Some(t), Some(c)) => Some(t.min(c)),
             (a, b) => a.or(b),
@@ -269,15 +269,30 @@ pub fn body_of(content: &str) -> String {
         if s.starts_with("<think>") {
             s = s.find("</think>").map_or("", |e| &s[e + "</think>".len()..]);
         } else {
-            let name = s
-                .strip_prefix("<call name=\"")
-                .and_then(|r| r.split('"').next())
-                .unwrap_or("call");
+            // the call is ONE JSON value (a closer inside a file's text does not end it)
+            let after = &s["<call>".len()..];
+            let json = after.trim_start();
+            if !json.starts_with('{') {
+                // a mention of the opener in prose, not a call
+                out.push_str("<call>");
+                s = after;
+                continue;
+            }
+            let mut de = serde_json::Deserializer::from_str(json).into_iter::<serde_json::Value>();
+            let (name, rest) = match de.next() {
+                Some(Ok(v)) => {
+                    let name = v.get("name").and_then(serde_json::Value::as_str).unwrap_or("call").to_string();
+                    let tail = json[de.byte_offset()..].trim_start();
+                    (name, tail.strip_prefix("</call>").unwrap_or(tail))
+                }
+                // a call cut off: nothing after it is a message
+                _ => ("call".to_string(), ""),
+            };
             if !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');
             }
             out.push_str(&format!("▸ {name}\n"));
-            s = s.find("</call>").map_or("", |e| &s[e + "</call>".len()..]);
+            s = rest;
             // the call's own line break: the `▸` line already ended it
             s = s.strip_prefix('\n').unwrap_or(s);
         }
@@ -304,7 +319,7 @@ mod tests {
     fn a_body_drops_the_header_the_thinking_and_the_call_arguments() {
         let row = "[from user]\nlook at it\n";
         assert_eq!(body_of(row), "look at it");
-        let message = "<think>let me see\nhmm</think>The entry point is main.rs.\n\n\n<call name=\"send\"><routing><target_id>files</target_id></routing><payload><type>read</type></payload></call>\ndone";
+        let message = "<think>let me see\nhmm</think>The entry point is main.rs.\n\n\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"read\"}}}</call>\ndone";
         assert_eq!(body_of(message), "The entry point is main.rs.\n\n▸ send\ndone");
     }
 

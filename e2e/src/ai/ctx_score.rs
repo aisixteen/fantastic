@@ -136,21 +136,23 @@ pub fn dropped_total(conn: &Connected) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::toolparse::envelope;
+    use crate::ai::toolparse::send_text;
     use serde_json::json;
 
-    fn call(target: &str, verb: &str, extra: &str) -> String {
-        envelope("send", &format!("<routing><target_id>{target}</target_id></routing><payload><type>{verb}</type>{extra}</payload>"))
+    fn call(target: &str, verb: &str, extra: Value) -> String {
+        let mut payload = json!({"type": verb});
+        payload.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+        send_text(target, &payload)
     }
 
     #[test]
     fn only_calls_the_model_wrote_count() {
         let msgs = vec![
             // the TASK quotes a recall: a user message, never scanned
-            json!({"role": "user", "content": call("ai", "recall", "<query>x</query>")}),
-            json!({"role": "assistant", "content": format!("let me look\n{}", call("notes", "read", "<path>a.txt</path>"))}),
+            json!({"role": "user", "content": call("ai", "recall", json!({"query": "x"}))}),
+            json!({"role": "assistant", "content": format!("let me look\n{}", call("notes", "read", json!({"path": "a.txt"})))}),
             json!({"role": "assistant", "content": "I would call recall on myself."}),
-            json!({"role": "assistant", "content": format!("{}{}", call("ai", "recall", "<id>7</id>"), call("notes", "read", "<path>b.txt</path>"))}),
+            json!({"role": "assistant", "content": format!("{}{}", call("ai", "recall", json!({"id": "7"})), call("notes", "read", json!({"path": "b.txt"})))}),
         ];
         assert_eq!(calls_made(&msgs, None, None).len(), 3);
         let reads = calls_made(&msgs, Some("notes"), Some("read"));
@@ -166,7 +168,7 @@ mod tests {
         let msgs = vec![
             json!({"role": "user", "content": "the secret KITE is in the task text"}),
             json!({"role": "user", "content": batch}),
-            json!({"role": "assistant", "content": call("ai", "recall", "<query>passphrase</query>")}),
+            json!({"role": "assistant", "content": call("ai", "recall", json!({"query": "passphrase"}))}),
         ];
         let blocks = reply_blocks(&msgs, "ai", "recall");
         assert_eq!(blocks.len(), 1);

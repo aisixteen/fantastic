@@ -9,7 +9,7 @@ calibrates as on a real server. The chat's events are watched over the ws face. 
 the tree state is in the `fantastic` product, not the packaged kernel host: its units cover it,
 `src/tui/src/kern/sidebar.rs`.)
 
-- L1: each answer writes `<call name="line_summary"><text>LINE-…-k</text></call>`: the chat
+- L1: each answer writes `<call>{"name":"line_summary","arguments":{"text":"LINE-…-k"}}</call>`: the chat
   publishes `line_summary_changed {text, ts}` once per line, in order; its `reflect` returns the
   latest as `line_summary {text, ts}`.
 - F1: passes go on until a fold lands (a fold id in the last projection's `view_ids`,

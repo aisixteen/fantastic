@@ -39,7 +39,7 @@ const STORE: &str = "hist";
 const PROV: &str = "bot_prov";
 const DB: &str = "stores/hist.db";
 const MODEL: &str = "mock-scripted";
-const DONE: &str = "\n<call name=\"done\"></call>";
+const DONE: &str = "\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 fn tok(p: &str) -> String {
     format!("{p}{}", fantastic_e2e::fixtures::token_hex(4))
