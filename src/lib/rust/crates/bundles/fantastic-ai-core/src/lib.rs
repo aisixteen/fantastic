@@ -84,6 +84,7 @@ pub mod assembly;
 pub mod caching;
 pub mod chat_bundle;
 pub mod declared;
+pub mod dialect;
 pub mod call_check;
 pub mod constants;
 pub mod context;
