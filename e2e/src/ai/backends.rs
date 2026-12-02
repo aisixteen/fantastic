@@ -273,6 +273,10 @@ fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
     if let Some(o) = nonempty(env, "VLLM_KV_OVERFLOW") {
         b.extra.insert("kv_overflow".into(), json!(o));
     }
+    // How the server names the thinking budget (#207): vllm (default), strata, llamacpp.
+    if let Some(d) = nonempty(env, "VLLM_DIALECT") {
+        b.extra.insert("server_dialect".into(), json!(d));
+    }
     // The runner knobs: `no_repeat_ngram_size` and `repetition_penalty` are the
     // measured fix for the CoT-repetition loop. `thinking_token_budget` is left to the
     // chat's default ON PURPOSE (#782).

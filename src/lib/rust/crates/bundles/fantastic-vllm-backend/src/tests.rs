@@ -610,7 +610,7 @@ async fn a_cap_the_prompt_leaves_no_room_for_sends_no_max_tokens() {
 }
 
 #[tokio::test]
-async fn the_body_carries_the_defaults_and_only_what_the_record_set() {
+async fn the_body_carries_no_default_sampling_and_only_what_the_record_set() {
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
     let mut p = provider(&endpoint);
     p.sampling.insert("seed".into(), json!(7));
@@ -620,11 +620,10 @@ async fn the_body_carries_the_defaults_and_only_what_the_record_set() {
     assert_eq!(body["max_tokens"], json!(8000));
     assert_eq!(body["stream"], json!(true));
     assert_eq!(body["stream_options"], json!({"include_usage": true}));
-    assert_eq!(
-        (&body["temperature"], &body["top_p"], &body["top_k"]),
-        (&json!(0.2), &json!(0.8), &json!(20))
-    );
-    assert_eq!(body["reasoning_effort"], json!("medium"));
+    // no sampling of our own: an unset knob is left to the server (the model card)
+    for k in ["temperature", "top_p", "top_k", "reasoning_effort"] {
+        assert!(body.get(k).is_none(), "{k} sent: {body:?}");
+    }
     assert_eq!(body["seed"], json!(7));
     // never defaulted: a penalty is sent only when the record sets one
     assert!(body.get("presence_penalty").is_none());
@@ -779,14 +778,15 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 /// a chat that names no max_tokens gets the server's default (260000 plus its budget, never
 /// above the window).
 #[test]
-fn a_pass_takes_the_chats_knobs_and_defaults_the_rest() {
+fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
     let mut pass = obj(base.clone());
     pass.extend(obj(json!({"temperature": 0.9, "top_k": 5, "seed": 11, "max_tokens": 4096})));
     let p = configure(&AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
     assert_eq!(p.max_tokens, 4096);
     assert_eq!((p.sampling["temperature"].clone(), p.sampling["top_k"].clone()), (json!(0.9), json!(5)));
-    assert_eq!((p.sampling["top_p"].clone(), p.sampling["seed"].clone()), (json!(0.8), json!(11)), "the default, and a passthrough knob");
+    assert!(p.sampling.get("top_p").is_none(), "an unset knob is not defaulted");
+    assert_eq!(p.sampling["seed"], json!(11), "a passthrough knob");
     assert_eq!(p.budget, None, "no budget of the backend's own");
     let mut capped = obj(base.clone());
     capped.extend(obj(json!({"thinking_token_budget": 8192})));
@@ -794,7 +794,7 @@ fn a_pass_takes_the_chats_knobs_and_defaults_the_rest() {
     assert_eq!((p.budget, p.max_tokens), (Some(8192), 32768), "the chat's budget, the window's bound");
     let p = configure(&AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
     assert_eq!(p.max_tokens, 32768, "260000 bounded by the window");
-    assert_eq!(p.sampling["temperature"], json!(0.2));
+    assert!(p.sampling.get("temperature").is_none(), "no default temperature");
 }
 
 // ─── the KV-cache session table ─────────────────────────────────────────────
