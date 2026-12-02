@@ -10,8 +10,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::map::{
-    canonical, message, messages, pieces_of, row, system, Env, FoldKind, Howto, ImageForm, Piece,
-    Shown, SysBody, SysPiece,
+    canonical, message, messages, pieces_of, row, FoldKind, ImageForm, Piece, Shown,
 };
 use super::{of, Decl, Out, Section, DEFAULT, REGISTRY};
 use crate::tests::{mk_kernel, opens_with_a_time};
@@ -340,22 +339,11 @@ fn markers(id: i64) -> Vec<(&'static str, Piece)> {
 /// The unfold call a marker written by `decl` holds, read by the type's reader, as the
 /// internal call text it gives on.
 fn unfold_call(decl: &Decl<'_>, marker: &str) -> String {
-    let call = if decl.name == DEFAULT {
-        let at = marker
-            .find("<call name=\"send\">")
-            .expect("a call in the marker");
-        let end = marker[at..].find("</call>").expect("a closed call") + at + "</call>".len();
-        marker[at..end].to_string()
-    } else {
-        let line = marker
-            .lines()
-            .find(|l| l.starts_with('{'))
-            .expect("a JSON line in the marker");
-        let v: Value = serde_json::from_str(line).expect("the marker line is JSON");
-        let mut unfold = String::new();
-        super::hermes::write_json(&v["unfold"], &mut unfold);
-        format!("<tool_call>\n{unfold}\n</tool_call>")
-    };
+    let at = marker
+        .find("<call name=\"send\">")
+        .expect("a call in the marker");
+    let end = marker[at..].find("</call>").expect("a closed call") + at + "</call>".len();
+    let call = marker[at..end].to_string();
     // the reader takes it with no `Bad`: what it gives on is the internal call text
     let mut o = decl.reader.outbound();
     let mut outs = o.feed(&call);
@@ -465,13 +453,8 @@ fn a_folded_reply_keeps_the_tag_line_and_the_kept_summary() {
             "{}: {m}",
             decl.name
         );
-        // the block's marker is in the type's reply form
-        if decl.name == super::hermes::NAME {
-            assert!(m.contains("<tool_response>\n{\"folded\": true"), "{m}");
-            assert!(m.ends_with("\n</tool_response>"), "{m}");
-        } else {
-            assert!(m.contains("\n<folded id=\"40\""), "{m}");
-        }
+        // the block's marker is in the reply form
+        assert!(m.contains("\n<folded id=\"40\""), "{}: {m}", decl.name);
     }
 }
 
@@ -563,55 +546,6 @@ async fn the_env_block_reads_the_first_row_of_the_thread() {
     );
 }
 
-/// A system block of every section, with a memory store and a date.
-fn every_section() -> Vec<SysPiece> {
-    vec![
-        SysPiece {
-            part: "self_reflect".into(),
-            body: SysBody::Text("You are `ai`.".into()),
-        },
-        SysPiece {
-            part: String::new(),
-            body: SysBody::Text("\n\n".into()),
-        },
-        SysPiece {
-            part: "verb_docs".into(),
-            body: SysBody::Howto(Howto {
-                sections: vec![
-                    Section::Env,
-                    Section::Send,
-                    Section::Reflect,
-                    Section::Context,
-                    Section::Memory,
-                    Section::Titles,
-                    Section::Async,
-                    Section::LineSummary,
-                    Section::Working,
-                ],
-                store: "mem".into(),
-                env: Some(Env {
-                    ts: T1,
-                    offset: 7200,
-                }),
-            }),
-        },
-    ]
-}
-
-#[test]
-fn no_default_call_form_in_a_hermes_system_block() {
-    let block = system(of(super::hermes::NAME), &every_section());
-    for form in ["<payload>", "<type>", "<call name="] {
-        assert!(
-            !block.contains(form),
-            "{form} in the hermes block:\n{block}"
-        );
-    }
-    // and the default block is in its own form
-    let d = system(of(DEFAULT), &every_section());
-    assert!(d.contains("<call name=") && !d.contains("<tool_call>"));
-}
-
 #[test]
 fn every_section_and_marker_of_every_decl_is_a_resource_text() {
     for decl in REGISTRY {
@@ -626,45 +560,6 @@ fn every_section_and_marker_of_every_decl_is_a_resource_text() {
             assert!(!t.trim().is_empty(), "{} {kind}", decl.name);
         }
     }
-    // a section that shows a call form is the type's own (the stop reason is a file per
-    // type that shows none)
-    let (d, h) = (of(DEFAULT), of(super::hermes::NAME));
-    for s in Section::ALL
-        .into_iter()
-        .filter(|s| super::shared_text(*s).is_none() && *s != Section::StopReason)
-    {
-        assert_ne!((d.texts)(s), (h.texts)(s), "{s:?}");
-    }
-}
-
-#[test]
-fn a_hermes_view_with_a_context_notice_holds_no_default_call_form() {
-    let notice =
-        crate::projection::context_notice("strip", Some("the plan, step 2"), false, 4, 3, 900);
-    let view = vec![
-        json!({"role": "system", "sys": every_section()}),
-        notice.clone(),
-        json!({"role": "user", "content": "go"}),
-    ];
-    let sent = messages(of(super::hermes::NAME), "ai", &view);
-    let n = text(&sent[1]);
-    assert!(n.starts_with("[context-notice] "), "{n}");
-    assert!(
-        n.contains("the plan, step 2") && n.contains("3 reply bod(ies)"),
-        "{n}"
-    );
-    assert!(n.contains("\"payload\": {\"type\": \"recall\"}"), "{n}");
-    for m in &sent {
-        for form in ["<payload>", "<type>", "<call name="] {
-            assert!(!text(m).contains(form), "{form} in the hermes view: {m}");
-        }
-    }
-    // the default type keeps its own call form for it
-    let d = text(&message(of(DEFAULT), "ai", &Shown::of(&notice))).to_string();
-    assert!(
-        d.contains("`<type>recall</type>` (optional `<query>`, `<limit>`)"),
-        "{d}"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

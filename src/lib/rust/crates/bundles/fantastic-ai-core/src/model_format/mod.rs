@@ -8,16 +8,21 @@
 //! system sections, every one a resource file (`res/<type>/`, `res/shared/`). The map
 //! ([`map`]) writes every model-visible text from it, and nothing else does.
 //!
+//! A model the `tool-parser` crate has a parser for is of the type named as that parser
+//! ([`native`]): the crate's own model mapping picks it ([`rules::type_of`]), its raw
+//! answer is read by the crate and mapped to the internal form. Every other model stays
+//! `default`, the tag grammar.
+//!
 //! The internal form is today's tag grammar ([`crate::tool_parse`]): stored rows, the
 //! router and every reader of stored call text keep it.
 
 pub(crate) mod cache;
 pub(crate) mod default;
-pub(crate) mod hermes;
+pub(crate) mod internal;
 pub(crate) mod map;
+pub(crate) mod native;
 pub(crate) mod pass;
 pub(crate) mod rules;
-pub(crate) mod stream;
 pub(crate) mod trace;
 
 #[cfg(test)]
@@ -29,17 +34,15 @@ mod tests_default;
 #[cfg(test)]
 mod tests_determinism;
 #[cfg(test)]
-mod tests_hermes;
-#[cfg(test)]
 mod tests_map;
+#[cfg(test)]
+mod tests_native;
 #[cfg(test)]
 mod tests_restart;
 #[cfg(test)]
 mod tests_rules;
 #[cfg(test)]
 mod tests_scale;
-#[cfg(test)]
-mod tests_stream;
 #[cfg(test)]
 mod tests_switch;
 #[cfg(test)]
@@ -71,15 +74,6 @@ pub(crate) enum Out {
         /// Its target, when it was written whole.
         target: Option<String>,
     },
-    /// The call that follows was read after a repair of the closing brackets and braces
-    /// at the end of its JSON, nothing else (`hermes`): the pass's `repaired` trace event.
-    Repaired {
-        /// The closers added, in order (empty when none were).
-        added: String,
-        /// The surplus closers cut after the complete call, in order (empty when none
-        /// were).
-        removed: String,
-    },
 }
 
 /// The inbound half of a type: internal text in, the type's text out.
@@ -106,8 +100,6 @@ pub(crate) trait Outbound: Send {
 pub(crate) trait Reader: Send + Sync {
     /// A new streaming state for one answer.
     fn outbound(&self) -> Box<dyn Outbound>;
-    /// The names the model may write.
-    fn tools(&self) -> &'static [&'static str];
 }
 
 /// A section of the system block, or a text the harness writes in the type's words: what
@@ -267,6 +259,22 @@ pub(crate) fn shared_text(s: Section) -> Option<&'static str> {
     }
 }
 
+/// A type read by the `tool-parser` crate (#854): the tag grammar's texts and markers, the
+/// crate's parser for the answer ([`native`]).
+macro_rules! native {
+    ($name:literal) => {
+        Decl {
+            name: $name,
+            rev: 1,
+            calls: &native::Native { parser: $name },
+            reader: &native::Native { parser: $name },
+            markers: default::MARKERS,
+            texts: default::texts,
+            quote: default::quote,
+        }
+    };
+}
+
 /// Every adapter type, in a fixed order. A rule naming a type not here is a load error.
 pub(crate) const REGISTRY: &[Decl<'static>] = &[
     Decl {
@@ -278,15 +286,28 @@ pub(crate) const REGISTRY: &[Decl<'static>] = &[
         texts: default::texts,
         quote: default::quote,
     },
-    Decl {
-        name: hermes::NAME,
-        rev: 1,
-        calls: &hermes::Hermes,
-        reader: &hermes::Hermes,
-        markers: hermes::MARKERS,
-        texts: hermes::texts,
-        quote: hermes::quote,
-    },
+    native!("qwen"),
+    native!("inkling"),
+    native!("gemma4"),
+    native!("qwen_xml"),
+    native!("mistral"),
+    native!("llama"),
+    native!("pythonic"),
+    native!("deepseek"),
+    native!("deepseek31"),
+    native!("deepseek32"),
+    native!("deepseek_v4"),
+    native!("deepseek_v41"),
+    native!("glm45_moe"),
+    native!("glm47_moe"),
+    native!("step3"),
+    native!("sarashina"),
+    native!("kimik2"),
+    native!("kimi_k3"),
+    native!("minimax_m2"),
+    native!("minimax_m3"),
+    native!("hy_v4"),
+    native!("cohere"),
 ];
 
 /// The registry's declaration named `name`.

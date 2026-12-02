@@ -1,5 +1,0 @@
-The body goes in a <bytes>…</bytes> block right after the JSON line, inside the same <tool_call>:
-<tool_call>
-{"name": "send", "arguments": {"routing": {"target_id": "agent id"}, "payload": {"type": "verb", "path": "a.md"}}}
-<bytes>document, verbatim, to the first closing bytes tag</bytes>
-</tool_call> — or inline in the payload as "bytes": "…", one JSON string.

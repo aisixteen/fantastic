@@ -12,7 +12,7 @@
 //! guard included) and it is never polled again; only the chat's state slot is
 //! released, so the next kernel's chat gets a new one. RS7 kills a real child process.
 //!
-//! Each case runs for `default` and `hermes` unless it says otherwise. "Pre-stop bytes"
+//! Each case runs for `default` and `qwen` unless it says otherwise. "Pre-stop bytes"
 //! are the rendered messages of the last finished pass before the stop: the request it
 //! sent, the system message and the arriving message set aside.
 //!
@@ -58,7 +58,7 @@ use tempfile::TempDir;
 
 use super::cache::{epoch_of, Hash, RenderCache};
 use super::default::Tags;
-use super::hermes::{self, Hermes};
+use super::native::QWEN as QWEN_TYPE;
 use super::rules::{load, shipped, type_of, RULES_JSON};
 use super::tests_cache::{conv, decl_of, finish, open, plain, refs, rows_n, run, Count, Opts};
 use super::tests_determinism::{recorded, rendered_history, rules_digest};
@@ -70,11 +70,10 @@ use super::Renderer;
 use crate::provider::ProviderReport;
 
 /// The two types and a model id of each.
-const KINDS: [(&str, &str); 2] = [("default", PLAIN), ("hermes", QWEN)];
-/// A hermes model id of Qwen 2.5.
+const KINDS: [(&str, &str); 2] = [("default", PLAIN), ("qwen", QWEN)];
+/// A `qwen` model id of Qwen 2.5.
 const QWEN25: &str = "qwen2.5-7b-instruct";
-/// The hermes `done` call, as a hermes model writes it.
-const H_DONE: &str = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+use super::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE};
 /// The variable that tells a child run of this binary which side of a test it is.
 const CHILD_ROLE: &str = "FANTASTIC_RS_CHILD_ROLE";
 /// The folder a child works in.
@@ -435,7 +434,7 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == hermes::NAME { H_DONE } else { DONE };
+    let done = if kind == "qwen" { H_DONE } else { DONE };
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -535,8 +534,8 @@ async fn crash_at(kind: &str, model: &str, steps: Vec<Step>, what: &str, dead: &
 
 /// The answer the reader of `kind` fails an attempt at.
 fn bad(kind: &str) -> &'static str {
-    if kind == hermes::NAME {
-        DONE
+    if kind == "qwen" {
+        H_BAD
     } else {
         FOREIGN
     }
@@ -575,8 +574,8 @@ async fn crash_mid_retry() {
     for (kind, model) in KINDS {
         let b = bad(kind);
         // the failed attempt's call form, which no stored row of the chat holds
-        let form = if kind == hermes::NAME {
-            "<call name="
+        let form = if kind == "qwen" {
+            "<tool_call>"
         } else {
             "<invoke name="
         };
@@ -1138,8 +1137,8 @@ async fn killed_process_recovers() {
 // ─── RS8-RS12 ────────────────────────────────────────────────────────────────
 
 /// The pre-stop H bytes of a chat that went D -> H, and the restart that resolves its
-/// type again: hermes, the pre-stop bytes, no D form.
-async fn restart_as_hermes(tag: &str, before: Value, after: Value, way: &str) {
+/// type again: qwen, the pre-stop bytes.
+async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     let tmp = TempDir::new().unwrap();
     let s = site(tmp.path(), tag, before, None).await;
     let p = match way {
@@ -1163,7 +1162,7 @@ async fn restart_as_hermes(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_2")).await;
     let last_rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_2")).await;
     assert!(
-        last_rows.iter().all(|r| r["type"] == json!(hermes::NAME)),
+        last_rows.iter().all(|r| r["type"] == json!("qwen")),
         "{way}: the pre-stop pass is H: {last_rows:?}"
     );
     let pre = last(&p);
@@ -1174,48 +1173,45 @@ async fn restart_as_hermes(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_after")).await;
     let rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_after")).await;
     assert!(
-        rows.iter().all(|r| r["type"] == json!(hermes::NAME)),
+        rows.iter().all(|r| r["type"] == json!("qwen")),
         "{way}: {rows:?}"
     );
     let now = last(&p);
     same_rows(&pre, &now, way);
-    for m in &now[1..] {
-        let c = m["content"].as_str().unwrap_or("");
-        assert!(!c.contains("<call name="), "{way}: D's form in {c}");
-    }
     assert!(
-        now.iter()
-            .any(|m| m["content"].as_str().is_some_and(|c| c.contains(H_DONE))),
-        "{way}: the stored calls in H's form"
+        now.iter().any(|m| m["content"]
+            .as_str()
+            .is_some_and(|c| c.contains(DONE))),
+        "{way}: the stored calls in the internal form"
     );
     s.stop();
 }
 
 // RS8
-/// A restart after a switch D -> H, three ways: the record's `model` names the hermes
+/// A restart after a switch D -> H, three ways: the record's `model` names the qwen
 /// id; no record `model` and the provider's `models` answers it as `default`; no record
 /// `model` and no `models` answer (the newest row's `attributes.model`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_after_type_switch() {
-    restart_as_hermes(
+    restart_as_qwen(
         "rs8_record",
         json!({"model": PLAIN}),
         json!({"model": QWEN}),
         "record",
     )
     .await;
-    restart_as_hermes(
+    restart_as_qwen(
         "rs8_models",
         json!({"provider_id": "prov"}),
         json!({"provider_id": "prov"}),
         "models",
     )
     .await;
-    restart_as_hermes("rs8_row", json!({}), json!({}), "row").await;
+    restart_as_qwen("rs8_row", json!({}), json!({}), "row").await;
 }
 
 // RS9
-/// A restart after a same-family switch (qwen2.5 -> qwen3, both hermes): hermes again,
+/// A restart after a same-family switch (qwen2.5 -> qwen3, both qwen): qwen again,
 /// the pre-stop bytes and links, no `model_switched`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_after_same_type_switch() {
@@ -1229,7 +1225,7 @@ async fn restart_after_same_type_switch() {
     p.set_model(QWEN);
     answered(&s.kernel, &s.agent, &p, "rs9_2").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, hermes::NAME);
+    let pre_links = chain(&s.agent, "qwen");
     let ids = s.stop();
 
     let s = site(tmp.path(), tag, json!({"model": QWEN}), ids).await;
@@ -1241,13 +1237,13 @@ async fn restart_after_same_type_switch() {
         "{rows:?}"
     );
     assert!(
-        rows.iter().all(|r| r["type"] == json!(hermes::NAME)),
+        rows.iter().all(|r| r["type"] == json!("qwen")),
         "{rows:?}"
     );
     let now = last(&p);
     same_rows(&pre, &now, tag);
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, hermes::NAME)[..k], pre_links[..k]);
+    assert_eq!(chain(&s.agent, "qwen")[..k], pre_links[..k]);
     s.stop();
 }
 
@@ -1318,8 +1314,8 @@ fn with_first(rule: Value) -> super::rules::Rules {
 }
 
 // RS11
-/// A restart into a build with another rule list: the same model id moves hermes ->
-/// default, and default -> hermes. The render is cold; the messages that differ are
+/// A restart into a build with another rule list: the same model id moves qwen ->
+/// default, and default -> qwen. The render is cold; the messages that differ are
 /// exactly the ones holding a call, a reply block or the placeholder form, each equal
 /// to the other type's golden; the rest byte-equal. `model_switched` is written when the
 /// newest trace row names the old type.
@@ -1336,13 +1332,14 @@ async fn rule_change_is_expected_diff() {
         (6, "дякую".to_string()),
     ];
     let m = conv(&refs(&rows), "go");
-    // the messages holding a call (2), a reply block (3) or the placeholder form (5)
-    let expected = vec![2, 3, 5];
+    // the crate-read types show the stored text as it is, as `default` does: the render is
+    // cold under another rule list, and no message differs
+    let expected: Vec<usize> = Vec::new();
     for (id, rule) in [
         (QWEN, json!({"contains": "qwen3-8b", "type": "default"})),
         (
             "llama-3.1-8b-instruct",
-            json!({"contains": "llama-3.1-8b", "type": "hermes"}),
+            json!({"contains": "llama-3.1-8b", "type": "qwen"}),
         ),
     ] {
         let next = with_first(rule);
@@ -1398,7 +1395,7 @@ async fn rule_change_is_expected_diff() {
     assert_eq!(names(&rows)[0], "model_switched", "{rows:?}");
     assert_eq!(
         (&rows[0]["from"], &rows[0]["to"]),
-        (&json!("hermes"), &json!("default"))
+        (&json!("qwen"), &json!("default"))
     );
     crate::state::drop_state(&a);
 }
@@ -1445,7 +1442,7 @@ fn recording(rev: u32, body: &str) -> String {
 /// changed `rev` fails asking for a new recording; equal bytes and `rev` pass.
 #[test]
 fn silent_change_is_caught() {
-    for r in [&Tags as &dyn Renderer, &Hermes] {
+    for r in [&Tags as &dyn Renderer, &QWEN_TYPE] {
         let body = rendered_history(r);
         assert_eq!(
             check_recording(&recording(r.rev(), &body), r),
@@ -1461,15 +1458,11 @@ fn silent_change_is_caught() {
     }
     // the checked-in files, when recorded
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model_format/res/test");
-    for (r, file) in [
-        (&Tags as &dyn Renderer, "prefix_d.txt"),
-        (&Hermes, "prefix_h.txt"),
-    ] {
-        let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
-            panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
-        });
-        assert_eq!(check_recording(&text, r), Ok(()), "{file}");
-    }
+    let (r, file) = (&Tags as &dyn Renderer, "prefix_d.txt");
+    let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
+        panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
+    });
+    assert_eq!(check_recording(&text, r), Ok(()), "{file}");
 }
 
 // ─── RS13, RS14 ──────────────────────────────────────────────────────────────
@@ -1503,8 +1496,8 @@ fn rs13_envs() -> Vec<Env> {
 /// RS13's child: the chat of its folder started again, one send; its request, links and
 /// trace events written to `out.json`.
 async fn rs13_child(role: &str) {
-    let (kind, model) = if role.ends_with("hermes") {
-        ("hermes", QWEN)
+    let (kind, model) = if role.ends_with("qwen") {
+        ("qwen", QWEN)
     } else {
         ("default", PLAIN)
     };
@@ -1983,7 +1976,7 @@ fn each_chat_evicts_its_own() {
     assert!(a.stats().bytes <= bound_a);
 }
 
-/// Hermes rows larger together than [`SMALL`]: user texts and assistant calls with a body.
+/// Rows of a `qwen` chat larger together than [`SMALL`]: user texts and assistant calls with a body.
 fn big_rows(n: usize) -> Vec<Value> {
     (0..n)
         .map(|i| {
@@ -1999,10 +1992,10 @@ fn big_rows(n: usize) -> Vec<Value> {
         .collect()
 }
 
-/// The messages `assembled` shows, rendered for hermes with no cache: the unbounded
+/// The messages `assembled` shows, rendered for the `qwen` type with no cache: the unbounded
 /// render the request must equal, row by row.
 fn unbounded(assembled: &[Value]) -> Vec<Value> {
-    plain(&Hermes, assembled)
+    plain(&QWEN_TYPE, assembled)
 }
 
 /// The request's rows equal the unbounded render of the view it was built from.

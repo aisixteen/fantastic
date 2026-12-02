@@ -7,7 +7,9 @@
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
 use crate::model_format::default::Tags;
-use crate::model_format::hermes::{Hermes, NAME as HERMES};
+use crate::model_format::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE, QWEN as QWEN_TYPE};
+
+const KIND_QWEN: &str = "qwen";
 use crate::model_format::pass::Pass;
 use crate::model_format::{Out, Reader, Renderer};
 use futures_util::StreamExt;
@@ -78,7 +80,7 @@ async fn task_pass_not_parsed() {
     let pass = Pass::typed_for_test(
         provider.clone(),
         Arc::clone(&state),
-        HERMES,
+        KIND_QWEN,
         Some("qwen3-8b"),
     );
     let before = state.render_cache.stats();
@@ -92,17 +94,10 @@ async fn task_pass_not_parsed() {
         let was = was["content"].as_str().expect("text content");
         assert_eq!(
             sent["content"],
-            json!(Hermes.render(was)),
+            json!(QWEN_TYPE.render(was)),
             "each message mapped for the type: one stored text through its renderer"
         );
     }
-    let sent = Value::Array(asked[0].clone()).to_string();
-    assert!(sent.contains("<tool_call>"), "{sent}");
-    assert!(
-        !sent.contains("<call name="),
-        "no internal call form left: {sent}"
-    );
-
     // the answer is plain text: the call form in it reaches the caller as written
     assert_eq!(text, format!("TITLE\n\n{held}"));
     assert_eq!(text, plain_text, "the type does not change the answer");
@@ -120,7 +115,7 @@ async fn task_pass_not_parsed() {
 const DONE: &str = r#"<call name="done"></call>"#;
 /// A foreign call tag: the `default` reader fails the attempt at it (#499's fixture).
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
-/// The model id of a `hermes` chat (`res/model_types.json`).
+/// The model id of a `qwen` chat (`res/model_types.json`).
 const QWEN: &str = "qwen3-8b";
 /// A model id of the `default` type.
 const PLAIN: &str = "test-model";
@@ -183,9 +178,11 @@ fn reflect() -> String {
     call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None)
 }
 
-/// `internal` in the `hermes` type's call form: what a hermes model writes.
-fn hermes(internal: &str) -> String {
-    Hermes.render(internal)
+/// A `send` as a `qwen` model writes it: one JSON object in `<tool_call>`.
+fn native_send(target: &str, payload: Value) -> String {
+    let call = json!({"name": "send", "arguments":
+        {"routing": {"target_id": target}, "payload": payload}});
+    format!("<tool_call>\n{call}\n</tool_call>")
 }
 
 /// The report the `default` reader gives for the whole answer `text`, if any.
@@ -199,9 +196,9 @@ fn default_report(text: &str) -> Option<String> {
     })
 }
 
-/// The report the `hermes` reader gives for the whole answer `text`, if any.
-fn hermes_report(text: &str) -> Option<String> {
-    let mut out = Hermes.outbound();
+/// The report the `qwen` reader gives for the whole answer `text`, if any.
+fn qwen_report(text: &str) -> Option<String> {
+    let mut out = QWEN_TYPE.outbound();
     let mut all = out.feed(text);
     all.extend(out.finish());
     all.into_iter().find_map(|o| match o {
@@ -234,8 +231,8 @@ async fn set_transport_retries(kernel: &Arc<Kernel>, agent: &AgentId, n: i64) {
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
 }
 
-/// A chat whose record and provider name a `hermes` model.
-async fn mk_hermes(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
+/// A chat whose record and provider name a `qwen` model.
+async fn mk_qwen(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
     let (kernel, backend) = mk_kernel(tmp, tag).await;
     set_model(&kernel, &backend, QWEN).await;
     (kernel, backend)
@@ -429,17 +426,16 @@ fn answered(g: Result<Generation, GenFailure>) -> (String, bool) {
 async fn retry_leaves_no_trace() {
     let wrapped = "<tool_call>\n<call name=\"done\"></call>\n</tool_call>";
     let report = default_report(wrapped).expect("the default reader fails it");
-    for kind in ["default", HERMES] {
+    for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_t1_{kind}")).await;
-        let (bad, good, done) = if kind == HERMES {
+        let (bad, good, done) = if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            // the default form is foreign to a hermes model (S9)
-            (DONE.to_string(), hermes(&reflect()), hermes(DONE))
+            (still_malformed(KIND_QWEN), reflect(), DONE.to_string())
         } else {
             (wrapped.to_string(), reflect(), DONE.to_string())
         };
-        let model = if kind == HERMES { QWEN } else { PLAIN };
+        let model = if kind == KIND_QWEN { QWEN } else { PLAIN };
         let s = script_as(&backend, model, vec![pass(&bad), pass(&good), pass(&done)]);
         send_go(&kernel, &backend).await;
         assert!(
@@ -461,13 +457,11 @@ async fn retry_leaves_no_trace() {
 }
 
 /// A malformed attempt of `kind` that the reader still refuses: for `default` a call
-/// wrapped in `<tool_call>`, for `hermes` a body both in the JSON and in a block.
+/// wrapped in `<tool_call>`, for `qwen` a native call with a key beside `routing` and
+/// `payload`.
 fn still_malformed(kind: &str) -> String {
-    if kind == HERMES {
-        format!(
-            "<tool_call>\n{}\n<bytes>a</bytes>\n</tool_call>",
-            r#"{"name": "send", "arguments": {"routing": {"target_id": "notes"}, "payload": {"type": "write", "bytes": "x"}}}"#
-        )
+    if kind == KIND_QWEN {
+        H_BAD.to_string()
     } else {
         "<tool_call>\n<call name=\"done\"></call>\n</tool_call>".to_string()
     }
@@ -475,8 +469,8 @@ fn still_malformed(kind: &str) -> String {
 
 /// The report of `kind`'s reader for the whole answer `text`.
 fn report_of(kind: &str, text: &str) -> String {
-    if kind == HERMES {
-        hermes_report(text)
+    if kind == KIND_QWEN {
+        qwen_report(text)
     } else {
         default_report(text)
     }
@@ -494,20 +488,20 @@ fn is_cancelled(v: &Value) -> bool {
 /// re-ask pair; the stored answer is attempt 2's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn malformed_then_reask_completes() {
-    for kind in ["default", HERMES] {
+    for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_reask_{kind}")).await;
         let bad = still_malformed(kind);
         // the internal `done` as the reader gives it back, for either type
         let done_call = crate::tool_parse::render_call("done", &Map::new());
-        let good = if kind == HERMES {
+        let good = if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            hermes(&done_call)
+            done_call.clone()
         } else {
             done_call.clone()
         };
         let report = report_of(kind, &bad);
-        let model = if kind == HERMES { QWEN } else { PLAIN };
+        let model = if kind == KIND_QWEN { QWEN } else { PLAIN };
         let s = script_as(&backend, model, vec![pass(&bad), pass(&good)]);
         let mut rx = watch(&kernel, &backend).await;
         send_go(&kernel, &backend).await;
@@ -570,18 +564,16 @@ async fn malformed_then_reask_completes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_malformed_gives_up() {
     let n = 1 + crate::constants::CALL_RETRIES;
-    for kind in ["default", HERMES] {
+    for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_giveup_{kind}")).await;
         let bad = still_malformed(kind);
-        let wording = if kind == HERMES {
+        if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            crate::model_format::hermes::STOP_REASON
-        } else {
-            crate::model_format::default::STOP_REASON
-        };
+        }
+        let wording = crate::model_format::default::STOP_REASON;
         let reason = crate::model_format::fill(wording, &[("n", &n.to_string())]);
-        let model = if kind == HERMES { QWEN } else { PLAIN };
+        let model = if kind == KIND_QWEN { QWEN } else { PLAIN };
         let s = script_as(&backend, model, (0..8).map(|_| pass(&bad)).collect());
         let mut rx = watch(&kernel, &backend).await;
         send_go(&kernel, &backend).await;
@@ -910,12 +902,12 @@ async fn callless_reask_is_accepted() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_during_reask() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_t8").await;
+    let (kernel, backend) = mk_qwen(&tmp, "tr_t8").await;
     let s = script_as(
         &backend,
         QWEN,
         vec![
-            pass(DONE),
+            pass(H_BAD),
             vec![ScriptEvent::Stall {
                 idle: Duration::from_secs(30),
                 endpoint: "slow".into(),
@@ -950,10 +942,10 @@ async fn cancel_during_reask() {
     assert_eq!(r["cancelled"], json!(true), "{r}");
     let reply = send.await.expect("send join");
     assert_eq!(reply["accepted"], json!(true), "{reply}");
-    let report = hermes_report(DONE).expect("bad for hermes");
+    let report = qwen_report(H_BAD).expect("bad for qwen");
     for row in store_rows(&kernel, &backend).await {
         let text = row["content"].as_str().unwrap_or_default();
-        assert!(!text.contains(DONE), "{row}");
+        assert!(!text.contains(H_BAD), "{row}");
         assert!(!text.contains(&report), "{row}");
     }
     assert!(
@@ -1005,22 +997,22 @@ async fn retries_share_the_ceiling() {
 }
 
 // T14
-/// A hermes call held while its body arrives slowly: no call text reaches the caller
+/// A native call held while its body arrives slowly: no call text reaches the caller
 /// during the hold, and the whole internal call arrives once at the close.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn held_call_emits_once() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_t14").await;
+    let (kernel, backend) = mk_qwen(&tmp, "tr_t14").await;
     let internal = call_envelope(
         "kernel",
         json!({"type": "reflect", "bytes": "a long body\nline two"}),
         None,
     );
-    let _s = script_as(
-        &backend,
-        QWEN,
-        vec![chars(&hermes(&internal)), pass(hermes(DONE))],
+    let sent = native_send(
+        "kernel",
+        json!({"type": "reflect", "bytes": "a long body\nline two"}),
     );
+    let _s = script_as(&backend, QWEN, vec![chars(&sent), pass(DONE)]);
     let mut rx = watch(&kernel, &backend).await;
     send_go(&kernel, &backend).await;
     let evs = events_until(&mut rx, ends_call).await;
@@ -1041,7 +1033,7 @@ async fn held_call_emits_once() {
 // T15, S7, S18
 /// A call cut by the token limit is no malformed call: the provider is called once, the
 /// stored row is the cut marker naming every call of the pass as not sent, nothing is
-/// dispatched (default and hermes; hermes with a complete call before the cut one).
+/// dispatched (default and qwen; qwen with a complete call before the cut one).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn open_call_is_cut() {
     let tmp = TempDir::new().unwrap();
@@ -1064,10 +1056,10 @@ async fn open_call_is_cut() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hermes_cut_no_retry() {
+async fn qwen_cut_no_retry() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_t15").await;
-    let whole = hermes(&reflect());
+    let (kernel, backend) = mk_qwen(&tmp, "tr_t15").await;
+    let whole = native_send("kernel", json!({"type": "reflect"}));
     let cut_at = whole.find("\"payload\"").expect("a payload");
     let steps = Steps::new(vec![Step::says(&whole[..cut_at], QWEN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
@@ -1087,9 +1079,9 @@ async fn hermes_cut_no_retry() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cut_lists_every_call() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_s18").await;
-    let first = hermes(&call_envelope("notes", json!({"type": "read"}), None));
-    let second = hermes(&reflect());
+    let (kernel, backend) = mk_qwen(&tmp, "tr_s18").await;
+    let first = native_send("notes", json!({"type": "read"}));
+    let second = native_send("kernel", json!({"type": "reflect"}));
     let cut_at = second.find("\"payload\"").expect("a payload");
     let text = format!("{first}\n{}", &second[..cut_at]);
     let steps = Steps::new(vec![Step::says(&text, QWEN)]);
@@ -1200,10 +1192,10 @@ async fn streamed_then_bad_is_marked() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rerun_restarts_attempts() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_t20").await;
+    let (kernel, backend) = mk_qwen(&tmp, "tr_t20").await;
     set_transport_retries(&kernel, &backend, 1).await;
-    // a stored history, so the hermes cache holds entries
-    let s = script_as(&backend, QWEN, vec![pass(hermes(DONE))]);
+    // a stored history, so the qwen cache holds entries
+    let s = script_as(&backend, QWEN, vec![pass(DONE)]);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1211,21 +1203,21 @@ async fn rerun_restarts_attempts() {
         &backend,
         QWEN,
         vec![
-            pass(DONE),
+            pass(H_BAD),
             vec![ScriptEvent::TransportFail("connect failed".into())],
-            pass(hermes(DONE)),
+            pass(H_BAD),
         ],
     );
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 3).await);
-    let report = hermes_report(DONE).expect("bad for hermes");
+    let report = qwen_report(H_BAD).expect("bad for qwen");
     let rerun = s.request_messages(2);
     assert!(
         !rerun.iter().any(|m| m["content"] == json!(report)),
         "{rerun:?}"
     );
     assert!(
-        !rerun.iter().any(|m| m["content"] == json!(DONE)),
+        !rerun.iter().any(|m| m["content"] == json!(H_BAD)),
         "{rerun:?}"
     );
     assert_eq!(
@@ -1240,14 +1232,14 @@ async fn rerun_restarts_attempts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn request_count_is_bounded() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_t21").await;
+    let (kernel, backend) = mk_qwen(&tmp, "tr_t21").await;
     let retries = 1usize;
     set_transport_retries(&kernel, &backend, retries as i64).await;
-    // the endpoint names a default model: a failed hermes attempt restarts the
+    // the endpoint names a default model: a failed qwen attempt restarts the
     // sequence under `default`, where the foreign tag fails again
     let mut passes = Vec::new();
     for run in 0..=retries {
-        passes.push(pass(DONE));
+        passes.push(pass(H_BAD));
         passes.push(pass(FOREIGN));
         passes.push(pass(FOREIGN));
         if run < retries {
@@ -1741,9 +1733,9 @@ mod rec {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reply_type_restarts_once() {
     let tmp = TempDir::new().unwrap();
-    // hermes -> default
-    let (kernel, backend) = mk_hermes(&tmp, "tr_m16a").await;
-    let steps = Steps::new(vec![Step::says(DONE, PLAIN), Step::says(DONE, PLAIN)]);
+    // qwen -> default
+    let (kernel, backend) = mk_qwen(&tmp, "tr_m16a").await;
+    let steps = Steps::new(vec![Step::says(H_BAD, PLAIN), Step::says(DONE, PLAIN)]);
     let (text, _) = answered(generate(&kernel, &backend, &steps).await);
     assert_eq!(text, DONE);
     let asked = steps.asked();
@@ -1756,18 +1748,18 @@ async fn reply_type_restarts_once() {
     assert_eq!(sw.len(), 1, "{sw:?}");
     assert_eq!(
         (&sw[0]["from"], &sw[0]["to"]),
-        (&json!(HERMES), &json!("default"))
+        (&json!(KIND_QWEN), &json!("default"))
     );
 
-    // default -> hermes
+    // default -> qwen
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_m16b").await;
     let steps = Steps::new(vec![
         Step::says(FOREIGN, QWEN),
-        Step::says(&hermes(DONE), QWEN),
+        Step::says(H_DONE, QWEN),
     ]);
     let (text, _) = answered(generate(&kernel, &backend, &steps).await);
-    // the hermes reader writes the call as `render_call` does (1.4)
+    // the qwen reader writes the call as `render_call` does (1.4)
     assert_eq!(
         text,
         crate::tool_parse::render_call("done", &serde_json::Map::new())
@@ -1775,20 +1767,18 @@ async fn reply_type_restarts_once() {
     let asked = steps.asked();
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1].len(), asked[0].len(), "no re-ask pair");
-    let restarted = Value::Array(asked[1].clone()).to_string();
-    assert!(!restarted.contains("<call name="), "{restarted}");
     let sw = switches(&kernel, &backend).await;
     assert_eq!(sw.len(), 1, "{sw:?}");
     assert_eq!(
         (&sw[0]["from"], &sw[0]["to"]),
-        (&json!("default"), &json!(HERMES))
+        (&json!("default"), &json!(KIND_QWEN))
     );
 
     // a second such reply in the same pass does not restart again
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_m16c").await;
+    let (kernel, backend) = mk_qwen(&tmp, "tr_m16c").await;
     let steps = Steps::new(vec![
-        Step::says(DONE, PLAIN),
+        Step::says(H_BAD, PLAIN),
         Step::says(FOREIGN, QWEN),
         Step::says(DONE, QWEN),
     ]);
@@ -1817,14 +1807,14 @@ async fn retry_leaves_cache() {
     let mut stats = Vec::new();
     for (tag, retry) in [("tr_k36a", false), ("tr_k36b", true)] {
         let tmp = TempDir::new().unwrap();
-        let (kernel, backend) = mk_hermes(&tmp, tag).await;
-        let first = Steps::new(vec![Step::says(&hermes(DONE), QWEN)]);
+        let (kernel, backend) = mk_qwen(&tmp, tag).await;
+        let first = Steps::new(vec![Step::says(DONE, QWEN)]);
         answered(generate(&kernel, &backend, &first).await);
         let mut second = Vec::new();
         if retry {
             second.push(Step::says(DONE, QWEN));
         }
-        second.push(Step::says(&hermes(DONE), QWEN));
+        second.push(Step::says(DONE, QWEN));
         let second = Steps::new(second);
         answered(generate(&kernel, &backend, &second).await);
         let st = crate::state::state_for(&backend).render_cache.stats();
@@ -1840,12 +1830,12 @@ async fn retry_leaves_cache() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_keeps_pure_entries() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_k37").await;
-    let first = Steps::new(vec![Step::says(&hermes(DONE), QWEN)]);
+    let (kernel, backend) = mk_qwen(&tmp, "tr_k37").await;
+    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let state = crate::state::state_for(&backend);
     let cache = &state.render_cache;
-    let chain = cache.chain(HERMES);
+    let chain = cache.chain(KIND_QWEN);
     let hanging = Steps::new(vec![Step {
         tokens: vec!["thinking it over".into()],
         model: QWEN,
@@ -1860,7 +1850,7 @@ async fn cancel_keeps_pure_entries() {
     assert!(r.is_err(), "the pass was cancelled");
     stop_pass(&kernel, &backend).await;
     assert_eq!(
-        cache.chain(HERMES),
+        cache.chain(KIND_QWEN),
         chain,
         "the kept chain is the finished pass's"
     );
@@ -1872,7 +1862,7 @@ async fn cancel_keeps_pure_entries() {
             .iter()
             .find(|r| r["id"].as_i64() == Some(*id))
             .expect("an entry names a stored row");
-        let fresh = Hermes.render(row["content"].as_str().unwrap_or(""));
+        let fresh = QWEN_TYPE.render(row["content"].as_str().unwrap_or(""));
         assert_eq!(cache.rendered(kind, *id), Some(fresh), "row {id}");
     }
 }
@@ -1883,8 +1873,8 @@ async fn cancel_keeps_pure_entries() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pins_released_on_drop() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_hermes(&tmp, "tr_k41").await;
-    let first = Steps::new(vec![Step::says(&hermes(DONE), QWEN)]);
+    let (kernel, backend) = mk_qwen(&tmp, "tr_k41").await;
+    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let pins = || crate::state::state_for(&backend).render_cache.stats().pins;
 
@@ -1918,7 +1908,7 @@ async fn pins_released_on_drop() {
     assert_eq!(pins(), 0, "link failure");
 
     // the harness stop
-    let bad = Steps::new((0..4).map(|_| Step::says(DONE, QWEN)).collect());
+    let bad = Steps::new((0..4).map(|_| Step::says(H_BAD, QWEN)).collect());
     assert!(matches!(
         generate(&kernel, &backend, &bad).await,
         Ok(Generation::Stopped { .. })

@@ -45,7 +45,15 @@ fn ids(seed: u64, n: usize) -> Vec<String> {
             "coder",
             "hermes",
             "herme",
+            "qwen3.5",
+            "qwen3-coder",
+            "deepseek-v3",
+            "deepseek-r1",
+            "gemma-4",
+            "inkling",
             "llama-3.1",
+            "llama-4",
+            "glm-4",
             "gpt-oss",
             "mistral",
             "distill",
@@ -705,45 +713,43 @@ fn record_commit() -> String {
         )
 }
 
-/// Writes `res/test/prefix_d.txt` and `prefix_h.txt` from `history.json`, in a process of
+/// Writes `res/test/prefix_d.txt` from `history.json`, in a process of
 /// its own. Run by hand, only when an adapter's `rev()` or the rule file changes:
 /// `cargo test -p fantastic-ai-core model_format::tests_determinism::record_prefix -- --ignored`.
 #[test]
 #[ignore = "records the prefix fixtures; run by hand (section 3, Fixtures)"]
 fn record_prefix() {
     let commit = record_commit();
-    for (kind, file) in [("default", "prefix_d.txt"), ("hermes", "prefix_h.txt")] {
-        let e = super::of(kind);
-        let text = format!(
-            "# recorded by model_format::tests_determinism::record_prefix (#766): \
-             res/test/history.json, each row's stored text through the adapter\n\
-             # adapter: {kind}\n# rev: {}\n# rules_sha256: {}\n# commit: {commit}\n{}",
-            e.calls.rev(),
-            rules_digest(),
-            rendered_history(e.calls),
-        );
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/model_format/res/test")
-            .join(file);
-        std::fs::write(&path, &text).expect("the prefix file is written");
-        let (rev, digest, body) = recorded(&text);
-        assert_eq!(
-            (rev, digest.as_str()),
-            (e.calls.rev(), rules_digest().as_str())
-        );
-        assert_eq!(body, rendered_history(e.calls));
-    }
+    let (kind, file) = ("default", "prefix_d.txt");
+    let e = super::of(kind);
+    let text = format!(
+        "# recorded by model_format::tests_determinism::record_prefix (#766): \
+         res/test/history.json, each row's stored text through the adapter\n\
+         # adapter: {kind}\n# rev: {}\n# rules_sha256: {}\n# commit: {commit}\n{}",
+        e.calls.rev(),
+        rules_digest(),
+        rendered_history(e.calls),
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/model_format/res/test")
+        .join(file);
+    std::fs::write(&path, &text).expect("the prefix file is written");
+    let (rev, digest, body) = recorded(&text);
+    assert_eq!(
+        (rev, digest.as_str()),
+        (e.calls.rev(), rules_digest().as_str())
+    );
+    assert_eq!(body, rendered_history(e.calls));
 }
 
 // ─── D1-D8, D10-D12 (W11) ────────────────────────────────────────────────────
 
 use super::cache::{epoch_of, RenderCache};
 use super::default::Tags;
-use super::hermes::Hermes;
+use super::native::QWEN;
 use super::tests_cache::{plain, run, Opts};
 use super::{Out, Reader, Renderer};
 use crate::think::{THINK_CLOSE, THINK_OPEN};
-use crate::tool_parse::grammar::ROUTING;
 use crate::tool_parse::render_call;
 use serde_json::Map;
 
@@ -854,14 +860,13 @@ fn history_messages() -> Vec<Value> {
 #[test]
 fn repeated_passes() {
     let first_d = rendered_history(&Tags);
-    let first_h = rendered_history(&Hermes);
-    assert_ne!(first_d, first_h);
+    let first_h = rendered_history(&QWEN);
     for round in 0..100 {
         let d: Box<dyn Renderer> = Box::new(Tags);
-        let h: Box<dyn Renderer> = Box::new(Hermes);
+        let h: Box<dyn Renderer> = Box::new(QWEN);
         assert_eq!(rendered_history(&*d), first_d, "D, round {round}");
         assert_eq!(rendered_history(&*h), first_h, "H, round {round}");
-        assert_eq!(rendered_history(super::of("hermes").calls), first_h);
+        assert_eq!(rendered_history(super::of("qwen").calls), first_h);
     }
 }
 
@@ -872,7 +877,7 @@ fn repeated_passes() {
 #[test]
 fn other_process_same_bytes() {
     let d = rendered_history(&Tags);
-    let h = rendered_history(&Hermes);
+    let h = rendered_history(&QWEN);
     if child_role().as_deref() == Some("d2") {
         let out = std::env::var(CHILD_OUTPUT).expect("an output file");
         std::fs::write(
@@ -897,12 +902,11 @@ fn other_process_same_bytes() {
     assert_eq!(got["h"], json!(h), "H: the child's bytes");
     // the checked-in recordings
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model_format/res/test");
-    for (body, file) in [(&d, "prefix_d.txt"), (&h, "prefix_h.txt")] {
-        let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
-            panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
-        });
-        assert_eq!(recorded(&text).2, body.as_str(), "{file}");
-    }
+    let (body, file) = (&d, "prefix_d.txt");
+    let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
+        panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
+    });
+    assert_eq!(recorded(&text).2, body.as_str(), "{file}");
     // 8 threads, each looking its rows up in a map under its own hash seed
     let handles: Vec<_> = (0..8)
         .map(|_| {
@@ -916,7 +920,7 @@ fn other_process_same_bytes() {
                     by_id.insert(r["id"].to_string(), r.clone());
                 }
                 let mut out = Vec::new();
-                for (r, name) in [(&Tags as &dyn Renderer, "d"), (&Hermes, "h")] {
+                for (r, name) in [(&Tags as &dyn Renderer, "d"), (&QWEN, "h")] {
                     let mut text = String::new();
                     for id in rows.iter().map(|r| r["id"].to_string()) {
                         let row = &by_id[&id];
@@ -954,39 +958,16 @@ fn key_order() {
         "payload": {"type": "write", "path": "a.md", "bytes": "x"}}));
     let b = &send_call(json!({"target_id": "notes",
         "payload": {"path": "a.md", "type": "write", "bytes": "x"}}));
-    let (ha, hb) = (Hermes.render(a), Hermes.render(b));
+    let (ha, hb) = (QWEN.render(a), QWEN.render(b));
     assert_ne!(ha, hb, "each stored order is its own source");
     for _ in 0..10 {
-        assert_eq!(Hermes.render(a), ha);
-        assert_eq!(Hermes.render(b), hb);
+        assert_eq!(QWEN.render(a), ha);
+        assert_eq!(QWEN.render(b), hb);
     }
-    let at = |s: &str, k: &str| {
-        s.find(&format!("\"{k}\""))
-            .unwrap_or_else(|| panic!("{k} in {s}"))
-    };
-    assert!(at(&ha, "type") < at(&ha, "path"), "{ha}");
-    assert!(at(&hb, "path") < at(&hb, "type"), "{hb}");
-    assert_eq!(read_pieces(&Hermes, &[&ha]).unwrap(), *a);
-    assert_eq!(read_pieces(&Hermes, &[&hb]).unwrap(), *b);
-    // routing stored in another order than `ROUTING`
+    // routing stored in another order than `ROUTING` is shown as stored
     let routed = "<call name=\"send\"><routing><title>T</title><reply_to>self</reply_to>\
                   <target_id>notes</target_id></routing><payload><type>read</type></payload></call>";
-    let hr = Hermes.render(routed);
-    for _ in 0..10 {
-        assert_eq!(Hermes.render(routed), hr);
-    }
-    let mut seen: Vec<(usize, &str)> = ["title", "reply_to", "target_id"]
-        .iter()
-        .map(|k| (at(&hr, k), *k))
-        .collect();
-    seen.sort_unstable();
-    let order: Vec<&str> = seen.into_iter().map(|(_, k)| k).collect();
-    let want: Vec<&str> = ROUTING
-        .iter()
-        .copied()
-        .filter(|k| ["title", "reply_to", "target_id"].contains(k))
-        .collect();
-    assert_eq!(order, want, "{hr}");
+    assert_eq!(QWEN.render(routed), routed);
     // 1 000 payloads of 16 keys, each in its own seeded order, on 8 threads
     let mut g = Seeded::new(0x0766_D3D3);
     let texts: Vec<String> = (0..1000)
@@ -1030,18 +1011,13 @@ fn key_order() {
 // D4
 /// Whitespace and trailing newlines, in prose, in a scalar and in a body: nothing outside
 /// an envelope changes, and the same input renders to the same bytes twice. A body's
-/// bytes are kept byte for byte through every round trip. A scalar comes back trimmed
-/// through the hermes round trip, as `parse_call` trims it; the default adapter gives
-/// back the stored text.
+/// bytes are kept byte for byte through every round trip, a scalar as stored.
 #[test]
 fn whitespace_kept() {
     let prose = "  ведучі пробіли\tі таби  \r\nрядок\n\n\nкінець  ";
     let body = "a\r\n\tb  \n\n";
     let call = send_call(json!({"target_id": "notes", "title": "  назва\t ",
         "payload": {"type": "write", "path": " a.md ", "bytes": body}}));
-    // the call as `parse_call` reads it: scalars trimmed, the body verbatim
-    let trimmed = send_call(json!({"target_id": "notes", "title": "назва",
-        "payload": {"type": "write", "path": "a.md", "bytes": body}}));
     let block = format!("<bytes>{body}</bytes>");
     for tail in ["", "\n", "\n\n\n", "\r\n"] {
         for (r, reader) in adapters() {
@@ -1064,21 +1040,14 @@ fn whitespace_kept() {
                 "{}: the body's bytes back {back:?}",
                 r.name()
             );
-            let want = if r.name() == Hermes.name() {
-                format!("{prose}\n{trimmed}{tail}")
-            } else {
-                text.clone()
-            };
-            assert_eq!(back, want, "{}: {tail:?}", r.name());
+            assert_eq!(back, text, "{}: {tail:?}", r.name());
         }
     }
-    assert!(Hermes.render(&call).contains(&block));
 }
 
 // D5
 /// Unicode: Ukrainian in NFC and NFD (`ї`, `й`), an emoji with a joiner, a BOM, U+2028.
-/// Nothing is normalised: each form renders to its own bytes and round-trips; the H JSON
-/// writes them unescaped.
+/// Nothing is normalised: each form renders to its own bytes and round-trips.
 #[test]
 fn unicode_not_normalised() {
     let nfc = "ї й";
@@ -1100,9 +1069,6 @@ fn unicode_not_normalised() {
             );
             assert_eq!(round_trip(r, reader, &text), text, "{}: {form:?}", r.name());
         }
-        let h = Hermes.render(&call);
-        assert!(h.contains(&format!("\"{form} {extra}\"")), "unescaped: {h}");
-        assert!(!h.contains("\\u"), "{h}");
     }
     let (a, b) = (format!("{nfc}\n"), format!("{nfd}\n"));
     for (r, _) in adapters() {
@@ -1183,9 +1149,9 @@ fn ids_copied_and_attributes_not_mapped() {
             json!({"role": "user", "content": "go"}),
         ]
     };
-    let first = run(&c, &Hermes, &view(&a), &Opts::default());
+    let first = run(&c, &QWEN, &view(&a), &Opts::default());
     assert_eq!(first.rows, 1);
-    let other = run(&c, &Hermes, &view(&b), &Opts::default());
+    let other = run(&c, &QWEN, &view(&b), &Opts::default());
     assert_eq!(other.rows, 0, "the other offset is the same source");
     assert_eq!(first.messages, other.messages);
 }
@@ -1456,7 +1422,7 @@ fn as_view(h: &History) -> Vec<Value> {
 /// reset: every view is byte-equal to the uncached render.
 #[test]
 fn property_cache_equals_plain() {
-    let other = epoch_of(b"[other rules]", &[super::of(super::hermes::NAME)]);
+    let other = epoch_of(b"[other rules]", &[super::of("qwen")]);
     for seed in SEEDS {
         let mut g = Seeded::new(seed);
         let m = as_view(&g.history());
@@ -1528,7 +1494,7 @@ async fn same_rows_any_environment() {
         last_send: Some(1.0),
         ..Opts::default()
     };
-    for r in [&Tags as &dyn Renderer, &Hermes] {
+    for r in [&Tags as &dyn Renderer, &QWEN] {
         run(&at_zero, r, &m, &o);
         run(&far, r, &m, &o);
         let (a, b) = (run(&at_zero, r, &m, &o), run(&far, r, &m, &o));
@@ -1568,7 +1534,7 @@ async fn d10_output() -> Value {
     .expect("assemble");
     crate::state::drop_state(&agent);
     let mut out = Map::new();
-    for (r, name) in [(&Tags as &dyn Renderer, "d"), (&Hermes, "h")] {
+    for (r, name) in [(&Tags as &dyn Renderer, "d"), (&QWEN, "h")] {
         out.insert(name.into(), json!(rendered_history(r)));
         let assembled: Vec<Value> = plain(r, &msgs[1..])
             .into_iter()

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::cache::RenderCache;
 use super::default::Tags;
-use super::hermes::Hermes;
+use super::native::QWEN;
 use super::tests_cache::{run, Opts};
 use super::Renderer;
 use crate::tool_parse::render_call;
@@ -111,7 +111,7 @@ fn rows_for_target() -> i64 {
 fn cold_and_warm() {
     let n = rows_for_target();
     let c = <RenderCache>::new();
-    let (d, h) = (Timed::new(&Tags), Timed::new(&Hermes));
+    let (d, h) = (Timed::new(&Tags), Timed::new(&QWEN));
     let source: usize = view(n)
         .iter()
         .filter_map(|m| m["content"].as_str())

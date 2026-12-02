@@ -26,6 +26,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
+use super::native::BAD_CALL as H_BAD;
 use super::pass::Pass;
 use super::tests_cache::{cache, conv, open, refs, rows_n, run, Count, Opts};
 use super::trace;
@@ -39,15 +40,15 @@ pub(super) const CFG: BackendConfig = BackendConfig {
 };
 /// A foreign call tag: the `default` reader fails the attempt at it.
 pub(super) const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
-/// The internal form, foreign to a `hermes` model.
+/// The internal form, foreign to a `qwen` model.
 pub(super) const DONE: &str = r#"<call name="done"></call>"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
 const ANSWER: &str = r#"the answer <call name="done"></call>"#;
 /// A model id of the `default` type.
 pub(super) const PLAIN: &str = "test-model";
-/// A model id of the `hermes` type.
+/// A model id of the `qwen` type.
 pub(super) const QWEN: &str = "qwen3-8b";
-/// Another model id of the `hermes` type.
+/// Another model id of the `qwen` type.
 const QWEN_14: &str = "qwen3-14b";
 
 // ─── the scripted endpoint ───────────────────────────────────────────────────
@@ -182,7 +183,7 @@ impl Provider for Scripted {
             .pop_front()
             .unwrap_or_else(|| Step::says(DONE));
         // A STEP IS INTERNAL TEXT, written in the form of the type its request was made
-        // under (the model before this step names another): `DONE` is a hermes chat's
+        // under (the model before this step names another): `DONE` is a qwen chat's
         // own `done` (#795: an answer has a call). Text of no call form is unchanged.
         if !step.raw {
             let kind = super::rules::type_of(super::rules::shipped(), &self.model.lock().unwrap());
@@ -388,8 +389,8 @@ pub(super) async fn set_model(kernel: &Arc<Kernel>, agent: &AgentId, model: &str
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
 }
 
-/// A chat of the `hermes` type on the shared test store.
-async fn mk_hermes(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
+/// A chat of the `qwen` type on the shared test store.
+async fn mk_qwen(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
     let (kernel, a) = mk_kernel(tmp, tag).await;
     set_model(&kernel, &a, QWEN).await;
     (kernel, a)
@@ -656,7 +657,7 @@ async fn traces_never_in_view() {
         let pass = Pass::typed_for_test(
             Arc::clone(&p) as Arc<dyn Provider>,
             Arc::clone(&state),
-            super::hermes::NAME,
+            "qwen",
             Some(QWEN),
         );
         let view = pass.view(msgs, &meta);
@@ -1236,9 +1237,9 @@ async fn retry_and_stop_rows() {
 /// `kept` the leading messages its chain kept (K1, K2, C1).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn render_rows_match_cache() {
-    // hermes: rows rendered and cached
+    // qwen: rows rendered and cached
     let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_hermes(&tmp, "tr_e14_h").await;
+    let (kernel, a) = mk_qwen(&tmp, "tr_e14_h").await;
     let p = Scripted::new(QWEN, vec![]);
     let state = crate::state::state_for(&a);
     let mut events = Vec::new();
@@ -1309,7 +1310,7 @@ async fn restart_without_trace() {
         answered(&kernel, &a, &p, "e15_b").await;
         let rows = traces_of(&kernel, &a, "e15_b").await;
         assert_eq!(names(&rows), ["render_cold"], "{tag}: {rows:?}");
-        assert_eq!(rows[0]["type"], json!("hermes"), "{tag}");
+        assert_eq!(rows[0]["type"], json!("qwen"), "{tag}");
     }
 }
 
@@ -1344,7 +1345,7 @@ async fn fork_copies_no_trace() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn render_rows_carry_both() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_hermes(&tmp, "tr_e17").await;
+    let (kernel, a) = mk_qwen(&tmp, "tr_e17").await;
     let p = Scripted::new(QWEN, vec![]);
     for i in 0..3 {
         answered(&kernel, &a, &p, &format!("e17_{i}")).await;
@@ -1486,7 +1487,7 @@ async fn crashed_pass_writes_no_rows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clean_pass_exact_rows_cap_across_restarts() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_hermes(&tmp, "tr_e20").await;
+    let (kernel, a) = mk_qwen(&tmp, "tr_e20").await;
     let p = Scripted::new(QWEN, vec![]);
     let state = crate::state::state_for(&a);
     // a cold pass
@@ -1503,8 +1504,8 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         ["render_cold"],
         "no entry of the type was hit yet"
     );
-    // a warm pass with one retry: the internal form is foreign to hermes
-    p.push(vec![Step::raw(DONE), Step::says(DONE)]);
+    // a warm pass with one retry
+    p.push(vec![Step::raw(H_BAD), Step::says(DONE)]);
     answered(&kernel, &a, &p, "e20_retry").await;
     let rows = traces_of(&kernel, &a, "e20_retry").await;
     assert_eq!(names(&rows), ["retry", "render_warm"], "{rows:?}");
@@ -1515,7 +1516,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         .stats()
         .keys
         .into_iter()
-        .filter(|(t, _)| t == super::hermes::NAME)
+        .filter(|(t, _)| t == "qwen")
         .map(|(_, id)| id)
         .collect();
     assert!(!cached.is_empty());
@@ -1585,7 +1586,7 @@ async fn switch_seen_after_restart() {
     )
     .await;
     // no record model, nothing seen yet: the first pass is `default`; the endpoint then
-    // names a hermes model, and the stored row keeps it
+    // names a qwen model, and the stored row keeps it
     let p = Scripted::new(PLAIN, vec![Step::says(DONE).named_model(QWEN)]);
     answered(&kernel, &a, &p, "m19_a").await;
     let first = traces_of(&kernel, &a, "m19_a").await;
@@ -1595,32 +1596,7 @@ async fn switch_seen_after_restart() {
     let rows = traces_of(&kernel, &a, "m19_b").await;
     assert_eq!(names(&rows), ["model_switched", "render_cold"], "{rows:?}");
     assert_eq!(rows[0]["from"], json!("default"));
-    assert_eq!(rows[0]["to"], json!("hermes"));
+    assert_eq!(rows[0]["to"], json!("qwen"));
     assert_eq!(rows[0]["model"], json!(QWEN));
-    assert_eq!(rows[1]["type"], json!("hermes"));
-}
-
-/// A hermes call whose JSON the reader completed with closers only is a `repaired`
-/// event of its attempt, naming the closers; a call that read as written is none.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn repaired_call_traced() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_hermes(&tmp, "tr_repaired").await;
-    let p = Scripted::new(
-        QWEN,
-        vec![
-            Step::says("ok\n<tool_call>\n{\"name\": \"done\", \"arguments\": {}\n</tool_call>"),
-            Step::says("ok\n<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>"),
-        ],
-    );
-    answered(&kernel, &a, &p, "rp_a").await;
-    let rows = traces_of(&kernel, &a, "rp_a").await;
-    assert_eq!(names(&rows), ["repaired", "render_cold"], "{rows:?}");
-    assert_eq!(rows[0]["attempt"], json!(1), "{}", rows[0]);
-    assert_eq!(rows[0]["added"], json!("}"), "{}", rows[0]);
-    assert_eq!(rows[0]["type"], json!(super::hermes::NAME), "{}", rows[0]);
-    assert_eq!(rows[0]["mode"], json!("pass"), "{}", rows[0]);
-    answered(&kernel, &a, &p, "rp_b").await;
-    let rows = traces_of(&kernel, &a, "rp_b").await;
-    assert!(!names(&rows).contains(&"repaired".to_string()), "{rows:?}");
+    assert_eq!(rows[1]["type"], json!("qwen"));
 }

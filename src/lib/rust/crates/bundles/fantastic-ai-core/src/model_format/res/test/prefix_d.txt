@@ -1,7 +1,7 @@
 # recorded by model_format::tests_determinism::record_prefix (#766): res/test/history.json, each row's stored text through the adapter
 # adapter: default
 # rev: 1
-# rules_sha256: ff754de3206273513f5c638ae70696695c015c3647483889873a23286f4e41b4
+# rules_sha256: 07d5b90061be8f411e76c14550e4036830dba9059018270ec9da5f28a42284ae
 # commit: none: the map-once working tree on b8eaa0af, uncommitted
 == row 1 user ==
 Привіт! Склади, будь ласка, план для нотаток.
