@@ -607,7 +607,7 @@ async fn each_event_has_ids() {
     for r in &rows {
         assert_eq!(r["kind"], json!("trace"), "{r}");
         assert_eq!(r["mode"], json!("pass"), "{r}");
-        assert_eq!(r["type"], json!("default"), "{r}");
+        assert_eq!(r["type"], json!("json"), "{r}");
         assert_eq!(r["row"], json!(mid), "{r}");
         assert_eq!(r["content"], json!(""), "{r}");
         assert!(r.get("role").is_none(), "{r}");
@@ -658,7 +658,7 @@ async fn traces_never_in_view() {
         let pass = Pass::typed_for_test(
             Arc::clone(&p) as Arc<dyn Provider>,
             Arc::clone(&state),
-            "qwen",
+            "qwen3",
             Some(QWEN),
         );
         let view = pass.view(msgs, &meta);
@@ -904,7 +904,7 @@ async fn traces_survive_restart() {
             &a,
             &kernel,
             json!({"type": "append", "rows": [
-                {"kind": "trace", "event": "planted", "mode": "pass", "type": "default", "content": ""}
+                {"kind": "trace", "event": "planted", "mode": "pass", "type": "json", "content": ""}
             ]}),
         ),
     )
@@ -1311,7 +1311,7 @@ async fn restart_without_trace() {
         answered(&kernel, &a, &p, "e15_b").await;
         let rows = traces_of(&kernel, &a, "e15_b").await;
         assert_eq!(names(&rows), ["render_cold"], "{tag}: {rows:?}");
-        assert_eq!(rows[0]["type"], json!("qwen"), "{tag}");
+        assert_eq!(rows[0]["type"], json!("qwen3"), "{tag}");
     }
 }
 
@@ -1517,7 +1517,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         .stats()
         .keys
         .into_iter()
-        .filter(|(t, _)| t == "qwen")
+        .filter(|(t, _)| t == "qwen3")
         .map(|(_, id)| id)
         .collect();
     assert!(!cached.is_empty());
@@ -1591,13 +1591,13 @@ async fn switch_seen_after_restart() {
     let p = Scripted::new(PLAIN, vec![Step::says(DONE).named_model(QWEN)]);
     answered(&kernel, &a, &p, "m19_a").await;
     let first = traces_of(&kernel, &a, "m19_a").await;
-    assert_eq!(first[0]["type"], json!("default"), "{first:?}");
+    assert_eq!(first[0]["type"], json!("json"), "{first:?}");
     restart(&kernel, &a);
     answered(&kernel, &a, &p, "m19_b").await;
     let rows = traces_of(&kernel, &a, "m19_b").await;
     assert_eq!(names(&rows), ["model_switched", "render_cold"], "{rows:?}");
-    assert_eq!(rows[0]["from"], json!("default"));
-    assert_eq!(rows[0]["to"], json!("qwen"));
+    assert_eq!(rows[0]["from"], json!("json"));
+    assert_eq!(rows[0]["to"], json!("qwen3"));
     assert_eq!(rows[0]["model"], json!(QWEN));
-    assert_eq!(rows[1]["type"], json!("qwen"));
+    assert_eq!(rows[1]["type"], json!("qwen3"));
 }

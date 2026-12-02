@@ -318,12 +318,12 @@ pub enum Seg<'a> {
 }
 
 /// A stored text as prose and runs of our calls, in order.
-pub fn split(text: &str) -> Vec<Seg<'_>> {
+pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     // the open run: (first start, last end, calls)
     let mut run: Option<(usize, usize, Vec<Call>)> = None;
-    let flush = |out: &mut Vec<Seg<'_>>, run: &mut Option<(usize, usize, Vec<Call>)>, at: &mut usize| {
+    let flush = |out: &mut Vec<Seg<'a>>, run: &mut Option<(usize, usize, Vec<Call>)>, at: &mut usize| {
         if let Some((s, e, calls)) = run.take() {
             if *at < s {
                 out.push(Seg::Text(&text[*at..s]));

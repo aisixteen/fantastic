@@ -142,7 +142,7 @@ async fn a_line_is_the_chats_state_its_reflect_and_an_event_on_its_inbox() {
         stored.iter().any(|x| x["role"] == "assistant"
             && x["content"]
                 .as_str()
-                .is_some_and(|c| c.contains("<call name=\"line_summary\">"))),
+                .is_some_and(|c| c.contains("<call>{\"name\":\"line_summary\""))),
         "{stored:?}"
     );
     assert!(

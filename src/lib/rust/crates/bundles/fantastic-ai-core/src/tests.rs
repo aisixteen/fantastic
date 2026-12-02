@@ -2485,7 +2485,7 @@ async fn the_default_prompt_states_the_mechanism_not_a_strategy() {
     // the mechanism IS stated
     assert!(sys_block.contains("reply_to"), "{sys_block}");
     assert!(sys_block.contains("reflect"), "{sys_block}");
-    assert!(sys_block.contains("<call name="), "{sys_block}");
+    assert!(sys_block.contains("<call>{"), "{sys_block}");
 
     let banned = [
         "loop",
@@ -2729,7 +2729,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
         .filter_map(|r| r["content"].as_str())
         .collect();
     assert_eq!(answers.len(), 1, "{rows:#?}");
-    assert!(answers[0].starts_with("<call name=\"stop\">"), "{answers:?}");
+    assert!(answers[0].starts_with("<call>{\"name\":\"stop\""), "{answers:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

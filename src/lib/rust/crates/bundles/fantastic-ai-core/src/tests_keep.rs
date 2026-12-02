@@ -80,7 +80,7 @@ async fn only_a_reply_that_will_fold_carries_the_keep_call_with_its_id() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     say(&kernel, &agent, "[reply to 10 \u{b7} notes read]\nsmall").await;
     assert!(until_passes(&s, 2).await);
-    assert!(!last_message(&s, 1).contains("<call name=\"keep\""));
+    assert!(!last_message(&s, 1).contains("<call>{\"name\":\"keep\""));
     // the stored row is the reply as it arrived
     let stored = fantastic_kernel::test_support::as_agent(
         agent.clone(),

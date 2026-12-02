@@ -290,8 +290,8 @@ fn the_system_block_maps_again_under_the_new_type() {
     let d2 = run(&c, &Tags, &m, &model(PLAIN));
     assert!(text(&d1).contains(default::HOWTO_SEND));
     // a crate-read type's block teaches the same grammar
-    assert!(text(&h).contains(default::HOWTO_SEND));
-    assert!(text(&h).contains(default::HOWTO_WORKING));
+    assert!(text(&h).contains(&QWEN_TYPE.render(default::HOWTO_SEND)));
+    assert!(text(&h).contains(&QWEN_TYPE.render(default::HOWTO_WORKING)));
     // the shared sections are the same text under both
     for t in [text(&d1), text(&h)] {
         assert!(t.contains("2026-11-19 (UTC+02:00)"), "{t}");

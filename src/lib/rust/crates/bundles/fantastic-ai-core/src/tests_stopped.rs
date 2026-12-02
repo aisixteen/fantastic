@@ -282,7 +282,7 @@ async fn next_pass_after_stop() {
         .result;
     assert!(json!(crate::tests::last_answer(&kernel, &a).await)
         .as_str()
-        .is_some_and(|r| r.starts_with("<call name=\"stop\">")));
+        .is_some_and(|r| r.starts_with("<call>{\"name\":\"stop\"")));
     let mut rx = rebind_backend_inbox(&kernel, &a);
     let second = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             a.clone(),

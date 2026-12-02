@@ -57,7 +57,7 @@ use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
 use super::cache::{Hash, RenderCache};
-use super::tests_cache::{conv, decl_of, finish, open, plain, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
+use super::tests_cache::{conv, finish, open, plain, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
 use super::tests_determinism::{fingerprint, recorded, rendered_history};
 use super::tests_trace::{
     answered, assembled, booted, chat_on, generate, names, operator, restart, set_model, store,
@@ -429,7 +429,7 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == "qwen" { H_DONE } else { DONE };
+    let done = if kind == "qwen3" { H_DONE } else { DONE };
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -529,7 +529,7 @@ async fn crash_at(kind: &str, model: &str, steps: Vec<Step>, what: &str, dead: &
 
 /// The answer the reader of `kind` fails an attempt at.
 fn bad(kind: &str) -> &'static str {
-    if kind == "qwen" {
+    if kind == "qwen3" {
         H_BAD
     } else {
         FOREIGN
@@ -568,9 +568,9 @@ async fn crash_mid_stream() {
 async fn crash_mid_retry() {
     for (kind, model) in KINDS {
         let b = bad(kind);
-        // the failed attempt's call form, which no stored row of the chat holds
-        let form = if kind == "qwen" {
-            "<tool_call>"
+        // a mark of the failed attempt, which no stored row of the chat holds
+        let form = if kind == "qwen3" {
+            "\"extra\": 1"
         } else {
             "<invoke name="
         };
@@ -1094,7 +1094,7 @@ async fn killed_process_recovers() {
 
         // the killed send's arriving row is stored (the ack was owed, #795), nothing else
         // of it; the boot runs ONE pass over that unread row, scripted before the restart
-        let boot = boot_script("rs7_chat", "default");
+        let boot = boot_script("rs7_chat", "json");
         let s = site(tmp.path(), "rs7_chat", json!({"model": PLAIN}), ids).await;
         assert!(crate::tests::settle(&s.kernel).await, "{role}: quiet");
         let rows = store(&s.kernel, &s.agent).await;
@@ -1156,7 +1156,7 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_2")).await;
     let last_rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_2")).await;
     assert!(
-        last_rows.iter().all(|r| r["type"] == json!("qwen")),
+        last_rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{way}: the pre-stop pass is H: {last_rows:?}"
     );
     let pre = last(&p);
@@ -1167,7 +1167,7 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_after")).await;
     let rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_after")).await;
     assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen")),
+        rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{way}: {rows:?}"
     );
     let now = last(&p);
@@ -1175,8 +1175,8 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     assert!(
         now.iter().any(|m| m["content"]
             .as_str()
-            .is_some_and(|c| c.contains(DONE))),
-        "{way}: the stored calls in the internal form"
+            .is_some_and(|c| c.contains(&crate::tests::qwen_text(&format!("ok\n{DONE}"))))),
+        "{way}: the stored calls in the qwen form"
     );
     s.stop();
 }
@@ -1219,7 +1219,7 @@ async fn restart_after_same_type_switch() {
     p.set_model(QWEN);
     answered(&s.kernel, &s.agent, &p, "rs9_2").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "qwen");
+    let pre_links = chain(&s.agent, "qwen3");
     let ids = s.stop();
 
     let s = site(tmp.path(), tag, json!({"model": QWEN}), ids).await;
@@ -1231,13 +1231,13 @@ async fn restart_after_same_type_switch() {
         "{rows:?}"
     );
     assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen")),
+        rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{rows:?}"
     );
     let now = last(&p);
     same_rows(&pre, &now, tag);
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "qwen")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.agent, "qwen3")[..k], pre_links[..k]);
     s.stop();
 }
 
@@ -1322,10 +1322,10 @@ fn rs13_envs() -> Vec<Env> {
 /// RS13's child: the chat of its folder started again, one send; its request, links and
 /// trace events written to `out.json`.
 async fn rs13_child(role: &str) {
-    let (kind, model) = if role.ends_with("qwen") {
-        ("qwen", QWEN)
+    let (kind, model) = if role.ends_with("qwen3") {
+        ("qwen3", QWEN)
     } else {
-        ("default", PLAIN)
+        ("json", PLAIN)
     };
     let dir = child_dir();
     let s = site(&dir, "rs13_chat", json!({"model": model}), child_ids()).await;
@@ -1505,14 +1505,14 @@ async fn reload_order_kept() {
     // and the links of a pass equal those of the same pass before a stop
     answered(&s.kernel, &s.agent, &p, "rs14_links").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "default");
+    let pre_links = chain(&s.agent, "json");
     let ids = s.stop();
     let s = site(tmp.path(), tag, fields, ids).await;
     let p = Scripted::new(PLAIN, vec![]);
     answered(&s.kernel, &s.agent, &p, "rs14_links_after").await;
     same_rows(&pre, &last(&p), "links");
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "default")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.agent, "json")[..k], pre_links[..k]);
     s.stop();
 }
 

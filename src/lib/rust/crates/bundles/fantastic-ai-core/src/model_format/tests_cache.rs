@@ -356,13 +356,13 @@ fn two_types_do_not_share() {
     let m = conv(&rows, "go");
     let d = run(&c, &Tags, &m, &Opts::default());
     assert_eq!(
-        ids_of(&c, "default"),
+        ids_of(&c, "json"),
         vec![1, 2],
         "default keeps its entries too"
     );
     assert_eq!(d.messages, plain(&Tags, &m));
     let h = run(&c, &QWEN, &m, &Opts::default());
-    assert_eq!(ids_of(&c, "qwen"), vec![1, 2]);
+    assert_eq!(ids_of(&c, "qwen3"), vec![1, 2]);
     assert_eq!(h.rows, 2);
     assert_eq!(h.messages, plain(&QWEN, &m));
     let t = Count::new("t");
@@ -672,7 +672,7 @@ fn in_progress_never_cached() {
     let (c, r) = (cache(), Count::new("t"));
     let mut m = conv(&[(1, "a"), (2, "b")], "go");
     // a message with no id in the middle
-    m.insert(2, json!({"role": "user", "content": "no id"}));
+    m.insert(2, json!({"role": "user", "content": wrap("no id")}));
     run(&c, &r, &m, &Opts::default());
     let size = c.stats();
     for _ in 0..3 {
@@ -701,7 +701,7 @@ fn reply_batch_one_entry() {
     let m = conv(&[(1, "go"), (2, batch)], "next");
     run(&c, &QWEN, &m, &Opts::default());
     assert_eq!(
-        ids_of(&c, "qwen"),
+        ids_of(&c, "qwen3"),
         vec![1, 2],
         "one entry for the batch row"
     );
@@ -726,7 +726,7 @@ fn default_type_keeps_entries() {
         assert_eq!(d.rows, 0);
     }
     for (i, (id, text)) in refs(&rows_n(1, 6, 10)).into_iter().enumerate() {
-        assert_eq!(first.messages[i + 1]["content"], json!(text), "row {id}");
+        assert_eq!(first.messages[i + 1]["content"], json!(wrap(text)), "row {id}");
     }
     let s = c.stats();
     assert_eq!(s.entries, 6);
@@ -1691,7 +1691,7 @@ pub(super) fn qwen_pass(
     let pass = super::pass::Pass::typed_for_test(
         provider,
         Arc::clone(&state),
-        "qwen",
+        "qwen3",
         Some("qwen3-8b"),
     );
     (pass, state)
