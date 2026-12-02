@@ -946,7 +946,8 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
     let k_sub = Arc::clone(kernel);
     let d_sub = Arc::clone(&dirty);
     let w_sub = Arc::clone(&wake);
-    let token = kernel.add_state_subscriber(Arc::new(move |evt: &Value, _body| {
+    // the tree's changes alone: traffic is never built for the writer
+    let token = kernel.add_lifecycle_subscriber(Arc::new(move |evt: &Value, _body| {
         let Some(aid) = evt.get("agent_id").and_then(Value::as_str) else {
             return;
         };

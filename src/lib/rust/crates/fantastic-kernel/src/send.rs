@@ -1305,16 +1305,19 @@ impl Kernel {
     ) -> Outcome {
         use futures_util::FutureExt;
         let _in_flight = InFlightGuard::enter(self, agent);
-        let item = match body.clone() {
-            Some(blob) => {
-                let mut head = payload.clone();
-                let _ = blob.place(&mut head, Value::Null);
-                crate::inbox::InboxItem::binary(head, blob)
-            }
-            None => crate::inbox::InboxItem::text(payload.clone()),
-        };
-        self.fanout(agent, "send", &item, current_sender().as_ref())
-            .await;
+        // inside the kernel's own silent flush nothing is mirrored: no copy made
+        if !state_quiet() && self.mirrored(agent) {
+            let item = match body.clone() {
+                Some(blob) => {
+                    let mut head = payload.clone();
+                    let _ = blob.place(&mut head, Value::Null);
+                    crate::inbox::InboxItem::binary(head, blob)
+                }
+                None => crate::inbox::InboxItem::text(payload.clone()),
+            };
+            self.fanout(agent, "send", &item, current_sender().as_ref())
+                .await;
+        }
         let mut for_handler = payload;
         if let Some(b) = &body {
             let _ = b.take(&mut for_handler);
@@ -1506,7 +1509,7 @@ impl Kernel {
         // the fanout applies (python's `RemoteTarget` has neither). It keeps
         // everything else — the task row above, the deadline, the settle.
         let _in_flight = (!target.is_remote()).then(|| InFlightGuard::enter(self, target));
-        if !target.is_remote() {
+        if !target.is_remote() && self.mirrored(target) {
             // A MARKED call is mirrored as shown (`crate::secret`).
             let payload = &crate::secret::shown(payload, &marks);
             let item = match binary.clone() {
@@ -1840,7 +1843,7 @@ impl Kernel {
             return Some(r);
         }
         {
-            src.watcher_ids.write().await.insert(watcher_id.clone());
+            src.add_watcher(&watcher_id);
         }
         None
     }
@@ -1946,7 +1949,7 @@ impl Kernel {
         let local = self.agents.get(src_id).map(|e| Arc::clone(&e));
         match local {
             Some(src) => {
-                src.watcher_ids.write().await.remove(watcher_id);
+                src.remove_watcher(watcher_id);
             }
             None => self.unwatch_peer(src_id.as_str(), watcher_id).await,
         }
@@ -1958,8 +1961,13 @@ impl Kernel {
         let Some(src) = self.agents.get(src_id).map(|e| Arc::clone(&e)) else {
             return false;
         };
-        let watched = !src.watcher_ids.read().await.is_empty();
-        watched
+        !src.watchers().is_empty()
+    }
+
+    /// Would a fanout on `target` reach anyone: its own reader, a watcher, or a
+    /// state tap. The payload is copied for the mirror only when it would.
+    pub(crate) fn mirrored(&self, target: &Agent) -> bool {
+        self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
     }
 
     /// Python's `Agent._fanout` — the ONE place a payload reaches an inbox.
@@ -2003,27 +2011,31 @@ impl Kernel {
                 tx.send(item);
             }
         }
-        if let Some(item) = &public {
-            let summary = summarize_payload(&item.payload, item.body.as_ref());
+        // the traffic events are built only when a tap would read them, the
+        // summary once for all of them
+        let summary = public
+            .as_ref()
+            .filter(|_| self.state_wanted())
+            .map(|item| (item, summarize_payload(&item.payload, item.body.as_ref())));
+        if let Some((item, summary)) = &summary {
             self.publish_state_with_body(
-                &traffic_event(&target.id, kind, target.in_flight(), sender, &summary, item),
+                &traffic_event(&target.id, kind, target.in_flight(), sender, summary, item),
                 item.body.as_ref(),
             );
         }
-        let watchers: Vec<AgentId> = target.watcher_ids.read().await.iter().cloned().collect();
-        for w in watchers {
-            let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) else {
+        let watchers = target.watchers();
+        for w in watchers.iter() {
+            let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
-            let wa = self.agents.get(&w).map(|e| Arc::clone(&e));
-            let mine = if wa.is_some() { item_for(Some(&w)) } else { public.clone() };
+            let wa = self.agents.get(w).map(|e| Arc::clone(&e));
+            let mine = if wa.is_some() { item_for(Some(w)) } else { public.clone() };
             if let Some(item) = mine {
                 tx.send(item);
             }
-            if let (Some(wa), Some(item)) = (wa, &public) {
-                let summary = summarize_payload(&item.payload, item.body.as_ref());
+            if let (Some(wa), Some((item, summary))) = (wa, &summary) {
                 self.publish_state_with_body(
-                    &traffic_event(&w, kind, wa.in_flight(), sender, &summary, item),
+                    &traffic_event(w, kind, wa.in_flight(), sender, summary, item),
                     item.body.as_ref(),
                 );
             }
@@ -2048,32 +2060,35 @@ impl Kernel {
             return;
         }
         // `sender` is THE CALLER, not the target; an operator send carries JSON
-        // null.
-        let summary = summarize_payload(&item.payload, item.body.as_ref());
+        // null. The traffic events are built only when a tap would read them.
+        let summary = (publish && self.state_wanted())
+            .then(|| summarize_payload(&item.payload, item.body.as_ref()));
         if let Some(tx) = self.inboxes.get(&target.id) {
             // Never blocks the emitter, and at the bound the OLDEST payload is
             // evicted — python's `_put_drop_oldest`
             // rule.
             tx.send(item.clone());
         }
-        if publish {
+        if let Some(summary) = &summary {
             self.publish_state_with_body(
-                &traffic_event(&target.id, kind, target.in_flight(), sender, &summary, item),
+                &traffic_event(&target.id, kind, target.in_flight(), sender, summary, item),
                 item.body.as_ref(),
             );
         }
-        let watchers: Vec<AgentId> = target.watcher_ids.read().await.iter().cloned().collect();
-        for w in watchers {
-            let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) else {
+        let watchers = target.watchers();
+        for w in watchers.iter() {
+            // sent under the map's read guard: no copy of the sender per payload
+            let Some(tx) = self.inboxes.get(w) else {
                 continue;
             };
             tx.send(item.clone());
-            if !publish {
+            drop(tx);
+            let Some(summary) = &summary else {
                 continue;
-            }
-            if let Some(wa) = self.agents.get(&w).map(|e| Arc::clone(&e)) {
+            };
+            if let Some(wa) = self.agents.get(w).map(|e| Arc::clone(&e)) {
                 self.publish_state_with_body(
-                    &traffic_event(&w, kind, wa.in_flight(), sender, &summary, item),
+                    &traffic_event(w, kind, wa.in_flight(), sender, summary, item),
                     item.body.as_ref(),
                 );
             }
@@ -2142,8 +2157,10 @@ impl InFlightGuard {
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         self.target.in_flight_leave();
-        self.kernel
-            .publish_state(&drain_event(&self.target.id, self.target.in_flight()));
+        if self.kernel.state_wanted() {
+            self.kernel
+                .publish_state(&drain_event(&self.target.id, self.target.in_flight()));
+        }
     }
 }
 

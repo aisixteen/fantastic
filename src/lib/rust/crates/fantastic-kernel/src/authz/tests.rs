@@ -760,11 +760,28 @@ fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set
         for r in &ids {
             for act in &acts {
                 let local = k.cedar(p, act, r);
-                let whole = k.authz.read().expect("index").decide(&global, p, act, r);
+                let whole = k.decide_with(&global, p, act, r);
                 assert_eq!(local, whole, "{p:?} {act:?} {r:?}");
             }
         }
     }
+}
+
+/// The entities the kernel builds per agent are the schema's: every one of the
+/// fixture's validates against it, together, with the closure they carry.
+#[test]
+fn every_grant_entity_conforms_to_the_schema() {
+    let k = v9();
+    let (schema, _) =
+        cedar_policy::Schema::from_cedarschema_str(super::solver::SCHEMA).expect("grant schema parses");
+    let ids: Vec<AgentId> = k.agents.iter().map(|e| e.key().clone()).collect();
+    let es: Vec<cedar_policy::Entity> = ids
+        .iter()
+        .filter_map(|id| k.grant_entity(id))
+        .map(|g| g.entity.clone())
+        .collect();
+    assert_eq!(es.len(), ids.len());
+    cedar_policy::Entities::from_entities(es, Some(&schema)).expect("every grant entity conforms");
 }
 
 // ---------------------------------------------------------------- the ancestor cap and held (U5)
@@ -988,4 +1005,53 @@ fn the_structure_fields_are_the_forbidden_ones() {
     let generic = solver::generic();
     let listed = solver::STRUCTURE.map(|f| format!("\"{f}\"")).join(",");
     assert!(generic.contains(&format!("[{listed}].contains(context.field)")), "{generic}");
+}
+
+/// A bare agent `id` under `parent` (registered, not adopted: the grant index
+/// reads only `parent_id`).
+fn bare(k: &Kernel, id: &str, parent: &str) {
+    k.register(Agent::new(
+        aid(id),
+        Some("x.tools".into()),
+        Some(aid(parent)),
+        Map::new(),
+        std::path::PathBuf::from(format!("/tmp/{id}")),
+        false,
+    ));
+}
+
+/// The gate's `Call` fast path reads the cached chain: an id deleted and created
+/// again under another parent answers from the NEW tree, never the cached one.
+#[test]
+fn a_deleted_id_created_again_elsewhere_answers_from_its_new_tree() {
+    let k = v9();
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("t1_w1")));
+    k.unregister(&aid("t1_w1"));
+    bare(&k, "t1_w1", "files");
+    assert!(!k.may_call(&aid("t1_lead"), "anything", &aid("t1_w1")));
+    assert!(k.may_call(&aid("user"), "anything", &aid("t1_w1")));
+}
+
+/// A decision over a partial chain (a child registered before its parent) is not
+/// kept: the parent's later register is a fresh id and forgets nothing.
+#[test]
+fn a_decision_over_a_partial_chain_is_not_kept() {
+    let k = v9();
+    bare(&k, "orphan_c", "orphan_p");
+    assert!(!ok(&k, "t1_lead", &call("anything"), "orphan_c"));
+    bare(&k, "orphan_p", "t1_lead");
+    assert!(ok(&k, "t1_lead", &call("anything"), "orphan_c"));
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("orphan_c")));
+}
+
+/// A register that replaces a live id drops every cached chain through it.
+#[test]
+fn a_replacing_register_moves_the_subtree() {
+    let k = v9();
+    bare(&k, "mid", "t1_lead");
+    bare(&k, "leaf", "mid");
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("leaf")));
+    bare(&k, "mid", "files");
+    assert!(!k.may_call(&aid("t1_lead"), "anything", &aid("leaf")));
+    assert!(k.may_call(&aid("files"), "anything", &aid("leaf")));
 }
