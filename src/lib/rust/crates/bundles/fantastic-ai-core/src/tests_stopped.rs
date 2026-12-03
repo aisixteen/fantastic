@@ -209,7 +209,11 @@ async fn stopped_row_is_a_stop_call() {
             json!({"type": "send", "text": "go", "client_id": "probe"}),
         )]))
         .await;
-    let rows = assistant_rows(&kernel, &a).await;
+    let all = assistant_rows(&kernel, &a).await;
+    // THE ATTEMPTS STAY on a harness stop (owner, 2026-12-03): the failed attempts were
+    // sent, so they are kept (`kind: attempt`) before the stop row
+    assert!(all.iter().any(|r| r["kind"] == json!("attempt")), "the attempts are kept: {all:#?}");
+    let rows: Vec<Value> = all.into_iter().filter(|r| r["kind"] != json!("attempt")).collect();
     let content = rows[0]["content"].as_str().expect("the stop row");
     assert_eq!(content, stop_call(&reason));
     assert!(
