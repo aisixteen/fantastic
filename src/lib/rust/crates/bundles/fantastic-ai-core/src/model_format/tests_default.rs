@@ -359,7 +359,8 @@ fn golden_corpus() {
         (format!("<think>{}</think>\n{}", render_call(&read_a), render_call(&done)), vec!["done"], false),
         (format!("{}\n```\n", render_call(&done)), vec!["done"], false),
         ("{\"name\":\"done\"".into(), vec![], false),
-        ("{\"name\":\"done\"}".into(), vec!["done"], false),
+        // a call without arguments is malformed (no default of {}, owner 2026-12-03)
+        ("{\"name\":\"done\"}".into(), vec![], true),
         (format!("<tool_call>{}</tool_call>", render_call(&done)), vec![], true),
         (render_call(&call("grep", json!({}))), vec![], true),
     ];

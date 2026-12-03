@@ -234,7 +234,13 @@ pub fn scan(text: &str) -> Vec<Found> {
             Some(Ok(v)) => {
                 let end = start + de.byte_offset();
                 if is_call(&v) {
-                    let json = if v.get("name").is_some() { Ok(v) } else { Err("a call names no tool".to_string()) };
+                    let json = if v.get("name").is_none() {
+                        Err("a call names no tool".to_string())
+                    } else if v.get("arguments").is_none() {
+                        Err("a call carries its arguments".to_string())
+                    } else {
+                        Ok(v)
+                    };
                     raw.push(Found { start, end, closed: true, json });
                 }
                 i = end;

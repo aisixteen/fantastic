@@ -155,3 +155,5 @@ pub(crate) const FAULT_RENDER_REFUSED: &str = include_str!("res/texts/fault_rend
 /// The head an inquiry carries on itself: `{asker}`, `{pid}`. It names the answer call
 /// without writing it: the call form a model sees is its own, in its instructions.
 pub(crate) const INQUIRY_HEAD: &str = include_str!("res/texts/inquiry_head.txt");
+/// A call with no `arguments` (owner, 2026-12-03: no default of `{}`).
+pub(crate) const FAULT_NO_ARGUMENTS: &str = include_str!("res/texts/fault_no_arguments.txt");

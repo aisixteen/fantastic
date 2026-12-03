@@ -235,9 +235,9 @@ fn call_body(v: &Value) -> Option<Body> {
     }
     let args = obj.get("arguments");
     match obj.get("name").and_then(Value::as_str) {
-        Some(n) if args.is_some() || crate::tool_parse::TOOLS.contains(&n) => {
-            Some(Body::Call(Call { name: n.to_string(), arguments: args.cloned().unwrap_or_else(|| json!({})) }))
-        }
+        Some(n) if args.is_some() => Some(Body::Call(Call { name: n.to_string(), arguments: args.cloned().expect("checked") })),
+        // one of our tools with no arguments is a call written wrong, not one with `{}` (no fallback)
+        Some(n) if crate::tool_parse::TOOLS.contains(&n) => Some(Body::Bad(crate::model_format::texts::FAULT_NO_ARGUMENTS.to_string())),
         Some(_) => None,
         None if args.is_some() => Some(Body::Bad(crate::model_format::texts::FAULT_NO_TOOL.to_string())),
         None => None,
