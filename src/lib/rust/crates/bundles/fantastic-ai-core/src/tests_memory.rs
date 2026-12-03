@@ -354,3 +354,28 @@ async fn an_agent_without_a_memory_store_fails_loud() {
         out.result
     );
 }
+
+/// THE SENT ORDER ([`crate::memory::sent_order`]): a row the pass's request held (id up to
+/// its `parent`) keeps its place; a row from outside that landed after the request was sent
+/// follows the pass's answer; a row the pass wrote itself (a `recall`) stays in the pass.
+#[test]
+fn sent_order_moves_only_what_the_request_did_not_hold() {
+    let u = |id: i64, c: &str| json!({"role": "user", "content": c, "id": id});
+    let order = |rows: Vec<Value>| -> Vec<i64> {
+        crate::memory::sent_order(rows).iter().filter_map(|r| r["id"].as_i64()).collect()
+    };
+    // a batch's three replies, all in the request: nothing moves
+    let read = vec![u(1, "r1"), u(2, "r2"), u(3, "r3"), json!({"role": "assistant", "content": "a", "id": 4, "parent": 3})];
+    assert_eq!(order(read), [1, 2, 3, 4]);
+    // a message that landed while the pass worked: after the answer
+    let mid = vec![u(1, "task"), u(2, "mid"), json!({"role": "assistant", "content": "a", "id": 3, "parent": 1})];
+    assert_eq!(order(mid), [1, 3, 2]);
+    // the pass's own recall row stays before its answer; the arrival follows
+    let own = vec![
+        u(1, "task"),
+        u(2, "mid"),
+        json!({"role": "user", "content": "[recall 9]", "kind": "recall", "id": 3}),
+        json!({"role": "assistant", "content": "a", "id": 4, "parent": 1}),
+    ];
+    assert_eq!(order(own), [1, 3, 4, 2]);
+}

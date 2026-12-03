@@ -382,6 +382,14 @@ fn gather(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             if !crate::life::is_current(&run.self_id, run.epoch) {
                 return;
             }
+            // THE PASS'S PARENT IS THE NEWEST ROW ITS REQUEST HOLDS: a row that landed after
+            // the wake but before this read (the rest of a batch's replies) is in the request,
+            // so it is no mid-pass arrival ([`crate::memory::sent_order`])
+            if let Ok(h) = &rows {
+                if let Some(newest) = h.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).max() {
+                    run.parent = run.parent.max(newest);
+                }
+            }
             run.history = rows;
             let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
             crate::steps::own_reflect(&me, &k, run, |mut run, reflected| async move {
