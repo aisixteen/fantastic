@@ -602,13 +602,17 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         env.get_template("chat")?.render(context! { messages => mj(&msgs), tools => mj(&tl), add_generation_prompt => gen })
     };
     const MARK: &str = "\u{2063}MARK\u{2063}";
-    let fixed: Result<(String, String, String), String> = (|| {
+    let fixed: Result<(String, String, String, Option<String>), String> = (|| {
         let lead = go(&env, json!([user.clone()]), false).map_err(|e| format!("{id}: the user turn: {e}"))?;
+        // what the generation prompt adds after the user turn: the part of a turn the model
+        // does not write itself (`<|message_model|>`), when the prompt extends the user turn
+        let gen = go(&env, json!([user.clone()]), true).map_err(|e| format!("{id}: the generation prompt: {e}"))?;
+        let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string);
         let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false)
             .map_err(|e| format!("{id}: a plain answer: {e}"))?;
         let turn = plain.strip_prefix(lead.as_str()).ok_or_else(|| format!("{id}: the user turn is not a prefix of the conversation"))?;
         let (head, end) = turn.split_once(MARK).ok_or_else(|| format!("{id}: a plain answer loses its text"))?;
-        Ok((lead, head.to_string(), end.to_string()))
+        Ok((lead, head.to_string(), end.to_string(), gen_head))
     })();
     // the shapes of an assistant turn, tried in this fixed order (templates differ): the
     // first one a template takes is the render — a pure function of the calls
@@ -618,7 +622,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     let cache: std::sync::Mutex<(std::collections::HashMap<String, String>, usize)> = std::sync::Mutex::new((std::collections::HashMap::new(), 0));
     const CACHE_BYTES: usize = 32 << 20;
     let render = move |calls: &[Call]| -> Result<String, String> {
-        let (lead, head, end) = fixed.as_ref().map_err(Clone::clone)?;
+        let (lead, head, end, gen_head) = fixed.as_ref().map_err(Clone::clone)?;
         let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).unwrap_or_default();
         if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
             return Ok(hit.clone());
@@ -640,7 +644,12 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         let full = full.map_err(|_| format!("{id}: the template refuses these calls"))?;
         // the calls' text: the turn past the user turn and the assistant header, before its end
         let turn = full.strip_prefix(lead.as_str()).ok_or_else(|| format!("{id}: the user turn is not a prefix of the call turn"))?;
-        let body = turn.strip_prefix(head.as_str()).ok_or_else(|| format!("{id}: a call turn opens unlike a plain turn"))?;
+        // two exact rules: the plain turn's header, or (a template that writes the role token
+        // on every part, Inkling) the part the generation prompt writes for the model
+        let body = turn
+            .strip_prefix(head.as_str())
+            .or_else(|| gen_head.as_deref().and_then(|g| turn.strip_prefix(g)))
+            .ok_or_else(|| format!("{id}: a call turn opens unlike a plain turn and unlike the generation prompt"))?;
         let body = body.strip_suffix(end.as_str()).ok_or_else(|| format!("{id}: a call turn ends unlike a plain turn"))?;
         // an empty thought the template writes before the calls (`<think></think>`) is no part of them
         let mut out = body.trim();
