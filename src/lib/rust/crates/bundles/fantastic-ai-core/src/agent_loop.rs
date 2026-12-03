@@ -1051,9 +1051,9 @@ async fn answered(
     let mut row = json!({
         "role": "assistant",
         "content": if cut {
-            cut_marker(&last_text, "model stopped generating")
+            cut_marker(&last_text, crate::model_format::texts::CUT_WHY)
         } else if native_cut {
-            format!("[model stopped generating]\n{}", crate::model_format::read::answer_of(&last_text))
+            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(&last_text))
         } else {
             crate::model_format::read::answer_of(&last_text)
         },

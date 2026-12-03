@@ -30,6 +30,7 @@ pub struct Call {
 
 type RenderFn = dyn Fn(&[Call]) -> Result<String, String> + Send + Sync;
 type ParseFn = dyn Fn(&str) -> Result<(String, Vec<Call>), String> + Send + Sync;
+type StartsFn = dyn Fn(&str) -> Vec<usize> + Send + Sync;
 type MarkerFn = dyn Fn(&str) -> bool + Send + Sync;
 
 /// A model's call dialect: render our calls in its text, parse its text into our calls.
@@ -42,6 +43,8 @@ pub struct Dialect {
     pub parse: Box<ParseFn>,
     /// Whether a text holds a tool marker of this dialect (a call, whole or cut).
     pub marker: Box<MarkerFn>,
+    /// The byte index where each call block of a text starts (a call, whole or cut).
+    pub starts: Box<StartsFn>,
 }
 
 /// Where a declared model's two functions come from.
@@ -49,7 +52,9 @@ enum Source {
     /// Our own pure-JSON form (`<call>{json}</call>`), for the ids that must stay on it.
     Default,
     /// The crate's parser `parser`, the bundled chat template `template`.
-    Crate { parser: &'static str, template: &'static str },
+    /// `per_call` is the literal that opens EACH call of a format whose marker opens a
+    /// whole section of them (empty: the marker opens one call).
+    Crate { parser: &'static str, template: &'static str, per_call: &'static str },
     /// A hand-written pair (none yet).
     #[allow(dead_code)]
     Custom(fn() -> Dialect),
@@ -63,7 +68,17 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     // the ids a family's fragment would take that read no call form of that family
     (
         "json",
-        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill"],
+        &[
+            "embedding",
+            "reranker",
+            "qwen2.5-vl",
+            "qwen2.5-omni",
+            "qwen2.5-math",
+            "deepseek-r1-distill",
+            // later versions of a family write another form than the bundled template's
+            "deepseek-v3.2",
+            "kimi-k2.",
+        ],
         Source::Default,
     ),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
@@ -71,22 +86,29 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     ("qwen3coder", &["qwen3-coder"], crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja"))),
     ("qwen3", &["qwen3-", "qwen3:"], crate_src("qwen", include_str!("templates/qwen3.jinja"))),
     ("qwen25", &["qwen2.5"], crate_src("qwen", include_str!("templates/qwen25.jinja"))),
-    ("deepseek_v31", &["deepseek-v3.1"], crate_src("deepseek31", include_str!("templates/deepseek_v31.jinja"))),
-    ("deepseek_v3", &["deepseek-v3"], crate_src("deepseek", include_str!("templates/deepseek_v3.jinja"))),
+    ("deepseek_v31", &["deepseek-v3.1"], crate_calls("deepseek31", include_str!("templates/deepseek_v31.jinja"), DEEPSEEK_CALL)),
+    ("deepseek_v3", &["deepseek-v3"], crate_calls("deepseek", include_str!("templates/deepseek_v3.jinja"), DEEPSEEK_CALL)),
     ("glm47", &["glm-4.7"], crate_src("glm47_moe", include_str!("templates/glm47.jinja"))),
     ("glm46", &["glm-4.6"], crate_src("glm45_moe", include_str!("templates/glm46.jinja"))),
     ("glm45", &["glm-4.5"], crate_src("glm45_moe", include_str!("templates/glm45.jinja"))),
-    ("kimi_k2", &["kimi-k2"], crate_src("kimik2", include_str!("templates/kimi_k2.jinja"))),
+    ("kimi_k2", &["kimi-k2"], crate_calls("kimik2", include_str!("templates/kimi_k2.jinja"), "<|tool_call_begin|>")),
     ("minimax_m3", &["minimax-m3"], crate_src("minimax_m3", include_str!("templates/minimax_m3.jinja"))),
     ("minimax_m2", &["minimax-m2"], crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja"))),
     ("gemma4", &["gemma-4", "gemma4"], crate_src("gemma4", include_str!("templates/gemma4.jinja"))),
     ("inkling", &["inkling"], crate_src("inkling", include_str!("templates/inkling.jinja"))),
-    ("granite", &["granite"], crate_src("qwen", include_str!("templates/granite.jinja"))),
+    ("granite", &["granite-3"], crate_src("qwen", include_str!("templates/granite.jinja"))),
 ];
 
 const fn crate_src(parser: &'static str, template: &'static str) -> Source {
-    Source::Crate { parser, template }
+    Source::Crate { parser, template, per_call: "" }
 }
+
+const fn crate_calls(parser: &'static str, template: &'static str, per_call: &'static str) -> Source {
+    Source::Crate { parser, template, per_call }
+}
+
+/// What opens each call inside DeepSeek's calls section.
+const DEEPSEEK_CALL: &str = "<｜tool▁call▁begin｜>";
 
 type Built = Vec<(&'static str, &'static [&'static str], Arc<Dialect>)>;
 
@@ -99,7 +121,7 @@ fn built() -> &'static Built {
             .map(|(id, frags, src)| {
                 let d = match src {
                     Source::Default => default_dialect(),
-                    Source::Crate { parser, template } => crate_dialect(id, parser, template),
+                    Source::Crate { parser, template, per_call } => crate_dialect(id, parser, template, per_call),
                     Source::Custom(make) => make(),
                 };
                 (*id, *frags, Arc::new(d))
@@ -151,7 +173,7 @@ pub fn fingerprint() -> [u8; 32] {
         }
         match src {
             Source::Default => part(b"default"),
-            Source::Crate { parser, template } => {
+            Source::Crate { parser, template, .. } => {
                 part(parser.as_bytes());
                 part(template.as_bytes());
             }
@@ -197,6 +219,7 @@ fn default_dialect() -> Dialect {
         id: DEFAULT_ID,
         render: Box::new(|calls| Ok(calls.iter().map(render_one).collect::<Vec<_>>().join("\n"))),
         marker: Box::new(|text| text.contains(OPEN)),
+        starts: Box::new(|text| text.match_indices(OPEN).map(|(i, _)| i).collect()),
         parse: Box::new(|text| {
             let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
             for f in scan(text) {
@@ -441,7 +464,44 @@ fn strip_hf_tags(t: &str) -> String {
 /// The thought tags of the templates: (opener, closer).
 const THOUGHT_TAGS: [(&str, &str); 2] = [(crate::think::THINK_OPEN, crate::think::THINK_CLOSE), ("<mm:think>", "</mm:think>")];
 
-fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str) -> Dialect {
+/// The native dialects' call blocks (opener, closer): a `</think>` inside one is a value's
+/// text, never a thought's end ([`crate::think::stray_end`]). The markup of every bundled
+/// format stands here, in the layer, and nowhere else.
+pub(crate) const NATIVE_BLOCKS: [(&str, &str); 8] = [
+    ("<tool_call>", "</tool_call>"),
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
+    ("<|tool_call>", "<tool_call|>"),
+    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
+    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+    ("<|content_invoke_tool_json|>", "<|end_message|>"),
+    ("<|content_invoke_tool_text|>", "<|end_message|>"),
+];
+
+/// The start of every tool marker in `text`, in order: the last one is found by bisection
+/// (the suffixes that hold a marker are a prefix of the char starts), then the text before
+/// it is searched again.
+fn marker_starts(marker: &MarkerFn, text: &str) -> Vec<usize> {
+    let (mut out, mut upto) = (Vec::new(), text);
+    while marker(upto) {
+        let starts: Vec<usize> = upto.char_indices().map(|(i, _)| i).collect();
+        let (mut lo, mut hi) = (0usize, starts.len());
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if marker(&upto[starts[mid]..]) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        out.push(starts[lo]);
+        upto = &upto[..starts[lo]];
+    }
+    out.reverse();
+    out
+}
+
+fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str) -> Dialect {
     let env = env_for(template);
     let render = move |calls: &[Call]| -> Result<String, String> {
         let t = env.get_template("chat").map_err(|e| e.to_string())?;
@@ -506,7 +566,30 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str)
     };
     let probe = ParserFactory::new().registry().create_parser(parser);
     let marker = move |text: &str| -> bool { probe.as_ref().is_some_and(|p| p.has_tool_markers(text)) };
-    Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker) }
+    let probe = ParserFactory::new().registry().create_parser(parser);
+    let has = move |text: &str| -> bool { probe.as_ref().is_some_and(|p| p.has_tool_markers(text)) };
+    let starts = Arc::new(move |text: &str| -> Vec<usize> {
+        if per_call.is_empty() {
+            marker_starts(&has, text)
+        } else {
+            text.match_indices(per_call).map(|(i, _)| i).collect()
+        }
+    });
+    // THE UNREAD BLOCK (decision 10): a crate parser leaves a block it cannot read as prose
+    // or skips it, so a block no call came out of is a malformed call, never a silent loss
+    let parse = {
+        let starts = Arc::clone(&starts);
+        move |text: &str| -> Result<(String, Vec<Call>), String> {
+            let (prose, calls) = parse(text)?;
+            let blocks = starts(text).len();
+            if calls.len() < blocks {
+                let (read, blocks) = (calls.len().to_string(), blocks.to_string());
+                return Err(crate::model_format::fill(crate::model_format::texts::FAULT_BLOCKS, &[("read", &read), ("blocks", &blocks)]));
+            }
+            Ok((prose, calls))
+        }
+    };
+    Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker), starts: Box::new(move |t| starts(t)) }
 }
 
 /// The assistant turn's text: `full` past the generation prompt `pre`.

@@ -104,16 +104,6 @@ fn call_json_end(text: &str, at: usize) -> Option<usize> {
     }
 }
 
-/// The native dialects' call blocks (opener, closer): a `</think>` inside one is a value's
-/// text, never a thought's end.
-const NATIVE_BLOCKS: [(&str, &str); 5] = [
-    ("<tool_call>", "</tool_call>"),
-    ("<minimax:tool_call>", "</minimax:tool_call>"),
-    ("<|tool_call>", "<tool_call|>"),
-    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
-    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
-];
-
 /// Where the answer may start: just past the LAST stray `</think>` — a closer no
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
@@ -126,7 +116,7 @@ pub(crate) fn stray_end(text: &str) -> usize {
         // a call's JSON may hold a `</think>` (a file's text): it is not a closer
         let marker = open.into_iter().chain(close).min();
         // a native call block (a dialect's own markup) is skipped whole the same way
-        let native = NATIVE_BLOCKS
+        let native = crate::dialect::NATIVE_BLOCKS
             .iter()
             .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
             .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))

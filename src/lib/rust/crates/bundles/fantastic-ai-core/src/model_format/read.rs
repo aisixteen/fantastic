@@ -131,36 +131,17 @@ fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls
-/// before it, the cut call's text from its marker), when a tool marker of the dialect
-/// stands after the last call the parser read: the text before the LAST marker reads to
-/// the very calls the whole text does, and the marker's block gave none.
+/// before it, the cut call's text from its start), when a call block of the dialect stands
+/// after the last call the parser read: the text before the LAST block start reads to the
+/// calls the whole text does (a format that skips a broken call reads the same count), and
+/// the last block gave none.
 fn cut_of(answer: &str, d: &Dialect, parsed: &Result<(String, Vec<dialect::Call>), String>) -> Option<(String, Vec<dialect::Call>, String)> {
-    if !(d.marker)(answer) {
-        return None;
-    }
-    let at = last_marker(answer, d);
+    let at = *(d.starts)(answer).last()?;
     let (prose, calls) = (d.parse)(&answer[..at]).ok().filter(|(prose, _)| !(d.marker)(prose))?;
     match parsed {
         Ok((_, all)) if all.len() != calls.len() => None,
         _ => Some((prose, calls, answer[at..].to_string())),
     }
-}
-
-/// The byte index where the last tool marker of `d` in `text` starts: the largest suffix
-/// start that still holds one (`text` holds one).
-fn last_marker(text: &str, d: &Dialect) -> usize {
-    let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    // the suffixes that hold a marker are a prefix of `starts`
-    let (mut lo, mut hi) = (0usize, starts.len());
-    while lo + 1 < hi {
-        let mid = (lo + hi) / 2;
-        if (d.marker)(&text[starts[mid]..]) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    starts[lo]
 }
 
 /// `raw` split just past the end of the first tool marker of `d` that stands outside a

@@ -129,3 +129,12 @@ pub(crate) fn quote(s: &str) -> String {
     out.push('"');
     out
 }
+
+/// Why a pass was cut, in the cut marker's head (`[model stopped generating]`).
+pub(crate) const CUT_WHY: &str = include_str!("res/texts/cut_why.txt");
+/// The line that names a call as not sent: `{name}`, `{to}`.
+pub(crate) const CUT_UNSENT: &str = include_str!("res/texts/cut_unsent.txt");
+/// Where a not-sent call went when its target was not written.
+pub(crate) const CUT_CALLER: &str = include_str!("res/texts/cut_caller.txt");
+/// The fault of a native answer with call blocks no call could be read from: `{read}`, `{blocks}`.
+pub(crate) const FAULT_BLOCKS: &str = include_str!("res/texts/fault_blocks.txt");
