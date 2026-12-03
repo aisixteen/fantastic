@@ -304,7 +304,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     })
     .await;
     let all = rows(&kernel, &agent).await;
-    let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user").collect();
+    let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user" && r["kind"] != "attempt").collect();
     assert_eq!(users.len(), 1, "{all:#?}");
     let go = users[0];
     assert_eq!(go["content"], "go");

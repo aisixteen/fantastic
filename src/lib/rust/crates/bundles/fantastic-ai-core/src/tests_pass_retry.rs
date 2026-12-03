@@ -117,11 +117,22 @@ const QWEN: &str = "qwen3-8b";
 const PLAIN: &str = "test-model";
 
 /// The assistant rows the agent's store holds, whole.
+/// The ACCEPTED answers' rows: a pass's kept failed attempts (`kind: attempt`) aside.
 async fn assistant_rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     store_rows(kernel, agent)
         .await
         .into_iter()
-        .filter(|r| r["role"] == json!("assistant"))
+        .filter(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
+        .collect()
+}
+
+/// The kept failed attempts and their re-asks (`kind: attempt`), as role and content.
+async fn attempt_rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
+    store_rows(kernel, agent)
+        .await
+        .into_iter()
+        .filter(|r| r["kind"] == json!("attempt"))
+        .map(|r| json!({"role": r["role"], "content": r["content"]}))
         .collect()
 }
 
@@ -452,7 +463,10 @@ async fn retry_leaves_no_trace() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let rows = answers(&kernel, &backend).await;
         assert_eq!(rows[0], reflect(), "{kind}: {rows:?}");
-        for row in store_rows(&kernel, &backend).await {
+        // the failed attempt and its report are kept as attempt rows (the cache holds them);
+        // no other row carries them
+        assert_eq!(attempt_rows(&kernel, &backend).await.len(), 2, "{kind}");
+        for row in store_rows(&kernel, &backend).await.into_iter().filter(|r| r["kind"] != json!("attempt")) {
             let text = row["content"].as_str().unwrap_or_default();
             assert!(!text.contains("<tool_call>\n<call"), "{kind}: {row}");
             assert!(!text.contains(&report), "{kind}: {row}");
@@ -657,6 +671,9 @@ async fn reask_shape() {
     let all = Value::Array(a3).to_string();
     assert!(!all.contains("native tool"), "{all}");
     assert!(!all.contains("<think>"), "{all}");
+    // THE ATTEMPTS STAY: both re-ask pairs are kept as rows, byte for byte as they were sent
+    let kept: Vec<Value> = pair1.iter().chain(pair2.iter()).cloned().collect();
+    assert_eq!(attempt_rows(&kernel, &backend).await, kept);
     let rows = assistant_rows(&kernel, &backend).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(

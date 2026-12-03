@@ -203,6 +203,7 @@ fn recalled_what(store: &[Value], tag_line: &str, agent: &str, nth: usize) -> St
         let row = store.iter().find(|r| {
             r.get("id").and_then(Value::as_i64) == Some(n)
                 && r.get("role").and_then(Value::as_str) == Some("assistant")
+                && r.get("kind").and_then(Value::as_str) != Some("attempt")
         })?;
         let calls = crate::tool_parse::calls_of(content_of(row));
         let call = calls

@@ -265,7 +265,7 @@ async fn assistant_rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| r["role"] == json!("assistant"))
+        .filter(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
         .collect()
 }
 

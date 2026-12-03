@@ -1074,6 +1074,19 @@ async fn answered(
         m
     })
     .await;
+    // THE ATTEMPTS STAY (owner, 2026-12-03): each failed answer and its re-ask were sent
+    // to the model, so they are kept as rows, in the order sent and before the accepted
+    // answer: the next request extends exactly what the model's cache holds (a local
+    // server keeps ONE running prefix per slot; dropping them re-reads all after). Their
+    // ids are minted first, so ids keep the store's order.
+    // WHY KEEPING IS AFFORDABLE: with the per-model-family mapper (each model writes and
+    // reads its own trained call form) re-asks are expected to be rare, so the few failed
+    // attempts kept in the history cost little next to a cache that never breaks.
+    let mut rows: Vec<Value> = rec
+        .reask
+        .iter()
+        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
+        .collect();
     // THE ROW ID IS MINTED AT THE APPEND: ids agree with the store's order only while
     // they are minted as rows are appended.
     let message_id = run.kernel.mint_id();
@@ -1115,7 +1128,8 @@ async fn answered(
     // store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     let done = Answered { last_text, message_id, cut, short };
-    crate::steps::append(&me, &k, &[row], (rec, landing, next, done), move |(rec, landing, next, done), r| async move {
+    rows.push(row);
+    crate::steps::append(&me, &k, &rows, (rec, landing, next, done), move |(rec, landing, next, done), r| async move {
         if let Err(e) = r {
             let PassRec { run, .. } = *rec;
             return failed(run, GenFailure::Store(e)).await;

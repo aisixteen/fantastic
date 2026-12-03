@@ -190,10 +190,14 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         .collect::<Vec<_>>())
     .to_string();
     let hit: Vec<&str> = gone.iter().copied().filter(|g| later.contains(g)).collect();
-    c.need(hit.is_empty(), format!("no request after the accepted attempt holds attempt 1, attempt 2 or a report: {hit:?}"));
+    // THE ATTEMPTS STAY (owner, 2026-12-03): every later request still holds them, as sent
+    let kept = ["I will write it.", "bad.txt", "oops", "[malformed call"];
+    let held: Vec<&str> = kept.iter().copied().filter(|g| later.contains(g)).collect();
+    c.need(held.len() == kept.len(), format!("every request after the accepted attempt still holds attempts 1-2 and their reports: {held:?}"));
     let stored = history().await?.to_string();
     let hit: Vec<&str> = gone.iter().copied().filter(|g| stored.contains(g)).collect();
-    c.need(hit.is_empty(), format!("the store holds neither failed attempt nor a report: {hit:?}"));
+    let held: Vec<&str> = kept.iter().copied().filter(|g| stored.contains(g)).collect();
+    c.need(held.len() == kept.len(), format!("the store keeps the failed attempts and their reports: {held:?}"));
     let hist = if passes.len() > 5 { json!(messages(&passes[5])).to_string() } else { "[]".to_string() };
     c.need(
         hist.contains("Thinking it over.") && !hist.contains("think.txt"),
@@ -217,7 +221,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
             && msgs[6][msgs[6].len() - 2] == ("assistant".to_string(), json!("Let me look at that reply first.")),
         "request 7 is the re-ask: request 6's messages, then the answer and the report",
     );
-    c.need(!history().await?.to_string().contains("Let me look at that reply first."), "the call-less answer is not stored");
+    c.need(history().await?.to_string().contains("Let me look at that reply first."), "the call-less answer is kept as an attempt");
     // across the run
     c.need(
         passes.iter().all(|t| {
