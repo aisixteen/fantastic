@@ -182,14 +182,17 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(passes.iter().all(|t| pairs(t).iter().filter(|p| p.0 == "assistant").all(|p| pys(&p.1).contains(ATTEMPT))),
            "A: each failed attempt is held as written in its re-ask pair");
     let hist = history(hk).await?;
-    let rows: Vec<&Value> = hist.iter().filter(|r| r["role"] == "assistant").collect();
+    // THE ATTEMPTS STAY on a harness stop (owner, 2026-12-03): kept as `attempt` rows before it
+    let rows: Vec<&Value> = hist.iter().filter(|r| r["role"] == "assistant" && r["kind"] != "attempt").collect();
     // a history head is capped (120 chars): it is the stop call's opening
     let head = rows.first().map(|r| pys(&r["head"]).trim_end_matches('…').to_string()).unwrap_or_default();
     c.need(rows.len() == 1 && head.chars().count() >= 40 && (head.starts_with(&stop_head) || stop_head.starts_with(&head)),
            format!("A: the one stored assistant row is the harness's stop call: {:?}",
                    rows.iter().map(|r| pys(&r["head"]).chars().take(120).collect::<String>()).collect::<Vec<_>>()));
-    c.need(!hist.iter().any(|r| { let h = pys(&r["head"]); h.contains(ATTEMPT) || h.contains(REPORT) }),
-           "A: no attempt, loop or report is stored");
+    c.need(hist.iter().any(|r| r["kind"] == "attempt" && pys(&r["head"]).contains(ATTEMPT))
+               && hist.iter().any(|r| r["kind"] == "attempt" && pys(&r["head"]).contains(REPORT))
+               && !hist.iter().any(|r| r["kind"] != "attempt" && { let h = pys(&r["head"]); h.contains(ATTEMPT) || h.contains(REPORT) }),
+           "A: the failed attempts and their reports are kept as attempt rows, nowhere else");
     let mb_users: Vec<String> = mb.passes().iter().map(last_user).collect();
     c.need(mb_users.iter().any(|u| u.contains(&stop_reason)),
            format!("A: the sender (BOSS) was told the stop reason: {:?}",

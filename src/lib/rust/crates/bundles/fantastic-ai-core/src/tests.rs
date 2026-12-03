@@ -2721,11 +2721,15 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
         )),
         "{last:#?}"
     );
-    // the prose was no answer: the one stored assistant row is the harness's `stop`
+    // the prose was no answer: the one stored ANSWER row is the harness's `stop`; the
+    // prose attempts and their re-asks are kept before it (`kind: attempt`), as sent
     let rows = conversation(&kernel, &backend).await;
+    assert!(rows.iter().any(|r| r["kind"] == json!("attempt")), "the attempts are kept: {rows:#?}");
+    let stop_at = rows.iter().position(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt")).expect("the stop row");
+    assert!(rows[..stop_at].iter().any(|r| r["kind"] == json!("attempt")), "attempts come before the stop row");
     let answers: Vec<&str> = rows
         .iter()
-        .filter(|r| r["role"] == json!("assistant"))
+        .filter(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
         .filter_map(|r| r["content"].as_str())
         .collect();
     assert_eq!(answers.len(), 1, "{rows:#?}");

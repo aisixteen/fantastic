@@ -522,7 +522,14 @@ impl Prep {
         if !crate::life::is_current(&self.run.self_id, self.run.epoch) {
             return;
         }
-        let Self { run, caching, pass } = self;
+        let Self { mut run, caching, pass } = self;
+        // the parent is the newest row the request holds: this read too (a recall inside the
+        // pass reads the history again, and a row that landed meanwhile is in the request)
+        if let Ok(h) = &store {
+            if let Some(n) = h.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).max() {
+                run.parent = run.parent.max(n);
+            }
+        }
         let (messages, store_len, newest) = match assembled(&run, caching.0, store) {
             Ok(a) => a,
             Err(f) => return failed(run, f).await,
@@ -982,6 +989,11 @@ async fn stopped(rec: Box<PassRec>) {
     let kind = rec.cur().kind;
     rec.cur().events().push(Mode::Pass.name(), kind, "stop", fields);
     let run = &rec.run;
+    // THE ATTEMPTS STAY on a harness stop too (owner, 2026-12-03): they were sent, so they
+    // are kept as rows, in the order sent, before the stop row; ids minted first
+    let mut rows: Vec<Value> = rec.reask.iter()
+        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
+        .collect();
     let message_id = run.kernel.mint_id();
     let mut row = json!({
         "role": "assistant",
@@ -1004,7 +1016,7 @@ async fn stopped(rec: Box<PassRec>) {
     );
     // THE ROW IS WRITTEN AS A STEP (#795): the pass ends once the store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-    crate::steps::append(&me, &k, &[row], (rec, landing, next), move |(rec, landing, next), r| async move {
+    crate::steps::append(&me, &k, &{ rows.push(row); rows }, (rec, landing, next), move |(rec, landing, next), r| async move {
         if let Err(e) = r {
             let PassRec { run, .. } = *rec;
             return failed(run, GenFailure::Store(e)).await;
