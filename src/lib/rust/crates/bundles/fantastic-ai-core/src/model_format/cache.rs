@@ -704,7 +704,7 @@ pub(crate) struct View<'c, H: Hasher = Sha> {
     pub(crate) cold: bool,
     /// A render the model's template refused while this view was mapped: the pass fails
     /// with it and sends nothing (owner, 2026-12-03).
-    pub(crate) fault: Option<String>,
+    pub(crate) fault: Option<super::map::PassFault>,
     /// The drops so far, in order: `(row id, why)`.
     pub(crate) dropped: Vec<(i64, Why)>,
     /// The chain of this pass.

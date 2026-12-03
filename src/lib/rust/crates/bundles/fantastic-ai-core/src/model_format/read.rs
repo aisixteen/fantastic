@@ -185,7 +185,9 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         }
         text.push_str(&crate::stream_parts::unsent_line(tail));
     }
-    Read { text, bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: tail.is_some() }
+    // every report reaches the model in its own form (owner, 2026-12-03: one form per context)
+    let bad = (!blocks.is_empty()).then(|| crate::model_format::map::in_dialect(d, &blocks.join("\n\n")));
+    Read { text, bad, open: false, cut: tail.is_some() }
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls

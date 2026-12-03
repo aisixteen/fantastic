@@ -151,7 +151,8 @@ function isCall(o) {
   if (!o || typeof o !== "object" || Array.isArray(o)) return false;
   var k = Object.keys(o)[0];
   if (k !== "name" && k !== "arguments") return false;
-  return "arguments" in o || TOOLS.indexOf(o.name) >= 0;
+  // a call carries its arguments; one of our tools without them is a call written wrong
+  return "arguments" in o && (typeof o.name === "string");
 }
 function oursHead(j) {
   var m = /^\{\s*"name"\s*:\s*"([^"\\]*)"/.exec(j);
@@ -171,8 +172,9 @@ function callSpans(text) {
     if (!m) break;
     var j = i + m.index, e = jsonEnd(text, j);
     if (e < 0) {
-      if (oursHead(text.slice(j))) { spans.push({ start: j, end: text.length, json: text.slice(j), whole: false }); break; }
-      i = j + 1; continue;
+      if (oursHead(text.slice(j))) spans.push({ start: j, end: text.length, json: text.slice(j), whole: false });
+      // an unclosed value holds every later opener: nested, never a call
+      break;
     }
     var v = null;
     try { v = JSON.parse(text.slice(j, e)); } catch (err) { v = undefined; }

@@ -203,14 +203,11 @@ fn bad_calls_are_reported_and_none_runs() {
 // S14: an opener in a fence, in inline code, in a quoted example: a mention, no call
 #[test]
 fn an_opener_in_code_is_a_mention() {
-    for text in [
-        "Write it like this:\n```\n<call> then its JSON, then </call>\n```\nThat is all.",
-        "Use `<call>` to open one, `</call>` to close it.",
-    ] {
-        let r = read(text, of(DEFAULT));
+    let done = render_call(&call("done", json!({})));
+    for text in [format!("Write it like this:\n```\n{done}\n```\nThat is all."), format!("Use `{done}` to end.")] {
+        let r = read(&text, of(DEFAULT));
         assert_eq!(r.bad, None, "{text}");
-        assert!(!r.open, "{text}");
-        assert!(calls_of(text).is_empty(), "{text}");
+        assert!(calls_of(&answer_of(&r.text)).is_empty(), "a call in code is a mention: {text}");
     }
 }
 

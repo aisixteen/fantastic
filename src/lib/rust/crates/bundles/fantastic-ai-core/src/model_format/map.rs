@@ -156,15 +156,51 @@ impl Piece {
     }
 }
 
+/// Why a pass fails before anything is sent (owner, 2026-12-03: no fallback, one form).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PassFault {
+    /// The model's template refused a call set, or a stored row could not be read.
+    Render(String),
+    /// The context would mix call forms.
+    Mixed(String),
+}
+
 thread_local! {
-    /// A render the model's template refused while mapping on this thread (the mapping of a
-    /// pass is synchronous: [`super::pass::Pass::view`] clears and takes it around it).
+    /// A render the model's template refused while mapping on this thread. Mapping is
+    /// synchronous: [`capture`] scopes it, so a fault never outlives the work that made it.
     static RENDER_FAULT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The refused render recorded since the last take, taken.
 pub(crate) fn take_render_fault() -> Option<String> {
     RENDER_FAULT.with(|f| f.borrow_mut().take())
+}
+
+/// `f` run with a clean fault slot: its result and the render fault it recorded, if any.
+pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Option<String>) {
+    let _ = take_render_fault();
+    let out = f();
+    (out, take_render_fault())
+}
+
+/// `text` with every TOP-LEVEL call of our form neutralised (its opening brace swapped for
+/// `｛`): readable, but no call form. A call inside a tag or a native marker (the model's
+/// own form, as a marker writes it) is left alone (owner, 2026-12-03).
+pub(crate) fn neutralized(text: &str) -> String {
+    let mut out = text.to_string();
+    for s in crate::tool_parse::markup::scan(text).iter().rev() {
+        if s.wrapper.is_none() {
+            out.replace_range(s.found.start..s.found.start + 1, "\u{FF5B}");
+        }
+    }
+    out
+}
+
+/// Records `fault` as this mapping's render fault (the first one wins).
+pub(crate) fn record_fault(fault: String) {
+    RENDER_FAULT.with(|f| {
+        f.borrow_mut().get_or_insert(fault);
+    });
 }
 
 /// Whether a refused render is recorded (the cache does not keep what was mapped then).
@@ -188,9 +224,7 @@ fn shown_as(decl: &Decl, text: &str) -> String {
 /// refusal is recorded as the pass's fault, as for any render (no fallback).
 pub(crate) fn in_dialect(d: &crate::dialect::Dialect, text: &str) -> String {
     d.render_text(text).unwrap_or_else(|e| {
-        RENDER_FAULT.with(|f| {
-            f.borrow_mut().get_or_insert_with(|| format!("{}: {e}", d.id));
-        });
+        record_fault(format!("{}: {e}", d.id));
         text.to_string()
     })
 }
@@ -210,9 +244,13 @@ pub(crate) fn skeleton(pieces: &[Piece]) -> String {
 pub(crate) fn pieces_of(message: &Value) -> Vec<Piece> {
     if let Some(p) = message
         .get("pieces")
-        .and_then(|v| serde_json::from_value::<Vec<Piece>>(v.clone()).ok())
+        .map(|v| serde_json::from_value::<Vec<Piece>>(v.clone()))
     {
-        return p;
+        match p {
+            Ok(p) => return p,
+            // a stored row that cannot be read fails the pass (owner, 2026-12-03)
+            Err(e) => record_fault(texts::FAULT_CORRUPT_ROW.replace("{detail}", &e.to_string())),
+        }
     }
     match message.get("content").and_then(Value::as_str) {
         Some(c) if !c.is_empty() => vec![Piece::text(c)],
@@ -393,10 +431,11 @@ impl Shown {
     /// What a message in flight shows.
     #[must_use]
     pub(crate) fn of(m: &Value) -> Self {
-        let body = if let Some(sys) = m
-            .get("sys")
-            .and_then(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()).ok())
-        {
+        let sys = m.get("sys").map(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()));
+        if let Some(Err(e)) = &sys {
+            record_fault(texts::FAULT_CORRUPT_ROW.replace("{detail}", &e.to_string()));
+        }
+        let body = if let Some(Ok(sys)) = sys {
             Body::System(sys)
         } else {
             match m.get("content") {
@@ -613,7 +652,20 @@ pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) 
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role != "user")),
+        // assistant and system rows go through the call renderer; a user (or reply) row
+        // stays as written, a call-shaped object in it neutralised for a mapped model; any
+        // other role is a fault (owner, 2026-12-03)
+        Body::Pieces(p) => match shown.role.as_str() {
+            Some("assistant" | "system") => Value::String(row_as(decl, own, p, true)),
+            Some("user") => {
+                let text = row_as(decl, own, p, false);
+                Value::String(if decl.dialect.id == crate::dialect::DEFAULT_ID { text } else { neutralized(&text) })
+            }
+            other => {
+                record_fault(texts::FAULT_UNKNOWN_ROLE.replace("{role}", &format!("{other:?}")));
+                Value::String(row_as(decl, own, p, false))
+            }
+        },
         Body::System(p) => Value::String(system(decl, p)),
         Body::Raw(v) => v.clone(),
     }

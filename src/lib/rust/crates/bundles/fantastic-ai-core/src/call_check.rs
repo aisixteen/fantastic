@@ -163,7 +163,13 @@ pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
 /// One call, written for the model in its own dialect; `None` when its template refuses
 /// it — the report then shows no form at all (no fallback to ours, owner 2026-12-03).
 fn written(d: &Dialect, call: &Call) -> Option<String> {
-    (d.render)(std::slice::from_ref(call)).ok()
+    match (d.render)(std::slice::from_ref(call)) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            crate::model_format::map::record_fault(format!("{}: {e}", d.id));
+            None
+        }
+    }
 }
 
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
@@ -322,11 +328,13 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
 pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
     let (mut kept, mut reports, mut at) = (String::new(), Vec::new(), 0usize);
     for f in dialect::scan(prose) {
-        let Body::Call(call) = &f.body else { continue };
         kept.push_str(&prose[at..f.start]);
         at = f.end;
         let mut lines = pointed(prose, f.start, f.end, REPORT_OTHER_FORM);
-        lines.extend(rewrite(d, call));
+        // a whole call is rewritten in the model's form; a broken or cut one is named only
+        if let Body::Call(call) = &f.body {
+            lines.extend(rewrite(d, call));
+        }
         lines.push(crate::model_format::map::in_dialect(d, FORM));
         reports.push(lines.join("\n"));
     }

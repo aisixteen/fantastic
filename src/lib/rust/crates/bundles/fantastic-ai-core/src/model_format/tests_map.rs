@@ -615,3 +615,30 @@ fn a_context_never_mixes_call_forms() {
     let foreign = [json!({"role": "assistant", "content": "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>"})];
     assert!(super::pass::mixed_forms(ours, &foreign).is_some(), "a native block in an unmapped context");
 }
+
+/// ONE FORM, EVERY DIALECT: a history rendered for any declared dialect never trips the
+/// one-form check (its own calls are its own form; user rows are neutralised).
+#[test]
+fn every_dialect_context_holds_one_call_form() {
+    use serde_json::json;
+    let calls = [
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}",
+        "{\"name\":\"done\",\"arguments\":{}}",
+        "{\"name\":\"stop\",\"arguments\":{\"reason\":\"x <y> & z\"}}",
+    ];
+    for id in crate::dialect::ids() {
+        let decl = super::of(id);
+        let rows: Vec<serde_json::Value> = calls
+            .iter()
+            .flat_map(|c| {
+                [
+                    json!({"role": "user", "content": format!("please, like {c}")}),
+                    json!({"role": "assistant", "content": format!("ok\n{c}")}),
+                ]
+            })
+            .collect();
+        let (sent, fault) = super::map::capture(|| super::map::messages(decl, "ai", &rows));
+        assert_eq!(fault, None, "{id}");
+        assert_eq!(super::pass::mixed_forms(decl, &sent), None, "{id}: {sent:?}");
+    }
+}

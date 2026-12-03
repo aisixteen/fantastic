@@ -135,7 +135,7 @@ pub(crate) fn summarize(
                 m.get("content")
                     .map_or_else(String::new, crate::helpers::shown)
             };
-            format!("{role}: {content}")
+            format!("{role}: {}", neutral_calls(&content))
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -270,4 +270,30 @@ pub const STRATEGY_NAMES: [&str; 5] = ["compact", "truncate", "strip", "fold", "
 /// The known strategy names (config validity check; unknown ⇒ caller errors).
 pub fn is_known_strategy(name: &str) -> bool {
     STRATEGY_NAMES.contains(&name)
+}
+
+/// `text` with every call of ours written as a neutral line (`[call send → notes: read]`):
+/// a summary excerpt carries no call syntax of any form, so a task pass never mixes forms
+/// (owner, 2026-12-03).
+fn neutral_calls(text: &str) -> String {
+    let (mut out, mut at) = (String::new(), 0usize);
+    for f in crate::dialect::scan(text) {
+        out.push_str(&text[at..f.start]);
+        let line = match &f.body {
+            crate::dialect::Body::Call(c) => {
+                let to = c.arguments.pointer("/routing/target_id").and_then(Value::as_str);
+                let verb = c.arguments.pointer("/payload/type").and_then(Value::as_str);
+                match (to, verb) {
+                    (Some(t), Some(v)) => format!("[call {} → {t}: {v}]", c.name),
+                    (Some(t), None) => format!("[call {} → {t}]", c.name),
+                    _ => format!("[call {}]", c.name),
+                }
+            }
+            _ => "[a call written wrong]".to_string(),
+        };
+        out.push_str(&line);
+        at = f.end;
+    }
+    out.push_str(&text[at..]);
+    out
 }

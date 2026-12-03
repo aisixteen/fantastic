@@ -561,7 +561,7 @@ pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
         out.push_str(&format!("== row {id} {role} ==\n"));
         // a user row stays byte for byte (owner, 2026-12-03); any other through the renderer
         let text = row["content"].as_str().unwrap_or("");
-        out.push_str(&if role == "user" { text.to_string() } else { renderer.render(text) });
+        out.push_str(&if role == "user" { user_row(renderer.name(), text) } else { renderer.render(text) });
         out.push('\n');
     }
     out
@@ -858,7 +858,7 @@ fn other_process_same_bytes() {
                         text.push_str(&format!("== row {id} {role} ==\n"));
                         // a user row stays byte for byte, as `rendered_history` writes it
                         let t = row["content"].as_str().unwrap_or("");
-                        text.push_str(&if role == "user" { t.to_string() } else { r.render(t) });
+                        text.push_str(&if role == "user" { user_row(r.name(), t) } else { r.render(t) });
                         text.push('\n');
                     }
                     out.push((name, text));
@@ -1687,3 +1687,9 @@ macro_rules! per_dialect {
     };
 }
 per_dialect!(json, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
+
+/// A user row as the map writes it for the dialect `id`: as stored, its top-level calls of
+/// our form neutralised for a mapped dialect.
+fn user_row(id: &str, text: &str) -> String {
+    if id == crate::dialect::DEFAULT_ID { text.to_string() } else { super::map::neutralized(text) }
+}

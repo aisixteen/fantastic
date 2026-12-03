@@ -460,14 +460,14 @@ fn escape_markup(json: &str) -> String {
 /// that reads or unescapes markup in a value can change it (owner, 2026-12-03).
 /// `routing`/`payload` travel as JSON text, every string argument as a JSON string literal
 /// — all with markup escaped (owner, 2026-12-03). Numbers, booleans and null stay as they are.
-fn encode(args: &Value) -> Value {
-    let mut m = args.as_object().cloned().unwrap_or_default();
+fn encode(args: &Value) -> Result<Value, String> {
+    let mut m = args.as_object().cloned().ok_or_else(|| "a call's arguments are not an object".to_string())?;
     for (k, v) in m.iter_mut() {
         if AS_STRING.contains(&k.as_str()) || v.is_string() {
             *v = Value::String(escape_markup(&v.to_string()));
         }
     }
-    Value::Object(m)
+    Ok(Value::Object(m))
 }
 
 /// A JSON value as a template value. Built by hand: serde's arbitrary-precision numbers
@@ -515,7 +515,7 @@ fn tools() -> Vec<openai_protocol::common::Tool> {
     crate::tool_parse::TOOLS
         .iter()
         .filter_map(|n| {
-            serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).ok()
+            Some(serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
         })
         .collect()
 }
@@ -607,7 +607,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         // what the generation prompt adds after the user turn: the part of a turn the model
         // does not write itself (`<|message_model|>`), when the prompt extends the user turn
         let gen = go(&env, json!([user.clone()]), true).map_err(|e| format!("{id}: the generation prompt: {e}"))?;
-        let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string);
+        let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string); // empty: the model writes the whole turn itself (Inkling)
         let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false)
             .map_err(|e| format!("{id}: a plain answer: {e}"))?;
         let turn = plain.strip_prefix(lead.as_str()).ok_or_else(|| format!("{id}: the user turn is not a prefix of the conversation"))?;
@@ -623,13 +623,14 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     const CACHE_BYTES: usize = 32 << 20;
     let render = move |calls: &[Call]| -> Result<String, String> {
         let (lead, head, end, gen_head) = fixed.as_ref().map_err(Clone::clone)?;
-        let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).unwrap_or_default();
+        let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).expect("calls serialize");
         if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
             return Ok(hit.clone());
         }
+        let encoded: Vec<Value> = calls.iter().map(|c| encode(&c.arguments)).collect::<Result<_, _>>()?;
         let tc = |as_str: bool| -> Value {
-            Value::Array(calls.iter().enumerate().map(|(i, c)| {
-                let a = encode(&c.arguments);
+            Value::Array(calls.iter().zip(&encoded).enumerate().map(|(i, (c, a))| {
+                let a = a.clone();
                 json!({"id": format!("functions.{}:{i}", c.name), "type": "function", "function": {"name": c.name, "arguments": if as_str { json!(a.to_string()) } else { a }}})
             }).collect())
         };
@@ -672,6 +673,20 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     };
     let factory = ParserFactory::new();
     let parse = move |text: &str| -> Result<(String, Vec<Call>), String> {
+        // a hermes JSON body naming a tool with no `arguments` is malformed, as in our form
+        // (the crate would read it as `{}`; owner, 2026-12-03)
+        if parser == "qwen" {
+            let mut at = 0usize;
+            while let Some(o) = text[at..].find("<tool_call>").map(|r| at + r + "<tool_call>".len()) {
+                let body = text[o..].trim_start();
+                if let Some(Ok(v)) = serde_json::Deserializer::from_str(body).into_iter::<Value>().next() {
+                    if v.get("name").is_some() && v.get("arguments").is_none() {
+                        return Err(crate::model_format::texts::FAULT_NO_ARGUMENTS.to_string());
+                    }
+                }
+                at = o;
+            }
+        }
         let p = factory.registry().create_parser(parser).ok_or_else(|| format!("no crate parser {parser}"))?;
         // tool-parser is pinned `=1.11.0`; its `parse_complete_with_tools` awaits nothing (every
         // dialect round trip in `tests.rs` finishes at once). A bump re-checks that: a parser that

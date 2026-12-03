@@ -157,3 +157,7 @@ pub(crate) const FAULT_RENDER_REFUSED: &str = include_str!("res/texts/fault_rend
 pub(crate) const INQUIRY_HEAD: &str = include_str!("res/texts/inquiry_head.txt");
 /// A call with no `arguments` (owner, 2026-12-03: no default of `{}`).
 pub(crate) const FAULT_NO_ARGUMENTS: &str = include_str!("res/texts/fault_no_arguments.txt");
+/// A message whose role has no rendering rule: `{role}`.
+pub(crate) const FAULT_UNKNOWN_ROLE: &str = include_str!("res/texts/fault_unknown_role.txt");
+/// A stored message whose pieces do not parse: `{detail}`.
+pub(crate) const FAULT_CORRUPT_ROW: &str = include_str!("res/texts/fault_corrupt_row.txt");

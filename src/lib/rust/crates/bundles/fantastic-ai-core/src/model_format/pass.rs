@@ -299,9 +299,10 @@ impl Pass {
             provider_id: self.provider_id.as_deref(),
             last_send,
         };
-        let _ = super::map::take_render_fault();
-        let mut view = self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx);
-        view.fault = super::map::take_render_fault().or_else(|| mixed_forms(self.decl, &view.messages));
+        let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
+        view.fault = refused
+            .map(super::map::PassFault::Render)
+            .or_else(|| mixed_forms(self.decl, &view.messages).map(super::map::PassFault::Mixed));
         view
     }
 
@@ -378,10 +379,14 @@ impl Pass {
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<Option<Task>, Pending> {
-        let asked = Asked {
-            sent: super::map::messages(self.decl, &self.own, messages),
-            max_tokens,
-        };
+        // a task's prompt names calls without any form (strategies::neutral_calls); a fault
+        // here (a corrupt stored row) is reported and the task sends nothing
+        let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));
+        if let Some(f) = refused {
+            eprintln!("  [ai] {}: a task prompt could not be written: {f}", self.own);
+            return Ok(None);
+        }
+        let asked = Asked { sent, max_tokens };
         let mut b = self.book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let i = b.cursor;
         match b.answered.get(i) {

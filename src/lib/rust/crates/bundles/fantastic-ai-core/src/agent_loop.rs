@@ -708,15 +708,15 @@ fn prepared(
 /// to [`settled`] as a message.
 fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
-        // a history the model's call form could not be written for: the pass fails, nothing is sent
+        // a history the model's call form could not be written for, or one that would mix
+        // forms: the pass fails, nothing is sent
         let mut rec = rec;
         if let Some(fault) = rec.view.as_ref().and_then(|v| v.fault.clone()) {
-            let template = if fault.contains("call form in message") || fault.contains("native call block") {
-                crate::model_format::texts::FAULT_MIXED_FORMS
-            } else {
-                crate::model_format::texts::FAULT_RENDER_REFUSED
+            let text = match fault {
+                crate::model_format::map::PassFault::Mixed(d) => crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d),
+                crate::model_format::map::PassFault::Render(d) => crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &d),
             };
-            let e = ProviderError::permanent(template.replace("{detail}", &fault), "call_forms");
+            let e = ProviderError::permanent(text, "call_forms");
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
@@ -829,14 +829,11 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     };
     // THE ANSWER IS READ WHOLE, once, from the settle: the stream fed only the live view
     let report = rec.cur().report(Mode::Pass);
-    let mut read = crate::model_format::read::read_at(
-        &raw,
-        rec.cur().decl,
-        crate::model_format::read::at_bound(report.stop_reason.as_deref()),
-    );
-    // a report written for the model (its form, its hint) that its call form refused: the
-    // pass fails, nothing more is sent (no fallback, owner 2026-12-03)
-    if let Some(fault) = crate::model_format::map::take_render_fault() {
+    // read in a clean fault scope: a report written for the model (its form, its hint) that
+    // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
+    let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
+    let (mut read, refused) = crate::model_format::map::capture(|| crate::model_format::read::read_at(&raw, rec.cur().decl, bound));
+    if let Some(fault) = refused {
         let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
         let f = abort_parts(&rec.parts, e).await;
         drop(rec.view.take());
@@ -856,7 +853,18 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
-        read.bad = Some(crate::model_format::texts::texts(crate::model_format::Section::NoCall).to_string());
+        // the no-call reminder shows `done` in the model's own form; a refusal fails the pass
+        let (text, refused) = crate::model_format::map::capture(|| {
+            crate::model_format::map::in_dialect(rec.cur().decl.dialect, crate::model_format::texts::texts(crate::model_format::Section::NoCall))
+        });
+        if let Some(fault) = refused {
+            let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
+            let f = abort_parts(&rec.parts, e).await;
+            drop(rec.view.take());
+            let PassRec { run, .. } = *rec;
+            return failed(run, f).await;
+        }
+        read.bad = Some(text);
     }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
