@@ -780,12 +780,13 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     let mut settled = Value::Null;
     for _ in 0..250 {
         settled = rows(json!({"type": "rows"})).await;
-        if settled["total"] == json!(2) {
+        if settled["total"] == json!(4) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert_eq!(settled["total"], json!(2), "{settled}");
+    // hi, the prose attempt and its re-ask (kept, `kind: attempt`), done
+    assert_eq!(settled["total"], json!(4), "{settled}");
     let page = rows(json!({"type": "rows", "limit": 1})).await;
     let rest = rows(json!({"type": "rows", "after": page["next"]})).await;
     assert_eq!(page["loaded"], json!(true), "{page}");

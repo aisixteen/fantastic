@@ -117,7 +117,8 @@ pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
         return false;
     };
     let last = &rows[last_i];
-    if row_role(last) != "assistant" {
+    // a kept failed attempt made no call
+    if row_role(last) != "assistant" || last.get("kind").and_then(Value::as_str) == Some("attempt") {
         return false;
     }
     calls_of(row_content(last))

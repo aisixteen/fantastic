@@ -605,15 +605,15 @@ fn a_context_never_mixes_call_forms() {
     let qwen = super::of("qwen3");
     let native = qwen.dialect.render_text(&format!("ok\n{done}")).expect("renders");
     let clean = [json!({"role": "system", "content": "SYS"}), json!({"role": "assistant", "content": native})];
-    assert_eq!(super::pass::mixed_forms(qwen, &clean), None);
+    assert_eq!(super::pass::mixed_forms(qwen, &clean, &[]), None);
     let mixed = [json!({"role": "assistant", "content": format!("ok\n{done}")})];
-    assert!(super::pass::mixed_forms(qwen, &mixed).is_some(), "our form in a mapped context");
+    assert!(super::pass::mixed_forms(qwen, &mixed, &[]).is_some(), "our form in a mapped context");
     let quoted = [json!({"role": "assistant", "content": format!("like `{done}`")})];
-    assert_eq!(super::pass::mixed_forms(qwen, &quoted), None, "a call in code is a mention");
+    assert_eq!(super::pass::mixed_forms(qwen, &quoted, &[]), None, "a call in code is a mention");
     let ours = super::of(DEFAULT);
-    assert_eq!(super::pass::mixed_forms(ours, &[json!({"role": "assistant", "content": format!("ok\n{done}")})]), None);
+    assert_eq!(super::pass::mixed_forms(ours, &[json!({"role": "assistant", "content": format!("ok\n{done}")})], &[]), None);
     let foreign = [json!({"role": "assistant", "content": "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>"})];
-    assert!(super::pass::mixed_forms(ours, &foreign).is_some(), "a native block in an unmapped context");
+    assert!(super::pass::mixed_forms(ours, &foreign, &[]).is_some(), "a native block in an unmapped context");
 }
 
 /// ONE FORM, EVERY DIALECT: a history rendered for any declared dialect never trips the
@@ -639,6 +639,6 @@ fn every_dialect_context_holds_one_call_form() {
             .collect();
         let (sent, fault) = super::map::capture(|| super::map::messages(decl, "ai", &rows));
         assert_eq!(fault, None, "{id}");
-        assert_eq!(super::pass::mixed_forms(decl, &sent), None, "{id}: {sent:?}");
+        assert_eq!(super::pass::mixed_forms(decl, &sent, &[]), None, "{id}: {sent:?}");
     }
 }

@@ -18,11 +18,11 @@
 //!      the BOSS, the sender, is told that reason;
 //!   B. nine passes in a row that each fail twice and then answer with a real call,
 //!      then a pass that fails twice and ends with `done`: no count runs across passes
-//!      — 30 requests, no stop; each pass's first request holds no failed attempt or
-//!      report of an earlier pass; the first request shows A's stored stop call;
+//!      — 30 requests, no stop; each later pass's first request still holds the earlier
+//!      passes' failed attempts and reports (kept, owner 2026-12-03); the first request shows A's stored stop call;
 //!   C. a malformed answer after thinking: its re-ask holds the attempt, not the
 //!      thought; the stored row is the accepted attempt's, with its own thinking
-//!      (`has_thinking`); nothing of the failed attempt is stored.
+//!      (`has_thinking`); the failed attempt and its report are kept.
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -214,8 +214,10 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     c.need(passes.len() == 30, format!("B: exactly 30 requests (10 passes of 3 attempts): {}", passes.len()));
     c.need((0..10).all(|k| reasked(&passes, 3 * k, 3)), "B: in each pass requests 2-3 are re-asks of its first request");
     let firsts: Vec<String> = (0..10).filter(|k| passes.len() > 3 * k).map(|k| convo(&passes[3 * k])).collect();
-    c.need(firsts.iter().all(|s| !s.contains(ATTEMPT) && !s.contains(REPORT)),
-           "B: no pass's first request holds a failed attempt or report of an earlier pass");
+    // THE ATTEMPTS STAY (owner, 2026-12-03): a later pass's first request holds the earlier
+    // passes' failed attempts and reports, as sent
+    c.need(firsts.iter().skip(1).all(|s| s.contains(ATTEMPT) && s.contains(REPORT)),
+           "B: each later pass's first request still holds the earlier passes' failed attempts and reports");
     c.need((1..10).filter(|k| passes.len() > 3 * k).all(|k| last_user(&passes[3 * k]).contains("[reply to ")),
            "B: each later pass starts from the reflect reply of the pass before");
     c.need(firsts.first().is_some_and(|f| f.contains(&stop_reason)), "B: request 1 shows A's stored stop call");
@@ -247,7 +249,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     let new_c: Vec<Value> = history(hk).await?.into_iter().filter(|r| !seen_b.contains(&r["id"])).collect();
     c.need(new_c.iter().any(|r| r["role"] == "assistant" && truthy(&r["has_thinking"]) && pys(&r["head"]).contains("Done here.")),
            "C: the stored assistant row is the accepted attempt's, with its thinking");
-    c.need(!new_c.iter().any(|r| { let h = pys(&r["head"]); h.contains("Sending it.") || h.contains(REPORT) }),
-           "C: nothing of the failed attempt is stored");
+    c.need(new_c.iter().any(|r| pys(&r["head"]).contains("Sending it.")) && new_c.iter().any(|r| pys(&r["head"]).contains(REPORT)),
+           "C: the failed attempt and its report are kept");
     Ok(())
 }

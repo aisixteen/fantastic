@@ -7077,8 +7077,8 @@ async fn user_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<Value> {
         .collect()
 }
 
-/// The no-call report is never stored: it is an attempt's re-ask inside the pass
-/// (#795). The task stays a plain user row.
+/// The no-call report is stored only as a kept attempt row (`kind: attempt`, owner
+/// 2026-12-03): the task stays the one plain user row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
     let tmp = TempDir::new().unwrap();
@@ -7095,9 +7095,11 @@ async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
         .await;
     assert!(until_passes(&s, 2).await);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let users = user_rows(&kernel, &backend).await;
-    assert_eq!(users.len(), 1, "{users:#?}");
+    let all = user_rows(&kernel, &backend).await;
+    let users: Vec<&Value> = all.iter().filter(|r| r["kind"] != json!("attempt")).collect();
+    assert_eq!(users.len(), 1, "{all:#?}");
     assert_eq!(users[0]["content"], json!("go"));
+    assert!(all.iter().any(|r| r["kind"] == json!("attempt")), "the re-ask is kept as an attempt: {all:#?}");
     assert!(users[0].get("kind").is_none(), "{:?}", users[0]);
 }
 

@@ -263,14 +263,16 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     let hist = history(hk).await?;
     let heads_bad = hist.iter().filter(|r| r["role"] == "assistant").any(|r| { let h = pys(&r["head"]); h.contains("Sending it.") })
         || hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
-    c.need(!heads_bad, "P4: the store holds neither the failed attempt nor its report");
+    c.need(heads_bad, "P4: the store keeps the failed attempt and its report");
 
     // ── P5 · the failed attempt is in no later request ────────────────────
     m.clear();
     m.reply(&[DONE]);
     let passes = run(hk, m, c, "P5", "after", 1).await?;
     let seen = Value::Array(passes.first().map(messages_of).unwrap_or_default().into_iter().filter(|x| x["role"] != "system").collect()).to_string();
-    c.need(!seen.contains("Sending it.") && !seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
-           "P5: the next request holds no byte of the failed attempt, its thought or report");
+    // THE ATTEMPTS STAY (owner, 2026-12-03): the next request holds the attempt and its
+    // report as they were sent; its thought was never sent, so it is not there
+    c.need(seen.contains("Sending it.") && seen.contains("[malformed call") && !seen.contains(&format!("CUT-{token}")),
+           "P5: the next request holds the failed attempt and its report as sent, not its thought");
     Ok(None)
 }

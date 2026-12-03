@@ -425,6 +425,9 @@ pub(crate) struct Shown {
     pub(crate) images: Option<Vec<Value>>,
     /// The agent's cache mark.
     pub(crate) cache_mark: Option<Value>,
+    /// A failed attempt of a pass and its re-ask (`kind: attempt`): sent byte for byte as
+    /// it was the first time, never rendered nor neutralised, and its calls never ran.
+    pub(crate) attempt: bool,
 }
 
 impl Shown {
@@ -444,6 +447,7 @@ impl Shown {
             }
         };
         Self {
+            attempt: m.get("kind").and_then(Value::as_str) == Some("attempt"),
             id: m.get("id").and_then(Value::as_i64),
             role: m.get("role").cloned().unwrap_or(Value::Null),
             form: m.get("form").and_then(Value::as_str).map(str::to_string),
@@ -655,6 +659,8 @@ pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
         // assistant and system rows go through the call renderer; a user (or reply) row
         // stays as written, a call-shaped object in it neutralised for a mapped model; any
         // other role is a fault (owner, 2026-12-03)
+        // a kept attempt goes out exactly as it went the first time (the cache holds it)
+        Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
         Body::Pieces(p) => match shown.role.as_str() {
             Some("assistant" | "system") => Value::String(row_as(decl, own, p, true)),
             Some("user") => {

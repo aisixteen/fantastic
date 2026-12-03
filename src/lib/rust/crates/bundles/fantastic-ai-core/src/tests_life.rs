@@ -373,7 +373,7 @@ async fn a_reask_is_a_second_complete() {
         .await
         .expect("history")
         .iter()
-        .filter(|r| r["role"] == "assistant")
+        .filter(|r| r["role"] == "assistant" && r["kind"] != "attempt")
         .filter_map(|r| r["content"].as_str().map(str::to_string))
         .collect();
     assert_eq!(answers, vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]);
