@@ -220,7 +220,7 @@ Internal / test crates:
 | crate                          | role |
 |--------------------------------|------|
 | `fantastic-io-bridge`          | the IO base, a shared library (not a bundle) — per-leg authorization rule registries, the binary-frame codec, the inbound choke point, permessage-deflate |
-| `fantastic-ai-core`            | shared LLM-agent machinery behind a `Provider` seam — memory-store conversation, `<call>` tag grammar, compaction (folds); the AI backends bind to it |
+| `fantastic-ai-core`            | shared LLM-agent machinery behind a `Provider` seam — memory-store conversation, JSON call form through the dialect layer, compaction (folds); the AI backends bind to it |
 | `fantastic-scenario-probes`    | TEST-ONLY fixture agents the shared e2e scenarios name (behind a feature) |
 
 ## Workspace layout

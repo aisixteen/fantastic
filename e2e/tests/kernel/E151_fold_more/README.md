@@ -24,4 +24,4 @@ fold check asserts both halves: whole in the request that carries it, the marker
   after it folds as usual, the folded rows stay in the store (`recall`, `history {fold}`).
   The free twin of the paid E72_user_fold.
 
-Run (when the owner runs e2e): `--only-free --id fold_more`.
+Run (when the owner runs e2e): `--no-model --id fold_more`.

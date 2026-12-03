@@ -100,7 +100,7 @@ async fn view_watching(kernel: &Arc<Kernel>, view: &str) -> Value {
 
 fn passes(n: usize) -> Vec<Vec<ScriptEvent>> {
     (0..n)
-        .map(|_| pass(r#"ok <call name="done"></call>"#))
+        .map(|_| pass(r#"ok {"name":"done","arguments":{}}"#))
         .collect()
 }
 

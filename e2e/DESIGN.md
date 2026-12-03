@@ -74,7 +74,7 @@ What a probe needs to put a MODEL in the loop of a spawned kernel, and to score 
 | `passes` | an AI's passes off its own `status` events (never polled), `ChainEnd`, `QuietWatch`, `at_work` |
 | `transcript` / `memstore` / `wire` | what the model said, from the agent's rows in the memory store; the leg's reads |
 | `proxy` | the limits, distinct-call progress, the box print |
-| `toolparse` / `grammar` | the kernel's call grammar, to read what the model called (the harness never links the product; cases copied from `fantastic-ai-core/src/tool_parse`) |
+| `toolparse` / `grammar` | the kernel's call form (pure JSON, `{json}`), to read what the model called (the harness never links the product; cases follow `fantastic-ai-core/src/dialect` and `tool_parse/from_call.rs`) |
 | `ctx_score` / `mem_probe` | scoring a run by what the MODEL did; the memory group's fixture |
 | `scenario` | a shared scenario (`scenario.yaml` beside its `probe.rs`) played against the kernel |
 | `sse` | a raw wire to an operator-named endpoint (TLS: rustls) |
@@ -144,7 +144,7 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 ## The launcher
 
 - Flags: `--lanes` (`LANES`, else 6), `--group`, `--id` (the full id `<id>:<rt>`, the stem `<id>`, or the bare name),
-  `--runtime`, `--exclude-runtime`, `--free`, `--only-free`, `--shard i/n`, `--list`,
+  `--runtime`, `--exclude-runtime`, `--free`, `--no-model`, `--shard i/n`, `--list`,
   `--order long|short`, `--dry-run`. A shard that selects nothing says
   `shard selects nothing` and returns 0; an empty selection without a shard is refused.
 - Scheduling:

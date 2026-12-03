@@ -451,7 +451,7 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
     let etype = obj.get("type").and_then(Value::as_str).unwrap_or("");
     if REASONING_DELTAS.contains(&etype) {
         // BOTH CHANNELS ARE READ: a pass spent thinking would otherwise arrive
-        // EMPTY, and a `<call>` written mid-thought would be lost with it.
+        // EMPTY, and a call written mid-thought would be lost with it.
         if let Some(t) = obj.get("delta").and_then(Value::as_str) {
             if !t.is_empty() {
                 if let Some(m) = st.wrap.open_marker() {
@@ -485,7 +485,7 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 return Err(format!(
                     "responses stream carried a native function_call item ({}): the \
                      model wrote a JSON tool call, which this kernel does not parse — \
-                     calls are `<call name=…>` text",
+                     calls are `{{json}}` text",
                     py_repr_value(&name)
                 ));
             }

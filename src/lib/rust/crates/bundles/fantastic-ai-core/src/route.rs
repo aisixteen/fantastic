@@ -1,6 +1,6 @@
 //! Reply routing — where one pass's answer goes (#795).
 //!
-//! The model's own `<call>`s: each names a target, a payload and `reply_to`. Each goes
+//! The model's own calls: each names a target, a payload and `reply_to`. Each goes
 //! out through [`Kernel::call`] — the ack at once, the settle later — and each reply is
 //! delivered, when it comes, as ONE message to its own `reply_to` (default: the agent
 //! itself), tagged `[reply to <pid> · <target> <verb> · ↑<answer> · k of M in batch
@@ -20,7 +20,7 @@ use crate::events::emit_status;
 use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
-use crate::tool_parse::terminated_calls;
+use crate::tool_parse::calls_of;
 use fantastic_bundle::{py_repr, py_repr_value, py_strip};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
@@ -42,9 +42,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// the system prompt instead. Every other error on this path states the fix; so
 /// does this one.
 pub const NO_TARGET_ERROR: &str = "no target_id, so nothing was dispatched — a \
-send must name the AGENT it goes to. Shape: <call name=\"send\"><routing><target_id>agent\
-</target_id></routing><payload><type>verb</type></payload></call>. Send `kernel` <type>reflect</type> for the \
-list of agent ids.";
+send must name the AGENT it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \
+\"verb\"}. Send `kernel` the verb `reflect` for the list of agent ids.";
 
 /// What a send with no payload gets told, `{target}` filled in.
 ///
@@ -61,7 +60,7 @@ pub fn no_payload_error(target: &str) -> String {
     // quotes printed `send to 'it's'` and `send to 'tab	there'`.
     format!(
         "send to {} carried no payload, so nothing was dispatched. \
-         A call names its verb in `<type>`, e.g. <type>reflect</type>.",
+         A call names its verb in `type`, e.g. \"type\": \"reflect\".",
         py_repr(target)
     )
 }
@@ -187,7 +186,7 @@ pub(crate) fn is_ack_text(text: &str) -> bool {
     let (tag, body) = rest.split_once('\n').unwrap_or((rest, ""));
     let verb = tag.split(" \u{b7} ").nth(1).and_then(|tv| tv.split_whitespace().nth(1));
     let verb = verb.map(|v| v.trim_end_matches(']'));
-    verb == Some("send") && body.contains("<accepted>true</accepted>") && !body.contains("<error>")
+    verb == Some("send") && body.contains("\"accepted\":true") && !body.contains("\"error\"")
 }
 
 /// The reply a model reads: the outcome's result with its raw reply body — any
@@ -278,16 +277,9 @@ pub(crate) fn fan_out(
                 == Some("send");
             if call.name == "send" && is_peer_send {
                 let re = call.arguments.shift_remove("re");
-                let stream_id = call.stream_id.clone();
                 if let Some(Value::Object(p)) = call.arguments.get_mut("payload") {
                     if let Some(t) = message_id {
                         p.entry("msg".to_string()).or_insert(json!(t));
-                    }
-                    // A MESSAGE carries the stream it was previewed as (only a
-                    // message: a verb call's payload stays exactly what the
-                    // model wrote).
-                    if let Some(sid) = stream_id.filter(|s| !s.is_empty()) {
-                        p.insert("stream_id".to_string(), json!(sid));
                     }
                     if let Some(r) = re {
                         p.insert("re".to_string(), r);
@@ -312,11 +304,6 @@ pub(crate) fn fan_out(
             if let Some(t) = message_id {
                 payload.insert("msg".to_string(), json!(t));
             }
-            if let Some(sid) = call.stream_id.as_deref().filter(|s| !s.is_empty()) {
-                if payload.get("type").and_then(Value::as_str) == Some("send") {
-                    payload.insert("stream_id".to_string(), json!(sid));
-                }
-            }
             if let Some(v) = &re {
                 payload.insert("re".to_string(), v.clone());
             }
@@ -334,7 +321,6 @@ pub(crate) fn fan_out(
                 id: call.id.clone(),
                 name: "send".to_string(),
                 arguments: args,
-                stream_id: call.stream_id.clone(),
             });
         }
     }
@@ -571,7 +557,7 @@ async fn keep_note(
     let summary = call.arguments.get("summary").and_then(Value::as_str);
     let (Some(of), Some(summary)) = (of, summary) else {
         return Some(
-            "keep: it takes `<of>` the id of the reply and `<summary>` what to keep of it"
+            "keep: it takes `of` the id of the reply and `summary` what to keep of it"
                 .to_string(),
         );
     };
@@ -620,9 +606,6 @@ pub(crate) struct Routed {
     pub(crate) model_window: i64,
     /// The answer's row: every reply's `↑` and batch token.
     pub(crate) message_id: Option<i64>,
-    /// Every closed call part of the pass, `(stream_id, body)`: a dispatched message
-    /// carries the `stream_id` of the part it was streamed as.
-    pub(crate) call_streams: Vec<(String, String)>,
     /// The model stopped with a block open: the pass sends nothing, its closed calls
     /// included.
     pub(crate) cut: bool,
@@ -653,8 +636,7 @@ fn peer_schemas_wanted(kernel: &Arc<Kernel>, routed: &Routed) -> Vec<(String, St
     if routed.cut {
         return Vec::new();
     }
-    let answer = crate::call_check::repair(&crate::think::without_thinking(&routed.text));
-    let calls: Vec<crate::tool_parse::ToolCall> = terminated_calls(&answer).into_iter().map(|(c, _)| c).collect();
+    let calls = calls_of(&routed.text);
     let mut out: Vec<(String, String)> = Vec::new();
     for call in fan_out(calls, routed.message_id) {
         if CONTROL_CALLS.contains(&call.name.as_str()) {
@@ -713,33 +695,13 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         send_timeout,
         model_window,
         message_id,
-        call_streams,
         cut,
     } = routed;
-    // THE MATCH: a dispatched message carries the `stream_id`
-    // of the part it was streamed as, so a consumer settles its draft on it.
-    // Matched by the call's exact body, in order — one reading of the text, not
-    // two.
-    let mut streams = call_streams;
     // ONLY THE ANSWER ACTS: calls written inside thinking are
-    // read as thinking — dispatch reads the answer.
+    // read as thinking — dispatch reads the answer ([`calls_of`]).
     // A malformed or foreign call never reaches this point: the pass re-asked its model
     // inside the attempt loop (#766), so the answer routed is the accepted one.
-    let answer = crate::call_check::repair(&crate::think::without_thinking(&text));
-    let parsed = if cut {
-        Vec::new()
-    } else {
-        terminated_calls(&answer)
-    };
-    let calls: Vec<crate::tool_parse::ToolCall> = parsed
-        .into_iter()
-        .map(|(mut call, body)| {
-            if let Some(i) = streams.iter().position(|(_, b)| *b == body) {
-                call.stream_id = Some(streams.remove(i).0);
-            }
-            call
-        })
-        .collect();
+    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(&text) };
     // Everything owed to a destination, in the order the model wrote it: each reply is
     // its own message, tagged with its place in the batch (`k of M`).
     let mut units: Vec<Unit> = Vec::new();
@@ -1049,7 +1011,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         item = item.with_timeout(send_timeout);
         // The model may NAME the execution (dedup/join across retries) and may
         // bound its own call; each is carried in its declared type. A verb's own `id`
-        // (`delete_agent`, ...) is in `<payload>` and reaches the target.
+        // (`delete_agent`, ...) is in `payload` and reaches the target.
         if let Some(id) = args.get("id") {
             match serde_json::from_value::<fantastic_kernel::declared::IdOrName>(id.clone()) {
                 Ok(id) => item = item.with_id(id),
@@ -1298,8 +1260,7 @@ impl Reply {
                 body = format!(
                     "(settled, {size} bytes — NOT inlined, held in memory only \
                      until this agent restarts. origin: {}. To find a line in it: \
-                     send yourself <type>grep</type> <query>substring</query> \
-                     <ids><item>{}</item></ids>)",
+                     send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{}]}})",
                     origin_line(&out.result, &o.target, &o.verb, &self.sent.1),
                     p.0
                 );
@@ -1415,8 +1376,7 @@ fn acting(call: &crate::tool_parse::ToolCall) -> bool {
 /// Whether an answer (its internal text, thinking marked) acts: one terminated call in
 /// its ANSWER that is not a note. The attempts re-ask one that does not (#795).
 pub(crate) fn acts(text: &str) -> bool {
-    let answer = crate::call_check::repair(&crate::think::without_thinking(text));
-    terminated_calls(&answer).iter().any(|(c, _)| acting(c))
+    calls_of(text).iter().any(acting)
 }
 
 /// The calls that are not dispatches: they end or answer the chain, (`keep`)
@@ -1490,44 +1450,25 @@ mod tests {
         assert_eq!(
             NO_TARGET_ERROR,
             "no target_id, so nothing was dispatched — a send must name the AGENT \
-             it goes to. Shape: <call name=\"send\"><routing><target_id>agent</target_id>\
-             </routing><payload><type>verb</type></payload></call>. Send `kernel` <type>reflect</type> for the \
-             list of agent ids."
+             it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \"verb\"}. \
+             Send `kernel` the verb `reflect` for the list of agent ids."
         );
         assert_eq!(
             no_payload_error("totals"),
             "send to 'totals' carried no payload, so nothing was dispatched. A call \
-             names its verb in `<type>`, e.g. <type>reflect</type>."
+             names its verb in `type`, e.g. \"type\": \"reflect\"."
         );
-        // The third is composed by the parser, which OWNS the wording (see
-        // `MalformedCall::error` and the literal pin in
-        // `tool_parse::tests_malformed`); what this asserts is that the router
-        // delivers THAT, verbatim, with nothing reworded on the way through.
-        let bad =
-            crate::tool_parse::malformed_calls(
-                "<call name=\"send\"><routing><reply_to>self</reply_to></routing>\
-                 <payload><type>reflect</type></payload></call>",
-            );
-        assert_eq!(bad.len(), 1, "one opened, unparseable envelope: {bad:?}");
+        // The third is composed by the reader, which OWNS the wording (the resource text
+        // `fault_no_target.txt`); what this asserts is that the router delivers THAT,
+        // verbatim, with nothing reworded on the way through.
+        let raw = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
+        let read = crate::model_format::read::read(raw, crate::model_format::of(crate::model_format::DEFAULT));
+        let bad = read.bad.expect("one unreadable call is one report");
         assert!(
-            bad[0]
-                .error
-                .starts_with("call NOT dispatched: a send names its target"),
-            "verbatim prefix: {:?}",
-            bad[0].error
+            bad.starts_with("[malformed call \u{2014} nothing ran] a send names its target"),
+            "verbatim prefix: {bad:?}"
         );
-        assert!(
-            bad[0].error.ends_with(&format!(
-                ". Nothing ran. {}",
-                crate::model_format::default::HINT
-            )),
-            "verbatim hint: {:?}",
-            bad[0].error
-        );
-        assert!(
-            bad[0].body().starts_with(&bad[0].error),
-            "the body the router delivers opens with that exact sentence"
-        );
+        assert_eq!(bad, crate::model_format::texts::FAULT_NO_TARGET, "verbatim sentence");
     }
 
     /// `target` is accepted beside `target_id`: an absent `target_id` yields to
@@ -1569,7 +1510,7 @@ mod tests {
         )));
         assert_eq!(
             crate::tool_parse::render_reply(&reply_as_text(&read)),
-            "<path>a.txt</path>\n<offset>0</offset>\n<bytes>\nline one\nline \u{fffd} two\n</bytes>\n<eof>true</eof>"
+            "{\"path\":\"a.txt\",\"offset\":0,\"bytes\":\"line one\\nline \u{fffd} two\",\"eof\":true}"
         );
         let nested = Outcome::new(
             None,

@@ -312,7 +312,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     let last_message = transcript.last().cloned().unwrap_or_default();
     println!("\n  observed — memory documents after the run : {}", py_repr(&json!(docs)));
     println!("  observed — planning language in run : {plan_words}/4 markers");
-    println!("  observed — final message is prose      : {}", if last_message.trim_start().starts_with("<call ") { "False" } else { "True" });
+    println!("  observed — final message is prose      : {}", if last_message.trim_start().starts_with("{\"name\"") { "False" } else { "True" });
     println!("  observed — final message length        : {} chars", last_message.chars().count());
     // drain the listener before the kernel goes
     let gone = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": "probe_web"})).await?;

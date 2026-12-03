@@ -9,13 +9,12 @@
 
 use super::*;
 
-const DONE: &str = r#"<call name="done"></call>"#;
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 
 /// The asker's `inquiry` to `target`, in the routing form.
 fn ask(target: &AgentId) -> String {
     format!(
-        "<call name=\"send\"><routing><target_id>{}</target_id></routing>\
-         <payload><type>inquiry</type><text>go</text></payload></call>",
+        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{}\"}},\"payload\":{{\"type\":\"inquiry\",\"text\":\"go\"}}}}}}",
         target.as_str()
     )
 }
@@ -185,8 +184,7 @@ async fn closed_chain(kernel: &Arc<Kernel>, a: &AgentId, tag: &str) {
         json!({"role": "user", "parent": null, "content": format!("task {tag}")}),
     )
     .await;
-    let call = "<call name=\"send\"><routing><target_id>notes</target_id></routing>\
-                <payload><type>read</type></payload></call>";
+    let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
     let c = put_row(
         kernel,
         a,

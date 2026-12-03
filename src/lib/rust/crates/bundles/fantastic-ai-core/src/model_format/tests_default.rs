@@ -1,186 +1,68 @@
-//! The `default` type (#766, W3): R1-R10, S9-S12, S14-S16, H9; with the `stop` call
-//! (W13): R8 `stop`, S25, and R9 and S16 with its six tool names.
-//!
-//! The goldens compare the adapter with what `4fd5bb4d` did for the same text: the
-//! stream checker's cut (`agent_loop::stream_cut`, restated here as [`today_cut`]), then
-//! the router's reports (`malformed_calls` bodies, then `check(_, 0)`), byte for byte.
-//! The corpus is every string literal of the four test files R9 names
-//! (`res/test/default_corpus.json`, extracted once from them).
+//! The `json` dialect, our own form (ported from the old `default` type's R1-R10 and
+//! S9-S25, #766 W3, in the JSON form of #854): every call round trips through its stored
+//! text and its reader, the tool list is as `TOOLS` has it, the render is the identity on
+//! a recorded history, and what is not a call (a mention, a quote, a foreign form) is
+//! reported or left alone as before.
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use super::default::{answer_of, Tags, FORM, FORM_OPEN, HOWTO_SEND, REPORT_STOP_REASON};
-use super::{declared, fill, Out, Reader, Renderer, DEFAULT};
-use crate::think::without_thinking;
-use crate::tool_parse::{extract_tool_calls, malformed_calls, render_call, TOOLS};
+use super::read::{answer_of, read};
+use super::{of, DEFAULT};
+use crate::dialect::{self, Call};
+use crate::tool_parse::{calls_of, render_call, TOOLS};
 
-const CORPUS: &str = include_str!("res/test/default_corpus.json");
 const HISTORY: &str = include_str!("res/test/history.json");
 
-fn corpus() -> Vec<String> {
-    serde_json::from_str(CORPUS).expect("the corpus is a JSON array of strings")
+fn call(name: &str, arguments: Value) -> Call {
+    Call { name: name.into(), arguments }
 }
 
-/// Every `Out` of `deltas` fed in order, then the end.
-fn run(deltas: &[&str]) -> Vec<Out> {
-    let mut o = Tags.outbound();
-    let mut out = Vec::new();
-    for d in deltas {
-        out.extend(o.feed(d));
-    }
-    out.extend(o.finish());
-    out
+fn send(arguments: Value) -> Call {
+    call("send", arguments)
 }
 
-/// Adjacent texts joined, empty texts dropped: text may come in more pieces when it
-/// arrives in more deltas.
-fn joined(outs: Vec<Out>) -> Vec<Out> {
-    let mut out: Vec<Out> = Vec::new();
-    for o in outs {
-        match (out.last_mut(), o) {
-            (_, Out::Text(t)) if t.is_empty() => {}
-            (Some(Out::Text(last)), Out::Text(t)) => last.push_str(&t),
-            (_, o) => out.push(o),
-        }
-    }
-    out
-}
-
-/// `text` fed as two deltas, split at every char boundary.
-fn every_split(text: &str) -> impl Iterator<Item = Vec<Out>> + '_ {
-    (0..=text.len())
-        .filter(|&i| text.is_char_boundary(i))
-        .map(move |i| joined(run(&[&text[..i], &text[i..]])))
-}
-
-/// The bytes forwarded as text.
-fn text_of(outs: &[Out]) -> String {
-    outs.iter()
-        .filter_map(|o| match o {
-            Out::Text(t) => Some(t.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// What the router of `4fd5bb4d` wrote back for a finished answer, nothing ran.
-fn router_report(raw: &str) -> Option<String> {
-    let answer = crate::call_check::repair(&answer_of(raw));
-    let mut blocks: Vec<String> = malformed_calls(&answer).iter().map(|m| m.body()).collect();
-    blocks.extend(crate::call_check::check(&answer, 0));
-    (!blocks.is_empty()).then(|| blocks.join("\n\n"))
-}
-
-/// `4fd5bb4d`'s stream cut of a whole answer that arrived as one delta.
-fn today_cut(raw: &str) -> Option<usize> {
-    if !(raw.contains('>') || raw.contains('"')) {
-        return None;
-    }
-    let stripped = answer_of(raw);
-    let end = crate::call_check::foreign_cut(&stripped)?;
-    let tail = &stripped[end..];
-    let body = raw.trim_end();
-    Some(if tail.is_empty() {
-        body.len()
-    } else if body.ends_with(tail) {
-        body.len() - tail.len()
-    } else {
-        raw.len()
-    })
-}
-
-/// The `Out` values `4fd5bb4d` stands for, for one delta: the text it streamed, then the
-/// report its router wrote, or the cut it stored (an `Open`, its head compared apart in
-/// [`open_call_names_its_head`]).
-fn today(raw: &str) -> Vec<Out> {
-    if let Some(keep) = today_cut(raw) {
-        if let Some(report) = router_report(&raw[..keep]).or_else(|| router_report(raw)) {
-            return joined(vec![
-                Out::Text(raw[..keep].to_string()),
-                Out::Bad { report },
-            ]);
-        }
-    }
-    let mut out = joined(vec![Out::Text(raw.to_string())]);
-    let open = crate::tool_parse::grammar::envelopes_in(&answer_of(raw))
-        .last()
-        .is_some_and(|e| e.end.is_none());
-    if open {
-        out.push(Out::Open {
-            name: None,
-            target: None,
-        });
-    } else if let Some(report) = router_report(raw) {
-        out.push(Out::Bad { report });
-    }
-    out
-}
-
-/// `outs` with the head of an `Open` left out.
-fn headless(outs: Vec<Out>) -> Vec<Out> {
-    outs.into_iter()
-        .map(|o| match o {
-            Out::Open { .. } => Out::Open {
-                name: None,
-                target: None,
-            },
-            o => o,
-        })
-        .collect()
-}
-
-/// The calls of a text as name and arguments (the minted ids differ per parse).
-fn calls(text: &str) -> Vec<(String, Map<String, Value>)> {
-    extract_tool_calls(text)
-        .into_iter()
-        .map(|c| (c.name, c.arguments))
-        .collect()
-}
-
-/// R1-R8: internal text, rendered (the identity), read back as it streams: the text
-/// comes out whole as text, in one delta and split anywhere, and parses to `want`.
-fn round_trip(text: &str, want: &[(&str, Value)]) {
-    assert_eq!(Tags.render(text), text);
-    let one = joined(run(&[text]));
-    assert_eq!(one, vec![Out::Text(text.to_string())], "{text}");
-    for split in every_split(text) {
-        assert_eq!(split, one, "{text}");
-    }
-    let got = calls(&text_of(&one));
-    let want: Vec<(String, Map<String, Value>)> = want
+/// R1-R8: `calls` written as our form, with prose between them, rendered by the type
+/// (the identity), read as the model's answer: nothing to report, nothing cut, the stored
+/// text the answer as written, and the dispatched calls the very ones written.
+fn round_trip(calls: &[Call]) {
+    let text = calls
         .iter()
-        .map(|(n, a)| ((*n).to_string(), a.as_object().cloned().unwrap_or_default()))
-        .collect();
-    assert_eq!(got, want, "{text}");
+        .map(|c| format!("go\n{}", render_call(c)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(of(DEFAULT).dialect.render_text(&text).expect("renders"), text, "the render is the identity");
+    let r = read(&text, of(DEFAULT));
+    assert_eq!(r.bad, None, "{text}");
+    assert!(!r.open && !r.cut, "{text}");
+    assert_eq!(r.text, text);
+    let got = calls_of(&r.text);
+    assert_eq!(got.len(), calls.len(), "{text}");
+    for (g, want) in got.iter().zip(calls) {
+        assert_eq!(g.name, want.name, "{text}");
+    }
+    // the very arguments: the call as the layer reads it back
+    let (_, back) = (of(DEFAULT).dialect.parse)(&text).expect("parses");
+    assert_eq!(back, calls, "{text}");
 }
-
-fn send(args: &Value) -> String {
-    render_call("send", args.as_object().expect("an object"))
-}
-
-// ── R1-R8: round trips ───────────────────────────────────────────────────────
 
 // R1
 #[test]
 fn roundtrip_routing() {
-    let args = json!({
-        "target_id": "notes", "to": ["x", "y"], "re": "y", "reply_to": "self",
-        "title": "write the report", "timeout": "30", "retries": "2", "id": "c1",
+    round_trip(&[send(json!({
+        "routing": {"target_id": "notes", "to": ["x", "y"], "re": 4, "reply_to": "self", "title": "write the report", "timeout": 30, "retries": 2, "id": "c1"},
         "payload": {"type": "read", "path": "a.md"},
-    });
-    round_trip(&send(&args), &[("send", args.clone())]);
+    }))]);
 }
 
 // R2
 #[test]
 fn roundtrip_reply_to() {
-    for reply_to in [Some("null"), None, Some("lead-7")] {
-        let mut args = json!({"target_id": "notes", "payload": {"type": "read"}});
+    for reply_to in [Some(Value::Null), None, Some(json!("lead-7"))] {
+        let mut routing = json!({"target_id": "notes"});
         if let Some(r) = reply_to {
-            args["reply_to"] = json!(r);
+            routing["reply_to"] = r;
         }
-        let want = args.clone();
-        round_trip(&send(&args), &[("send", want)]);
+        round_trip(&[send(json!({"routing": routing, "payload": {"type": "read"}}))]);
     }
 }
 
@@ -194,341 +76,212 @@ fn roundtrip_bytes() {
         "",
         "Привіт, світе: ї й\n",
     ] {
-        let args = json!({
-            "target_id": "notes",
-            "payload": {"type": "write", "path": "a.md", "bytes": body},
-        });
-        let text = send(&args);
-        round_trip(&text, &[("send", args.clone())]);
-        let got = calls(&text);
-        assert_eq!(got[0].1["payload"]["bytes"], json!(body), "{text}");
+        let c = send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": body}}));
+        round_trip(std::slice::from_ref(&c));
+        let got = calls_of(&render_call(&c));
+        assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
     }
 }
 
 // R4
 #[test]
 fn roundtrip_odd_keys() {
-    let args = json!({
-        "target_id": "lead|7*",
+    round_trip(&[send(json!({
+        "routing": {"target_id": "lead|7*"},
         "payload": {"type": "update_agent", "can": {"$parent": {"call": ["send"]}}, "id": "a|b*c"},
-    });
-    round_trip(&send(&args), &[("send", args.clone())]);
+    }))]);
 }
 
 // R5
 #[test]
 fn roundtrip_nested() {
-    let args = json!({
-        "target_id": "notes",
-        "payload": {
-            "type": "patch",
-            "edits": [{"path": "a.py", "hunks": "2"}, {"path": "b.py", "hunks": "1"}],
-            "ids": ["1", "2", "3"],
-            "opts": {"deep": {"deeper": "x"}},
-            "empty": "",
-        },
-    });
-    round_trip(&send(&args), &[("send", args.clone())]);
+    round_trip(&[send(json!({
+        "routing": {"target_id": "notes"},
+        "payload": {"type": "patch", "edits": [{"path": "a.py", "hunks": 2}, {"path": "b.py", "hunks": 1}], "ids": [1, 2, 3], "opts": {"deep": {"deeper": "x"}}, "empty": ""},
+    }))]);
 }
 
-// R6: a `default` model writes numbers and booleans as text; the router types them.
+// R6: our form keeps every JSON type the model wrote
 #[test]
 fn roundtrip_scalars() {
-    let args = json!({
-        "target_id": "notes",
-        "payload": {"type": "read", "offset": "12", "length": "1.5", "all": "true", "none": "null"},
-    });
-    round_trip(&send(&args), &[("send", args.clone())]);
+    round_trip(&[send(json!({
+        "routing": {"target_id": "notes"},
+        "payload": {"type": "read", "offset": 12, "length": 1.5, "all": true, "none": null, "text": "12"},
+    }))]);
 }
 
 // R7
 #[test]
 fn roundtrip_several_calls() {
-    let a = json!({"target_id": "a", "payload": {"type": "read"}});
-    let b = json!({"target_id": "b", "payload": {"type": "list"}});
-    let text = format!("first\n{}\nthen\n{}\n{}", send(&a), send(&b), send(&a));
-    round_trip(
-        &text,
-        &[("send", a.clone()), ("send", b.clone()), ("send", a)],
-    );
+    let a = send(json!({"routing": {"target_id": "a"}, "payload": {"type": "read"}}));
+    let b = send(json!({"routing": {"target_id": "b"}, "payload": {"type": "list"}}));
+    round_trip(&[a.clone(), b, a]);
 }
 
-// R8: the five non-send tools of `4fd5bb4d` (`stop` is [`roundtrip_stop`])
+// R8: the tools that are no `send`
 #[test]
 fn roundtrip_control_calls() {
-    for (name, args) in [
-        ("done", json!({})),
-        ("inquiry_answer", json!({"answer": "yes, \"both\""})),
-        ("keep", json!({"why": "the plan", "ids": ["4", "5"]})),
-        ("line_summary", json!({"line": "read a.md: 3 sections"})),
+    for c in [
+        call("done", json!({})),
+        call("inquiry_answer", json!({"answer": "yes, \"both\""})),
+        call("keep", json!({"of": 12, "summary": "the plan"})),
+        call("line_summary", json!({"text": "read a.md: 3 sections"})),
     ] {
-        let text = render_call(name, args.as_object().expect("an object"));
-        round_trip(&text, &[(name, args.clone())]);
+        round_trip(&[c]);
     }
 }
 
-// R8: `stop` and its reason, Ukrainian and the form's own characters included.
+// R8: `stop` and its reason, Ukrainian and the form's own characters included
 #[test]
 fn roundtrip_stop() {
     for reason in [
         "the file it names does not exist",
         "файл, який він називає, не існує",
         "a \"quoted\" reason with \\ and & in it",
+        "</call> and {\"name\":\"done\"} are text here",
     ] {
-        let args = json!({"reason": reason});
-        let text = render_call("stop", args.as_object().expect("an object"));
-        round_trip(&text, &[("stop", args.clone())]);
+        round_trip(&[call("stop", json!({"reason": reason}))]);
     }
 }
 
-// ── R9, R10: goldens ─────────────────────────────────────────────────────────
-
-// R9: every fixture of the four test files, one delta, against `4fd5bb4d`'s path.
-#[test]
-fn golden_corpus() {
-    let corpus = corpus();
-    assert!(corpus.len() > 300, "{}", corpus.len());
-    for t in &corpus {
-        assert_eq!(Tags.render(t), *t, "render is the identity");
-        assert_eq!(headless(joined(run(&[t.as_str()]))), today(t), "{t:?}");
-    }
-}
-
-// R9: the not-a-tool refusal lists the tools as `TOOLS` has them.
+// R9: the not-a-tool refusal lists the tools as `TOOLS` has them
 #[test]
 fn golden_tool_list() {
-    let r = router_report("<call name=\"grep\"></call>").expect("a refusal");
-    assert!(
-        r.contains(&format!("the tools are {}.", TOOLS.join(", "))),
-        "{r}"
-    );
+    let r = read(&render_call(&call("grep", json!({}))), of(DEFAULT)).bad.expect("a refusal");
+    assert!(r.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{r}");
     assert_eq!(TOOLS.len(), 6);
     assert_eq!(TOOLS.last(), Some(&"stop"));
-    assert!(
-        r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop."),
-        "{r}"
-    );
+    assert!(r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop."), "{r}");
 }
 
-// R9: `render` is the identity on a recorded history; the type's resources.
+// R9: the render is the identity on a recorded history, and the type is registered
 #[test]
 fn golden_render_identity_on_history() {
     let rows: Vec<Value> = serde_json::from_str(HISTORY).expect("history.json");
+    let d = of(DEFAULT);
     let mut n = 0;
     for row in &rows {
         if let Some(c) = row.get("content").and_then(Value::as_str) {
-            assert_eq!(Tags.render(c), c);
+            assert_eq!(d.dialect.render_text(c).expect("renders"), c);
             n += 1;
         }
     }
     assert!(n > 0);
-    assert_eq!(Tags.name(), DEFAULT);
-    let e = declared(DEFAULT).expect("default is registered");
-    assert_eq!(e.calls.name(), DEFAULT);
-    assert_eq!((e.texts)(super::Section::Send), HOWTO_SEND);
-    assert!(HOWTO_SEND.starts_with("## Reaching other agents\n"));
-    assert!(HOWTO_SEND.ends_with("— nothing else counts as your answer.\n"));
-    assert_eq!(FORM_OPEN, "<call name=\"…\">");
-    assert_eq!(
-        FORM,
-        format!("A call is {FORM_OPEN}, one child tag per argument, closed by </call>.")
-    );
+    assert_eq!(d.name(), DEFAULT);
+    assert_eq!(dialect::for_model("some-unknown-model").id, DEFAULT);
 }
 
-// R10: a text with no `Bad` streams through byte for byte, however it is split.
-#[test]
-fn stream_is_passthrough() {
-    let mut checked = 0;
-    for t in corpus() {
-        let one = joined(run(&[t.as_str()]));
-        if one.iter().any(|o| matches!(o, Out::Bad { .. })) {
-            continue;
-        }
-        assert_eq!(text_of(&one), t);
-        if t.len() <= 400 {
-            for split in every_split(&t) {
-                assert_eq!(text_of(&split), t, "{t:?}");
-                assert_eq!(split, one, "{t:?}");
-            }
-        }
-        checked += 1;
-    }
-    assert!(checked > 100, "{checked}");
+/// What the reader says of an answer, as the first line of its report.
+fn report_head(raw: &str) -> Option<String> {
+    read(raw, of(DEFAULT)).bad.map(|b| b.lines().next().unwrap_or_default().to_string())
 }
 
-// ── S9-S16 ───────────────────────────────────────────────────────────────────
-
-fn bad(outs: &[Out]) -> &str {
-    outs.iter()
-        .find_map(|o| match o {
-            Out::Bad { report } => Some(report.as_str()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no Bad in {outs:?}"))
-}
-
-// S9: a `default` model that writes the hermes form wrote a foreign call.
+// S9: a model of our form that writes the hermes form wrote a foreign call
 #[test]
 fn hermes_form_is_foreign() {
-    let text = "I will read it.\n<tool_call>\n{\"name\": \"send\", \"arguments\": {\"routing\": \
-                {\"target_id\": \"notes\"}, \"payload\": {\"type\": \"read\"}}}\n</tool_call>";
-    let one = joined(run(&[text]));
-    assert_eq!(one, today(text));
-    let r = bad(&one);
-    assert!(
-        r.starts_with("[malformed call — nothing ran] line 3, col 1:"),
-        "{r}"
-    );
-    assert!(r.contains("calls are tags, not JSON"), "{r}");
-    assert!(
-        r.contains("also: line 2 `<tool_call>` — drop the wrapper."),
-        "{r}"
-    );
-    assert!(r.ends_with(FORM), "{r}");
-    // nothing after the call's JSON head was forwarded
-    assert_eq!(
-        text_of(&one),
-        "I will read it.\n<tool_call>\n{\"name\": \"send\""
-    );
+    let hermes = "<tool_call>\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"notes\"}, \"payload\": {\"type\": \"read\"}}}\n</tool_call>";
+    let r = report_head(hermes).expect("reported");
+    assert!(r.starts_with("[malformed call — nothing ran]"), "{r}");
+    assert!(calls_of(hermes).is_empty());
 }
 
-// S10: an envelope that does not parse, a wrapped call, a JSON call.
+// S10: a call that is not JSON, a wrapped call, a JSON call in another shape: each reported, none runs
 #[test]
-fn bad_golden() {
-    for text in [
-        "<call name=\"send\"><payload><type>read</type></payload></call>",
-        "<tool_call><call name=\"done\"></call></tool_call>",
-        "{\"name\": \"send\", \"arguments\": {\"target_id\": \"files\", \"payload\": {\"type\": \"list\"}}}",
+fn bad_calls_are_reported_and_none_runs() {
+    let good = render_call(&send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
+    for bad in [
+        "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
+        format!("<tool_use>\n{good}\n</tool_use>"),
+        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
     ] {
-        let one = joined(run(&[text]));
-        assert_eq!(one, today(text), "{text}");
-        let keep = today_cut(text).unwrap_or(text.len());
-        assert_eq!(Some(bad(&one).to_string()), router_report(&text[..keep]), "{text}");
+        let r = read(&bad, of(DEFAULT));
+        assert!(r.bad.is_some(), "{bad}");
+        assert!(calls_of(&r.text).is_empty(), "{bad}");
     }
-    let r = joined(run(&[
-        "<call name=\"send\"><payload><type>read</type></payload></call>",
-    ]));
-    assert!(bad(&r).starts_with("call NOT dispatched: "), "{r:?}");
 }
 
-// S11: an opener that lost its `<` after `</think>` is repaired at the store and the
-// route, as before: no `Bad`.
+// S14: an opener in a fence, in inline code, in a quoted example: a mention, no call
 #[test]
-fn repair_golden() {
-    let text = "<think>plan</think>call name=\"done\"></call>";
-    let one = joined(run(&[text]));
-    assert_eq!(one, vec![Out::Text(text.to_string())]);
-    assert_eq!(one, today(text));
-    let fixed = crate::call_check::repair(&without_thinking(text));
-    assert_eq!(fixed, "<call name=\"done\"></call>");
+fn an_opener_in_code_is_a_mention() {
+    let done = render_call(&call("done", json!({})));
+    for text in [format!("Write it like this:\n```\n{done}\n```\nThat is all."), format!("Use `{done}` to end.")] {
+        let r = read(&text, of(DEFAULT));
+        assert_eq!(r.bad, None, "{text}");
+        assert!(calls_of(&answer_of(&r.text)).is_empty(), "a call in code is a mention: {text}");
+    }
 }
 
-// S12: the risky-command guard keeps its report. The call follows an open backtick, so
-// the stream is not cut at its first tag and the report reads the whole call.
+// S25: a `stop` with no reason, an empty one, one of spaces only: refused; one with a reason runs
 #[test]
-fn risky_golden() {
-    let text = "Running `it now:\n<send><target_id>sh</target_id><type>run</type>\
-                <command>git reset --hard origin/main</command></send>";
-    assert_eq!(today_cut(text), None);
-    let one = joined(run(&[text]));
-    assert_eq!(one, today(text));
-    let r = bad(&one);
-    assert!(
-        r.contains("careful: this command runs `git reset --hard`"),
-        "{r}"
+fn a_stop_needs_its_reason() {
+    for args in [json!({}), json!({"reason": ""}), json!({"reason": "   "})] {
+        let r = read(&render_call(&call("stop", args.clone())), of(DEFAULT));
+        assert!(r.bad.is_some(), "{args}");
+    }
+    let r = read(&render_call(&call("stop", json!({"reason": "cannot go on"}))), of(DEFAULT));
+    assert_eq!(r.bad, None);
+    assert_eq!(calls_of(&r.text).len(), 1);
+}
+
+// S12 (what is written is the guard's own call): a destructive exec call is reported
+// with its command left out, in the same pass as the wrapper report
+#[test]
+fn a_destructive_command_is_left_out_of_the_rewrite() {
+    let wrapped = format!(
+        "Running it now.\n<tool_call>{}</tool_call>",
+        render_call(&send(json!({
+            "routing": {"target_id": "sh"},
+            "payload": {"type": "run", "command": "git reset --hard origin/main"},
+        })))
     );
+    let r = read(&wrapped, of(DEFAULT)).bad.expect("reported");
+    assert!(r.contains("careful: this command runs `git reset --hard`"), "{r}");
     assert!(r.contains("LEFT OUT — write the command yourself"), "{r}");
+    let rewrite = r.split("write it as:\n").nth(1).expect("a rewrite");
+    assert!(!rewrite.contains("origin/main"), "{r}");
 }
 
-// S14: an opener in a fence, in inline code, in a quoted example.
-#[test]
-fn opener_in_code_golden() {
-    for text in [
-        "Like this:\n```\n<call name=\"done\"></call>\n```\nthat is all.",
-        "Write `<call name=\"done\"></call>` to end.",
-        "> <call name=\"done\"></call>\nas quoted.",
-        "```xml\n<tool_call>{}</tool_call>\n```",
-        "Use `<tool_call>` never.",
-    ] {
-        let one = joined(run(&[text]));
-        assert_eq!(one, today(text), "{text}");
-        for split in every_split(text) {
-            assert_eq!(text_of(&split), text_of(&one), "{text}");
-        }
-    }
-}
-
-// S15: reasoning markers inside `<bytes>` are value bytes.
+// S15: reasoning markers inside a call's value are value bytes
 #[test]
 fn marker_in_bytes() {
-    for body in [
-        "a <think>b</think> c",
-        "only </think> here",
-        "open <think> never closed\n",
-    ] {
-        let args = json!({
-            "target_id": "notes",
+    for body in ["a <think>b</think> c", "only </think> here", "open <think> never closed\n"] {
+        let call = send(json!({
+            "routing": {"target_id": "notes"},
             "payload": {"type": "write", "path": "a.md", "bytes": body},
-        });
-        let text = format!("<think>plan</think>{}", send(&args));
-        let one = joined(run(&[text.as_str()]));
-        assert_eq!(one, vec![Out::Text(text.clone())], "{body}");
-        let got = calls(&answer_of(&text));
+        }));
+        let text = format!("<think>plan</think>{}", render_call(&call));
+        let r = read(&text, of(DEFAULT));
+        assert_eq!(r.bad, None, "{body}");
+        assert_eq!(r.text, text, "{body}");
+        let got = calls_of(&answer_of(&text));
         assert_eq!(got.len(), 1, "{body}");
-        assert_eq!(got[0].1["payload"]["bytes"], json!(body));
+        assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
     }
 }
 
-// S16: a name that is not a tool: the report lists `TOOLS`, otherwise today's bytes.
+// S16: a name that is not a tool: the report lists `TOOLS`, in the resource's words
 #[test]
 fn not_a_tool() {
-    let text = "<call name=\"grep\"><query>x</query></call>";
-    let one = joined(run(&[text]));
-    assert_eq!(one, today(text));
-    let r = bad(&one);
-    assert_eq!(Some(r.to_string()), router_report(text));
-    assert!(
-        r.contains(&format!(
-            "`grep` is not a tool — the tools are {}.",
-            TOOLS.join(", ")
-        )),
-        "{r}"
-    );
-    assert!(r.contains("keep, line_summary, stop."), "{r}");
+    let text = render_call(&call("grep", json!({"query": "x"})));
+    let r = report_head(&text).expect("reported");
+    assert!(r.contains("\"grep\" is not a tool"), "{r}");
+    let whole = read(&text, of(DEFAULT)).bad.expect("reported");
+    assert!(whole.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{whole}");
+    assert!(whole.contains("keep, line_summary, stop."), "{whole}");
 }
 
-// S25: a `stop` with no reason, an empty one, one of spaces only: `Bad`, with the
-// type's `report_stop_reason.txt`; one with a reason streams through.
+// S25: the reason's report is the resource's, and shows the call to write
 #[test]
-fn stop_needs_reason() {
-    for text in [
-        "<call name=\"stop\"></call>",
-        "<call name=\"stop\"><reason></reason></call>",
-        "<call name=\"stop\"><reason>   </reason></call>",
-        "I cannot.\n<call name=\"stop\"><reason> \n </reason></call>",
-    ] {
-        let one = joined(run(&[text]));
-        assert_eq!(bad(&one), REPORT_STOP_REASON, "{text}");
-        for split in every_split(text) {
-            assert_eq!(bad(&split), REPORT_STOP_REASON, "{text}");
-        }
-    }
-    assert!(
-        REPORT_STOP_REASON.starts_with("[malformed call — nothing ran] "),
-        "{REPORT_STOP_REASON}"
-    );
-    assert!(
-        REPORT_STOP_REASON.contains("<call name=\"stop\"><reason>"),
-        "{REPORT_STOP_REASON}"
-    );
-    let good = "I cannot.\n<call name=\"stop\"><reason>no such file</reason></call>";
-    assert_eq!(joined(run(&[good])), vec![Out::Text(good.to_string())]);
+fn the_stop_report_shows_the_call_to_write() {
+    let r = read(&render_call(&call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
+    assert!(r.starts_with("[malformed call — nothing ran] "), "{r}");
+    assert!(r.contains(r#"{"name":"stop","arguments":{"reason":"#), "{r}");
 }
 
-// The how-to teaches `stop` in its section on ending an answer, next to `done` (1.8).
+// The how-to teaches `stop` in its section on ending an answer, after `done` (1.8)
 #[test]
 fn howto_teaches_stop() {
-    let section = HOWTO_SEND
+    let section = crate::model_format::texts::HOWTO_SEND
         .split("## Ending an answer")
         .nth(1)
         .and_then(|s| s.split("\n## ").next())
@@ -537,77 +290,82 @@ fn howto_teaches_stop() {
     assert!(
         flat.contains(
             "When the work cannot be done, end it with \
-             <call name=\"stop\"><reason>WHY</reason></call> and say why."
+             {\"name\":\"stop\",\"arguments\":{\"reason\":\"WHY\"}} and say why."
         ),
         "{flat}"
     );
-    assert!(
-        flat.find("name=\"done\"") < flat.find("name=\"stop\""),
-        "{flat}"
-    );
+    assert!(flat.find("\"name\":\"done\"") < flat.find("\"name\":\"stop\""), "{flat}");
 }
 
-// ── H9 ───────────────────────────────────────────────────────────────────────
-
-// H9: an envelope that does not parse in old text, and a stored cut marker, verbatim.
+// H9: a stored cut marker and a quoted broken call are text, rendered as they stand
 #[test]
 fn verbatim_texts() {
-    let broken =
-        "[reply to - · - -]\nyour block:\n‹call name=\"send\"›<payload></payload>‹/call›\n\
-                  and <call name=\"send\"><payload><type>x</type></payload></call> quoted";
-    assert_eq!(Tags.render(broken), broken);
+    let broken = "[reply to - · - -]\nyour block:\n‹call›{\"name\":\"send\"}‹/call›\nand \
+                  {\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}} quoted";
+    assert_eq!(of(DEFAULT).dialect.render_text(broken).expect("renders"), broken);
     let marker = crate::stream_parts::cut_marker(
-        "<call name=\"send\"><routing><target_id>notes</target_id>",
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},",
         "generation stopped",
-        &[],
     );
-    assert_eq!(Tags.render(&marker), marker);
+    assert_eq!(marker, "[generation stopped]\n[a send call to notes was not sent]");
+    assert_eq!(of(DEFAULT).dialect.render_text(&marker).expect("renders"), marker);
 }
 
-// S7 (the default half): a call cut at the stream's end names what was complete.
+// S7 (our form's half): a call cut at the stream's end is open, and names what was whole
 #[test]
 fn open_call_names_its_head() {
-    let open = |name: Option<&str>, target: Option<&str>| Out::Open {
-        name: name.map(str::to_string),
-        target: target.map(str::to_string),
-    };
     for (text, want) in [
-        ("<call name=\"se", open(None, None)),
-        ("<call name=\"send\"", open(None, None)),
-        ("<call name=\"send\">", open(Some("send"), None)),
-        ("<call name=\"send\"><routing><target_id>no", open(Some("send"), None)),
+        ("{\"name\":\"send\"", "[a send call to the caller was not sent]"),
+        ("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"no", "[a send call to the caller was not sent]"),
         (
-            "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload>",
-            open(Some("send"), Some("notes")),
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{",
+            "[a send call to notes was not sent]",
         ),
-        ("done.\n<call name=\"done\">", open(Some("done"), None)),
-        (
-            "<call name=\"send\"><routing><target_id>a</target_id></routing><payload><type>write</type><bytes>x</call>",
-            open(Some("send"), Some("a")),
-        ),
+        ("done.\n{\"name\":\"done\",\"arguments\":", "[a done call to the caller was not sent]"),
     ] {
-        assert_eq!(joined(run(&[text])), vec![Out::Text(text.to_string()), want.clone()], "{text}");
-        for split in every_split(text) {
-            assert_eq!(split.last(), Some(&want), "{text}");
-        }
+        let r = read(text, of(DEFAULT));
+        assert!(r.open, "{text}");
+        assert_eq!(r.bad, None, "{text}");
+        assert!(calls_of(&r.text).is_empty(), "{text}");
+        let marker = crate::stream_parts::cut_marker(text, "stopped");
+        assert!(marker.ends_with(want), "{text}: {marker}");
     }
     // a call inside reasoning that never closed is reasoning, not a cut call
-    let r = "<think>maybe <call name=\"done\">";
-    assert_eq!(joined(run(&[r])), vec![Out::Text(r.to_string())]);
+    let r = "<think>maybe {\"name\":\"done\"";
+    assert!(!read(r, of(DEFAULT)).open);
 }
 
-// ── the resources' filler ────────────────────────────────────────────────────
-
+// R9: the goldens, as JSON-form recordings: each text is one answer, with what the layer
+// reads of it (the calls by name, whether a report and whether open) fixed here. The
+// texts are the shapes of the old corpus: prose around calls, several calls, a call that
+// holds the form's own delimiters, a file's text, thinking, a quoted example.
 #[test]
-fn fill_is_one_pass() {
-    assert_eq!(
-        fill("line {line}, col {col}:", &[("line", "3"), ("col", "1")]),
-        "line 3, col 1:"
-    );
-    // a value is never scanned again; an unknown key stays as written
-    assert_eq!(fill("{a} {b} {c", &[("a", "{b}"), ("b", "x")]), "{b} x {c");
-    assert_eq!(
-        fill("<{arg}>…</{arg}>", &[("arg", "type")]),
-        "<type>…</type>"
-    );
+fn golden_corpus() {
+    let read_a = send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "read", "path": "a.md"}}));
+    let write = send(json!({
+        "routing": {"target_id": "notes"},
+        "payload": {"type": "write", "path": "b.md", "bytes": "x </call> y <call> z\n```\n"},
+    }));
+    let done = call("done", json!({}));
+    let cases: Vec<(String, Vec<&str>, bool)> = vec![
+        (String::new(), vec![], false),
+        ("plain words, no call".into(), vec![], false),
+        (render_call(&read_a), vec!["send"], false),
+        (format!("first\n{}\nthen\n{}", render_call(&read_a), render_call(&done)), vec!["send", "done"], false),
+        (render_call(&write), vec!["send"], false),
+        (format!("<think>{}</think>\n{}", render_call(&read_a), render_call(&done)), vec!["done"], false),
+        (format!("{}\n```\n", render_call(&done)), vec!["done"], false),
+        ("{\"name\":\"done\"".into(), vec![], false),
+        // a call without arguments is malformed (no default of {}, owner 2026-12-03)
+        ("{\"name\":\"done\"}".into(), vec![], true),
+        (format!("<tool_call>{}</tool_call>", render_call(&done)), vec![], true),
+        (render_call(&call("grep", json!({}))), vec![], true),
+    ];
+    for (text, names, bad) in cases {
+        let r = read(&text, of(DEFAULT));
+        assert_eq!(r.text, text, "{text:?}");
+        assert_eq!(r.bad.is_some(), bad, "{text:?}: {:?}", r.bad);
+        let got: Vec<String> = calls_of(&answer_of(&r.text)).into_iter().map(|c| c.name).collect();
+        assert_eq!(got, names, "{text:?}");
+    }
 }

@@ -36,12 +36,12 @@ async fn a_dropped_link_is_retried_and_the_pass_answers() {
         &agent,
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
-            pass(r#"ANSWER <call name="done"></call>"#),
+            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
     let r = send_text(&kernel, &agent, "hello").await;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(r#"ANSWER <call name="done"></call>"#), "{r}");
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(r#"ANSWER {"name":"done","arguments":{}}"#), "{r}");
     assert_eq!(s.passes_served(), 2);
     assert!(s.request(1).contains("[retry 1/2]"), "{}", s.request(1));
 }
@@ -55,7 +55,7 @@ async fn retries_run_out_and_the_pass_fails() {
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
             vec![ScriptEvent::TransportFail("connect failed again".into())],
-            pass(r#"<call name="done"></call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -77,7 +77,7 @@ async fn a_model_error_is_never_retried() {
         &agent,
         vec![
             vec![ScriptEvent::Fail("boom".into())],
-            pass(r#"<call name="done"></call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -98,7 +98,7 @@ async fn retries_are_off_by_default() {
         &agent,
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
-            pass(r#"ANSWER <call name="done"></call>"#),
+            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );

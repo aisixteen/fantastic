@@ -7,15 +7,19 @@
 
 use super::*;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 const RECALL: &str = "You are rebuilding your own working context";
 
 /// A call to `target`, its reply back to self.
 fn send_call(target: &str, text: &str, ms: Option<u64>) -> String {
-    let ms = ms.map(|m| format!("<ms>{m}</ms>")).unwrap_or_default();
-    format!(
-        "<call name=\"send\"><routing><target_id>{target}</target_id><reply_to>self</reply_to></routing><payload><type>send</type><text>{text}</text>{ms}</payload></call>"
-    )
+    let mut payload = json!({"type": "send", "text": text});
+    if let Some(m) = ms {
+        payload["ms"] = json!(m);
+    }
+    crate::dialect::render_one(&crate::dialect::Call {
+        name: "send".into(),
+        arguments: json!({"routing": {"target_id": target, "reply_to": "self"}, "payload": payload}),
+    })
 }
 
 /// The ids of one world: the lead, its slow peer, the asker.

@@ -9,7 +9,7 @@ calibrates as on a real server. The chat's events are watched over the ws face. 
 the tree state is in the `fantastic` product, not the packaged kernel host: its units cover it,
 `src/tui/src/kern/sidebar.rs`.)
 
-- L1: each answer writes `<call name="line_summary"><text>LINE-…-k</text></call>`: the chat
+- L1: each answer writes `{"name":"line_summary","arguments":{"text":"LINE-…-k"}}`: the chat
   publishes `line_summary_changed {text, ts}` once per line, in order; its `reflect` returns the
   latest as `line_summary {text, ts}`.
 - F1: passes go on until a fold lands (a fold id in the last projection's `view_ids`,
@@ -19,4 +19,4 @@ the tree state is in the `fantastic` product, not the packaged kernel host: its 
   "LINE-…"`.
 - F2: the fold's title is a line the chat published.
 
-Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id line_summary_fold --lanes 999`.
+Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id line_summary_fold --lanes 999`.

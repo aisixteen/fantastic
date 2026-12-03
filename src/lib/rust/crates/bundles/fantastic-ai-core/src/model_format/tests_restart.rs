@@ -56,24 +56,19 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use super::cache::{epoch_of, Hash, RenderCache};
-use super::default::Tags;
-use super::native::QWEN as QWEN_TYPE;
-use super::rules::{load, shipped, type_of, RULES_JSON};
-use super::tests_cache::{conv, decl_of, finish, open, plain, refs, rows_n, run, Count, Opts};
-use super::tests_determinism::{recorded, rendered_history, rules_digest};
+use super::cache::{Hash, RenderCache};
+use super::tests_cache::{conv, finish, open, plain, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
+use super::tests_determinism::{fingerprint, recorded, rendered_history};
 use super::tests_trace::{
     answered, assembled, booted, chat_on, generate, names, operator, restart, set_model, store,
-    store_agent, traces, traces_of, verb, Scripted, Step, DONE, FOREIGN, PLAIN, QWEN,
+    store_agent, traces, traces_of, verb, Scripted, Step, DONE, FOREIGN, H_BAD, H_DONE, PLAIN, QWEN,
 };
-use super::Renderer;
 use crate::provider::ProviderReport;
 
 /// The two types and a model id of each.
-const KINDS: [(&str, &str); 2] = [("default", PLAIN), ("qwen", QWEN)];
+const KINDS: [(&str, &str); 2] = [("json", PLAIN), ("qwen3", QWEN)];
 /// A `qwen` model id of Qwen 2.5.
 const QWEN25: &str = "qwen2.5-7b-instruct";
-use super::native::{BAD_CALL as H_BAD, DONE_CALL as H_DONE};
 /// The variable that tells a child run of this binary which side of a test it is.
 const CHILD_ROLE: &str = "FANTASTIC_RS_CHILD_ROLE";
 /// The folder a child works in.
@@ -434,7 +429,7 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == "qwen" { H_DONE } else { DONE };
+    let done = if kind == "qwen3" { H_DONE } else { DONE };
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -534,7 +529,7 @@ async fn crash_at(kind: &str, model: &str, steps: Vec<Step>, what: &str, dead: &
 
 /// The answer the reader of `kind` fails an attempt at.
 fn bad(kind: &str) -> &'static str {
-    if kind == "qwen" {
+    if kind == "qwen3" {
         H_BAD
     } else {
         FOREIGN
@@ -573,9 +568,9 @@ async fn crash_mid_stream() {
 async fn crash_mid_retry() {
     for (kind, model) in KINDS {
         let b = bad(kind);
-        // the failed attempt's call form, which no stored row of the chat holds
-        let form = if kind == "qwen" {
-            "<tool_call>"
+        // a mark of the failed attempt, which no stored row of the chat holds
+        let form = if kind == "qwen3" {
+            "\"extra\": 1"
         } else {
             "<invoke name="
         };
@@ -709,8 +704,7 @@ fn chain_rows(kernel: &Kernel, tag: &str) -> Vec<Value> {
     vec![
         json!({"role": "user", "content": format!("task {tag}")}),
         json!({"role": "assistant", "content": format!(
-            "{tag} <call name=\"send\"><routing><target_id>notes</target_id></routing>\
-             <payload><type>read</type></payload></call>")}),
+            "{tag} {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"read\"}}}}}}")}),
         json!({"role": "user", "content": format!(
             "[reply to {pid} · notes read · \"{tag}\"]\n{}", words.join(" "))}),
     ]
@@ -1100,7 +1094,7 @@ async fn killed_process_recovers() {
 
         // the killed send's arriving row is stored (the ack was owed, #795), nothing else
         // of it; the boot runs ONE pass over that unread row, scripted before the restart
-        let boot = boot_script("rs7_chat", "default");
+        let boot = boot_script("rs7_chat", "json");
         let s = site(tmp.path(), "rs7_chat", json!({"model": PLAIN}), ids).await;
         assert!(crate::tests::settle(&s.kernel).await, "{role}: quiet");
         let rows = store(&s.kernel, &s.agent).await;
@@ -1162,7 +1156,7 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_2")).await;
     let last_rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_2")).await;
     assert!(
-        last_rows.iter().all(|r| r["type"] == json!("qwen")),
+        last_rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{way}: the pre-stop pass is H: {last_rows:?}"
     );
     let pre = last(&p);
@@ -1173,7 +1167,7 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_after")).await;
     let rows = traces_of(&s.kernel, &s.agent, &format!("{tag}_after")).await;
     assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen")),
+        rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{way}: {rows:?}"
     );
     let now = last(&p);
@@ -1181,8 +1175,10 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
     assert!(
         now.iter().any(|m| m["content"]
             .as_str()
-            .is_some_and(|c| c.contains(DONE))),
-        "{way}: the stored calls in the internal form"
+            .is_some_and(|c| c.contains(&crate::tests::qwen_text(&format!("ok\n{DONE}"))))),
+        "{way}: the stored calls in the qwen form: want {:?} in {:?}",
+        crate::tests::qwen_text(&format!("ok\n{DONE}")),
+        now.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>()
     );
     s.stop();
 }
@@ -1225,7 +1221,7 @@ async fn restart_after_same_type_switch() {
     p.set_model(QWEN);
     answered(&s.kernel, &s.agent, &p, "rs9_2").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "qwen");
+    let pre_links = chain(&s.agent, "qwen3");
     let ids = s.stop();
 
     let s = site(tmp.path(), tag, json!({"model": QWEN}), ids).await;
@@ -1237,223 +1233,55 @@ async fn restart_after_same_type_switch() {
         "{rows:?}"
     );
     assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen")),
+        rows.iter().all(|r| r["type"] == json!("qwen3")),
         "{rows:?}"
     );
     let now = last(&p);
     same_rows(&pre, &now, tag);
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "qwen")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.agent, "qwen3")[..k], pre_links[..k]);
     s.stop();
 }
 
-/// A test adapter whose reply wrapper changes with its rev; every other text it renders
-/// the same at every rev.
-struct Wrapper {
-    rev: u32,
-}
-
-impl Renderer for Wrapper {
-    fn name(&self) -> &'static str {
-        "wrap_test"
-    }
-    fn rev(&self) -> u32 {
-        self.rev
-    }
-    fn render(&self, text: &str) -> String {
-        if text.starts_with("[reply to ") {
-            format!("<reply-r{0}>{text}</reply-r{0}>", self.rev)
-        } else {
-            format!("~{text}")
-        }
-    }
-}
-
-// RS10
-/// A restart into a build with another adapter rev: the epoch differs, the render is
-/// cold, and the messages that differ from the pre-stop bytes are exactly the ones that
-/// hold a reply block (a list written here); every other message is byte-equal.
-#[test]
-fn adapter_rev_change_is_expected_diff() {
-    let rows: Vec<(i64, &str)> = vec![
-        (1, "Привіт"),
-        (2, "читаю"),
-        (3, "[reply to 11 · notes read]\nтекст"),
-        (4, "далі"),
-        (5, "[reply to 12 · notes write]\n{\"ok\": true}"),
-        (6, "дякую"),
-    ];
-    let m = conv(&rows, "go");
-    let (old, new) = (Wrapper { rev: 1 }, Wrapper { rev: 2 });
-    let at = |r: &dyn Renderer| Opts {
-        epoch: epoch_of(RULES_JSON.as_bytes(), &[&decl_of(r)]),
-        ..Opts::default()
-    };
-    let (o1, o2) = (at(&old), at(&new));
-    assert_ne!(o1.epoch, o2.epoch);
-    let before = <RenderCache>::new();
-    run(&before, &old, &m, &o1);
-    let pre = run(&before, &old, &m, &o1);
-    drop(before);
-    let after = <RenderCache>::new();
-    let cold = run(&after, &new, &m, &o2);
-    assert!(cold.cold);
-    assert_eq!(cold.rows, rows.len());
-    let differ: Vec<usize> = (0..m.len())
-        .filter(|&i| cold.messages[i] != pre.messages[i])
-        .collect();
-    // the messages holding a reply block: rows 3 and 5, at positions 3 and 5
-    assert_eq!(differ, vec![3, 5]);
-}
-
-/// The shipped rule list with one rule put first.
-fn with_first(rule: Value) -> super::rules::Rules {
-    let mut v: Vec<Value> = serde_json::from_str(RULES_JSON).expect("rules");
-    v.insert(0, rule);
-    load(&serde_json::to_string_pretty(&v).expect("rules text")).expect("the list loads")
-}
-
-// RS11
-/// A restart into a build with another rule list: the same model id moves qwen ->
-/// default, and default -> qwen. The render is cold; the messages that differ are
-/// exactly the ones holding a call, a reply block or the placeholder form, each equal
-/// to the other type's golden; the rest byte-equal. `model_switched` is written when the
-/// newest trace row names the old type.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rule_change_is_expected_diff() {
-    let call = r#"<call name="send"><routing><target_id>notes</target_id></routing><payload><type>read</type></payload></call>"#;
-    let placeholder = format!("Почни з {}", super::default::FORM_OPEN);
-    let rows: Vec<(i64, String)> = vec![
-        (1, "Привіт".to_string()),
-        (2, format!("читаю {call}")),
-        (3, "[reply to 11 · notes read]\nтекст".to_string()),
-        (4, "лише проза".to_string()),
-        (5, placeholder),
-        (6, "дякую".to_string()),
-    ];
-    let m = conv(&refs(&rows), "go");
-    // the crate-read types show the stored text as it is, as `default` does: the render is
-    // cold under another rule list, and no message differs
-    let expected: Vec<usize> = Vec::new();
-    for (id, rule) in [
-        (QWEN, json!({"contains": "qwen3-8b", "type": "default"})),
-        (
-            "llama-3.1-8b-instruct",
-            json!({"contains": "llama-3.1-8b", "type": "qwen"}),
-        ),
-    ] {
-        let next = with_first(rule);
-        let (was, now) = (type_of(shipped(), id), type_of(&next, id));
-        assert_ne!(was, now, "{id}");
-        let decls: Vec<&super::Decl<'_>> = super::REGISTRY.iter().collect();
-        let o1 = Opts {
-            epoch: epoch_of(RULES_JSON.as_bytes(), &decls),
-            ..Opts::default()
-        };
-        let o2 = Opts {
-            epoch: epoch_of(next.source.as_bytes(), &decls),
-            ..Opts::default()
-        };
-        let before = <RenderCache>::new();
-        let pre = run(&before, super::of(was).calls, &m, &o1);
-        drop(before);
-        let after = <RenderCache>::new();
-        let cold = run(&after, super::of(now).calls, &m, &o2);
-        assert!(cold.cold, "{id}");
-        let differ: Vec<usize> = (0..m.len())
-            .filter(|&i| cold.messages[i] != pre.messages[i])
-            .collect();
-        assert_eq!(differ, expected, "{id}: {was} -> {now}");
-        for &i in &differ {
-            let src = m[i]["content"].as_str().unwrap();
-            assert_eq!(
-                cold.messages[i]["content"],
-                json!(super::of(now).calls.render(src)),
-                "{id}: message {i} is the other type's golden"
-            );
-        }
-    }
-
-    // the switch across the restart is traced from the newest trace row
-    let tmp = TempDir::new().unwrap();
-    let (kernel, _) = crate::tests::mk_kernel(&tmp, "rs11_base").await;
-    let a = chat_on(
-        &kernel,
-        "rs11_chat",
-        fantastic_ram_store::test_support::MEMORY,
-        Some(QWEN),
-    )
-    .await;
-    let p = Scripted::new(QWEN, vec![]);
-    answered(&kernel, &a, &p, "rs11_h").await;
-    restart(&kernel, &a);
-    // the new build maps the chat's model to `default`: a `default` id stands for it
-    set_model(&kernel, &a, PLAIN).await;
-    p.set_model(PLAIN);
-    answered(&kernel, &a, &p, "rs11_d").await;
-    let rows = traces_of(&kernel, &a, "rs11_d").await;
-    assert_eq!(names(&rows)[0], "model_switched", "{rows:?}");
-    assert_eq!(
-        (&rows[0]["from"], &rows[0]["to"]),
-        (&json!("qwen"), &json!("default"))
-    );
-    crate::state::drop_state(&a);
-}
-
 /// THE FIXTURE CHECK of the recorded prefix files: `text` (a recording) against the
-/// adapter `r` and the shipped rule file now. A body that changed under an unchanged
-/// `rev` fails naming `rev()`; another `rev` or rule file asks for a new recording.
+/// dialect `r` now. Bytes that changed under an unchanged fingerprint fail; another
+/// fingerprint asks for a new recording.
 fn check_recording(text: &str, r: &dyn Renderer) -> Result<(), String> {
-    let (rev, digest, body) = recorded(text);
-    if rev != r.rev() {
+    let (fp, body) = recorded(text);
+    if fp != fingerprint() {
         return Err(format!(
-            "{}: recorded under rev {rev}, the adapter is at rev {}: record the prefix files \
-             again (`tests_determinism::record_prefix`)",
-            r.name(),
-            r.rev()
-        ));
-    }
-    if digest != rules_digest() {
-        return Err(format!(
-            "{}: recorded under another rule file: record the prefix files again \
+            "{}: recorded under another dialect layer: record the prefix files again \
              (`tests_determinism::record_prefix`)",
             r.name()
         ));
     }
     if body != rendered_history(r) {
         return Err(format!(
-            "{}: the rendered bytes changed under an unchanged rev() {rev}: raise rev()",
+            "{}: the rendered bytes changed under an unchanged fingerprint: the layer's \
+             version did not move",
             r.name()
         ));
     }
     Ok(())
 }
 
-/// A recording of `body` with the header of `rev` and the shipped rule file.
-fn recording(rev: u32, body: &str) -> String {
-    format!(
-        "# recorded by a test (#766)\n# rev: {rev}\n# rules_sha256: {}\n# commit: test\n{body}",
-        rules_digest()
-    )
+/// A recording of `body` with the header of `fp`.
+fn recording(fp: &str, body: &str) -> String {
+    format!("# recorded by a test (#766)\n# fingerprint: {fp}\n# commit: test\n{body}")
 }
 
 // RS12
-/// A silent change: changed bytes under an unchanged `rev` fail naming `rev()`; a
-/// changed `rev` fails asking for a new recording; equal bytes and `rev` pass.
+/// A silent change: changed bytes under an unchanged fingerprint fail; another fingerprint
+/// fails asking for a new recording; equal bytes and fingerprint pass.
 #[test]
 fn silent_change_is_caught() {
     for r in [&Tags as &dyn Renderer, &QWEN_TYPE] {
         let body = rendered_history(r);
-        assert_eq!(
-            check_recording(&recording(r.rev(), &body), r),
-            Ok(()),
-            "{}",
-            r.name()
-        );
-        let changed = check_recording(&recording(r.rev(), &format!("{body}x")), r)
-            .expect_err("changed bytes under an unchanged rev");
-        assert!(changed.contains("raise rev()"), "{changed}");
-        let other = check_recording(&recording(r.rev() + 1, &body), r).expect_err("another rev");
+        assert_eq!(check_recording(&recording(&fingerprint(), &body), r), Ok(()), "{}", r.name());
+        let changed = check_recording(&recording(&fingerprint(), &format!("{body}x")), r)
+            .expect_err("changed bytes under an unchanged fingerprint");
+        assert!(changed.contains("did not move"), "{changed}");
+        let other = check_recording(&recording("00", &body), r).expect_err("another fingerprint");
         assert!(other.contains("record the prefix files again"), "{other}");
     }
     // the checked-in files, when recorded
@@ -1496,10 +1324,10 @@ fn rs13_envs() -> Vec<Env> {
 /// RS13's child: the chat of its folder started again, one send; its request, links and
 /// trace events written to `out.json`.
 async fn rs13_child(role: &str) {
-    let (kind, model) = if role.ends_with("qwen") {
-        ("qwen", QWEN)
+    let (kind, model) = if role.ends_with("qwen3") {
+        ("qwen3", QWEN)
     } else {
-        ("default", PLAIN)
+        ("json", PLAIN)
     };
     let dir = child_dir();
     let s = site(&dir, "rs13_chat", json!({"model": model}), child_ids()).await;
@@ -1679,14 +1507,14 @@ async fn reload_order_kept() {
     // and the links of a pass equal those of the same pass before a stop
     answered(&s.kernel, &s.agent, &p, "rs14_links").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "default");
+    let pre_links = chain(&s.agent, "json");
     let ids = s.stop();
     let s = site(tmp.path(), tag, fields, ids).await;
     let p = Scripted::new(PLAIN, vec![]);
     answered(&s.kernel, &s.agent, &p, "rs14_links_after").await;
     same_rows(&pre, &last(&p), "links");
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "default")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.agent, "json")[..k], pre_links[..k]);
     s.stop();
 }
 
@@ -1984,8 +1812,7 @@ fn big_rows(n: usize) -> Vec<Value> {
                 json!({"role": "user", "content": format!("крок {i}: {}", "слово ".repeat(500))})
             } else {
                 json!({"role": "assistant", "content": format!(
-                    "<call name=\"send\"><routing><target_id>notes</target_id></routing><payload>\
-                     <type>write</type><path>f{i}.md</path><bytes>{}</bytes></payload></call>",
+                    "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"write\",\"path\":\"f{i}.md\",\"bytes\":\"{}\"}}}}}}",
                     "рядок коду;\n".repeat(300))})
             }
         })

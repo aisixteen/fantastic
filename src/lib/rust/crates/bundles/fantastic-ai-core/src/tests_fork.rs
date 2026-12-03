@@ -9,7 +9,7 @@ use super::*;
 use crate::helpers::agent_meta;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
     crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))

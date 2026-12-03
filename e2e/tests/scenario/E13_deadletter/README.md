@@ -22,5 +22,5 @@ deadline. The probe proves, on the Rust kernel:
 - the resend's answer reaches the lead once, under `<response>` (#510).
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id deadletter_deadline
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id deadletter_deadline
 ```

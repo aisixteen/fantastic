@@ -14,7 +14,7 @@
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::subai::{self, chat_lines, Opts, Played};
 use fantastic_e2e::ai::backends::Backend;
-use fantastic_e2e::ai::toolparse::xml;
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::mocks::{Mock, Opts as MockOpts, Provider, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -49,7 +49,7 @@ enum Variant {
 
 /// One `send` call to `target` carrying `fields`.
 fn call(target: &str, fields: &Value) -> String {
-    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{}</payload>\n</call>", xml(fields))
+    send_text(target, fields)
 }
 
 /// The builder's calls, in order.

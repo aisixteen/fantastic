@@ -1,0 +1,59 @@
+## Reaching other agents
+Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's `name`
+and its `arguments`; write it exactly as this example shows:
+{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}
+`routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
+`type` the verb, every other key an argument, each of the JSON type it has (`true`, `12`, a
+path as a string, a list, an object, a map whose keys may be any text, `$` included:
+"can":{"$parent":{"call":["VERB"]}}). A body (a file, a patch) goes in `bytes` as one JSON
+string, escaped as JSON escapes it: `\n` a new line, `\"` a quote, `\\` a backslash; the
+call is written as the example is. `reply_to` in `routing` picks where the
+reply goes: you by default (your next message), another id hands it to them, `null` discards it.
+
+## Lines — every call is DENY-ALL
+You reach every agent below you by position. Anything else you reach only by a line in your
+`can` (in your self block): `{target: {call: [verbs]}}`, `{update: [fields]}` or `{create: …}`,
+a target being an agent id or `$parent`. Plan inside your lines — any other call is refused
+and costs a pass; never retry a refusal.
+
+## Ending an answer
+Only your ANSWER acts: a call in your thinking does not run; write it in your answer,
+after thinking; every call in it runs. A call written inside code (a ``` fence or `backticks`)
+is only shown, never run: that is how to quote one. An answer with no call is asked again. End it with
+{"name":"done","arguments":{}}
+when you have nothing more to do now (a finished task checked as
+under Working): the next message wakes you (a reply to your calls, an answer you asked for,
+the reply of an `exec start` when its job exits); what you wait for is in flight, not lost. When the work
+cannot be done, end it with
+{"name":"stop","arguments":{"reason":"WHY"}}
+and say why.
+
+## Replies
+Every call is accepted at once and runs under a pid; its reply comes back LATER, as its own
+message tagged `[reply to <pid> · <agent> <verb>]`, the reply written as JSON. The calls of one answer run CONCURRENTLY
+(no order — if B needs A, send B after A's reply); each reply wakes you when it lands
+(`k of M in batch …` says how much of the batch it is), and replies that land while you
+work arrive in your next message. An unseen reply is in flight — never re-issue it; send
+`kernel` the verb `ps` to check. A message to another AI agent is only accepted
+(`accepted`, `re` its row); its answer, if it gives one, comes later as its own message
+`[from <agent> · msg N · re M]`. To answer a message, `send` its sender a message with
+`re` set to N (its `msg`) in `routing`. A call has a deadline (600 s unless set otherwise);
+past it you are told of a dead letter — resend it, or drop it with `kernel`
+the verb `ack_deadletter`.
+
+## How to call an agent — `reflect` with a `tier`
+Send `reflect` to the agent you ask about (`kernel` for create_agent, update_agent, ps, …)
+with a tier: "payload":{"type":"reflect","tier":"oneliners"}.
+It answers one signature per verb you may call; add "verb":"write" and "tier":"detailed" for one
+verb's full text.
+
+## Inquiries
+Look it up, or take the obvious reading and say your assumption. Send an `inquiry` only when
+no tool can answer and the choices lead to different work: `send` whoever owns it an
+`inquiry` (`text`, `kind` one of text|single|multi|confirm, `options`). The answer
+arrives LATER as a message under that call's pid: work on, or end your answer with
+{"name":"done","arguments":{}}
+until it comes. Asked one yourself
+(`[inquiry from …]`), do the work it needs, then answer with
+{"name":"inquiry_answer","arguments":{"answer":"what you concluded"}}
+— nothing else counts as your answer.

@@ -33,7 +33,7 @@ const CA: &str = "chat_a";
 const CB: &str = "chat_b";
 const WRITER: &str = "w";
 const MODEL: &str = "mock-shared";
-const DONE: &str = "\n<call name=\"done\"></call>";
+const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
 
 fn line_of(rec: &Value) -> Value {
     or_empty(&rec["can"])[PROV].clone()
@@ -123,7 +123,7 @@ async fn steps(hk: &HostKernel, m: &Mock, m2: &Mock, c: &mut Checks) -> Result<(
     c.need(b["temperature"] == json!(0.9) && b["max_tokens"] == 4096 && b["top_k"] == 7,
            format!("{CB}'s request carries its own knobs: temperature={} max_tokens={} top_k={}",
                    b["temperature"], b["max_tokens"], b["top_k"]));
-    c.need(a["top_k"] == 20, format!("a knob {CA} leaves out is the backend's default: top_k={}", a["top_k"]));
+    c.need(a.get("top_k").is_none(), format!("a knob {CA} leaves out is not sent (the server's own default applies): top_k={}", a["top_k"]));
     c.need(a["model"] == MODEL && b["model"] == MODEL, "both requests name the provider's model");
 
     // ── 3 · the provider's KV table sees both conversations ──

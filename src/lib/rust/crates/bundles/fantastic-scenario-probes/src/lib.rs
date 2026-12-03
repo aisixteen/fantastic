@@ -482,9 +482,9 @@ impl Held {
         // call. Python `user_probe`, same text.
         let pid = task.map_or_else(|| "-".to_string(), |t| t.0.to_string());
         let text = format!(
-            "[reply to {pid} · {} inquiry]\n<answer>{answer}</answer>\n<request_id>{}</request_id>",
+            "[reply to {pid} · {} inquiry]\n{}",
             me.as_str(),
-            a.request_id.clone().unwrap_or_default()
+            serde_json::json!({"answer": answer, "request_id": a.request_id.clone().unwrap_or_default()})
         );
         if let Some(asker) = asker {
             let k = Arc::clone(&kernel);

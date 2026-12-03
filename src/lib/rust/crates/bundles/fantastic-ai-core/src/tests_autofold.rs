@@ -53,7 +53,7 @@ fn large_reply() -> String {
     )
 }
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thinking_folds_to_its_anchor_from_the_next_request() {
@@ -281,7 +281,7 @@ async fn a_reflect_reply_carrying_an_html_view_reaches_the_model_without_the_bod
     assert!(until_passes(&s, 2).await);
     let seen = s.request(1);
     assert!(
-        seen.contains(&format!("<view>html, {size} chars, not shown</view>")),
+        crate::tests::has(&seen, &format!("\"view\":\"html, {size} chars, not shown\"")),
         "{seen}"
     );
     assert!(

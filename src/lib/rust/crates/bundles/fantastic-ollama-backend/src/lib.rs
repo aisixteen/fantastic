@@ -17,7 +17,7 @@
 //! reports the whole pass as an empty completion. The deliberation is wrapped in
 //! `<think>…</think>` once per pass (see `fantastic_ai_core::think`). NO `tools`
 //! array is sent and NO `tool_calls` are read — tool-calling is RAW
-//! prompt-and-parse owned by ai-core (the model emits a `<call name=…>` envelope
+//! prompt-and-parse owned by ai-core (the model writes its calls
 //! in the content text).
 
 #![deny(missing_docs)]
@@ -71,7 +71,7 @@ const CFG: BackendConfig = BackendConfig {
 
 /// Provider for ollama's `/api/chat`. PURE RAW TEXT — decodes the NDJSON stream
 /// into `ProviderEvent::Token` content only. NO native tools array is sent and
-/// NO `tool_calls` are read; ai-core parses the `<call name=…>` envelope from text.
+/// NO `tool_calls` are read; ai-core reads the calls from the finished text through the dialect layer.
 struct OllamaProvider {
     endpoint: String,
     model: String,
@@ -379,7 +379,7 @@ fn decode_chunk_into(
         }
         out.push_back(Ok(ProviderEvent::Token(think.to_string())));
     }
-    // RAW: text only. ai-core parses any `<call name=…>` envelope out of it.
+    // RAW: text only. ai-core reads any calls out of the finished text.
     let content = msg.get("content").and_then(Value::as_str).unwrap_or("");
     if !content.is_empty() {
         if let Some(m) = wrap.close_marker() {

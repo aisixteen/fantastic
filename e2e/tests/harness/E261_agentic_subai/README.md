@@ -26,5 +26,5 @@ anything else `done`.
 | 6 `hour_code` made holding a `creds` line | all five checks hold, the key-line check alone fails and the verdict names the agent |
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id agentic_subai
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id agentic_subai
 ```

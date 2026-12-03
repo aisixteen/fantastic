@@ -36,5 +36,5 @@ lib.rs:309-326`. Python: `ai_core/core.py` (`_DOCS_DROPPED` :1502-1505, `drop_re
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id fold_cache --lanes 2
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id fold_cache --lanes 2
 ```

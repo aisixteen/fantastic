@@ -1,0 +1,120 @@
+//! OUR CALL AS THE ROUTER'S CALL (#854): a [`Call`] (`{name, arguments: {routing,
+//! payload}}`, pure JSON) read into the flat [`ToolCall`] the router, the folds and the
+//! projection work on — or refused, by name, with the fault the model is told.
+//!
+//! A `send`'s `routing` is lifted flat (`target_id`, `to`, `re`, `reply_to`, `title`,
+//! `timeout`, `retries`, `id`) beside its `payload`; every other tool's arguments stay
+//! as they are. Values keep the JSON type the model wrote.
+
+use serde_json::{Map, Value};
+
+use super::{ToolCall, ROUTING, TOOLS};
+use crate::dialect::Call;
+use crate::model_format::fill;
+use crate::model_format::texts::{
+    FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_PAYLOAD, FAULT_ROUTING, FAULT_ROUTING_KEY,
+    FAULT_SEND_ARGS, FAULT_STOP_REASON,
+};
+
+/// `call` as the router's call, or the fault that refuses it.
+pub fn tool_call(call: &Call) -> Result<ToolCall, String> {
+    let name = call.name.as_str();
+    if !TOOLS.contains(&name) {
+        return Err(fill(FAULT_NOT_A_TOOL, &[("name", name), ("tools", &TOOLS.join(", "))]));
+    }
+    let Value::Object(args) = &call.arguments else {
+        return Err(FAULT_ARGS_SHAPE.to_string());
+    };
+    if name != "send" {
+        if name == "stop" && !has_text(args.get("reason")) {
+            return Err(FAULT_STOP_REASON.to_string());
+        }
+        return Ok(ToolCall::new(name, args.clone()));
+    }
+    send(args)
+}
+
+/// A send's arguments, `routing` flat in [`ROUTING`] order, then `payload`.
+fn send(args: &Map<String, Value>) -> Result<ToolCall, String> {
+    if let Some(k) = args.keys().find(|k| *k != "routing" && *k != "payload") {
+        return Err(fill(FAULT_SEND_ARGS, &[("key", k.as_str())]));
+    }
+    let Some(Value::Object(routing)) = args.get("routing") else {
+        return Err(FAULT_ROUTING.to_string());
+    };
+    if let Some(k) = routing.keys().find(|k| !ROUTING.contains(&k.as_str())) {
+        return Err(fill(
+            FAULT_ROUTING_KEY,
+            &[("key", k.as_str()), ("fields", ROUTING.join(", ").as_str())],
+        ));
+    }
+    let payload = match args.get("payload") {
+        None => Map::new(),
+        Some(Value::Object(p)) => p.clone(),
+        Some(_) => return Err(FAULT_PAYLOAD.to_string()),
+    };
+    let target = match routing.get("target_id") {
+        Some(Value::String(s)) => (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string())),
+        Some(Value::Null) | None => None,
+        // a target of any other shape reaches the router, which answers with its own refusal
+        Some(other) => Some(other.clone()),
+    };
+    let to = normalize_to(routing.get("to").cloned());
+    if target.is_none() && !to.as_ref().is_some_and(given) {
+        return Err(FAULT_NO_TARGET.to_string());
+    }
+    let mut out = Map::new();
+    if let Some(t) = target {
+        out.insert("target_id".to_string(), t);
+    }
+    if let Some(list) = to.filter(given) {
+        out.insert("to".to_string(), list);
+    }
+    for key in &ROUTING[2..] {
+        if let Some(v) = routing.get(*key) {
+            out.insert((*key).to_string(), v.clone());
+        }
+    }
+    out.insert("payload".to_string(), Value::Object(payload));
+    Ok(ToolCall::new("send", out))
+}
+
+/// A value that is text with more than spaces in it.
+fn has_text(v: Option<&Value>) -> bool {
+    v.and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Does a `to` name anyone: a non-empty text or list, or any other value.
+fn given(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        _ => true,
+    }
+}
+
+/// `to` as the router reads it: a non-blank string becomes a one-element list; a list
+/// keeps its non-blank members as text; every other value is kept raw, and the router
+/// answers it with its own no-target reply the model can read.
+fn normalize_to(raw: Option<Value>) -> Option<Value> {
+    match raw {
+        Some(Value::String(s)) => {
+            let t = fantastic_bundle::py_strip(&s);
+            if t.is_empty() {
+                Some(Value::String(s))
+            } else {
+                Some(Value::Array(vec![Value::String(t.to_string())]))
+            }
+        }
+        Some(Value::Array(items)) => Some(Value::Array(
+            items
+                .iter()
+                .map(|v| fantastic_bundle::py_strip(&crate::helpers::shown(v)).to_string())
+                .filter(|s| !s.is_empty())
+                .map(Value::String)
+                .collect(),
+        )),
+        other => other,
+    }
+}

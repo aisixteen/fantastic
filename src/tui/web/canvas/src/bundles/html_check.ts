@@ -34,6 +34,6 @@ export function htmlRefusal(who: string, html: string): Record<string, unknown> 
     error: `${who}: the html body is not html — ${why}`,
     reason: "bad_arg",
     arg: "bytes",
-    hint: "send the panel's WHOLE markup as <bytes>…</bytes> — verbatim, nothing elided",
+    hint: "send the panel's WHOLE markup as the `bytes` string of the payload (JSON-escaped) — nothing elided",
   };
 }

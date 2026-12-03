@@ -498,7 +498,7 @@ impl Handler for Many {
     async fn handle(&self, id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
         let build = |_m: Map<String, Value>| -> Arc<dyn Provider> {
             let mut toks: Vec<String> = (0..400).map(|i| format!("w{i} ")).collect();
-            toks.push("<call name=\"done\"></call>".into());
+            toks.push("{\"name\":\"done\",\"arguments\":{}}".into());
             Arc::new(Words(toks, crate::provider::ProviderReport::default()))
         };
         use provider_verbs::Call;
@@ -562,7 +562,7 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
         .expect("done ran")
         .expect("an answer");
     let mut want: String = (0..400).map(|i| format!("w{i} ")).collect();
-    want.push_str("<call name=\"done\"></call>");
+    want.push_str("{\"name\":\"done\",\"arguments\":{}}");
     assert_eq!(whole, want, "the settle's text is the whole answer");
     let shown = live.0.lock().unwrap().clone();
     assert!(shown.len() < want.len(), "the live view dropped tokens: {} of {}", shown.len(), want.len());

@@ -1,141 +1,17 @@
-//! THE CALL GRAMMAR, as the kernel reads a model's text: envelopes, the tags that
-//! can wrap one, and the code that is not markup. A port of `ai_core/grammar.py`
-//! (the harness never links the product, so it carries its own reader).
+//! THE CALL FORM, as the kernel reads a model's text: `{json}`, pure JSON
+//! (`{"name": …, "arguments": {"routing": …, "payload": …}}`), and the thinking that is
+//! not an answer. A reader of its own: the harness never links the product (a copy of
+//! the dialect layer's default form, `fantastic-ai-core/src/dialect`).
 //!
 //! Offsets are BYTE offsets throughout; a blanked span keeps its bytes' length, so a
 //! position in the masked text is a position in the answer.
 
-use regex::Regex;
-use std::sync::OnceLock;
+use serde_json::{json, Value};
 
-/// `<call`, built apart so this file never types the opener literally.
-pub const OPEN: &str = concat!("<", "call");
-/// The call closer.
-pub const CLOSE: &str = concat!("</", "call", ">");
-/// A verbatim document opener.
-pub const BYTES_OPEN: &str = concat!("<", "bytes", ">");
-/// A verbatim document closer.
-pub const BYTES_CLOSE: &str = concat!("</", "bytes", ">");
 /// A thought opener.
 pub const THINK_OPEN: &str = concat!("<", "think", ">");
 /// A thought closer.
 pub const THINK_CLOSE: &str = concat!("</", "think", ">");
-
-fn tag_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(
-            r#"<(/?)([A-Za-z_][\w.\-]*)((?:\s+[\w:.\-]+\s*=\s*(?:"[^"<>\n]*"|'[^'<>\n]*'|[^\s"'<>=`]+))*\s*)(/?)>"#,
-        )
-        .expect("the tag regex")
-    })
-}
-
-/// Does `rest` (the text right after the opener) open a call: whitespace, then
-/// `name`. `None` while it is too short to tell (a stream still arriving).
-#[must_use]
-pub fn opens_call(rest: &str) -> Option<bool> {
-    let first = rest.chars().next()?;
-    if !first.is_whitespace() {
-        return Some(false);
-    }
-    let head = rest.trim_start();
-    if head.starts_with("name") {
-        return Some(true);
-    }
-    if head.is_empty() || "name".starts_with(head) {
-        return None;
-    }
-    Some(false)
-}
-
-/// The index of the closer of a call whose body starts at `start`: it skips a
-/// closer inside a `<bytes>` value and pairs a nested `<call name…>` with its own
-/// closer. `None` when the envelope is unterminated.
-#[must_use]
-pub fn find_close(text: &str, start: usize) -> Option<usize> {
-    let mut i = start;
-    let mut depth = 1usize;
-    loop {
-        let found = [(0u8, CLOSE), (1, BYTES_OPEN), (2, OPEN)]
-            .iter()
-            .filter_map(|(k, pat)| text[i..].find(pat).map(|p| (i + p, *k)))
-            .min();
-        let (pos, kind) = found?;
-        match kind {
-            0 => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(pos);
-                }
-                i = pos + CLOSE.len();
-            }
-            1 => {
-                let e = text[pos + BYTES_OPEN.len()..].find(BYTES_CLOSE)?;
-                i = pos + BYTES_OPEN.len() + e + BYTES_CLOSE.len();
-            }
-            _ => {
-                let after = pos + OPEN.len();
-                if opens_call(&text[after..]) == Some(true) {
-                    depth += 1;
-                }
-                i = after;
-            }
-        }
-    }
-}
-
-/// `(start, body_start, end)` of every envelope in document order. The opener must
-/// be followed by whitespace and a `name=`, so a mention in prose is stepped over.
-/// `end` is `None` when the envelope is unterminated (the last thing in the text).
-#[must_use]
-pub fn envelopes(text: &str) -> Vec<(usize, usize, Option<usize>)> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < text.len() {
-        let Some(p) = text[i..].find(OPEN) else { return out };
-        let pos = i + p;
-        let after = pos + OPEN.len();
-        let rest = &text[after..];
-        let s = rest.trim_start();
-        let spaced = rest.chars().next().is_some_and(char::is_whitespace);
-        if !(spaced && s.starts_with("name") && s[4..].trim_start_matches(' ').starts_with('=')) {
-            i = after;
-            continue;
-        }
-        let end = find_close(text, after);
-        out.push((pos, after, end));
-        match end {
-            None => return out,
-            Some(e) => i = e + CLOSE.len(),
-        }
-    }
-    out
-}
-
-/// A tag the model opened and has not closed yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenTag {
-    /// Where the tag starts.
-    pub start: usize,
-    /// Where it ends.
-    pub end: usize,
-    /// Its name.
-    pub name: String,
-}
-
-/// One envelope, with the tag it was written inside (the OUTERMOST still open).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Envelope {
-    /// Where the opener starts.
-    pub start: usize,
-    /// Where the body starts.
-    pub body: usize,
-    /// Where the closer starts; `None` when unterminated.
-    pub end: Option<usize>,
-    /// The wrapper tag, when the call is not at the top level.
-    pub wrapper: Option<OpenTag>,
-}
 
 /// Blank a string, keeping its newlines and its byte length.
 fn blank(s: &str) -> String {
@@ -164,192 +40,282 @@ pub fn blank_thinking(text: &str) -> String {
     out
 }
 
-/// Split on newlines, each piece keeping its own; the last piece has none.
-fn lines_with_ends(text: &str) -> Vec<&str> {
-    text.split_inclusive('\n').collect()
-}
-
-/// Blank every fenced block: a line of three or more backticks or tildes opens it, a
-/// line of the same mark, at least as long, closes it. Unclosed, it runs to the end.
-#[must_use]
-pub fn blank_fences(text: &str) -> String {
-    let mut out = String::new();
+/// Blank every fenced block (a line of three or more backticks or tildes opens it, the
+/// same mark at least as long closes it; unclosed, it runs to the end) and every
+/// backtick span (closed by a run of the same length before a blank line).
+fn blank_code(text: &str) -> String {
+    let mut fenced = String::with_capacity(text.len());
     let mut fence: Option<(char, usize)> = None;
-    for line in lines_with_ends(text) {
+    for line in text.split_inclusive('\n') {
         let t = line.trim_start_matches(' ');
         let mark = t.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = mark.map_or(0, |m| t.chars().take_while(|c| *c == m).count());
         match fence {
-            None => {
-                if run >= 3 {
-                    fence = mark.map(|m| (m, run));
-                    out.push_str(&blank(line));
-                } else {
-                    out.push_str(line);
-                }
+            None if run >= 3 => {
+                fence = mark.map(|m| (m, run));
+                fenced.push_str(&blank(line));
             }
+            None => fenced.push_str(line),
             Some((m, n)) => {
-                out.push_str(&blank(line));
+                fenced.push_str(&blank(line));
                 if mark == Some(m) && run >= n && t[run..].trim().is_empty() {
                     fence = None;
                 }
             }
         }
     }
-    out
-}
-
-fn backticks_at(text: &str, at: usize) -> usize {
-    text[at..].bytes().take_while(|b| *b == b'`').count()
-}
-
-/// The index just past the closing run of `length` backticks, searching from `from`;
-/// `None` when a blank line comes first or the text ends.
-fn closer(text: &str, from: usize, length: usize) -> Option<usize> {
-    let mut i = from;
-    loop {
-        let p = i + text[i..].find('`')?;
-        if text[i..p].contains("\n\n") {
-            return None;
-        }
-        let run = backticks_at(text, p);
-        if run == length {
-            return Some(p + run);
-        }
-        i = p + run;
-    }
-}
-
-/// Blank every code span: a run of backticks through the next run of the SAME
-/// length, with no blank line between.
-#[must_use]
-pub fn blank_spans(text: &str) -> String {
-    let mut out = String::new();
-    let mut last = 0;
-    let mut i = 0;
-    while let Some(off) = text[i..].find('`') {
+    let t = fenced;
+    let ticks = |at: usize| t[at..].bytes().take_while(|b| *b == b'`').count();
+    let (mut out, mut last, mut i) = (String::with_capacity(t.len()), 0usize, 0usize);
+    while let Some(off) = t[i..].find('`') {
         let start = i + off;
-        let run = backticks_at(text, start);
-        match closer(text, start + run, run) {
-            None => i = start + run,
+        let run = ticks(start);
+        let mut j = start + run;
+        let mut close = None;
+        while let Some(o) = t[j..].find('`') {
+            let p = j + o;
+            if t[j..p].contains("\n\n") {
+                break;
+            }
+            let r = ticks(p);
+            if r == run {
+                close = Some(p + r);
+                break;
+            }
+            j = p + r;
+        }
+        match close {
             Some(end) => {
-                out.push_str(&text[last..start]);
-                out.push_str(&blank(&text[start..end]));
+                out.push_str(&t[last..start]);
+                out.push_str(&blank(&t[start..end]));
                 last = end;
                 i = end;
             }
+            None => i = start + run,
         }
     }
-    out.push_str(&text[last..]);
+    out.push_str(&t[last..]);
     out
 }
 
-/// The text with every code fence and code span blanked, for the tag walk only.
-#[must_use]
-pub fn code_masked(text: &str) -> String {
-    blank_spans(&blank_fences(&blank_thinking(text)))
+/// The tools a call may name.
+pub const TOOLS: [&str; 6] = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+
+/// One place where a call is written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    /// Where its `{` is.
+    pub start: usize,
+    /// Just past its closing `}` (or the end of the text when the call is cut off).
+    pub end: usize,
+    /// `false` when the text ended inside the call's JSON.
+    pub closed: bool,
+    /// The call's JSON, or the fault.
+    pub json: Result<Value, String>,
 }
 
-/// Walk the tags of `text[start..end]`: an open tag is pushed, a close pops the most
-/// recent open tag of its name and whatever opened after it, a stray close does
-/// nothing, a self-closing tag is not opened.
-pub fn track(text: &str, start: usize, end: usize, open_tags: &mut Vec<OpenTag>) {
-    for m in tag_re().captures_iter(&text[start..end]) {
-        let whole = m.get(0).expect("the whole match");
-        let name = m.get(2).map_or("", |g| g.as_str());
-        if m.get(1).is_some_and(|g| !g.as_str().is_empty()) {
-            if let Some(i) = open_tags.iter().rposition(|t| t.name == name) {
-                open_tags.truncate(i);
+fn named() -> &'static regex::Regex {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r#"^\{\s*"name"\s*:\s*"([^"\\]*)""#).expect("name"))
+}
+
+/// Whether a value starting at `json` that does not parse was written as one of our calls.
+fn ours(json: &str) -> bool {
+    match named().captures(json).and_then(|c| c.get(1)) {
+        Some(n) => TOOLS.contains(&n.as_str()),
+        None => json.strip_prefix('{').is_some_and(|r| r.trim_start().starts_with("\"arguments\"")),
+    }
+}
+
+/// Whether a whole top-level JSON value is a call: an object whose FIRST key is `name` or
+/// `arguments`, naming one of our tools, or any name with `arguments`.
+fn is_call(v: &Value) -> bool {
+    let Some(obj) = v.as_object() else { return false };
+    let Some(first) = obj.keys().next() else { return false };
+    if first != "name" && first != "arguments" {
+        return false;
+    }
+    let args = obj.contains_key("arguments");
+    match obj.get("name").and_then(Value::as_str) {
+        Some(n) => args || TOOLS.contains(&n),
+        None => args,
+    }
+}
+
+/// Where the answer may start: past the LAST stray think closer (one no opener opened). A
+/// closer inside a call's JSON or a native call block (a file's text) is no closer.
+fn stray_end(text: &str) -> usize {
+    let (mut i, mut start) = (0usize, 0usize);
+    loop {
+        let open = text[i..].find(THINK_OPEN).map(|r| i + r);
+        let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        let marker = open.into_iter().chain(close).min();
+        // a native block or a call before the next marker is skipped whole
+        let native = NATIVE.iter().filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c))).min_by_key(|(k, _, _)| *k);
+        if let Some((k, olen, c)) = native.filter(|(k, _, _)| marker.is_some_and(|m| *k < m)) {
+            match text[k + olen..].find(c) {
+                Some(r) => {
+                    i = k + olen + r + c.len();
+                    continue;
+                }
+                None => return start,
             }
-        } else if m.get(4).is_none_or(|g| g.as_str().is_empty()) {
-            open_tags.push(OpenTag { start: start + whole.start(), end: start + whole.end(), name: name.to_string() });
+        }
+        if let Some(k) = text[i..].find('{').map(|r| i + r).filter(|k| marker.is_some_and(|m| *k < m)) {
+            let mut de = serde_json::Deserializer::from_str(&text[k..]).into_iter::<Value>();
+            match de.next() {
+                Some(Ok(_)) => i = k + de.byte_offset(),
+                Some(Err(e)) if e.is_eof() => return start,
+                _ => i = k + 1,
+            }
+            continue;
+        }
+        match (open, close) {
+            (Some(o), Some(c)) if o < c => match text[o + THINK_OPEN.len()..].find(THINK_CLOSE) {
+                Some(r) => i = o + THINK_OPEN.len() + r + THINK_CLOSE.len(),
+                None => return start,
+            },
+            (_, Some(c)) => {
+                start = c + THINK_CLOSE.len();
+                i = start;
+            }
+            _ => return start,
         }
     }
 }
 
-fn blank_envelopes(text: &str, spans: &[(usize, usize, Option<usize>)]) -> String {
-    let mut out = String::new();
-    let mut at = 0;
-    for (start, _, end) in spans {
-        let stop = end.map_or(text.len(), |e| e + CLOSE.len());
-        out.push_str(&text[at..*start]);
-        out.push_str(&blank(&text[*start..stop]));
-        at = stop;
+/// The native call markers (a call written after one still open is wrapped, not ours).
+const NATIVE: [(&str, &str); 8] = [
+    ("<tool_call>", "</tool_call>"),
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
+    ("<|tool_call>", "<tool_call|>"),
+    ("<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>", "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>"),
+    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+    ("<|content_invoke_tool_json|>", "<|end_message|>"),
+    ("<|content_invoke_tool_text|>", "<|end_message|>"),
+];
+
+/// Whether a tag or native marker opened in `before` is still open (the call after it is
+/// wrapped): a `<name …>` with no `</name>` after it, or a native marker unclosed.
+fn wrapped(before: &str) -> bool {
+    static TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    // the kernel's tag rule: a name, then nothing or `name="…"`/`name='…'`/`name=value` attributes
+    let tag = TAG.get_or_init(|| {
+        regex::Regex::new(r#"<(/?)([A-Za-z_][\w.\-]*)(?:(?:\s+[\w:.\-]+\s*=\s*(?:"[^"<>\n]*"|'[^'<>\n]*'|[^\s"'<>=`]+))*\s*)(/?)>"#).expect("tag")
+    });
+    let mut open: Vec<String> = Vec::new();
+    for c in tag.captures_iter(before) {
+        let name = c[2].to_string();
+        if !c[1].is_empty() {
+            if let Some(i) = open.iter().rposition(|t| *t == name) {
+                open.truncate(i);
+            }
+        } else if c[3].is_empty() {
+            open.push(name);
+        }
     }
-    out.push_str(&text[at..]);
-    out
+    !open.is_empty() || NATIVE.iter().any(|(o, c)| before.rfind(o).is_some_and(|at| !before[at + o.len()..].contains(c)))
 }
 
-/// Every envelope in document order, each with the tag it sits inside. A tag closed
-/// before the call wraps nothing.
+/// Every call in `text`, in order: a top-level JSON object naming one of our tools,
+/// ending at its closing brace. One inside code (a fence, a backtick span), inside
+/// thinking, before a stray think closer, inside a tag or a native marker, or nested in
+/// another JSON value is not a call.
 #[must_use]
-pub fn envelopes_in(text: &str) -> Vec<Envelope> {
-    let spans = envelopes(text);
-    let masked = code_masked(&blank_envelopes(text, &spans));
-    let mut out = Vec::new();
-    let mut open_tags: Vec<OpenTag> = Vec::new();
-    let mut at = 0;
-    for (start, body, end) in spans {
-        track(&masked, at, start, &mut open_tags);
-        out.push(Envelope { start, body, end, wrapper: open_tags.first().cloned() });
-        at = end.map_or(text.len(), |e| e + CLOSE.len());
+pub fn scan(text: &str) -> Vec<Found> {
+    let mut raw = Vec::new();
+    let mut i = stray_end(text);
+    while let Some(off) = text.get(i..).and_then(|r| r.find(['{', '['])) {
+        let start = i + off;
+        let json = &text[start..];
+        let mut de = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+        match de.next() {
+            Some(Ok(v)) => {
+                let end = start + de.byte_offset();
+                if is_call(&v) {
+                    let json = if v.get("name").is_none() {
+                        Err("a call names no tool".to_string())
+                    } else if v.get("arguments").is_none() {
+                        Err("a call carries its arguments".to_string())
+                    } else {
+                        Ok(v)
+                    };
+                    raw.push(Found { start, end, closed: true, json });
+                }
+                i = end;
+            }
+            Some(Err(e)) if ours(json) => {
+                if e.is_eof() {
+                    raw.push(Found { start, end: text.len(), closed: false, json: Err("cut".into()) });
+                    break;
+                }
+                // the block runs to the end of its line, at least to the error
+                let mut at = 0usize;
+                for (n, line) in json.split_inclusive('\n').enumerate() {
+                    if n + 1 == e.line() {
+                        at += e.column().min(line.len());
+                        break;
+                    }
+                    at += line.len();
+                }
+                let line_end = text[start..].find('\n').map_or(text.len(), |p| start + p);
+                let mut end = line_end.max(start + at.max(1)).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                raw.push(Found { start, end, closed: true, json: Err(format!("a call is not JSON: {e}")) });
+                i = end;
+            }
+            Some(Err(e)) if e.is_eof() => break,
+            _ => i = start + 1,
+        }
     }
-    out
+    let mut fill = String::with_capacity(text.len());
+    let mut at = 0;
+    for f in raw.iter().filter(|f| f.closed && f.json.is_ok()) {
+        fill.push_str(&text[at..f.start]);
+        fill.extend(text[f.start..f.end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }));
+        at = f.end;
+    }
+    fill.push_str(&text[at..]);
+    let calls = blank_code(&blank_thinking(&fill));
+    raw.into_iter()
+        .filter(|f| {
+            let outside = if f.closed && f.json.is_ok() { calls.as_bytes().get(f.start) == Some(&b'x') } else { calls.as_bytes().get(f.start) == Some(&b'{') };
+            outside && !wrapped(&calls[..f.start])
+        })
+        .collect()
+}
+
+/// One call as our form writes it: its JSON object.
+#[must_use]
+pub fn render(name: &str, arguments: &Value) -> String {
+    json!({"name": name, "arguments": arguments}).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn call(body: &str) -> String {
-        format!("{OPEN} name=\"send\">{body}{CLOSE}")
+    #[test]
+    fn a_call_ends_at_its_json_and_a_brace_inside_a_string_does_not_end_it() {
+        let t = format!("{} tail", render("send", &json!({"payload": {"bytes": "a } b {\"name\":\"done\"}"}})));
+        let f = scan(&t);
+        assert_eq!(f.len(), 1);
+        assert!(f[0].closed);
+        assert_eq!(&t[f[0].end..], " tail");
     }
 
     #[test]
-    fn an_opener_is_a_call_only_with_a_name() {
-        assert_eq!(opens_call(" name=\"x\">"), Some(true));
-        assert_eq!(opens_call("er>"), Some(false));
-        assert_eq!(opens_call(" na"), None);
-        assert_eq!(opens_call(" soon"), Some(false));
-        assert_eq!(opens_call(""), None);
-    }
-
-    #[test]
-    fn a_closer_inside_bytes_does_not_close() {
-        let t = format!("{OPEN} name=\"send\"><payload>{BYTES_OPEN}a {CLOSE} b{BYTES_CLOSE}</payload>{CLOSE} tail");
-        let e = envelopes(&t);
-        assert_eq!(e.len(), 1);
-        assert_eq!(&t[e[0].2.unwrap()..], format!("{CLOSE} tail"));
-        let open = format!("{OPEN} name=\"send\"><x>1</x>");
-        assert_eq!(envelopes(&open), vec![(0, OPEN.len(), None)]);
-    }
-
-    #[test]
-    fn prose_mentions_are_stepped_over() {
-        let t = format!("a {OPEN} soon, then {}", call("<x>1</x>"));
-        assert_eq!(envelopes(&t).len(), 1);
-    }
-
-    #[test]
-    fn a_call_inside_a_wrapper_tag_knows_it() {
-        let t = format!("<tool_call>{}</tool_call>", call("<x>1</x>"));
-        let e = envelopes_in(&t);
-        assert_eq!(e[0].wrapper.as_ref().map(|w| w.name.as_str()), Some("tool_call"));
-        let top = envelopes_in(&call("<x>1</x>"));
-        assert!(top[0].wrapper.is_none());
-        // a tag closed before the call wraps nothing
-        let t = format!("<b>x</b> {}", call("<x>1</x>"));
-        assert!(envelopes_in(&t)[0].wrapper.is_none());
-    }
-
-    #[test]
-    fn code_is_not_markup() {
-        let t = format!("`<tool_call>` then {}", call("<x>1</x>"));
-        assert!(envelopes_in(&t)[0].wrapper.is_none());
-        let fenced = format!("```\n<tool_call>\n```\n{}", call("<x>1</x>"));
-        assert!(envelopes_in(&fenced)[0].wrapper.is_none());
-        let thought = format!("{THINK_OPEN}`<a>{THINK_CLOSE} {}", call("<x>1</x>"));
-        assert!(envelopes_in(&thought)[0].wrapper.is_none());
-        assert_eq!(blank("é\n"), "  \n");
+    fn code_thinking_cut_calls_and_other_objects() {
+        let done = render("done", &json!({}));
+        assert!(scan(&format!("```\n{done}\n```")).is_empty(), "a call in a fence is a mention");
+        assert!(scan(&format!("use `{done}` to end")).is_empty(), "a call in backticks is a mention");
+        assert!(scan(&format!("<think>{done}</think>")).is_empty(), "a call in thinking is thinking");
+        assert!(scan(r#"{"name":"Bob","age":3}"#).is_empty(), "an object naming no tool is prose");
+        assert_eq!(scan(&format!("ok {done}")).len(), 1);
+        let cut = r#"{"name":"send","arguments":{"routing""#;
+        assert!(!scan(cut)[0].closed);
     }
 }

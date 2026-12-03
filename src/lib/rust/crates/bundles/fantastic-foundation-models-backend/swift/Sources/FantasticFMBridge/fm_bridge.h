@@ -5,8 +5,8 @@
  *
  * ONE implementation of the FoundationModels calls lives behind this header;
  * the Swift core is the only caller of FoundationModels. Text in and text out:
- * no tools, no guided generation — the caller's ai_core owns the <call>
- * grammar.
+ * no tools, no guided generation — the caller's ai_core owns the call form
+ * (JSON, read by its dialect layer).
  *
  * Build:  swift build -c release --product FantasticFMBridge
  *         -> .build/release/libFantasticFMBridge.a

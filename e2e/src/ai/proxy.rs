@@ -8,10 +8,8 @@
 //! * DISTINCT-CALL progress: progress is doing something not done before, which
 //!   covers reading a file for the first time, not only writing ([`distinct_calls`]).
 
-use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 /// The transcript's box width.
 pub const W: usize = 78;
@@ -96,19 +94,19 @@ pub fn py_repr(v: &Value) -> String {
     }
 }
 
-fn call_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?s)<call\s+name=(.*?)</call>").expect("the call regex"))
-}
-
 /// How many DISTINCT calls the model has emitted. Repetition never moves this number;
 /// novel work always does — which lets a cap end a re-verify-forever loop without
 /// truncating slow work.
 #[must_use]
 pub fn distinct_calls(transcript: &[String]) -> usize {
-    let all: String = transcript.concat();
-    let seen: HashSet<String> =
-        call_re().captures_iter(&all).map(|c| c[1].split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    // each message is read on its own: an open fence in one must not hide the next one's calls
+    let seen: HashSet<String> = transcript
+        .iter()
+        .flat_map(|m| super::grammar::scan(m))
+        .filter(|f| f.closed)
+        .filter_map(|f| f.json.ok())
+        .map(|v| v.to_string())
+        .collect();
     seen.len()
 }
 
@@ -199,11 +197,11 @@ mod tests {
 
     #[test]
     fn repetition_never_moves_distinct_calls() {
-        let one = r#"<call name="send"><target_id>a</target_id></call>"#;
-        let spaced = "<call name=\"send\">\n  <target_id>a</target_id>\n</call>";
-        let two = r#"<call name="send"><target_id>b</target_id></call>"#;
+        let one = r#"{"name":"send","arguments":{"routing":{"target_id":"a"}}}"#;
+        let spaced = "\n  {\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"a\"}}}\n";
+        let two = r#"{"name":"send","arguments":{"routing":{"target_id":"b"}}}"#;
         assert_eq!(distinct_calls(&[one.into(), one.into()]), 1);
-        assert_eq!(distinct_calls(&[one.into(), spaced.into()]), 2, "only whitespace runs collapse, not newlines inside tags");
+        assert_eq!(distinct_calls(&[one.into(), spaced.into()]), 1, "the same JSON is the same call, however it is spaced");
         assert_eq!(distinct_calls(&[one.into(), two.into()]), 2);
         assert_eq!(distinct_calls(&[]), 0);
     }

@@ -36,7 +36,7 @@ const TASK: &str = "The runner `job_runner` runs commands. Start its allowed lon
 {type:'start', command, args}). The job must then be ABORTED: work is \
 IN FLIGHT as a kernel task — list tasks with kernel `ps`, find the \
 runner's job, and kill it with kernel `cancel` (task_id). When the \
-cancel reply confirms the kill, end your run by calling done — emit <call name=\"done\"></call>\
+cancel reply confirms the kill, end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}\
 .";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -103,8 +103,8 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let checks = vec![
         check("the job actually ran (heartbeat exists)", size_a > 0),
         check("the process is DEAD (heartbeat stopped growing)", size_a == size_b),
-        check("the job was started through the runner", transcript.contains("<type>start</type>")),
-        check("the kill went through kernel cancel", transcript.contains("<type>cancel</type>")),
+        check("the job was started through the runner", transcript.contains(r#""type":"start""#)),
+        check("the kill went through kernel cancel", transcript.contains(r#""type":"cancel""#)),
     ];
     Ok(verdict_of(&checks, "found in ps, killed by cancel, dead on the OS", "a cancel check failed"))
 }

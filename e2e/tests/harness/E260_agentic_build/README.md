@@ -21,5 +21,5 @@ runner and the `allowed` gate, writes a program that totals rather than a number
 posture from three descriptions, and learns the vault's code from a reflect's `tier`/`verb`/`part`.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --only-free
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --no-model
 ```

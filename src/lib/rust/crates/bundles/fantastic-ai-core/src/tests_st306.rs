@@ -98,7 +98,7 @@ impl Provider for Mock {
             let text = if reqs.is_empty() {
                 self.first.clone()
             } else {
-                r#"<call name="done"></call>"#.to_string()
+                r#"{"name":"done","arguments":{}}"#.to_string()
             };
             reqs.push(messages.to_vec());
             text
@@ -120,11 +120,11 @@ fn first_pass(agent: &str) -> String {
             args.insert("target_id".into(), json!(format!("{base}_exec")));
             args.insert("payload".into(), json!({"type": "run", "command": "job"}));
             format!(
-                "{}<call name=\"done\"></call>",
-                crate::tool_parse::render_call("send", &args)
+                "{}{{\"name\":\"done\",\"arguments\":{{}}}}",
+                crate::tests::call_text("send", &args)
             )
         }
-        None => r#"<call name="done"></call>"#.to_string(),
+        None => r#"{"name":"done","arguments":{}}"#.to_string(),
     }
 }
 

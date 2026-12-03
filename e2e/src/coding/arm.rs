@@ -860,14 +860,18 @@ mod tests {
 
     #[test]
     fn a_descent_is_a_grep_or_history_aimed_at_a_fold_or_its_leaf() {
-        let call = |verb: &str, extra: &str| format!("<call name=\"send\"><routing><target_id>ai_fold</target_id></routing><payload><type>{verb}</type>{extra}</payload></call>");
+        let call = |verb: &str, extra: Value| {
+            let mut payload = json!({"type": verb});
+            payload.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+            crate::ai::toolparse::send_text("ai_fold", &payload)
+        };
         let msgs = vec![
             json!({"role": "user", "id": 3, "content": "[reply to 2 · notes read · \"r\" · ↑1]\nbody"}),
             json!({"role": "user", "id": 9, "kind": "fold", "refs": [3], "content": "[fold 9 · 1 refs · L1]"}),
-            msg("assistant", 10, &call("grep", "<ids><item>9</item></ids><query>x</query>")),
-            msg("assistant", 11, &call("grep", "<ids><item>2</item></ids>")),
-            msg("assistant", 12, &call("history", "<fold>9</fold>")),
-            msg("assistant", 13, &call("grep", "<query>x</query>")),
+            msg("assistant", 10, &call("grep", json!({"ids": [9], "query": "x"}))),
+            msg("assistant", 11, &call("grep", json!({"ids": [2]}))),
+            msg("assistant", 12, &call("history", json!({"fold": 9}))),
+            msg("assistant", 13, &call("grep", json!({"query": "x"}))),
         ];
         // fold 9 by its id, by its leaf's pid (2), by `history {fold}`; an unscoped grep is none
         assert_eq!(descents(&msgs, "ai_fold"), vec![json!(9), json!(9), json!(9)]);

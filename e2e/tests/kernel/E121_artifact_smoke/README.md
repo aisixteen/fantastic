@@ -13,5 +13,5 @@ constant expected list (it replaces the former comparison with a packaged python
 reference kernel: #779). The checks are listed in `probe.rs`'s doc.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id artifact_smoke
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id artifact_smoke
 ```

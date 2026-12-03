@@ -3,5 +3,5 @@
 Free: no model. `RELAYD` names our relay binary (`relayd`); without it the test skips by name. Two packaged kernels with a `relay_connector` each: any-to-any forward, an outsider's wrong password refused at the dial, a sealed leg refusing one direction, and both legs back after the relay restarts. Dropped from the Python matrix, each named: `relay_directory` (Rust units `tests_relay_directory.rs`), `kernelgroup_typing` and the password-group member forward (Rust units `tests_relay_credentials.rs`; the group-token gate is the old grant model), raw-bytes streaming (E118's stub relay carries binary frames). Ported from the former Python `integration_tests/relay_e2e/test_relay_matrix.py`; the stub-relay half is `kernel_bridges` (E118). Muted with `#763` like it.
 
 ```sh
-RELAYD=/path/to/relayd cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id real_relay
+RELAYD=/path/to/relayd cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id real_relay
 ```

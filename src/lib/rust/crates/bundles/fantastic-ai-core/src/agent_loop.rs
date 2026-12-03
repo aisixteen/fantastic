@@ -7,7 +7,7 @@
 //!    step); then it assembles its view, folds it to fit the window, and sends its
 //!    request to the model ([`crate::provider::begin`]). The step ENDS there.
 //! 2. The request's SETTLE is the next step ([`settled`]): the WHOLE answer is read once
-//!    with the type's reader — the stream fed only the live view. An answer whose calls
+//!    with the dialect's parse ([`crate::model_format::read`]) — the stream fed only the live view. An answer whose calls
 //!    are malformed or foreign, or that has no call, is re-asked with a second request,
 //!    up to [`CALL_RETRIES`] times, with the failed answer and its report; nothing of a
 //!    failed attempt is stored or routed. After the last one the harness stops the
@@ -29,11 +29,10 @@ use crate::events::{emit_status, to_caller, PartPublisher, PassParts};
 use crate::memory::MemoryStoreError;
 use crate::model_format::cache::View;
 use crate::model_format::pass::{Mode, Pass};
-use crate::model_format::{Out, Outbound};
 use crate::provider::{Provider, ProviderError};
 use crate::state::{state_for, Arrival, BackendState, CurrentEntry};
 use crate::stream_parts::{cut_marker, PartSplitter};
-use crate::think::{without_thinking, THINKING_CUT};
+use crate::think::THINKING_CUT;
 use crate::used::{Counts, Landed, Window};
 use async_trait::async_trait;
 use fantastic_kernel::{AgentId, Kernel};
@@ -709,6 +708,20 @@ fn prepared(
 /// to [`settled`] as a message.
 fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
+        // a history the model's call form could not be written for, or one that would mix
+        // forms: the pass fails, nothing is sent
+        let mut rec = rec;
+        if let Some(fault) = rec.view.as_ref().and_then(|v| v.fault.clone()) {
+            let text = match fault {
+                crate::model_format::map::PassFault::Mixed(d) => crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d),
+                crate::model_format::map::PassFault::Render(d) => crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &d),
+            };
+            let e = ProviderError::permanent(text, "call_forms");
+            let f = abort_parts(&rec.parts, e).await;
+            drop(rec.view.take());
+            let PassRec { run, .. } = *rec;
+            return failed(run, f).await;
+        }
         let mut request = rec.view.as_ref().map(|v| v.messages.clone()).unwrap_or_default();
         request.extend(rec.reask.iter().cloned());
         let (kernel, self_id, state, epoch) = (
@@ -733,7 +746,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         provider.clear_prompt_tokens();
         provider.clear_stop_reason();
         let live = Arc::new(LiveView::new(&rec));
-        let feed = Arc::clone(&live);
         let within = rec
             .run
             .deadline
@@ -741,7 +753,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             .max(std::time::Duration::from_millis(1));
         let deadline = (within, crate::constants::send_timeout_secs());
         let done: crate::provider::Done =
-            Box::new(move |r| Box::pin(async move { settled(rec, feed, r).await }));
+            Box::new(move |r| Box::pin(async move { settled(rec, r).await }));
         // ITS EXECUTION, once it exists (after the request's images, steps): kept for
         // `stop` and `cancel`; a pass that ended meanwhile cancels it at once
         let k = Arc::clone(&kernel);
@@ -780,7 +792,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
 }
 
 /// THE REQUEST SETTLED: the answer is read whole, then re-asked, accepted or stopped.
-async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, ProviderError>) {
+async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if !crate::life::is_current(&rec.run.self_id, rec.run.epoch) {
         // a `stop` or a cancel ended this pass already: nothing of it is acted on
         return;
@@ -815,16 +827,20 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
             return failed(run, f).await;
         }
     };
-    live.finish().await;
-    // THE ANSWER IS READ WHOLE, from the settle: the stream fed only the live view
-    let mut reader = rec.cur().decl.reader.outbound();
-    let mut read = Read::default();
-    read.take(reader.feed(&raw));
-    if read.bad.is_none() {
-        read.take(reader.finish());
+    // THE ANSWER IS READ WHOLE, once, from the settle: the stream fed only the live view
+    let report = rec.cur().report(Mode::Pass);
+    // read in a clean fault scope: a report written for the model (its form, its hint) that
+    // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
+    let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
+    let (mut read, refused) = crate::model_format::map::capture(|| crate::model_format::read::read_at(&raw, rec.cur().decl, bound));
+    if let Some(fault) = refused {
+        let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
+        let f = abort_parts(&rec.parts, e).await;
+        drop(rec.view.take());
+        let PassRec { run, .. } = *rec;
+        return failed(run, f).await;
     }
     let attempt = rec.attempt;
-    let report = rec.cur().report(Mode::Pass);
     if attempt == 1 {
         rec.window = Window::of(&report);
     }
@@ -836,8 +852,19 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
     }
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
-    if read.bad.is_none() && !read.open && !crate::route::acts(&read.text) {
-        read.bad = Some((rec.cur().decl.texts)(crate::model_format::Section::NoCall).to_string());
+    if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
+        // the no-call reminder shows `done` in the model's own form; a refusal fails the pass
+        let (text, refused) = crate::model_format::map::capture(|| {
+            crate::model_format::map::in_dialect(rec.cur().decl.dialect, crate::model_format::texts::texts(crate::model_format::Section::NoCall))
+        });
+        if let Some(fault) = refused {
+            let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
+            let f = abort_parts(&rec.parts, e).await;
+            drop(rec.view.take());
+            let PassRec { run, .. } = *rec;
+            return failed(run, f).await;
+        }
+        read.bad = Some(text);
     }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
@@ -846,7 +873,7 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
             view.finish(&mut events, Mode::Pass.name());
         }
         let accepted = rec.cur().accepted(&report);
-        return answered(rec, read.text, report, accepted, read.open).await;
+        return answered(rec, read.text, report, accepted, (read.open, read.cut)).await;
     };
     // a thrown-away attempt: its counts go to the next row's `pass.rejected`
     rec.cur().rejected(&report);
@@ -894,12 +921,8 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
         return stopped(rec).await;
     }
     discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
-    // the re-ask pair holds the answer up to where it went wrong: what follows a `Bad`
-    // was read unseen (Q32)
-    let answer = without_thinking(
-        live.upto_bad(&raw)
-            .unwrap_or_else(|| upto_bad(rec.cur().decl.reader, &raw)),
-    );
+    // the re-ask pair holds the answer the model wrote, its thinking dropped
+    let answer = crate::model_format::read::answer_of(&raw);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
     if !answer.trim().is_empty() {
@@ -908,43 +931,6 @@ async fn settled(mut rec: Box<PassRec>, live: Arc<LiveView>, r: Result<String, P
     rec.reask.push(json!({"role": "user", "content": why}));
     rec.attempt += 1;
     ask(rec).await;
-}
-
-/// `raw` up to the piece where `reader` reads a `Bad`, fed a char at a time as a stream
-/// would feed it; the whole of it when none comes.
-fn upto_bad<'a>(reader: &dyn crate::model_format::Reader, raw: &'a str) -> &'a str {
-    let mut out = reader.outbound();
-    for (i, c) in raw.char_indices() {
-        let end = i + c.len_utf8();
-        if out.feed(&raw[i..end]).iter().any(|o| matches!(o, Out::Bad { .. })) {
-            return &raw[..end];
-        }
-    }
-    raw
-}
-
-/// One answer as its reader tells it.
-#[derive(Default)]
-struct Read {
-    text: String,
-    bad: Option<String>,
-    open: bool,
-}
-
-impl Read {
-    /// The reader's output, in order: the first `Bad` ends what is taken.
-    fn take(&mut self, outs: Vec<Out>) {
-        for out in outs {
-            if self.bad.is_some() {
-                return;
-            }
-            match out {
-                Out::Text(t) | Out::Call { text: t } => self.text.push_str(&t),
-                Out::Bad { report } => self.bad = Some(report),
-                Out::Open { .. } => self.open = true,
-            }
-        }
-    }
 }
 
 /// The sequence ended: the provider's cache is warm, and the calibration and the type
@@ -969,13 +955,14 @@ async fn stopped(rec: Box<PassRec>) {
     let (window, _sent, request_parts) = closing(&rec);
     let reason = rec.reason.clone().unwrap_or_else(|| {
         crate::model_format::fill(
-            (rec.cur().decl.texts)(crate::model_format::Section::StopReason),
+            crate::model_format::texts::texts(crate::model_format::Section::StopReason),
             &[("n", &rec.errors.len().to_string())],
         )
     });
-    let mut args = Map::new();
-    args.insert("reason".to_string(), json!(reason));
-    let content = crate::tool_parse::render_call("stop", &args);
+    let content = crate::tool_parse::render_call(&crate::dialect::Call {
+        name: "stop".to_string(),
+        arguments: json!({"reason": reason}),
+    });
     let mut fields = Map::new();
     fields.insert("reason".into(), json!(reason));
     fields.insert("errors".into(), json!(rec.errors));
@@ -1057,26 +1044,21 @@ async fn answered(
     last_text: String,
     report: crate::provider::ProviderReport,
     accepted: crate::used::Accepted,
-    open: bool,
+    (open, native_cut): (bool, bool),
 ) {
     let (window, sent, request_parts) = closing(&rec);
     let run = &rec.run;
     // A block still open when the model stopped generating is CUT: nothing of the pass
     // dispatches, its closed calls included, and the marker lists every call as not sent.
-    let (cut_calls, call_streams) = {
+    let cut = open;
+    // A NATIVE answer cut at the output bound: its whole calls go out, the cut one is
+    // named as not sent in the row
+    let short = open || native_cut;
+    {
         let mut p = rec.parts.lock().await;
-        let cut = open || p.splitter.open_call().is_some();
         let evs = p.splitter.finish();
         p.publisher.push(evs, true).await;
-        let calls: Vec<_> = p
-            .splitter
-            .parts
-            .iter()
-            .filter(|x| x.kind == crate::stream_parts::PartKind::Call)
-            .cloned()
-            .collect();
-        (cut.then_some(calls), p.splitter.closed_calls.clone())
-    };
+    }
     emit_status(&run.kernel, &run.state, &run.self_id, &run.client_id, "done", {
         let mut m = Map::new();
         m.insert("reason".to_string(), json!("ok"));
@@ -1099,15 +1081,18 @@ async fn answered(
     // row's thinking fields). A pass cut with a block open leaves the CUT MARKER.
     let mut row = json!({
         "role": "assistant",
-        "content": match &cut_calls {
-            Some(calls) => cut_marker(&last_text, "model stopped generating", calls),
-            None => crate::call_check::repair(&without_thinking(&last_text)),
+        "content": if cut {
+            cut_marker(&last_text, crate::model_format::texts::CUT_WHY)
+        } else if native_cut {
+            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(&last_text))
+        } else {
+            crate::model_format::read::answer_of(&last_text)
         },
         "id": message_id,
         "parent": run.parent,
     });
     // A `stop` THE MODEL WROTE (1.8) is traced with its reason and no `errors`
-    if cut_calls.is_none() {
+    if !cut {
         crate::model_format::trace::note_model_stop(rec.cur(), row["content"].as_str().unwrap_or_default());
     }
     if let Some(m) = row.as_object_mut() {
@@ -1129,7 +1114,7 @@ async fn answered(
     // THE ROW IS WRITTEN AS A STEP (#795): the pass ends, and its calls go out, once the
     // store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-    let done = Answered { last_text, message_id, call_streams, cut: cut_calls.is_some() };
+    let done = Answered { last_text, message_id, cut, short };
     crate::steps::append(&me, &k, &[row], (rec, landing, next, done), move |(rec, landing, next, done), r| async move {
         if let Err(e) = r {
             let PassRec { run, .. } = *rec;
@@ -1146,8 +1131,11 @@ async fn answered(
 struct Answered {
     last_text: String,
     message_id: i64,
-    call_streams: Vec<(String, String)>,
+    /// Nothing of the pass is dispatched (our form, a call left open).
     cut: bool,
+    /// The pass ended at its output bound inside a call (`cut`, or a native cut whose
+    /// whole calls go out).
+    short: bool,
 }
 
 /// THE ANSWER ROW IS STORED: the pass's trace rows (steps), then the route.
@@ -1167,7 +1155,9 @@ async fn stored(rec: Box<PassRec>, done: Answered) {
 
 /// The trace rows are written: the pass ends, and its calls go out.
 async fn traced(rec: Box<PassRec>, done: Answered) {
-    let Answered { last_text, message_id, call_streams, cut } = done;
+    let Answered { last_text, message_id, cut, short } = done;
+    #[cfg(not(test))]
+    let _ = short;
     // a driven pass (tests) is told, and its answer is not routed
     #[cfg(test)]
     let rec = {
@@ -1175,7 +1165,7 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         let how = Generation::Answered {
             text: last_text.clone(),
             message_id,
-            cut,
+            cut: short,
         };
         if observed(&mut rec.run, Ok(how)) {
             crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);
@@ -1183,12 +1173,12 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         }
         rec
     };
-    route(rec, last_text, message_id, call_streams, cut)
+    route(rec, last_text, message_id, cut)
 }
 
 /// THE PASS ENDS with its row written, and its calls go out: the route is owed work
 /// until they are.
-fn route(rec: Box<PassRec>, last_text: String, message_id: i64, call_streams: Vec<(String, String)>, cut: bool) {
+fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool) {
     let run = &rec.run;
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();
@@ -1201,7 +1191,6 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, call_streams: Ve
         send_timeout: crate::route::route_deadline(&run.kernel),
         model_window: run.cfg.model_window,
         message_id: Some(message_id),
-        call_streams,
         cut,
     };
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
@@ -1412,30 +1401,20 @@ async fn discard(run: &Run, parts: &tokio::sync::Mutex<PassParts>, retry: Option
     }
 }
 
-/// THE LIVE VIEW of one attempt (#795): its tokens through the type's reader, out as
-/// the caller's `token` events, the in-flight entry's `text_so_far` and the pass's parts.
-/// Display only: what runs is read from the settle. At a `Bad` nothing more is shown.
+/// THE LIVE VIEW of one attempt (#795): its tokens as the text they are, out as the
+/// caller's `token` events, the in-flight entry's `text_so_far` and the pass's parts.
+/// Display only: what runs is read from the settle.
 struct LiveView {
     kernel: Arc<Kernel>,
     state: Arc<BackendState>,
     self_id: AgentId,
     client_id: String,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
-    reader: tokio::sync::Mutex<(Box<dyn Outbound>, bool, bool)>,
-    /// The raw text the live view was fed, and its length at the end of the token its
-    /// reader read a `Bad` in: the re-ask pair's answer, when the settle's text agrees.
-    seen: std::sync::Mutex<(String, Option<usize>)>,
+    /// The first token is still to come.
+    first: tokio::sync::Mutex<bool>,
 }
 
 impl LiveView {
-    /// The answer up to the end of the token the live reader read a `Bad` in, when the
-    /// settle's whole text begins with what the view was fed.
-    fn upto_bad<'a>(&self, raw: &'a str) -> Option<&'a str> {
-        let seen = self.seen.lock().expect("seen poisoned");
-        let at = seen.1?;
-        raw.starts_with(&seen.0[..at]).then(|| &raw[..at])
-    }
-
     fn new(rec: &PassRec) -> Self {
         Self {
             kernel: Arc::clone(&rec.run.kernel),
@@ -1443,39 +1422,11 @@ impl LiveView {
             self_id: rec.run.self_id.clone(),
             client_id: rec.run.client_id.clone(),
             parts: Arc::clone(&rec.parts),
-            // (the reader, the first piece is still to come, a `Bad` was read)
-            reader: tokio::sync::Mutex::new((rec.cur().decl.reader.outbound(), true, false)),
-            seen: std::sync::Mutex::new((String::new(), None)),
+            first: tokio::sync::Mutex::new(true),
         }
     }
 
-    /// The reader's output, shown in order until a `Bad`.
-    async fn show(&self, outs: Vec<Out>, first: &mut bool, bad: &mut bool) {
-        for out in outs {
-            if *bad {
-                return;
-            }
-            match out {
-                Out::Text(t) | Out::Call { text: t } => self.send(&t, first).await,
-                Out::Bad { .. } => *bad = true,
-                Out::Open { .. } => {}
-            }
-        }
-    }
-
-    /// What the reader still holds at the stream's end.
-    async fn finish(&self) {
-        let mut g = self.reader.lock().await;
-        let (reader, first, bad) = &mut *g;
-        if *bad {
-            return;
-        }
-        let outs = reader.finish();
-        self.show(outs, first, bad).await;
-    }
-
-    /// One piece of the attempt's internal text: the first one opens its `streaming`
-    /// status.
+    /// One piece of the attempt's text: the first one opens its `streaming` status.
     async fn send(&self, t: &str, first: &mut bool) {
         if *first {
             *first = false;
@@ -1503,18 +1454,8 @@ impl LiveView {
 #[async_trait]
 impl crate::provider::Live for LiveView {
     async fn token(&self, t: &str) {
-        let mut g = self.reader.lock().await;
-        let (reader, first, bad) = &mut *g;
-        if *bad {
-            return;
-        }
-        self.seen.lock().expect("seen poisoned").0.push_str(t);
-        let outs = reader.feed(t);
-        self.show(outs, first, bad).await;
-        if *bad {
-            let mut seen = self.seen.lock().expect("seen poisoned");
-            seen.1 = Some(seen.0.len());
-        }
+        let mut first = self.first.lock().await;
+        self.send(t, &mut first).await;
     }
 }
 

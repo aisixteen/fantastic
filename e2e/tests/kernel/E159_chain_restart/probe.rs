@@ -20,6 +20,7 @@
 //! (its ack is stored, and the worker is told nothing); the lead's work goes on: it resends
 //! the job and its next request carries the job's output.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::pyexec::{allowed_dash_c, python};
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable, DB};
@@ -58,9 +59,7 @@ fn user_of(req: &Value) -> String {
 }
 
 fn run_call(py: &str, program: &str) -> String {
-    format!(
-        "<call name=\"send\">\n<routing><target_id>{EX}</target_id></routing>\n<payload><type>run</type><command>{py}</command><args><item>-c</item><item>{program}</item></args></payload>\n</call>"
-    )
+    send_text(EX, &json!({"type": "run", "command": py, "args": ["-c", program]}))
 }
 
 /// The last user message of the first request carrying `needle`, waited for.
@@ -165,7 +164,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
                 return Some(HEAD_OK.into());
             }
             u.contains(&format!("Ask the lead ({tk})")).then(|| {
-                format!("<call name=\"send\">\n<routing><target_id>{LEAD}</target_id></routing>\n<payload><type>send</type><text>QUESTION-{tk}</text></payload>\n</call>")
+                send_text(LEAD, &json!({"type": "send", "text": format!("QUESTION-{tk}")}))
             })
         });
     }

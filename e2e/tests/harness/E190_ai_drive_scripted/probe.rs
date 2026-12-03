@@ -30,6 +30,7 @@ use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::passes::later_pending;
 use fantastic_e2e::ai::proxy::{distinct_calls, Limits};
 use fantastic_e2e::ai::scenario;
+use fantastic_e2e::ai::toolparse::{send_routed, send_text};
 use fantastic_e2e::mocks::{Kind, Mock, Opts, Provider, DONE};
 use fantastic_e2e::ai::wire::{self, HOME};
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
@@ -46,8 +47,15 @@ pub const PROBE: Probe = Probe { id: "ai_drive", endpoints: &[], roster: &[], ru
 const MODEL: &str = "mock-scripted";
 const DONE_CALL: &str = DONE;
 
-fn send_call(target: &str, payload: &str) -> String {
-    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{payload}</payload>\n</call>")
+fn send_call(target: &str, payload: Value) -> String {
+    send_text(target, &payload)
+}
+
+/// A `send` with extra `routing` names beside its target.
+fn send_with(target: &str, extra: Value, payload: Value) -> String {
+    let mut routing = json!({"target_id": target});
+    routing.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+    send_routed(&routing, &payload)
 }
 
 /// The scripted model of `f`: pass number `n` (0-based) answers `f(n)`.
@@ -137,7 +145,7 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     // 1 · a chain that ends
     println!("\n── 1 · a chain that ends ──");
     let bytes = "KITE-E190\n\"quoted\" & <raw>";
-    let write = send_call("files", &format!("<type>write</type><path>out.txt</path><bytes>{bytes}</bytes>"));
+    let write = send_call("files", json!({"type": "write", "path": "out.txt", "bytes": bytes}));
     let r = drive_case(
         k,
         "ai_end",
@@ -160,7 +168,7 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     let r = drive_case(
         k,
         "ai_max",
-        model(|n| send_call("files", &format!("<type>read</type><path>f{n}.txt</path>")))
+        model(|n| send_call("files", json!({"type": "read", "path": format!("f{n}.txt")})))
             .await?,
         limits(3, 0),
         Map::new(),
@@ -172,7 +180,7 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
 
     // 3 · NO_PROGRESS: one call, repeated
     println!("\n── 3 · NO_PROGRESS ──");
-    let same = send_call("files", "<type>read</type><path>same.txt</path>");
+    let same = send_call("files", json!({"type": "read", "path": "same.txt"}));
     let r = drive_case(k, "ai_stale", model(move |_| same.clone()).await?, limits(0, 3), Map::new()).await?;
     c.need(r.capped == "NO_PROGRESS=3 passes with no new call", format!("3: cut for no new call: {:?}", r.capped));
     c.need(distinct_calls(std::slice::from_ref(&r.said)) == 1 && r.passes >= 4, format!("3: one distinct call over {} passes", r.passes));
@@ -191,7 +199,7 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     // ends with its job still in `ps` (a task of the runner, parent the `start`), and 30 s
     // of idle must not end it; the job's exit then arrives as a message that wakes the AI
     println!("\n── 6 · a job the AI started holds the chain ──");
-    let start = send_call("job_runner", "<type>start</type><command>sleep</command><args><item>40</item></args>");
+    let start = send_call("job_runner", json!({"type": "start", "command": "sleep", "args": ["40"]}));
     // when each model call was made: the second is the ack's wake, the third the exit message's
     let asked: Arc<Mutex<Vec<std::time::Instant>>> = Arc::default();
     let log = Arc::clone(&asked);
@@ -229,7 +237,7 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let sc = scenario::load(&ctx.repo.join("e2e/tests/scenario/E10_dialog"))?;
     // 5a · the model WRITES the document: the scenario holds
     println!("\n── 5a · the scenario, the model does the work ──");
-    let write = send_call("yaml_store", "<type>write</type><path>answer</path><bytes>42</bytes>");
+    let write = send_call("yaml_store", json!({"type": "write", "path": "answer", "bytes": "42"}));
     let m = model(move |n| if n == 0 { write.clone() } else { format!("ANSWER STORED\n{DONE_CALL}") }).await?;
     let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5a: the scenario holds when the document is written: {out:?}"));
@@ -245,8 +253,8 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let ua = scenario::load(&ctx.repo.join("e2e/tests/scenario/E14_user_actions"))?;
     let inquiry = send_call(
         "user",
-        "<type>inquiry</type><kind>confirm</kind><text>buy one rocket?</text>\
-         <action><target>purchase</target><payload><type>buy</type><item>rocket</item></payload><id>ROCKET-1</id></action>",
+        json!({"type": "inquiry", "kind": "confirm", "text": "buy one rocket?",
+               "action": {"target": "purchase", "payload": {"type": "buy", "item": "rocket"}, "id": "ROCKET-1"}}),
     );
     let m = model(move |n| if n == 0 { inquiry.clone() } else { DONE_CALL.to_string() }).await?;
     let out = scenario::play(&ua, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
@@ -259,8 +267,8 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     // 5d · the ledger: one named dispense repeated is ONE coin
     println!("\n── 5d · ledger: a repeated call with one name is one coin ──");
     let lg = scenario::load(&ctx.repo.join("e2e/tests/scenario/E12_ledger"))?;
-    let dispense = send_call("dispenser", "<type>dispense</type><job>alpha</job>").replace("</routing>", "<id>alpha</id></routing>");
-    let coin = send_call("yaml_store", "<type>write</type><path>coin</path><bytes>{'receipt': 'r', 'match': true}</bytes>");
+    let dispense = send_with("dispenser", json!({"id": "alpha"}), json!({"type": "dispense", "job": "alpha"}));
+    let coin = send_call("yaml_store", json!({"type": "write", "path": "coin", "bytes": "{'receipt': 'r', 'match': true}"}));
     let m = model(move |n| match n {
             0 | 1 => dispense.clone(),
             2 => coin.clone(),
@@ -274,9 +282,9 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     // itself; the kernel's retry counts on the plant's own tally
     println!("\n── 5e · deadletter: the kernel retries, the plant's tally shows it ──");
     let dl = scenario::load(&ctx.repo.join("e2e/tests/scenario/E13_deadletter_model"))?;
-    let with_retries = |verb: &str| send_call("plant", &format!("<type>{verb}</type>")).replace("</routing>", "<retries>3</retries></routing>");
+    let with_retries = |verb: &str| send_with("plant", json!({"retries": 3}), json!({"type": verb}));
     let (pump, valve) = (with_retries("pump"), with_retries("valve"));
-    let report = send_call("yaml_store", "<type>write</type><path>report</path><bytes>{'pump': 'ok', 'valve': {'status': 'failed', 'attempts': 4}}</bytes>");
+    let report = send_call("yaml_store", json!({"type": "write", "path": "report", "bytes": "{'pump': 'ok', 'valve': {'status': 'failed', 'attempts': 4}}"}));
     let m = model(move |n| match n {
             0 => pump.clone(),
             1 => valve.clone(),

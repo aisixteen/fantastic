@@ -1,8 +1,6 @@
 //! NO FLAKY MAPPINGS (#766, section 2.10): the same input always maps to the same output.
 //! The generator is seeded and written here; a failing seed is printed.
 
-use super::rules::{shipped, type_of};
-
 /// A seeded generator (splitmix64): the same seed gives the same sequence everywhere.
 pub(super) struct Seeded(u64);
 
@@ -29,125 +27,31 @@ impl Seeded {
     }
 }
 
-/// `n` model ids from `seed`: rule substrings and look-alikes between provider prefixes,
-/// sizes and tags, with the case of each letter flipped at random.
-fn ids(seed: u64, n: usize) -> Vec<String> {
-    let rules = shipped();
-    let mut frags: Vec<String> = rules.rules.iter().map(|r| r.contains.clone()).collect();
-    frags.extend(
-        [
-            "qwen",
-            "qwen3",
-            "qwen2.5",
-            "qwen2",
-            "qwe",
-            "wen3",
-            "coder",
-            "hermes",
-            "herme",
-            "qwen3.5",
-            "qwen3-coder",
-            "deepseek-v3",
-            "deepseek-r1",
-            "gemma-4",
-            "inkling",
-            "llama-3.1",
-            "llama-4",
-            "glm-4",
-            "gpt-oss",
-            "mistral",
-            "distill",
-            "vl",
-            "math",
-            "модель",
-            "ї",
-        ]
-        .map(str::to_string),
-    );
-    let prefixes = [
-        "",
-        "Qwen/",
-        "NousResearch/",
-        "openrouter/qwen/",
-        "hf.co/",
-        "ollama/",
-    ];
-    let tails = [
-        "",
-        "-7b",
-        "-8b",
-        ":8b",
-        "-30b-a3b",
-        "-instruct",
-        "-2507",
-        "-awq",
-        "@q4_k_m",
-        " ",
-    ];
-    let mut g = Seeded::new(seed);
-    (0..n)
-        .map(|_| {
-            let mut s = String::from(*g.pick(&prefixes));
-            for _ in 0..=g.below(3) {
-                s.push_str(g.pick(&frags));
-                s.push_str(g.pick(&tails));
-            }
-            s.chars()
-                .map(|c| {
-                    if g.below(2) == 0 {
-                        c.to_uppercase().collect::<String>()
-                    } else {
-                        c.to_string()
-                    }
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// The types of `ids`, in order.
-fn types(ids: &[String]) -> Vec<&'static str> {
-    let rules = shipped();
-    ids.iter().map(|id| type_of(rules, id)).collect()
-}
-
 // D9
+/// A model id picks its dialect: the same one every time, on every thread.
 #[test]
-fn type_of_is_a_function() {
-    const SEED: u64 = 0x0766_D9D9;
-    let mut all: Vec<String> = super::tests_rules::real_ids()
-        .into_iter()
-        .map(|(id, _)| id)
+fn the_dialect_of_a_model_id_is_a_function() {
+    let mut g = Seeded::new(0x0766_D9D9);
+    let ids: Vec<String> = (0..2000)
+        .map(|_| {
+            let base = *g.pick(&["qwen3-8b", "Qwen/Qwen3-Coder-30B", "gemma-4-27b", "GLM-4.7", "claude-sonnet-5-5", "gpt-5", "deepseek-v3.1", "kimi-k2", "x"]);
+            base.chars().map(|c| if g.below(2) == 0 { c.to_ascii_uppercase() } else { c }).collect()
+        })
         .collect();
-    all.extend(ids(SEED, 10_000));
-    let first = types(&all);
-    // the table's own types
-    for ((id, want), got) in super::tests_rules::real_ids().iter().zip(&first) {
-        assert_eq!(*got, want.as_str(), "seed {SEED:#x}: {id}");
-    }
-    // repeated
+    let first: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id).id).collect();
     for round in 0..3 {
-        assert_eq!(types(&all), first, "seed {SEED:#x}: round {round} differs");
+        let again: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id).id).collect();
+        assert_eq!(again, first, "round {round}");
     }
-    // the same ids generated again
-    assert_eq!(
-        ids(SEED, 10_000),
-        all[all.len() - 10_000..],
-        "seed {SEED:#x}: generator drifted"
-    );
-    // on 8 threads
-    let all = std::sync::Arc::new(all);
+    let ids = Arc::new(ids);
     let handles: Vec<_> = (0..8)
         .map(|_| {
-            let all = std::sync::Arc::clone(&all);
-            std::thread::spawn(move || types(&all))
+            let ids = Arc::clone(&ids);
+            std::thread::spawn(move || ids.iter().map(|id| crate::dialect::for_model(id).id).collect::<Vec<_>>())
         })
         .collect();
-    for (i, h) in handles.into_iter().enumerate() {
-        let got = h.join().expect("thread");
-        for (j, (a, b)) in got.iter().zip(&first).enumerate() {
-            assert_eq!(a, b, "seed {SEED:#x}: thread {i}, id {:?}", all[j]);
-        }
+    for h in handles {
+        assert_eq!(h.join().expect("thread"), first);
     }
 }
 
@@ -191,7 +95,7 @@ const CHILD_ROLE: &str = "FANTASTIC_D_CHILD_ROLE";
 /// The variable that names the file a child reads.
 const CHILD_INPUT: &str = "FANTASTIC_D_CHILD_INPUT";
 
-const GO: &str = r#"ok <call name="done"></call>"#;
+const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
 
 /// The role this process runs as, when it is a child of a test.
 fn child_role() -> Option<String> {
@@ -645,7 +549,7 @@ const HISTORY: &str = include_str!("res/test/history.json");
 /// `render` (what the map writes of a row of one text), each under a
 /// `== row <id> <role> ==` line. What the prefix files hold below their header (K29, D2,
 /// D10, RS12).
-pub(super) fn rendered_history(renderer: &dyn super::Renderer) -> String {
+pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
     let rows: Vec<Value> = serde_json::from_str(HISTORY).expect("history.json");
     let mut out = String::new();
     for row in &rows {
@@ -655,44 +559,35 @@ pub(super) fn rendered_history(renderer: &dyn super::Renderer) -> String {
         let id = row.get("id").map_or_else(String::new, Value::to_string);
         let role = row.get("role").and_then(Value::as_str).unwrap_or("");
         out.push_str(&format!("== row {id} {role} ==\n"));
-        out.push_str(&renderer.render(row["content"].as_str().unwrap_or("")));
+        // a user row stays byte for byte (owner, 2026-12-03); any other through the renderer
+        let text = row["content"].as_str().unwrap_or("");
+        out.push_str(&if role == "user" { user_row(renderer.name(), text) } else { renderer.render(text) });
         out.push('\n');
     }
     out
 }
 
-/// The SHA-256 of the shipped rule file's bytes, in hex.
-pub(super) fn rules_digest() -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(super::rules::RULES_JSON.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+/// The fingerprint of the dialect layer (ids, parsers, template bytes), in hex: what a
+/// recorded prefix is valid for.
+pub(super) fn fingerprint() -> String {
+    crate::dialect::fingerprint().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A recorded prefix file: the `rev` and the rule file digest of its header, and the
-/// body below the header.
-pub(super) fn recorded(file: &str) -> (u32, String, &str) {
-    let mut rev = None;
-    let mut digest = None;
+/// A recorded prefix file: the dialect fingerprint of its header, and the body below the
+/// header.
+pub(super) fn recorded(file: &str) -> (String, &str) {
+    let mut fp = None;
     let mut at = 0usize;
     for line in file.split_inclusive('\n') {
         let Some(h) = line.strip_prefix("# ") else {
             break;
         };
         at += line.len();
-        let h = h.trim_end();
-        if let Some(v) = h.strip_prefix("rev: ") {
-            rev = v.parse().ok();
-        } else if let Some(v) = h.strip_prefix("rules_sha256: ") {
-            digest = Some(v.to_string());
+        if let Some(v) = h.trim_end().strip_prefix("fingerprint: ") {
+            fp = Some(v.to_string());
         }
     }
-    (
-        rev.expect("a `# rev:` line"),
-        digest.expect("a `# rules_sha256:` line"),
-        &file[at..],
-    )
+    (fp.expect("a `# fingerprint:` line"), &file[at..])
 }
 
 /// The commit a recording names: `FANTASTIC_RECORD_COMMIT` (a checkout with no `.git`,
@@ -713,55 +608,53 @@ fn record_commit() -> String {
         )
 }
 
-/// Writes `res/test/prefix_d.txt` from `history.json`, in a process of
-/// its own. Run by hand, only when an adapter's `rev()` or the rule file changes:
+/// Writes `res/test/prefix_d.txt` from `history.json`, in a process of its own. Run by
+/// hand, only when the dialect layer or a text changes:
 /// `cargo test -p fantastic-ai-core model_format::tests_determinism::record_prefix -- --ignored`.
 #[test]
 #[ignore = "records the prefix fixtures; run by hand (section 3, Fixtures)"]
 fn record_prefix() {
     let commit = record_commit();
-    let (kind, file) = ("default", "prefix_d.txt");
-    let e = super::of(kind);
+    let (kind, file) = ("json", "prefix_d.txt");
     let text = format!(
         "# recorded by model_format::tests_determinism::record_prefix (#766): \
-         res/test/history.json, each row's stored text through the adapter\n\
-         # adapter: {kind}\n# rev: {}\n# rules_sha256: {}\n# commit: {commit}\n{}",
-        e.calls.rev(),
-        rules_digest(),
-        rendered_history(e.calls),
+         res/test/history.json, each row's stored text through the dialect\n\
+         # dialect: {kind}\n# fingerprint: {}\n# commit: {commit}\n{}",
+        fingerprint(),
+        rendered_history(&Tags),
     );
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/model_format/res/test")
         .join(file);
     std::fs::write(&path, &text).expect("the prefix file is written");
-    let (rev, digest, body) = recorded(&text);
-    assert_eq!(
-        (rev, digest.as_str()),
-        (e.calls.rev(), rules_digest().as_str())
-    );
-    assert_eq!(body, rendered_history(e.calls));
+    let (fp, body) = recorded(&text);
+    assert_eq!(fp, fingerprint());
+    assert_eq!(body, rendered_history(&Tags));
 }
 
 // ─── D1-D8, D10-D12 (W11) ────────────────────────────────────────────────────
 
-use super::cache::{epoch_of, RenderCache};
-use super::default::Tags;
-use super::native::QWEN;
-use super::tests_cache::{plain, run, Opts};
-use super::{Out, Reader, Renderer};
+use super::cache::RenderCache;
+use super::tests_cache::{plain, run, Opts, Renderer, Tags, QWEN};
 use crate::think::{THINK_CLOSE, THINK_OPEN};
-use crate::tool_parse::render_call;
+use crate::tests::call_text as render_call;
 use serde_json::Map;
 
 /// The variable that names the file a child writes.
 const CHILD_OUTPUT: &str = "FANTASTIC_D_CHILD_OUTPUT";
 
-/// Every registered adapter: `(renderer, reader)`.
-fn adapters() -> Vec<(&'static dyn Renderer, &'static dyn Reader)> {
-    super::REGISTRY
-        .iter()
-        .map(|e| (e.calls, e.reader))
-        .collect()
+/// Every declared dialect, as a test renders with it.
+struct Of(&'static super::Decl);
+
+impl Renderer for Of {
+    fn decl(&self) -> &'static super::Decl {
+        self.0
+    }
+}
+
+/// Every declared dialect: `(renderer, its declaration)`.
+fn adapters() -> Vec<(Of, &'static super::Decl)> {
+    crate::dialect::ids().into_iter().map(|id| (Of(super::of(id)), super::of(id))).collect()
 }
 
 /// Whether this system has the time zone `tz` (its zoneinfo file).
@@ -809,35 +702,69 @@ fn d10_envs() -> Vec<Env> {
         .collect()
 }
 
-/// The internal text `reader` gives back for `pieces` fed in order: its texts and calls.
-/// `Err`: a `Bad` or an `Open` came out.
-fn read_pieces(reader: &dyn Reader, pieces: &[&str]) -> Result<String, String> {
-    let mut o = reader.outbound();
-    let mut outs = Vec::new();
-    for p in pieces {
-        outs.extend(o.feed(p));
+/// The stored text `decl` gives back for the rendered answer `rendered`: its texts and
+/// calls in our form. `Err`: the answer was refused or cut.
+fn read_whole(decl: &'static super::Decl, rendered: &str) -> Result<String, String> {
+    let r = super::read::read(rendered, decl);
+    match (r.bad, r.open) {
+        (Some(bad), _) => Err(bad),
+        (None, true) => Err("open".to_string()),
+        (None, false) => Ok(r.text),
     }
-    outs.extend(o.finish());
-    let mut text = String::new();
-    for x in outs {
-        match x {
-            Out::Text(t) | Out::Call { text: t } => text.push_str(&t),
-            other => return Err(format!("{other:?}")),
-        }
-    }
-    Ok(text)
 }
 
-/// `text` rendered by `r` and read back by `reader` in one delta: the internal text.
-fn round_trip(r: &dyn Renderer, reader: &dyn Reader, text: &str) -> String {
+/// `text` rendered by `r` and read back by its dialect: the stored text.
+fn round_trip(r: &Of, decl: &'static super::Decl, text: &str) -> String {
     let rendered = r.render(text);
-    read_pieces(reader, &[&rendered])
-        .unwrap_or_else(|e| panic!("{}: {e} reading {rendered:?}", r.name()))
+    read_whole(decl, &rendered).unwrap_or_else(|e| panic!("{}: {e} reading {rendered:?}", r.name()))
+}
+
+/// Whether `got` (read back) is `want` as stored: byte for byte for our own form; for a
+/// native dialect the same calls and the same prose, the calls written after the prose
+/// and the white space between them as the layer writes it.
+fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
+    if decl.name() == super::DEFAULT {
+        return got == want;
+    }
+    let calls = |t: &str| -> Vec<crate::dialect::Call> {
+        crate::dialect::scan(t).into_iter().filter_map(|f| match f.body {
+            crate::dialect::Body::Call(c) => Some(c),
+            _ => None,
+        }).collect()
+    };
+    let prose = |t: &str| -> String {
+        crate::dialect::split(t)
+            .into_iter()
+            .filter_map(|s| match s {
+                crate::dialect::Seg::Text(x) => Some(x.split_whitespace().collect::<Vec<_>>().join(" ")),
+                crate::dialect::Seg::Calls(..) => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            // the stored thinking is trimmed: white space just inside its tags is no part of it
+            .replace("<think> ", "<think>")
+            .replace(" </think>", "</think>")
+            // and a thought of white space only is none
+            .replace("<think></think>", "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    calls(got) == calls(want) && prose(got) == prose(want)
+}
+
+/// Whether a call of `text` carries `body` as its payload's `bytes`.
+fn calls_body_kept(text: &str, body: &str) -> bool {
+    crate::tool_parse::calls_of(text).iter().any(|c| c.arguments["payload"]["bytes"] == json!(body))
 }
 
 /// A send in the internal form.
 fn send_call(args: Value) -> String {
-    render_call("send", args.as_object().expect("an object"))
+    // the flat shape: `target_id` and `title` beside `payload` are the routing
+    super::tests_cache::call_of("send", args)
 }
 
 /// The rows of `res/test/history.json` with string content, as a pass's view carries
@@ -866,7 +793,7 @@ fn repeated_passes() {
         let h: Box<dyn Renderer> = Box::new(QWEN);
         assert_eq!(rendered_history(&*d), first_d, "D, round {round}");
         assert_eq!(rendered_history(&*h), first_h, "H, round {round}");
-        assert_eq!(rendered_history(super::of("qwen").calls), first_h);
+        assert_eq!(rendered_history(&Of(super::of("qwen3"))), first_h);
     }
 }
 
@@ -906,7 +833,7 @@ fn other_process_same_bytes() {
     let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| {
         panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
     });
-    assert_eq!(recorded(&text).2, body.as_str(), "{file}");
+    assert_eq!(recorded(&text).1, body.as_str(), "{file}");
     // 8 threads, each looking its rows up in a map under its own hash seed
     let handles: Vec<_> = (0..8)
         .map(|_| {
@@ -929,7 +856,9 @@ fn other_process_same_bytes() {
                         }
                         let role = row.get("role").and_then(Value::as_str).unwrap_or("");
                         text.push_str(&format!("== row {id} {role} ==\n"));
-                        text.push_str(&r.render(row["content"].as_str().unwrap_or("")));
+                        // a user row stays byte for byte, as `rendered_history` writes it
+                        let t = row["content"].as_str().unwrap_or("");
+                        text.push_str(&if role == "user" { user_row(r.name(), t) } else { r.render(t) });
                         text.push('\n');
                     }
                     out.push((name, text));
@@ -959,15 +888,23 @@ fn key_order() {
     let b = &send_call(json!({"target_id": "notes",
         "payload": {"path": "a.md", "type": "write", "bytes": "x"}}));
     let (ha, hb) = (QWEN.render(a), QWEN.render(b));
-    assert_ne!(ha, hb, "each stored order is its own source");
+    assert_ne!(a, b, "each stored order is its own source");
+    assert_ne!(ha, hb, "and its own render");
     for _ in 0..10 {
         assert_eq!(QWEN.render(a), ha);
         assert_eq!(QWEN.render(b), hb);
     }
     // routing stored in another order than `ROUTING` is shown as stored
-    let routed = "<call name=\"send\"><routing><title>T</title><reply_to>self</reply_to>\
-                  <target_id>notes</target_id></routing><payload><type>read</type></payload></call>";
-    assert_eq!(QWEN.render(routed), routed);
+    let routed = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"title\":\"T\",\"reply_to\":\"self\",\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
+    assert_eq!(Tags.render(routed), routed, "our form shows it as stored");
+    let shown = QWEN.render(routed);
+    assert_eq!(shown, QWEN.render(routed));
+    let back = read_whole(QWEN.decl(), &shown).expect("reads back");
+    assert_eq!(
+        crate::tool_parse::calls_of(&back)[0].arguments.get("target_id"),
+        Some(&json!("notes")),
+        "{back}"
+    );
     // 1 000 payloads of 16 keys, each in its own seeded order, on 8 threads
     let mut g = Seeded::new(0x0766_D3D3);
     let texts: Vec<String> = (0..1000)
@@ -1018,12 +955,11 @@ fn whitespace_kept() {
     let body = "a\r\n\tb  \n\n";
     let call = send_call(json!({"target_id": "notes", "title": "  назва\t ",
         "payload": {"type": "write", "path": " a.md ", "bytes": body}}));
-    let block = format!("<bytes>{body}</bytes>");
     for tail in ["", "\n", "\n\n\n", "\r\n"] {
         for (r, reader) in adapters() {
             let p = format!("{prose}{tail}");
             assert_eq!(r.render(&p), p, "{}: prose {tail:?}", r.name());
-            assert_eq!(round_trip(r, reader, &p), p, "{}: prose {tail:?}", r.name());
+            assert!(same_reading(reader, &round_trip(&r, reader, &p), &p), "{}: prose {tail:?}", r.name());
             let text = format!("{prose}\n{call}{tail}");
             let rendered = r.render(&text);
             assert_eq!(r.render(&text), rendered, "{}: twice {tail:?}", r.name());
@@ -1033,14 +969,13 @@ fn whitespace_kept() {
                 r.name()
             );
             assert!(rendered.ends_with(tail), "{}: {rendered:?}", r.name());
-            assert!(rendered.contains(body), "{}: the body's bytes", r.name());
-            let back = round_trip(r, reader, &text);
+            let back = round_trip(&r, reader, &text);
             assert!(
-                back.contains(&block),
+                calls_body_kept(&back, body),
                 "{}: the body's bytes back {back:?}",
                 r.name()
             );
-            assert_eq!(back, text, "{}: {tail:?}", r.name());
+            assert!(same_reading(reader, &back, &text), "{}: {tail:?}", r.name());
         }
     }
 }
@@ -1064,10 +999,11 @@ fn unicode_not_normalised() {
             let rendered = r.render(&text);
             assert!(
                 rendered.starts_with(&format!("{form} {extra}\n")),
-                "{}",
+                "{}: {rendered:?}",
                 r.name()
             );
-            assert_eq!(round_trip(r, reader, &text), text, "{}: {form:?}", r.name());
+            let back = round_trip(&r, reader, &text);
+            assert!(same_reading(reader, &back, &text), "{}: {form:?}\n got  {back:?}\n want {text:?}", r.name());
         }
     }
     let (a, b) = (format!("{nfc}\n"), format!("{nfd}\n"));
@@ -1111,16 +1047,16 @@ fn ids_copied_and_attributes_not_mapped() {
         super::map::canonical(&shown(&b)),
         "the offset is not part of the source"
     );
-    for d in super::REGISTRY {
+    for (_, d) in adapters() {
         let (ma, mb) = (
             super::map::message(d, "ai", &shown(&a)),
             super::map::message(d, "ai", &shown(&b)),
         );
-        assert_eq!(ma, mb, "{}: one text", d.name);
+        assert_eq!(ma, mb, "{}: one text", d.name());
         assert!(
             !opens_with_a_time(ma["content"].as_str().unwrap()),
             "{}",
-            d.name
+            d.name()
         );
     }
     let src_a = content.clone();
@@ -1131,7 +1067,9 @@ fn ids_copied_and_attributes_not_mapped() {
             for needle in ["c_7f3a", "[reply to 11 ·", "[reply to 12 ·", "n42.md"] {
                 assert!(out.contains(needle), "{}: {needle} in {out}", r.name());
             }
-            for run in digit_runs(&out) {
+            // a native template numbers its calls (`functions.send:0`): only our own form
+            // adds no digit of its own
+            for run in digit_runs(&out).into_iter().filter(|_| r.decl().name() == super::DEFAULT) {
                 assert!(
                     src.contains(run),
                     "{}: {run} is not in the input: {out}",
@@ -1180,7 +1118,7 @@ const SPACES: &[&str] = &[" ", "  ", "\t", "\n", "\r\n", "\n\n", " \n"];
 const BODIES: &[&str] = &[
     "fn main() {\n    println!(\"ї й\");\n}\n",
     "</call>",
-    "<call name=\"done\"></call>",
+    "{\"name\":\"done\",\"arguments\":{}}",
     "<tool_call>",
     "</tool_call>",
     "{\"name\": \"x\", \"arguments\": {}}",
@@ -1328,49 +1266,24 @@ impl Seeded {
                 .collect(),
         )
     }
-
-    /// Up to three char boundaries of `s`, ascending.
-    fn cuts(&mut self, s: &str) -> Vec<usize> {
-        let mut at: Vec<usize> = (0..3)
-            .map(|_| self.below(s.len() + 1))
-            .map(|mut i| {
-                while !s.is_char_boundary(i) {
-                    i -= 1;
-                }
-                i
-            })
-            .collect();
-        at.sort_unstable();
-        at.dedup();
-        at
-    }
-}
-
-/// `s` cut at `at`.
-fn pieces<'a>(s: &'a str, at: &[usize]) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    for &i in at {
-        out.push(&s[from..i]);
-        from = i;
-    }
-    out.push(&s[from..]);
-    out
 }
 
 /// The seeds of D7 and D8.
 const SEEDS: std::ops::Range<u64> = 0x0766_0000..0x0766_0000 + 2000;
 
+
 // D7
 /// Every registered adapter, 2 000 seeded histories: each message rendered twice is
 /// byte-equal; the reader over a rendered answer gives back its internal text, in one
 /// delta and split at seeded offsets. A failing seed is printed.
-#[test]
-fn property_render_and_round_trip() {
+fn property_render_and_round_trip(only: &str) {
     for seed in SEEDS {
         let mut g = Seeded::new(seed);
         let History(msgs) = g.history();
         for (r, reader) in adapters() {
+            if r.name() != only {
+                continue;
+            }
             for (i, (role, text)) in msgs.iter().enumerate() {
                 let once = r.render(text);
                 assert_eq!(
@@ -1382,21 +1295,12 @@ fn property_render_and_round_trip() {
                 if *role != "assistant" {
                     continue;
                 }
-                let whole = read_pieces(reader, &[&once]).unwrap_or_else(|e| {
+                let whole = read_whole(reader, &once).unwrap_or_else(|e| {
                     panic!("seed {seed:#x}, {}: message {i}: {e}\n{once}", r.name())
                 });
-                assert_eq!(&whole, text, "seed {seed:#x}, {}: message {i}", r.name());
-                let at = g.cuts(&once);
-                let split = read_pieces(reader, &pieces(&once, &at)).unwrap_or_else(|e| {
-                    panic!(
-                        "seed {seed:#x}, {}: message {i} cut at {at:?}: {e}",
-                        r.name()
-                    )
-                });
-                assert_eq!(
-                    &split,
-                    text,
-                    "seed {seed:#x}, {}: message {i} cut at {at:?}",
+                assert!(
+                    same_reading(reader, &whole, text),
+                    "seed {seed:#x}, {}: message {i}\n got  {whole:?}\n want {text:?}",
                     r.name()
                 );
             }
@@ -1420,14 +1324,16 @@ fn as_view(h: &History) -> Vec<Value> {
 // D8
 /// The D7 histories through the cache, cold, warm, after an eviction and after an epoch
 /// reset: every view is byte-equal to the uncached render.
-#[test]
-fn property_cache_equals_plain() {
-    let other = epoch_of(b"[other rules]", &[super::of("qwen")]);
+fn property_cache_equals_plain(only: &str) {
+    let other: super::cache::Hash = [3; 32];
     for seed in SEEDS {
         let mut g = Seeded::new(seed);
         let m = as_view(&g.history());
         for (r, _) in adapters() {
-            let want = plain(r, &m);
+            if r.name() != only {
+                continue;
+            }
+            let want = plain(&r, &m);
             let c = <RenderCache>::new();
             let passes = [
                 ("cold", Opts::default()),
@@ -1444,7 +1350,7 @@ fn property_cache_equals_plain() {
             ];
             for (what, o) in passes {
                 assert_eq!(
-                    run(&c, r, &m, &o).messages,
+                    run(&c, &r, &m, &o).messages,
                     want,
                     "seed {seed:#x}, {}: {what}",
                     r.name()
@@ -1758,4 +1664,32 @@ async fn dst_rows_keep_own_offset() {
             Some(&file),
         );
     }
+}
+
+/// D7 and D8 ONE TEST PER DIALECT, so cargo runs them side by side.
+macro_rules! per_dialect {
+    ($($id:ident),* $(,)?) => {
+        mod property_render_and_round_trip {
+            $(#[test] fn $id() { super::property_render_and_round_trip(stringify!($id)); })*
+        }
+        mod property_cache_equals_plain {
+            $(#[test] fn $id() { super::property_cache_equals_plain(stringify!($id)); })*
+        }
+        /// Every declared dialect has its pair of property tests.
+        #[test]
+        fn property_tests_cover_every_dialect() {
+            let mut listed = vec![$(stringify!($id)),*];
+            let mut declared = crate::dialect::ids();
+            listed.sort_unstable();
+            declared.sort_unstable();
+            assert_eq!(listed, declared);
+        }
+    };
+}
+per_dialect!(json, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
+
+/// A user row as the map writes it for the dialect `id`: as stored, its top-level calls of
+/// our form neutralised for a mapped dialect.
+fn user_row(id: &str, text: &str) -> String {
+    if id == crate::dialect::DEFAULT_ID { text.to_string() } else { super::map::neutralized(text) }
 }

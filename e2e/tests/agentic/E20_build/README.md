@@ -61,5 +61,5 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 The scripted validation costs no model passes:
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --only-free
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --no-model
 ```

@@ -12,7 +12,7 @@
 //
 // RAW ONLY. The session is built with NO tools and asked for plain text: never
 // FM's Tool protocol, never guided generation (`@Generable`). The caller's
-// `ai_core` teaches the `<call>` grammar in the instructions and parses it out
+// `ai_core` teaches the call form in the instructions and reads it out
 // of the text, exactly as for the ollama / vllm / responses backends.
 //
 // NO FALLBACKS. An unavailable model is a refusal naming the reason; nothing is

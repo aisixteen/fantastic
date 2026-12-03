@@ -25,6 +25,7 @@
 use fantastic_e2e::agentic::build::{self, BuildOpts, Scores};
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::docs::{self, DocsOpts};
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::agentic::plan::{self, PlanOpts};
 use fantastic_e2e::ai::backends::Backend;
 use fantastic_e2e::ai::proxy::Limits;
@@ -44,21 +45,9 @@ const MODEL: &str = "mock-scripted";
 /// speed outruns the kernel's own scheduling.
 const PACE: Duration = Duration::from_millis(300);
 
-/// One element of a call's payload the way the kernel's grammar reads it: a list is one tag of
-/// `<item>`s, a map nests, `bytes` is verbatim.
-fn field(name: &str, v: &Value) -> String {
-    match v {
-        Value::Object(m) => format!("<{name}>{}</{name}>", m.iter().map(|(k, x)| field(k, x)).collect::<String>()),
-        Value::Array(a) => format!("<{name}>{}</{name}>", a.iter().map(|x| field("item", x)).collect::<String>()),
-        Value::String(s) => format!("<{name}>{s}</{name}>"),
-        other => format!("<{name}>{other}</{name}>"),
-    }
-}
-
-/// `<call name="send">` to `target` carrying `payload`.
+/// A `send` to `target` carrying `payload`: pure JSON, `bytes` an escaped string.
 fn send(target: &str, payload: &Value) -> String {
-    let inner: String = payload.as_object().into_iter().flatten().map(|(k, v)| field(k, v)).collect();
-    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{inner}</payload>\n</call>")
+    send_text(target, payload)
 }
 
 /// The scripted model: pass `n` (0-based) answers `script[n]`, then `done`.

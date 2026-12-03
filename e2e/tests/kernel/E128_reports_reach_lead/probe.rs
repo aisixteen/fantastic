@@ -19,6 +19,7 @@
 //! (`[from w<n> · msg …]`); every lead pass after the kick reads a report for the
 //! first time; the lead ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{content_text, idle};
 use fantastic_e2e::lines::{all, call};
@@ -39,7 +40,7 @@ pub const PROBE: Probe = Probe { id: "reports_reach_lead", endpoints: &[], roste
 
 const LEAD: &str = "lead";
 const WORKERS: [&str; 3] = ["w1", "w2", "w3"];
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn ts_head() -> Regex {
     Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("regex")
@@ -128,10 +129,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
         work_m[i].set_responder(move |req| {
             let task = format!("TASK-{tok}");
             if users(req).iter().any(|u| u.contains(&task)) && !answered.swap(true, Ordering::SeqCst) {
-                return Some(format!(
-                    "<call name=\"send\"><routing><target_id>{LEAD}</target_id></routing><payload><type>send</type><text>{}</text></payload></call>{DONE}",
-                    report(&tok, &wname)
-                ));
+                return Some(format!("{}{DONE}", send_text(LEAD, &json!({"type": "send", "text": report(&tok, &wname)}))));
             }
             Some(DONE.to_string())
         });

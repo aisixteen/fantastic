@@ -51,7 +51,7 @@ const P: Pure = {
   textsOf: (r) => new Map(Object.entries(plain(Object.fromEntries(raw.textsOf(r)))).map(([k, v]) => [Number(k), v])),
 };
 
-const call = (verb: string, target = "files"): string => `<call name="c"><routing><target_id>${target}</target_id></routing><payload><type>${verb}</type></payload></call>`;
+const call = (verb: string, target = "files"): string => `${JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type: verb } } })}`;
 const reply = (verb: string, target = "files"): string => `[reply to 7 · ${target} ${verb}]\n{"ok":true}`;
 
 test("consecutive tool rows fold into ONE group row: N tool calls · verbs", () => {
@@ -99,9 +99,15 @@ test("a thinking row folds: the thought comes before its answer", () => {
   assert.deepEqual([out[1]!["text"], out[1]!["cut"]], ["a deep thought", 3]);
 });
 
-test("inline <think> and complete <call> blocks never reach the bubble", () => {
+test("inline <think> and complete call objects never reach the bubble", () => {
   const out = P.shapeRows([{ id: 1, role: "assistant", head: "<think>hm</think>The answer. " + call("list") }]);
   assert.equal(out[0]!["text"], "The answer.");
+});
+
+test("a call ends at its own closing brace: braces inside a file's text neither cut the call nor leak into the bubble", () => {
+  const withText = `${JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "write", bytes: "a } b {\"name\":\"done\"}" } } })}`;
+  const out = P.shapeRows([{ id: 1, role: "assistant", head: "Saved. " + withText }]);
+  assert.equal(out[0]!["text"], "Saved.");
 });
 
 test("embed rows make name cards; an unembed takes the card out; reports repeat as one ×N row", () => {
@@ -231,7 +237,7 @@ test("one row with several calls is several entries of ONE run; a cut-off call h
     { id: 1, role: "assistant", head: two },
     { id: 2, role: "user", head: reply("list") },
     { id: 3, role: "user", head: reply("read") },
-    { id: 4, role: "assistant", head: `<call name="c"><routing><target_id>files</target_id></routing><payload><type>wri` },
+    { id: 4, role: "assistant", head: `{"name":"send","arguments":{"routing":{"target_id":"files"},"payload":{"type":"wri` },
   ]);
   assert.deepEqual(out.map((x) => x["kind"]), ["tools"]);
   const g = out[0] as unknown as { calls: { verb: string; reply: string | null }[] };
@@ -245,7 +251,7 @@ test("calls written with words are a run after the bubble; one reply row answers
   const out = P.shapeRows([
     { id: 1, role: "assistant", head: "Listing now. " + call("list") + call("read") },
     { id: 2, role: "user", head: reply("list") + " " + reply("read") },
-    { id: 3, role: "assistant", head: "All back. " + '<call name="done"></call>' },
+    { id: 3, role: "assistant", head: "All back. " + '{"name":"done","arguments":{}}' },
   ]);
   assert.deepEqual(out.map((x) => x["kind"]), ["msg", "tools", "msg"]);
   assert.deepEqual([out[0]!["text"], out[2]!["text"]], ["Listing now.", "All back."]);
@@ -256,8 +262,8 @@ test("calls written with words are a run after the bubble; one reply row answers
 });
 
 test("the person's answer to an inquiry shows as the answer, not as the reply tag", () => {
-  const out = P.shapeRows([{ id: 1, role: "user", head: "[from user] [reply to 1512 · user inquiry] <answer>red</answer> <request_id></request_id>" }]);
+  const out = P.shapeRows([{ id: 1, role: "user", head: '[from user] [reply to 1512 · user inquiry] {"answer":"red","request_id":""}' }]);
   assert.deepEqual([out[0]!["kind"], out[0]!["role"], out[0]!["text"]], ["msg", "user", "red"]);
-  const cut = P.shapeRows([{ id: 2, role: "user", head: "[from user] [reply to 9 · user inquiry] <answer>a long answer cut" }]);
+  const cut = P.shapeRows([{ id: 2, role: "user", head: '[from user] [reply to 9 · user inquiry] {"answer":"a long answer cut' }]);
   assert.equal(cut[0]!["text"], "a long answer cut");
 });

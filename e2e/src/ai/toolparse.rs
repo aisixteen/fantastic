@@ -1,41 +1,25 @@
-//! TOOL-CALL PARSING, as the kernel reads a model's text — a port of
-//! `ai_core/tool_parse.py` (the harness never links the product; a test's own reader
-//! of "what the model called" must agree with the dispatcher, so it carries the same
-//! grammar and is checked against the same shapes).
+//! TOOL-CALL READING, as the kernel reads a model's text: the harness never links the
+//! product, and a test's own reader of "what the model called" must agree with the
+//! dispatcher, so it carries the same shape and is checked against the same cases.
 //!
-//! The grammar is tag-delimited, args INLINE, no JSON anywhere:
+//! A call is PURE JSON in our form, `{json}`:
 //!
 //! ```text
-//! <call name="send"><routing><target_id>notes</target_id></routing>
-//! <payload><type>patch</type><bytes>…verbatim, ends at the first closer…</bytes></payload></call>
+//! {"name":"send","arguments":{"routing":{"target_id":"notes"},
+//!   "payload":{"type":"write","path":"a.txt","bytes":"file text, escaped"}}}
 //! ```
 //!
-//! `bytes` is VERBATIM (held here as the text it is). An element with child elements
-//! is a map, children all named `item` a list, text the TEXT AS WRITTEN (the kernel's
-//! reader never types a value: `<to>42</to>` is the recipient "42"). Nothing is repaired: a call that does not parse is a
-//! [`Malformed`] with its fault named.
+//! File text rides INSIDE the JSON as an escaped string. A value keeps the JSON type it
+//! was written with. Nothing is repaired: a call that does not parse is a [`Malformed`]
+//! with its fault named.
 
-use super::grammar::{self, BYTES_CLOSE, BYTES_OPEN, CLOSE, OPEN};
-use regex::Regex;
-use serde_json::{Map, Value};
-use std::sync::OnceLock;
+use super::grammar::{self, Found};
+use serde_json::{json, Map, Value};
 
 /// The tools; any other `name` is refused with the shape.
-pub const TOOLS: [&str; 4] = ["send", "done", "await", "inquiry_answer"];
-const ROUTING_TAG: &str = "routing";
-const PAYLOAD_TAG: &str = "payload";
-/// Call-level fields of a `send`; everything else in the call is the payload.
+pub const TOOLS: [&str; 6] = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+/// Call-level fields of a `send`: they ride in `routing`; everything else is the payload.
 pub const ROUTING: [&str; 8] = ["target_id", "to", "re", "reply_to", "title", "timeout", "retries", "id"];
-
-fn head_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"(?s)^\s*name\s*=\s*"([A-Za-z_]\w*)"\s*>"#).expect("the head regex"))
-}
-
-fn tag_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"<([A-Za-z_$][\w$.\-]*)>").expect("the element regex"))
-}
 
 /// A call-shaped block that does not parse: the fault, named for the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +34,9 @@ impl std::fmt::Display for Malformed {
 /// One parsed call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    /// The tool: `send`, `done`, `await`, `inquiry_answer`.
+    /// The tool: `send`, `done`, `inquiry_answer`, ….
     pub name: String,
-    /// A `send`: `target_id`/`to`/`re`/… and `payload`; other tools: the children.
+    /// A `send`: `target_id`/`to`/`re`/… and `payload`, flat; other tools: the arguments.
     pub arguments: Value,
 }
 
@@ -60,363 +44,155 @@ fn mal<T>(s: impl Into<String>) -> Result<T, Malformed> {
     Err(Malformed(s.into()))
 }
 
-fn head40(s: &str) -> String {
-    s.trim().chars().take(40).collect()
-}
-
-/// `(name, raw)` of every child element of `body`, in order. Text between elements
-/// must be whitespace; `bytes` runs verbatim to its first closer.
-fn elements(body: &str) -> Result<Vec<(String, String)>, Malformed> {
-    let mut out = Vec::new();
-    let mut pos = 0;
-    let tail;
-    loop {
-        let Some(c) = tag_re().captures_at(body, pos) else {
-            tail = &body[pos..];
-            break;
-        };
-        let m = c.get(0).expect("whole match");
-        let between = &body[pos..m.start()];
-        if !between.trim().is_empty() {
-            return mal(format!(
-                "text outside a tag (`{}`) — every argument is its own `<name>…</name>` element",
-                head40(between)
-            ));
-        }
-        let name = c[1].to_string();
-        let closer = format!("</{name}>");
-        if name == "bytes" {
-            let Some(e) = body[m.end()..].find(&closer) else {
-                return mal("`<bytes>` opened and never closed — close the document with `</bytes>`, then the call with `</call>`");
-            };
-            out.push((name, body[m.end()..m.end() + e].to_string()));
-            pos = m.end() + e + closer.len();
-            continue;
-        }
-        let Some(end) = matching_close(body, &name, m.end()) else {
-            return mal(format!("`<{name}>` opened and never closed with `{closer}`"));
-        };
-        out.push((name, body[m.end()..end].to_string()));
-        pos = end + closer.len();
-    }
-    if !tail.trim().is_empty() {
-        return mal(format!(
-            "text after the last tag (`{}`) — every argument is its own `<name>…</name>` element",
-            head40(tail)
-        ));
-    }
-    Ok(out)
-}
-
-/// The closer of `<name>` opened just before `start`, honouring nesting of the SAME
-/// name and skipping `<bytes>` values inside.
-fn matching_close(body: &str, name: &str, start: usize) -> Option<usize> {
-    let (opener, closer) = (format!("<{name}>"), format!("</{name}>"));
-    let (mut depth, mut i) = (1usize, start);
-    while depth > 0 {
-        let c = body[i..].find(&closer).map(|p| i + p)?;
-        let o = body[i..].find(&opener).map(|p| i + p);
-        let b = body[i..].find(BYTES_OPEN).map(|p| i + p);
-        let nxt = [Some(c), o, b].into_iter().flatten().min()?;
-        if Some(nxt) == b {
-            let e = body[nxt + BYTES_OPEN.len()..].find(BYTES_CLOSE)?;
-            i = nxt + BYTES_OPEN.len() + e + BYTES_CLOSE.len();
-        } else if Some(nxt) == o {
-            depth += 1;
-            i = nxt + opener.len();
-        } else {
-            depth -= 1;
-            if depth == 0 {
-                return Some(c);
-            }
-            i = c + closer.len();
-        }
-    }
-    None
-}
-
-fn value(name: &str, raw: &str) -> Result<Value, Malformed> {
-    if name == "bytes" {
-        return Ok(Value::String(raw.to_string()));
-    }
-    if tag_re().find(raw).is_none() || !raw.trim().starts_with('<') {
-        return Ok(Value::String(raw.trim().to_string()));
-    }
-    let kids = elements(raw)?;
-    if kids.is_empty() {
-        return Ok(Value::String(raw.trim().to_string()));
-    }
-    if kids.iter().all(|(k, _)| k == "item") {
-        let mut v = Vec::new();
-        for (k, r) in &kids {
-            v.push(value(k, r)?);
-        }
-        return Ok(Value::Array(v));
-    }
-    let mut out = Map::new();
-    for (k, r) in &kids {
-        if out.contains_key(k) {
-            return mal(format!(
-                "duplicate `<{k}>` — a list is one tag whose children are all `<item>`: `<{k}><item>…</item><item>…</item></{k}>`"
-            ));
-        }
-        out.insert(k.clone(), value(k, r)?);
-    }
-    Ok(Value::Object(out))
-}
-
-fn recipients(to: Value) -> Option<Vec<Value>> {
-    let list: Vec<Value> = match to {
-        Value::String(s) if !s.trim().is_empty() => vec![Value::String(s.trim().to_string())],
-        Value::Array(a) => a
-            .iter()
-            .map(|t| text_of(t).trim().to_string())
-            .filter(|t| !t.is_empty())
-            .map(Value::String)
-            .collect(),
-        _ => return None,
-    };
-    (!list.is_empty()).then_some(list)
-}
-
-fn text_of(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        other => other.to_string(),
-    }
-}
-
 fn nonblank(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// The routing half of a call: `target_id`, `to`, then the call-level names, then the
-/// payload — the one shape both forms end in.
-fn assemble(mut routing: Map<String, Value>, payload: Value, who: &str) -> Result<Call, Malformed> {
-    let target = routing.shift_remove("target_id");
-    let to = routing.shift_remove("to").and_then(recipients);
-    if nonblank(target.as_ref()).is_none() && to.is_none() {
-        return mal(who.to_string());
-    }
-    let mut args = Map::new();
-    if let Some(t) = nonblank(target.as_ref()) {
-        args.insert("target_id".into(), Value::String(t));
-    }
-    if let Some(to) = to {
-        args.insert("to".into(), Value::Array(to));
-    }
-    for key in &ROUTING[2..] {
-        if let Some(v) = routing.shift_remove(*key) {
-            args.insert((*key).to_string(), v);
-        }
-    }
-    args.insert("payload".into(), payload);
-    Ok(Call { name: "send".into(), arguments: Value::Object(args) })
+/// `to` as the kernel reads it: a non-blank text is a one-element list, a list keeps its
+/// non-blank members as text.
+fn recipients(to: Value) -> Option<Vec<Value>> {
+    let text = |v: &Value| match v {
+        Value::String(s) => s.trim().to_string(),
+        other => other.to_string(),
+    };
+    let list: Vec<Value> = match to {
+        Value::Array(a) => a.iter().map(text).filter(|s| !s.is_empty()).map(Value::String).collect(),
+        Value::Null => vec![],
+        other => Some(text(&other)).filter(|s| !s.is_empty()).map(Value::String).into_iter().collect(),
+    };
+    (!list.is_empty()).then_some(list)
 }
 
-/// Parse the text between `<call` and `</call>`. `Ok(None)` for a block that is not a
-/// call at all (no `name="…">` head); `Err` for a call-shaped one that does not parse.
+/// A call's JSON as the harness's [`Call`]: a `send`'s `routing` lifted flat beside its
+/// `payload`.
 ///
 /// # Errors
 /// [`Malformed`], with the fault named.
-pub fn parse_call(block: &str) -> Result<Option<Call>, Malformed> {
-    let Some(m) = head_re().captures(block) else {
-        let head = block.split('>').next().unwrap_or("").trim();
-        if !head.starts_with("name=") {
-            return Ok(None);
-        }
-        return mal("the call head must be exactly `name=\"<tool>\"` — nothing else before `>`");
+pub fn call_of(v: &Value) -> Result<Call, Malformed> {
+    let Some(name) = v.get("name").and_then(Value::as_str) else {
+        return mal("a call names no tool: it is {\"name\": …, \"arguments\": …}");
     };
-    let name = m[1].to_string();
-    if !TOOLS.contains(&name.as_str()) {
+    if !TOOLS.contains(&name) {
         return mal(format!(
-            "`{name}` is not a tool — the tools are {}. A VERB goes in `<type>`: `<call name=\"send\"><routing><target_id>…</target_id></routing><payload><type>{name}</type></payload></call>`",
+            "`{name}` is not a tool — the tools are {}. A VERB goes in `payload.type` of a `send`",
             TOOLS.join(", ")
         ));
     }
-    let body = &block[m.get(0).expect("whole match").end()..];
-    let mut fields = Map::new();
-    for (k, v) in elements(body)? {
-        if fields.contains_key(&k) {
-            return mal(format!(
-                "duplicate `<{k}>` — a list is one tag whose children are all `<item>`: `<{k}><item>…</item><item>…</item></{k}>`"
-            ));
-        }
-        let val = value(&k, &v)?;
-        fields.insert(k, val);
-    }
+    let args = match v.get("arguments") {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => return mal("`arguments` is an object"),
+    };
     if name != "send" {
-        return Ok(Some(Call { name, arguments: Value::Object(fields) }));
+        return Ok(Call { name: name.to_string(), arguments: Value::Object(args) });
     }
-    if fields.contains_key(ROUTING_TAG) {
-        return routed(fields).map(Some);
+    if let Some(k) = args.keys().find(|k| *k != "routing" && *k != "payload") {
+        return mal(format!("`{k}` beside `routing` — every argument of the verb goes inside `payload`"));
     }
-    let mut routing = Map::new();
-    for key in ROUTING {
-        if let Some(v) = fields.shift_remove(key) {
-            routing.insert(key.to_string(), v);
-        }
-    }
-    assemble(
-        routing,
-        Value::Object(fields),
-        "a send names its target: `<target_id>agent id</target_id>`, or several recipients as `<to><item>id</item><item>id</item></to>`",
-    )
-    .map(Some)
-}
-
-/// A `send` in the routing form: `<routing>` (the `ROUTING` names only) and
-/// `<payload>` (any content), nothing else beside them.
-fn routed(mut fields: Map<String, Value>) -> Result<Call, Malformed> {
-    let form = "a routed call is `<call name=\"send\"><routing><target_id>agent id</target_id>…</routing><payload><type>verb</type>…</payload></call>`";
-    for k in fields.keys() {
-        if k != ROUTING_TAG && k != PAYLOAD_TAG {
-            return mal(format!("`<{k}>` beside `<routing>` — every argument goes inside `<payload>`; {form}"));
-        }
-    }
-    let Some(Value::Object(routing)) = fields.shift_remove(ROUTING_TAG) else {
-        return mal(format!("`<routing>` holds tags such as `<target_id>`; {form}"));
+    let Some(Value::Object(routing)) = args.get("routing") else {
+        return mal("a send holds `routing` (an object such as {\"target_id\": \"agent id\"})");
     };
-    let payload = match fields.shift_remove(PAYLOAD_TAG) {
+    if let Some(k) = routing.keys().find(|k| !ROUTING.contains(&k.as_str())) {
+        return mal(format!(
+            "`{k}` is not a routing field — the routing fields are {}; an argument of the verb goes inside `payload`",
+            ROUTING.join(", ")
+        ));
+    }
+    let payload = match args.get("payload") {
         None => Value::Object(Map::new()),
-        Some(Value::String(s)) if s.trim().is_empty() => Value::Object(Map::new()),
-        Some(p @ Value::Object(_)) => p,
-        Some(_) => return mal(format!("`<payload>` holds the message as tags (`<type>verb</type>…`); {form}")),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => return mal("`payload` holds the message as an object (`{\"type\": \"verb\", …}`)"),
     };
-    for k in routing.keys() {
-        if !ROUTING.contains(&k.as_str()) {
-            return mal(format!(
-                "`<{k}>` is not a routing field — the routing fields are {}; an argument of the verb goes inside `<payload>`",
-                ROUTING.join(", ")
-            ));
+    let target = nonblank(routing.get("target_id"));
+    let to = routing.get("to").cloned().and_then(recipients);
+    if target.is_none() && to.is_none() {
+        return mal("a send names its target in `routing`: `target_id`, or several recipients as `to`");
+    }
+    let mut out = Map::new();
+    if let Some(t) = target {
+        out.insert("target_id".into(), Value::String(t));
+    }
+    if let Some(to) = to {
+        out.insert("to".into(), Value::Array(to));
+    }
+    for key in &ROUTING[2..] {
+        if let Some(v) = routing.get(*key) {
+            out.insert((*key).to_string(), v.clone());
         }
     }
-    assemble(
-        routing,
-        payload,
-        "a routed send names its target in `<routing>`: `<target_id>agent id</target_id>`, or several recipients as `<to><item>id</item><item>id</item></to>`",
-    )
+    out.insert("payload".into(), payload);
+    Ok(Call { name: "send".into(), arguments: Value::Object(out) })
 }
 
-/// A value in the call grammar: a map's keys are tags, a list is `<item>`s, a bool and a
-/// null the way Python prints them. What a scripted model writes its payloads with.
-#[must_use]
-pub fn xml(v: &Value) -> String {
-    match v {
-        Value::Object(m) => m.iter().map(|(k, x)| format!("<{k}>{}</{k}>", xml(x))).collect(),
-        Value::Array(a) => a.iter().map(|x| format!("<item>{}</item>", xml(x))).collect(),
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
-        Value::Null => "None".to_string(),
-        Value::Number(n) => n.to_string(),
-    }
+/// `(call | fault, closed)` of every place the call form is written, in document order.
+fn read(text: &str) -> Vec<(Result<Call, Malformed>, bool)> {
+    grammar::scan(text)
+        .into_iter()
+        .filter_map(|Found { closed, json, .. }| match json {
+            Ok(v) => Some((call_of(&v), closed)),
+            // a call cut off is not a fault: the cut marker says so
+            Err(_) if !closed => None,
+            Err(why) => Some((Err(Malformed(why)), closed)),
+        })
+        .collect()
 }
 
-/// `{name, arguments}` as the ONE grammar's text (what a signature compares, and what
-/// anything that shows a call prints).
-#[must_use]
-pub fn render_call(name: &str, arguments: &Value) -> String {
-    let mut args = arguments.as_object().cloned().unwrap_or_default();
-    if name == "send" {
-        let payload = match args.shift_remove("payload") {
-            Some(Value::Object(p)) => p,
-            _ => Map::new(),
-        };
-        let routing: Map<String, Value> =
-            ROUTING.iter().filter_map(|k| args.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
-        if payload.keys().any(|k| ROUTING.contains(&k.as_str()) || k == ROUTING_TAG) {
-            let body = render_field(ROUTING_TAG, &Value::Object(routing)) + &render_field(PAYLOAD_TAG, &Value::Object(payload));
-            return format!("<call name=\"{name}\">\n{body}</call>");
-        }
-        let mut flat = routing;
-        flat.extend(payload);
-        args = flat;
-    }
-    let body: String = args.iter().map(|(k, v)| render_field(k, v)).collect();
-    format!("<call name=\"{name}\">\n{body}</call>")
-}
-
-fn render_field(name: &str, v: &Value) -> String {
-    if name == "bytes" {
-        return format!("<bytes>{}</bytes>\n", text_of(v));
-    }
-    match v {
-        Value::Object(m) => {
-            let inner: String = m.iter().map(|(k, x)| render_field(k, x)).collect();
-            format!("<{name}>{inner}</{name}>\n")
-        }
-        Value::Array(a) => {
-            let inner: String = a.iter().map(|x| render_field("item", x)).collect();
-            format!("<{name}>{inner}</{name}>\n")
-        }
-        other => format!("<{name}>{}</{name}>\n", text_of(other)),
-    }
-}
-
-/// `(block, call | fault, terminated)` of every envelope found, in document order. A
-/// block with neither a call nor a fault is a mention in prose, stepped over.
-fn scan(text: &str) -> Vec<(Result<Call, Malformed>, bool)> {
-    let mut out = Vec::new();
-    for env in grammar::envelopes_in(text) {
-        if env.wrapper.is_some() {
-            continue; // a call inside a wrapper tag is refused, not dispatched
-        }
-        let block = &text[env.body..env.end.unwrap_or(text.len())];
-        match parse_call(block) {
-            Ok(Some(call)) => out.push((Ok(call), env.end.is_some())),
-            Ok(None) => {}
-            Err(f) => out.push((Err(f), env.end.is_some())),
-        }
-    }
-    out
-}
-
-/// Every finalized call in a complete string. A call with no closer is NOT a call:
-/// the model stopped before it closed, so nothing is dispatched.
+/// Every finalized call in a complete string. A call with no closer is NOT a call: the
+/// model stopped before it closed, so nothing is dispatched.
 #[must_use]
 pub fn extract_tool_calls(text: &str) -> Vec<Call> {
-    scan(text).into_iter().filter_map(|(c, done)| c.ok().filter(|_| done)).collect()
+    read(text).into_iter().filter_map(|(c, done)| c.ok().filter(|_| done)).collect()
 }
 
-/// The faults of the terminated envelopes that opened as a call and did not parse, in
-/// order. (An unterminated block was cut, not malformed: the cut marker says so.)
+/// The faults of the closed calls that were written and did not parse, in order.
 #[must_use]
 pub fn malformed_faults(text: &str) -> Vec<String> {
-    scan(text).into_iter().filter(|(_, done)| *done).filter_map(|(c, _)| c.err().map(|m| m.0)).collect()
+    read(text).into_iter().filter(|(_, done)| *done).filter_map(|(c, _)| c.err().map(|m| m.0)).collect()
 }
 
-/// How many envelopes [`malformed_faults`] names.
+/// How many calls [`malformed_faults`] names.
 #[must_use]
 pub fn malformed_count(text: &str) -> usize {
     malformed_faults(text).len()
 }
 
-/// One envelope of `name` around `body` (a fixture builder).
+/// `{name, arguments}` (the flat [`Call`]) as our form's text: what a signature
+/// compares, and what anything that shows a call prints.
 #[must_use]
-pub fn envelope(name: &str, body: &str) -> String {
-    format!("{OPEN} name=\"{name}\">{body}{CLOSE}")
+pub fn render_call(name: &str, arguments: &Value) -> String {
+    if name != "send" {
+        return grammar::render(name, arguments);
+    }
+    let args = arguments.as_object().cloned().unwrap_or_default();
+    let routing: Map<String, Value> =
+        ROUTING.iter().filter_map(|k| args.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
+    let payload = args.get("payload").cloned().unwrap_or_else(|| json!({}));
+    grammar::render("send", &json!({"routing": routing, "payload": payload}))
+}
+
+/// A `send` to `target` carrying `payload`, as a scripted model writes it.
+#[must_use]
+pub fn send_text(target: &str, payload: &Value) -> String {
+    grammar::render("send", &json!({"routing": {"target_id": target}, "payload": payload}))
+}
+
+/// A `send` with its whole `routing` object (`target_id`, `reply_to`, `title`, …).
+#[must_use]
+pub fn send_routed(routing: &Value, payload: &Value) -> String {
+    grammar::render("send", &json!({"routing": routing, "payload": payload}))
+}
+
+/// The `done` call.
+#[must_use]
+pub fn done_text() -> String {
+    grammar::render("done", &json!({}))
 }
 
 #[cfg(test)]
 mod tests {
-    //! Cases copied from the kernel's own reader (`fantastic-ai-core/src/tool_parse`
-    //! `tests_grammar.rs`, `tests_malformed.rs`): what the dispatcher reads, this reads.
+    //! Cases the kernel's own reader holds (`fantastic-ai-core/src/dialect`,
+    //! `tool_parse/from_call.rs`): what the dispatcher reads, this reads.
     use super::*;
-
-    #[test]
-    fn the_call_grammar_nests_maps_and_lists() {
-        assert_eq!(xml(&json!({"a": [1, "b"], "c": {"d": true}})), "<a><item>1</item><item>b</item></a><c><d>True</d></c>");
-    }
-    use serde_json::json;
-
-    fn send(inner: &str) -> String {
-        envelope("send", inner)
-    }
-
-    fn routed(target: &str, payload: &str) -> String {
-        send(&format!("<routing><target_id>{target}</target_id></routing><payload>{payload}</payload>"))
-    }
 
     fn one(text: &str) -> Call {
         let c = extract_tool_calls(text);
@@ -434,118 +210,77 @@ mod tests {
         bad[0].clone()
     }
 
-    #[test]
-    fn an_inline_send_lifts_its_routing_names() {
-        let c = one(&send("<target_id>notes</target_id><type>read</type><path>a.txt</path>"));
-        assert_eq!(c.arguments, json!({"target_id": "notes", "payload": {"type": "read", "path": "a.txt"}}));
+    fn raw(name: &str, arguments: &Value) -> String {
+        grammar::render(name, arguments)
     }
 
     #[test]
-    fn the_routing_form_takes_the_payload_whole() {
-        let c = one(&send("<routing><target_id>kernel_state</target_id><title>t</title></routing><payload><type>reflect</type><title>x</title></payload>"));
+    fn a_send_lifts_its_routing_names_and_keeps_the_payload_whole() {
+        let c = one(&send_routed(&json!({"target_id": "kernel_state", "title": "t"}), &json!({"type": "reflect", "title": "x"})));
         assert_eq!(c.arguments, json!({"target_id": "kernel_state", "title": "t", "payload": {"type": "reflect", "title": "x"}}));
     }
 
     #[test]
-    fn bytes_are_verbatim_and_a_closer_inside_them_does_not_end_the_call() {
-        let c = one(&routed("f", &format!("<type>write</type>{BYTES_OPEN}a \"q\" {CLOSE} <b>{BYTES_CLOSE}")));
-        assert_eq!(c.arguments["payload"]["bytes"], format!("a \"q\" {CLOSE} <b>"));
-        // json-looking content rides untouched
-        let c = one(&routed("notes", "<type>write</type><path>c.json</path><bytes>{\"name\": \"demo\"}\n{\"tags\": [\"a\"]}\n</bytes>"));
-        assert_eq!(c.arguments["payload"]["bytes"], "{\"name\": \"demo\"}\n{\"tags\": [\"a\"]}\n");
-        // a whole call quoted INSIDE a document is document, not an envelope
-        let doc = "<error>emit <call name=\n\"inquiry_answer\"><answer>x</answer></call></error>\n";
-        let t = routed("editor", &format!("<type>write</type><path>review.md</path><bytes>{doc}</bytes>"));
-        assert_eq!(one(&t).arguments["payload"]["bytes"], doc);
-        assert!(malformed_faults(&t).is_empty());
+    fn file_text_is_an_escaped_string_inside_the_json() {
+        let body = "a \"q\" } {\"name\":\"done\"} <b>\nline2".to_string();
+        let c = one(&send_text("f", &json!({"type": "write", "bytes": body})));
+        assert_eq!(c.arguments["payload"]["bytes"], body);
     }
 
     #[test]
-    fn nested_lists_objects_and_leaves_are_the_text_as_written() {
-        let c = one(&routed("notes", "<type>patch</type><edits><item><path>hello.py</path><hunks>2</hunks></item></edits><bytes>x</bytes>"));
-        assert_eq!(c.arguments["payload"]["edits"], json!([{"path": "hello.py", "hunks": "2"}]));
-        let t = routed("me", "<type>grep</type><ids><item>12</item><item>15</item></ids>");
-        assert_eq!(one(&t).arguments["payload"]["ids"], json!(["12", "15"]));
-        assert_eq!(one(&t.replace("<item>15</item>", "")).arguments["payload"]["ids"], json!(["12"]));
-        // an object with one field is not a list
-        let c = one(&routed("notes", "<type>patch</type><edit><path>a.py</path></edit>"));
-        assert_eq!(c.arguments["payload"]["edit"], json!({"path": "a.py"}));
-        // an `item` beside other tags is an ordinary field
-        let c = one(&routed("p", "<type>buy</type><item>rocket</item>"));
-        assert_eq!(c.arguments["payload"], json!({"type": "buy", "item": "rocket"}));
-        let c = one(&routed("me", "<type>pull</type><offset>0</offset><length>1.5</length><checkpoint>true</checkpoint><empty></empty>"));
-        assert_eq!(c.arguments["payload"], json!({"type": "pull", "offset": "0", "length": "1.5", "checkpoint": "true", "empty": ""}));
-        // a numeric-looking target is the text written
-        let c = one(&routed("123456789012345678901234567890", "<type>reflect</type>"));
-        assert_eq!(c.arguments["target_id"], "123456789012345678901234567890");
+    fn values_keep_the_json_type_written() {
+        let c = one(&send_text("notes", &json!({"type": "patch", "edits": [{"path": "hello.py", "hunks": 2}], "ids": [12, 15], "checkpoint": true})));
+        assert_eq!(c.arguments["payload"]["edits"], json!([{"path": "hello.py", "hunks": 2}]));
+        assert_eq!(c.arguments["payload"]["ids"], json!([12, 15]));
+        assert_eq!(c.arguments["payload"]["checkpoint"], json!(true));
     }
 
     #[test]
     fn recipients_are_their_text() {
-        let c = one(&send("<routing><to>42</to></routing><payload><type>reflect</type></payload>"));
+        let c = one(&send_routed(&json!({"to": "42"}), &json!({"type": "reflect"})));
         assert_eq!(c.arguments["to"], json!(["42"]));
         assert!(c.arguments.get("target_id").is_none());
-        let c = one(&send(
-            "<routing><to><item>true</item><item>1e20</item><item><a>x</a></item><item><item>y</item></item></to></routing><payload><type>reflect</type></payload>",
-        ));
-        assert_eq!(c.arguments["to"], json!(["true", "1e20", "{\"a\":\"x\"}", "[\"y\"]"]));
-        refused(&send("<routing><to></to></routing><payload><type>reflect</type></payload>"), &["a routed send names its target"]);
+        refused(&send_routed(&json!({"to": []}), &json!({"type": "reflect"})), &["a send names its target"]);
     }
 
     #[test]
-    fn done_is_a_control_call_and_a_lone_close_still_ends_it() {
-        let c = one(&envelope("done", ""));
+    fn done_is_a_control_call() {
+        let c = one(&done_text());
         assert_eq!((c.name.as_str(), c.arguments), ("done", json!({})));
-        let text = "<call name=\"done\"></call> tail </call>";
-        let spans = grammar::envelopes(text);
-        assert_eq!((spans.len(), spans[0].2), (1, text.find("</call>")));
     }
 
     #[test]
-    fn an_unterminated_call_a_mention_and_a_wrapper_are_not_calls_and_not_faults() {
-        let cut = format!("{OPEN} name=\"send\"><routing><target_id>notes</target_id></routing><payload><type>reflect</type>");
+    fn a_cut_call_a_mention_and_a_thought_are_not_calls_and_not_faults() {
+        let cut = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"".to_string();
         assert!(extract_tool_calls(&cut).is_empty() && malformed_faults(&cut).is_empty());
-        let open_doc = routed("notes", "<type>write</type><bytes>open").replace(&format!("</payload>{CLOSE}"), "");
-        assert!(extract_tool_calls(&open_doc).is_empty() && malformed_faults(&open_doc).is_empty());
-        let text = format!("I will emit a <call soon. {}", routed("n", "<type>reflect</type>"));
+        let text = format!("I will emit `{}` soon. {}", done_text(), send_text("n", &json!({"type": "reflect"})));
         assert_eq!((extract_tool_calls(&text).len(), malformed_faults(&text).len()), (1, 0));
-        assert!(extract_tool_calls("a <caller> is not an envelope").is_empty());
         // a call inside a think is not extracted; the one after it is
-        let t = format!("<think>first {}</think>then\n{}\n", routed("a", "<type>write</type>"), routed("a", "<type>patch</type>"));
+        let t = format!(
+            "{}first {}{}then\n{}\n",
+            grammar::THINK_OPEN,
+            send_text("a", &json!({"type": "write"})),
+            grammar::THINK_CLOSE,
+            send_text("a", &json!({"type": "patch"}))
+        );
         let verbs: Vec<String> = extract_tool_calls(&t).iter().map(|c| c.arguments["payload"]["type"].as_str().unwrap().to_string()).collect();
         assert_eq!(verbs, ["patch"]);
     }
 
     #[test]
-    fn a_fragment_before_and_a_fence_after_leave_the_calls_dispatchable() {
-        let text = format!(
-            "<invoke name=\"x\"></invoke>\n{}\n{}\n```\n",
-            routed("exec", "<type>tail</type><text>go</text>"),
-            envelope("done", "")
-        );
-        let calls = extract_tool_calls(&text);
-        assert_eq!(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["send", "done"]);
-        assert!(malformed_faults(&text).is_empty());
-    }
-
-    #[test]
     fn nothing_is_repaired_and_the_fault_is_named() {
-        refused(
-            &routed("notes", &format!("<type>write</type><path>a.md</path>{BYTES_OPEN}first {BYTES_CLOSE} no\nreal end{BYTES_CLOSE}")),
-            &["text after the last tag", "no"],
+        refused("{\"name\":\"send\", not json}", &["not JSON"]);
+        refused(&raw("write", &json!({"x": 1})), &["`write` is not a tool", "the tools are send, done"]);
+        refused(&raw("send", &json!({"payload": {"type": "reflect"}})), &["a send holds `routing`"]);
+        refused(&raw("send", &json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}})), &["a send names its target"]);
+        refused(&raw("send", &json!({"routing": {"oops": 1}, "payload": {}})), &["not a routing field"]);
+        refused(&raw("send", &json!({"routing": {"target_id": "n"}, "extra": 1})), &["beside `routing`"]);
+        // two broken calls are two faults, in order
+        let two = format!(
+            "{}\n{}",
+            raw("send", &json!({"routing": {"reply_to": "self"}, "payload": {}})),
+            raw("nope", &json!({}))
         );
-        refused(&routed("notes", "<type>write<path>a</path>"), &["`<type>` opened and never closed"]);
-        refused(&routed("n", "<path>a</path><path>b</path>"), &["duplicate `<path>`", "<path><item>"]);
-        refused(&send("<routing><target_id>n</target_id></routing> stray words <payload><type>x</type></payload>"), &["text outside a tag"]);
-        refused(&send("<routing><reply_to>self</reply_to></routing><payload><type>reflect</type></payload>"), &["a routed send names its target"]);
-        refused(&send("<target_id>n</target_id><oops>1</oops><oops>2</oops>"), &["duplicate `<oops>`"]);
-        refused(&send("<type>reflect</type>"), &["a send names its target"]);
-        refused(&format!("{OPEN} name=\"send\" id=\"7\">{CLOSE}"), &["the call head must be exactly `name=\"<tool>\"`"]);
-        refused(&envelope("write", "<x>1</x>"), &["`write` is not a tool", "the tools are send, done, await, inquiry_answer"]);
-        refused(&send("<routing><oops>1</oops></routing><payload></payload>"), &["not a routing field"]);
-        refused(&send("<routing><target_id>n</target_id></routing><extra>1</extra>"), &["beside `<routing>`"]);
-        // two broken envelopes are two faults, in order
-        let two = format!("{}\n{}", send("<routing><reply_to>self</reply_to></routing><payload><type>reflect</type></payload>"), envelope("nope", "<target_id>n</target_id>"));
         let faults = malformed_faults(&two);
         assert_eq!(faults.len(), 2);
         assert!(faults[0].contains("names its target") && faults[1].contains("`nope` is not a tool"));
@@ -553,13 +288,10 @@ mod tests {
 
     #[test]
     fn a_call_renders_to_a_stable_signature() {
-        let c = one(&send("<target_id>notes</target_id><type>read</type><path>a.txt</path>"));
+        let c = one(&send_text("notes", &json!({"type": "read", "path": "a.txt"})));
         assert_eq!(
             render_call(&c.name, &c.arguments),
-            "<call name=\"send\">\n<target_id>notes</target_id>\n<type>read</type>\n<path>a.txt</path>\n</call>"
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.txt\"}}}"
         );
-        // a payload carrying a routing name can only be written in the routing form
-        let c = one(&routed("p", "<type>x</type><id>7</id>"));
-        assert!(render_call(&c.name, &c.arguments).contains("<routing><target_id>p</target_id>\n</routing>"));
     }
 }

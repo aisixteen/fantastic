@@ -26,7 +26,7 @@ fn task() -> String {
         "The file agent `{FB}` holds this run's files. In `config.txt`, change \
 `port = 8080` to `port = 9090` — and change NOTHING else. Use its `edit` \
 verb (reflect `{FB}` to learn its exact shape); do NOT rewrite the whole \
-file. When the edit is applied, end your run by calling done — emit <call name=\"done\"></call>."
+file. When the edit is applied, end your run by calling done — emit {{\"name\":\"done\",\"arguments\":{{}}}}."
     )
 }
 
@@ -48,7 +48,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let checks = vec![
         check("port changed", after.contains("port = 9090") && !after.contains("8080")),
         check("everything else byte-identical", after == CONFIG.replace("port = 8080", "port = 9090")),
-        check("the EDIT organ was used, not a rewrite", transcript.contains("<type>edit</type>")),
+        check("the EDIT organ was used, not a rewrite", transcript.contains(r#""type":"edit""#)),
     ];
     Ok(verdict_of(&checks, "a surgical edit, by the model, through the organ", "a file_edit check failed"))
 }

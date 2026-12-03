@@ -24,5 +24,5 @@ The canvas drop and the TUI views are the page's, unit-tested in
 probe pins the kernel contract they stand on.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id file_agents
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id file_agents
 ```

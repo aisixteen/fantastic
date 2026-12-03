@@ -19,6 +19,7 @@ use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_AT, NOTICE_E
 use super::arm::{arm_can, record_of, ArmDef};
 use crate::agentic::common::Rig;
 use crate::ai::memstore;
+use crate::ai::toolparse::send_routed;
 use crate::Result;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -237,7 +238,7 @@ async fn fit_planted(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, w
             }
             fillers.push(json!({"role": "user", "id": 0, "parent": null,
                                 "content": format!("[from user]\nbackground note {k} (no action needed): {}", &lorem()[..600])}));
-            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted. <call name=\"done\"></call>"}));
+            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted. {\"name\":\"done\",\"arguments\":{}}"}));
             k += 1;
         }
         let n_fill = fillers.len();
@@ -387,7 +388,7 @@ pub fn make_fold(f: &FoldSpec<'_>) -> Value {
 /// message id) and the pass that made it (`↑`).
 #[must_use]
 pub fn read_reply(path: &str, text: &str, call_id: i64, target: &str) -> String {
-    format!("[reply to {call_id} · {target} read · \"read {path}\" · ↑{call_id}]\n<path>{path}</path>\n<text>{text}</text>")
+    format!("[reply to {call_id} · {target} read · \"read {path}\" · ↑{call_id}]\n{}", json!({"path": path, "text": text}))
 }
 
 /// The past a live run would have produced: `goal` (the instruction, a root), then per
@@ -401,7 +402,7 @@ pub fn planted_reads(rig: &Rig, goal: &str, reads: &[(String, String)], target: 
     for (n, (path, text)) in reads.iter().enumerate() {
         let call_id = rig.mint_id();
         rows.push(json!({"role": "assistant", "id": call_id, "parent": prev,
-                         "content": format!("Reading {path}. <call name=\"send\"><routing><target_id>{target}</target_id><title>read {path}</title></routing><payload><type>read</type><path>{path}</path></payload></call>")}));
+                         "content": format!("Reading {path}. {}", send_routed(&json!({"target_id": target, "title": format!("read {path}")}), &json!({"type": "read", "path": path})))}));
         if tail && n == reads.len() - 1 {
             break;
         }
@@ -424,7 +425,7 @@ pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value>
         let mut chain = planted_reads(rig, goal, reads, target, false);
         let last = chain.last().map_or(Value::Null, |r| r["id"].clone());
         chain.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last,
-                          "content": format!("{answer} <call name=\"done\"></call>")}));
+                          "content": format!("{answer} {{\"name\":\"done\",\"arguments\":{{}}}}")}));
         rows.extend(chain);
     }
     rows
@@ -459,10 +460,10 @@ mod tests {
         assert!(r.get("id").is_none(), "the store is the only allocator");
         assert_eq!(r["parent"], 1_000_000_009_i64, "an id it does not know passes through");
         let reply = json!({"role": "user", "id": 1_000_000_003_i64, "parent": 1_000_000_001_i64,
-            "content": "[reply to 1000000001 · notes read · \"read a\" · ↑1000000001]\n<text>↑1000000001] stays in the body</text>"});
+            "content": "[reply to 1000000001 · notes read · \"read a\" · ↑1000000001]\n{\"text\":\"↑1000000001] stays in the body\"}"});
         let r = remap_row(&reply, &s);
         assert_eq!(r["parent"], 7);
-        assert_eq!(r["content"], "[reply to 7 · notes read · \"read a\" · ↑7]\n<text>↑1000000001] stays in the body</text>");
+        assert_eq!(r["content"], "[reply to 7 · notes read · \"read a\" · ↑7]\n{\"text\":\"↑1000000001] stays in the body\"}");
         // a pid that is no row's id is left; the link to the call is still moved
         let reply = json!({"role": "user", "parent": 1_000_000_002_i64,
             "content": "[reply to 1000000050 · notes read · \"r\" · ↑1000000002]\nbody"});
@@ -478,7 +479,7 @@ mod tests {
     fn the_replies_of_a_planted_read_carry_their_call() {
         assert_eq!(
             read_reply("f.txt", "T", 5, "notes"),
-            "[reply to 5 · notes read · \"read f.txt\" · ↑5]\n<path>f.txt</path>\n<text>T</text>"
+            "[reply to 5 · notes read · \"read f.txt\" · ↑5]\n{\"path\":\"f.txt\",\"text\":\"T\"}"
         );
     }
 

@@ -8,14 +8,14 @@
 //!
 //! A thin shell over `fantastic-ai-core`, like every backend: this crate supplies
 //! the [`Provider`] (messages -> one FMCore request, raw text out) and the
-//! `Bundle`; the threads, FIFO lock, prompt assembly, `<call>` parsing, context
+//! `Bundle`; the threads, FIFO lock, prompt assembly, call reading (the dialect layer), context
 //! management and history all live in ai-core.
 //!
 //! On-device: no endpoint, no model choice, no credentials — a record naming one
 //! is refused at the write rather than shown in reflect as if it meant something.
 //!
 //! RAW tool-calling: the session is given no tools and no schema; the provider
-//! streams raw text and ai-core owns the `<call>` grammar. Never FM's Tool
+//! streams raw text and ai-core owns the call form (the dialect layer). Never FM's Tool
 //! protocol, never guided generation.
 //!
 //! NO FALLBACKS: an unavailable model fails the pass LOUD, naming the reason

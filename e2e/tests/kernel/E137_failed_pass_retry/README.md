@@ -14,6 +14,6 @@ PACKAGED host of `RUNTIME`, over `web_rest`: on both runtimes an `ai_chat.tools`
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id failed_pass_retry --lanes 2
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id failed_pass_retry --lanes 2
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E137_failed_pass_retry
 ```

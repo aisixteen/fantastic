@@ -5,7 +5,7 @@
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
     let root = kernel.root().unwrap().id.clone();
@@ -203,12 +203,15 @@ async fn the_route_deadline_takes_the_root_field_then_the_env_then_600() {
 /// A call routed to a peer: `<routing>` carries the target and, optionally, the
 /// per-call timeout.
 fn send_call(target: &str, text: &str, timeout: Option<&str>) -> String {
-    let t = timeout
-        .map(|t| format!("<timeout>{t}</timeout>"))
-        .unwrap_or_default();
-    format!(
-        "<call name=\"send\"><routing><target_id>{target}</target_id>{t}<reply_to>self</reply_to></routing><payload><type>send</type><text>{text}</text></payload></call>"
-    )
+    let mut routing = json!({"target_id": target, "reply_to": "self"});
+    if let Some(t) = timeout {
+        // a number when it reads as one: the model's own types are kept
+        routing["timeout"] = t.parse::<f64>().map_or_else(|_| json!(t), |n| json!(n));
+    }
+    crate::dialect::render_one(&crate::dialect::Call {
+        name: "send".into(),
+        arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+    })
 }
 
 /// The reply to a `send` says the deadline it ran under: the root's, or the call's own
@@ -243,7 +246,7 @@ async fn a_send_reply_states_its_deadline_and_a_per_call_timeout_overrides_it() 
         .collect::<Vec<_>>()
         .join("\n");
     assert!(kept.contains("(deadline 5.0s)"), "{kept}");
-    assert!(kept.contains("(deadline 30s)"), "{kept}");
+    assert!(kept.contains("(deadline 30.0s)"), "{kept}");
     assert!(s.request(0).contains("resend it, or drop it with"));
 }
 

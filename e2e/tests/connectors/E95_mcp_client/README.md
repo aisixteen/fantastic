@@ -10,5 +10,5 @@ from `mcp`. What it checks is listed in `probe.rs`'s
 docstring and the group README.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id mcp_client --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id mcp_client --lanes 999
 ```

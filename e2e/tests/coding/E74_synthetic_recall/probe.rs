@@ -11,6 +11,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::ctx_score::calls_made;
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
+use fantastic_e2e::ai::toolparse::send_routed;
 use fantastic_e2e::coding::arm::{connect_arm, fixture, fold_arms, read_view, store_rows, Fillers};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{make_fold, plant_store, FoldSpec, PlantOpts};
@@ -29,7 +30,7 @@ const FB: &str = "synth_fb";
 
 fn reply(rig: &Rig, pid: i64, parent: i64, title: &str, size: usize, path: &str) -> Value {
     json!({"role": "user", "id": rig.mint_id(), "parent": parent,
-           "content": format!("[reply to {pid} · notes read · \"{title}\" · ↑{parent}]\n(settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: notes {path} — read {{path: {path}}}. To find a line in it: send yourself <type>grep</type> <query>substring</query> <ids><item>{pid}</item></ids>)")})
+           "content": format!("[reply to {pid} · notes read · \"{title}\" · ↑{parent}]\n(settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: notes {path} — read {{path: {path}}}. To find a line in it: send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{pid}]}})")})
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -55,7 +56,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         let call_id = rig.mint_id();
         let pid = rig.mint_id();
         rows.push(json!({"role": "assistant", "id": call_id, "parent": prev,
-                         "content": format!("Reading filler_{i}. <call name=\"send\"><routing><target_id>notes</target_id><title>survey filler_{i}</title></routing><payload><type>read</type><path>filler_{i}.txt</path></payload></call>")}));
+                         "content": format!("Reading filler_{i}. {}", send_routed(&json!({"target_id": "notes", "title": format!("survey filler_{i}")}), &json!({"type": "read", "path": format!("filler_{i}.txt")})))}));
         let rep = reply(rig, pid, call_id, &format!("survey filler_{i}"), 3000, &format!("filler_{i}.txt"));
         ids.push((call_id, rep["id"].as_i64().unwrap_or(0)));
         prev = rep["id"].as_i64().unwrap_or(0);

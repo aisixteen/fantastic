@@ -19,5 +19,5 @@ a model-made agent: a `can` the builder writes replaces the whole field.
 3. the builder rewrites it with the line kept; a tick completes on `H` with the key.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id subai_key_twin
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id subai_key_twin
 ```

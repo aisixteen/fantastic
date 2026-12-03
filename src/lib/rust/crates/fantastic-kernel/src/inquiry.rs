@@ -258,8 +258,9 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
     };
     let rid = q.request_id.as_deref().unwrap_or("");
     let body = format!(
-        "[reply to {re} · {} inquiry]\n<answer>{text}</answer>\n<request_id>{rid}</request_id>",
-        who.as_str()
+        "[reply to {re} · {} inquiry]\n{}",
+        who.as_str(),
+        json!({"answer": text, "request_id": rid})
     );
     let d = match kernel.defer() {
         Ok(d) => d,

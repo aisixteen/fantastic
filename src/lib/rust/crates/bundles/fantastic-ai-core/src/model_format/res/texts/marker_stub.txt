@@ -1,0 +1,2 @@
+{tag_line}
+<stripped id="{id}" bytes="{bytes}"/> unfold: {"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}

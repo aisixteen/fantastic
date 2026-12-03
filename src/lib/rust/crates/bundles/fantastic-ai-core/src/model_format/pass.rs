@@ -86,10 +86,10 @@ pub(crate) struct Pass {
     /// The model type of the pass.
     pub(crate) kind: &'static str,
     /// The type's declaration: its call renderer and reader, markers and sections.
-    pub(crate) decl: &'static Decl<'static>,
+    pub(crate) decl: &'static Decl,
     /// The chat's own id: the `{self}` of a marker's unfold call.
     pub(crate) own: String,
-    /// The model id the type was chosen by ([`super::rules::model_of`]).
+    /// The model id the type was chosen by ([`super::model_id::model_of`]).
     pub(crate) model: Option<String>,
     /// The chat record's `provider_id`.
     pub(crate) provider_id: Option<String>,
@@ -127,8 +127,8 @@ struct Book {
 
 impl Pass {
     /// THE PASS OF `self_id`'S NEXT REQUEST, as a STEP (#795): its type from the model id
-    /// ([`super::rules::model_of`], whose `models` ask is a call of its own;
-    /// [`super::rules::type_of`]), `rows` the history the pass read; `next` gets it.
+    /// ([`super::model_id::model_of`], whose `models` ask is a call of its own;
+    /// [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
     pub(crate) async fn begin<R, F, Fut>(
         provider: Arc<dyn Provider>,
         self_id: &AgentId,
@@ -144,7 +144,7 @@ impl Pass {
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let (st, me, m) = (Arc::clone(state), self_id.clone(), meta.clone());
-        super::rules::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
+        super::model_id::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
             let pass = Self::with_model(provider, &me, &st, &m, model);
             next(rec, pass).await;
         })
@@ -176,10 +176,7 @@ impl Pass {
         meta: &Map<String, Value>,
         model: Option<String>,
     ) -> Self {
-        let kind = super::rules::type_of(
-            super::rules::shipped(),
-            model.as_deref().unwrap_or_default(),
-        );
+        let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default()).id;
         let provider_id = meta
             .get(crate::remote_provider::PROVIDER_FIELD)
             .and_then(Value::as_str)
@@ -208,7 +205,7 @@ impl Pass {
         Self {
             provider,
             state,
-            kind: decl.name,
+            kind: decl.name(),
             decl,
             own: own.to_string(),
             model,
@@ -267,7 +264,7 @@ impl Pass {
         if model.is_empty() {
             return None;
         }
-        let kind = super::rules::type_of(super::rules::shipped(), model);
+        let kind = crate::dialect::for_model(model).id;
         if kind == self.kind {
             return None;
         }
@@ -302,9 +299,11 @@ impl Pass {
             provider_id: self.provider_id.as_deref(),
             last_send,
         };
-        self.state
-            .render_cache
-            .view_shared(self.decl, &self.own, &shown, &ctx)
+        let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
+        view.fault = refused
+            .map(super::map::PassFault::Render)
+            .or_else(|| mixed_forms(self.decl, &view.messages).map(super::map::PassFault::Mixed));
+        view
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
@@ -356,7 +355,7 @@ impl Pass {
                 .push(mode.name(), self.kind, "prefix_cache", fields);
         }
         if mode == Mode::Pass {
-            super::rules::note_seen(&self.state, &self.provider.model());
+            super::model_id::note_seen(&self.state, &self.provider.model());
         }
         report
     }
@@ -380,10 +379,14 @@ impl Pass {
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<Option<Task>, Pending> {
-        let asked = Asked {
-            sent: super::map::messages(self.decl, &self.own, messages),
-            max_tokens,
-        };
+        // a task's prompt names calls without any form (strategies::neutral_calls); a fault
+        // here (a corrupt stored row) is reported and the task sends nothing
+        let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));
+        if let Some(f) = refused {
+            eprintln!("  [ai] {}: a task prompt could not be written: {f}", self.own);
+            return Ok(None);
+        }
+        let asked = Asked { sent, max_tokens };
         let mut b = self.book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let i = b.cursor;
         match b.answered.get(i) {
@@ -567,4 +570,31 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
         pass.answered(asked, read);
         pass.replay();
     }
+}
+
+/// ONE CALL FORM PER CONTEXT (owner, 2026-12-03): a mapped model is sent only its own
+/// dialect, an unmapped one only our JSON; anything else fails the pass. `Some(detail)` when
+/// a message breaks it: a mapped context holding a call of ours outside code, or an unmapped
+/// one whose system block or assistant rows hold a native call block.
+pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value]) -> Option<String> {
+    let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
+    for (i, m) in messages.iter().enumerate() {
+        let Some(text) = m.get("content").and_then(Value::as_str) else { continue };
+        if native {
+            let ours = crate::tool_parse::markup::scan(text)
+                .into_iter()
+                .find(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
+            if let Some(s) = ours {
+                let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
+                let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
+                return Some(format!("{}: our call form in message {i} ({role}): {shown}", decl.dialect.id));
+            }
+        } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
+            let masked = crate::tool_parse::markup::code_masked(text);
+            if let Some((o, _)) = crate::dialect::NATIVE_BLOCKS.iter().find(|(o, _)| masked.contains(o)) {
+                return Some(format!("a native call block ({o}) in message {i}"));
+            }
+        }
+    }
+    None
 }
