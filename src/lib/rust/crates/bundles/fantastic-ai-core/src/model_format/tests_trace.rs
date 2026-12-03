@@ -188,7 +188,7 @@ impl Provider for Scripted {
         // own `done` (#795: an answer has a call). Text of no call form is unchanged.
         if !step.raw {
             let kind = super::tests_cache::type_of(&self.model.lock().unwrap());
-            step.text = super::of(kind).dialect.render_text(&step.text);
+            step.text = super::of(kind).dialect.render_text(&step.text).expect("renders");
         }
         if !step.model.is_empty() {
             *self.model.lock().unwrap() = step.model.to_string();

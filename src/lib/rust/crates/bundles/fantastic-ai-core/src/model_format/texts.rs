@@ -138,3 +138,15 @@ pub(crate) const CUT_UNSENT: &str = include_str!("res/texts/cut_unsent.txt");
 pub(crate) const CUT_CALLER: &str = include_str!("res/texts/cut_caller.txt");
 /// The fault of a native answer with call blocks no call could be read from: `{read}`, `{blocks}`.
 pub(crate) const FAULT_BLOCKS: &str = include_str!("res/texts/fault_blocks.txt");
+/// A call whose JSON gives `arguments` but no tool name.
+pub(crate) const FAULT_NO_TOOL: &str = include_str!("res/texts/fault_no_tool.txt");
+/// The head of a call that does not parse as JSON (the parser's error follows).
+pub(crate) const FAULT_NOT_JSON: &str = include_str!("res/texts/fault_not_json.txt");
+/// A call cut off inside its JSON.
+pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
+/// The head of native call arguments that do not parse as JSON (the parser's error follows).
+pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
+/// The report of a call that ran nothing: `{fault}`, `{hint}`, `{block}`.
+pub(crate) const REPORT_NOT_DISPATCHED: &str = include_str!("res/texts/report_not_dispatched.txt");
+/// A native answer whose prose would hide its calls once stored (an open fence, thought or tag).
+pub(crate) const FAULT_STORED_CALLS: &str = include_str!("res/texts/fault_stored_calls.txt");

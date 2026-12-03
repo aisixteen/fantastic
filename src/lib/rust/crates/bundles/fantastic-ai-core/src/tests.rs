@@ -254,7 +254,7 @@ pub(crate) fn call_text(name: &str, args: &Map<String, Value>) -> String {
 
 /// `text` (prose and our calls, as stored) written for a Qwen 3 model: its own call form.
 pub(crate) fn qwen_text(text: &str) -> String {
-    crate::dialect::by_id("qwen3").render_text(text)
+    crate::dialect::by_id("qwen3").render_text(text).expect("renders")
 }
 
 /// Whether `hay` holds `needle`, written as it is or as it reads inside a JSON string (a

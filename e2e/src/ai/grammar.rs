@@ -114,65 +114,132 @@ pub struct Found {
     pub json: Result<Value, String>,
 }
 
-fn anchor() -> &'static regex::Regex {
+fn named() -> &'static regex::Regex {
     static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    R.get_or_init(|| regex::Regex::new(r#"\{\s*"(?:name|arguments)"\s*:"#).expect("anchor"))
+    R.get_or_init(|| regex::Regex::new(r#"^\{\s*"name"\s*:\s*"([^"\\]*)""#).expect("name"))
 }
 
+/// Whether a value starting at `json` that does not parse was written as one of our calls.
 fn ours(json: &str) -> bool {
-    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let r = R.get_or_init(|| regex::Regex::new(r#"^\{\s*"name"\s*:\s*"([^"\\]*)""#).expect("name"));
-    match r.captures(json).and_then(|c| c.get(1)) {
+    match named().captures(json).and_then(|c| c.get(1)) {
         Some(n) => TOOLS.contains(&n.as_str()),
-        None => json.trim_start_matches('{').trim_start().starts_with("\"arguments\""),
+        None => json.strip_prefix('{').is_some_and(|r| r.trim_start().starts_with("\"arguments\"")),
     }
 }
 
-/// Every call in `text`, in order: a JSON object naming one of our tools, ending at its
-/// closing brace. One written inside code (a fence, a backtick span) or inside thinking
-/// is a mention, not a call.
+/// Whether a whole top-level JSON value is a call: an object whose FIRST key is `name` or
+/// `arguments`, naming one of our tools, or any name with `arguments`.
+fn is_call(v: &Value) -> bool {
+    let Some(obj) = v.as_object() else { return false };
+    let Some(first) = obj.keys().next() else { return false };
+    if first != "name" && first != "arguments" {
+        return false;
+    }
+    let args = obj.contains_key("arguments");
+    match obj.get("name").and_then(Value::as_str) {
+        Some(n) => args || TOOLS.contains(&n),
+        None => args,
+    }
+}
+
+/// Where the answer may start: past the LAST stray think closer (one no opener opened).
+fn stray_end(text: &str) -> usize {
+    let (mut i, mut start) = (0usize, 0usize);
+    loop {
+        let open = text[i..].find(THINK_OPEN).map(|r| i + r);
+        let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        match (open, close) {
+            (Some(o), Some(c)) if o < c => match text[o + THINK_OPEN.len()..].find(THINK_CLOSE) {
+                Some(r) => i = o + THINK_OPEN.len() + r + THINK_CLOSE.len(),
+                None => return start,
+            },
+            (_, Some(c)) => {
+                start = c + THINK_CLOSE.len();
+                i = start;
+            }
+            _ => return start,
+        }
+    }
+}
+
+/// The native call markers (a call written after one still open is wrapped, not ours).
+const NATIVE: [(&str, &str); 6] = [
+    ("<|tool_call>", "<tool_call|>"),
+    ("<|content_invoke_tool_json|>", "<|end_message|>"),
+    ("<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>", "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>"),
+    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("<tool_call>", "</tool_call>"),
+];
+
+/// Whether a tag or native marker opened in `before` is still open (the call after it is
+/// wrapped): a `<name …>` with no `</name>` after it, or a native marker unclosed.
+fn wrapped(before: &str) -> bool {
+    static TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tag = TAG.get_or_init(|| regex::Regex::new(r#"<(/?)([A-Za-z_][\w.\-]*)(?:\s[^<>]*)?(/?)>"#).expect("tag"));
+    let mut open: Vec<String> = Vec::new();
+    for c in tag.captures_iter(before) {
+        let name = c[2].to_string();
+        if !c[1].is_empty() {
+            if let Some(i) = open.iter().rposition(|t| *t == name) {
+                open.truncate(i);
+            }
+        } else if c[3].is_empty() {
+            open.push(name);
+        }
+    }
+    !open.is_empty() || NATIVE.iter().any(|(o, c)| before.rfind(o).is_some_and(|at| !before[at + o.len()..].contains(c)))
+}
+
+/// Every call in `text`, in order: a top-level JSON object naming one of our tools,
+/// ending at its closing brace. One inside code (a fence, a backtick span), inside
+/// thinking, before a stray think closer, inside a tag or a native marker, or nested in
+/// another JSON value is not a call.
 #[must_use]
 pub fn scan(text: &str) -> Vec<Found> {
     let mut raw = Vec::new();
-    let mut i = 0;
-    while let Some(m) = anchor().find(&text[i..]) {
-        let start = i + m.start();
+    let mut i = stray_end(text);
+    while let Some(off) = text.get(i..).and_then(|r| r.find(['{', '['])) {
+        let start = i + off;
         let json = &text[start..];
         let mut de = serde_json::Deserializer::from_str(json).into_iter::<Value>();
         match de.next() {
             Some(Ok(v)) => {
                 let end = start + de.byte_offset();
-                match v.get("name").and_then(Value::as_str) {
-                    Some(n) if v.get("arguments").is_some() || TOOLS.contains(&n) => raw.push(Found { start, end, closed: true, json: Ok(v) }),
-                    None if v.get("arguments").is_some() => {
-                        raw.push(Found { start, end, closed: true, json: Err("a call names no tool".into()) });
-                    }
-                    _ => {}
+                if is_call(&v) {
+                    let json = if v.get("name").is_some() { Ok(v) } else { Err("a call names no tool".to_string()) };
+                    raw.push(Found { start, end, closed: true, json });
                 }
                 i = end;
             }
-            Some(Err(e)) if e.is_eof() && ours(json) => {
-                raw.push(Found { start, end: text.len(), closed: false, json: Err("cut".into()) });
-                break;
-            }
             Some(Err(e)) if ours(json) => {
-                let end = text[start..].find('\n').map_or(text.len(), |p| start + p);
+                if e.is_eof() {
+                    raw.push(Found { start, end: text.len(), closed: false, json: Err("cut".into()) });
+                    break;
+                }
+                let end = (start + 1).max(start + e.column().min(json.len()));
                 raw.push(Found { start, end, closed: true, json: Err(format!("a call is not JSON: {e}")) });
-                i = end.max(start + 1);
+                i = end;
             }
             _ => i = start + 1,
         }
     }
     let mut fill = String::with_capacity(text.len());
     let mut at = 0;
-    for f in &raw {
+    for f in raw.iter().filter(|f| f.closed && f.json.is_ok()) {
         fill.push_str(&text[at..f.start]);
         fill.extend(text[f.start..f.end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }));
         at = f.end;
     }
     fill.push_str(&text[at..]);
-    let masked = blank_code(&blank_thinking(&fill));
-    raw.into_iter().filter(|f| masked.as_bytes().get(f.start) == Some(&b'x')).collect()
+    let calls = blank_code(&blank_thinking(&fill));
+    let plain = blank_code(&blank_thinking(text));
+    raw.into_iter()
+        .filter(|f| {
+            let outside = if f.closed && f.json.is_ok() { calls.as_bytes().get(f.start) == Some(&b'x') } else { plain.as_bytes().get(f.start) == Some(&b'{') };
+            outside && !wrapped(&calls[..f.start])
+        })
+        .collect()
 }
 
 /// One call as our form writes it: its JSON object.

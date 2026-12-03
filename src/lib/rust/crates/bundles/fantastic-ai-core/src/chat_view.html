@@ -131,38 +131,65 @@ var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: �
 var INQ_HEAD = /^\[reply to \d+ · user inquiry[^\]]*\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
-// the end of the JSON object that opens at t[j] (the index past its closing brace), or -1 when the text ends first
+// the end of the JSON value that opens at t[j] ({ or [): the index past its close, or -1 when the text ends first
 function jsonEnd(t, j) {
   var depth = 0, str = false;
   for (var i = j; i < t.length; i++) {
     var c = t[i];
     if (str) { if (c === "\\") i++; else if (c === '"') str = false; continue; }
     if (c === '"') str = true;
-    else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return i + 1;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && --depth === 0) return i + 1;
   }
   return -1;
 }
-// the calls of a text: each JSON object whose first key is "name" (or "arguments") is a call,
-// ending at its own closing brace (a file's text inside it may hold braces); one cut off runs to the end
-var CALL_AT = /\{\s*"(?:name|arguments)"\s*:/g;
+// the kernel's reading of a call (dialect/mod.rs): a TOP-LEVEL JSON object whose first key is
+// "name" or "arguments", naming one of our tools or carrying arguments; one inside code
+// (a fence, a backtick span) or thinking is a mention; one cut off runs to the end
+var TOOLS = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+function isCall(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  var k = Object.keys(o)[0];
+  if (k !== "name" && k !== "arguments") return false;
+  return "arguments" in o || TOOLS.indexOf(o.name) >= 0;
+}
+function oursHead(j) {
+  var m = /^\{\s*"name"\s*:\s*"([^"\\]*)"/.exec(j);
+  return m ? TOOLS.indexOf(m[1]) >= 0 : /^\{\s*"arguments"/.test(j);
+}
+// t with code (fences, backtick spans) and thinking blanked, every index kept
+function codeMasked(t) {
+  var blank = function (s) { return s.replace(/[^\n]/g, " "); };
+  var u = t.replace(THINK, function (m) { return blank(m); });
+  u = u.replace(/^([ ]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[`~]*[ \t]*$|(?![\s\S]))/gm, function (m) { return blank(m); });
+  return u.replace(/(`+)(?:(?!\n\n)[\s\S])*?\1/g, function (m) { return blank(m); });
+}
 function callSpans(text) {
-  var spans = [], m;
-  CALL_AT.lastIndex = 0;
-  while ((m = CALL_AT.exec(text))) {
-    var j = m.index;
-    var e = jsonEnd(text, j);
-    if (e < 0) { spans.push({ start: j, end: text.length, json: text.slice(j), whole: false }); break; }
-    spans.push({ start: j, end: e, json: text.slice(j, e), whole: true });
-    CALL_AT.lastIndex = e;
+  var spans = [], i = 0;
+  for (;;) {
+    var m = /[\{\[]/.exec(text.slice(i));
+    if (!m) break;
+    var j = i + m.index, e = jsonEnd(text, j);
+    if (e < 0) {
+      if (oursHead(text.slice(j))) { spans.push({ start: j, end: text.length, json: text.slice(j), whole: false }); break; }
+      i = j + 1; continue;
+    }
+    var v = null;
+    try { v = JSON.parse(text.slice(j, e)); } catch (err) { v = undefined; }
+    if (v === undefined) { i = j + 1; continue; }
+    if (isCall(v)) spans.push({ start: j, end: e, json: text.slice(j, e), whole: true });
+    i = e;
   }
-  return spans;
+  // a call inside code or thinking is a mention: judged with every whole call filled in
+  var fill = text;
+  spans.forEach(function (sp) { if (sp.whole) fill = fill.slice(0, sp.start) + text.slice(sp.start, sp.end).replace(/[^\n]/g, "x") + fill.slice(sp.end); });
+  var withCalls = codeMasked(fill), plain = codeMasked(text);
+  return spans.filter(function (sp) { return sp.whole ? withCalls[sp.start] === "x" : plain[sp.start] === "{"; });
 }
 function words(t) {
-  var u = t.replace(THINK, "");
-  var spans = callSpans(u);
+  var spans = callSpans(t), u = t;
   for (var i = spans.length - 1; i >= 0; i--) u = u.slice(0, spans[i].start) + u.slice(spans[i].end);
-  return u.trim();
+  return u.replace(THINK, "").trim();
 }
 // the answer a person gave to an inquiry: a JSON reply {"answer": …}, or its cut-off head; null when this is not one
 function inquiryAnswer(t) {

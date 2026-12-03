@@ -1,6 +1,6 @@
 //! `ai_chat.tools` — THE AI AGENT, apart from any provider.
 //!
-//! It holds the conversation (memory, folds, history, the `<call>` parse and
+//! It holds the conversation (memory, folds, history, the call parse and
 //! route, fork, watch, embed: every ai_core verb) and completes each pass through
 //! the provider agent its record names (`provider_id`), by a `complete` call whose
 //! settle is the pass's next step ([`crate::remote_provider`]). It knows no provider's kind, endpoint or key:

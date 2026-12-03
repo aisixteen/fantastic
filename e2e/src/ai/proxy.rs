@@ -99,9 +99,14 @@ pub fn py_repr(v: &Value) -> String {
 /// truncating slow work.
 #[must_use]
 pub fn distinct_calls(transcript: &[String]) -> usize {
-    let all: String = transcript.concat();
-    let seen: HashSet<String> =
-        super::grammar::scan(&all).into_iter().filter(|f| f.closed).filter_map(|f| f.json.ok()).map(|v| v.to_string()).collect();
+    // each message is read on its own: an open fence in one must not hide the next one's calls
+    let seen: HashSet<String> = transcript
+        .iter()
+        .flat_map(|m| super::grammar::scan(m))
+        .filter(|f| f.closed)
+        .filter_map(|f| f.json.ok())
+        .map(|v| v.to_string())
+        .collect();
     seen.len()
 }
 

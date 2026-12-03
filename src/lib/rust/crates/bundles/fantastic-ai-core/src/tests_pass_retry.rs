@@ -90,11 +90,9 @@ async fn task_pass_not_parsed() {
     for (sent, was) in asked[0].iter().zip(&internal[0]) {
         assert_eq!(sent["role"], was["role"]);
         let was = was["content"].as_str().expect("text content");
-        assert_eq!(
-            sent["content"],
-            json!(qwen_text(was)),
-            "each message mapped for the type: one stored text through its renderer"
-        );
+        // a user row stays byte for byte; any other goes through the type's renderer
+        let want = if was_role_user(&sent["role"]) { was.to_string() } else { qwen_text(was) };
+        assert_eq!(sent["content"], json!(want), "each message mapped for the type");
     }
     // the answer is plain text: the call form in it reaches the caller as written
     assert_eq!(text, format!("TITLE\n\n{held}"));
@@ -1635,4 +1633,8 @@ async fn a_harness_stop_is_told_to_the_asker() {
     );
     let seen = fb.request(2);
     assert!(seen.contains(&reason), "{seen}");
+}
+
+fn was_role_user(role: &serde_json::Value) -> bool {
+    role == "user"
 }

@@ -7,7 +7,7 @@
 //! - a call written INSIDE a wrapper tag (`<tool_call>{…}</tool_call>`): the
 //!   router refuses it (#188), and the report shows it bare;
 //! - an answer holding a wrapper tag and NO call (`<tool_call> <function_calls>`);
-//! - a JSON object `{"name": "send", …}` outside any `<call>`.
+//! - a JSON object in another call shape (`{"tool": …}`, `"parameters"`).
 //!
 //! Each is reported like a compiler error: the line, a caret under the first token that
 //! departs from the form, and the call to write instead, written in the model's own
@@ -160,10 +160,13 @@ pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
 }
 
 
-/// One call, written for the model: its own dialect's text; our form where its template
-/// refuses the call (the report only advises).
+/// One call, written for the model: its own dialect's text. A call its template refuses
+/// is a fault (owner, 2026-12-03): logged, and the call shown as it was given.
 fn written(d: &Dialect, call: &Call) -> String {
-    (d.render)(std::slice::from_ref(call)).unwrap_or_else(|_| dialect::render_one(call))
+    (d.render)(std::slice::from_ref(call)).unwrap_or_else(|e| {
+        eprintln!("  [dialect] {}: a suggested call could not be rendered in its form: {e}", d.id);
+        dialect::render_one(call)
+    })
 }
 
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
@@ -366,7 +369,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
 /// One report per call the answer wrote wrongly, in document order (at most
 /// [`MAX_REPORTS`], then a count); empty when there is none. A wrongly written call is
 /// a call inside a wrapper tag (refused by the router, see [`scan`]), a call in the tag
-/// form, or a JSON call object outside a `<call>`. An answer with nothing but an open
+/// form, or a JSON object in another call shape. An answer with nothing but an open
 /// wrapper gets one report naming it. `ran` is how many of the answer's calls were
 /// dispatched — said in each report, so the model knows its well-formed calls are not to
 /// be written again. The calls to write instead are written in `d`, the model's dialect.

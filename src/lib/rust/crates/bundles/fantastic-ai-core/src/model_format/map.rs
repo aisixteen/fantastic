@@ -158,6 +158,16 @@ impl Piece {
 
 /// The pieces' skeleton: their stored texts and tag lines, a blank line between.
 #[must_use]
+/// `text` in `decl`'s dialect. A call set the dialect's template refuses is a FAULT, not a
+/// quiet swap (owner, 2026-12-03): it is logged where the operator sees it and the stored
+/// text is shown as is; the dialect tests render every call shape, so it should never fire.
+fn shown_as(decl: &Decl, text: &str) -> String {
+    decl.dialect.render_text(text).unwrap_or_else(|e| {
+        eprintln!("  [dialect] {}: a call set could not be rendered in its form: {e}", decl.name());
+        text.to_string()
+    })
+}
+
 pub(crate) fn skeleton(pieces: &[Piece]) -> String {
     pieces
         .iter()
@@ -301,8 +311,8 @@ pub(crate) fn system_parts(decl: &Decl, pieces: &[SysPiece]) -> Vec<(String, Str
         .iter()
         .map(|p| {
             let text = match &p.body {
-                SysBody::Text(t) => decl.dialect.render_text(t),
-                SysBody::Howto(h) => decl.dialect.render_text(&howto_text(h)),
+                SysBody::Text(t) => shown_as(decl, t),
+                SysBody::Howto(h) => shown_as(decl, &howto_text(h)),
             };
             (p.part.clone(), text)
         })
@@ -403,7 +413,7 @@ fn marker(decl: &Decl, template: &str, own: &str, vals: &[(&str, String)]) -> St
         all.push(((*k).to_string(), v.clone()));
     }
     let pairs: Vec<(&str, &str)> = all.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    decl.dialect.render_text(&fill(template.strip_suffix('\n').unwrap_or(template), &pairs))
+    shown_as(decl, &fill(template.strip_suffix('\n').unwrap_or(template), &pairs))
 }
 
 /// An optional id as a template writes it: the number, or `null`.
@@ -415,7 +425,7 @@ fn id_text(id: Option<i64>) -> String {
 fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
     let m = texts::MARKERS;
     match p {
-        Piece::Text { text } => decl.dialect.render_text(text),
+        Piece::Text { text } => shown_as(decl, text),
         Piece::Folded {
             kind,
             agent,
@@ -498,7 +508,7 @@ fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
             }
             lines.push(m.notice_tail.to_string());
             // the summary is model text: its calls in the type's form, as any stored text
-            decl.dialect.render_text(&lines.join("\n"))
+            shown_as(decl, &lines.join("\n"))
         }
         Piece::Image {
             form,
@@ -534,6 +544,15 @@ fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
 /// image line.
 #[must_use]
 pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
+    row_as(decl, own, pieces, true)
+}
+
+/// [`row`] for a row of any role: only an ASSISTANT row's stored text goes through the
+/// call renderer (owner, 2026-12-03) — a user or reply row stays byte for byte; markers are
+/// filled either way.
+#[must_use]
+pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) -> String {
+    let text_of = |t: &str| if assistant { shown_as(decl, t) } else { t.to_string() };
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -550,13 +569,13 @@ pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
             continue;
         }
         if !run.is_empty() {
-            push(&mut out, &decl.dialect.render_text(&run.join("\n\n")), false);
+            push(&mut out, &text_of(&run.join("\n\n")), false);
             run.clear();
         }
         push(&mut out, &marker_of(decl, own, p), p.joins_closely());
     }
     if !run.is_empty() {
-        push(&mut out, &decl.dialect.render_text(&run.join("\n\n")), false);
+        push(&mut out, &text_of(&run.join("\n\n")), false);
     }
     out
 }
@@ -565,7 +584,7 @@ pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        Body::Pieces(p) => Value::String(row(decl, own, p)),
+        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role != "user")),
         Body::System(p) => Value::String(system(decl, p)),
         Body::Raw(v) => v.clone(),
     }

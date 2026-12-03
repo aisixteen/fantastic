@@ -177,11 +177,6 @@ fn track(text: &str, from: usize, to: usize, open: &mut Vec<OpenTag>) {
     }
 }
 
-/// Every envelope in document order, each with the tag it sits inside.
-///
-/// A call inside a wrapper is NOT dispatched. A wrapper is markup the model put
-/// around the call (`<tool_call>`, `<function_calls>`, any name); the call is refused
-/// and reported by [`crate::call_check`] until it is written at the top level. A
 /// One place our form was written, with the tag it was written inside, if any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scanned {
@@ -206,7 +201,7 @@ impl Scanned {
 /// A call inside a wrapper is NOT dispatched. A wrapper is markup the model put around
 /// the call (`<tool_call>`, `<function_calls>`, any name); the call is refused and
 /// reported by [`crate::call_check`] until it is written at the top level. A tag closed
-/// before the call (`<b>x</b> <call>…`) wraps nothing.
+/// before the call (`<b>x</b> {"name":…}`) wraps nothing.
 pub fn scan(text: &str) -> Vec<Scanned> {
     let found = dialect::scan(text);
     let masked = code_masked(&blank_found(text, &found));
@@ -216,9 +211,23 @@ pub fn scan(text: &str) -> Vec<Scanned> {
     for f in found {
         track(&masked, at, f.start, &mut open);
         at = f.end;
-        out.push(Scanned { found: f, wrapper: open.first().cloned() });
+        // a native call marker still open before it wraps it too (`<|tool_call>`,
+        // `<|content_invoke_tool_json|>`, `<｜tool▁calls▁begin｜>`: no tag by the tag rule)
+        let wrapper = open.first().cloned().or_else(|| native_open(&masked[..f.start]));
+        out.push(Scanned { found: f, wrapper });
     }
     out
+}
+
+/// The earliest native call marker opened in `before` and not closed after it.
+fn native_open(before: &str) -> Option<OpenTag> {
+    dialect::NATIVE_BLOCKS
+        .iter()
+        .filter_map(|(o, c)| {
+            let at = before.rfind(o)?;
+            before[at + o.len()..].find(c).is_none().then(|| OpenTag { start: at, end: at + o.len(), name: (*o).to_string() })
+        })
+        .min_by_key(|t| t.start)
 }
 
 /// `text` with every call blanked, its newlines kept. Code is masked over the prose

@@ -26,7 +26,7 @@ pub(super) trait Renderer {
     }
     /// `text` (prose and our calls, as stored) written for the dialect.
     fn render(&self, text: &str) -> String {
-        self.decl().dialect.render_text(text)
+        self.decl().dialect.render_text(text).expect("renders")
     }
 }
 
@@ -137,17 +137,17 @@ impl Hasher for Zero {
     }
 }
 
-/// A stored row as the view carries it.
+/// A stored row as the view carries it: an assistant row, so its text goes through the
+/// call renderer (a user row stays byte for byte, owner 2026-12-03).
 pub(super) fn row(id: i64, text: &str) -> Value {
-    let role = if id % 2 == 1 { "user" } else { "assistant" };
-    json!({"id": id, "role": role, "content": wrap(text)})
+    json!({"id": id, "role": "assistant", "content": wrap(text)})
 }
 
 /// The view of a pass: the system message, `rows`, then the arriving message.
 pub(super) fn conv(rows: &[(i64, &str)], arriving: &str) -> Vec<Value> {
     let mut out = vec![json!({"role": "system", "content": wrap("SYS")})];
     out.extend(rows.iter().map(|(id, t)| row(*id, t)));
-    out.push(json!({"role": "user", "content": wrap(arriving)}));
+    out.push(json!({"role": "assistant", "content": wrap(arriving)}));
     out
 }
 
@@ -673,7 +673,7 @@ fn in_progress_never_cached() {
     let (c, r) = (cache(), Count::new("t"));
     let mut m = conv(&[(1, "a"), (2, "b")], "go");
     // a message with no id in the middle
-    m.insert(2, json!({"role": "user", "content": wrap("no id")}));
+    m.insert(2, json!({"role": "assistant", "content": wrap("no id")}));
     run(&c, &r, &m, &Opts::default());
     let size = c.stats();
     for _ in 0..3 {

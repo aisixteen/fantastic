@@ -43,10 +43,10 @@ pub(crate) struct Read {
 /// The `call NOT dispatched` report of a call that is not JSON, or not closed: `fault`,
 /// then `block`, WHOLE and defanged.
 fn malformed(fault: &str, block: &str) -> String {
-    format!(
-        "call NOT dispatched: {fault}. Nothing ran. {HINT}\n\nyour block:\n{}",
-        defang(fantastic_bundle::py_strip(block))
-    )
+    crate::model_format::texts::REPORT_NOT_DISPATCHED
+        .replace("{fault}", fault)
+        .replace("{hint}", HINT)
+        .replace("{block}", &defang(fantastic_bundle::py_strip(block)))
 }
 
 /// Read the finished answer `raw` for a pass of `decl`.
@@ -94,8 +94,67 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
 }
 
+/// Stand-ins for `<` and `[` inside code (fences, backtick spans) and thinking: a native
+/// call written there is shown, not run — the code mask, whatever the form (owner,
+/// 2026-12-03). Private-use characters, put back once the answer is read.
+const GUARD_LT: char = '\u{E000}';
+const GUARD_SQ: char = '\u{E001}';
+
+/// `raw` with every `<` and `[` inside code or thinking replaced by its stand-in. A native
+/// call block is no code of the prose (DeepSeek writes a fenced JSON inside its block): it
+/// is filled first, so only code OUTSIDE call blocks is masked — and a block opened inside
+/// prose code is masked with it.
+fn guarded(raw: &str) -> String {
+    let mut fill = raw.to_string();
+    for (open, close) in dialect::NATIVE_BLOCKS {
+        let mut at = 0usize;
+        while let Some(o) = fill[at..].find(open).map(|r| at + r) {
+            let end = fill[o + open.len()..].find(close).map_or(fill.len(), |r| o + open.len() + r + close.len());
+            let filled: String = fill[o..end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }).collect();
+            fill.replace_range(o..end, &filled);
+            at = end;
+        }
+    }
+    let masked = crate::tool_parse::markup::code_masked(&fill);
+    let mb = masked.as_bytes();
+    raw.char_indices()
+        .map(|(i, c)| match c {
+            '<' if mb[i] == b' ' => GUARD_LT,
+            '[' if mb[i] == b' ' => GUARD_SQ,
+            c => c,
+        })
+        .collect()
+}
+
+/// The stand-ins put back.
+fn unguarded(s: &str) -> String {
+    s.replace(GUARD_LT, "<").replace(GUARD_SQ, "[")
+}
+
 /// An answer of a model's own call form: read by its dialect's parser, stored in our form.
+/// Code and thinking are guarded first, so no call block inside them is read.
 fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
+    let mut r = theirs_guarded(&guarded(raw), d, bound);
+    r.text = unguarded(&r.text);
+    r.bad = r.bad.map(|b| unguarded(&b));
+    r
+}
+
+/// The prose of a native answer closed where it leaves a fence or a thought open, so the
+/// calls stored after it read back as calls.
+fn closed_prose(prose: &str) -> String {
+    let mut out = prose.trim_end().to_string();
+    let fences = out.lines().filter(|l| l.trim_start().starts_with("```")).count();
+    if fences % 2 == 1 {
+        out.push_str("\n```");
+    }
+    if out.rfind(THINK_OPEN).is_some_and(|o| out.rfind(THINK_CLOSE).is_none_or(|c| c < o)) {
+        out.push_str(THINK_CLOSE);
+    }
+    out
+}
+
+fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     // the thinking split reads only what stands before the first call block: a native
     // call's text may hold a think marker (a file's text), which is no closer
     let (head, tail) = call_split(raw, d);
@@ -120,7 +179,13 @@ fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
+    let prose = closed_prose(&prose);
     let mut text = stored(head, &prose, &calls);
+    // the stored text must give back the calls dispatch will run
+    let back = markup::scan(&unguarded(&text)).into_iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count();
+    if back != calls.len() {
+        blocks.push(crate::model_format::texts::FAULT_STORED_CALLS.to_string());
+    }
     if let Some(tail) = &tail {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');

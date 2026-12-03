@@ -231,26 +231,29 @@ pub fn head_of(content: &str) -> String {
         .to_string()
 }
 
-/// A row's text AS THE TRANSCRIPT SHOWS IT, whole: the vouched header dropped,
-/// every `<think>…</think>` span dropped (reasoning is not shown — the panel
-/// flashes `thinking` instead), and each `{"name":"X",…}` reduced to
-/// one `▸ X` line (the call's arguments are the model's plumbing, and a reply
-/// row carries what came back). A TOOL REPLY row — `[reply to …]` blocks — is
-/// its one-line head: its body is data, often a whole file.
-/// Where a call starts in `s`: `{` then `"name"` (or `"arguments"`) as its first key.
-fn next_call(s: &str) -> Option<usize> {
-    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    R.get_or_init(|| regex::Regex::new(r#"\{\s*"(?:name|arguments)"\s*:"#).expect("call"))
-        .find(s)
-        .map(|m| m.start())
-}
-
 /// A TOOL REPLY row: one `[reply to …]` block, or a batch of them.
 pub fn is_reply(content: &str) -> bool {
     let bs = blocks(content);
     reply(content).is_some() || (bs.len() > 1 && bs.iter().all(|b| reply(b).is_some()))
 }
 
+/// `t` with every `<think>…</think>` span dropped (an unclosed one runs to the end).
+fn without_think(t: &str) -> String {
+    let (mut out, mut s) = (String::new(), t);
+    while let Some(i) = s.find("<think>") {
+        out.push_str(&s[..i]);
+        s = s[i..].find("</think>").map_or("", |e| &s[i + e + "</think>".len()..]);
+    }
+    out.push_str(s);
+    out
+}
+
+/// A row's text AS THE TRANSCRIPT SHOWS IT, whole: the vouched header dropped,
+/// every `<think>…</think>` span dropped (reasoning is not shown — the panel
+/// flashes `thinking` instead), and each `{"name":"X",…}` reduced to
+/// one `▸ X` line (the call's arguments are the model's plumbing, and a reply
+/// row carries what came back). A TOOL REPLY row — `[reply to …]` blocks — is
+/// its one-line head: its body is data, often a whole file.
 pub fn body_of(content: &str) -> String {
     if is_reply(content) {
         return head_of(content);
@@ -259,43 +262,33 @@ pub fn body_of(content: &str) -> String {
         Some(v) => &content[v.end..],
         None => content,
     };
+    // the calls are the kernel's own reading (code and thinking are mentions, a call is a
+    // top-level JSON value): each becomes one `▸ name` line; the prose between shows,
+    // its thinking dropped
     let mut out = String::new();
-    let mut s = rest;
-    loop {
-        let think = s.find("<think>");
-        let call = next_call(s);
-        let next = match (think, call) {
-            (Some(t), Some(c)) => Some(t.min(c)),
-            (a, b) => a.or(b),
+    let mut at = 0usize;
+    let prose = |out: &mut String, t: &str| out.push_str(&without_think(t));
+    for f in fantastic_ai_core::dialect::scan(rest) {
+        prose(&mut out, &rest[at..f.start]);
+        let name = match &f.body {
+            fantastic_ai_core::dialect::Body::Call(c) => c.name.clone(),
+            _ => "call".to_string(),
         };
-        let Some(at) = next else {
-            out.push_str(s);
-            break;
-        };
-        out.push_str(&s[..at]);
-        s = &s[at..];
-        if s.starts_with("<think>") {
-            s = s.find("</think>").map_or("", |e| &s[e + "</think>".len()..]);
-        } else {
-            // the call IS one JSON object (a brace inside a file's text does not end it)
-            let mut de = serde_json::Deserializer::from_str(s).into_iter::<serde_json::Value>();
-            let (name, rest) = match de.next() {
-                Some(Ok(v)) => {
-                    let name = v.get("name").and_then(serde_json::Value::as_str).unwrap_or("call").to_string();
-                    (name, &s[de.byte_offset()..])
-                }
-                // a call cut off: nothing after it is a message
-                _ => ("call".to_string(), ""),
-            };
-            if !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(&format!("▸ {name}\n"));
-            s = rest;
-            // the call's own line break: the `▸` line already ended it
-            s = s.strip_prefix('\n').unwrap_or(s);
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("▸ {name}\n"));
+        at = f.end;
+        // the call's own line break: the `▸` line already ended it
+        if rest[at..].starts_with('\n') {
+            at += 1;
+        }
+        if matches!(f.body, fantastic_ai_core::dialect::Body::Open) {
+            // a call cut off: nothing after it is a message
+            at = rest.len();
         }
     }
+    prose(&mut out, &rest[at..]);
     // Blank-line runs collapse to one; the ends are trimmed.
     let mut lines: Vec<&str> = Vec::new();
     for l in out.lines().map(str::trim_end) {

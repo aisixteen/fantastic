@@ -559,7 +559,9 @@ pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
         let id = row.get("id").map_or_else(String::new, Value::to_string);
         let role = row.get("role").and_then(Value::as_str).unwrap_or("");
         out.push_str(&format!("== row {id} {role} ==\n"));
-        out.push_str(&renderer.render(row["content"].as_str().unwrap_or("")));
+        // a user row stays byte for byte (owner, 2026-12-03); any other through the renderer
+        let text = row["content"].as_str().unwrap_or("");
+        out.push_str(&if role == "user" { text.to_string() } else { renderer.render(text) });
         out.push('\n');
     }
     out
@@ -854,7 +856,9 @@ fn other_process_same_bytes() {
                         }
                         let role = row.get("role").and_then(Value::as_str).unwrap_or("");
                         text.push_str(&format!("== row {id} {role} ==\n"));
-                        text.push_str(&r.render(row["content"].as_str().unwrap_or("")));
+                        // a user row stays byte for byte, as `rendered_history` writes it
+                        let t = row["content"].as_str().unwrap_or("");
+                        text.push_str(&if role == "user" { t.to_string() } else { r.render(t) });
                         text.push('\n');
                     }
                     out.push((name, text));

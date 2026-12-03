@@ -533,12 +533,82 @@ fn timing_history_render() {
         }
         let d = by_id(id);
         let t = std::time::Instant::now();
-        std::hint::black_box(d.render_text(&history));
+        std::hint::black_box(d.render_text(&history).expect("renders"));
         let first = t.elapsed();
         for _ in 0..2 {
-            std::hint::black_box(d.render_text(&history));
+            std::hint::black_box(d.render_text(&history).expect("renders"));
         }
         eprintln!("TIMING {id:<14} {:>8.1} ms   (pass 1 {:>6.1} ms)", t.elapsed().as_secs_f64() * 1000.0, first.as_secs_f64() * 1000.0);
     }
     eprintln!("TIMING all            {:>8.1} ms", all.elapsed().as_secs_f64() * 1000.0);
+}
+
+/// THE READER'S EDGES (PR #861 review): what is a call of ours and what is not.
+#[test]
+fn the_reader_takes_only_top_level_calls_outside_code() {
+    let done = render_one(&Call { name: "done".into(), arguments: json!({}) });
+    let calls = |t: &str| crate::tool_parse::calls_of(t).len();
+    assert_eq!(calls(&format!("ok {done}")), 1);
+    assert_eq!(calls(&format!("[{done}]")), 0, "nested in an array: not a call");
+    assert_eq!(calls(&format!("{{\"log\": {done}}}")), 0, "nested in an object: not a call");
+    assert_eq!(calls(&format!("```\n{done}\n```")), 0, "in a fence: a mention");
+    assert_eq!(calls(&format!("use `{done}` to end")), 0, "in backticks: a mention");
+    assert_eq!(calls(&format!("<think>{done}</think>")), 0, "in thinking: thinking");
+    assert_eq!(calls(&format!("<|tool_call>{done}")), 0, "after an open native marker: wrapped");
+    assert_eq!(calls("{\"name\":\"Bob\",\"age\":3}"), 0, "a record naming no tool: prose");
+    // a broken call quoted in backticks is a mention, not a malformed call
+    let r = crate::model_format::read::read("see `{\"name\": \"send\", \"arguments\": {oops}` here", crate::model_format::of(crate::model_format::DEFAULT));
+    assert_eq!(r.bad, None, "a quoted broken call is no fault");
+}
+
+/// A NATIVE call written inside code is shown, not run (the code mask is form-independent).
+#[test]
+fn a_native_call_inside_code_does_not_run() {
+    let q = crate::model_format::of("qwen3");
+    let block = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+    let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
+    assert!(crate::tool_parse::calls_of(&fenced.text).is_empty(), "{}", fenced.text);
+    let real = crate::model_format::read::read(&format!("Done.\n{block}"), q);
+    assert_eq!(crate::tool_parse::calls_of(&real.text).len(), 1, "{}", real.text);
+}
+
+/// Every string argument (not only routing/payload) round-trips through every native
+/// dialect, markup and entities included.
+#[test]
+fn control_strings_with_markup_round_trip_everywhere() {
+    let tricky = "a &amp; b <x> </parameter> \"q\" </think> & <|tool_call>";
+    let cases = vec![
+        Call { name: "stop".into(), arguments: json!({"reason": tricky}) },
+        Call { name: "inquiry_answer".into(), arguments: json!({"answer": tricky}) },
+        Call { name: "line_summary".into(), arguments: json!({"text": tricky}) },
+    ];
+    for (id, _, src) in DIALECTS {
+        if !matches!(src, Source::Crate { .. }) {
+            continue;
+        }
+        let d = by_id(id);
+        for c in &cases {
+            let text = (d.render)(std::slice::from_ref(c)).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let (_, got) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+            assert_eq!(got, vec![c.clone()], "{id}\n{text}");
+        }
+    }
+}
+
+/// A render is a pure function of its calls: the same call set gives the same bytes
+/// whatever was rendered before it (no memo of an earlier call set's shape).
+#[test]
+fn a_render_does_not_depend_on_what_was_rendered_before() {
+    let all: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
+    for (id, _, src) in DIALECTS {
+        if !matches!(src, Source::Crate { .. }) {
+            continue;
+        }
+        let d = by_id(id);
+        let forward: Vec<String> = all.iter().map(|c| (d.render)(c).unwrap()).collect();
+        let fresh = crate_dialect_for_test(id);
+        let backward: Vec<String> = all.iter().rev().map(|c| (fresh.render)(c).unwrap()).collect();
+        let backward: Vec<String> = backward.into_iter().rev().collect();
+        assert_eq!(forward, backward, "{id}");
+    }
 }

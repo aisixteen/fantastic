@@ -30,7 +30,7 @@ fn round_trip(calls: &[Call]) {
         .map(|c| format!("go\n{}", render_call(c)))
         .collect::<Vec<_>>()
         .join("\n");
-    assert_eq!(of(DEFAULT).dialect.render_text(&text), text, "the render is the identity");
+    assert_eq!(of(DEFAULT).dialect.render_text(&text).expect("renders"), text, "the render is the identity");
     let r = read(&text, of(DEFAULT));
     assert_eq!(r.bad, None, "{text}");
     assert!(!r.open && !r.cut, "{text}");
@@ -162,7 +162,7 @@ fn golden_render_identity_on_history() {
     let mut n = 0;
     for row in &rows {
         if let Some(c) = row.get("content").and_then(Value::as_str) {
-            assert_eq!(d.dialect.render_text(c), c);
+            assert_eq!(d.dialect.render_text(c).expect("renders"), c);
             n += 1;
         }
     }
@@ -305,13 +305,13 @@ fn howto_teaches_stop() {
 fn verbatim_texts() {
     let broken = "[reply to - · - -]\nyour block:\n‹call›{\"name\":\"send\"}‹/call›\nand \
                   {\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}} quoted";
-    assert_eq!(of(DEFAULT).dialect.render_text(broken), broken);
+    assert_eq!(of(DEFAULT).dialect.render_text(broken).expect("renders"), broken);
     let marker = crate::stream_parts::cut_marker(
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},",
         "generation stopped",
     );
     assert_eq!(marker, "[generation stopped]\n[a send call to notes was not sent]");
-    assert_eq!(of(DEFAULT).dialect.render_text(&marker), marker);
+    assert_eq!(of(DEFAULT).dialect.render_text(&marker).expect("renders"), marker);
 }
 
 // S7 (our form's half): a call cut at the stream's end is open, and names what was whole

@@ -10,7 +10,7 @@
 //!
 //! Providers wrap reasoning in these markers, and everything downstream reads the
 //! ANSWER — the text with every span dropped whole: dispatch parses it and history
-//! persists it. A `<call>` written inside thinking is thinking: a call drafted in
+//! persists it. A call written inside thinking is thinking: a call drafted in
 //! thought either copies an answer call (the action would run twice) or is a
 //! draft the model never wrote in its answer. One convention, no provider learns
 //! anything about the tool protocol.

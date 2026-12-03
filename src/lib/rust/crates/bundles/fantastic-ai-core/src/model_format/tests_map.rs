@@ -110,7 +110,7 @@ async fn an_assistant_message_is_its_stored_text_only() {
             .collect();
         assert_eq!(
             mine,
-            [decl.dialect.render_text("I read it."), decl.dialect.render_text("done")],
+            [decl.dialect.render_text("I read it.").expect("renders"), decl.dialect.render_text("done").expect("renders")],
             "{}: the model's own text, nothing else",
             decl.name()
         );
@@ -555,7 +555,7 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
     for decl in registry() {
         for s in Section::ALL {
             let t = super::texts::texts(s);
-            let shown = decl.dialect.render_text(t);
+            let shown = decl.dialect.render_text(t).expect("renders");
             if super::shared_text(s).is_some() {
                 assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
             }

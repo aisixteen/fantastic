@@ -66,8 +66,8 @@ pub const ROUTING: [&str; 8] = [
     "id",
 ];
 
-/// Every dispatchable call of a stored text, in document order: whole (closed by its
-/// `</call>`), read as a call of ours ([`from_call::tool_call`]), at the top level (a call
+/// Every dispatchable call of a stored text, in document order: whole (its JSON closed),
+/// read as a call of ours ([`from_call::tool_call`]), at the top level (a call
 /// written inside a wrapper tag is refused, #188) and in the ANSWER (a call written in
 /// thinking is thinking). A call cut off before its end is NOT a call: the model stopped
 /// generating before it closed, so nothing is dispatched — the pass's cut marker names

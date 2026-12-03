@@ -1,6 +1,6 @@
 //! Reply routing — where one pass's answer goes (#795).
 //!
-//! The model's own `<call>`s: each names a target, a payload and `reply_to`. Each goes
+//! The model's own calls: each names a target, a payload and `reply_to`. Each goes
 //! out through [`Kernel::call`] — the ack at once, the settle later — and each reply is
 //! delivered, when it comes, as ONE message to its own `reply_to` (default: the agent
 //! itself), tagged `[reply to <pid> · <target> <verb> · ↑<answer> · k of M in batch
