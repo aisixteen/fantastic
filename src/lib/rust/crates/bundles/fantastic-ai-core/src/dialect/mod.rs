@@ -63,13 +63,13 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     // the ids a family's fragment would take that read no call form of that family
     (
         "json",
-        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill", "qwen3.6"],
+        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill"],
         Source::Default,
     ),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
     ("qwen35", &["qwen3.5"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
     ("qwen3coder", &["qwen3-coder"], crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja"))),
-    ("qwen3", &["qwen3"], crate_src("qwen", include_str!("templates/qwen3.jinja"))),
+    ("qwen3", &["qwen3-", "qwen3:"], crate_src("qwen", include_str!("templates/qwen3.jinja"))),
     ("qwen25", &["qwen2.5"], crate_src("qwen", include_str!("templates/qwen25.jinja"))),
     ("deepseek_v31", &["deepseek-v3.1"], crate_src("deepseek31", include_str!("templates/deepseek_v31.jinja"))),
     ("deepseek_v3", &["deepseek-v3"], crate_src("deepseek", include_str!("templates/deepseek_v3.jinja"))),
