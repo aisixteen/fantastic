@@ -544,49 +544,67 @@ fn marker_starts(marker: &MarkerFn, text: &str) -> Vec<usize> {
 
 fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str) -> Dialect {
     let env = env_for(template);
+    // FIXED PER DIALECT, computed once: the generation prompt, the end-of-turn suffix, and
+    // the shape of an assistant turn this template accepts (calls as objects or as JSON
+    // strings, empty or blank content) — remembered from the first call set it took
+    let tl = json!(tools());
+    let user = json!({"role": "user", "content": "go"});
+    let go = move |env: &Environment<'static>, msgs: Value, gen: bool| -> Result<String, Error> {
+        env.get_template("chat")?.render(context! { messages => msgs, tools => tl.clone(), add_generation_prompt => gen })
+    };
+    let pre = go(&env, json!([user.clone()]), true).unwrap_or_default();
+    const MARK: &str = "\u{2063}MARK\u{2063}";
+    let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false).unwrap_or_default();
+    let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).unwrap_or_default();
+    const SHAPES: [(bool, &str); 4] = [(false, ""), (true, ""), (false, " "), (true, " ")];
+    let shape = std::sync::atomic::AtomicUsize::new(0);
+    // A CALL SET'S NATIVE TEXT NEVER CHANGES: each one is rendered once per process
+    let cache: std::sync::Mutex<std::collections::HashMap<String, String>> = std::sync::Mutex::new(std::collections::HashMap::new());
+    const CACHE_MAX: usize = 4096;
     let render = move |calls: &[Call]| -> Result<String, String> {
-        let t = env.get_template("chat").map_err(|e| e.to_string())?;
-        let tl = json!(tools());
+        let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).unwrap_or_default();
+        if let Some(hit) = cache.lock().expect("render cache").get(&key) {
+            return Ok(hit.clone());
+        }
         let tc = |as_str: bool| -> Value {
             Value::Array(calls.iter().enumerate().map(|(i, c)| {
                 let a = encode(&c.arguments);
                 json!({"id": format!("functions.{}:{i}", c.name), "type": "function", "function": {"name": c.name, "arguments": if as_str { json!(a.to_string()) } else { a }}})
             }).collect())
         };
-        let go = |msgs: Value, gen: bool| t.render(context! { messages => msgs, tools => tl.clone(), add_generation_prompt => gen });
-        let user = json!({"role": "user", "content": "go"});
-        let pre = go(json!([user]), true).map_err(|e| e.to_string())?;
-        // the assistant turn holding the calls: as objects, else as JSON strings (templates differ)
+        // the assistant turn holding the calls: the shape this template took last first
+        let first = shape.load(std::sync::atomic::Ordering::Relaxed);
         let mut full = Err(String::new());
-        for (as_str, content) in [(false, ""), (true, ""), (false, " "), (true, " ")] {
-            if let Ok(s) = go(json!([user, {"role": "assistant", "content": content, "tool_calls": tc(as_str)}]), false) {
+        for k in std::iter::once(first).chain((0..SHAPES.len()).filter(|k| *k != first)) {
+            let (as_str, content) = SHAPES[k];
+            if let Ok(s) = go(&env, json!([user.clone(), {"role": "assistant", "content": content, "tool_calls": tc(as_str)}]), false) {
+                shape.store(k, std::sync::atomic::Ordering::Relaxed);
                 full = Ok(s);
                 break;
             }
         }
         let full = full.map_err(|_| format!("{id}: the template refuses these calls"))?;
-        // the end-of-turn suffix: what follows a plain text answer
-        const MARK: &str = "\u{2063}MARK\u{2063}";
-        let plain = go(json!([user, {"role": "assistant", "content": MARK}]), false).unwrap_or_default();
-        let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).unwrap_or_default();
         let seg = segment(&pre, &full);
-        let calls = seg.strip_suffix(eot.as_str()).unwrap_or(&seg).trim();
+        let calls_text = seg.strip_suffix(eot.as_str()).unwrap_or(&seg).trim();
         // a template whose generation prompt opens a thought closes it before the calls
         // (`</think>`, sometimes after text of the prompt): that is the prompt's thought, not
         // part of the calls — left in, the prose written before them would read back as
         // thinking
-        let mut calls = calls;
+        let mut out = calls_text;
         for (open, close) in THOUGHT_TAGS {
             if pre.contains(open) {
-                calls = calls.split_once(close).map_or(calls, |(_, rest)| rest.trim_start());
+                out = out.split_once(close).map_or(out, |(_, rest)| rest.trim_start());
             }
             // an empty thought a template writes before the calls (`<think></think>`) is no part of them
-            calls = calls
-                .strip_prefix(open)
-                .and_then(|r| r.trim_start().strip_prefix(close))
-                .map_or(calls, str::trim_start);
+            out = out.strip_prefix(open).and_then(|r| r.trim_start().strip_prefix(close)).map_or(out, str::trim_start);
         }
-        Ok(calls.to_string())
+        let out = out.to_string();
+        let mut c = cache.lock().expect("render cache");
+        if c.len() >= CACHE_MAX {
+            c.clear();
+        }
+        c.insert(key, out.clone());
+        Ok(out)
     };
     let factory = ParserFactory::new();
     let parse = move |text: &str| -> Result<(String, Vec<Call>), String> {

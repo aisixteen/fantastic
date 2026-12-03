@@ -517,3 +517,28 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
 }
 
 
+
+/// TIMING (run on demand: `--ignored --nocapture`): a 100-turn history, each turn prose and
+/// a call, rendered for every native dialect three times (three passes). Prints the time
+/// per dialect and in all; the number the render-cost work is measured by.
+#[test]
+#[ignore]
+fn timing_history_render() {
+    let calls: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
+    let history: String = (0..100).map(|i| format!("step {i}\n{}\n", render_one(&calls[i % calls.len()][0]))).collect();
+    let all = std::time::Instant::now();
+    for (id, _, src) in DIALECTS {
+        if !matches!(src, Source::Crate { .. }) {
+            continue;
+        }
+        let d = by_id(id);
+        let t = std::time::Instant::now();
+        std::hint::black_box(d.render_text(&history));
+        let first = t.elapsed();
+        for _ in 0..2 {
+            std::hint::black_box(d.render_text(&history));
+        }
+        eprintln!("TIMING {id:<14} {:>8.1} ms   (pass 1 {:>6.1} ms)", t.elapsed().as_secs_f64() * 1000.0, first.as_secs_f64() * 1000.0);
+    }
+    eprintln!("TIMING all            {:>8.1} ms", all.elapsed().as_secs_f64() * 1000.0);
+}

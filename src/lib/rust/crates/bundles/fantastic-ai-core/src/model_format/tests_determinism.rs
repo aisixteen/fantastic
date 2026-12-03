@@ -1267,14 +1267,6 @@ impl Seeded {
 /// The seeds of D7 and D8.
 const SEEDS: std::ops::Range<u64> = 0x0766_0000..0x0766_0000 + 2000;
 
-/// A native dialect renders through its chat template (costly): it takes the first
-/// `NATIVE_SEEDS` seeds; our own form takes all of [`SEEDS`].
-const NATIVE_SEEDS: u64 = 100;
-
-/// Whether adapter `name` runs seed `seed`.
-fn runs(name: &str, seed: u64) -> bool {
-    name == "json" || seed < SEEDS.start + NATIVE_SEEDS
-}
 
 // D7
 /// Every registered adapter, 2 000 seeded histories: each message rendered twice is
@@ -1286,9 +1278,6 @@ fn property_render_and_round_trip() {
         let mut g = Seeded::new(seed);
         let History(msgs) = g.history();
         for (r, reader) in adapters() {
-            if !runs(r.name(), seed) {
-                continue;
-            }
             for (i, (role, text)) in msgs.iter().enumerate() {
                 let once = r.render(text);
                 assert_eq!(
@@ -1336,9 +1325,6 @@ fn property_cache_equals_plain() {
         let mut g = Seeded::new(seed);
         let m = as_view(&g.history());
         for (r, _) in adapters() {
-            if !runs(r.name(), seed) {
-                continue;
-            }
             let want = plain(&r, &m);
             let c = <RenderCache>::new();
             let passes = [
