@@ -1,6 +1,6 @@
 //! The CALL CHECKER (#854): what a model wrote as a call that is not one. A call is
 //! `<call>{json}</call>` (our form) or the model's own dialect's form; the checker reports
-//! a call inside a wrapper tag, a wrapper that holds no call, a call in the old tag form
+//! a call inside a wrapper tag, a wrapper that holds no call
 //! and a bare JSON call object, each with the call to write instead, in the model's own
 //! dialect.
 
@@ -146,7 +146,7 @@ fn the_report_says_the_other_calls_ran() {
 
 #[test]
 fn reports_are_capped() {
-    let answer = (0..5).map(|i| format!("<call name=\"done\">{i}</call>")).collect::<Vec<_>>().join("\n");
+    let answer = (0..5).map(|i| format!("{{\"name\":\"done\",\"arguments\":{{\"n\":{i}}}}}")).collect::<Vec<_>>().join("\n");
     let reports = check_ours(&answer, 0);
     assert_eq!(reports.len(), MAX_REPORTS);
     assert!(reports[MAX_REPORTS - 1].ends_with("(2 more malformed calls not shown.)"));
@@ -154,12 +154,12 @@ fn reports_are_capped() {
 
 #[test]
 fn a_long_line_is_windowed_and_the_caret_follows() {
-    let answer = format!("{}<call name=\"done\"></call>", "x".repeat(100));
+    let answer = format!("{}{{\"name\":\"done\",\"arguments\":{{}}}}", "x".repeat(100));
     let r = &check_ours(&answer, 0)[0];
     let lines: Vec<&str> = r.split('\n').collect();
     let (quoted, caret) = (lines[1], lines[2]);
     assert!(quoted.starts_with("  …") && caret.trim_start().starts_with('^'));
-    let q = quoted.chars().position(|c| c == '<').expect("the tag's <");
+    let q = quoted.chars().position(|c| c == '{').expect("the object's {");
     let k = caret.chars().position(|c| c == '^').expect("^");
     assert_eq!(q, k, "{quoted}\n{caret}");
 }
@@ -167,7 +167,7 @@ fn a_long_line_is_windowed_and_the_caret_follows() {
 #[test]
 fn a_multibyte_line_keeps_the_caret_under_the_token() {
     // byte offsets differ from char columns here; the report counts chars
-    let r = &check_ours("é→ <call name=\"done\"></call>", 0)[0];
+    let r = &check_ours("é→ {\"name\":\"done\",\"arguments\":{}}", 0)[0];
     assert!(r.starts_with("[malformed call — nothing ran] line 1, col 4:\n  é→ "), "{r}");
     assert!(r.contains("\n     ^~~~~"), "{r}");
 }
