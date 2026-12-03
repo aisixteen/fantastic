@@ -247,10 +247,10 @@ impl Provider for MidPassWriter {
     }
 }
 
-/// A row saved MID-PASS must not end up behind the pass's own rows in id order:
-/// the store returns id order, the cache append order.
+/// A row from outside saved MID-PASS was in no request of the pass: the context is
+/// append-only, so it follows the pass's answer (the sent order), though its id is older.
 #[tokio::test]
-async fn a_pass_rows_are_minted_when_appended_so_id_order_is_append_order() {
+async fn a_row_saved_mid_pass_follows_the_pass_answer() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ai) = mk_kernel(&tmp, "midturn").await;
     let provider: Arc<dyn Provider> = Arc::new(MidPassWriter {
@@ -266,12 +266,11 @@ async fn a_pass_rows_are_minted_when_appended_so_id_order_is_append_order() {
     )
     .await
     .expect("store read");
-    let ids: Vec<i64> = hist.iter().filter_map(|r| r["id"].as_i64()).collect();
-    let mut sorted = ids.clone();
-    sorted.sort_unstable();
-    assert_eq!(ids, sorted, "append order diverged from id order");
-    // the message is stored when it arrives (#795), the mid-pass row after it
-    assert_eq!(contents(&hist)[..2], [json!("hello"), json!("mid")]);
+    // hello, then the pass's answer, then the row saved while it worked
+    let c = contents(&hist);
+    assert_eq!(c[0], json!("hello"), "{c:?}");
+    assert_eq!(hist[1]["role"], json!("assistant"), "{c:?}");
+    assert_eq!(c[2], json!("mid"), "{c:?}");
 }
 
 // ── the row event ──────────────────────────────────────────────────────
