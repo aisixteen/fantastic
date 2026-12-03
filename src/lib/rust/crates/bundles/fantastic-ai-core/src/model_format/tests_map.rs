@@ -395,13 +395,6 @@ fn every_marker_names_its_id_and_the_recall_call() {
                 decl.name()
             );
         }
-        // the keep cue is the type's `keep` call for the block
-        let cue = row(decl, "ai", &[Piece::KeepCue { pid: 4242 }]);
-        assert!(
-            cue.contains("4242") && cue.contains("keep"),
-            "{}: {cue}",
-            decl.name()
-        );
         // an image the model cannot be shown names it and says so: a recall brings it no
         // closer, so the marker holds no call
         let alt = row(

@@ -117,7 +117,6 @@ pub(crate) struct Markers {
     /// An image the model cannot be shown.
     pub(crate) image_alt: &'static str,
     /// The `keep` call template after a reply block that will fold.
-    pub(crate) keep_cue: &'static str,
     /// The context notice's first line (`{strategy}`, `{dropped}`).
     pub(crate) notice_head: &'static str,
     /// Its summary of the dropped span (`{summary}`).
@@ -132,7 +131,7 @@ pub(crate) struct Markers {
 
 impl Markers {
     /// Every template, with its kind's name.
-    pub(crate) fn all(&self) -> [(&'static str, &'static str); 14] {
+    pub(crate) fn all(&self) -> [(&'static str, &'static str); 13] {
         [
             ("folded_reply", self.folded_reply),
             ("folded_reply_kept", self.folded_reply_kept),
@@ -142,7 +141,6 @@ impl Markers {
             ("stub", self.stub),
             ("image_anchor", self.image_anchor),
             ("image_alt", self.image_alt),
-            ("keep_cue", self.keep_cue),
             ("notice_head", self.notice_head),
             ("notice_summary", self.notice_summary),
             ("notice_omitted", self.notice_omitted),

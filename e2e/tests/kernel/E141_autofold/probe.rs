@@ -175,11 +175,11 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
-    // ── P1 · the read reply is whole the pass it arrives ──────────────────
+    // ── P1 · the read reply is folded, with its summary, from its first send (#868) ──
     m.reply(&[&format!("<think>PLAN-{token}</think>Reading.\n{read}"), &format!("<think>SEEN-{token}</think>Got it.\n{DONE}")]);
     let passes = run(hk, m, c, "P1", "read big.txt", 2).await?;
-    c.need(passes.len() > 1 && user_texts(&passes[1]).last().is_some_and(|t| t.contains("L100 ")),
-           "P1: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && user_texts(&passes[1]).last().is_some_and(|t| t.contains("<folded id=") && t.contains(fantastic_e2e::mocks::TASK_SUMMARY) && !t.contains("L100 ")),
+           "P1: request 2 carries the read reply folded, with its summary, no body");
     let big: Vec<Value> = history(hk).await?.into_iter().filter(|r| r["role"] == "user" && bytes_of(r) > 64000.0).collect();
     c.need(big.len() == 1,
            format!("P1: the store holds the read reply whole: {:?}",
@@ -217,7 +217,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     let content = if truthy(&row["content"]) { pys(&row["content"]) } else { String::new() };
     let (tag_line, rest) = content.split_once('\n').unwrap_or((&content, ""));
     let head: String = rest.split('\n').next().unwrap_or("").trim().chars().take(120).collect();
-    let want = fill(repo, "marker_folded_reply.txt", AI, &[
+    let want = fill(repo, "marker_folded_reply_kept.txt", AI, &[
         ("tag_line", tag_line.to_string()),
         ("id", b.clone()),
         ("agent", FILES.to_string()),
@@ -225,21 +225,21 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
         ("tokens", rest.chars().count().div_ceil(4).to_string()),
         ("head", head),
         ("what", String::new()),
-        ("kept", String::new()),
+        ("kept", fantastic_e2e::mocks::TASK_SUMMARY.to_string()),
     ])?;
     c.need(!content.is_empty() && users.iter().any(|t| t.contains(&want)),
            format!("P2b: the read reply's marker is the template, byte for byte: {:?}", want.chars().take(160).collect::<String>()));
     c.need(want.contains(&(format!("\"id\":{b}") + "}}}")), "P2b: its unfold call is `recall` with row B's id");
 
-    // ── P3 · the recall reply folds after the next answer ─────────────────
+    // ── P3 · the recall reply stays whole after the next answer (#868) ────
     m.clear();
     m.reply(&[DONE]);
     let passes = run(hk, m, c, "P3", "again", 1).await?;
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(passes.first().map(user_texts).unwrap_or_default().iter()
-               .any(|t| t.contains(&format!("verb=\"recall\" from=\"{AI}\" recalled=\"id {b}\""))),
-           "P3: the recall reply is its marker");
-    c.need(!seen.contains("L100 "), "P3: the body is nowhere in the request");
+    c.need(!passes.first().map(user_texts).unwrap_or_default().iter()
+               .any(|t| t.contains(&format!("verb=\"recall\" from=\"{AI}\""))),
+           "P3: the recall reply is never refolded");
+    c.need(seen.contains("L100 "), "P3: the recalled body is still whole in the request");
     c.need(history(hk).await?.iter().any(|r| pys(&r["id"]) == b && bytes_of(r) > 64000.0), "P3: the store row is still whole");
 
     // ── P4 · a malformed answer is re-asked inside its pass (#766) ────────

@@ -102,7 +102,8 @@ fn blob(p: &Request) -> String {
 
 /// The default type's marker of a folded `verb` reply of `agent`, row `row` (map-once).
 fn fold_re(verb: &str, agent: &str, row: i64) -> Regex {
-    Regex::new(&format!(r#"<folded id={Q}{row}{Q} verb={Q}{verb}{Q} from={Q}{agent}{Q} tokens={Q}\d+{Q} head={Q}"#)).expect("regex")
+    // a fold carries its summary (#868), so the marker has no head preview
+    Regex::new(&format!(r#"<folded id={Q}{row}{Q} verb={Q}{verb}{Q} from={Q}{agent}{Q} tokens={Q}\d+{Q}/>"#)).expect("regex")
 }
 
 /// The default type's marker of a folded recall reply that recalled row `of`.
@@ -319,7 +320,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
              &[format!("<think>PLAN-{token}</think>Reading.\n{read}"), format!("<think>SEEN-{token}</think>Got it.\n{done}")])
         .await?;
     allt.extend(passes.iter().cloned());
-    c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "T1: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains("L100 "),
+           "T1: request 2 carries the read reply folded, with its summary (#868)");
     let mut thoughts: Vec<i64> = rig.history(AI_T).await?.iter().filter(|r| r["role"] == "assistant" && truthy(&r["has_thinking"])).filter_map(|r| r["id"].as_i64()).collect();
     thoughts.sort_unstable();
     c.need(thoughts.len() >= 2, format!("T1: two assistant rows hold a thought: {thoughts:?}"));
@@ -338,12 +340,12 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     c.need(last.contains(&format!(" {AI_T} recall")) && last.contains(&format!("PLAN-{token}")),
            format!("T2: request 2 carries the recall reply with the thought whole: {:?}", cut(&last, 300)));
 
-    // T3 · the recall reply folds after the next answer; the thought is still stored
+    // T3 · the recall reply stays whole after the next answer (#868); the thought is stored
     let passes = rig.run(c, AI_T, "T3", "again", 1, std::slice::from_ref(&done)).await?;
     allt.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(recall_fold_re(AI_T, p).is_match(&seen), "T3: request 1 shows the recall reply as its marker");
-    c.need(!seen.contains(&format!("PLAN-{token}")), "T3: the thought text is nowhere in the request");
+    c.need(!recall_fold_re(AI_T, p).is_match(&seen), "T3: the recall reply is never refolded");
+    c.need(seen.contains(&format!("PLAN-{token}")), "T3: the recall reply still carries the thought whole");
     let got = hk.send(AI_T, json!({"type": "recall", "id": p})).await?;
     let rows = got["messages"].as_array().cloned().unwrap_or_default();
     c.need(rows.first().is_some_and(|r| r["thinking"].to_string().contains(&format!("PLAN-{token}"))),
@@ -375,7 +377,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
         if passes.len() > 1 && !last_user(&passes[1]).contains(whole) {
             peek(&format!("{label}a request 2 last user"), &last_user(&passes[1]));
         }
-        c.need(passes.len() > 1 && last_user(&passes[1]).contains(whole), format!("{label}a: request 2 carries the whole {verb} reply"));
+        c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains(whole),
+               format!("{label}a: request 2 carries the {verb} reply folded, with its summary (#868)"));
         let Some(b) = rig.new_big(c, AI_V, &mut known, &format!("{label}a")).await? else { return Ok(Some(format!("{label}a: no large row to fold"))) };
         let passes = rig.run(c, AI_V, &format!("{label}b"), "next", 2, &[recall(AI_V, &b), format!("Noted.\n{done}")]).await?;
         let seen = passes.first().map(blob).unwrap_or_default();
@@ -385,8 +388,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
         c.need(last.contains(&format!(" {AI_V} recall")) && last.contains(whole), format!("{label}b: request 2 carries the recalled row whole"));
         let passes = rig.run(c, AI_V, &format!("{label}c"), "again", 1, std::slice::from_ref(&done)).await?;
         let seen = passes.first().map(blob).unwrap_or_default();
-        c.need(recall_fold_re(AI_V, b).is_match(&seen), format!("{label}c: request 1 shows the recall reply as its marker"));
-        c.need(!seen.contains(whole), format!("{label}c: the {verb} body is nowhere in the request"));
+        c.need(!recall_fold_re(AI_V, b).is_match(&seen), format!("{label}c: the recall reply is never refolded"));
+        c.need(seen.contains(whole), format!("{label}c: the recalled {verb} body is still whole in the request"));
         c.need(rig.recall_row_whole(AI_V, b).await?, format!("{label}c: the store row is still whole"));
         // the recall reply of this cycle is a large row too: not the next cycle's reply
         known.extend(rig.big_rows(AI_V).await?.iter().filter_map(|r| r["id"].as_i64()));
@@ -439,7 +442,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
            format!("U: request 1 has the fold line in place of its rows: {:?}", cut(&seen, 300)));
     c.need(!seen.contains("task step 1") && !seen.contains("step 1 noted") && seen.contains("task step 0") && seen.contains("task step 2"),
            "U: request 1 holds the rows around the range and none of the folded ones");
-    c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "U: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains("L100 "),
+           "U: request 2 carries the read reply folded, with its summary (#868)");
     let Some(b) = rig.new_big(c, AI_U, &mut HashSet::new(), "U-read").await? else { return Ok(Some("U-read: no large row to fold".into())) };
     let passes = rig.run(c, AI_U, "U-next", "next", 1, std::slice::from_ref(&done)).await?;
     let seen = passes.first().map(blob).unwrap_or_default();

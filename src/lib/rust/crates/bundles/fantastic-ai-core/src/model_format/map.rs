@@ -94,11 +94,6 @@ pub(crate) enum Piece {
         /// The stored row that holds the body.
         id: i64,
     },
-    /// The `keep` call template after a reply block that will fold (#641).
-    KeepCue {
-        /// The block's pid.
-        pid: i64,
-    },
     /// THE CONTEXT NOTICE a projection prepends (`[context-notice] …`): what it did, and
     /// how to page messages back, in the type's call form.
     Notice {
@@ -152,7 +147,7 @@ impl Piece {
     /// Whether it sits on the line right after the piece before it (a cue, an image),
     /// not after a blank line.
     fn joins_closely(&self) -> bool {
-        matches!(self, Self::KeepCue { .. } | Self::Image { .. })
+        matches!(self, Self::Image { .. })
     }
 }
 
@@ -551,7 +546,6 @@ fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
                 ("bytes", bytes.to_string()),
             ],
         ),
-        Piece::KeepCue { pid } => marker(decl, m.keep_cue, own, &[("pid", pid.to_string())]),
         Piece::Notice {
             strategy,
             dropped,

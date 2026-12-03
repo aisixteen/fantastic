@@ -194,43 +194,6 @@ fn thinking_tokens(row: &Value) -> Option<usize> {
     Some((t.chars().count() + cut).div_ceil(CHARS_PER_TOKEN))
 }
 
-/// What a recall reply recalled, as the marker says it (`id N`, or `query "q"`): read off the model's own recall call that the block answers —
-/// the block's `↑N` names the row, and the `nth` recall call to `agent` in it is the
-/// one. Empty when any step fails.
-fn recalled_what(store: &[Value], tag_line: &str, agent: &str, nth: usize) -> String {
-    let find = || -> Option<String> {
-        let n = crate::agent_loop::incoming_parent(tag_line)?;
-        let row = store.iter().find(|r| {
-            r.get("id").and_then(Value::as_i64) == Some(n)
-                && r.get("role").and_then(Value::as_str) == Some("assistant")
-                && r.get("kind").and_then(Value::as_str) != Some("attempt")
-        })?;
-        let calls = crate::tool_parse::calls_of(content_of(row));
-        let call = calls
-            .iter()
-            .filter(|c| {
-                c.name == "send"
-                    && c.arguments.get("target_id").and_then(Value::as_str) == Some(agent)
-                    && c.arguments
-                        .get("payload")
-                        .and_then(|p| p.get("type"))
-                        .and_then(Value::as_str)
-                        == Some("recall")
-            })
-            .nth(nth)?;
-        let payload = call.arguments.get("payload")?;
-        if let Some(id) = payload
-            .get("id")
-            .and_then(|v| crate::tool_parse::typed::integer("id", v).ok())
-        {
-            return Some(format!("id {id}"));
-        }
-        let q = payload.get("query").and_then(Value::as_str)?;
-        (!q.is_empty()).then(|| format!("query \"{q}\""))
-    };
-    find().unwrap_or_default()
-}
-
 /// Whether a user message's content will fold once it is answered: it opens with a
 /// reply tag and carries a recall reply or a body over [`AUTOFOLD_AT`] tokens (a
 /// `reflect` never folds).
@@ -239,11 +202,31 @@ pub fn will_fold(content: &str) -> bool {
     parse_reply_tag(content).is_some() && reply_blocks(content).into_iter().any(block_folds)
 }
 
-/// Whether one reply block folds once answered: a recall reply, or a body over
-/// [`AUTOFOLD_AT`] tokens that is not a `reflect`.
+/// Whether one reply block is folded (from its first send, #868): a body over
+/// [`AUTOFOLD_AT`] tokens that is not a `reflect` or a `recall`.
 fn block_folds(block: &str) -> bool {
     let verb = parse_reply_tag(block).map_or("", |(_, v)| v);
-    verb == "recall" || (verb != "reflect" && body_tokens(body_of(block)) > AUTOFOLD_AT)
+    verb != "recall" && verb != "reflect" && body_tokens(body_of(block)) > AUTOFOLD_AT
+}
+
+/// The large reply blocks of `rows` that carry no summary yet (no `keep` for their pid):
+/// `(pid, body)`, each to be summarised before its first send (#868).
+#[must_use]
+pub fn unsummarised_large(rows: &[Value]) -> Vec<(i64, String)> {
+    let mut out = Vec::new();
+    for row in rows.iter().filter(|r| r.get("role").and_then(Value::as_str) == Some("user")) {
+        for b in reply_blocks(content_of(row)) {
+            if !block_folds(b) {
+                continue;
+            }
+            let Some(pid) = reply_pid(b) else { continue };
+            if kept_summary(row, Some(pid)).is_some() {
+                continue;
+            }
+            out.push((pid, body_of(b).to_string()));
+        }
+    }
+    out
 }
 
 /// The pid a reply block names (`[reply to <pid> · …]`), when it is a number.
@@ -270,35 +253,6 @@ pub(crate) fn blocks(pieces: Vec<Piece>) -> Vec<Piece> {
     out
 }
 
-/// KEEP (#641): `message`, the message that just arrived, with the `keep` cue — the block's
-/// pid in it — after each reply block that will fold. The cue's presence is what asks;
-/// the model's view of the message only, never stored. The cue is written in the type's call
-/// form by the map ([`Piece::KeepCue`]).
-#[must_use]
-pub(crate) fn mark_keep(message: Value) -> Value {
-    let content = content_of(&message);
-    if parse_reply_tag(content).is_none() {
-        return message;
-    }
-    let mut out = Vec::new();
-    let mut cued = false;
-    for p in blocks(pieces_of(&message)) {
-        let cue = match &p {
-            Piece::Text { text } => reply_pid(text).filter(|_| block_folds(text)),
-            _ => None,
-        };
-        out.push(p);
-        if let Some(pid) = cue {
-            out.push(Piece::KeepCue { pid });
-            cued = true;
-        }
-    }
-    if cued {
-        with_pieces(message, &out)
-    } else {
-        message
-    }
-}
 
 /// The summary the model kept for the block `pid` of a row (`attributes.keep`), when it
 /// is a real one and within [`KEEP_SUMMARY_MAX`] tokens: the placeholder copied back, an
@@ -377,16 +331,14 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value) -> Autofolded {
             // ANSWERED: an answer after it read it. A message that arrived while a pass
             // worked lies before that pass's answer, which did not read it: an answer
             // reads the rows up to its parent (#795).
-            let answered = store[idx + 1..].iter().any(|t| {
-                t.get("role").and_then(Value::as_str) == Some("assistant")
-                    && t.get("parent").and_then(Value::as_i64).is_none_or(|p| p >= id)
-            });
-            if !answered || parse_reply_tag(content).is_none() {
+            // FOLDED BEFORE SEND (owner, 2026-12-03; #868): a row's form is decided once, before
+            // its first send, and never changes after, so the context stays append-only. A large
+            // reply is folded from its first send (the model recalls it when it needs the body);
+            // a recall reply is never folded: it is sent whole and stays whole.
+            if parse_reply_tag(content).is_none() {
                 return unchanged();
             }
             let mut changed = false;
-            let mut recalled = false;
-            let mut recalls = 0usize;
             let shown: Vec<Piece> = blocks(pieces_of(msg))
                 .into_iter()
                 .map(|p| {
@@ -399,21 +351,8 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value) -> Autofolded {
                     let tag_line = b.split('\n').next().unwrap_or(b).to_string();
                     let kept = kept_summary(row, reply_pid(b)).map(str::to_string);
                     if verb == "recall" {
-                        let what = recalled_what(store, &tag_line, agent, recalls);
-                        recalls += 1;
-                        changed = true;
-                        recalled = true;
-                        Piece::Folded {
-                            kind: FoldKind::Recall,
-                            agent: agent.to_string(),
-                            verb: verb.to_string(),
-                            tokens,
-                            id,
-                            tag_line,
-                            head: String::new(),
-                            kept,
-                            what,
-                        }
+                        // the body the model asked back: whole, now and later (#868)
+                        p
                     } else if verb != "reflect" && tokens > AUTOFOLD_AT {
                         changed = true;
                         Piece::Folded {
@@ -435,7 +374,7 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value) -> Autofolded {
             if changed {
                 Autofolded {
                     msg: with_pieces(msg.clone(), &shown),
-                    form: if recalled { "recalled" } else { "anchor" },
+                    form: "anchor",
                     thought: None,
                 }
             } else {
@@ -570,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_body_over_autofold_at_folds_once_answered() {
+    fn a_reply_body_over_autofold_at_is_folded_from_its_first_send() {
         let tag = "[reply to 3 · notes read]";
         let over = format!("{tag}\n{}", big_body(AUTOFOLD_AT * 4 + 4));
         let store = [row(8, "user", &over), row(9, "assistant", "ok")];
@@ -592,9 +531,9 @@ mod tests {
         let at = format!("{tag}\n{}", big_body(AUTOFOLD_AT * 4));
         let store = [row(8, "user", &at), row(9, "assistant", "ok")];
         assert_eq!(folded(&store, 0), vec![Piece::text(at.as_str())]);
-        // unanswered: whole
+        // not answered yet: folded too, before its first send (#868)
         let store = [row(8, "user", &over)];
-        assert_eq!(folded(&store, 0), vec![Piece::text(over.as_str())]);
+        assert!(matches!(folded(&store, 0).as_slice(), [Piece::Folded { kind: FoldKind::Reply, id: 8, .. }]));
     }
 
     #[test]
@@ -615,50 +554,17 @@ mod tests {
     }
 
     #[test]
-    fn an_answered_recall_reply_folds_whatever_its_size_and_names_what_it_recalled() {
+    fn a_recall_reply_stays_whole_answered_or_not() {
+        // the body the model asked back is sent whole and never refolded (#868)
         let by_id = send_call(json!({"type": "recall", "id": 12}));
-        let by_query = send_call(json!({"type": "recall", "query": "codename"}));
         let store = [
             row(20, "assistant", &by_id),
             row(21, "user", "[reply to 7 · ai recall · ↑20]\ntiny"),
             row(22, "assistant", "ok"),
-            row(23, "assistant", &by_query),
-            row(24, "user", "[reply to 7 · ai recall · ↑23]\ntiny"),
-            row(25, "assistant", "ok"),
-            row(26, "user", "[reply to 7 · ai recall]\ntiny"),
-            row(27, "assistant", "ok"),
+            row(23, "user", "[reply to 7 · ai recall]\nlater"),
         ];
-        let recall = |id: i64, tag: &str, what: &str| {
-            vec![fold_piece(
-                FoldKind::Recall,
-                "ai",
-                "recall",
-                1,
-                id,
-                tag,
-                "",
-                None,
-                what,
-            )]
-        };
-        assert_eq!(
-            folded(&store, 1),
-            recall(21, "[reply to 7 · ai recall · ↑20]", "id 12")
-        );
-        assert_eq!(
-            folded(&store, 4),
-            recall(24, "[reply to 7 · ai recall · ↑23]", "query \"codename\"")
-        );
-        assert_eq!(
-            folded(&store, 6),
-            recall(26, "[reply to 7 · ai recall]", "")
-        );
-        assert_eq!(autofold(&store, 1, &store[1]).form, "recalled");
-        // unanswered: whole
-        assert_eq!(
-            folded(&store[..2], 1),
-            vec![Piece::text("[reply to 7 · ai recall · ↑20]\ntiny")]
-        );
+        assert_eq!(folded(&store, 1), vec![Piece::text("[reply to 7 · ai recall · ↑20]\ntiny")]);
+        assert_eq!(folded(&store, 3), vec![Piece::text("[reply to 7 · ai recall]\nlater")]);
     }
 
     /// H12: an old conversation with a stored correction block. The block shows
@@ -717,20 +623,6 @@ mod tests {
         assert_eq!(autofold(&kept, 0, &kept[0]).form, "whole");
     }
 
-    #[test]
-    fn will_fold_is_true_for_a_recall_or_a_large_block_only() {
-        assert!(will_fold("[reply to 3 · ai recall]\nx"));
-        assert!(will_fold(&format!(
-            "[reply to 3 · notes read]\n{}",
-            "x".repeat(AUTOFOLD_AT * 4 + 4)
-        )));
-        assert!(!will_fold(&format!(
-            "[reply to 3 · notes read]\n{}",
-            "x".repeat(AUTOFOLD_AT * 4)
-        )));
-        assert!(!will_fold("[reply to 3 · notes read]\nsmall"));
-        assert!(!will_fold(&"x".repeat(AUTOFOLD_AT * 8)));
-    }
 
     fn kept_row(content: &str, keep: Option<&str>) -> Vec<Value> {
         let mut user = json!({"role": "user", "id": 5, "content": content});
@@ -744,36 +636,6 @@ mod tests {
         json!({"role": "user", "content": content})
     }
 
-    #[test]
-    fn keep_marks_the_blocks_that_will_fold_only() {
-        let big = format!(
-            "[reply to 3 · ai read]\nhead\n{}",
-            "x".repeat(AUTOFOLD_AT * 4 + 4)
-        );
-        let small = "[reply to 4 · ai read]\nsmall";
-        let marked = mark_keep(arriving(&format!("{small}\n\n{big}")));
-        assert_eq!(
-            pieces_of(&marked),
-            vec![
-                Piece::text(small),
-                Piece::text(big.as_str()),
-                Piece::KeepCue { pid: 3 }
-            ]
-        );
-        // the stored text is what it was: the cue is a piece, not text
-        assert_eq!(marked["content"], json!(format!("{small}\n\n{big}")));
-        assert_eq!(mark_keep(arriving(small)), arriving(small));
-        assert_eq!(mark_keep(arriving("plain text")), arriving("plain text"));
-        // under our own form the cue is the call template after its block
-        let decl = crate::model_format::of(crate::model_format::DEFAULT);
-        let text = crate::model_format::map::row(decl, "ai", &pieces_of(&marked));
-        assert!(
-            text.ends_with(&format!(
-                "{big}\n{{\"name\":\"keep\",\"arguments\":{{\"of\":3,\"summary\":\"\u{2026}\"}}}}"
-            )),
-            "{text}"
-        );
-    }
 
     #[test]
     fn a_kept_summary_stands_for_the_body_when_it_folds() {

@@ -43,7 +43,6 @@ pub(crate) const MARKERS: Markers = Markers {
     stub: include_str!("res/texts/marker_stub.txt"),
     image_anchor: include_str!("res/texts/marker_image_anchor.txt"),
     image_alt: include_str!("res/texts/marker_image_alt.txt"),
-    keep_cue: include_str!("res/texts/marker_keep_cue.txt"),
     notice_head: super::NOTICE_HEAD,
     notice_summary: super::NOTICE_SUMMARY,
     notice_omitted: super::NOTICE_OMITTED,
