@@ -762,7 +762,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     );
     // 2 · the reload
     c.need(
-        u[2].contains("kernel reload_bundle") && u[2].contains(&format!("<reloaded>{BUNDLE}</reloaded>")),
+        u[2].contains("kernel reload_bundle") && u[2].contains(&format!("\"reloaded\":\"{BUNDLE}\"")),
         format!("request 3 carries the reload reply: {:?}", cut200(&u[2])),
     );
     // `rest`'s own tree: the whole catalog (a `call` line on the root shows none)

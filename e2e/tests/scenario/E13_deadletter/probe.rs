@@ -223,7 +223,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     let took = t_ping.elapsed().as_secs_f64();
     let told = if have { ack_row(hk).await? } else { String::new() };
     c.need(
-        told.contains("<accepted>true</accepted>") && !told.contains("dead letter") && took < 3.0,
+        told.contains("\"accepted\":true") && !told.contains("dead letter") && took < 3.0,
         format!("the lead holds the ack of its message to the busy worker, inside the deadline ({took:.2}s): {:?}", told.chars().take(300).collect::<String>()),
     );
     settle(hk, c, 60, "the passes settle (no AI task left in `ps`)").await?;
@@ -247,12 +247,12 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     settle(hk, c, NAP + 30, "the passes settle (no AI task left in `ps`)").await?;
     tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let after: Vec<String> = lead_m.passes().iter().skip(seen_l).map(last_user).collect();
-    let back = after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>") && !u.contains("<error>")).count();
+    let back = after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"") && !u.contains("\"error\"")).count();
     c.need(
         back == 1,
         format!("the resend, inside its 30 s deadline, is answered and its reply reaches the lead once: {:?}", after.iter().map(|u| u.chars().take(200).collect::<String>()).collect::<Vec<_>>()),
     );
-    c.need(after.iter().any(|u| u.contains("<acked>true</acked>")), "the dead letter was dropped (ack_deadletter)");
+    c.need(after.iter().any(|u| u.contains("\"acked\":true")), "the dead letter was dropped (ack_deadletter)");
 
     // ── part 2: the dead letter survives a restart on a sqlite ledger (#568) ──
     hk.close().await;
@@ -321,7 +321,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     until(Duration::from_secs(NAP + 30), || async {
         Ok(lead_m.passes().iter().skip(seen_l).any(|t| {
             let u = last_user(t);
-            u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>")
+            u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"")
         }))
     })
     .await?;
@@ -333,8 +333,8 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
         seen,
         format!("after the restart the lead's ledger still holds dead letter {pid2} as timed_out: {:?}", l_after.iter().map(|u| u.chars().take(200).collect::<String>()).collect::<Vec<_>>()),
     );
-    let back = l_after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>") && !u.contains("<error>")).count();
+    let back = l_after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"") && !u.contains("\"error\"")).count();
     c.need(back == 1, format!("the resent call's reply reaches the lead once: {back}"));
-    println!("  info: ack_deadletter after the restart: {}", if l_after.iter().any(|u| u.contains("<acked>true</acked>")) { "acked" } else { "not acked" });
+    println!("  info: ack_deadletter after the restart: {}", if l_after.iter().any(|u| u.contains("\"acked\":true")) { "acked" } else { "not acked" });
     Ok(())
 }

@@ -86,6 +86,24 @@ pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value>
     out
 }
 
+/// Where the call opened at `at` (`<call>`) ends for a reader looking for think markers:
+/// past its JSON, or past the opener when no JSON follows (a mention); `None` when the
+/// text ends inside the JSON.
+fn call_json_end(text: &str, at: usize) -> Option<usize> {
+    let body = &text[at + crate::dialect::OPEN.len()..];
+    let lead = body.len() - body.trim_start().len();
+    let json = &body[lead..];
+    if !json.starts_with('{') {
+        return Some(at + crate::dialect::OPEN.len());
+    }
+    let mut de = serde_json::Deserializer::from_str(json).into_iter::<serde_json::Value>();
+    match de.next() {
+        Some(Ok(_)) => Some(at + crate::dialect::OPEN.len() + lead + de.byte_offset()),
+        Some(Err(e)) if e.is_eof() => None,
+        _ => Some(at + crate::dialect::OPEN.len()),
+    }
+}
+
 /// Where the answer may start: just past the LAST stray `</think>` — a closer no
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
@@ -95,6 +113,17 @@ pub(crate) fn stray_end(text: &str) -> usize {
     loop {
         let open = text[i..].find(THINK_OPEN).map(|r| i + r);
         let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        // a call's JSON may hold a `</think>` (a file's text): it is not a closer
+        let marker = open.into_iter().chain(close).min();
+        if let Some(k) = text[i..].find(crate::dialect::OPEN).map(|r| i + r).filter(|k| marker.is_none_or(|m| *k < m)) {
+            match call_json_end(text, k) {
+                Some(e) => {
+                    i = e;
+                    continue;
+                }
+                None => return start,
+            }
+        }
         match (open, close) {
             (Some(o), Some(c)) if o < c => {
                 // a span: on past its own closer

@@ -324,7 +324,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     c.need(history(hk, AI_B).await?.iter().any(|r| pys(&r["id"]) == d && bytes_of(r) > 64000.0), "B3: the store row is still whole");
     let last = passes.get(1).map(last_user).unwrap_or_default();
     c.need(last.contains(&format!(" {AI_B} grep")) && last.contains(&format!("L050 {needle}")),
-           format!("B3: the grep hit is inside the folded body: {:?}", last.chars().take(300).collect::<String>()));
+           format!("B3: the grep hit is inside the folded body: {:?}", last.chars().take(3000).collect::<String>()));
     c.need(passes.get(1).is_some_and(|p| full(p).contains(&anchor_read) && !full(p).contains("L100 ")),
            "B3: the read body is still folded in the view");
     plain_marks.push(("B3 req2".into(), base + 1));

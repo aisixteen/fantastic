@@ -1283,7 +1283,11 @@ fn property_render_and_round_trip() {
                 let whole = read_whole(reader, &once).unwrap_or_else(|e| {
                     panic!("seed {seed:#x}, {}: message {i}: {e}\n{once}", r.name())
                 });
-                assert!(same_reading(reader, &whole, text), "seed {seed:#x}, {}: message {i}", r.name());
+                assert!(
+                    same_reading(reader, &whole, text),
+                    "seed {seed:#x}, {}: message {i}\n got  {whole:?}\n want {text:?}",
+                    r.name()
+                );
             }
         }
     }

@@ -382,7 +382,8 @@ fn decode(mut args: Value) -> Value {
 
 /// The tool schema the crate is given: every key a string (the AS_STRING keys) or untyped.
 fn tools() -> Vec<openai_protocol::common::Tool> {
-    let props: Map<String, Value> = AS_STRING.iter().map(|k| (k.to_string(), json!({"type": "string"}))).collect();
+    // `reason` (a `stop`'s text) is a string too: a native format must not read `42` or `{"a":1}` as a number or an object
+    let props: Map<String, Value> = AS_STRING.iter().chain(&["reason"]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
     crate::tool_parse::TOOLS
         .iter()
         .filter_map(|n| {
@@ -421,6 +422,9 @@ fn strip_hf_tags(t: &str) -> String {
     out
 }
 
+/// The thought tags of the templates: (opener, closer).
+const THOUGHT_TAGS: [(&str, &str); 2] = [(crate::think::THINK_OPEN, crate::think::THINK_CLOSE), ("<mm:think>", "</mm:think>")];
+
 fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str) -> Dialect {
     let env = env_for(template);
     let render = move |calls: &[Call]| -> Result<String, String> {
@@ -449,7 +453,23 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str)
         let plain = go(json!([user, {"role": "assistant", "content": MARK}]), false).unwrap_or_default();
         let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).unwrap_or_default();
         let seg = segment(&pre, &full);
-        Ok(seg.strip_suffix(eot.as_str()).unwrap_or(&seg).trim().to_string())
+        let calls = seg.strip_suffix(eot.as_str()).unwrap_or(&seg).trim();
+        // a template whose generation prompt opens a thought closes it before the calls
+        // (`</think>`, sometimes after text of the prompt): that is the prompt's thought, not
+        // part of the calls — left in, the prose written before them would read back as
+        // thinking
+        let mut calls = calls;
+        for (open, close) in THOUGHT_TAGS {
+            if pre.contains(open) {
+                calls = calls.split_once(close).map_or(calls, |(_, rest)| rest.trim_start());
+            }
+            // an empty thought a template writes before the calls (`<think></think>`) is no part of them
+            calls = calls
+                .strip_prefix(open)
+                .and_then(|r| r.trim_start().strip_prefix(close))
+                .map_or(calls, str::trim_start);
+        }
+        Ok(calls.to_string())
     };
     let factory = ParserFactory::new();
     let parse = move |text: &str| -> Result<(String, Vec<Call>), String> {

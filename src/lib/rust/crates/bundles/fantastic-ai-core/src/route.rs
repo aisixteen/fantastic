@@ -557,7 +557,7 @@ async fn keep_note(
     let summary = call.arguments.get("summary").and_then(Value::as_str);
     let (Some(of), Some(summary)) = (of, summary) else {
         return Some(
-            "keep: it takes `<of>` the id of the reply and `<summary>` what to keep of it"
+            "keep: it takes `of` the id of the reply and `summary` what to keep of it"
                 .to_string(),
         );
     };

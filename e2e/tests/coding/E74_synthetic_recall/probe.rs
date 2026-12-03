@@ -11,6 +11,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::ctx_score::calls_made;
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
+use fantastic_e2e::ai::toolparse::send_routed;
 use fantastic_e2e::coding::arm::{connect_arm, fixture, fold_arms, read_view, store_rows, Fillers};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::coding::plant::{make_fold, plant_store, FoldSpec, PlantOpts};

@@ -796,10 +796,6 @@ struct SseState {
     /// `Some(bound)` on a MAIN pass (the record's `max_tokens`), where a cut
     /// is a failure; `None` on a bounded side call, where it is the answer.
     main_pass_max: Option<i64>,
-    /// OpenAI-style servers send the model's calls as `delta.tool_calls`
-    /// pieces (#186): collected here, rendered as call text when the stream
-    /// ends, so a native call never vanishes into a dead pass.
-    tool_calls: Vec<(String, String)>,
 }
 
 impl SseState {
@@ -819,7 +815,6 @@ impl SseState {
             endpoint,
             timeouts,
             main_pass_max,
-            tool_calls: Vec::new(),
         }
     }
 
@@ -909,29 +904,6 @@ impl SseState {
                 delta["reasoning_content"] = r;
             }
         }
-        // `delta.tool_calls`: `{index, function: {name?, arguments?}}` pieces,
-        // `name` arriving once and `arguments` as a JSON string in chunks (#186).
-        if let Some(pieces) = delta.get("tool_calls").and_then(Value::as_array) {
-            for piece in pieces {
-                let idx = piece
-                    .get("index")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0)
-                    .max(0) as usize;
-                if self.tool_calls.len() <= idx {
-                    self.tool_calls
-                        .resize(idx + 1, (String::new(), String::new()));
-                }
-                if let Some(f) = piece.get("function") {
-                    if let Some(name) = f.get("name").and_then(Value::as_str) {
-                        self.tool_calls[idx].0.push_str(name);
-                    }
-                    if let Some(args) = f.get("arguments").and_then(Value::as_str) {
-                        self.tool_calls[idx].1.push_str(args);
-                    }
-                }
-            }
-        }
         for piece in decode_openai_delta(&delta, &mut self.wrap) {
             out.push_back(Ok(ProviderEvent::Token(piece)));
         }
@@ -943,29 +915,6 @@ impl SseState {
     fn end(&mut self, out: &mut VecDeque<Result<ProviderEvent, ProviderError>>) {
         if let Some(m) = self.wrap.close_marker() {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
-        }
-        // A native call the server parsed for us becomes a call of ours (JSON),
-        // so the pass is not read as thinking-only (#186).
-        if !self.tool_calls.is_empty() {
-            let mut rendered: Vec<String> = Vec::new();
-            for (name, args) in &self.tool_calls {
-                match serde_json::from_str::<Value>(args) {
-                    Ok(arguments @ Value::Object(_)) => {
-                        // the server's parsed call is a call of ours: `arguments` as it sent them
-                        rendered.push(fantastic_ai_core::dialect::render_one(&fantastic_ai_core::dialect::Call {
-                            name: name.clone(),
-                            arguments,
-                        }));
-                    }
-                    _ => out.push_back(Err(ProviderError::raised(format!(
-                        "{NAME}: the server sent a native tool call '{name}' whose \
-                         arguments are not a JSON object: {args}"
-                    )))),
-                }
-            }
-            if !rendered.is_empty() {
-                out.push_back(Ok(ProviderEvent::Token(rendered.join("\n"))));
-            }
         }
         if !self.saw_finish {
             out.push_back(Err(ProviderError::transport(format!(

@@ -341,11 +341,14 @@ fn a_stripped_block_keeps_its_tag_and_names_what_it_cost() {
     // `default` and every crate-read type write the tag line, the size, the row's id and its
     // recall, exactly
     let tag = "[reply to 42 · notes read · \"survey chunk 2\"]";
-    let want = format!(
-        "{tag}\n<stripped id=\"7\" bytes=\"10\"/> unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"ai\"}},\"payload\":{{\"type\":\"recall\",\"id\":7}}}}}}</call>"
-    );
-    for kind in [crate::model_format::DEFAULT, "qwen"] {
+    let unfold = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai\"},\"payload\":{\"type\":\"recall\",\"id\":7}}}</call>";
+    for kind in [crate::model_format::DEFAULT, "qwen3"] {
         let decl = crate::model_format::of(kind);
+        // the call is written in the model's own dialect (#854)
+        let want = format!(
+            "{tag}\n<stripped id=\"7\" bytes=\"10\"/> unfold: {}",
+            decl.dialect.render_text(unfold)
+        );
         assert_eq!(
             crate::model_format::map::row(decl, "ai", std::slice::from_ref(&s)),
             want,

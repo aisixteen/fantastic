@@ -8,7 +8,7 @@
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use super::cache::{Hash, RenderCache};
+use super::cache::RenderCache;
 use super::model_id::{model_of_with, note_seen};
 use super::texts as default;
 use super::tests_cache::{plain, run, type_of, Done, Opts, Renderer, Tags, QWEN as QWEN_TYPE};

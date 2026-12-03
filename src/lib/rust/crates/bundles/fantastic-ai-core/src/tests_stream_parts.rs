@@ -9,7 +9,7 @@
 //! 4-char chunks, optionally slowly — python's `_Slow`.
 
 use super::*;
-use crate::stream_parts::{cut_marker, Part, PartEvent, PartKind, PartSplitter};
+use crate::stream_parts::{cut_marker, PartEvent, PartKind, PartSplitter};
 use fantastic_kernel::test_support::{as_agent, grant};
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -342,9 +342,9 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_cut")).await;
     ram_store(&kernel, "notes").await;
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
-    let mut rx = watcher(&kernel, "notes", "w_cut").await;
+    let mut rx = watcher(&kernel, ai.as_str(), "w_cut").await;
     let open_call =
-        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
+        "going\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
@@ -357,6 +357,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
         marker.lines().collect::<Vec<_>>(),
         vec![
             "[model stopped generating]",
+            "going",
             "[a send call to notes was not sent]",
         ],
         "{marker}"
@@ -369,7 +370,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     );
     assert_eq!(
         seen.last().map(String::as_str),
-        Some("part_abort"),
+        Some("part_end"),
         "{seen:?}"
     );
     // nothing was dispatched to notes: no reply came back for it
@@ -895,13 +896,14 @@ async fn deltas_never_reach_the_state_stream() {
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_q")).await;
     ram_store(&kernel, "notes").await;
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
-    let mut rx = watcher(&kernel, "notes", "w_q").await;
+    let mut rx = watcher(&kernel, ai.as_str(), "w_q").await;
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let tap = Arc::clone(&seen);
     let _sub = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _| {
         tap.lock().unwrap().push(ev.clone());
     }));
-    let fp = slow(&ai, &[CALL, DONE], Duration::ZERO);
+    let said = format!("checking\n{CALL}");
+    let fp = slow(&ai, &[said.as_str(), DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     until_requests(&fp, 2).await;
     let inbox = types(&drain_parts(&mut rx));

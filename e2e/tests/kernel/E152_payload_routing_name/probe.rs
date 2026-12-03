@@ -106,7 +106,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
            format!("request 2 carries the create reply: {:?}", fantastic_e2e::value::cut(&u[1], 300)));
     // 2 · the inline form: refused by the parser with the routing form, nothing made
     let rec2 = record(hk, MADE2).await?;
-    c.need(u[2].contains("\"target_id\" directly in the arguments")
+    c.need(u[2].contains("directly in the arguments")
            && u[2].contains("\"routing\" (where it goes)")
            && !fantastic_e2e::value::truthy(&rec2),
            format!("the inline call is refused with the routing form and creates nothing: {:?} {rec2}",

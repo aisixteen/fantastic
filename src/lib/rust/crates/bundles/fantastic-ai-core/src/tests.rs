@@ -273,7 +273,7 @@ pub(crate) fn json_text(text: &str) -> String {
 /// the type ends with.
 pub(crate) fn default_unfold(own: &str, id: impl std::fmt::Display) -> String {
     format!(
-        "unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"payload\":{{\"type\":\"recall\",\"id\":\"{id}\"}}}}}}</call>"
+        "unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}</call>"
     )
 }
 
@@ -2901,7 +2901,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
         "must carry the refusal naming the argument: {pass_req}"
     );
     assert!(
-        pass_req.contains("<arg>timeout</arg>"),
+        crate::tests::has(&pass_req, "\"arg\":\"timeout\""),
         "must name the argument: {pass_req}"
     );
 }
@@ -4049,7 +4049,7 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
 async fn history_answers_the_digest_and_the_full_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "hdig").await;
-    let long = format!("{}{}", "x".repeat(275), r#"<call>{"name":"done","arguments":{}}</call>"#);
+    let long = format!("{}{}", "x".repeat(257), r#"<call>{"name":"done","arguments":{}}</call>"#);
     script(
         &backend,
         vec![pass(long.clone())],
@@ -5208,7 +5208,7 @@ fn render_reflect_matches_python_one() {
             "b": ["x", "y"],
             "c": {"$parent": "*"},
         })),
-        "S  a=  b=x,y  c=<$parent>*</$parent>"
+        "S  a=  b=x,y  c={\"$parent\":\"*\"}"
     );
     // `shift_remove`, not swap: the remaining keys keep their order.
     assert_eq!(
@@ -5553,7 +5553,7 @@ async fn a_placeholder_answer_is_refused_and_the_inquiry_stays_open() {
         r.request(1)
     );
     assert!(
-        a.request(2).contains("<answer>ship it</answer>"),
+        crate::tests::has(&a.request(2), "\"answer\":\"ship it\""),
         "{}",
         a.request(2)
     );
@@ -5669,7 +5669,7 @@ async fn grep_digits_query() {
         .remove(0)
         .result;
     assert_eq!(r["total"], 1, "{r:#?}");
-    // python's key order, and the rendered reply opens with `<matches>`.
+    // python's key order, and the rendered reply opens with `{"matches"`.
     assert_eq!(
         r.as_object()
             .unwrap()
@@ -5683,7 +5683,7 @@ async fn grep_digits_query() {
             "truncated".to_string()
         ]
     );
-    assert!(crate::tool_parse::render_reply(&r).starts_with("<matches>"));
+    assert!(crate::tool_parse::render_reply(&r).starts_with("{\"matches\""));
 }
 
 #[tokio::test]
@@ -7276,7 +7276,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
         "{pass_req}"
     );
     assert!(
-        crate::tests::has(&pass_req, "\"routing\": {\"target_id\": \"agent id\"}"),
+        crate::tests::has(&pass_req, "a send has \"routing\" (where it goes) and \"payload\" (the verb and its arguments)"),
         "the refusal shows the routing form: {pass_req}"
     );
     assert!(
@@ -7796,7 +7796,7 @@ impl Provider for EchoWords {
             let text = if reasked {
                 "fixed <call>{\"name\":\"done\",\"arguments\":{}}</call>"
             } else {
-                "broken <call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"reflect\"}}}</call>"
+                "broken <call>{\"name\":\"send\",\"arguments\":oops}</call>"
             };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token(text.to_string()),

@@ -983,8 +983,8 @@ async fn retries_share_the_ceiling() {
 }
 
 // T14
-/// A native call held while its body arrives slowly: no call text reaches the caller
-/// during the hold, and the whole internal call arrives once at the close.
+/// A native call whose body arrives slowly: the answer is read once, when it is whole, and
+/// the stored answer holds the internal call once, none of the dialect's own text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn held_call_emits_once() {
     let tmp = TempDir::new().unwrap();
@@ -998,22 +998,11 @@ async fn held_call_emits_once() {
         "kernel",
         json!({"type": "reflect", "bytes": "a long body\nline two"}),
     );
-    let _s = script_as(&backend, QWEN, vec![chars(&sent), pass(DONE)]);
-    let mut rx = watch(&kernel, &backend).await;
-    send_go(&kernel, &backend).await;
-    let evs = events_until(&mut rx, ends_call).await;
-    let tokens: Vec<&str> = evs
-        .iter()
-        .filter(|v| v["type"] == json!("token"))
-        .filter_map(|v| v["text"].as_str())
-        .collect();
-    let calls: Vec<&&str> = tokens.iter().filter(|t| t.contains("<call")).collect();
-    assert_eq!(calls.len(), 1, "{tokens:?}");
-    assert_eq!(*calls[0], internal.as_str());
-    assert!(
-        tokens.iter().all(|t| !t.contains("tool_call")),
-        "{tokens:?}"
-    );
+    let steps = Steps::new(vec![Step::says(&sent, QWEN)]);
+    let (text, _) = answered(generate(&kernel, &backend, &steps).await);
+    assert_eq!(text.matches("<call>").count(), 1, "{text}");
+    assert!(text.contains(&internal), "{text}");
+    assert!(!text.contains("tool_call"), "{text}");
 }
 
 // T15, S7, S18
@@ -1282,8 +1271,8 @@ async fn drop_cancels_complete() {
 }
 
 // T23
-/// A failed attempt is read to its end (Q32): no token after the `Bad` reaches the
-/// caller or the parts; the next request starts after the stream ended.
+/// A failed attempt is read whole, once its answer is finished (#854): the live stream
+/// shows its text, the re-ask pair holds the attempt as written, then the report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bad_attempt_read_unseen() {
     let tmp = TempDir::new().unwrap();
@@ -1295,15 +1284,14 @@ async fn bad_attempt_read_unseen() {
     send_go(&kernel, &backend).await;
     let evs = events_until(&mut rx, ends_call).await;
     assert_eq!(s.passes_served(), 2);
-    for v in &evs {
-        let text = v["text"].as_str().unwrap_or_default();
-        assert!(!text.contains("</invoke"), "{v}");
-    }
+    assert!(!evs.is_empty());
     let reask = s.request_messages(1);
     let n = reask.len();
-    assert_eq!(
-        reask[n - 2],
-        json!({"role": "assistant", "content": "I will send.\n<invoke name=\"send\">"})
+    assert_eq!(reask[n - 2]["role"], json!("assistant"));
+    assert!(
+        reask[n - 2]["content"].as_str().is_some_and(|c| c.starts_with("I will send.\n<invoke name=\"send\">")),
+        "the attempt as written: {:?}",
+        reask[n - 2]
     );
     assert!(
         reask[n - 1]["content"]
@@ -1336,7 +1324,7 @@ async fn reply_type_restarts_once() {
     assert_eq!(sw.len(), 1, "{sw:?}");
     assert_eq!(
         (&sw[0]["from"], &sw[0]["to"]),
-        (&json!(KIND_QWEN), &json!("default"))
+        (&json!(KIND_QWEN), &json!("json"))
     );
 
     // default -> qwen
@@ -1359,7 +1347,7 @@ async fn reply_type_restarts_once() {
     assert_eq!(sw.len(), 1, "{sw:?}");
     assert_eq!(
         (&sw[0]["from"], &sw[0]["to"]),
-        (&json!("default"), &json!(KIND_QWEN))
+        (&json!("json"), &json!(KIND_QWEN))
     );
 
     // a second such reply in the same pass does not restart again
@@ -1534,7 +1522,6 @@ async fn a_looping_foreign_tag_is_reasked() {
         seen.contains("I will send.\\n<invoke name=\\\"send\\\">"),
         "{seen}"
     );
-    assert!(!seen.contains("</invoke"), "{seen}");
 }
 
 /// A correct call is never failed, even delivered a char at a time.

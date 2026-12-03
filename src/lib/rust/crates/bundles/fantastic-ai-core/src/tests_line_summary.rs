@@ -26,7 +26,7 @@ use fantastic_kernel::test_support::as_agent;
 const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
 
 fn line(text: &str) -> String {
-    format!("<call>{{\"name\":\"line_summary\",\"arguments\":{{\"text\":\"{text}\"}}}}</call>")
+    format!("<call>{}</call>", json!({"name": "line_summary", "arguments": {"text": text}}))
 }
 
 /// A read of `notes`, in the routing form.
@@ -86,7 +86,7 @@ fn the_call_parses_in_our_grammar_and_its_line_is_trimmed_to_one_capped_line() {
     let calls = crate::tool_parse::calls_of(&line("  reading\n   the   spec  "));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "line_summary");
-    assert_eq!(calls[0].arguments["text"], "reading\n   the   spec");
+    assert_eq!(calls[0].arguments["text"], "  reading\n   the   spec  ");
     assert_eq!(
         last_in(&line("  reading\n   the   spec  ")).as_deref(),
         Some("reading the spec")
@@ -222,7 +222,7 @@ async fn a_call_with_no_line_is_told_so() {
     say(&kernel, &agent, "go").await;
     assert!(until_passes(&s, 2).await);
     assert!(
-        s.request(1).contains("line_summary: it takes `<text>`"),
+        s.request(1).contains("line_summary: it takes `text`"),
         "{}",
         s.request(1)
     );

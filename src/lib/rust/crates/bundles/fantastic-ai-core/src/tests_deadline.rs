@@ -246,7 +246,7 @@ async fn a_send_reply_states_its_deadline_and_a_per_call_timeout_overrides_it() 
         .collect::<Vec<_>>()
         .join("\n");
     assert!(kept.contains("(deadline 5.0s)"), "{kept}");
-    assert!(kept.contains("(deadline 30s)"), "{kept}");
+    assert!(kept.contains("(deadline 30.0s)"), "{kept}");
     assert!(s.request(0).contains("resend it, or drop it with"));
 }
 

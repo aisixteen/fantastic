@@ -22,10 +22,10 @@
 //! word-wrapped to the pane — a coding-CLI read, not a clipped list — and the
 //! cursor and the scroll move by message. THE ANSWER STREAMS AS PARTS
 //! (`part_start` / `part_delta` / `part_end` / `part_abort`): a text part is drawn
-//! as it is written, a call part as `→ target verb`, under the transcript — a
+//! as it is written, under the transcript — a
 //! DRAFT, dropped when its part ends (the answer arrives as its row). The model's
 //! reasoning is never shown: a thinking part flashes `thinking`. A part that was
-//! aborted, or a malformed call, stays as one dim `not sent` line until the next
+//! aborted stays as one dim `not sent` line until the next
 //! pass. A MALFORMED ATTEMPT (`retrying` with `kind: "call"`) stays drawn under
 //! the line `malformed, retry m of n`, the retry streaming below it; the group
 //! lives until the next pass, as the `not sent` lines, and is in no stored row.
@@ -112,10 +112,8 @@ pub struct AiPanel {
 /// One streamed part, drawn while the model writes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
-    /// text | thinking | call.
+    /// text | thinking.
     pub kind: String,
-    /// A call part's `→ target verb`.
-    pub head: String,
     /// The text so far.
     pub text: String,
 }
@@ -145,7 +143,7 @@ impl AiPanel {
     }
 
     /// The draft lines drawn under the transcript: the discarded attempts, each
-    /// under its label, then the text parts' tails, the call parts' heads, then
+    /// under its label, then the text parts' tails, then
     /// what was not sent. Thinking stays masked (the `thinking` line).
     fn draft_lines<'a>(&self, width: u16) -> Vec<Line<'a>> {
         let w = (width as usize).saturating_sub(4).max(8);
@@ -188,7 +186,6 @@ impl AiPanel {
         if let Some(at) = self.drafts.iter().position(|(s, _)| s == id) {
             let (_, d) = self.drafts.remove(at);
             let what = match d.kind.as_str() {
-                "call" => d.head,
                 "thinking" => "thinking".to_string(),
                 _ => d.text.lines().next().unwrap_or("").chars().take(60).collect(),
             };
@@ -647,12 +644,7 @@ impl Panel for AiPanel {
             // THE PARTS: one draft per stream_id. A delta never acts.
             Some("part_start") => {
                 self.go_live();
-                let to = payload.get("to").and_then(Value::as_array).map(|a| {
-                    a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-                });
-                let target = Some(st("target")).filter(|t| !t.is_empty()).or(to).unwrap_or_default();
-                let head = format!("→ {target} {}", st("name")).split_whitespace().collect::<Vec<_>>().join(" ");
-                self.drafts.push((sid(), Draft { kind: st("kind"), head, text: String::new() }));
+                self.drafts.push((sid(), Draft { kind: st("kind"), text: String::new() }));
                 true
             }
             Some("part_delta") => {
@@ -928,21 +920,17 @@ impl Panel for AiPanel {
     }
 }
 
-/// One draft's lines, in `fg`: a text part's tail wrapped to `w`, a call
-/// part's head. A thinking part draws nothing (it stays masked).
+/// One draft's lines, in `fg`: a text part's tail wrapped to `w`. A thinking part draws nothing (it stays masked).
 fn draft_into(out: &mut Vec<Line<'_>>, d: &Draft, w: usize, fg: ratatui::style::Color) {
-    match d.kind.as_str() {
-        "text" => {
-            let lines: Vec<String> = d.text.lines().flat_map(|l| {
-                let cs: Vec<char> = l.chars().collect();
-                if cs.is_empty() { vec![String::new()] } else { cs.chunks(w).map(|c| c.iter().collect()).collect() }
-            }).collect();
-            for l in lines.iter().skip(lines.len().saturating_sub(DRAFT_TAIL)) {
-                out.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(fg))));
-            }
-        }
-        "call" => out.push(Line::from(Span::styled(format!("  {}", d.head), Style::default().fg(theme::DIM)))),
-        _ => {}
+    if d.kind != "text" {
+        return;
+    }
+    let lines: Vec<String> = d.text.lines().flat_map(|l| {
+        let cs: Vec<char> = l.chars().collect();
+        if cs.is_empty() { vec![String::new()] } else { cs.chunks(w).map(|c| c.iter().collect()).collect() }
+    }).collect();
+    for l in lines.iter().skip(lines.len().saturating_sub(DRAFT_TAIL)) {
+        out.push(Line::from(Span::styled(format!("  {l}"), Style::default().fg(fg))));
     }
 }
 
@@ -1309,18 +1297,14 @@ mod tests {
         // the answer: drawn as written
         p.on_event(&ev(json!({"type":"part_start","stream_id":"ai:2","kind":"text","re":4})), &mut out);
         p.on_event(&ev(json!({"type":"part_delta","stream_id":"ai:2","text":"hello there"})), &mut out);
-        // a call: its head
-        p.on_event(&ev(json!({"type":"part_start","stream_id":"ai:3","kind":"call","name":"send","target":"files","re":4})), &mut out);
         p.layout(Rect::new(0, 0, 60, 14), &cx);
         let screen = draw_once(&p, &cx, 60, 14);
-        assert!(screen.contains("hello there") && screen.contains("→ files send"), "{screen}");
-        // a malformed call is not sent; an aborted text neither
-        p.on_event(&ev(json!({"type":"part_end","stream_id":"ai:3","ok":false})), &mut out);
+        assert!(screen.contains("hello there"), "{screen}");
+        // an aborted text is not sent
         p.on_event(&ev(json!({"type":"part_abort","stream_id":"ai:2","reason":"stopped"})), &mut out);
         assert!(p.drafts.is_empty());
         p.layout(Rect::new(0, 0, 60, 14), &cx);
         let screen = draw_once(&p, &cx, 60, 14);
-        assert!(screen.contains("→ files send · not sent — malformed"), "{screen}");
         assert!(screen.contains("hello there · not sent — stopped"), "{screen}");
         // the pass ends: the indicator stops; the next pass clears the not-sent lines
         p.on_event(&json!({"type":"status","phase":"done"}), &mut out);
@@ -1350,14 +1334,13 @@ mod tests {
         draw_once(p, &cx, 60, 24)
     }
 
-    /// One attempt's parts: an ended text part, then an open call part.
+    /// One attempt's parts: an ended text part.
     fn attempt(n: u32, text: &str) -> Vec<Value> {
-        let (t, c) = (format!("ai:{n}t"), format!("ai:{n}c"));
+        let t = format!("ai:{n}t");
         vec![
             json!({"type":"part_start","stream_id":t,"kind":"text","re":4}),
             json!({"type":"part_delta","stream_id":t,"text":text}),
             json!({"type":"part_end","stream_id":t}),
-            json!({"type":"part_start","stream_id":c,"kind":"call","name":"send","target":"files","re":4}),
         ]
     }
 
@@ -1393,10 +1376,8 @@ mod tests {
         let at = |needle: &str| screen.find(needle).unwrap_or_else(|| panic!("{needle} missing:\n{screen}"));
         let label = at("malformed, retry 1 of 2");
         let first = at("перша спроба");
-        let head = at("→ files send");
         let second = at("друга спроба");
-        assert!(label < first && first < head && head < second, "{screen}");
-        assert_eq!(screen.matches("→ files send").count(), 1, "the group's call head: {screen}");
+        assert!(label < first && first < second, "{screen}");
         assert!(!screen.contains("not sent"), "{screen}");
         assert!(p.not_sent.is_empty());
     }

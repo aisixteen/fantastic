@@ -54,7 +54,7 @@ fn send(args: &Map<String, Value>) -> Result<ToolCall, String> {
         Some(_) => return Err(FAULT_PAYLOAD.to_string()),
     };
     let target = match routing.get("target_id") {
-        Some(Value::String(s)) => Some(Value::String(s.trim().to_string())).filter(|_| !s.trim().is_empty()),
+        Some(Value::String(s)) => (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string())),
         Some(Value::Null) | None => None,
         // a target of any other shape reaches the router, which answers with its own refusal
         Some(other) => Some(other.clone()),

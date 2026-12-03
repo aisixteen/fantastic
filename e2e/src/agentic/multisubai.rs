@@ -1009,7 +1009,7 @@ async fn score(
                 let ids: HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
                 let team = team_of(k, b, seen, &mine, &ai_module).await?.1;
                 deleted = validated && !team.iter().any(|s| ids.contains(s));
-                stopped = after.contains("name=\"done\"") && deleted;
+                stopped = after.contains("\"name\":\"done\"") && deleted;
             }
             if !stopped && watch.quiet(k).await? {
                 println!("       … nothing in flight for {:.0}s — the creator stopped", kn.quiet_end);
@@ -1094,10 +1094,10 @@ async fn score(
     }
     print_exchange(sent);
     println!("\n  ── errors and refusals the solvers received ──");
-    let kind = Regex::new(r"(?s)<error>(.*?)</error>|NOT dispatched: ([^.]*)")?;
+    let kind = Regex::new(r#"(?s)"error":"((?:[^"\\]|\\.)*)"|NOT dispatched: ([^.]*)"#)?;
     for s in &solvers {
         let rs = rows(k, s).await?;
-        let errs: Vec<String> = rs.iter().filter(|r| r["role"] == "user").map(row_text).filter(|t| t.contains("<error>") || t.contains("NOT dispatched")).collect();
+        let errs: Vec<String> = rs.iter().filter(|r| r["role"] == "user").map(row_text).filter(|t| t.contains("\"error\"") || t.contains("NOT dispatched")).collect();
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         for e in &errs {
             let raw = kind.captures(e).map_or_else(|| e.clone(), |m| m.get(1).or(m.get(2)).map_or("", |x| x.as_str()).to_string());

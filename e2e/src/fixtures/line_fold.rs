@@ -396,7 +396,7 @@ impl Rig {
         for m in sorted {
             if m.role.as_deref() == Some("assistant") {
                 let last = crate::ai::grammar::scan(&m.content).into_iter().filter(|f| f.closed).filter_map(|f| f.json.ok())
-                    .filter(|v| v["name"] == "line_summary").filter_map(|v| v["arguments"]["text"].as_str().map(str::to_string)).last();
+                    .filter(|v| v["name"] == "line_summary").filter_map(|v| v["arguments"]["text"].as_str().map(str::to_string)).next_back();
                 if let Some(t) = last {
                     out = Some(t.split_whitespace().collect::<Vec<_>>().join(" "));
                 }

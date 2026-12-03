@@ -194,7 +194,7 @@ async fn a_model_that_sees_gets_the_image_once_then_an_anchor_and_recall_brings_
     assert!(old.get("images").is_none(), "{old}");
     // the default type's marker: its facts, and the `recall` that brings it back
     let anchor = format!(
-        "<image id=\"{id}\" width=\"64\" height=\"48\" type=\"image/png\" tokens=\"4\"/> unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{chat}\"}},\"payload\":{{\"type\":\"recall\",\"id\":\"{id}\"}}}}}}</call>"
+        "<image id=\"{id}\" width=\"64\" height=\"48\" type=\"image/png\" tokens=\"4\"/> unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{chat}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}</call>"
     );
     assert_eq!(text_of(old), json!(format!("look\n{anchor}")));
     // recall brings it back, once

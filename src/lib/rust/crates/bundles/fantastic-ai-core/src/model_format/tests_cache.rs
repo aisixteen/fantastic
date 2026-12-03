@@ -94,7 +94,6 @@ fn dialect_of(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'st
 
 /// A dialect that wraps a text in `<name>…</name>` and counts its renders.
 pub(super) struct Count {
-    pub(super) name: &'static str,
     decl: &'static Decl,
     pub(super) calls: Arc<AtomicUsize>,
 }
@@ -113,7 +112,7 @@ impl Count {
             let t = f(t);
             if t.is_empty() { t } else { format!("<{name}>{t}</{name}>") }
         });
-        Self { name, decl, calls }
+        Self { decl, calls }
     }
 
     pub(super) fn calls(&self) -> usize {

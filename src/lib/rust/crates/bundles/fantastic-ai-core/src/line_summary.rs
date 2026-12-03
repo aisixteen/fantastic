@@ -134,7 +134,7 @@ pub async fn take(kernel: &Arc<Kernel>, agent_id: &AgentId, call: &ToolCall) -> 
     }
     let Some(text) = line_of(call) else {
         return Some(
-            "line_summary: it takes `<text>`, one short line saying what you are doing now"
+            "line_summary: it takes `text`, one short line saying what you are doing now"
                 .to_string(),
         );
     };

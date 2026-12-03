@@ -4,7 +4,7 @@
 //! OUR form (`<call>{json}</call>`), and the dialect layer ([`crate::dialect`]) writes it
 //! as the model's own call text when the map ([`super::map`]) renders it.
 //!
-//! The faults of a call that is not one ([`FAULT_*`](FAULT_OTHER)) are worded in JSON terms:
+//! The faults of a call that is not one (`FAULT_*`) are worded in JSON terms:
 //! they are what [`crate::tool_parse::from_call`] refuses a call with.
 
 use super::{Markers, Section};
@@ -80,8 +80,6 @@ pub(crate) const REPORT_NO_CALL: &str = include_str!("res/texts/report_no_call.t
 
 // ── the faults of a call that parsed as JSON but is not one of ours ──────────
 
-/// The call could not be read: `{error}`.
-pub(crate) const FAULT_OTHER: &str = include_str!("res/texts/fault_other.txt");
 /// The arguments are JSON, but not an object.
 pub(crate) const FAULT_ARGS_SHAPE: &str = include_str!("res/texts/fault_args_shape.txt");
 /// A tool name that is not one of ours: `{name}`, `{tools}`.
