@@ -708,6 +708,20 @@ fn prepared(
 /// to [`settled`] as a message.
 fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
+        // a history the model's call form could not be written for: the pass fails, nothing is sent
+        let mut rec = rec;
+        if let Some(fault) = rec.view.as_ref().and_then(|v| v.fault.clone()) {
+            let template = if fault.contains("call form in message") || fault.contains("native call block") {
+                crate::model_format::texts::FAULT_MIXED_FORMS
+            } else {
+                crate::model_format::texts::FAULT_RENDER_REFUSED
+            };
+            let e = ProviderError::permanent(template.replace("{detail}", &fault), "call_forms");
+            let f = abort_parts(&rec.parts, e).await;
+            drop(rec.view.take());
+            let PassRec { run, .. } = *rec;
+            return failed(run, f).await;
+        }
         let mut request = rec.view.as_ref().map(|v| v.messages.clone()).unwrap_or_default();
         request.extend(rec.reask.iter().cloned());
         let (kernel, self_id, state, epoch) = (

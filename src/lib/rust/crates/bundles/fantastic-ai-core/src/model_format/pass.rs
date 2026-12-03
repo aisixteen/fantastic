@@ -299,9 +299,10 @@ impl Pass {
             provider_id: self.provider_id.as_deref(),
             last_send,
         };
-        self.state
-            .render_cache
-            .view_shared(self.decl, &self.own, &shown, &ctx)
+        let _ = super::map::take_render_fault();
+        let mut view = self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx);
+        view.fault = super::map::take_render_fault().or_else(|| mixed_forms(self.decl, &view.messages));
+        view
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
@@ -564,4 +565,29 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
         pass.answered(asked, read);
         pass.replay();
     }
+}
+
+/// ONE CALL FORM PER CONTEXT (owner, 2026-12-03): a mapped model is sent only its own
+/// dialect, an unmapped one only our JSON; anything else fails the pass. `Some(detail)` when
+/// a message breaks it: a mapped context holding a call of ours outside code, or an unmapped
+/// one whose system block or assistant rows hold a native call block.
+pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value]) -> Option<String> {
+    let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
+    for (i, m) in messages.iter().enumerate() {
+        let Some(text) = m.get("content").and_then(Value::as_str) else { continue };
+        if native {
+            let ours = crate::tool_parse::markup::scan(text)
+                .iter()
+                .any(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
+            if ours {
+                return Some(format!("{}: our call form in message {i}", decl.dialect.id));
+            }
+        } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
+            let masked = crate::tool_parse::markup::code_masked(text);
+            if let Some((o, _)) = crate::dialect::NATIVE_BLOCKS.iter().find(|(o, _)| masked.contains(o)) {
+                return Some(format!("a native call block ({o}) in message {i}"));
+            }
+        }
+    }
+    None
 }

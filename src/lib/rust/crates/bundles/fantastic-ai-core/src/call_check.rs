@@ -160,13 +160,10 @@ pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
 }
 
 
-/// One call, written for the model: its own dialect's text. A call its template refuses
-/// is a fault (owner, 2026-12-03): logged, and the call shown as it was given.
-fn written(d: &Dialect, call: &Call) -> String {
-    (d.render)(std::slice::from_ref(call)).unwrap_or_else(|e| {
-        eprintln!("  [dialect] {}: a suggested call could not be rendered in its form: {e}", d.id);
-        dialect::render_one(call)
-    })
+/// One call, written for the model in its own dialect; `None` when its template refuses
+/// it — the report then shows no form at all (no fallback to ours, owner 2026-12-03).
+fn written(d: &Dialect, call: &Call) -> Option<String> {
+    (d.render)(std::slice::from_ref(call)).ok()
 }
 
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
@@ -181,7 +178,7 @@ fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
         obj.map(|o| o.into_iter().collect()).unwrap_or_default()
     };
     match left_out(&payload_of(call)) {
-        None => vec!["write it as:".to_string(), written(d, call)],
+        None => written(d, call).map(|w| vec!["write it as:".to_string(), w]).unwrap_or_default(),
         Some((careful, shown)) => {
             let mut c = call.clone();
             if let Value::Object(a) = &mut c.arguments {
@@ -198,7 +195,11 @@ fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
                     }
                 }
             }
-            vec![careful, "write it as:".to_string(), written(d, &c)]
+            let mut v = vec![careful];
+            if let Some(w) = written(d, &c) {
+                v.extend(["write it as:".to_string(), w]);
+            }
+            v
         }
     }
 }

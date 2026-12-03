@@ -444,6 +444,7 @@ impl<H: Hasher> RenderCache<H> {
             kept: 0,
             kept_endpoint: 0,
             cold: true,
+            fault: None,
             dropped: Vec::new(),
             links: Vec::with_capacity(shown.len()),
             in_view: BTreeSet::new(),
@@ -564,6 +565,10 @@ impl<H: Hasher> RenderCache<H> {
             Value::String(s) => s,
             other => other.to_string(),
         };
+        // what was mapped while a render was refused is never kept: the pass fails with it
+        if super::map::render_fault_pending() {
+            return (rendered, false);
+        }
         let mut inner = self.lock();
         inner.insert(
             key,
@@ -697,6 +702,9 @@ pub(crate) struct View<'c, H: Hasher = Sha> {
     pub(crate) kept_endpoint: usize,
     /// No entry of this type was hit.
     pub(crate) cold: bool,
+    /// A render the model's template refused while this view was mapped: the pass fails
+    /// with it and sends nothing (owner, 2026-12-03).
+    pub(crate) fault: Option<String>,
     /// The drops so far, in order: `(row id, why)`.
     pub(crate) dropped: Vec<(i64, Why)>,
     /// The chain of this pass.

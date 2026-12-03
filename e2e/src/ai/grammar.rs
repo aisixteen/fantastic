@@ -142,12 +142,34 @@ fn is_call(v: &Value) -> bool {
     }
 }
 
-/// Where the answer may start: past the LAST stray think closer (one no opener opened).
+/// Where the answer may start: past the LAST stray think closer (one no opener opened). A
+/// closer inside a call's JSON or a native call block (a file's text) is no closer.
 fn stray_end(text: &str) -> usize {
     let (mut i, mut start) = (0usize, 0usize);
     loop {
         let open = text[i..].find(THINK_OPEN).map(|r| i + r);
         let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        let marker = open.into_iter().chain(close).min();
+        // a native block or a call before the next marker is skipped whole
+        let native = NATIVE.iter().filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c))).min_by_key(|(k, _, _)| *k);
+        if let Some((k, olen, c)) = native.filter(|(k, _, _)| marker.is_some_and(|m| *k < m)) {
+            match text[k + olen..].find(c) {
+                Some(r) => {
+                    i = k + olen + r + c.len();
+                    continue;
+                }
+                None => return start,
+            }
+        }
+        if let Some(k) = text[i..].find('{').map(|r| i + r).filter(|k| marker.is_some_and(|m| *k < m)) {
+            let mut de = serde_json::Deserializer::from_str(&text[k..]).into_iter::<Value>();
+            match de.next() {
+                Some(Ok(_)) => i = k + de.byte_offset(),
+                Some(Err(e)) if e.is_eof() => return start,
+                _ => i = k + 1,
+            }
+            continue;
+        }
         match (open, close) {
             (Some(o), Some(c)) if o < c => match text[o + THINK_OPEN.len()..].find(THINK_CLOSE) {
                 Some(r) => i = o + THINK_OPEN.len() + r + THINK_CLOSE.len(),
@@ -163,20 +185,25 @@ fn stray_end(text: &str) -> usize {
 }
 
 /// The native call markers (a call written after one still open is wrapped, not ours).
-const NATIVE: [(&str, &str); 6] = [
+const NATIVE: [(&str, &str); 8] = [
+    ("<tool_call>", "</tool_call>"),
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
     ("<|tool_call>", "<tool_call|>"),
-    ("<|content_invoke_tool_json|>", "<|end_message|>"),
     ("<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>", "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>"),
     ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
-    ("<minimax:tool_call>", "</minimax:tool_call>"),
-    ("<tool_call>", "</tool_call>"),
+    ("<|content_invoke_tool_json|>", "<|end_message|>"),
+    ("<|content_invoke_tool_text|>", "<|end_message|>"),
 ];
 
 /// Whether a tag or native marker opened in `before` is still open (the call after it is
 /// wrapped): a `<name …>` with no `</name>` after it, or a native marker unclosed.
 fn wrapped(before: &str) -> bool {
     static TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let tag = TAG.get_or_init(|| regex::Regex::new(r#"<(/?)([A-Za-z_][\w.\-]*)(?:\s[^<>]*)?(/?)>"#).expect("tag"));
+    // the kernel's tag rule: a name, then nothing or `name="…"`/`name='…'`/`name=value` attributes
+    let tag = TAG.get_or_init(|| {
+        regex::Regex::new(r#"<(/?)([A-Za-z_][\w.\-]*)(?:(?:\s+[\w:.\-]+\s*=\s*(?:"[^"<>\n]*"|'[^'<>\n]*'|[^\s"'<>=`]+))*\s*)(/?)>"#).expect("tag")
+    });
     let mut open: Vec<String> = Vec::new();
     for c in tag.captures_iter(before) {
         let name = c[2].to_string();
@@ -217,10 +244,24 @@ pub fn scan(text: &str) -> Vec<Found> {
                     raw.push(Found { start, end: text.len(), closed: false, json: Err("cut".into()) });
                     break;
                 }
-                let end = (start + 1).max(start + e.column().min(json.len()));
+                // the block runs to the end of its line, at least to the error
+                let mut at = 0usize;
+                for (n, line) in json.split_inclusive('\n').enumerate() {
+                    if n + 1 == e.line() {
+                        at += e.column().min(line.len());
+                        break;
+                    }
+                    at += line.len();
+                }
+                let line_end = text[start..].find('\n').map_or(text.len(), |p| start + p);
+                let mut end = line_end.max(start + at.max(1)).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
                 raw.push(Found { start, end, closed: true, json: Err(format!("a call is not JSON: {e}")) });
                 i = end;
             }
+            Some(Err(e)) if e.is_eof() => break,
             _ => i = start + 1,
         }
     }
@@ -233,10 +274,9 @@ pub fn scan(text: &str) -> Vec<Found> {
     }
     fill.push_str(&text[at..]);
     let calls = blank_code(&blank_thinking(&fill));
-    let plain = blank_code(&blank_thinking(text));
     raw.into_iter()
         .filter(|f| {
-            let outside = if f.closed && f.json.is_ok() { calls.as_bytes().get(f.start) == Some(&b'x') } else { plain.as_bytes().get(f.start) == Some(&b'{') };
+            let outside = if f.closed && f.json.is_ok() { calls.as_bytes().get(f.start) == Some(&b'x') } else { calls.as_bytes().get(f.start) == Some(&b'{') };
             outside && !wrapped(&calls[..f.start])
         })
         .collect()

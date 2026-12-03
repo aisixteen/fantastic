@@ -351,6 +351,7 @@ fn walk(text: &str, from: usize, first: bool) -> Vec<Found> {
                 out.push(Found { start, end, body: Body::Bad(format!("{}{e}", crate::model_format::texts::FAULT_NOT_JSON)) });
                 i = end;
             }
+            Some(Err(e)) if e.is_eof() => break,
             _ => i = start + 1,
         }
         if first && !out.is_empty() {
@@ -380,13 +381,14 @@ pub fn scan(text: &str) -> Vec<Found> {
         at = f.end;
     }
     fill.push_str(&text[at..]);
-    let calls = crate::tool_parse::markup::code_masked(&fill);
-    let plain = crate::tool_parse::markup::code_masked(text);
+    // a broken or cut call is judged on the same mask, its own text unfilled: a backtick
+    // inside an earlier whole call cannot hide it
+    let masked = crate::tool_parse::markup::code_masked(&fill);
     found
         .into_iter()
         .filter(|f| match f.body {
-            Body::Call(_) => calls.as_bytes().get(f.start) == Some(&b'x'),
-            _ => plain.as_bytes().get(f.start) == Some(&b'{'),
+            Body::Call(_) => masked.as_bytes().get(f.start) == Some(&b'x'),
+            _ => masked.as_bytes().get(f.start) == Some(&b'{'),
         })
         .collect()
 }
@@ -598,10 +600,16 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     let go = move |env: &Environment<'static>, msgs: Value, gen: bool| -> Result<String, Error> {
         env.get_template("chat")?.render(context! { messages => mj(&msgs), tools => mj(&tl), add_generation_prompt => gen })
     };
-    let pre = go(&env, json!([user.clone()]), true).unwrap_or_default();
+    // a template that cannot write its own generation prompt or a plain answer is broken:
+    // every render of the dialect is then that fault (no empty stand-in)
     const MARK: &str = "\u{2063}MARK\u{2063}";
-    let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false).unwrap_or_default();
-    let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).unwrap_or_default();
+    let fixed: Result<(String, String), String> = (|| {
+        let pre = go(&env, json!([user.clone()]), true).map_err(|e| format!("{id}: the generation prompt: {e}"))?;
+        let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false)
+            .map_err(|e| format!("{id}: a plain answer: {e}"))?;
+        let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).ok_or_else(|| format!("{id}: a plain answer loses its text"))?;
+        Ok((pre, eot))
+    })();
     // the shapes of an assistant turn, tried in this fixed order (templates differ): the
     // first one a template takes is the render — a pure function of the calls
     const SHAPES: [(bool, &str); 4] = [(false, ""), (true, ""), (false, " "), (true, " ")];
@@ -610,6 +618,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     let cache: std::sync::Mutex<(std::collections::HashMap<String, String>, usize)> = std::sync::Mutex::new((std::collections::HashMap::new(), 0));
     const CACHE_BYTES: usize = 32 << 20;
     let render = move |calls: &[Call]| -> Result<String, String> {
+        let (pre, eot) = fixed.as_ref().map_err(Clone::clone)?;
         let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).unwrap_or_default();
         if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
             return Ok(hit.clone());
@@ -629,8 +638,8 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             }
         }
         let full = full.map_err(|_| format!("{id}: the template refuses these calls"))?;
-        let seg = segment(&pre, &full);
-        let calls_text = seg.strip_suffix(eot.as_str()).unwrap_or(&seg).trim();
+        let seg = full.strip_prefix(pre.as_str()).ok_or_else(|| format!("{id}: the rendered turn does not start with the generation prompt"))?;
+        let calls_text = seg.strip_suffix(eot.as_str()).unwrap_or(seg).trim();
         // a template whose generation prompt opens a thought closes it before the calls
         // (`</think>`, sometimes after text of the prompt): that is the prompt's thought, not
         // part of the calls — left in, the prose written before them would read back as
@@ -644,8 +653,11 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             out = out.strip_prefix(open).and_then(|r| r.trim_start().strip_prefix(close)).map_or(out, str::trim_start);
         }
         let out = out.to_string();
-        let mut c = cache.lock().expect("render cache");
         let size = key.len() + out.len();
+        if size > CACHE_BYTES / 4 {
+            return Ok(out);
+        }
+        let mut c = cache.lock().expect("render cache");
         if c.1 + size > CACHE_BYTES {
             c.0.clear();
             c.1 = 0;
@@ -697,16 +709,6 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         }
     };
     Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker), starts: Box::new(move |t| starts(t)) }
-}
-
-/// The assistant turn's text: `full` past the generation prompt `pre`.
-fn segment(pre: &str, full: &str) -> String {
-    if let Some(s) = full.strip_prefix(pre) {
-        return s.to_string();
-    }
-    let common = pre.char_indices().zip(full.chars()).take_while(|((_, a), b)| a == b).last().map(|((i, c), _)| i + c.len_utf8()).unwrap_or(0);
-    let cut = full[..common].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    full[cut..].to_string()
 }
 
 /// A fresh build of the declared dialect `id` (an empty render cache), for tests.

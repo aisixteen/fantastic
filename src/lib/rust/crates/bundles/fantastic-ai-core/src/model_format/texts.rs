@@ -148,5 +148,7 @@ pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
 /// The report of a call that ran nothing: `{fault}`, `{hint}`, `{block}`.
 pub(crate) const REPORT_NOT_DISPATCHED: &str = include_str!("res/texts/report_not_dispatched.txt");
-/// A native answer whose prose would hide its calls once stored (an open fence, thought or tag).
-pub(crate) const FAULT_STORED_CALLS: &str = include_str!("res/texts/fault_stored_calls.txt");
+/// A context that mixes call forms: `{detail}` (owner, 2026-12-03: never a mix).
+pub(crate) const FAULT_MIXED_FORMS: &str = include_str!("res/texts/fault_mixed_forms.txt");
+/// A pass that failed because its history could not be written in the model's call form: `{detail}`.
+pub(crate) const FAULT_RENDER_REFUSED: &str = include_str!("res/texts/fault_render_refused.txt");

@@ -338,7 +338,7 @@ pub(crate) async fn until_passes(script: &Arc<MockScript>, n: usize) -> bool {
         .unwrap_or(false)
 }
 
-/// A `<call>` exactly as the `default` `send` how-to (`res/default/howto_send.txt`) teaches it, BUILT BY
+/// A call exactly as the `default` `send` how-to (`res/default/howto_send.txt`) teaches it, BUILT BY
 /// THE RENDERER so a fixture cannot drift from the grammar the parser accepts.
 /// `reply_to`: `Some(v)` writes the key (`"self"`, another id, `"null"`),
 /// `None` OMITS it — the two are NOT the same, and which is which is the
@@ -2068,7 +2068,7 @@ async fn a_failed_call_comes_back_to_the_model() {
     );
 }
 
-/// A `<call>` with no target tells the model so, instead of vanishing — and
+/// A call with no target tells the model so, instead of vanishing — and
 /// it names the SHAPE, because a bare fault teaches the model nothing about how
 /// to retry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2958,7 +2958,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
 /// A pass whose calls all carried `reply_to:null` DISPATCHED REAL WORK. It is
 /// owed no reply, and it is not a silent pass: the gate is python's `not calls
 /// and not units`, never the blocks, so the model is never told "your pass
-/// emitted no <call> element" about a pass that did.
+/// emitted no call" about a pass that did.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_fire_and_forget_calls_are_not_a_silent_pass() {
     let tmp = TempDir::new().unwrap();
@@ -6789,7 +6789,7 @@ mod row_attrs;
 mod images;
 
 // ─── ONLY THE ANSWER ACTS ───────────────────────────────────────────────
-// A `<call>` written inside `<think>…</think>` is thinking — not dispatched, not
+// A call written inside `<think>…</think>` is thinking — not dispatched, not
 // stored. Python `test_answer_only_calls.py`, same five cases.
 
 /// The last message handed to pass `n` — what the model was told next.

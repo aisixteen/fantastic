@@ -156,18 +156,36 @@ impl Piece {
     }
 }
 
-/// The pieces' skeleton: their stored texts and tag lines, a blank line between.
-#[must_use]
-/// `text` in `decl`'s dialect. A call set the dialect's template refuses is a FAULT, not a
-/// quiet swap (owner, 2026-12-03): it is logged where the operator sees it and the stored
-/// text is shown as is; the dialect tests render every call shape, so it should never fire.
+thread_local! {
+    /// A render the model's template refused while mapping on this thread (the mapping of a
+    /// pass is synchronous: [`super::pass::Pass::view`] clears and takes it around it).
+    static RENDER_FAULT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The refused render recorded since the last take, taken.
+pub(crate) fn take_render_fault() -> Option<String> {
+    RENDER_FAULT.with(|f| f.borrow_mut().take())
+}
+
+/// Whether a refused render is recorded (the cache does not keep what was mapped then).
+pub(crate) fn render_fault_pending() -> bool {
+    RENDER_FAULT.with(|f| f.borrow().is_some())
+}
+
+/// `text` in `decl`'s dialect. A call set the template refuses FAILS THE PASS (owner,
+/// 2026-12-03): the fault is recorded, the pass takes it before anything is sent, and
+/// the text returned here never reaches the model.
 fn shown_as(decl: &Decl, text: &str) -> String {
     decl.dialect.render_text(text).unwrap_or_else(|e| {
-        eprintln!("  [dialect] {}: a call set could not be rendered in its form: {e}", decl.name());
+        RENDER_FAULT.with(|f| {
+            f.borrow_mut().get_or_insert_with(|| format!("{}: {e}", decl.name()));
+        });
         text.to_string()
     })
 }
 
+/// The pieces' skeleton: their stored texts and tag lines, a blank line between.
+#[must_use]
 pub(crate) fn skeleton(pieces: &[Piece]) -> String {
     pieces
         .iter()
@@ -584,7 +602,7 @@ pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) 
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role != "user")),
+        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role == "assistant")),
         Body::System(p) => Value::String(system(decl, p)),
         Body::Raw(v) => v.clone(),
     }

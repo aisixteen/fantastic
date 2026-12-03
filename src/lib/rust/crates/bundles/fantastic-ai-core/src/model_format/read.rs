@@ -94,64 +94,63 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
 }
 
-/// Stand-ins for `<` and `[` inside code (fences, backtick spans) and thinking: a native
-/// call written there is shown, not run — the code mask, whatever the form (owner,
-/// 2026-12-03). Private-use characters, put back once the answer is read.
-const GUARD_LT: char = '\u{E000}';
-const GUARD_SQ: char = '\u{E001}';
+/// Two stand-ins for `<` and `[` inside code (fences, backtick spans) and thinking, so a
+/// native call written there is shown, not run — the code mask, whatever the form (owner,
+/// 2026-12-03). Private-use characters the answer does not hold itself, put back once read.
+fn stand_ins(raw: &str) -> (char, char) {
+    let mut free = ('\u{E000}'..='\u{F8FF}').filter(|c| !raw.contains(*c));
+    (free.next().expect("a free private-use character"), free.next().expect("a second one"))
+}
 
 /// `raw` with every `<` and `[` inside code or thinking replaced by its stand-in. A native
-/// call block is no code of the prose (DeepSeek writes a fenced JSON inside its block): it
-/// is filled first, so only code OUTSIDE call blocks is masked — and a block opened inside
-/// prose code is masked with it.
-fn guarded(raw: &str) -> String {
+/// call block is no code of the prose (DeepSeek writes a fenced JSON inside its block): a
+/// block whose opener stands OUTSIDE code is filled before masking, left to right; an
+/// opener inside code (a mention) opens nothing.
+fn guarded(raw: &str, (lt, sq): (char, char)) -> String {
     let mut fill = raw.to_string();
-    for (open, close) in dialect::NATIVE_BLOCKS {
-        let mut at = 0usize;
-        while let Some(o) = fill[at..].find(open).map(|r| at + r) {
-            let end = fill[o + open.len()..].find(close).map_or(fill.len(), |r| o + open.len() + r + close.len());
-            let filled: String = fill[o..end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }).collect();
-            fill.replace_range(o..end, &filled);
-            at = end;
+    let mut at = 0usize;
+    loop {
+        let next = dialect::NATIVE_BLOCKS
+            .iter()
+            .filter_map(|(o, c)| fill[at..].find(o).map(|r| (at + r, *o, *c)))
+            .min_by_key(|(k, _, _)| *k);
+        let Some((o, open, close)) = next else { break };
+        // the opener counts only where the text before it leaves no code open
+        let probe = format!("{}x", &fill[..o]);
+        let outside = crate::tool_parse::markup::code_masked(&probe).ends_with('x');
+        if !outside {
+            at = o + open.len();
+            continue;
         }
+        let end = fill[o + open.len()..].find(close).map_or(fill.len(), |r| o + open.len() + r + close.len());
+        let filled: String = fill[o..end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }).collect();
+        fill.replace_range(o..end, &filled);
+        at = end;
     }
     let masked = crate::tool_parse::markup::code_masked(&fill);
     let mb = masked.as_bytes();
     raw.char_indices()
         .map(|(i, c)| match c {
-            '<' if mb[i] == b' ' => GUARD_LT,
-            '[' if mb[i] == b' ' => GUARD_SQ,
+            '<' if mb[i] == b' ' => lt,
+            '[' if mb[i] == b' ' => sq,
             c => c,
         })
         .collect()
 }
 
 /// The stand-ins put back.
-fn unguarded(s: &str) -> String {
-    s.replace(GUARD_LT, "<").replace(GUARD_SQ, "[")
+fn unguarded(s: &str, (lt, sq): (char, char)) -> String {
+    s.replace(lt, "<").replace(sq, "[")
 }
 
 /// An answer of a model's own call form: read by its dialect's parser, stored in our form.
 /// Code and thinking are guarded first, so no call block inside them is read.
 fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
-    let mut r = theirs_guarded(&guarded(raw), d, bound);
-    r.text = unguarded(&r.text);
-    r.bad = r.bad.map(|b| unguarded(&b));
+    let g = stand_ins(raw);
+    let mut r = theirs_guarded(&guarded(raw, g), d, bound);
+    r.text = unguarded(&r.text, g);
+    r.bad = r.bad.map(|b| unguarded(&b, g));
     r
-}
-
-/// The prose of a native answer closed where it leaves a fence or a thought open, so the
-/// calls stored after it read back as calls.
-fn closed_prose(prose: &str) -> String {
-    let mut out = prose.trim_end().to_string();
-    let fences = out.lines().filter(|l| l.trim_start().starts_with("```")).count();
-    if fences % 2 == 1 {
-        out.push_str("\n```");
-    }
-    if out.rfind(THINK_OPEN).is_some_and(|o| out.rfind(THINK_CLOSE).is_none_or(|c| c < o)) {
-        out.push_str(THINK_CLOSE);
-    }
-    out
 }
 
 fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
@@ -179,13 +178,7 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
-    let prose = closed_prose(&prose);
     let mut text = stored(head, &prose, &calls);
-    // the stored text must give back the calls dispatch will run
-    let back = markup::scan(&unguarded(&text)).into_iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count();
-    if back != calls.len() {
-        blocks.push(crate::model_format::texts::FAULT_STORED_CALLS.to_string());
-    }
     if let Some(tail) = &tail {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -248,12 +241,19 @@ fn stored(thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
         out.push_str(THINK_CLOSE);
         out.push('\n');
     }
-    out.push_str(prose.trim());
-    for c in calls {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&dialect::render_one(c));
+    // the prose as the model wrote it; the calls after it — unless the prose leaves code, a
+    // thought or a tag open, which would swallow them: then the calls go first, so they
+    // always read back (owner, 2026-12-03: the prose is never altered)
+    let prose = prose.trim();
+    let calls_text = calls.iter().map(dialect::render_one).collect::<Vec<_>>().join("\n");
+    let after = if prose.is_empty() { calls_text.clone() } else { format!("{prose}\n{calls_text}") };
+    let reads_back = calls.is_empty() || crate::tool_parse::markup::scan(&after).iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count() == calls.len();
+    if reads_back {
+        out.push_str(&after);
+    } else {
+        out.push_str(&calls_text);
+        out.push('\n');
+        out.push_str(prose);
     }
     out
 }

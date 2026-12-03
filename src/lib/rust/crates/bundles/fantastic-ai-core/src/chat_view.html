@@ -176,15 +176,23 @@ function callSpans(text) {
     }
     var v = null;
     try { v = JSON.parse(text.slice(j, e)); } catch (err) { v = undefined; }
-    if (v === undefined) { i = j + 1; continue; }
+    if (v === undefined) {
+      // a broken call of ours is one span to the end of its line (what is inside it is no call)
+      if (oursHead(text.slice(j))) {
+        var nl = text.indexOf("\n", j), stop = nl < 0 ? text.length : nl;
+        spans.push({ start: j, end: stop, json: text.slice(j, stop), whole: false, broken: true });
+        i = stop;
+      } else i = j + 1;
+      continue;
+    }
     if (isCall(v)) spans.push({ start: j, end: e, json: text.slice(j, e), whole: true });
     i = e;
   }
   // a call inside code or thinking is a mention: judged with every whole call filled in
   var fill = text;
   spans.forEach(function (sp) { if (sp.whole) fill = fill.slice(0, sp.start) + text.slice(sp.start, sp.end).replace(/[^\n]/g, "x") + fill.slice(sp.end); });
-  var withCalls = codeMasked(fill), plain = codeMasked(text);
-  return spans.filter(function (sp) { return sp.whole ? withCalls[sp.start] === "x" : plain[sp.start] === "{"; });
+  var masked = codeMasked(fill);
+  return spans.filter(function (sp) { return sp.whole ? masked[sp.start] === "x" : masked[sp.start] === "{"; });
 }
 function words(t) {
   var spans = callSpans(t), u = t;

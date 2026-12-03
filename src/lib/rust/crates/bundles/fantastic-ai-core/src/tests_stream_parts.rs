@@ -76,7 +76,7 @@ fn an_open_block_when_the_pass_ends_is_not_aborted_by_a_call() {
     assert_eq!(shape(&ev), vec![("start", "text"), ("end", "text")], "{ev:?}");
 }
 
-/// ONLY THE ANSWER ACTS: a `<call>` inside `<think>` streams as thinking.
+/// ONLY THE ANSWER ACTS: a call inside `<think>` streams as thinking.
 #[test]
 fn a_call_inside_a_thought_is_thinking_text() {
     let (ev, _) = run(&format!("<think>let me {DONE} then</think>"), 4);
