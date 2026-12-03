@@ -530,6 +530,51 @@ impl Prep {
                 run.parent = run.parent.max(n);
             }
         }
+        // A LARGE REPLY IS FOLDED BEFORE ITS FIRST SEND, AND A FOLD ALWAYS CARRIES ITS SUMMARY
+        // (owner, 2026-12-03; #868): a large reply not summarised yet is summarised now by the
+        // task pass every summary uses (`strategies::summarize`), kept as its `keep` row, and
+        // only then is the request built: its fold never changes after it is sent
+        let need = match &store {
+            Ok(rows) => crate::history_view::unsummarised_large(rows),
+            Err(_) => Vec::new(),
+        };
+        if need.is_empty() {
+            return Self::assemble_now(run, caching, pass, store).await;
+        }
+        let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
+        let helper = move |pass: &Pass, _: &mut (Run, (crate::caching::Caching, Option<i64>), crate::memory::MemResult<Vec<Value>>)| {
+            need.iter()
+                .map(|(pid, body)| {
+                    let msgs = [json!({"role": "user", "content": body})];
+                    crate::strategies::summarize(pass, &msgs, Some(crate::constants::KEEP_SUMMARY_MAX as i64))
+                        .map(|(text, _cut)| (*pid, text.trim().to_string()))
+                })
+                .collect::<Result<Vec<(i64, String)>, crate::model_format::pass::Pending>>()
+        };
+        crate::model_format::pass::drive(k, me, pass, (run, caching, store), helper, |(run, caching, store), pass, sums| async move {
+            if !crate::life::is_current(&run.self_id, run.epoch) {
+                return;
+            }
+            let rows: Vec<Value> = sums.iter().map(|(of, s)| json!({"kind": "keep", "of": of, "summary": s})).collect();
+            let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
+            crate::steps::append(&me, &k, &rows, (run, caching, pass, store, sums), |(run, caching, pass, store, sums), r| async move {
+                if let Err(e) = r {
+                    return failed(run, GenFailure::Store(e)).await;
+                }
+                let kept: std::collections::HashMap<i64, Value> = sums.into_iter().map(|(of, s)| (of, json!(s))).collect();
+                let store = store.map(|mut rows| {
+                    crate::history_view::attach_kept(&mut rows, &kept);
+                    rows
+                });
+                Self::assemble_now(run, caching, pass, store).await;
+            })
+            .await;
+        })
+        .await;
+    }
+
+    /// The assembly proper, over a history whose large replies all carry their summary.
+    async fn assemble_now(run: Run, caching: (crate::caching::Caching, Option<i64>), pass: Pass, store: crate::memory::MemResult<Vec<Value>>) {
         let (messages, store_len, newest) = match assembled(&run, caching.0, store) {
             Ok(a) => a,
             Err(f) => return failed(run, f).await,
@@ -652,13 +697,6 @@ fn assembled(
     // WHAT THIS PASS READS IS READ (#795): a message stored after the tail was taken and
     // before the history read is in this request; it wakes no pass after
     crate::life::read_by_pass(self_id, &read);
-    // KEEP (#641): a reply that will fold after the answer carries the call that keeps
-    // what the model needs of it
-    if caching.folds() {
-        if let Some(last) = messages.pop() {
-            messages.push(crate::history_view::mark_keep(last));
-        }
-    }
     Ok((messages, store_len, newest_totals))
 }
 

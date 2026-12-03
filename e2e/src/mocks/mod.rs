@@ -69,6 +69,11 @@ pub enum Provider {
     Anthropic,
 }
 
+/// The summariser's system text opening (ai-core `strategies::summarize`).
+pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
+/// What the mock answers a summary task with.
+pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
+
 /// What a recorded request was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -76,6 +81,9 @@ pub enum Kind {
     Pass,
     /// A GET the backend makes to read the server.
     Probe,
+    /// A summary task the chat asks before it sends a large reply folded (ai-core #868):
+    /// answered with [`TASK_SUMMARY`] by the mock itself, outside the scripted replies.
+    Task,
     /// Refused for a missing or wrong key.
     Refused,
     /// Anything else (answered 404).
@@ -682,12 +690,19 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         return;
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
+    // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
+    // answered here: it takes no scripted reply and is no pass of the scenario
+    let task = reqbody.to_string().contains(SUMMARY_TASK_HEAD);
     let script = i.state.lock().expect("mock state").script.clone();
-    let (text, plan) = match script {
-        Some(f) => f(&reqbody),
-        None => (next_text(i, &reqbody), Plan::default()),
+    let (text, plan) = if task {
+        (TASK_SUMMARY.to_string(), Plan::default())
+    } else {
+        match script {
+            Some(f) => f(&reqbody),
+            None => (next_text(i, &reqbody), Plan::default()),
+        }
     };
-    done(200, Kind::Pass);
+    done(200, if task { Kind::Task } else { Kind::Pass });
     if let Some(e) = i.state.lock().expect("mock state").requests.get_mut(idx) {
         e.reply = Some(text.clone());
     }
