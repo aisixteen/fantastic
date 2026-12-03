@@ -1,7 +1,7 @@
 //! THE TEXTS A MODEL IS SHOWN that the harness writes (#766, #760, #854): the system
 //! sections, the markers, the re-ask and the checker's words, every one a resource file
 //! (`res/texts/`, `res/shared/`). One set for every model: a text that shows a call shows
-//! OUR form (`<call>{json}</call>`), and the dialect layer ([`crate::dialect`]) writes it
+//! OUR form (`{json}`), and the dialect layer ([`crate::dialect`]) writes it
 //! as the model's own call text when the map ([`super::map`]) renders it.
 //!
 //! The faults of a call that is not one (`FAULT_*`) are worded in JSON terms:

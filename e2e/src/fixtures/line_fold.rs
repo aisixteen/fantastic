@@ -49,7 +49,7 @@ pub const RESERVE: u64 = 500;
 /// A person's filler message length.
 pub const FILLER: usize = 1600;
 
-/// `<call>{"name":"line_summary","arguments":{"text":"…"}}</call>`.
+/// `{"name":"line_summary","arguments":{"text":"…"}}`.
 #[must_use]
 pub fn line(text: &str) -> String {
     crate::ai::grammar::render("line_summary", &serde_json::json!({"text": text}))

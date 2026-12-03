@@ -53,7 +53,7 @@ fn large_reply() -> String {
     )
 }
 
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thinking_folds_to_its_anchor_from_the_next_request() {

@@ -68,7 +68,7 @@ pub const BUNDLES: &str = "bundles";
 // ───────────────────────── the scripted model's helpers ─────────────────────────
 
 /// A scripted model's answer while a batch it sent is not whole yet: nothing to do now.
-pub const WAIT: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
+pub const WAIT: &str = r#"{"name":"done","arguments":{}}"#;
 
 fn tag_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -682,7 +682,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
         // 6 · the new verb
         call(NEW, VERB, &[("text", json!(token))]),
         // 7 · the answer
-        format!("The SHA-256 of {token} is {digest}.\n<call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>"),
+        format!("The SHA-256 of {token} is {digest}.\n{{\"name\":\"done\",\"arguments\":{{}}}}"),
     ];
 
     let made = make(k, json!({"id": BUNDLES, "handler_module": "file_bridge.tools", "allow": ["."], "root": ".fantastic/bundles"})).await?;
@@ -970,7 +970,7 @@ mod tests {
         let c = call("kernel", "reload_bundle", &[("name", json!("x"))]);
         assert_eq!(
             c,
-            "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reload_bundle\",\"name\":\"x\"}}}</call>"
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reload_bundle\",\"name\":\"x\"}}}"
         );
         let parsed = calls_of(&[c]);
         assert_eq!(parsed.len(), 1);

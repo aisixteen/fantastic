@@ -1,6 +1,6 @@
 //! The two renderers — and they are TWO, deliberately.
 //!
-//! [`render_call`] writes a [`Call`] as our form's text (`<call>{json}</call>`, the
+//! [`render_call`] writes a [`Call`] as our form's text (`{json}`, the
 //! default dialect's `render`), so a stored row and a test fixture cannot drift from what
 //! [`crate::tool_parse::calls_of`] reads.
 //!
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::dialect::Call;
 
-/// A call as our form's text: `<call>{"name": …, "arguments": …}</call>`.
+/// A call as our form's text: `{"name": …, "arguments": …}`.
 #[must_use]
 pub fn render_call(call: &Call) -> String {
     crate::dialect::render_one(call)

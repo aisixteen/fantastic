@@ -768,7 +768,7 @@ mod tests {
         let text = crate::model_format::map::row(decl, "ai", &pieces_of(&marked));
         assert!(
             text.ends_with(&format!(
-                "{big}\n<call>{{\"name\":\"keep\",\"arguments\":{{\"of\":3,\"summary\":\"\u{2026}\"}}}}</call>"
+                "{big}\n{{\"name\":\"keep\",\"arguments\":{{\"of\":3,\"summary\":\"\u{2026}\"}}}}"
             )),
             "{text}"
         );

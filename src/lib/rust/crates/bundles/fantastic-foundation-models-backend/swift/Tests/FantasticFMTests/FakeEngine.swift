@@ -25,7 +25,7 @@ final class FakeEngine: FMEngine, @unchecked Sendable {
         availability: FMAvailability = .available,
         contextSize: Int = 32768,
         script: [[FMEvent]] = [],
-        reply: [FMEvent] = [.text("ok "), .text("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        reply: [FMEvent] = [.text("ok "), .text("{\"name\":\"done\",\"arguments\":{}}")],
         failure: FMError? = nil,
         hang: Bool = false
     ) {

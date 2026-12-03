@@ -642,10 +642,10 @@ mod tests {
         // skips it, and the reaction reader must see the same thing dispatch saw.
         let rows = [
             message(
-                r#"<call>{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}}"#,
+                r#"{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}}"#,
             ),
             message(
-                r#"<call>{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"write","path":"facts.md","bytes":"x"}}}</call>"#,
+                r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"write","path":"facts.md","bytes":"x"}}}"#,
             ),
         ];
         let r = reaction_from("me", &rows);
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn a_recall_addressed_elsewhere_is_not_this_agents_reaction() {
         let rows = [message(
-            r#"<call>{"name":"send","arguments":{"routing":{"target_id":"other"},"payload":{"type":"recall"}}}</call>"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"other"},"payload":{"type":"recall"}}}"#,
         )];
         let r = reaction_from("me", &rows);
         assert_eq!(r["recalled"], false, "{r}");

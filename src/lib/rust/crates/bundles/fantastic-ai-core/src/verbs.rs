@@ -954,7 +954,7 @@ impl Accepting {
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
     format!(
         "[inquiry from {asker} · re {pid} — do any work it needs, then answer with \
-         <call>{{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"…\"}}}}</call> before done: nothing \
+         {{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"…\"}}}} before done: nothing \
          else counts as your answer]"
     )
 }

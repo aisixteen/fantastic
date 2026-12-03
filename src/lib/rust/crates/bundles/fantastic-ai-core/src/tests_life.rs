@@ -8,7 +8,7 @@
 
 use super::*;
 
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 /// A `send` of `text` to `target`, with `re` when it answers a message.
 fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
@@ -326,7 +326,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert!(crate::state::is_generating(&chat), "the pass is in flight, as a record");
     echo_gate("m-gated-ends").notify_one();
     assert!(settle(&kernel).await);
-    assert_eq!(last_answer(&kernel, &chat).await, "released <call>{\"name\":\"done\",\"arguments\":{}}</call>");
+    assert_eq!(last_answer(&kernel, &chat).await, "released {\"name\":\"done\",\"arguments\":{}}");
 }
 
 /// A CANCEL OF THE PASS'S `complete` ends the pass as stopped: no re-ask, a `stopped`
@@ -376,7 +376,7 @@ async fn a_reask_is_a_second_complete() {
         .filter(|r| r["role"] == "assistant")
         .filter_map(|r| r["content"].as_str().map(str::to_string))
         .collect();
-    assert_eq!(answers, vec!["fixed <call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()]);
+    assert_eq!(answers, vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]);
 }
 
 /// A MESSAGE STORED BEFORE A PASS READS ITS HISTORY IS THAT PASS'S (#795): it arrived

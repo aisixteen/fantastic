@@ -273,7 +273,7 @@ pub(crate) fn json_text(text: &str) -> String {
 /// the type ends with.
 pub(crate) fn default_unfold(own: &str, id: impl std::fmt::Display) -> String {
     format!(
-        "unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}</call>"
+        "unfold: {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}"
     )
 }
 
@@ -866,7 +866,7 @@ async fn send_streams_tokens_and_emits_done() {
             ScriptEvent::Token("Hello".into()),
             ScriptEvent::Token(" ".into()),
             ScriptEvent::Token("world".into()),
-            ScriptEvent::Token(" <call>{\"name\":\"done\",\"arguments\":{}}</call>".into()),
+            ScriptEvent::Token(" {\"name\":\"done\",\"arguments\":{}}".into()),
         ]],
         Duration::ZERO,
     );
@@ -880,7 +880,7 @@ async fn send_streams_tokens_and_emits_done() {
         .remove(0)
         .result;
     assert_eq!(reply["client_id"], client_id);
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), "Hello world <call>{\"name\":\"done\",\"arguments\":{}}</call>");
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), "Hello world {\"name\":\"done\",\"arguments\":{}}");
 
     let events = drain(&mut rx).await;
     let token_count = events
@@ -940,7 +940,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
             ScriptEvent::Token(crate::think::THINK_OPEN.into()),
             ScriptEvent::Token(format!("let me check: {mid_thought_call}")),
             ScriptEvent::Token(crate::think::THINK_CLOSE.into()),
-            ScriptEvent::Token("the answer <call>{\"name\":\"done\",\"arguments\":{}}</call>".into()),
+            ScriptEvent::Token("the answer {\"name\":\"done\",\"arguments\":{}}".into()),
         ]],
         Duration::ZERO,
     );
@@ -957,7 +957,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     // The REPLY is the answer — no marker, no deliberation.
     let answer = crate::tests::last_answer(&kernel, &backend).await;
     let answer = answer.as_str();
-    assert_eq!(answer, "the answer <call>{\"name\":\"done\",\"arguments\":{}}</call>", "{reply}");
+    assert_eq!(answer, "the answer {\"name\":\"done\",\"arguments\":{}}", "{reply}");
 
     // The token stream (the agent's own inbox) is raw — markers intact.
     let events = drain(&mut rx).await;
@@ -1016,7 +1016,7 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
                 ScriptEvent::Token("all 578 tokens went here".into()),
                 ScriptEvent::Token(crate::think::THINK_CLOSE.into()),
             ],
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -1028,7 +1028,7 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
         .await
         .remove(0)
         .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), json!("<call>{\"name\":\"done\",\"arguments\":{}}</call>"), "{reply:#?}");
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), json!("{\"name\":\"done\",\"arguments\":{}}"), "{reply:#?}");
     assert!(reply.get("raised").is_none(), "{reply:#?}");
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
     assert!(
@@ -1193,7 +1193,7 @@ async fn status_current_shape_matches_python() {
 async fn send_reply_carries_the_stored_row() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_tid").await;
-    let _s = script(&backend, vec![pass("ack <call>{\"name\":\"done\",\"arguments\":{}}</call>")], Duration::ZERO);
+    let _s = script(&backend, vec![pass("ack {\"name\":\"done\",\"arguments\":{}}")], Duration::ZERO);
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
             json!({"type": "send", "text": "ping", "client_id": "probe"}),
@@ -1218,7 +1218,7 @@ async fn send_reply_carries_the_stored_row() {
         .find(|row| row["role"] == json!("assistant"))
         .expect("the answer row");
     assert_eq!(assistant["parent"], json!(re), "the answer answers the stored row");
-    assert_eq!(assistant["content"], json!("ack <call>{\"name\":\"done\",\"arguments\":{}}</call>"));
+    assert_eq!(assistant["content"], json!("ack {\"name\":\"done\",\"arguments\":{}}"));
 }
 
 /// The env is process-global, so the test that overrides the send ceiling must
@@ -1548,7 +1548,7 @@ async fn history_persists_and_round_trips() {
     // `done` because an answer with no call is re-asked (#795).
     script(
         &backend,
-        vec![pass(r#"ack <call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"ack {"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(&kernel, &backend);
@@ -1569,7 +1569,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["role"], "user");
     assert_eq!(rows[0]["head"], "ping");
     assert_eq!(rows[1]["role"], "assistant");
-    assert_eq!(rows[1]["head"], r#"ack <call>{"name":"done","arguments":{}}</call>"#);
+    assert_eq!(rows[1]["head"], r#"ack {"name":"done","arguments":{}}"#);
 
     // WHERE IT LIVES: the agent's MEMORY STORE (`memory_store_id`), keyed by
     // who wrote it, ids from the kernel's one counter. Agent id is conversation
@@ -1581,7 +1581,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["role"], "user");
     assert_eq!(rows[0]["content"], "ping");
     assert_eq!(rows[1]["role"], "assistant");
-    assert_eq!(rows[1]["content"], r#"ack <call>{"name":"done","arguments":{}}</call>"#);
+    assert_eq!(rows[1]["content"], r#"ack {"name":"done","arguments":{}}"#);
     // Every row carries the id the counter gave it, ascending.
     let ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
@@ -1625,7 +1625,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
 
     script(
         &backend,
-        vec![pass(r#"ack <call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"ack {"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let _rx2 = rebind_backend_inbox(&kernel, &backend);
@@ -1648,7 +1648,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
         "history came back empty with no loader provider: {h:#?}"
     );
     assert_eq!(rows[0]["head"], "ping");
-    assert_eq!(rows[1]["head"], r#"ack <call>{"name":"done","arguments":{}}</call>"#);
+    assert_eq!(rows[1]["head"], r#"ack {"name":"done","arguments":{}}"#);
     // …and it is REALLY in the agent's MEMORY STORE, not on its file leg: the
     // kernel keeps no conversation, and putting rows on disk is a durable
     // store's job that no AI agent asks for.
@@ -1800,7 +1800,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
                 json!({"type": "list_agents"}),
                 None,
             )),
-            pass(r#"done looking <call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"done looking {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -1851,7 +1851,7 @@ async fn a_self_chain_does_not_deadlock() {
         vec![
             pass(hop.clone()),
             pass(hop),
-            pass(r#"enough <call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"enough {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2078,7 +2078,7 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
     // THE PARSER owns this refusal now: a `send` that names neither
     // `<target_id>` nor `<to>` never becomes a call at all, so what reaches the
     // model is the grammar's sentence, naming BOTH ways to address one.
-    let bad = r#"<call>{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}</call>"#;
+    let bad = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -2104,7 +2104,7 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
 async fn a_send_with_no_payload_names_what_is_missing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_nopl").await;
-    let bad = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"totals"},"payload":{}}}</call>"#;
+    let bad = r#"{"name":"send","arguments":{"routing":{"target_id":"totals"},"payload":{}}}"#;
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -2132,7 +2132,7 @@ async fn a_send_with_no_payload_names_what_is_missing() {
 async fn an_unparseable_call_reaches_the_model_as_an_error() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_broken").await;
-    let broken = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"create_agent","path":}}}</call>"#;
+    let broken = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"create_agent","path":}}}"#;
     let s = script(&backend, vec![pass(broken), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -2159,7 +2159,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
         "{}{}",
         call_envelope("kernel_state", json!({"type": "list_agents"}), Some("null")),
         // TERMINATED: a block with no `</call>` is a cut, not a malformed call.
-        r#"<call>{"name":"send","arguments":{"routing":{"target_id":"n"},"payload":{"code":oops}}}</call>"#
+        r#"{"name":"send","arguments":{"routing":{"target_id":"n"},"payload":{"code":oops}}}"#
     );
     let s = script(&backend, vec![pass(text), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -2184,7 +2184,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
 async fn a_verb_in_the_tool_slot_is_refused_by_name() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_verb").await;
-    let call = r#"<call>{"name":"reflect","arguments":{"target_id":"core"}}</call>"#;
+    let call = r#"{"name":"reflect","arguments":{"target_id":"core"}}"#;
     let s = script(&backend, vec![pass(call), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -2216,7 +2216,7 @@ async fn an_error_reply_does_not_route() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("provider exploded".into())],
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2245,7 +2245,7 @@ async fn an_unmapped_provider_error_is_said_once_and_kept_as_a_row() {
         &backend,
         vec![
             vec![ScriptEvent::Fail("provider exploded".into())],
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2398,7 +2398,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
         vec![
             pass(call_envelope(&raiser, json!({"type": "reflect"}), None)),
             // ends the chain explicitly — a silent pass is now nudged again
-            pass("saw it <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("saw it {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -2425,7 +2425,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
         &backend,
         vec![
             pass(call_envelope(&raiser, json!({"type": "panic"}), None)),
-            pass("saw the panic too <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("saw the panic too {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -2485,7 +2485,7 @@ async fn the_default_prompt_states_the_mechanism_not_a_strategy() {
     // the mechanism IS stated
     assert!(sys_block.contains("reply_to"), "{sys_block}");
     assert!(sys_block.contains("reflect"), "{sys_block}");
-    assert!(sys_block.contains("<call>{"), "{sys_block}");
+    assert!(sys_block.contains("{"), "{sys_block}");
 
     let banned = [
         "loop",
@@ -2521,7 +2521,7 @@ async fn routing_is_its_own_ps_row() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_ps").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;
-    let fo = script(&peer, vec![pass(r#"slow peer <call>{"name":"done","arguments":{}}</call>"#)], Duration::from_millis(500));
+    let fo = script(&peer, vec![pass(r#"slow peer {"name":"done","arguments":{}}"#)], Duration::from_millis(500));
     script(
         &backend,
         vec![pass(call_envelope(
@@ -2577,7 +2577,7 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
             )),
             pass("thinking out loud, no envelope"),
             pass("still just prose"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -2614,7 +2614,7 @@ async fn a_dead_pass_is_discarded_and_rerolled() {
         &backend,
         vec![
             pass("<think>hmm</think>\n\n"),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2625,7 +2625,7 @@ async fn a_dead_pass_is_discarded_and_rerolled() {
         .await
         .remove(0)
         .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), json!(r#"<call>{"name":"done","arguments":{}}</call>"#), "{r:#?}");
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), json!(r#"{"name":"done","arguments":{}}"#), "{r:#?}");
     assert_eq!(
         r.as_object().unwrap().keys().collect::<Vec<_>>(),
         vec!["accepted", "re", "client_id"],
@@ -2729,7 +2729,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
         .filter_map(|r| r["content"].as_str())
         .collect();
     assert_eq!(answers.len(), 1, "{rows:#?}");
-    assert!(answers[0].starts_with("<call>{\"name\":\"stop\""), "{answers:?}");
+    assert!(answers[0].starts_with("{\"name\":\"stop\""), "{answers:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2744,7 +2744,7 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
                 json!({"type": "reflect", "tree": "none"}),
                 None,
             )),
-            pass(r#"finished. <call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"finished. {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2771,7 +2771,7 @@ async fn a_first_pass_with_no_call_is_nudged_too() {
         &backend,
         vec![
             pass("just an answer, no calls"),
-            pass(r#"right — <call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"right — {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -2805,7 +2805,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
     let (kernel, a) = with_sleeper(&tmp, "rt_dl").await;
     let sa = script(
         &a,
-        vec![pass("read it <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let call = call_envelope(
@@ -2862,7 +2862,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let sa = script(
         &a,
-        vec![pass("read it <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let mut args = Map::new();
@@ -2916,7 +2916,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let sa = script(
         &a,
-        vec![pass("read it <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("read it {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let sb = script(&b, vec![pass("must never run")], Duration::ZERO);
@@ -3038,8 +3038,8 @@ async fn two_reads_pass(tag: &str, frac: f64) -> (Vec<String>, i64) {
                     Some("self")
                 ),
             )),
-            pass("both back <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("both back <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
+            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -3095,7 +3095,7 @@ async fn the_batch_stamp_lives_inside_the_reply_tag() {
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
             )),
-            pass("both back <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("both back {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -3149,9 +3149,9 @@ async fn two_identical_passes_get_different_batch_tokens() {
         vec![
             pass(twice.clone()),
             pass(twice),
-            pass("enough <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("enough <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("enough <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
+            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
+            pass("enough {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -3197,7 +3197,7 @@ async fn reflect_replies_carry_no_cut_notice() {
                 ),
                 call_envelope("kernel_state", json!({"type": "list_agents"}), Some("self")),
             )),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -3281,7 +3281,7 @@ async fn delivery_is_a_deliver_reply_task_not_awaited() {
     let (kernel, backend) = mk_kernel(&tmp, "rt_dsoon").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;
     // The peer's own pass is SLOW.
-    let fp = script(&peer, vec![pass(r#"peer ack <call>{"name":"done","arguments":{}}</call>"#)], Duration::from_millis(800));
+    let fp = script(&peer, vec![pass(r#"peer ack {"name":"done","arguments":{}}"#)], Duration::from_millis(800));
     let s = script(
         &backend,
         vec![pass(call_envelope(
@@ -3463,7 +3463,7 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
     // message and the model is asked again.
     let sa = script(
         &a,
-        vec![pass("seen <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("seen {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     // Seven targets that all answer — the fixture's own file leg, reflected.
@@ -3516,7 +3516,7 @@ async fn routing_survives_the_dispatch_that_spawned_it() {
         .join("\n");
     let sa = script(
         &a,
-        vec![pass(&first), pass("seen <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass(&first), pass("seen {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     // ONE send, exactly as a caller makes it. Pass 1 emits the batch; the
@@ -3561,7 +3561,7 @@ async fn a_batch_that_includes_a_peer_ai_still_delivers() {
         &a,
         vec![
             pass(envs.join("\n")),
-            pass("seen <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("seen {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -3589,8 +3589,8 @@ async fn done_leaves_the_agent_idle_and_the_next_message_wakes_it() {
     let s = script(
         &backend,
         vec![
-            pass(r#"nothing more now <call>{"name":"done","arguments":{}}</call>"#),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"nothing more now {"name":"done","arguments":{}}"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -3624,8 +3624,8 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
     let s = script(
         &backend,
         vec![
-            pass(r#"nothing more now <call>{"name":"done","arguments":{}}</call>"#),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"nothing more now {"name":"done","arguments":{}}"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::from_millis(300),
     );
@@ -3659,10 +3659,10 @@ async fn a_message_that_lands_during_a_pass_is_read_by_the_next_pass() {
     let (kernel, backend) = mk_kernel(&tmp, "joins").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;
     let ask = call_envelope(peer.as_str(), json!({"type": "send", "text": "ask"}), None);
-    let gate = script(&backend, vec![pass(ask), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO)
+    let gate = script(&backend, vec![pass(ask), pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO)
         .hold_next();
     let a = script_for(&backend);
-    let _r = script(&peer, vec![pass(r#"answered <call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let _r = script(&peer, vec![pass(r#"answered {"name":"done","arguments":{}}"#)], Duration::ZERO);
     let first = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "go", "client_id": "g"}))])
         .await
         .remove(0)
@@ -3690,7 +3690,7 @@ async fn messages_arriving_during_a_pass_are_read_by_one_next_pass() {
     let (kernel, backend) = mk_kernel(&tmp, "wakeonce").await;
     let s = script(
         &backend,
-        vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"{"name":"done","arguments":{}}"#), pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -3720,7 +3720,7 @@ async fn messages_arriving_during_a_pass_are_read_by_one_next_pass() {
 async fn stop_ends_the_pass_and_wakes_nothing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "stopnowake").await;
-    let s = script(&backend, vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let gate = s.hold_next();
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "one", "client_id": "o"}))])
         .await;
@@ -3750,7 +3750,7 @@ async fn a_send_to_an_ai_returns_its_ack_before_any_request() {
     let (kernel, backend) = mk_kernel(&tmp, "heldanswer").await;
     let s = script(
         &backend,
-        vec![pass(r#"ANSWER-OF-THE-PASS <call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"ANSWER-OF-THE-PASS {"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -3784,10 +3784,10 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     let (kernel, backend) = mk_kernel(&tmp, "elsewhere").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;
     let elsewhere = format!(
-        r#"<call>{{"name":"send","arguments":{{"routing":{{"target_id":"{peer}","reply_to":null}},"payload":{{"type":"send","text":"hi"}}}}}}</call>"#
+        r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{peer}","reply_to":null}},"payload":{{"type":"send","text":"hi"}}}}}}"#
     );
     let s = script(&backend, vec![pass(elsewhere), pass("second pass")], Duration::ZERO);
-    let _r = script(&peer, vec![pass(r#"answered <call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let _r = script(&peer, vec![pass(r#"answered {"name":"done","arguments":{}}"#)], Duration::ZERO);
     let first = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
         backend.clone(),
         json!({"type": "send", "text": "go", "client_id": "g"}),
@@ -3844,7 +3844,7 @@ async fn unread_behind_a_pass(tag: &str) -> (TempDir, Arc<Kernel>, AgentId, Arc<
     let (kernel, backend) = mk_kernel(&tmp, tag).await;
     let s = script(
         &backend,
-        vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"{"name":"done","arguments":{}}"#), pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -3911,7 +3911,7 @@ async fn a_shutdown_runs_nothing_after() {
 async fn a_reply_in_flight_across_a_stop_runs_nothing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "stopinflight").await;
-    let s = script(&backend, vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let gate = s.hold_next();
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "one", "client_id": "o"}))])
         .await;
@@ -3936,7 +3936,7 @@ async fn a_reply_in_flight_across_a_stop_runs_nothing() {
 async fn a_routed_reply_across_a_reboot_is_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tokenwhen").await;
-    let s = script(&backend, vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "boot"}))])
         .await;
     let born = crate::route::Born::of(backend.as_str());
@@ -3957,7 +3957,7 @@ async fn a_routed_reply_across_a_reboot_is_late() {
 async fn a_peer_reply_is_read_never_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "awaitnew").await;
-    let s = script(&backend, vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let peer = add_peer(&kernel, &tmp, &backend).await;
     let target = backend.clone();
     let k = Arc::clone(&kernel);
@@ -3985,7 +3985,7 @@ async fn an_inquiry_answer_is_read_by_the_next_pass() {
     let (kernel, backend) = mk_kernel(&tmp, "inquiryhold").await;
     let s = script(
         &backend,
-        vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"{"name":"done","arguments":{}}"#), pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -4015,16 +4015,16 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
     let (kernel, a) = mk_kernel(&tmp, "fan").await;
     let b = add_peer(&kernel, &tmp, &a).await;
     let call = format!(
-        r#"<call>{{"name":"send","arguments":{{"routing":{{"to":["{b}","{a}"],"re":412,"reply_to":null}},"payload":{{"type":"send","text":"CANDIDATE 586"}}}}}}</call>"#
+        r#"{{"name":"send","arguments":{{"routing":{{"to":["{b}","{a}"],"re":412,"reply_to":null}},"payload":{{"type":"send","text":"CANDIDATE 586"}}}}}}"#
     );
     let fa = script(
         &a,
-        vec![pass(call), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(call), pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let fb = script(
         &b,
-        vec![pass(r#"heard <call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"heard {"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -4049,7 +4049,7 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
 async fn history_answers_the_digest_and_the_full_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "hdig").await;
-    let long = format!("{}{}", "x".repeat(257), r#"<call>{"name":"done","arguments":{}}</call>"#);
+    let long = format!("{}{}", "x".repeat(257), r#"{"name":"done","arguments":{}}"#);
     script(
         &backend,
         vec![pass(long.clone())],
@@ -4098,7 +4098,7 @@ async fn history_limit_below_one_is_refused_by_name() {
     let (kernel, backend) = mk_kernel(&tmp, "hneg").await;
     script(
         &backend,
-        vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(&kernel, &backend);
@@ -4128,7 +4128,7 @@ async fn the_history_digest_pages_forward() {
     let (kernel, backend) = mk_kernel(&tmp, "hpage").await;
     script(
         &backend,
-        vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(&kernel, &backend);
@@ -4651,7 +4651,7 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
             kernel,
             backend,
             json!({"role": "assistant", "parent": prev,
-            "content": format!("Reading filler_{i}. <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}</call>")}),
+            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}")}),
         ).await;
         let pid = kernel.mint_id();
         prev = put_row(
@@ -4881,7 +4881,7 @@ async fn a_fold_projection_over_budget_writes_folds() {
             &kernel,
             &backend,
             json!({"role": "assistant", "parent": prev,
-            "content": format!("Reading filler_{i}. <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}</call>")}),
+            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}")}),
         ).await;
         let pid = kernel.mint_id();
         prev = put_row(
@@ -5061,7 +5061,7 @@ async fn successive_fold_projections_do_not_nest_into_a_chain() {
             let call = put_row(
                 &kernel,
                 &backend,
-                json!({"role": "assistant", "parent": prev, "content": format!("Reading f{step}_{i}. <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey f{step}_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"f.txt\"}}}}}}</call>")}),
+                json!({"role": "assistant", "parent": prev, "content": format!("Reading f{step}_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey f{step}_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"f.txt\"}}}}}}")}),
             ).await;
             let pid = kernel.mint_id();
             prev = put_row(
@@ -5363,8 +5363,8 @@ async fn inquiry_round_with(
         &backend,
         vec![
             pass(ask),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -5399,7 +5399,7 @@ async fn inquiry_round_with(
 }
 
 fn answer_call(text: &str) -> String {
-    format!("<call>{{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"{text}\"}}}}</call>")
+    format!("{{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"{text}\"}}}}")
 }
 
 /// A message stored as the pass in flight ends is not lost between them (#795): the
@@ -5409,7 +5409,7 @@ fn answer_call(text: &str) -> String {
 async fn a_message_stored_as_a_pass_ends_wakes_the_next() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "held_dead").await;
-    let s = script(&backend, vec![pass(r#"<call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let state = crate::state::state_for(&backend);
     let epoch = {
         let mut life = state.life.lock().unwrap();
@@ -5466,7 +5466,7 @@ async fn an_inquiry_is_accepted_and_answered_later_under_its_pid() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_receiver_may_work_for_several_passes_before_answering() {
     let look =
-        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reflect\",\"tier\":\"oneliners\"}}}</call>";
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reflect\",\"tier\":\"oneliners\"}}}";
     let (_tmp, a, r) =
         inquiry_round("inq_work", vec![look.to_string(), answer_call("ship it")]).await;
     assert!(
@@ -5497,15 +5497,15 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
         &backend,
         vec![
             pass(ask),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
     let r = script(
         &peer,
         vec![
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
             pass(answer_call("ship it")),
         ],
         Duration::ZERO,
@@ -5567,7 +5567,7 @@ async fn an_answer_with_nothing_open_is_told_so() {
         &backend,
         vec![
             pass(answer_call("ship it")),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -5800,7 +5800,7 @@ async fn a_reply_in_flight_across_a_reboot_is_recorded_not_acted_on() {
     put_row(
         &kernel,
         &backend,
-        json!({"role": "assistant", "content": "on it <call>{\"name\":\"done\",\"arguments\":{}}</call>"}),
+        json!({"role": "assistant", "content": "on it {\"name\":\"done\",\"arguments\":{}}"}),
     )
     .await;
     // A boot bumps the incarnation, so a delivery decided BEFORE it is late.
@@ -6101,7 +6101,7 @@ async fn a_non_string_type_tags_the_reply_with_python_str() {
         &backend,
         vec![
             pass(call_envelope("kernel", json!({"type": 42}), Some("self"))),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -6308,7 +6308,7 @@ fn two_batch_tokens_differ_and_are_four_hex() {
 #[test]
 fn a_peer_sends_payload_keeps_pythons_key_order() {
     let calls = crate::tool_parse::calls_of(
-        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"payload\":{\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}}</call>",
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"payload\":{\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}}",
     );
     assert_eq!(calls.len(), 1, "{calls:?}");
     let payload = calls[0]
@@ -6344,7 +6344,7 @@ async fn the_passes_row_ids_are_minted_after_the_assembly_reflects() {
     let (kernel, backend) = mk_kernel(&tmp, "rt_order").await;
     let _s = script(
         &backend,
-        vec![pass("ack <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("ack {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -6815,7 +6815,7 @@ async fn answer_only(
         &backend,
         vec![
             pass(first(&reflect, &status)),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -6870,7 +6870,7 @@ async fn calls_only_in_thinking_make_a_dead_pass() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn done_inside_thinking_does_not_end_the_chain() {
     let (_t, s) = answer_only("ao4", |_, _| {
-        "<think><call>{\"name\":\"done\",\"arguments\":{}}</call></think>I am finished.".to_string()
+        "<think>{\"name\":\"done\",\"arguments\":{}}</think>I am finished.".to_string()
     })
     .await;
     let whole = last_in(&s, 1);
@@ -6906,7 +6906,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     let (kernel, backend) = mk_kernel(&tmp, "cc_a").await;
     let s = script(
         &backend,
-        vec![pass(E59_ANSWER), pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass(E59_ANSWER), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -6924,7 +6924,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
         "{nxt}"
     );
     // a wrapper that holds no call: the form to write instead is shown
-    assert!(nxt.contains("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"), "{nxt}");
+    assert!(nxt.contains("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"), "{nxt}");
 }
 
 /// A broken call beside a good one fails the attempt (#766): nothing of it runs, and the
@@ -6938,9 +6938,9 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
         &backend,
         vec![
             pass(format!(
-                "{good}\n<call>{{\"name\":\"send\",\"arguments\":{{oops}}}}</call>"
+                "{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -6968,7 +6968,7 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
         &backend,
         vec![
             pass(format!("<tool_call>{good}</tool_call>\n{good}")),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -7001,7 +7001,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
         &backend,
         vec![
             pass("<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -7017,11 +7017,11 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     assert!(!nxt.contains("[no call was dispatched]"), "{nxt}");
     assert!(nxt.contains("`<tool_call>` holds no call"), "{nxt}");
     assert!(
-        nxt.contains("If it is finished, end the chain explicitly: <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+        nxt.contains("If it is finished, end the chain explicitly: {\"name\":\"done\",\"arguments\":{}}"),
         "{nxt}"
     );
     assert!(
-        nxt.contains("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"),
+        nxt.contains("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"),
         "{nxt}"
     );
 }
@@ -7038,7 +7038,7 @@ async fn broken_only_passes_count_toward_giving_up() {
         &backend,
         // Broken, but no foreign tag: a stream-cut pass gives up sooner (#499).
         (0..cap + 5)
-            .map(|_| pass("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{},\"payload\":{}}}</call>"))
+            .map(|_| pass("{\"name\":\"send\",\"arguments\":{\"routing\":{},\"payload\":{}}}"))
             .collect(),
         Duration::ZERO,
     );
@@ -7085,7 +7085,7 @@ async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
     let (kernel, backend) = mk_kernel(&tmp, "nt_a").await;
     let s = script(
         &backend,
-        vec![pass("just prose"), pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("just prose"), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7110,7 +7110,7 @@ async fn a_batch_with_a_reply_is_not_a_notice() {
     let good = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
     let s = script(
         &backend,
-        vec![pass(good), pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass(good), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7147,7 +7147,7 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
     let (kernel, backend) = mk_kernel(&tmp, "nt_d").await;
     let s = script(
         &backend,
-        vec![pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     // a REAL peer, holding its own line on the backend
@@ -7244,7 +7244,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": backend_id.as_str(), "can": {"$parent": {"call": ["*"]}, file_id.as_str(): {"call": ["*"]}, "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]}, kb.as_str(): {"call": ["*"]}}}))])
         .await;
     let create = format!(
-        "<call>{{\"name\":\"send\",\"arguments\":{{\"target_id\":\"{kb}\",\"title\":\"Notes\",\"type\":\"create\",\"body\":\"b\"}}}}</call>"
+        "{{\"name\":\"send\",\"arguments\":{{\"target_id\":\"{kb}\",\"title\":\"Notes\",\"type\":\"create\",\"body\":\"b\"}}}}"
     );
     let mut ping = Map::new();
     ping.insert("target_id".into(), json!(kb));
@@ -7257,7 +7257,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
                 "{create}\n{}",
                 crate::tests::call_text("send", &ping)
             )),
-            pass("saw it <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("saw it {\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -7339,11 +7339,11 @@ async fn a_routing_name_in_the_payload_of_a_routed_call_is_delivered() {
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": backend_id.as_str(), "can": {"$parent": {"call": ["*"]}, file_id.as_str(): {"call": ["*"]}, "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]}, kb.as_str(): {"call": ["*"]}}}))])
         .await;
     let call = format!(
-        "<call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{kb}\",\"title\":\"make notes\"}},\"payload\":{{\"type\":\"create\",\"title\":\"Notes\",\"body\":\"b\"}}}}}}</call>"
+        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{kb}\",\"title\":\"make notes\"}},\"payload\":{{\"type\":\"create\",\"title\":\"Notes\",\"body\":\"b\"}}}}}}"
     );
     let s = script(
         &backend,
-        vec![pass(call), pass("saw it <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass(call), pass("saw it {\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7373,7 +7373,7 @@ async fn two_empty_answers_are_reasked_and_the_third_attempt_runs() {
     let dead = "\n\n";
     let s = script(
         &backend,
-        vec![pass(dead), pass(dead), pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![pass(dead), pass(dead), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7441,7 +7441,7 @@ async fn driver_store(
     let mut prev = ack;
     for i in 0..60 {
         let content = format!(
-            "Polling job {i}. {} <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"exec\",\"title\":\"poll {i}\"}},\"payload\":{{\"type\":\"status\",\"job_id\":1}}}}}}</call>",
+            "Polling job {i}. {} {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"exec\",\"title\":\"poll {i}\"}},\"payload\":{{\"type\":\"status\",\"job_id\":1}}}}}}",
             "still waiting on the workers. ".repeat(120)
         );
         let a = put_row(
@@ -7506,9 +7506,9 @@ async fn restarted_pass_sees(clear_first: bool, task_text: &str) -> String {
         &backend,
         vec![
             pass("{}"),
-            pass("noted <call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
-            pass("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("noted {\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -7785,7 +7785,7 @@ impl Provider for EchoWords {
         if self.0.starts_with("m-gated") {
             echo_gate(&self.0).notified().await;
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
-                ProviderEvent::Token("released <call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()),
+                ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),
             )])));
         }
         // `m-reask`: a malformed answer, then (re-asked) a good one
@@ -7794,9 +7794,9 @@ impl Provider for EchoWords {
                 .iter()
                 .any(|x| x["role"] == "assistant" && x["content"].to_string().contains("oops"));
             let text = if reasked {
-                "fixed <call>{\"name\":\"done\",\"arguments\":{}}</call>"
+                "fixed {\"name\":\"done\",\"arguments\":{}}"
             } else {
-                "broken <call>{\"name\":\"send\",\"arguments\":oops}</call>"
+                "broken {\"name\":\"send\",\"arguments\":oops}"
             };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token(text.to_string()),
@@ -7806,9 +7806,9 @@ impl Provider for EchoWords {
         if self.0 == "m-call" {
             let replied = m.iter().any(|x| x["content"].to_string().contains("vault"));
             let text = if replied {
-                "<call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()
+                "{\"name\":\"done\",\"arguments\":{}}".to_string()
             } else {
-                "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"vault\"},\"payload\":{\"type\":\"reflect\"}}}</call>".to_string()
+                "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"vault\"},\"payload\":{\"type\":\"reflect\"}}}".to_string()
             };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token(text),
@@ -7818,7 +7818,7 @@ impl Provider for EchoWords {
             Ok(ProviderEvent::Token("hel".into())),
             Ok(ProviderEvent::Token("lo".into())),
             Ok(ProviderEvent::Token(format!(" from {}", self.0))),
-            Ok(ProviderEvent::Token(" <call>{\"name\":\"done\",\"arguments\":{}}</call>".into())),
+            Ok(ProviderEvent::Token(" {\"name\":\"done\",\"arguments\":{}}".into())),
         ];
         Ok(Box::pin(futures_util::stream::iter(toks)))
     }
@@ -7965,7 +7965,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
         .result;
     assert_eq!(
         crate::tests::last_answer(&kernel, &AgentId::from("chat1")).await,
-        "hello from m-small <call>{\"name\":\"done\",\"arguments\":{}}</call>",
+        "hello from m-small {\"name\":\"done\",\"arguments\":{}}",
         "no model on the chat: the provider's default: {r}"
     );
     let rec = kernel.resolve_target("chat1").unwrap().record();
@@ -8028,7 +8028,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
         .result;
     assert_eq!(
         crate::tests::last_answer(&kernel, &AgentId::from("chat1")).await,
-        "hello from m-big <call>{\"name\":\"done\",\"arguments\":{}}</call>",
+        "hello from m-big {\"name\":\"done\",\"arguments\":{}}",
         "{r}"
     );
     let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -8325,7 +8325,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
     const PEER: &str = "peer-guid-719";
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "peer_typed").await;
-    let sa = script(&a, vec![pass(r#"told <call>{"name":"done","arguments":{}}</call>"#)], Duration::ZERO);
+    let sa = script(&a, vec![pass(r#"told {"name":"done","arguments":{}}"#)], Duration::ZERO);
     let calls: Arc<std::sync::Mutex<Vec<(String, Value)>>> = Arc::default();
     let seen = Arc::clone(&calls);
     let route = fantastic_kernel::PeerRoute::new(

@@ -25,8 +25,8 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "chat_view_renders", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const LIST: &str = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiries","asker":"nobody"}}}</call>"#;
-const ASK: &str = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}</call>"#;
+const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiries","asker":"nobody"}}}"#;
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 
 /// The scripted model: the newest message picks the pass.
 fn responder(req: &Value) -> (String, Plan) {

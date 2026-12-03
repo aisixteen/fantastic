@@ -13,7 +13,7 @@
 //!      attempt, the report `[malformed call — nothing ran]`); after exactly
 //!      `1 + CALL_RETRIES` = 3 attempts (`constants.rs` `CALL_RETRIES = 2`) the harness
 //!      stops the pass — no 4th request though the script holds more — and stores
-//!      the pass's call `<call>{"name":"stop","arguments":{"reason":…}}</call>` with the reason
+//!      the pass's call `{"name":"stop","arguments":{"reason":…}}` with the reason
 //!      `res/texts/stop_reason.txt` filled with 3; no attempt and no loop is stored;
 //!      the BOSS, the sender, is told that reason;
 //!   B. nine passes in a row that each fail twice and then answer with a real call,
@@ -42,7 +42,7 @@ pub const PROBE: Probe = Probe { id: "foreign_cut_give_up", endpoints: &[], rost
 const AI: &str = "ai";
 const BOSS: &str = "boss";
 const MODEL: &str = "mock-scripted";
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/bundles/fantastic-ai-core/src/constants.rs)
 const REPORT: &str = "[malformed call — nothing ran]";
 const B90: Duration = Duration::from_secs(90);
@@ -136,7 +136,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     let stop_reason = stop_reason();
     // the stored row is our `stop` call as JSON (dialect `render_one`); the history digest's
     // `head` caps at 120 code points (verbs.rs `digest`), which this prefix fits
-    let stop_head = format!("<call>{{\"name\":\"stop\",\"arguments\":{{\"reason\":\"{stop_reason}");
+    let stop_head = format!("{{\"name\":\"stop\",\"arguments\":{{\"reason\":\"{stop_reason}");
     let foreign = foreign();
     let ask = send_text(AI, &json!({"type": "inquiry", "text": "go A"}));
     let reflect = format!("Looking around.\n{}", send_text(&root, &json!({"type": "reflect", "tree": "none"})));
@@ -220,7 +220,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
            "B: each later pass starts from the reflect reply of the pass before");
     c.need(firsts.first().is_some_and(|f| f.contains(&stop_reason)), "B: request 1 shows A's stored stop call");
     let new_b: Vec<Value> = history(hk).await?.into_iter().filter(|r| !seen_a.contains(&r["id"])).collect();
-    c.need(!new_b.iter().any(|r| pys(&r["head"]).starts_with("<call>{\"name\":\"stop\"")), "B: no stop call was stored");
+    c.need(!new_b.iter().any(|r| pys(&r["head"]).starts_with("{\"name\":\"stop\"")), "B: no stop call was stored");
     c.need(!mb.passes().iter().any(|t| t.body.as_ref().is_some_and(|b| b.to_string().contains(&stop_reason))),
            "B: nobody was told of a stop");
     let mut seen_b = seen_a.clone();

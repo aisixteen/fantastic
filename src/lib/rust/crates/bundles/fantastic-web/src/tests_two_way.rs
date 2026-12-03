@@ -84,7 +84,7 @@ struct Canned;
 #[async_trait]
 impl Provider for Canned {
     async fn chat(&self, _m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let toks = ["Hel", "lo th", "ere ", "<call>{\"name\":\"done\",\"arguments\":{}}</call>"];
+        let toks = ["Hel", "lo th", "ere ", "{\"name\":\"done\",\"arguments\":{}}"];
         let evs: Vec<_> = toks
             .iter()
             .map(|t| Ok(ProviderEvent::Token((*t).to_string())))

@@ -229,7 +229,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     ])?;
     c.need(!content.is_empty() && users.iter().any(|t| t.contains(&want)),
            format!("P2b: the read reply's marker is the template, byte for byte: {:?}", want.chars().take(160).collect::<String>()));
-    c.need(want.contains(&(format!("\"id\":{b}") + "}}}</call>")), "P2b: its unfold call is `recall` with row B's id");
+    c.need(want.contains(&(format!("\"id\":{b}") + "}}}")), "P2b: its unfold call is `recall` with row B's id");
 
     // ── P3 · the recall reply folds after the next answer ─────────────────
     m.clear();

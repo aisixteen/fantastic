@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 /// How a probe tells the model to end: by calling `done`.
-pub const DONE: &str = "end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>";
+pub const DONE: &str = "end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}";
 
 /// The window the probes hand the agent so folds, strips and recalls fire inside a run
 /// (`E2E_WINDOW`, default 32000). The model itself has 256k.

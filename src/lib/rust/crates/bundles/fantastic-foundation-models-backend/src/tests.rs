@@ -605,7 +605,7 @@ async fn asked_max_tokens(window: i64, knobs: Value) -> Option<i64> {
     let engine = Arc::new(
         FakeEngine::new()
             .context_size(window)
-            .script(vec![vec![Step::Text("<call>{\"name\":\"done\",\"arguments\":{}}</call>")]]),
+            .script(vec![vec![Step::Text("{\"name\":\"done\",\"arguments\":{}}")]]),
     );
     let fx = kernel(&engine, json!({})).await;
     fx.chat_knobs(knobs).await;
@@ -630,10 +630,10 @@ async fn a_send_streams_the_engines_text_and_replays_the_conversation_next_pass(
     let engine = Arc::new(FakeEngine::new().context_size(32768).script(vec![
         vec![
             Step::Text("first "),
-            Step::Text("<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            Step::Text("{\"name\":\"done\",\"arguments\":{}}"),
             Step::PromptTokens(1200),
         ],
-        vec![Step::Text("second <call>{\"name\":\"done\",\"arguments\":{}}</call>")],
+        vec![Step::Text("second {\"name\":\"done\",\"arguments\":{}}")],
     ]));
     let fx = kernel(&engine, json!({})).await;
     assert_eq!(fx.created["id"], json!(fx.id), "{}", fx.created);

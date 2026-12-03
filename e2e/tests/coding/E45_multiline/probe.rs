@@ -56,7 +56,7 @@ const TASK: &str = concat!(
     "2) in `farewell`, change `\"Bye, \"` to `\"Goodbye, \"`.\n",
     "Change NOTHING else. Use the editor's `edit` verb (reflect `editor` for ",
     "the shape); do NOT rewrite the whole file with `write`. When the edit ",
-    "is applied, end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>.",
+    "is applied, end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}.",
 );
 
 async fn main(ctx: Ctx) -> Result<Outcome> {

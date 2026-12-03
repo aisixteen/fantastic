@@ -5,7 +5,7 @@
 //!
 //! What comes out ([`Read`]):
 //! - `text`, the answer as it is STORED: its prose and its calls in OUR form
-//!   (`<call>{json}</call>`), thinking marked. For a model of our own form it is the raw
+//!   (`{json}`), thinking marked. For a model of our own form it is the raw
 //!   answer, byte for byte; for a native dialect, its thinking, its prose, then its calls
 //!   written in our form.
 //! - `bad`, the report that re-asks the answer, when it holds a call that cannot run: a

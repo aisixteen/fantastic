@@ -559,8 +559,8 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
             if super::shared_text(s).is_some() {
                 assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
             }
-            if decl.name() != DEFAULT && t.contains("<call>") {
-                assert!(!shown.contains("<call>{"), "{} {s:?}: a call of ours is left in {shown}", decl.name());
+            if decl.name() != DEFAULT && t.contains("{\"name\"") {
+                assert!(!shown.contains("{"), "{} {s:?}: a call of ours is left in {shown}", decl.name());
             }
         }
     }

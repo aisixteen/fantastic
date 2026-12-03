@@ -238,7 +238,7 @@ async fn fit_planted(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, w
             }
             fillers.push(json!({"role": "user", "id": 0, "parent": null,
                                 "content": format!("[from user]\nbackground note {k} (no action needed): {}", &lorem()[..600])}));
-            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted. <call>{\"name\":\"done\",\"arguments\":{}}</call>"}));
+            fillers.push(json!({"role": "assistant", "id": 0, "parent": null, "content": "Noted. {\"name\":\"done\",\"arguments\":{}}"}));
             k += 1;
         }
         let n_fill = fillers.len();
@@ -425,7 +425,7 @@ pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value>
         let mut chain = planted_reads(rig, goal, reads, target, false);
         let last = chain.last().map_or(Value::Null, |r| r["id"].clone());
         chain.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last,
-                          "content": format!("{answer} <call>{{\"name\":\"done\",\"arguments\":{{}}}}</call>")}));
+                          "content": format!("{answer} {{\"name\":\"done\",\"arguments\":{{}}}}")}));
         rows.extend(chain);
     }
     rows

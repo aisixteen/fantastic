@@ -86,21 +86,14 @@ pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value>
     out
 }
 
-/// Where the call opened at `at` (`<call>`) ends for a reader looking for think markers:
-/// past its JSON, or past the opener when no JSON follows (a mention); `None` when the
-/// text ends inside the JSON.
+/// Where the call whose `{` is at `at` ends for a reader looking for think markers: past
+/// its JSON, or past the brace when it is no JSON; `None` when the text ends inside it.
 fn call_json_end(text: &str, at: usize) -> Option<usize> {
-    let body = &text[at + crate::dialect::OPEN.len()..];
-    let lead = body.len() - body.trim_start().len();
-    let json = &body[lead..];
-    if !json.starts_with('{') {
-        return Some(at + crate::dialect::OPEN.len());
-    }
-    let mut de = serde_json::Deserializer::from_str(json).into_iter::<serde_json::Value>();
+    let mut de = serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>();
     match de.next() {
-        Some(Ok(_)) => Some(at + crate::dialect::OPEN.len() + lead + de.byte_offset()),
+        Some(Ok(_)) => Some(at + de.byte_offset()),
         Some(Err(e)) if e.is_eof() => None,
-        _ => Some(at + crate::dialect::OPEN.len()),
+        _ => Some(at + 1),
     }
 }
 
@@ -121,7 +114,7 @@ pub(crate) fn stray_end(text: &str) -> usize {
             .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
             .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
             .min_by_key(|(k, _, _)| *k);
-        let ours = text[i..].find(crate::dialect::OPEN).map(|r| i + r).filter(|k| marker.is_none_or(|m| *k < m));
+        let ours = crate::dialect::next_call(text, i).filter(|k| marker.is_none_or(|m| *k < m));
         if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
             match text[k + olen..].find(closer) {
                 Some(r) => {
@@ -131,7 +124,7 @@ pub(crate) fn stray_end(text: &str) -> usize {
                 None => return start,
             }
         }
-        if let Some(k) = text[i..].find(crate::dialect::OPEN).map(|r| i + r).filter(|k| marker.is_none_or(|m| *k < m)) {
+        if let Some(k) = ours {
             match call_json_end(text, k) {
                 Some(e) => {
                     i = e;
@@ -462,7 +455,7 @@ mod tests {
     fn a_call_written_inside_a_span_is_neither_dispatched_nor_stored() {
         // ONLY THE ANSWER ACTS: dispatch and history both read
         // the answer, so a call inside a thought does neither.
-        let envelope = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}</call>"#;
+        let envelope = r#"{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}"#;
         let kept = without_thinking(&format!("<think>I should {envelope}</think>done"));
         assert_eq!(kept, "done");
         assert!(crate::tool_parse::calls_of(&kept).is_empty());

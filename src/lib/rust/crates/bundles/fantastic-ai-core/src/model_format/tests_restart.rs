@@ -704,7 +704,7 @@ fn chain_rows(kernel: &Kernel, tag: &str) -> Vec<Value> {
     vec![
         json!({"role": "user", "content": format!("task {tag}")}),
         json!({"role": "assistant", "content": format!(
-            "{tag} <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"read\"}}}}}}</call>")}),
+            "{tag} {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"read\"}}}}}}")}),
         json!({"role": "user", "content": format!(
             "[reply to {pid} · notes read · \"{tag}\"]\n{}", words.join(" "))}),
     ]
@@ -1810,7 +1810,7 @@ fn big_rows(n: usize) -> Vec<Value> {
                 json!({"role": "user", "content": format!("крок {i}: {}", "слово ".repeat(500))})
             } else {
                 json!({"role": "assistant", "content": format!(
-                    "<call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"write\",\"path\":\"f{i}.md\",\"bytes\":\"{}\"}}}}}}</call>",
+                    "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"}},\"payload\":{{\"type\":\"write\",\"path\":\"f{i}.md\",\"bytes\":\"{}\"}}}}}}",
                     "рядок коду;\n".repeat(300))})
             }
         })

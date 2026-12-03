@@ -1,10 +1,10 @@
 //! The CALL CHECKER — what a model wrote as a call that is not one.
 //!
-//! A call is `<call>{json}</call>` in OUR form (or the model's own dialect's form, read by
+//! A call is `{json}` in OUR form (or the model's own dialect's form, read by
 //! [`crate::dialect`]); the call names ([`TOOLS`]) are known. The checker looks in the
 //! answer for what carries that vocabulary and is NOT a call of the model's dialect:
 //!
-//! - a call written INSIDE a wrapper tag (`<tool_call><call>{…}</call></tool_call>`): the
+//! - a call written INSIDE a wrapper tag (`<tool_call>{…}</tool_call>`): the
 //!   router refuses it (#188), and the report shows it bare;
 //! - an answer holding a wrapper tag and NO call (`<tool_call> <function_calls>`);
 //! - a JSON object `{"name": "send", …}` outside any `<call>`.

@@ -11,7 +11,7 @@
  {
   "id": 2,
   "role": "assistant",
-  "content": "Почну зі сховища.\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\",\"title\":\"Огляд сховища\"},\"payload\":{\"type\":\"write\",\"path\":\"plan.md\",\"bytes\":\"fn main() {\\n    println!(\\\"Привіт, ї й \\\\\\\"лапки\\\\\\\"\\\");\\n}\\n  trailing spaces  \\n\\tтаб\"}}}</call>\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reflect\",\"tier\":\"oneliners\"}}}</call>",
+  "content": "Почну зі сховища.\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\",\"title\":\"Огляд сховища\"},\"payload\":{\"type\":\"write\",\"path\":\"plan.md\",\"bytes\":\"fn main() {\\n    println!(\\\"Привіт, ї й \\\\\\\"лапки\\\\\\\"\\\");\\n}\\n  trailing spaces  \\n\\tтаб\"}}}\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reflect\",\"tier\":\"oneliners\"}}}",
   "parent": 1,
   "attributes": {
    "ts": 1792800060,
@@ -31,7 +31,7 @@
  {
   "id": 4,
   "role": "assistant",
-  "content": "<call>{\"name\":\"keep\",\"arguments\":{\"of\":11,\"summary\":\"План записано в plan.md.\"}}</call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>",
+  "content": "{\"name\":\"keep\",\"arguments\":{\"of\":11,\"summary\":\"План записано в plan.md.\"}}\n{\"name\":\"done\",\"arguments\":{}}",
   "parent": 3,
   "attributes": {
    "ts": 1792800180,
@@ -41,7 +41,7 @@
  {
   "id": 5,
   "role": "user",
-  "content": "[no call was dispatched] Your answer emitted no <call> element, so NOTHING ran — a call written in your thinking does not run: write it in your answer, after the thinking. If the task is unfinished, emit that call now. If it is finished, end the chain explicitly: <call>{\"name\":\"done\",\"arguments\":{}}</call>\n[no progress — 2 answers in a row ran nothing] Your last 2 answers had no call, so nothing ran.\nYour next answer must START with a call — the very first characters of the answer. If the task is finished, that call is <call>{\"name\":\"done\",\"arguments\":{}}</call>.\nThen continue with your current step.",
+  "content": "[no call was dispatched] Your answer emitted no <call> element, so NOTHING ran — a call written in your thinking does not run: write it in your answer, after the thinking. If the task is unfinished, emit that call now. If it is finished, end the chain explicitly: {\"name\":\"done\",\"arguments\":{}}\n[no progress — 2 answers in a row ran nothing] Your last 2 answers had no call, so nothing ran.\nYour next answer must START with a call — the very first characters of the answer. If the task is finished, that call is {\"name\":\"done\",\"arguments\":{}}.\nThen continue with your current step.",
   "parent": 4,
   "kind": "notice",
   "attributes": {
@@ -52,7 +52,7 @@
  {
   "id": 6,
   "role": "assistant",
-  "content": "<call>{\"name\":\"line_summary\",\"arguments\":{\"text\":\"Пишу план нотаток\"}}</call>\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\",\"reply_to\":\"self\"},\"payload\":{\"type\":\"read\",\"path\":\"plan.md\",\"lines\":[1,3]}}}</call>",
+  "content": "{\"name\":\"line_summary\",\"arguments\":{\"text\":\"Пишу план нотаток\"}}\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\",\"reply_to\":\"self\"},\"payload\":{\"type\":\"read\",\"path\":\"plan.md\",\"lines\":[1,3]}}}",
   "parent": 5,
   "attributes": {
    "ts": 1792800300,
@@ -62,7 +62,7 @@
  {
   "id": 7,
   "role": "user",
-  "content": "[reply to 13 · notes read · ↑6]\nПлан:\n1. Зібрати нотатки.\n2. Розкласти по темах.\n<call>{\"name\":\"keep\",\"arguments\":{\"of\":13,\"summary\":\"…\"}}</call>",
+  "content": "[reply to 13 · notes read · ↑6]\nПлан:\n1. Зібрати нотатки.\n2. Розкласти по темах.\n{\"name\":\"keep\",\"arguments\":{\"of\":13,\"summary\":\"…\"}}",
   "parent": 6,
   "attributes": {
    "ts": 1792900000,
@@ -82,7 +82,7 @@
  {
   "id": 9,
   "role": "user",
-  "content": "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ not a call tag\nwrite it as:\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}</call>\nA call is <call>{\"name\":\"done\",\"arguments\":{}}</call>: the tool's `name` and its `arguments`, written exactly so.",
+  "content": "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ not a call tag\nwrite it as:\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}\nA call is {\"name\":\"done\",\"arguments\":{}}: the tool's `name` and its `arguments`, written exactly so.",
   "parent": 8,
   "attributes": {
    "ts": 1792900120,
@@ -92,7 +92,7 @@
  {
   "id": 10,
   "role": "assistant",
-  "content": "Готово.\n<call>{\"name\":\"inquiry_answer\",\"arguments\":{\"answer\":\"Так, план готовий: два пункти.\"}}</call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>",
+  "content": "Готово.\n{\"name\":\"inquiry_answer\",\"arguments\":{\"answer\":\"Так, план готовий: два пункти.\"}}\n{\"name\":\"done\",\"arguments\":{}}",
   "parent": 9,
   "attributes": {
    "ts": 1792900180,
@@ -112,7 +112,7 @@
  {
   "id": 12,
   "role": "assistant",
-  "content": "<call>{\"name\":\"stop\",\"arguments\":{\"reason\":\"Немає доступу до kernel: потрібна лінія в can.\"}}</call>",
+  "content": "{\"name\":\"stop\",\"arguments\":{\"reason\":\"Немає доступу до kernel: потрібна лінія в can.\"}}",
   "parent": 11,
   "attributes": {
    "ts": 1793000060

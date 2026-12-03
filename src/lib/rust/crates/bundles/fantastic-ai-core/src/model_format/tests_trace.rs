@@ -42,9 +42,9 @@ pub(super) const CFG: BackendConfig = BackendConfig {
 /// A foreign call tag: the `default` reader fails the attempt at it.
 pub(super) const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The internal form, foreign to a `qwen` model.
-pub(super) const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
+pub(super) const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
-const ANSWER: &str = r#"the answer <call>{"name":"done","arguments":{}}</call>"#;
+const ANSWER: &str = r#"the answer {"name":"done","arguments":{}}"#;
 /// A model id of the `default` type.
 pub(super) const PLAIN: &str = "test-model";
 /// A model id of the `qwen` type.

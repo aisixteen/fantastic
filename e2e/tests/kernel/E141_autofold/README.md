@@ -9,7 +9,7 @@ page of that size is delivered inline.
 - P1: the AI reads the big file. The reply (over 64,000 bytes) is whole in the request
   that carries it, and stored whole.
 - P2: the next send shows the read reply as its tag line and the default type's
-  `<folded id="B" … head="…"/> unfold: <call>{…recall…}</call>` marker, and the two thoughts as
+  `<folded id="B" … head="…"/> unfold: {…recall…}` marker, and the two thoughts as
   `<thought id="N" tokens="…"/>` markers at the top of the next user-side messages (no
   assistant message holds one); none of their text. The AI then `recall`s row B by id:
   the reply holds the whole body again.

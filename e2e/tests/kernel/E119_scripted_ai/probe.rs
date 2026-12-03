@@ -4,7 +4,7 @@
 //! `reasoning_content`) plays the model; the kernel's own `ai_chat.tools` chat
 //! (ai_core), completing through a `vllm_backend` provider, on the PACKAGED rust host
 //! runs the chain, every call from the test through `web_rest`. Tool calling is the
-//! prompt-taught `<call>{json}</call>` form — the request carries no `tools`. Every
+//! prompt-taught `{json}` form — the request carries no `tools`. Every
 //! field the backend needs is SET, so nothing is read from the server.
 //!
 //! The script, one model answer per request:
@@ -85,8 +85,8 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         send_text(FILES, &json!({"type": "write", "path": "out.txt", "bytes": format!("{token}\n\"quoted\" & <raw>")})),
         // 3 · attempt 1 of one pass: a call written wrong
         "I will write it.\n<invoke name=\"send\"><parameter name=\"target_id\">files</parameter><parameter name=\"path\">bad.txt</parameter>".to_string(),
-        // 4 · attempt 2: an envelope with text outside a tag
-        { let good = send_text(FILES, &json!({"type": "reflect"})); format!("{}oops</call>", good.trim_end_matches("</call>")) },
+        // 4 · attempt 2: a call whose JSON is broken
+        { let good = send_text(FILES, &json!({"type": "reflect"})); format!("{} oops}}", good.trim_end_matches('}')) },
         // 5 · attempt 3: a call inside the thought, a real one in the answer
         format!(
             "<think>I could run {} but I will not.</think>Thinking it over.\n{}",
@@ -96,7 +96,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         // 6 · attempt 1 of the next pass: prose only
         "Let me look at that reply first.".to_string(),
         // 7 · a plain answer, and the chain ends
-        "All finished: the file is written.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string(),
+        "All finished: the file is written.\n{\"name\":\"done\",\"arguments\":{}}".to_string(),
     ];
     let n = script.len();
     let history = || async {
@@ -161,7 +161,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     msgs.resize(n.max(msgs.len()), Vec::new());
     c.need(!work.join("files/bad.txt").exists(), "a call written wrong ran nothing");
     c.need(
-        u[3].contains("[malformed call — nothing ran] line 2, col 1") && u[3].contains("^~") && u[3].contains("write it as:") && u[3].contains("<call>{\"name\":\"send\""),
+        u[3].contains("[malformed call — nothing ran] line 2, col 1") && u[3].contains("^~") && u[3].contains("write it as:") && u[3].contains("{\"name\":\"send\""),
         format!("request 4 carries the compiler-style report: {:?}", cut(&u[3], 200)),
     );
     c.need(
@@ -173,7 +173,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<invoke name=\"send\">"),
         format!("request 4's re-ask pair holds attempt 1 as written: {:?}", cut(&content_text(&reask1.1), 120)),
     );
-    c.need(u[4].contains("call NOT dispatched: a <call> is not closed after its JSON"), "request 5 carries the broken call's fault");
+    c.need(u[4].contains("call NOT dispatched: a call is not JSON"), "request 5 carries the broken call's fault");
     c.need(
         msgs[4].len() == msgs[3].len() + 2
             && msgs[4][..msgs[4].len() - 2] == msgs[3][..]

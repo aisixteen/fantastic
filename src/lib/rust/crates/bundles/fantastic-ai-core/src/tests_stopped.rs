@@ -4,7 +4,7 @@
 
 use super::*;
 
-const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The model id of a `qwen` chat.
@@ -269,7 +269,7 @@ async fn next_pass_after_stop() {
             pass(FOREIGN),
             pass(FOREIGN),
             pass(FOREIGN),
-            pass("All good.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -282,7 +282,7 @@ async fn next_pass_after_stop() {
         .result;
     assert!(json!(crate::tests::last_answer(&kernel, &a).await)
         .as_str()
-        .is_some_and(|r| r.starts_with("<call>{\"name\":\"stop\"")));
+        .is_some_and(|r| r.starts_with("{\"name\":\"stop\"")));
     let mut rx = rebind_backend_inbox(&kernel, &a);
     let second = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             a.clone(),
@@ -293,7 +293,7 @@ async fn next_pass_after_stop() {
         .result;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &a).await),
-        json!("All good.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+        json!("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
         "{second}"
     );
     assert_eq!(s.passes_served(), 4);

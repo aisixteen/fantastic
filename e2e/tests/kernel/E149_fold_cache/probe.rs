@@ -4,7 +4,7 @@
 //! caching.rs:85-88; Rust history_view.rs:522-603):
 //!
 //!   {tag line}
-//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" head="{line}"/> unfold: <call>{…recall {row id}…}</call>
+//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" head="{line}"/> unfold: {…recall {row id}…}
 //!   <folded id="{row id}" verb="recall" from="{agent}" recalled="id {N}" tokens="{x}"/> unfold: …
 //!
 //! (the default type's markers, `res/texts/marker_folded_*.txt`, map-once)

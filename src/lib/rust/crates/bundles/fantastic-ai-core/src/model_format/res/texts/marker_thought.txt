@@ -1,1 +1,1 @@
-<thought id="{id}" tokens="{tokens}"/> unfold: <call>{"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}</call>
+<thought id="{id}" tokens="{tokens}"/> unfold: {"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}

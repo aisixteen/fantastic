@@ -5,7 +5,7 @@
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
     let root = kernel.root().unwrap().id.clone();

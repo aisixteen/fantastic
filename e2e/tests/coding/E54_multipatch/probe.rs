@@ -30,7 +30,7 @@ const TASK: &str = "The editor agent `editor` edits this run's files. Rename the
 `lib.py` and both uses in `app.py`. A half-renamed state is a broken \
 program, so make ALL the changes with ONE `edit` call — the edit verb \
 is a TRANSACTION over an `edits` array (reflect `editor` for the exact \
-shape). Change nothing else. When the edit is applied, end your run by calling done — emit <call>{\"name\":\"done\",\"arguments\":{}}</call>.";
+shape). Change nothing else. When the edit is applied, end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}.";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;

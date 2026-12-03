@@ -143,23 +143,18 @@ function jsonEnd(t, j) {
   }
   return -1;
 }
-// the calls of a text: each `<call>` followed by a JSON object ends at that object's closing brace
-// (a file's text inside it may hold "</call>"), then its `</call>`; one cut off runs to the end
+// the calls of a text: each JSON object whose first key is "name" (or "arguments") is a call,
+// ending at its own closing brace (a file's text inside it may hold braces); one cut off runs to the end
+var CALL_AT = /\{\s*"(?:name|arguments)"\s*:/g;
 function callSpans(text) {
-  var spans = [], i = 0;
-  for (;;) {
-    var s = text.indexOf("<call>", i);
-    if (s < 0) break;
-    var j = s + 6;
-    while (j < text.length && /\s/.test(text[j])) j++;
-    if (j < text.length && text[j] !== "{") { i = s + 6; continue; }
+  var spans = [], m;
+  CALL_AT.lastIndex = 0;
+  while ((m = CALL_AT.exec(text))) {
+    var j = m.index;
     var e = jsonEnd(text, j);
-    if (e < 0) { spans.push({ start: s, end: text.length, json: text.slice(j), whole: false }); break; }
-    var k = e;
-    while (k < text.length && /\s/.test(text[k])) k++;
-    var end = text.slice(k, k + 7) === "</call>" ? k + 7 : e;
-    spans.push({ start: s, end: end, json: text.slice(j, e), whole: true });
-    i = end;
+    if (e < 0) { spans.push({ start: j, end: text.length, json: text.slice(j), whole: false }); break; }
+    spans.push({ start: j, end: e, json: text.slice(j, e), whole: true });
+    CALL_AT.lastIndex = e;
   }
   return spans;
 }

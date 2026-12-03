@@ -7,7 +7,7 @@
 //! stored and acked, and one pass at a time reads every message not read yet — **no
 //! loop, no agent menu, no waits**. Tool-calling IS this crate's, and RAW: the
 //! provider's answer is plain text, the dialect layer ([`dialect`]) reads the model's own
-//! call form out of it once, whole (calls are pure JSON, `<call>{json}</call>` in a stored
+//! call form out of it once, whole (calls are pure JSON, `{json}` in a stored
 //! text, [`tool_parse`]), and [`route`] sends each call the answer named; each reply comes back
 //! later as a message to its own `reply_to`. The model decides what to answer, when
 //! and to whom. Nothing iterates on the model's behalf, and no provider's native tool

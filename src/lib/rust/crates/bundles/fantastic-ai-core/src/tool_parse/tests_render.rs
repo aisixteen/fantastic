@@ -58,7 +58,7 @@ fn render_call_is_what_calls_of_reads() {
         arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "payload": {"type": "read", "path": "a.md"}}),
     };
     let text = render_call(&call);
-    assert!(text.starts_with("<call>") && text.ends_with("</call>"), "{text}");
+    assert!(text.starts_with('{') && text.ends_with('}'), "{text}");
     let got = calls_of(&text);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].name, "send");

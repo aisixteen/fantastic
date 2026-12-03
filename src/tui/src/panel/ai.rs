@@ -1484,7 +1484,7 @@ mod tests {
     fn a_line_wears_the_hue_of_what_it_is() {
         let s = store_with(vec![
             json!({"id":1,"agent":"ai","role":"user","content":"[from user]\nread it"}),
-            json!({"id":2,"agent":"ai","role":"assistant","content":"on it\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"read\"}}}</call>"}),
+            json!({"id":2,"agent":"ai","role":"assistant","content":"on it\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"read\"}}}"}),
             json!({"id":3,"agent":"ai","role":"user","content":"[reply to 9 · files read_stream]\nfn main() {}"}),
         ]);
         let mut p = AiPanel::new("ai".into());

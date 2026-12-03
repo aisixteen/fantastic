@@ -7,7 +7,7 @@
 
 use super::*;
 
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 const RECALL: &str = "You are rebuilding your own working context";
 
 /// A call to `target`, its reply back to self.

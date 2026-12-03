@@ -40,7 +40,7 @@ pub const PROBE: Probe = Probe { id: "reports_reach_lead", endpoints: &[], roste
 
 const LEAD: &str = "lead";
 const WORKERS: [&str; 3] = ["w1", "w2", "w3"];
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn ts_head() -> Regex {
     Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("regex")

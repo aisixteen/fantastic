@@ -44,19 +44,19 @@ fn several_calls_are_all_read() {
 
 #[test]
 fn a_call_that_is_not_json_is_reported_with_its_whole_block() {
-    let raw = "<call>{\"name\": \"send\", \"arguments\": {oops}</call>";
+    let raw = "{\"name\": \"send\", \"arguments\": {oops}";
     let r = read(raw, of(DEFAULT));
     let bad = r.bad.expect("reported");
     assert!(bad.starts_with("call NOT dispatched:"), "{bad}");
     let (_, block) = bad.split_once("your block:\n").expect("the block is shown");
     assert!(block.contains("oops"), "{bad}");
-    assert!(!block.contains("<call>") && !block.contains("</call>"), "the block is defanged: {bad}");
+    assert!(!block.contains("{\"name\"") && calls_of(block).is_empty(), "the block is defanged: {bad}");
     assert!(calls_of(&r.text).is_empty());
 }
 
 #[test]
 fn a_call_cut_before_its_end_is_open_and_not_reported() {
-    let raw = "Writing.\n<call>{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"f";
+    let raw = "Writing.\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"f";
     let r = read(raw, of(DEFAULT));
     assert!(r.open);
     assert_eq!(r.bad, None);
@@ -125,7 +125,7 @@ fn a_native_answer_is_stored_in_our_form() {
     let got = calls_of(&r.text);
     assert_eq!(got.len(), 1);
     assert!(r.text.starts_with("Looking."));
-    assert!(r.text.contains("<call>"), "stored as our form: {}", r.text);
+    assert!(r.text.contains("{\"name\":\"send\""), "stored as our form: {}", r.text);
     assert_eq!(got[0].arguments["payload"]["path"], "a \"q\".rs");
 }
 

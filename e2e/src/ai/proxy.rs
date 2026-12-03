@@ -192,9 +192,9 @@ mod tests {
 
     #[test]
     fn repetition_never_moves_distinct_calls() {
-        let one = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"a"}}}</call>"#;
-        let spaced = "<call>\n  {\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"a\"}}}\n</call>";
-        let two = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"b"}}}</call>"#;
+        let one = r#"{"name":"send","arguments":{"routing":{"target_id":"a"}}}"#;
+        let spaced = "\n  {\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"a\"}}}\n";
+        let two = r#"{"name":"send","arguments":{"routing":{"target_id":"b"}}}"#;
         assert_eq!(distinct_calls(&[one.into(), one.into()]), 1);
         assert_eq!(distinct_calls(&[one.into(), spaced.into()]), 1, "the same JSON is the same call, however it is spaced");
         assert_eq!(distinct_calls(&[one.into(), two.into()]), 2);

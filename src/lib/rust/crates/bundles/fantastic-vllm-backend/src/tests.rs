@@ -1199,7 +1199,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     let (_server, endpoint) = server_with(
-        sse(&[delta(Some("stop"), json!({"content": "ok <call>{\"name\":\"done\",\"arguments\":{}}</call>"}))], true),
+        sse(&[delta(Some("stop"), json!({"content": "ok {\"name\":\"done\",\"arguments\":{}}"}))], true),
         200,
     )
     .await;
@@ -1257,7 +1257,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         .and_then(|r| r["content"].as_str())
         .unwrap_or_default()
         .to_string();
-    assert_eq!(answer, "ok <call>{\"name\":\"done\",\"arguments\":{}}</call>", "{rows}");
+    assert_eq!(answer, "ok {\"name\":\"done\",\"arguments\":{}}", "{rows}");
     // Let the chain settle, or a pass that lands after the delete below records a
     // budget for the re-created id.
     let mut quiet = 0;

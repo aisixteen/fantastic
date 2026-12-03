@@ -9,7 +9,7 @@
 //! ([`read`]), with the dialect's `parse`.
 //!
 //! The internal form is OUR call, pure JSON ([`crate::dialect::Call`]; stored as
-//! `<call>{json}</call>`): stored rows, the router and every reader of stored call text
+//! `{json}`): stored rows, the router and every reader of stored call text
 //! keep it ([`crate::tool_parse`]).
 
 pub(crate) mod cache;

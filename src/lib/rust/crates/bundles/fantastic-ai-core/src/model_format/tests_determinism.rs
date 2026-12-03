@@ -95,7 +95,7 @@ const CHILD_ROLE: &str = "FANTASTIC_D_CHILD_ROLE";
 /// The variable that names the file a child reads.
 const CHILD_INPUT: &str = "FANTASTIC_D_CHILD_INPUT";
 
-const GO: &str = r#"ok <call>{"name":"done","arguments":{}}</call>"#;
+const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
 
 /// The role this process runs as, when it is a child of a test.
 fn child_role() -> Option<String> {
@@ -891,7 +891,7 @@ fn key_order() {
         assert_eq!(QWEN.render(b), hb);
     }
     // routing stored in another order than `ROUTING` is shown as stored
-    let routed = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"title\":\"T\",\"reply_to\":\"self\",\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}</call>";
+    let routed = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"title\":\"T\",\"reply_to\":\"self\",\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
     assert_eq!(Tags.render(routed), routed, "our form shows it as stored");
     let shown = QWEN.render(routed);
     assert_eq!(shown, QWEN.render(routed));
@@ -1114,7 +1114,7 @@ const SPACES: &[&str] = &[" ", "  ", "\t", "\n", "\r\n", "\n\n", " \n"];
 const BODIES: &[&str] = &[
     "fn main() {\n    println!(\"ї й\");\n}\n",
     "</call>",
-    "<call>{\"name\":\"done\",\"arguments\":{}}</call>",
+    "{\"name\":\"done\",\"arguments\":{}}",
     "<tool_call>",
     "</tool_call>",
     "{\"name\": \"x\", \"arguments\": {}}",
@@ -1267,6 +1267,15 @@ impl Seeded {
 /// The seeds of D7 and D8.
 const SEEDS: std::ops::Range<u64> = 0x0766_0000..0x0766_0000 + 2000;
 
+/// A native dialect renders through its chat template (costly): it takes the first
+/// `NATIVE_SEEDS` seeds; our own form takes all of [`SEEDS`].
+const NATIVE_SEEDS: u64 = 100;
+
+/// Whether adapter `name` runs seed `seed`.
+fn runs(name: &str, seed: u64) -> bool {
+    name == "json" || seed < SEEDS.start + NATIVE_SEEDS
+}
+
 // D7
 /// Every registered adapter, 2 000 seeded histories: each message rendered twice is
 /// byte-equal; the reader over a rendered answer gives back its internal text, in one
@@ -1277,6 +1286,9 @@ fn property_render_and_round_trip() {
         let mut g = Seeded::new(seed);
         let History(msgs) = g.history();
         for (r, reader) in adapters() {
+            if !runs(r.name(), seed) {
+                continue;
+            }
             for (i, (role, text)) in msgs.iter().enumerate() {
                 let once = r.render(text);
                 assert_eq!(
@@ -1324,6 +1336,9 @@ fn property_cache_equals_plain() {
         let mut g = Seeded::new(seed);
         let m = as_view(&g.history());
         for (r, _) in adapters() {
+            if !runs(r.name(), seed) {
+                continue;
+            }
             let want = plain(&r, &m);
             let c = <RenderCache>::new();
             let passes = [

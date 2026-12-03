@@ -2,11 +2,11 @@
 //! product, and a test's own reader of "what the model called" must agree with the
 //! dispatcher, so it carries the same shape and is checked against the same cases.
 //!
-//! A call is PURE JSON in our form, `<call>{json}</call>`:
+//! A call is PURE JSON in our form, `{json}`:
 //!
 //! ```text
-//! <call>{"name":"send","arguments":{"routing":{"target_id":"notes"},
-//!   "payload":{"type":"write","path":"a.txt","bytes":"file text, escaped"}}}</call>
+//! {"name":"send","arguments":{"routing":{"target_id":"notes"},
+//!   "payload":{"type":"write","path":"a.txt","bytes":"file text, escaped"}}}
 //! ```
 //!
 //! File text rides INSIDE the JSON as an escaped string. A value keeps the JSON type it
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn file_text_is_an_escaped_string_inside_the_json() {
-        let body = format!("a \"q\" {} <b>\nline2", grammar::CLOSE);
+        let body = "a \"q\" } {\"name\":\"done\"} <b>\nline2".to_string();
         let c = one(&send_text("f", &json!({"type": "write", "bytes": body})));
         assert_eq!(c.arguments["payload"]["bytes"], body);
     }
@@ -251,9 +251,9 @@ mod tests {
 
     #[test]
     fn a_cut_call_a_mention_and_a_thought_are_not_calls_and_not_faults() {
-        let cut = format!("{}{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\"", grammar::OPEN);
+        let cut = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"".to_string();
         assert!(extract_tool_calls(&cut).is_empty() && malformed_faults(&cut).is_empty());
-        let text = format!("I will emit a {} soon. {}", grammar::OPEN, send_text("n", &json!({"type": "reflect"})));
+        let text = format!("I will emit `{}` soon. {}", done_text(), send_text("n", &json!({"type": "reflect"})));
         assert_eq!((extract_tool_calls(&text).len(), malformed_faults(&text).len()), (1, 0));
         // a call inside a think is not extracted; the one after it is
         let t = format!(
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn nothing_is_repaired_and_the_fault_is_named() {
-        refused(&format!("{}{{not json}}{}", grammar::OPEN, grammar::CLOSE), &["not JSON"]);
+        refused("{\"name\":\"send\", not json}", &["not JSON"]);
         refused(&raw("write", &json!({"x": 1})), &["`write` is not a tool", "the tools are send, done"]);
         refused(&raw("send", &json!({"payload": {"type": "reflect"}})), &["a send holds `routing`"]);
         refused(&raw("send", &json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}})), &["a send names its target"]);
@@ -291,7 +291,7 @@ mod tests {
         let c = one(&send_text("notes", &json!({"type": "read", "path": "a.txt"})));
         assert_eq!(
             render_call(&c.name, &c.arguments),
-            "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.txt\"}}}</call>"
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.txt\"}}}"
         );
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use std::io::Cursor;
 
-const GO: &str = r#"ok <call>{"name":"done","arguments":{}}</call>"#;
+const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
 
 /// A png of `w`x`h` with some detail in it.
 fn png(w: u32, h: u32) -> Vec<u8> {
@@ -194,7 +194,7 @@ async fn a_model_that_sees_gets_the_image_once_then_an_anchor_and_recall_brings_
     assert!(old.get("images").is_none(), "{old}");
     // the default type's marker: its facts, and the `recall` that brings it back
     let anchor = format!(
-        "<image id=\"{id}\" width=\"64\" height=\"48\" type=\"image/png\" tokens=\"4\"/> unfold: <call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{chat}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}</call>"
+        "<image id=\"{id}\" width=\"64\" height=\"48\" type=\"image/png\" tokens=\"4\"/> unfold: {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{chat}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}"
     );
     assert_eq!(text_of(old), json!(format!("look\n{anchor}")));
     // recall brings it back, once

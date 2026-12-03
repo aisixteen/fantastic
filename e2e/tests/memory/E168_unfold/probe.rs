@@ -358,7 +358,7 @@ mod tests {
         for good in ["ok", "The token is zk_1", "[x] fine"] {
             assert!(!re.is_match(good), "{good}");
         }
-        let c = r#"I will recall. <call>{"name":"send","arguments":{"routing":{"target_id":"ai"},"payload":{"type":"recall","id":42}}}</call>"#;
+        let c = r#"I will recall. {"name":"send","arguments":{"routing":{"target_id":"ai"},"payload":{"type":"recall","id":42}}}"#;
         assert_eq!(calls(c, "recall").len(), 1);
         assert!(calls(c, "read").is_empty());
     }

@@ -50,7 +50,7 @@ use std::ops::{Add, Sub};
 
 /// A doc that SHOWS call markup of several dialects (it must stay text, never a call).
 const CALLS_DOC: &str = r#"How to call:
-<call>{"name":"send","arguments":{}}</call>
+{"name":"send","arguments":{}}
 <tool_call>
 <function=send>
 <parameter=routing>
@@ -183,7 +183,7 @@ json!({"type":"create_agent","handler_module":"ai_chat.tools","parent_id":"kerne
        "can":{"$parent":{"call":["reflect"]},"files|ro":{"call":["read","list"]},"kernel":{"create":{"who":["*"],"what":"*"},"call":["ps","cancel"]},"*":{"update":["description"]}},
        "memory_store_id":"memory","context_window":131072,"temperature":0.2,"stop":["</call>","\n\n###"],"seed":-1,"top_p":1.0,
        "description":"A AI agent: one completion per send. No loop of its own.",
-       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like <call>{\"name\":\"done\",\"arguments\":{}}</call>\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"read\",\"path\":\"a\"}}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}),   // [markup]
+       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like {\"name\":\"done\",\"arguments\":{}}\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"read\",\"path\":\"a\"}}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}),   // [markup]
 json!({"type":"update_agent","id":"brain","can":{"files":{"call":["*"]},"$parent":{"call":["reflect","send"]}},"description":null,"temperature":0}),
 json!({"type":"update_agent","id":"brain","prices":{"m-1":{"input":3e-6,"output":1.5e-5,"cache_read":null}},"models":[]}),
 json!({"type":"delete_agent","id":"brain","keep_memory":true}),
@@ -195,7 +195,7 @@ json!({"type":"persist_record","record":{"id":"cell_2","parent_id":"canvas","tit
 json!({"type":"reload_bundle","name":"sha"}),
 
 // ---- ai chat verbs ----
-json!({"type":"send","text":"Look at:\n```rust\nlet s = \"</call>\"; // <call>{\"name\":\"stop\"}</call>\n```\nand `<tool_call>` plus <|tool_call>x<tool_call|> and </parameter>","client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]
+json!({"type":"send","text":"Look at:\n```rust\nlet s = \"</call>\"; // {\"name\":\"stop\"}\n```\nand `<tool_call>` plus <|tool_call>x<tool_call|> and </parameter>","client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]
 json!({"type":"inquiry","text":"Delete \"prod\"?\n(y/n)","kind":"confirm","options":["yes: do it","no: abort","maybe | later"],"action":{"type":"delete_agent","id":"prod","fields":{"a":[1,{"b":null}]}},"request_id":"r-1","reply_client_id":"cli"}),
 json!({"type":"inquiry_answer","answer":"Conclusion:\n- A\n- B\n\n```\ncode\n```\n"}),
 json!({"type":"context_fold","from":12,"to":40,"summary":"Folded: the model wrote `tools/digest.py` (SHA-256), ran `sh -c \"...\"`, saw \"rc=1\" then fixed the regex \\d{3}.\n\n- file: src/lib.rs\n- next: run tests\n"}),
@@ -243,7 +243,7 @@ json!({"type":"nulls","a":null,"b":[null,null],"c":{"d":null},"e":"","f":[],"g":
 v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"payload":{"type":"status","job_id":7}}))]));
 v.push(("route-self".into(), vec![c("send", json!({"routing":{"target_id":"$parent","reply_to":"self"},"payload":{"type":"reflect"}}))]));
 // stop / done with hostile arguments (native: typed top-level params outside routing/payload)
-v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then <call>{\"name\":\"done\"}</call> and </parameter><arg_value>x</arg_value>"}))]));   // [markup]
+v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then {\"name\":\"done\"} and </parameter><arg_value>x</arg_value>"}))]));   // [markup]
 v.push(("stop-json-looking".into(), vec![c("stop", json!({"reason":"{\"a\":1}"}))]));      // N1: a JSON-looking string stays a string
 v.push(("stop-number-looking".into(), vec![c("stop", json!({"reason":"42"}))]));           // N2
 v.push(("stop-multiline".into(), vec![c("stop", json!({"reason":"line 1\nline 2\n\n```\ncode\n```\n\ttab \\ back"}))]));
@@ -404,7 +404,7 @@ const REAL_IDS: &[(&str, &str)] = &[
     ("hy_v4", "json"),
     ("MiniMaxAI/MiniMax-M3", "minimax_m3"),
     ("MiniMaxAI/MiniMax-M2", "minimax_m2"),
-    ("minimax-m2.5", "minimax_m2"),
+    ("minimax-m2.5", "json"),
     ("MiniMaxAI/MiniMax-Text-01", "json"),
     ("minimax", "json"),
     ("mm-m3-mini", "json"),

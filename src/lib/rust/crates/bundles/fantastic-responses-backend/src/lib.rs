@@ -485,7 +485,7 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 return Err(format!(
                     "responses stream carried a native function_call item ({}): the \
                      model wrote a JSON tool call, which this kernel does not parse — \
-                     calls are `<call>{{json}}</call>` text",
+                     calls are `{{json}}` text",
                     py_repr_value(&name)
                 ));
             }

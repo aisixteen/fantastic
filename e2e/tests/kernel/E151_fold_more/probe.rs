@@ -406,13 +406,13 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     allnone.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
     c.need(seen.contains("L100 ") && !seen.contains("<folded id="), "N2: request 1 holds the read reply whole, no fold marker");
-    c.need(!seen.contains("<thought id=") && !seen.contains("unfold: <call>{"), "N2: request 1 shows no thought marker and no unfold call");
+    c.need(!seen.contains("<thought id=") && !seen.contains("unfold: {"), "N2: request 1 shows no thought marker and no unfold call");
     let last = passes.get(1).map(last_user).unwrap_or_default();
     c.need(last.contains(&format!(" {AI_N} recall")) && last.contains("L100 "), "N2: request 2 carries the recalled row whole");
     let passes = rig.run(c, AI_N, "N3", "again", 1, std::slice::from_ref(&done)).await?;
     allnone.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(seen.matches("L100 ").count() >= 2 && !seen.contains("<folded id=") && !seen.contains("<thought id=") && !seen.contains("unfold: <call>{"),
+    c.need(seen.matches("L100 ").count() >= 2 && !seen.contains("<folded id=") && !seen.contains("<thought id=") && !seen.contains("unfold: {"),
            format!("N3: the read reply and the recall reply are both whole: {} bodies, no anchor", seen.matches("L100 ").count()));
     c.need(!allnone.iter().any(|t| msgs(t).iter().any(marked)), format!("N3: none of the {} requests carries a cache mark", allnone.len()));
     c.need(rig.recall_row_whole(AI_N, b).await?, "N3: the store row is whole");

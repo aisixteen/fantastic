@@ -138,7 +138,7 @@ fn roundtrip_stop() {
         "the file it names does not exist",
         "файл, який він називає, не існує",
         "a \"quoted\" reason with \\ and & in it",
-        "</call> and <call>{\"name\":\"done\"}</call> are text here",
+        "</call> and {\"name\":\"done\"} are text here",
     ] {
         round_trip(&[call("stop", json!({"reason": reason}))]);
     }
@@ -190,7 +190,7 @@ fn hermes_form_is_foreign() {
 fn bad_calls_are_reported_and_none_runs() {
     let good = render_call(&send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
     for bad in [
-        "<call>{\"name\": \"send\", \"arguments\": {oops}</call>".to_string(),
+        "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
         format!("<tool_use>\n{good}\n</tool_use>"),
         "{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
     ] {
@@ -278,7 +278,7 @@ fn not_a_tool() {
 fn the_stop_report_shows_the_call_to_write() {
     let r = read(&render_call(&call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
     assert!(r.starts_with("[malformed call — nothing ran] "), "{r}");
-    assert!(r.contains(r#"<call>{"name":"stop","arguments":{"reason":"#), "{r}");
+    assert!(r.contains(r#"{"name":"stop","arguments":{"reason":"#), "{r}");
 }
 
 // The how-to teaches `stop` in its section on ending an answer, after `done` (1.8)
@@ -293,7 +293,7 @@ fn howto_teaches_stop() {
     assert!(
         flat.contains(
             "When the work cannot be done, end it with \
-             <call>{\"name\":\"stop\",\"arguments\":{\"reason\":\"WHY\"}}</call> and say why."
+             {\"name\":\"stop\",\"arguments\":{\"reason\":\"WHY\"}} and say why."
         ),
         "{flat}"
     );
@@ -304,10 +304,10 @@ fn howto_teaches_stop() {
 #[test]
 fn verbatim_texts() {
     let broken = "[reply to - · - -]\nyour block:\n‹call›{\"name\":\"send\"}‹/call›\nand \
-                  <call>{\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}}</call> quoted";
+                  {\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}} quoted";
     assert_eq!(of(DEFAULT).dialect.render_text(broken), broken);
     let marker = crate::stream_parts::cut_marker(
-        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},",
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},",
         "generation stopped",
     );
     assert_eq!(marker, "[generation stopped]\n[a send call to notes was not sent]");
@@ -318,14 +318,14 @@ fn verbatim_texts() {
 #[test]
 fn open_call_names_its_head() {
     for (text, want) in [
-        ("<call>{\"na", "[a call call to the caller was not sent]"),
-        ("<call>{\"name\":\"send\"", "[a send call to the caller was not sent]"),
-        ("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"no", "[a send call to the caller was not sent]"),
+        ("{\"na", "[a call call to the caller was not sent]"),
+        ("{\"name\":\"send\"", "[a send call to the caller was not sent]"),
+        ("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"no", "[a send call to the caller was not sent]"),
         (
-            "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{",
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{",
             "[a send call to notes was not sent]",
         ),
-        ("done.\n<call>{\"name\":\"done\",\"arguments\":", "[a done call to the caller was not sent]"),
+        ("done.\n{\"name\":\"done\",\"arguments\":", "[a done call to the caller was not sent]"),
     ] {
         let r = read(text, of(DEFAULT));
         assert!(r.open, "{text}");
@@ -335,7 +335,7 @@ fn open_call_names_its_head() {
         assert!(marker.ends_with(want), "{text}: {marker}");
     }
     // a call inside reasoning that never closed is reasoning, not a cut call
-    let r = "<think>maybe <call>{\"name\":\"done\"";
+    let r = "<think>maybe {\"name\":\"done\"";
     assert!(!read(r, of(DEFAULT)).open);
 }
 
@@ -359,8 +359,8 @@ fn golden_corpus() {
         (render_call(&write), vec!["send"], false),
         (format!("<think>{}</think>\n{}", render_call(&read_a), render_call(&done)), vec!["done"], false),
         (format!("{}\n```\n", render_call(&done)), vec!["done"], false),
-        ("<call>{\"name\":\"done\"".into(), vec![], false),
-        ("<call>{\"name\":\"done\"}</call>".into(), vec!["done"], false),
+        ("{\"name\":\"done\"".into(), vec![], false),
+        ("{\"name\":\"done\"}".into(), vec!["done"], false),
         (format!("<tool_call>{}</tool_call>", render_call(&done)), vec![], true),
         (render_call(&call("grep", json!({}))), vec![], true),
     ];

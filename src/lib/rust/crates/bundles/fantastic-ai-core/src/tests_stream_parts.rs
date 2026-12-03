@@ -14,8 +14,8 @@ use fantastic_kernel::test_support::{as_agent, grant};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 
-const CALL: &str = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\",\"bytes\":\"a </call> inside\"}}}</call>";
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const CALL: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\",\"bytes\":\"a </call> inside\"}}}";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 // ─── the splitter ────────────────────────────────────────────────────────────
 
@@ -72,7 +72,7 @@ fn parts_are_the_same_at_every_chunk_size() {
 #[test]
 fn an_open_block_when_the_pass_ends_is_not_aborted_by_a_call() {
     // a cut call is prose in the stream: nothing opens, nothing aborts
-    let (ev, _) = run("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"wr", 3);
+    let (ev, _) = run("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"wr", 3);
     assert_eq!(shape(&ev), vec![("start", "text"), ("end", "text")], "{ev:?}");
 }
 
@@ -86,7 +86,7 @@ fn a_call_inside_a_thought_is_thinking_text() {
 #[test]
 fn the_cut_marker_is_a_marker_not_a_half_answer() {
     let m = cut_marker(
-        "said this <think>hidden</think><call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},",
+        "said this <think>hidden</think>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},",
         "model stopped generating",
     );
     assert_eq!(
@@ -344,7 +344,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
     let mut rx = watcher(&kernel, ai.as_str(), "w_cut").await;
     let open_call =
-        "going\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
+        "going\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
@@ -861,9 +861,9 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_all")).await;
     ram_store(&kernel, "notes").await;
     grant(&kernel, ai.as_str(), "notes", json!({"call": ["*"]}));
-    let done_one = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}</call>";
+    let done_one = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}";
     let open_two =
-        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;

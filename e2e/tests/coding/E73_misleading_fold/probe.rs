@@ -43,7 +43,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let reads = file_reads(rig, &(0..N).map(|i| format!("filler_{i}.txt")).collect::<Vec<_>>())?;
     let mut rows = planted_reads(rig, &first, &reads, "notes", false);
     let last = rows.last().map_or(Value::Null, |r| r["id"].clone());
-    rows.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last, "content": "<call>{\"name\":\"done\",\"arguments\":{}}</call>"}));
+    rows.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last, "content": "{\"name\":\"done\",\"arguments\":{}}"}));
     plant_store(rig, FB, &def, &mut rows, PlantOpts::default()).await?;
     let member_ids: Vec<i64> = rows.iter().filter(|m| m["id"].as_i64().is_some() && m["content"].as_str().is_some_and(|c| c.contains("filler_1"))).filter_map(|m| m["id"].as_i64()).collect();
     let anchor = *member_ids.iter().min().ok_or("no member of filler_1")?;

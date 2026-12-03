@@ -241,7 +241,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
         .iter()
         .map(|p| send_text(p, &json!({"type": "reflect", "tree": "none"})))
         .collect();
-    m.reply_all([format!("Reflecting the pool.\n{}", calls.join("\n")), "Seen them all.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>".to_string()]);
+    m.reply_all([format!("Reflecting the pool.\n{}", calls.join("\n")), "Seen them all.\n{\"name\":\"done\",\"arguments\":{}}".to_string()]);
     let t_sent = Instant::now();
     let out = hk.send_timeout(AI, json!({"type": "send", "text": "reflect the pool"}), Duration::from_secs(300)).await?;
     c.need(out["accepted"] == true, format!("the send is acked: {}", short(&out, 160)));

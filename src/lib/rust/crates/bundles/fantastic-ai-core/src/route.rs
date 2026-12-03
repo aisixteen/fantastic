@@ -1461,7 +1461,7 @@ mod tests {
         // The third is composed by the reader, which OWNS the wording (the resource text
         // `fault_no_target.txt`); what this asserts is that the router delivers THAT,
         // verbatim, with nothing reworded on the way through.
-        let raw = r#"<call>{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}</call>"#;
+        let raw = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
         let read = crate::model_format::read::read(raw, crate::model_format::of(crate::model_format::DEFAULT));
         let bad = read.bad.expect("one unreadable call is one report");
         assert!(

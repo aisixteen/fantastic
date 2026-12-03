@@ -1,5 +1,5 @@
 //! Tool-call reading — the ONE shape a stored call has: OUR call, pure JSON
-//! ([`crate::dialect::Call`]), written in a stored text as `<call>{json}</call>`.
+//! ([`crate::dialect::Call`]), written in a stored text as `{json}`.
 //!
 //! The model's own call form is the dialect layer's ([`crate::dialect`]): it parses what
 //! a model wrote into [`Call`](crate::dialect::Call)s once, when its answer is whole
@@ -84,17 +84,21 @@ pub fn calls_of(text: &str) -> Vec<ToolCall> {
         .collect()
 }
 
-/// Neutralize call delimiters so quoted text cannot re-arm the reader.
+/// Neutralize calls so quoted text cannot re-arm the reader.
 ///
 /// Anything echoed back becomes conversation the model reads, quotes and reasons
-/// about — and a quoted `<call>` is indistinguishable from an emitted one. Echoing a
+/// about — and a quoted call is indistinguishable from an emitted one. Echoing a
 /// block verbatim makes the error self-amplifying, each report seeding the next.
-/// Breaking the opener is enough.
+/// Breaking each call's opening brace is enough.
 #[must_use]
 pub fn defang(text: &str) -> String {
-    let mut out = text.to_string();
-    for tag in [crate::dialect::OPEN, crate::dialect::CLOSE] {
-        out = out.replace(tag, &tag.replace('<', "\u{2039}").replace('>', "\u{203a}"));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    while let Some(k) = crate::dialect::next_call(text, at) {
+        out.push_str(&text[at..k]);
+        out.push('\u{FF5B}');
+        at = k + 1;
     }
+    out.push_str(&text[at..]);
     out
 }

@@ -23,15 +23,15 @@ async fn default_block(agent: &AgentId, kernel: &Arc<Kernel>) -> String {
 }
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn line(text: &str) -> String {
-    format!("<call>{}</call>", json!({"name": "line_summary", "arguments": {"text": text}}))
+    format!("{}", json!({"name": "line_summary", "arguments": {"text": text}}))
 }
 
 /// A read of `notes`, in the routing form.
 fn read_call() -> String {
-    "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}</call>".to_string()
+    "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}".to_string()
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
@@ -142,7 +142,7 @@ async fn a_line_is_the_chats_state_its_reflect_and_an_event_on_its_inbox() {
         stored.iter().any(|x| x["role"] == "assistant"
             && x["content"]
                 .as_str()
-                .is_some_and(|c| c.contains("<call>{\"name\":\"line_summary\""))),
+                .is_some_and(|c| c.contains("{\"name\":\"line_summary\""))),
         "{stored:?}"
     );
     assert!(

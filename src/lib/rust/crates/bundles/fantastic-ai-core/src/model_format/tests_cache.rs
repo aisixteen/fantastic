@@ -350,7 +350,7 @@ fn two_types_do_not_share() {
     let rows = [
         (
             1,
-            r#"<call>{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect"}}}</call>"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect"}}}"#,
         ),
         (2, "plain"),
     ];

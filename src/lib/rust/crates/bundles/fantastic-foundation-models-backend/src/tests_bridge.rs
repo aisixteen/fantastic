@@ -341,7 +341,7 @@ async fn live_kernel_pass() -> (
     let _ = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": "fm_live_pass",
-                   "system_prompt": "Be terse. End every pass with <call>{\"name\":\"done\",\"arguments\":{}}</call>."}),
+                   "system_prompt": "Be terse. End every pass with {\"name\":\"done\",\"arguments\":{}}."}),
         )])
         .await;
     let reply = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(

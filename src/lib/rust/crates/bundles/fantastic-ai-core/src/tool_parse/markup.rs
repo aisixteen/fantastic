@@ -187,7 +187,7 @@ fn track(text: &str, from: usize, to: usize, open: &mut Vec<OpenTag>) {
 pub struct Scanned {
     /// The call, or the fault, and where.
     pub found: Found,
-    /// The OUTERMOST tag still open when it starts (`<tool_call>` in `<tool_call><call>{…}`).
+    /// The OUTERMOST tag still open when it starts (`<tool_call>` in `<tool_call>{…}`).
     /// `None` for a call at the top level.
     pub wrapper: Option<OpenTag>,
 }

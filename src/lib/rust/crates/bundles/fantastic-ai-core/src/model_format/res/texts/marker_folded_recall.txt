@@ -1,2 +1,2 @@
 {tag_line}
-<folded id="{id}" verb="recall" from={agent_q} recalled={what_q} tokens="{tokens}"/> unfold: <call>{"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}</call>
+<folded id="{id}" verb="recall" from={agent_q} recalled={what_q} tokens="{tokens}"/> unfold: {"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}

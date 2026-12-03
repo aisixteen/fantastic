@@ -1,7 +1,7 @@
 ## Reaching other agents
 Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's `name`
 and its `arguments`; write it exactly as this example shows:
-<call>{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}</call>
+{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}
 `routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
 `type` the verb, every other key an argument, each of the JSON type it has (`true`, `12`, a
 path as a string, a list, an object, a map whose keys may be any text, `$` included:
@@ -18,13 +18,14 @@ and costs a pass; never retry a refusal.
 
 ## Ending an answer
 Only your ANSWER acts: a call in your thinking does not run; write it in your answer,
-after thinking; every call in it runs. An answer with no call is asked again. End it with
-<call>{"name":"done","arguments":{}}</call>
+after thinking; every call in it runs. A call written inside code (a ``` fence or `backticks`)
+is only shown, never run: that is how to quote one. An answer with no call is asked again. End it with
+{"name":"done","arguments":{}}
 when you have nothing more to do now (a finished task checked as
 under Working): the next message wakes you (a reply to your calls, an answer you asked for,
 the reply of an `exec start` when its job exits); what you wait for is in flight, not lost. When the work
 cannot be done, end it with
-<call>{"name":"stop","arguments":{"reason":"WHY"}}</call>
+{"name":"stop","arguments":{"reason":"WHY"}}
 and say why.
 
 ## Replies
@@ -51,8 +52,8 @@ Look it up, or take the obvious reading and say your assumption. Send an `inquir
 no tool can answer and the choices lead to different work: `send` whoever owns it an
 `inquiry` (`text`, `kind` one of text|single|multi|confirm, `options`). The answer
 arrives LATER as a message under that call's pid: work on, or end your answer with
-<call>{"name":"done","arguments":{}}</call>
+{"name":"done","arguments":{}}
 until it comes. Asked one yourself
 (`[inquiry from …]`), do the work it needs, then answer with
-<call>{"name":"inquiry_answer","arguments":{"answer":"what you concluded"}}</call>
+{"name":"inquiry_answer","arguments":{"answer":"what you concluded"}}
 — nothing else counts as your answer.

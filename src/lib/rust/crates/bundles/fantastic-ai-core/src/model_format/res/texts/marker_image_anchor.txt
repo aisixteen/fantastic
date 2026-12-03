@@ -1,1 +1,1 @@
-<image id="{id}" width="{width}" height="{height}" type={media_type_q} tokens="{tokens}"/> unfold: <call>{"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}</call>
+<image id="{id}" width="{width}" height="{height}" type={media_type_q} tokens="{tokens}"/> unfold: {"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}

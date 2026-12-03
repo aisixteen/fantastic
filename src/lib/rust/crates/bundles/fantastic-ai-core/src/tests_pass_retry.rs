@@ -110,7 +110,7 @@ async fn task_pass_not_parsed() {
 
 // ─── the attempts of a pass (#766, 1.5 step 4; spec 2.7) ─────────────────────
 
-const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails the attempt at it (#499's fixture).
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The model id of a `qwen` chat (`res/model_types.json`).
@@ -433,7 +433,7 @@ fn answered(g: Result<Generation, GenFailure>) -> (String, bool) {
 /// attempt 1's text or its report; the router gets attempt 2's text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retry_leaves_no_trace() {
-    let wrapped = "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>";
+    let wrapped = "<tool_call>\n{\"name\":\"done\",\"arguments\":{}}\n</tool_call>";
     let report = default_report(wrapped).expect("the default reader fails it");
     for kind in ["default", KIND_QWEN] {
         let tmp = TempDir::new().unwrap();
@@ -472,7 +472,7 @@ fn still_malformed(kind: &str) -> String {
     if kind == KIND_QWEN {
         H_BAD.to_string()
     } else {
-        "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>".to_string()
+        "<tool_call>\n{\"name\":\"done\",\"arguments\":{}}\n</tool_call>".to_string()
     }
 }
 
@@ -627,8 +627,8 @@ async fn reask_shape() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_t2").await;
     let first = format!("<think>I will use my native tool.</think>{FOREIGN}");
-    let second = "<tool_call>\n<call>{\"name\":\"done\",\"arguments\":{}}</call>\n</tool_call>";
-    let third = "<think>now right</think>Done.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+    let second = "<tool_call>\n{\"name\":\"done\",\"arguments\":{}}\n</tool_call>";
+    let third = "<think>now right</think>Done.\n{\"name\":\"done\",\"arguments\":{}}";
     let s = script_as(
         &backend,
         PLAIN,
@@ -663,7 +663,7 @@ async fn reask_shape() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
         rows[0]["content"],
-        json!("Done.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>")
+        json!("Done.\n{\"name\":\"done\",\"arguments\":{}}")
     );
     assert_eq!(rows[0]["thinking"], json!("now right"));
 }
@@ -683,7 +683,7 @@ async fn retry_thinking() {
         PLAIN,
         vec![
             first,
-            pass("<think>the done call</think><call>{\"name\":\"done\",\"arguments\":{}}</call>"),
+            pass("<think>the done call</think>{\"name\":\"done\",\"arguments\":{}}"),
         ],
     );
     send_go(&kernel, &backend).await;
@@ -717,7 +717,7 @@ async fn failed_attempt_dispatches_nothing() {
         PLAIN,
         vec![
             pass(format!(
-                "{call_b}\n<call>{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"kernel\"}},\"payload\":{{\"type\":\"ps\"}},\"extra\":1}}}}</call>"
+                "{call_b}\n{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"kernel\"}},\"payload\":{{\"type\":\"ps\"}},\"extra\":1}}}}"
             )),
             pass(format!("{call_b}\n{}", reflect())),
             pass(DONE),
@@ -749,7 +749,7 @@ async fn stop_after_n() {
     assert_eq!(s.passes_served(), n);
     assert!(reply["re"].as_i64().is_some(), "{reply}");
     let response = crate::tests::last_answer(&kernel, &backend).await;
-    assert!(response.starts_with("<call>{\"name\":\"stop\""), "{reply}");
+    assert!(response.starts_with("{\"name\":\"stop\""), "{reply}");
     let reason = crate::model_format::fill(
         crate::model_format::texts::STOP_REASON,
         &[("n", &n.to_string())],
@@ -1023,7 +1023,7 @@ async fn held_call_emits_once() {
     );
     let steps = Steps::new(vec![Step::says(&sent, QWEN)]);
     let (text, _) = answered(generate(&kernel, &backend, &steps).await);
-    assert_eq!(text.matches("<call>").count(), 1, "{text}");
+    assert_eq!(crate::tool_parse::calls_of(&text).len(), 1, "{text}");
     assert!(text.contains(&internal), "{text}");
     assert!(!text.contains("tool_call"), "{text}");
 }
@@ -1036,7 +1036,7 @@ async fn held_call_emits_once() {
 async fn open_call_is_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_s7").await;
-    let open = r#"<call>{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
+    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
     let steps = Steps::new(vec![Step::says(open, PLAIN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut);
@@ -1091,7 +1091,7 @@ async fn cut_lists_every_call() {
     let rows = answers(&kernel, &backend).await;
     // the whole call is kept as a call (it is dispatched), only the cut one is not sent
     assert!(rows[0].starts_with("[model stopped generating]"), "{rows:?}");
-    assert!(rows[0].contains("<call>") && rows[0].contains("\"target_id\":\"notes\""), "{rows:?}");
+    assert!(rows[0].contains("{\"name\":\"send\"") && rows[0].contains("\"target_id\":\"notes\""), "{rows:?}");
     assert!(!rows[0].contains("[a send call to notes was not sent]"), "{rows:?}");
     assert!(
         rows[0].contains("[a send call to kernel was not sent]"),
@@ -1140,7 +1140,7 @@ async fn streamed_then_bad_is_marked() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let fb = script(&b, vec![pass(DONE)], Duration::ZERO);
     // a terminated envelope that does not parse: known only at the stream's end
-    let bad = "Working.\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"reply_to\":\"self\"},\"payload\":{\"type\":\"reflect\"}}}</call>\nmore";
+    let bad = "Working.\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"reply_to\":\"self\"},\"payload\":{\"type\":\"reflect\"}}}\nmore";
     assert!(default_report(bad).is_some());
     let _s = script_as(&a, PLAIN, vec![chars(bad), chars(DONE)]);
     let mut rx = watch(&kernel, &a).await;
@@ -1534,7 +1534,7 @@ async fn a_looping_foreign_tag_is_reasked() {
     first.extend((0..5000).map(|_| ScriptEvent::Token("\n</invoke".into())));
     let s = script(
         &backend,
-        vec![first, pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![first, pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     let started = std::time::Instant::now();
@@ -1558,7 +1558,7 @@ async fn a_looping_foreign_tag_is_reasked() {
 async fn a_correct_call_stream_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_ok").await;
-    let text = "Done soon.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+    let text = "Done soon.\n{\"name\":\"done\",\"arguments\":{}}";
     let s = script(&backend, vec![chars(text)], Duration::ZERO);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
@@ -1572,10 +1572,10 @@ async fn a_correct_call_stream_is_not_cut() {
 async fn a_quoted_call_in_an_argument_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_quoted").await;
-    let text = "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"payload\":{\"type\":\"say\",\"text\":{\"call\":\"\"}}}}</call>";
+    let text = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"payload\":{\"type\":\"say\",\"text\":{\"call\":\"\"}}}}";
     let s = script(
         &backend,
-        vec![chars(text), pass(r#"<call>{"name":"done","arguments":{}}</call>"#)],
+        vec![chars(text), pass(r#"{"name":"done","arguments":{}}"#)],
         Duration::ZERO,
     );
     send_go(&kernel, &backend).await;
@@ -1590,13 +1590,13 @@ async fn a_quoted_call_in_an_argument_is_not_cut() {
 async fn thinking_and_prose_are_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_think").await;
-    let text = "<think>maybe <invoke name=\"send\"> is it</think>I should invoke the done call.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+    let text = "<think>maybe <invoke name=\"send\"> is it</think>I should invoke the done call.\n{\"name\":\"done\",\"arguments\":{}}";
     let s = script(&backend, vec![chars(text)], Duration::ZERO);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
     let rows = answers(&kernel, &backend).await;
     assert_eq!(
-        rows[0], "I should invoke the done call.\n<call>{\"name\":\"done\",\"arguments\":{}}</call>",
+        rows[0], "I should invoke the done call.\n{\"name\":\"done\",\"arguments\":{}}",
         "{rows:?}"
     );
     assert_eq!(s.passes_served(), 1);
@@ -1614,8 +1614,8 @@ async fn a_harness_stop_is_told_to_the_asker() {
         &b,
         vec![
             pass(ask),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
-            pass(r#"<call>{"name":"done","arguments":{}}</call>"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );

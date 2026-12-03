@@ -16,7 +16,7 @@ use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
 use futures_util::StreamExt;
 
-const DONE: &str = r#"<call>{"name":"done","arguments":{}}</call>"#;
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails the attempt at it.
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// A model id of the `default` type.

@@ -56,7 +56,7 @@ const DB: &str = "stores/memory.db";
 const SLOW: f64 = 8.0;
 /// The slow call's length: past the 3 s deadline, well inside the resend's 30 s.
 const NAP: u64 = 5;
-const DONE: &str = "<call>{\"name\":\"done\",\"arguments\":{}}</call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 /// The last user message of a request body, as text.
 fn last_user_of(req: &Value) -> String {

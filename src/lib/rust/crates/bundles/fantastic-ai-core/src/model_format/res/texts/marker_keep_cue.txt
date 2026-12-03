@@ -1,1 +1,1 @@
-<call>{"name":"keep","arguments":{"of":{pid},"summary":"…"}}</call>
+{"name":"keep","arguments":{"of":{pid},"summary":"…"}}

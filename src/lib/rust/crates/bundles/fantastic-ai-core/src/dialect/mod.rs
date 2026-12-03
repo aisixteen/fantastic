@@ -9,7 +9,7 @@
 //!   strings, so a format that writes nested values untyped (Gemma) keeps their types.
 //! - CUSTOM: a hand-written pair, for a model no crate parser reads (none yet; the slot is
 //!   [`Source::Custom`]).
-//! - DEFAULT: our own pure-JSON form, `<call>{json}</call>`, for every model not declared
+//! - DEFAULT: our own pure-JSON form, `{json}`, for every model not declared
 //!   (hosted Claude, Gemini, GPT included: they are taught it).
 
 use std::sync::{Arc, OnceLock};
@@ -49,7 +49,7 @@ pub struct Dialect {
 
 /// Where a declared model's two functions come from.
 enum Source {
-    /// Our own pure-JSON form (`<call>{json}</call>`), for the ids that must stay on it.
+    /// Our own pure-JSON form (`{json}`), for the ids that must stay on it.
     Default,
     /// The crate's parser `parser`, the bundled chat template `template`.
     /// `per_call` is the literal that opens EACH call of a format whose marker opens a
@@ -78,6 +78,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
             // later versions of a family write another form than the bundled template's
             "deepseek-v3.2",
             "kimi-k2.",
+            "minimax-m2.",
         ],
         Source::Default,
     ),
@@ -209,17 +210,35 @@ impl Dialect {
 
 // ─── DEFAULT: our pure JSON ──────────────────────────────────────────────────
 
-/// Our call form's opener.
-pub const OPEN: &str = "<call>";
-/// Our call form's closer.
-pub const CLOSE: &str = "</call>";
+/// Where a call of ours may start: `{` then `"name"` or `"arguments"` as its first key.
+/// A call IS its JSON object; no wrapper.
+fn anchor_re() -> &'static regex::Regex {
+    static R: OnceLock<regex::Regex> = OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r#"\{\s*"(?:name|arguments)"\s*:"#).expect("anchor"))
+}
+
+/// The name an object starting at `json` gives, when it is written first.
+fn named(json: &str) -> Option<&str> {
+    static R: OnceLock<regex::Regex> = OnceLock::new();
+    let r = R.get_or_init(|| regex::Regex::new(r#"^\{\s*"name"\s*:\s*"([^"\\]*)""#).expect("name"));
+    r.captures(json).and_then(|c| c.get(1)).map(|m| m.as_str())
+}
+
+/// Whether the object starting at `json` is written as one of our calls: it names one
+/// of our tools first, or opens with its `arguments`.
+fn ours(json: &str) -> bool {
+    match named(json) {
+        Some(n) => crate::tool_parse::TOOLS.contains(&n),
+        None => json.trim_start_matches('{').trim_start().starts_with("\"arguments\""),
+    }
+}
 
 fn default_dialect() -> Dialect {
     Dialect {
         id: DEFAULT_ID,
         render: Box::new(|calls| Ok(calls.iter().map(render_one).collect::<Vec<_>>().join("\n"))),
-        marker: Box::new(|text| text.contains(OPEN)),
-        starts: Box::new(|text| text.match_indices(OPEN).map(|(i, _)| i).collect()),
+        marker: Box::new(|text| !starts_of(text).is_empty()),
+        starts: Box::new(starts_of),
         parse: Box::new(|text| {
             let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
             for f in scan(text) {
@@ -228,7 +247,7 @@ fn default_dialect() -> Dialect {
                 match f.body {
                     Body::Call(c) => calls.push(c),
                     Body::Bad(why) => return Err(why),
-                    Body::Open => return Err("a <call> is not closed after its JSON".to_string()),
+                    Body::Open => return Err("a call is cut off: its JSON never closes".to_string()),
                 }
             }
             prose.push_str(&text[at..]);
@@ -237,9 +256,28 @@ fn default_dialect() -> Dialect {
     }
 }
 
-/// One call as our form writes it.
+/// The first place at or after `from` where an object written as one of our calls
+/// starts (code not considered): for readers that skip a call's JSON.
+pub(crate) fn next_call(text: &str, from: usize) -> Option<usize> {
+    let mut i = from;
+    while let Some(m) = anchor_re().find(&text[i..]) {
+        let k = i + m.start();
+        if ours(&text[k..]) {
+            return Some(k);
+        }
+        i = k + 1;
+    }
+    None
+}
+
+/// Where calls of ours start in `text` (code and thinking excluded).
+fn starts_of(text: &str) -> Vec<usize> {
+    scan(text).into_iter().map(|f| f.start).collect()
+}
+
+/// One call as our form writes it: its JSON object, nothing around it.
 pub fn render_one(c: &Call) -> String {
-    format!("{OPEN}{}{CLOSE}", json!({"name": c.name, "arguments": c.arguments}))
+    json!({"name": c.name, "arguments": c.arguments}).to_string()
 }
 
 /// What a stretch of text that opened as our form holds.
@@ -249,91 +287,89 @@ pub enum Body {
     Call(Call),
     /// A call written wrong: why.
     Bad(String),
-    /// A call cut off: the text ended before its JSON or its `</call>` did.
+    /// A call cut off: the text ended inside its JSON.
     Open,
 }
 
 /// One place in a text where our form was written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
-    /// Byte index of the `<call>` opener.
+    /// Byte index of the call's `{`.
     pub start: usize,
-    /// Byte index just past the call (past `</call>`, or the end of the text).
+    /// Byte index just past its closing `}` (or the end of the text, when cut).
     pub end: usize,
     /// What it holds.
     pub body: Body,
 }
 
-/// Every place our form is written in `text`, in order. The call ends at its JSON (a
-/// file's text inside it may hold `</call>`). A `<call>` not followed by `{` is prose, a
-/// mention. A `<call>` inside a `<think>` span is thinking, and text before a stray
-/// `</think>` is too: only the answer holds calls.
-pub fn scan(text: &str) -> Vec<Found> {
-    use crate::think::{stray_end, THINK_CLOSE, THINK_OPEN};
+/// Every call-shaped object in `text`, code included, in order: the raw walk.
+fn candidates(text: &str, from: usize) -> Vec<Found> {
     let mut out = Vec::new();
-    let mut i = stray_end(text);
-    while i < text.len() {
-        let rest = &text[i..];
-        let call = rest.find(OPEN);
-        if let Some(t) = rest.find(THINK_OPEN).filter(|t| call.is_none_or(|c| *t < c)) {
-            match rest[t..].find(THINK_CLOSE) {
-                Some(e) => i += t + e + THINK_CLOSE.len(),
-                None => break,
-            }
-            continue;
-        }
-        let Some(c) = call else { break };
-        let start = i + c;
-        let body = &text[start + OPEN.len()..];
-        let lead = body.len() - body.trim_start().len();
-        let json = &body[lead..];
-        if json.is_empty() {
-            out.push(Found { start, end: text.len(), body: Body::Open });
-            break;
-        }
-        if !json.starts_with('{') {
-            i = start + OPEN.len();
-            continue;
-        }
+    let mut i = from;
+    while let Some(m) = anchor_re().find(&text[i..]) {
+        let start = i + m.start();
+        let json = &text[start..];
         let mut de = serde_json::Deserializer::from_str(json).into_iter::<Value>();
-        let json_end = start + OPEN.len() + lead;
         match de.next() {
             Some(Ok(v)) => {
-                let after = json_end + de.byte_offset();
-                let tail = &text[after..];
-                let ws = tail.len() - tail.trim_start().len();
-                if tail[ws..].starts_with(CLOSE) {
-                    let end = after + ws + CLOSE.len();
-                    let body = match v.get("name").and_then(Value::as_str) {
-                        Some(name) => Body::Call(Call {
-                            name: name.to_string(),
-                            arguments: v.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                        }),
-                        None => Body::Bad("a call names no tool: it is {\"name\": …, \"arguments\": …}".to_string()),
-                    };
-                    out.push(Found { start, end, body });
-                    i = end;
-                } else if tail[ws..].is_empty() {
-                    out.push(Found { start, end: text.len(), body: Body::Open });
-                    break;
-                } else {
-                    out.push(Found { start, end: after, body: Body::Bad("a <call> is not closed after its JSON".to_string()) });
-                    i = after;
+                let end = start + de.byte_offset();
+                let has_args = v.get("arguments").is_some();
+                match v.get("name").and_then(Value::as_str) {
+                    // one of our tools, or any name with `arguments` (a wrong tool is a call
+                    // attempt: the router names the fault)
+                    Some(n) if has_args || crate::tool_parse::TOOLS.contains(&n) => out.push(Found {
+                        start,
+                        end,
+                        body: Body::Call(Call { name: n.to_string(), arguments: v.get("arguments").cloned().unwrap_or_else(|| json!({})) }),
+                    }),
+                    // an object naming something else, with no `arguments`, is prose (a record)
+                    Some(_) => {}
+                    None if v.get("arguments").is_some() => out.push(Found {
+                        start,
+                        end,
+                        body: Body::Bad("a call names no tool: it is {\"name\": …, \"arguments\": …}".to_string()),
+                    }),
+                    None => {}
                 }
+                i = end;
             }
-            Some(Err(e)) if e.is_eof() => {
+            Some(Err(e)) if e.is_eof() && ours(json) => {
                 out.push(Found { start, end: text.len(), body: Body::Open });
                 break;
             }
-            Some(Err(e)) => {
-                let end = text[start + OPEN.len()..].find(CLOSE).map_or(text.len(), |p| start + OPEN.len() + p + CLOSE.len());
+            Some(Err(e)) if ours(json) => {
+                // a broken call runs to the end of its line
+                let end = text[start..].find('\n').map_or(text.len(), |p| start + p);
                 out.push(Found { start, end, body: Body::Bad(format!("a call is not JSON: {e}")) });
-                i = end;
+                i = end.max(start + 1);
             }
-            None => break,
+            _ => i = start + 1,
         }
     }
     out
+}
+
+/// Every call of ours in `text`, in order. A call is a JSON object naming one of our
+/// tools; it ends at its closing brace. One written inside code (a fence, a backtick
+/// span) or inside thinking is a mention, not a call — whatever the form — and text
+/// before a stray `</think>` is thinking too: only the answer holds calls.
+pub fn scan(text: &str) -> Vec<Found> {
+    let found = candidates(text, crate::think::stray_end(text));
+    if found.is_empty() {
+        return found;
+    }
+    // each candidate filled with a mark, so a backtick inside its JSON opens no code span,
+    // then code and thinking blanked: a mark that survives is a call outside code
+    let mut fill = String::with_capacity(text.len());
+    let mut at = 0usize;
+    for f in &found {
+        fill.push_str(&text[at..f.start]);
+        fill.extend(text[f.start..f.end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }));
+        at = f.end;
+    }
+    fill.push_str(&text[at..]);
+    let masked = crate::tool_parse::markup::code_masked(&fill);
+    found.into_iter().filter(|f| masked.as_bytes().get(f.start) == Some(&b'x')).collect()
 }
 
 /// A piece of a stored text.

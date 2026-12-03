@@ -32,8 +32,8 @@ fn reflect_to(target: &str) -> String {
 fn the_hint_is_verbatim() {
     assert_eq!(
         HINT,
-        "The shape: <call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"},\
-         \"payload\":{\"type\":\"verb\",\"path\":\"a.md\",\"bytes\":\"document, escaped as a JSON string\"}}}</call>"
+        "The shape: {\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"},\
+         \"payload\":{\"type\":\"verb\",\"path\":\"a.md\",\"bytes\":\"document, escaped as a JSON string\"}}}"
     );
 }
 
@@ -41,12 +41,12 @@ fn the_hint_is_verbatim() {
 /// the block is what sat between the opener and the closer, whole and defanged.
 #[test]
 fn the_report_is_one_composed_sentence_and_the_block() {
-    let bad = bad_of("<call>{\"name\": \"send\", \"arguments\": {oops}</call>").expect("reported");
+    let bad = bad_of("{\"name\": \"send\", \"arguments\": {oops}").expect("reported");
     let (head, block) = bad.split_once("\n\nyour block:\n").expect("a block follows");
     assert!(head.starts_with("call NOT dispatched: a call is not JSON: "), "{head}");
     assert!(head.ends_with(&format!(". Nothing ran. {HINT}")), "{head}");
     assert!(block.contains("oops"), "{block}");
-    assert!(!block.contains("<call>") && !block.contains("</call>"), "neither delimiter is part of the block: {block}");
+    assert!(!block.contains("{\"name\"") && crate::tool_parse::calls_of(block).is_empty(), "the block is defanged: {block}");
 }
 
 /// PLAIN TEXT, not JSON — the model-harness path carries none in either direction, and a
