@@ -6,12 +6,10 @@
 //! `complete`, the verb that runs a pass, each one still absent is read from the
 //! API's model entry — `GET {models}/{model}`, `{models}` being the endpoint with its
 //! `/messages` replaced by `/models`: `context_window` from its `max_input_tokens`,
-//! WRITTEN BACK to the provider's record; `max_tokens` from the entry's `max_tokens`
-//! BOUNDED to [`default_max_tokens`] (260000, plus the record's `thinking_budget`,
-//! never above the entry's own maximum), for that pass, and kept in this process
-//! for the next pass on the same model.
+//! WRITTEN BACK to the provider's record; `max_tokens` is [`MAX_TOKENS`] (one million,
+//! not the entry's own maximum), for that pass, and kept in this process for the next
+//! pass on the same model.
 
-use fantastic_ai_core::constants::default_max_tokens;
 use fantastic_ai_core::credentials::KeySource;
 use fantastic_ai_core::helpers;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
@@ -30,6 +28,9 @@ fn read_budgets() -> &'static Mutex<HashMap<String, i64>> {
 
 /// The fields a record may leave to the API, in the order they are read.
 pub const INFERRED: [&str; 2] = ["max_tokens", "context_window"];
+
+/// The output budget a pass carries when the chat names no `max_tokens`: one million.
+pub const MAX_TOKENS: i64 = 1_000_000;
 /// The verbs that run a pass of the model — the ones the API is read for.
 /// Seconds to wait on the model entry.
 pub const READ_TIMEOUT: f64 = 30.0;
@@ -216,14 +217,8 @@ pub async fn read(
         let src = source(f);
         match entry.get(src).and_then(Value::as_i64).filter(|n| *n >= 1) {
             Some(n) if !entry[src].is_boolean() => {
-                // the entry's `max_tokens` is the model's MAXIMUM — what a record
-                // left out is bounded below it (#495)
-                let n = if f == "max_tokens" {
-                    let budget = rec.get("thinking_budget").and_then(Value::as_i64);
-                    default_max_tokens(budget, n)
-                } else {
-                    n
-                };
+                // a chat that names no `max_tokens` gets one million, not the entry's
+                let n = if f == "max_tokens" { MAX_TOKENS } else { n };
                 out.insert(f.to_string(), json!(n));
             }
             _ => {
