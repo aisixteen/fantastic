@@ -577,10 +577,12 @@ pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value]) -> Option<Stri
         let Some(text) = m.get("content").and_then(Value::as_str) else { continue };
         if native {
             let ours = crate::tool_parse::markup::scan(text)
-                .iter()
-                .any(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
-            if ours {
-                return Some(format!("{}: our call form in message {i}", decl.dialect.id));
+                .into_iter()
+                .find(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
+            if let Some(s) = ours {
+                let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
+                let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
+                return Some(format!("{}: our call form in message {i} ({role}): {shown}", decl.dialect.id));
             }
         } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
             let masked = crate::tool_parse::markup::code_masked(text);

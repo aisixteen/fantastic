@@ -257,7 +257,7 @@ fn pointed(text: &str, start: usize, end: usize, why: &str) -> Vec<String> {
 fn wrapped_report(d: &Dialect, text: &str, call: &Call, wrapper: &OpenTag) -> String {
     let mut out = pointed(text, wrapper.start, wrapper.end, REPORT_WRAPPED);
     out.extend(rewrite(d, call));
-    out.push(FORM.to_string());
+    out.push(crate::model_format::map::in_dialect(d, FORM));
     out.join("\n")
 }
 
@@ -279,7 +279,7 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
     if let Some(done) = written(d, &Call { name: "done".into(), arguments: Value::Object(Map::new()) }) {
         out.push(fill(REPORT_FINISHED, &[("done", done.as_str())]));
     }
-    out.push(FORM.to_string());
+    out.push(crate::model_format::map::in_dialect(d, FORM));
     Some((outer, out.join("\n")))
 }
 
@@ -311,7 +311,7 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
         let call = Call { name: name.to_string(), arguments: args };
         let mut lines = pointed(answer, m.start(), m.end(), REPORT_JSON);
         lines.extend(rewrite(d, &call));
-        lines.push(FORM.to_string());
+        lines.push(crate::model_format::map::in_dialect(d, FORM));
         out.push((m.start(), end, lines.join("\n")));
     }
     out.into_iter().map(|(a, _, r)| (a, r)).collect()
@@ -327,7 +327,7 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
         at = f.end;
         let mut lines = pointed(prose, f.start, f.end, REPORT_OTHER_FORM);
         lines.extend(rewrite(d, call));
-        lines.push(FORM.to_string());
+        lines.push(crate::model_format::map::in_dialect(d, FORM));
         reports.push(lines.join("\n"));
     }
     kept.push_str(&prose[at..]);
@@ -351,7 +351,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
                 covered.push((w.start, s.found.end));
                 let mut out = pointed(answer, w.start, w.end, REPORT_WRAPPED);
                 out.push(format!("also: the call inside does not parse — {fault}"));
-                out.push(FORM.to_string());
+                out.push(crate::model_format::map::in_dialect(d, FORM));
                 found.push((s.found.start, out.join("\n")));
             }
             _ => {}

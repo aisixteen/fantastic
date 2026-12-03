@@ -952,11 +952,7 @@ impl Accepting {
 /// its verdict as prose and ends with `done`. Python `_INQUIRY_HEAD`, verbatim
 /// (who asked, the pid).
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
-    format!(
-        "[inquiry from {asker} · re {pid} — do any work it needs, then answer with \
-         {{\"name\":\"inquiry_answer\",\"arguments\":{{\"answer\":\"…\"}}}} before done: nothing \
-         else counts as your answer]"
-    )
+    crate::model_format::texts::INQUIRY_HEAD.replace("{asker}", asker).replace("{pid}", pid)
 }
 
 /// Open an `inquiry`: render it as the text of the `send` that runs it.

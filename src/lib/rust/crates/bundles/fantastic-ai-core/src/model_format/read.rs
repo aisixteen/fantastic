@@ -42,10 +42,10 @@ pub(crate) struct Read {
 
 /// The `call NOT dispatched` report of a call that is not JSON, or not closed: `fault`,
 /// then `block`, WHOLE and defanged.
-fn malformed(fault: &str, block: &str) -> String {
+fn malformed(d: &Dialect, fault: &str, block: &str) -> String {
     crate::model_format::texts::REPORT_NOT_DISPATCHED
         .replace("{fault}", fault)
-        .replace("{hint}", HINT)
+        .replace("{hint}", &crate::model_format::map::in_dialect(d, HINT))
         .replace("{block}", &defang(fantastic_bundle::py_strip(block)))
 }
 
@@ -81,7 +81,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     let mut blocks: Vec<String> = Vec::new();
     for s in scanned.iter().filter(|s| s.wrapper.is_none()) {
         match &s.found.body {
-            Body::Bad(fault) => blocks.push(malformed(fault, &raw[s.found.start..s.found.end])),
+            Body::Bad(fault) => blocks.push(malformed(d, fault, &raw[s.found.start..s.found.end])),
             Body::Call(c) => {
                 if let Err(fault) = tool_call(c) {
                     blocks.push(fault);
@@ -167,7 +167,7 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         (None, Ok((prose, calls))) => (prose, calls, None),
         (None, Err(fault)) => {
             let text = stored(head, &answer, &[]);
-            return Read { text, bad: Some(malformed(&fault, &answer)), open: false, cut: false };
+            return Read { text, bad: Some(malformed(d, &fault, &answer)), open: false, cut: false };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);

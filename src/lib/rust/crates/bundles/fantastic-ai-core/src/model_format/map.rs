@@ -184,6 +184,17 @@ fn shown_as(decl: &Decl, text: &str) -> String {
     })
 }
 
+/// A text WE write that shows a call (a report's form, its hint), in the dialect `d`. A
+/// refusal is recorded as the pass's fault, as for any render (no fallback).
+pub(crate) fn in_dialect(d: &crate::dialect::Dialect, text: &str) -> String {
+    d.render_text(text).unwrap_or_else(|e| {
+        RENDER_FAULT.with(|f| {
+            f.borrow_mut().get_or_insert_with(|| format!("{}: {e}", d.id));
+        });
+        text.to_string()
+    })
+}
+
 /// The pieces' skeleton: their stored texts and tag lines, a blank line between.
 #[must_use]
 pub(crate) fn skeleton(pieces: &[Piece]) -> String {

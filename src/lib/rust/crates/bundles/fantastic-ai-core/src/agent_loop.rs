@@ -834,6 +834,15 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         rec.cur().decl,
         crate::model_format::read::at_bound(report.stop_reason.as_deref()),
     );
+    // a report written for the model (its form, its hint) that its call form refused: the
+    // pass fails, nothing more is sent (no fallback, owner 2026-12-03)
+    if let Some(fault) = crate::model_format::map::take_render_fault() {
+        let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
+        let f = abort_parts(&rec.parts, e).await;
+        drop(rec.view.take());
+        let PassRec { run, .. } = *rec;
+        return failed(run, f).await;
+    }
     let attempt = rec.attempt;
     if attempt == 1 {
         rec.window = Window::of(&report);

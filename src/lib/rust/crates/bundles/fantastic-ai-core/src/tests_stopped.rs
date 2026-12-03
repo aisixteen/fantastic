@@ -363,7 +363,7 @@ async fn model_stop_fails_chain() {
         vec![pass(crate::tests::qwen_text(&stop_call(why))), pass(DONE)],
     )
     .await;
-    assert_eq!(out.passes, 1, "no retry, no nudge");
+    assert_eq!(out.passes, 1, "no retry, no nudge: {:?} row={:?}", out.status, out.row);
     assert_eq!(out.row, stop_call(why));
     let st = &out.status;
     assert_eq!(st["phase"], json!("failed"), "{st}");
