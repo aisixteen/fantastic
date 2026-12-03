@@ -104,6 +104,16 @@ fn call_json_end(text: &str, at: usize) -> Option<usize> {
     }
 }
 
+/// The native dialects' call blocks (opener, closer): a `</think>` inside one is a value's
+/// text, never a thought's end.
+const NATIVE_BLOCKS: [(&str, &str); 5] = [
+    ("<tool_call>", "</tool_call>"),
+    ("<minimax:tool_call>", "</minimax:tool_call>"),
+    ("<|tool_call>", "<tool_call|>"),
+    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
+    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
+];
+
 /// Where the answer may start: just past the LAST stray `</think>` — a closer no
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
@@ -115,6 +125,22 @@ pub(crate) fn stray_end(text: &str) -> usize {
         let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
         // a call's JSON may hold a `</think>` (a file's text): it is not a closer
         let marker = open.into_iter().chain(close).min();
+        // a native call block (a dialect's own markup) is skipped whole the same way
+        let native = NATIVE_BLOCKS
+            .iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
+            .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
+            .min_by_key(|(k, _, _)| *k);
+        let ours = text[i..].find(crate::dialect::OPEN).map(|r| i + r).filter(|k| marker.is_none_or(|m| *k < m));
+        if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
+            match text[k + olen..].find(closer) {
+                Some(r) => {
+                    i = k + olen + r + closer.len();
+                    continue;
+                }
+                None => return start,
+            }
+        }
         if let Some(k) = text[i..].find(crate::dialect::OPEN).map(|r| i + r).filter(|k| marker.is_none_or(|m| *k < m)) {
             match call_json_end(text, k) {
                 Some(e) => {
@@ -430,6 +456,16 @@ mod tests {
         assert_eq!(without_thinking("<think>all of it</think>"), "");
         // No markers at all — verbatim (modulo the surrounding trim).
         assert_eq!(without_thinking("  plain answer  "), "plain answer");
+    }
+
+    #[test]
+    fn a_native_call_block_holds_a_think_closer_as_text() {
+        // a `</think>` inside a native call's value is the value's text, not a thought's end
+        let t = "<think>plan</think>do it <tool_call>{\"name\":\"send\",\"arguments\":{\"payload\":\"a </think> b\"}}</tool_call>";
+        assert_eq!(without_thinking(t), &t["<think>plan</think>".len()..]);
+        assert_eq!(thinking_fields(t)["thinking"], "plan");
+        let g = "<|tool_call>call:x{v:\"</think>\"}<tool_call|>";
+        assert_eq!(without_thinking(g), g);
     }
 
     #[test]
