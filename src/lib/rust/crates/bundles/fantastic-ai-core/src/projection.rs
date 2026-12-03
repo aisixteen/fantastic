@@ -638,11 +638,11 @@ mod tests {
 
     #[test]
     fn the_reaction_reader_sees_what_dispatch_saw() {
-        // AN UNTERMINATED ENVELOPE IS NOT A CALL: dispatch
+        // A CALL CUT INSIDE ITS JSON IS NOT A CALL: dispatch
         // skips it, and the reaction reader must see the same thing dispatch saw.
         let rows = [
             message(
-                r#"{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}}"#,
+                r#"{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}"#,
             ),
             message(
                 r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"write","path":"facts.md","bytes":"x"}}}"#,

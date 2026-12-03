@@ -397,7 +397,12 @@ pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
             *at = e;
         }
     };
-    for f in scan(text) {
+    // only calls at the top level: one inside a tag (a native `<tool_call>{…}`) is not ours
+    for s in crate::tool_parse::markup::scan(text) {
+        if s.wrapper.is_some() {
+            continue;
+        }
+        let f = s.found;
         let Body::Call(c) = f.body else { continue };
         match run.as_mut() {
             Some((_, e, calls)) if text[*e..f.start].trim().is_empty() => {

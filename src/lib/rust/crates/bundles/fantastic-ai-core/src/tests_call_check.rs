@@ -91,9 +91,9 @@ fn the_rewrite_is_in_the_models_own_dialect() {
 }
 
 #[test]
-fn a_bare_json_call_is_reported_with_the_form_to_write() {
+fn a_json_call_in_another_shape_is_reported_with_the_form_to_write() {
     let r = &check_ours(
-        "{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"files\"}, \"payload\": {\"type\": \"list\", \"path\": \".\"}}}",
+        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"files\"}, \"payload\": {\"type\": \"list\", \"path\": \".\"}}}",
         0,
     )[0];
     assert!(r.contains(REPORT_JSON), "{r}");
@@ -146,7 +146,7 @@ fn the_report_says_the_other_calls_ran() {
 
 #[test]
 fn reports_are_capped() {
-    let answer = (0..5).map(|i| format!("{{\"name\":\"done\",\"arguments\":{{\"n\":{i}}}}}")).collect::<Vec<_>>().join("\n");
+    let answer = (0..5).map(|i| format!("{{\"tool\":\"done\",\"parameters\":{{\"n\":{i}}}}}")).collect::<Vec<_>>().join("\n");
     let reports = check_ours(&answer, 0);
     assert_eq!(reports.len(), MAX_REPORTS);
     assert!(reports[MAX_REPORTS - 1].ends_with("(2 more malformed calls not shown.)"));
@@ -154,7 +154,7 @@ fn reports_are_capped() {
 
 #[test]
 fn a_long_line_is_windowed_and_the_caret_follows() {
-    let answer = format!("{}{{\"name\":\"done\",\"arguments\":{{}}}}", "x".repeat(100));
+    let answer = format!("{}{{\"tool\":\"done\",\"parameters\":{{}}}}", "x".repeat(100));
     let r = &check_ours(&answer, 0)[0];
     let lines: Vec<&str> = r.split('\n').collect();
     let (quoted, caret) = (lines[1], lines[2]);
@@ -167,7 +167,7 @@ fn a_long_line_is_windowed_and_the_caret_follows() {
 #[test]
 fn a_multibyte_line_keeps_the_caret_under_the_token() {
     // byte offsets differ from char columns here; the report counts chars
-    let r = &check_ours("é→ {\"name\":\"done\",\"arguments\":{}}", 0)[0];
+    let r = &check_ours("é→ {\"tool\":\"done\",\"parameters\":{}}", 0)[0];
     assert!(r.starts_with("[malformed call — nothing ran] line 1, col 4:\n  é→ "), "{r}");
     assert!(r.contains("\n     ^~~~~"), "{r}");
 }
@@ -286,8 +286,8 @@ fn a_wrapped_exec_call_that_stashes_is_not_rewritten_ready_to_run() {
 
 /// #255: an exec call with rm -rf is shown without its command, also from a bare JSON call.
 #[test]
-fn a_bare_json_exec_call_with_rm_rf_is_shown_without_its_command() {
-    let answer = "{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"exec\"}, \"payload\": {\"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}}";
+fn a_json_exec_call_in_another_shape_with_rm_rf_is_shown_without_its_command() {
+    let answer = "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"exec\"}, \"payload\": {\"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}}";
     let r = &check_ours(answer, 0)[0];
     assert!(r.contains("careful: this command runs `rm -rf`,"), "{r}");
     let form = r.split_once("write it as:\n").unwrap().1;

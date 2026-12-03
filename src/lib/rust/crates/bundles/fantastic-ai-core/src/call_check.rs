@@ -285,7 +285,8 @@ fn skeleton() -> Value {
 /// The JSON objects that name a tool, outside every call of the answer: `(start, end, report)`.
 fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize, String)> {
     let found: Vec<dialect::Found> = dialect::scan(answer);
-    let masked = blank_found(answer, &found);
+    // our calls are blanked, and so is code: a JSON object written in code is shown, not run
+    let masked = crate::tool_parse::markup::code_masked(&blank_found(answer, &found));
     let inside = |at: usize| covered.iter().any(|(a, b)| at >= *a && at < *b);
     let mut out: Vec<(usize, usize, String)> = Vec::new();
     let mut at = 0usize;

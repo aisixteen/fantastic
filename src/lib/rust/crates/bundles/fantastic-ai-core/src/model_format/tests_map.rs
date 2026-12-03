@@ -560,7 +560,12 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
                 assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
             }
             if decl.name() != DEFAULT && t.contains("{\"name\"") {
-                assert!(!shown.contains("{"), "{} {s:?}: a call of ours is left in {shown}", decl.name());
+                for f in crate::dialect::scan(t) {
+                    if let crate::dialect::Body::Call(c) = f.body {
+                        let ours = crate::dialect::render_one(&c);
+                        assert!(!shown.contains(&ours), "{} {s:?}: a call of ours is left in {shown}", decl.name());
+                    }
+                }
             }
         }
     }

@@ -1176,7 +1176,9 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
         now.iter().any(|m| m["content"]
             .as_str()
             .is_some_and(|c| c.contains(&crate::tests::qwen_text(&format!("ok\n{DONE}"))))),
-        "{way}: the stored calls in the qwen form"
+        "{way}: the stored calls in the qwen form: want {:?} in {:?}",
+        crate::tests::qwen_text(&format!("ok\n{DONE}")),
+        now.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>()
     );
     s.stop();
 }

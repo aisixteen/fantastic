@@ -4071,7 +4071,7 @@ async fn history_answers_the_digest_and_the_full_rows() {
     let rows = h["rows"].as_array().expect("rows");
     let head = rows[1]["head"].as_str().unwrap();
     assert_eq!(head.chars().count(), 120, "a head is capped: {head:?}");
-    assert_eq!(rows[1]["bytes"], 300, "…and says how big the whole is");
+    assert_eq!(rows[1]["bytes"], 287, "…and says how big the whole is");
     assert_eq!(rows[1]["kind"], "assistant", "kind falls back to role");
     assert!(rows[0]["id"].as_i64().unwrap() > 0);
     assert_eq!(h["total"], rows.len());

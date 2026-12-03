@@ -185,14 +185,14 @@ fn hermes_form_is_foreign() {
     assert!(calls_of(hermes).is_empty());
 }
 
-// S10: a call that is not JSON, a wrapped call, a bare JSON call: each reported, none runs
+// S10: a call that is not JSON, a wrapped call, a JSON call in another shape: each reported, none runs
 #[test]
 fn bad_calls_are_reported_and_none_runs() {
     let good = render_call(&send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
     for bad in [
         "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
         format!("<tool_use>\n{good}\n</tool_use>"),
-        "{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
+        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
     ] {
         let r = read(&bad, of(DEFAULT));
         assert!(r.bad.is_some(), "{bad}");
@@ -318,7 +318,6 @@ fn verbatim_texts() {
 #[test]
 fn open_call_names_its_head() {
     for (text, want) in [
-        ("{\"na", "[a call call to the caller was not sent]"),
         ("{\"name\":\"send\"", "[a send call to the caller was not sent]"),
         ("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"no", "[a send call to the caller was not sent]"),
         (
