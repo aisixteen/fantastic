@@ -276,7 +276,9 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
     out.extend(rewrite(d, &Call { name: "send".into(), arguments: skeleton() }));
     // The done path stays open: a finished answer that only wrote a wrapper still ends
     // the chain, as the no-call reminder says.
-    out.push(fill(REPORT_FINISHED, &[("done", written(d, &Call { name: "done".into(), arguments: Value::Object(Map::new()) }).as_str())]));
+    if let Some(done) = written(d, &Call { name: "done".into(), arguments: Value::Object(Map::new()) }) {
+        out.push(fill(REPORT_FINISHED, &[("done", done.as_str())]));
+    }
     out.push(FORM.to_string());
     Some((outer, out.join("\n")))
 }

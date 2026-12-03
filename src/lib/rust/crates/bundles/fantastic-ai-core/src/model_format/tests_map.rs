@@ -595,3 +595,23 @@ async fn a_first_row_with_no_ts_shows_no_date_never_the_clocks() {
         assert!(!block.contains("This thread began on "), "{block}");
     }
 }
+
+/// ONE CALL FORM PER CONTEXT (owner, 2026-12-03): a mapped context holding a call of ours,
+/// or an unmapped one whose own rows hold a native block, is a fault; clean ones pass.
+#[test]
+fn a_context_never_mixes_call_forms() {
+    use serde_json::json;
+    let done = "{\"name\":\"done\",\"arguments\":{}}";
+    let qwen = super::of("qwen3");
+    let native = qwen.dialect.render_text(&format!("ok\n{done}")).expect("renders");
+    let clean = [json!({"role": "system", "content": "SYS"}), json!({"role": "assistant", "content": native})];
+    assert_eq!(super::pass::mixed_forms(qwen, &clean), None);
+    let mixed = [json!({"role": "assistant", "content": format!("ok\n{done}")})];
+    assert!(super::pass::mixed_forms(qwen, &mixed).is_some(), "our form in a mapped context");
+    let quoted = [json!({"role": "assistant", "content": format!("like `{done}`")})];
+    assert_eq!(super::pass::mixed_forms(qwen, &quoted), None, "a call in code is a mention");
+    let ours = super::of(DEFAULT);
+    assert_eq!(super::pass::mixed_forms(ours, &[json!({"role": "assistant", "content": format!("ok\n{done}")})]), None);
+    let foreign = [json!({"role": "assistant", "content": "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>"})];
+    assert!(super::pass::mixed_forms(ours, &foreign).is_some(), "a native block in an unmapped context");
+}
