@@ -3682,6 +3682,53 @@ async fn a_message_that_lands_during_a_pass_is_read_by_the_next_pass() {
     assert!(a.request(1).contains("two"), "{}", a.request(1));
 }
 
+/// STRICT SENT ORDER (owner, 2026-12-03): messages that arrive while a pass works (here,
+/// during its re-ask) were in no request of that pass. The next pass's request is the last
+/// request of the pass, then its answer, then what arrived: it extends the cached prefix
+/// byte for byte (the arrivals' ids are older than the pass's rows).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_request_extends_the_last_one_when_messages_arrive_mid_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "sentorder").await;
+    let s = script(
+        &backend,
+        vec![
+            pass("just prose, no call"),
+            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"{"name":"done","arguments":{}}"#),
+        ],
+        Duration::ZERO,
+    );
+    let gate = s.hold_next();
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "one", "client_id": "o"}))])
+        .await;
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    for text in ["arrival-two-x", "arrival-three-x"] {
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": text, "client_id": "t"}))])
+            .await
+            .remove(0)
+            .result;
+        assert_eq!(r["accepted"], json!(true), "{r}");
+    }
+    gate.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 3, "the prose re-asked, then one more pass for the two");
+    let reask = s.request_messages(1);
+    let next = s.request_messages(2);
+    assert!(next.len() > reask.len() + 1, "{next:#?}");
+    // `cache_mark` is the provider's breakpoint flag: it moves to the newest message
+    let bare = |v: &[Value]| -> Vec<Value> {
+        v.iter().map(|m| { let mut m = m.clone(); if let Some(o) = m.as_object_mut() { o.remove("cache_mark"); } m }).collect()
+    };
+    let (reask, next) = (bare(&reask), bare(&next));
+    assert_eq!(next[..reask.len()], reask[..], "the next request extends the re-ask byte for byte");
+    assert_eq!(next[reask.len()]["role"], json!("assistant"), "then the pass's answer: {next:#?}");
+    let after = serde_json::to_string(&next[reask.len() + 1..]).unwrap();
+    assert!(after.contains("arrival-two-x") && after.contains("arrival-three-x"), "then what arrived: {after}");
+    assert!(after.contains("2 message(s) arrived while you were working"), "and the wake notice: {after}");
+    assert!(!serde_json::to_string(&reask).unwrap().contains("arrival-"), "no request of the pass held them");
+}
+
 /// THE COALESCED WAKE (#795): three messages that land during a pass are read by ONE
 /// next pass, all three in its view, after a notice that they arrived meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

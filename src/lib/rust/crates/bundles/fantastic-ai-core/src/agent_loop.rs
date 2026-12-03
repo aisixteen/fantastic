@@ -222,8 +222,9 @@ fn observed(run: &mut Run, how: Result<Generation, GenFailure>) -> bool {
 }
 
 /// THE WAKE NOTICE: the messages a pass reads arrived while the previous pass was
-/// working, so its answer row lies after them; the notice is the request's last
-/// message. No imperative: the model decides what to answer.
+/// working; they follow its answer (the sent order, [`crate::memory::sent_order`]), and
+/// the notice is the request's last message, after them. No imperative: the model decides
+/// what to answer.
 fn arrived_notice(n: usize) -> String {
     format!("[{n} message(s) arrived while you were working — they are above.]")
 }
@@ -281,16 +282,20 @@ struct Begin {
 }
 
 impl Begin {
-    /// The history read: a tail after the last answer row gets the wake notice after
-    /// that row (a step), then the run is built.
+    /// The history read: a tail that arrived while the previous pass worked (stored before
+    /// its answer row; in the sent order it follows that answer) gets the wake notice after
+    /// it (a step), then the run is built.
     async fn read(self, rows: crate::memory::MemResult<Vec<Value>>) {
-        let last_role = rows.as_ref().ok().and_then(|rows| {
-            rows.last()
-                .and_then(|r| r.get("role"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
+        let answered = rows.as_ref().ok().and_then(|rows| {
+            rows.iter()
+                .rev()
+                .find(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))
+                .and_then(|r| r.get("id"))
+                .and_then(Value::as_i64)
         });
-        if last_role.as_deref() != Some("assistant") || self.tail.is_empty() {
+        let first = self.tail.iter().map(|a| a.row_id).min();
+        let meanwhile = matches!((answered, first), (Some(a), Some(f)) if f < a);
+        if !meanwhile {
             return self.run().await;
         }
         let text = arrived_notice(self.tail.len());
