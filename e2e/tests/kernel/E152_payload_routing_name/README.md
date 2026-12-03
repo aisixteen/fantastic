@@ -11,4 +11,4 @@ agent's id), and `id` is also a routing name (the call's label).
   `tests.rs` `a_routing_name_in_the_payload_of_a_routed_call_is_delivered` and
   `an_inline_send_is_refused_and_nothing_reaches_the_target`.)
 
-Run (when the owner runs e2e): `--only-free --id payload_routing_name`.
+Run (when the owner runs e2e): `--no-model --id payload_routing_name`.

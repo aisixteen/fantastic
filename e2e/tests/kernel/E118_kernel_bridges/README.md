@@ -27,5 +27,5 @@ frame; sealing the serving connector (`ingress_rule: deny_ingress`) refuses the
 tunneled call `unauthorized` live, and reopening serves again.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id kernel_bridges
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id kernel_bridges
 ```

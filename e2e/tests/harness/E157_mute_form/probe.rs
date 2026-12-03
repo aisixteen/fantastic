@@ -92,7 +92,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         Some(t) => {
             let exe = std::env::current_exe()?;
             let mut cmd = tokio::process::Command::new(&exe);
-            cmd.args(["--only-free", "--id", &t.id]).env_remove("RUNTIME").kill_on_drop(true);
+            cmd.args(["--no-model", "--id", &t.id]).env_remove("RUNTIME").kill_on_drop(true);
             let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
                 .await
                 .map_err(|_| "the launcher child did not finish in 120 s")??;

@@ -19,4 +19,4 @@ the tree state is in the `fantastic` product, not the packaged kernel host: its 
   "LINE-…"`.
 - F2: the fold's title is a line the chat published.
 
-Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id line_summary_fold --lanes 999`.
+Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id line_summary_fold --lanes 999`.

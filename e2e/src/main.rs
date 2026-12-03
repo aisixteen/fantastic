@@ -1,6 +1,6 @@
 //! `fantastic-e2e` — THE LAUNCHER, and every Rust probe compiled in.
 //!
-//!     cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --group kernel --lanes 999
+//!     cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --group kernel --lanes 999
 //!
 //! `fantastic-e2e probe <test dir>` (in [`fantastic_e2e::runner::entry`]) runs ONE probe in this process (what the
 //! launcher spawns per test, in its own process group, its output the test's log).

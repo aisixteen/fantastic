@@ -22,5 +22,5 @@ What it proves (details in `probe.rs`'s doc comment):
   disk holds exactly them; `read` refuses a binary file.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id file_clamp --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id file_clamp --lanes 999
 ```

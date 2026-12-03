@@ -15,7 +15,7 @@ with `src/tui/e2e/wipe.sh`.
     cd src/lib/python && export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
       BACKEND=vllm VLLM_ENDPOINT=… FANTASTIC_AI_MODEL=… VLLM_KV_SLOTS=… VLLM_KV_OVERFLOW=… \
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --lanes 2        # live (+ --free for all)
-      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --only-free --lanes 2   # scripted only
+      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --no-model --lanes 2   # scripted only
 
 | id | capability | inferred from | kind |
 |---|---|---|---|

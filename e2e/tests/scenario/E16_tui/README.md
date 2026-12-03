@@ -5,8 +5,8 @@ the shell's own rig (`src/tui/e2e/screenshot.rs`), which renders the screen
 through vt100 into text frames. No model.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id tui --lanes 999
-FANTASTIC_BIN=/path/to/fantastic FANTASTIC_TUI_RIG=/path/to/screenshot cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id tui
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id tui --lanes 999
+FANTASTIC_BIN=/path/to/fantastic FANTASTIC_TUI_RIG=/path/to/screenshot cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id tui
 ```
 
 | run | proves |

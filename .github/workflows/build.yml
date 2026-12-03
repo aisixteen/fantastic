@@ -7,7 +7,7 @@
 #              the tagged commit), and per OS the kernels and rig the e2e runs
 #              (`e2e-<os>`)
 #              and the desktop app per OS (`app-<triple>`, built from those CLIs)
-#   e2e        the model-free e2e (`fantastic-e2e --only-free`) on EXACTLY the
+#   e2e        the model-free e2e (`fantastic-e2e --no-model`) on EXACTLY the
 #              binaries this run built (`E2E_ARTIFACTS`) — the e2e runs what
 #              ships — each OS's suite as three parallel jobs (`--shard i/3`).
 #              Its own call may come after the `binaries` call and the units
@@ -619,7 +619,7 @@ jobs:
           E2E_TUI_FRAMES: ${{ github.workspace }}/e2e/runs/tui-frames
           E2E_ARTIFACTS: ${{ github.workspace }}/dist/e2e
           E2E_PROFILE: ${{ inputs.profile }}
-        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --only-free --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3
+        run: cargo run --manifest-path e2e/Cargo.toml --locked --quiet -- --no-model --lanes ${{ matrix.lanes }} --shard ${{ matrix.shard }}/3
       - name: the failures' logs, here
         if: failure()
         run: |

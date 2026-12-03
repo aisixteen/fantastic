@@ -11,5 +11,5 @@ Lines: the provider holds `memory: {call: [*]}`, the chat `memory` and
 `{call: [complete, watch, capabilities]}` on its provider, in their own `can`.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id transport_retries --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id transport_retries --lanes 999
 ```

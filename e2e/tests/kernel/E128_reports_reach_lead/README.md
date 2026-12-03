@@ -20,6 +20,6 @@ ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id reports_reach_lead --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id reports_reach_lead --lanes 999
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E128_reports_reach_lead
 ```

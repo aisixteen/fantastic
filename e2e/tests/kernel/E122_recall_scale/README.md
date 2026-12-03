@@ -26,6 +26,6 @@ printed whether the bound holds or not.
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id recall_scale --lanes 1
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id recall_scale --lanes 1
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E122_recall_scale
 ```

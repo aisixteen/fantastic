@@ -23,6 +23,6 @@ The parity `bundle_verbs` / `wire` families cover the verbs' replies and one fir
 this covers the bound and the restart.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id scheduler_restart --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id scheduler_restart --lanes 999
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E112_scheduler_restart
 ```

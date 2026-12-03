@@ -144,7 +144,7 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 ## The launcher
 
 - Flags: `--lanes` (`LANES`, else 6), `--group`, `--id` (the full id `<id>:<rt>`, the stem `<id>`, or the bare name),
-  `--runtime`, `--exclude-runtime`, `--free`, `--only-free`, `--shard i/n`, `--list`,
+  `--runtime`, `--exclude-runtime`, `--free`, `--no-model`, `--shard i/n`, `--list`,
   `--order long|short`, `--dry-run`. A shard that selects nothing says
   `shard selects nothing` and returns 0; an empty selection without a shard is refused.
 - Scheduling:

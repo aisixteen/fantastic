@@ -27,6 +27,6 @@ A thought shows in the next request as its autofold marker (`<thought id="N" tok
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id scripted_ai --lanes 3
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id scripted_ai --lanes 3
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E119_scripted_ai
 ```

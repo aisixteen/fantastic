@@ -6,9 +6,9 @@ and no Claude Code: a human plugs the binary into their own client with
 
 ```sh
 # free: no BACKEND needed
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id mcp --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id mcp --lanes 999
 # against any binary
-FANTASTIC_BIN=/path/to/fantastic cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id mcp
+FANTASTIC_BIN=/path/to/fantastic cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id mcp
 ```
 
 ## What it proves

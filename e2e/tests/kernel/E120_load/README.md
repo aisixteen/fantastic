@@ -15,5 +15,5 @@ Every number is printed (`NUMBERS <runtime>: {...}`); the bounds in `probe.rs`
 
 ```sh
 cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id kernel_load --lanes 1
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id kernel_load --lanes 1
 ```

@@ -19,5 +19,5 @@ name about one run in twenty, so a model that wrote nothing passed. A document i
 lines say (`scenario::doc_text`).
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id ai_drive
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id ai_drive
 ```
