@@ -1276,12 +1276,14 @@ const SEEDS: std::ops::Range<u64> = 0x0766_0000..0x0766_0000 + 2000;
 /// Every registered adapter, 2 000 seeded histories: each message rendered twice is
 /// byte-equal; the reader over a rendered answer gives back its internal text, in one
 /// delta and split at seeded offsets. A failing seed is printed.
-#[test]
-fn property_render_and_round_trip() {
+fn property_render_and_round_trip(only: &str) {
     for seed in SEEDS {
         let mut g = Seeded::new(seed);
         let History(msgs) = g.history();
         for (r, reader) in adapters() {
+            if r.name() != only {
+                continue;
+            }
             for (i, (role, text)) in msgs.iter().enumerate() {
                 let once = r.render(text);
                 assert_eq!(
@@ -1322,13 +1324,15 @@ fn as_view(h: &History) -> Vec<Value> {
 // D8
 /// The D7 histories through the cache, cold, warm, after an eviction and after an epoch
 /// reset: every view is byte-equal to the uncached render.
-#[test]
-fn property_cache_equals_plain() {
+fn property_cache_equals_plain(only: &str) {
     let other: super::cache::Hash = [3; 32];
     for seed in SEEDS {
         let mut g = Seeded::new(seed);
         let m = as_view(&g.history());
         for (r, _) in adapters() {
+            if r.name() != only {
+                continue;
+            }
             let want = plain(&r, &m);
             let c = <RenderCache>::new();
             let passes = [
@@ -1661,3 +1665,25 @@ async fn dst_rows_keep_own_offset() {
         );
     }
 }
+
+/// D7 and D8 ONE TEST PER DIALECT, so cargo runs them side by side.
+macro_rules! per_dialect {
+    ($($id:ident),* $(,)?) => {
+        mod property_render_and_round_trip {
+            $(#[test] fn $id() { super::property_render_and_round_trip(stringify!($id)); })*
+        }
+        mod property_cache_equals_plain {
+            $(#[test] fn $id() { super::property_cache_equals_plain(stringify!($id)); })*
+        }
+        /// Every declared dialect has its pair of property tests.
+        #[test]
+        fn property_tests_cover_every_dialect() {
+            let mut listed = vec![$(stringify!($id)),*];
+            let mut declared = crate::dialect::ids();
+            listed.sort_unstable();
+            declared.sort_unstable();
+            assert_eq!(listed, declared);
+        }
+    };
+}
+per_dialect!(json, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);

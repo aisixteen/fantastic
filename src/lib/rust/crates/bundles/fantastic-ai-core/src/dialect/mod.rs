@@ -592,23 +592,23 @@ fn marker_starts(marker: &MarkerFn, text: &str) -> Vec<usize> {
 
 fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str) -> Dialect {
     let env = env_for(template);
-    // FIXED PER DIALECT, computed once: the generation prompt, the end-of-turn suffix, and
-    // the shape of an assistant turn this template accepts (calls as objects or as JSON
-    // strings, empty or blank content) — remembered from the first call set it took
+    // FIXED PER DIALECT, computed once, exactly (no guess): a template only appends, so
+    // `[user]` written alone is a prefix of `[user, assistant]`; a plain answer written after
+    // it gives the assistant turn's HEADER (before its text) and END (after it). Any template
+    // that breaks this is a fault of the dialect, never a stand-in.
     let tl = json!(tools());
     let user = json!({"role": "user", "content": "go"});
     let go = move |env: &Environment<'static>, msgs: Value, gen: bool| -> Result<String, Error> {
         env.get_template("chat")?.render(context! { messages => mj(&msgs), tools => mj(&tl), add_generation_prompt => gen })
     };
-    // a template that cannot write its own generation prompt or a plain answer is broken:
-    // every render of the dialect is then that fault (no empty stand-in)
     const MARK: &str = "\u{2063}MARK\u{2063}";
-    let fixed: Result<(String, String), String> = (|| {
-        let pre = go(&env, json!([user.clone()]), true).map_err(|e| format!("{id}: the generation prompt: {e}"))?;
+    let fixed: Result<(String, String, String), String> = (|| {
+        let lead = go(&env, json!([user.clone()]), false).map_err(|e| format!("{id}: the user turn: {e}"))?;
         let plain = go(&env, json!([user.clone(), {"role": "assistant", "content": MARK}]), false)
             .map_err(|e| format!("{id}: a plain answer: {e}"))?;
-        let eot = plain.split_once(MARK).map(|(_, e)| e.to_string()).ok_or_else(|| format!("{id}: a plain answer loses its text"))?;
-        Ok((pre, eot))
+        let turn = plain.strip_prefix(lead.as_str()).ok_or_else(|| format!("{id}: the user turn is not a prefix of the conversation"))?;
+        let (head, end) = turn.split_once(MARK).ok_or_else(|| format!("{id}: a plain answer loses its text"))?;
+        Ok((lead, head.to_string(), end.to_string()))
     })();
     // the shapes of an assistant turn, tried in this fixed order (templates differ): the
     // first one a template takes is the render — a pure function of the calls
@@ -618,7 +618,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     let cache: std::sync::Mutex<(std::collections::HashMap<String, String>, usize)> = std::sync::Mutex::new((std::collections::HashMap::new(), 0));
     const CACHE_BYTES: usize = 32 << 20;
     let render = move |calls: &[Call]| -> Result<String, String> {
-        let (pre, eot) = fixed.as_ref().map_err(Clone::clone)?;
+        let (lead, head, end) = fixed.as_ref().map_err(Clone::clone)?;
         let key = serde_json::to_string(&calls.iter().map(|c| (&c.name, &c.arguments)).collect::<Vec<_>>()).unwrap_or_default();
         if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
             return Ok(hit.clone());
@@ -638,18 +638,13 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             }
         }
         let full = full.map_err(|_| format!("{id}: the template refuses these calls"))?;
-        let seg = full.strip_prefix(pre.as_str()).ok_or_else(|| format!("{id}: the rendered turn does not start with the generation prompt"))?;
-        let calls_text = seg.strip_suffix(eot.as_str()).unwrap_or(seg).trim();
-        // a template whose generation prompt opens a thought closes it before the calls
-        // (`</think>`, sometimes after text of the prompt): that is the prompt's thought, not
-        // part of the calls — left in, the prose written before them would read back as
-        // thinking
-        let mut out = calls_text;
+        // the calls' text: the turn past the user turn and the assistant header, before its end
+        let turn = full.strip_prefix(lead.as_str()).ok_or_else(|| format!("{id}: the user turn is not a prefix of the call turn"))?;
+        let body = turn.strip_prefix(head.as_str()).ok_or_else(|| format!("{id}: a call turn opens unlike a plain turn"))?;
+        let body = body.strip_suffix(end.as_str()).ok_or_else(|| format!("{id}: a call turn ends unlike a plain turn"))?;
+        // an empty thought the template writes before the calls (`<think></think>`) is no part of them
+        let mut out = body.trim();
         for (open, close) in THOUGHT_TAGS {
-            if pre.contains(open) {
-                out = out.split_once(close).map_or(out, |(_, rest)| rest.trim_start());
-            }
-            // an empty thought a template writes before the calls (`<think></think>`) is no part of them
             out = out.strip_prefix(open).and_then(|r| r.trim_start().strip_prefix(close)).map_or(out, str::trim_start);
         }
         let out = out.to_string();

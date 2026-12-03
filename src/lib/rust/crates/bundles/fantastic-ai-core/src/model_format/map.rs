@@ -602,7 +602,7 @@ pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) 
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role == "assistant")),
+        Body::Pieces(p) => Value::String(row_as(decl, own, p, shown.role != "user")),
         Body::System(p) => Value::String(system(decl, p)),
         Body::Raw(v) => v.clone(),
     }
