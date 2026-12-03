@@ -50,6 +50,7 @@ fn malformed(fault: &str, block: &str) -> String {
 }
 
 /// Read the finished answer `raw` for a pass of `decl`.
+#[cfg(test)]
 pub(crate) fn read(raw: &str, decl: &Decl) -> Read {
     read_at(raw, decl, false)
 }

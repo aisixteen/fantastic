@@ -1125,6 +1125,8 @@ async fn stored(rec: Box<PassRec>, done: Answered) {
 /// The trace rows are written: the pass ends, and its calls go out.
 async fn traced(rec: Box<PassRec>, done: Answered) {
     let Answered { last_text, message_id, cut, short } = done;
+    #[cfg(not(test))]
+    let _ = short;
     // a driven pass (tests) is told, and its answer is not routed
     #[cfg(test)]
     let rec = {
