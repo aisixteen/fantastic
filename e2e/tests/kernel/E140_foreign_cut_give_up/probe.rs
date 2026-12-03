@@ -7,7 +7,7 @@
 //! `web_rest`.
 //!
 //!   A. the BOSS asks the AI (`inquiry`); the model writes a foreign call tag
-//!      (a `<call name="send">` in the old tag form, followed by a loop of closers) on every attempt: each
+//!      (an `<invoke name="send">` in a foreign form, followed by a loop of closers) on every attempt: each
 //!      attempt fails at the tag and is re-asked inside the same pass (request k+1 is
 //!      request 1's messages plus one `{attempt as written, report}` pair per failed
 //!      attempt, the report `[malformed call — nothing ran]`); after exactly
@@ -50,9 +50,9 @@ const B90: Duration = Duration::from_secs(90);
 /// What marks a failed attempt in the transcript.
 const ATTEMPT: &str = "Sending it.";
 
-/// A call in the old tag form, then a loop of closers: every attempt fails at the tag.
+/// A call in a foreign form, then a loop of closers: every attempt fails at the tag.
 fn foreign() -> String {
-    format!("{ATTEMPT}\n<call name=\"send\">{}", "</call>\n".repeat(400))
+    format!("{ATTEMPT}\n<invoke name=\"send\">{}", "</call>\n".repeat(400))
 }
 
 fn stop_reason() -> String {
@@ -230,7 +230,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     m.clear();
     mb.clear();
     m.reply(&[
-        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<call name=\"send\">"),
+        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<invoke name=\"send\">"),
         &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
     ]);
     let out = hk.send(AI, json!({"type": "send", "text": "go C"})).await?;

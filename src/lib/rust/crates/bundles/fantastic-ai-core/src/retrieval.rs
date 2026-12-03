@@ -123,6 +123,63 @@ fn searched_text(row: &Value) -> Option<String> {
     })
 }
 
+/// THE LINES A REPLY IS SEARCHED BY: a reply body is JSON, one compact line in the store,
+/// so its text (a file's lines) sits escaped in one. The lines of a JSON body are the lines
+/// of its string values, in order (a number or a boolean is a line of its own), so a hit
+/// is a REAL line of the text a tool returned. `None`: the body is not JSON.
+fn decoded_lines(body: &str) -> Option<Vec<String>> {
+    fn flatten(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.extend(py_splitlines(s).into_iter().map(str::to_string)),
+            Value::Object(m) => m.values().for_each(|x| flatten(x, out)),
+            Value::Array(a) => a.iter().for_each(|x| flatten(x, out)),
+            Value::Null => {}
+            other => out.push(other.to_string()),
+        }
+    }
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    if !matches!(v, Value::Object(_) | Value::Array(_)) {
+        return None;
+    }
+    let mut out = Vec::new();
+    flatten(&v, &mut out);
+    Some(out)
+}
+
+/// The lines of a held body: decoded when it is JSON, its own lines otherwise.
+fn body_lines(text: &str) -> Vec<String> {
+    decoded_lines(text).unwrap_or_else(|| py_splitlines(text).into_iter().map(str::to_string).collect())
+}
+
+/// The lines a row is searched by when it holds a reply with a JSON body: its title and
+/// content lines, each reply body decoded ([`decoded_lines`]). `None`: no such reply, the
+/// store's own line hits stand.
+fn reply_row_lines(row: &Value) -> Option<Vec<String>> {
+    if row.get("role").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    let text = searched_text(row)?;
+    let (mut out, mut any) = (Vec::new(), false);
+    for block in reply_blocks(&text) {
+        let body = parse_reply_tag(block).and_then(|_| block.split_once('\n')).and_then(|(head, body)| Some((head, decoded_lines(body)?)));
+        match body {
+            Some((head, lines)) => {
+                any = true;
+                out.push(head.to_string());
+                out.extend(lines);
+            }
+            None => out.extend(py_splitlines(block).into_iter().map(str::to_string)),
+        }
+    }
+    any.then_some(out)
+}
+
+/// The reply tag (`from`, `verb`) of the last tag line at or above line `n` (1-based) of
+/// `lines`.
+fn tag_in(lines: &[String], n: usize) -> Option<(String, String)> {
+    lines.iter().take(n).rev().find_map(|l| parse_reply_tag(l).map(|(a, v)| (a.to_string(), v.to_string())))
+}
+
 /// The reply tag (`from`, `verb`) line `n` (1-based) of a row falls under: the last
 /// `[reply to …]` tag line at or above it.
 fn tag_at(row: &Value, n: usize) -> Option<(String, String)> {
@@ -265,9 +322,9 @@ async fn search(
         );
         // a body is a reply, its row read or not
         lab.insert("kind".to_string(), json!("reply"));
-        for (n, line) in py_splitlines(text).into_iter().enumerate() {
+        for (n, line) in body_lines(text).into_iter().enumerate() {
             if line.to_lowercase().contains(&q) {
-                hits.push((json!(pid), json!(n + 1), lab.clone(), line.to_string()));
+                hits.push((json!(pid), json!(n + 1), lab.clone(), line));
             }
         }
     }
@@ -291,6 +348,13 @@ async fn search(
             }
         }
     }
+    // the rows of the scope that hold a reply with a JSON body: searched by decoded lines
+    let decoded_rows: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| scope.as_ref().is_none_or(|s| row_id(r).is_some_and(|id| s.contains(&id))) && reply_row_lines(r).is_some())
+        .map(|(i, _)| i)
+        .collect();
     // YOUR ROWS — the WHOLE conversation, searched by the store itself (a step).
     let mut req = Map::new();
     req.insert("type".to_string(), json!("search"));
@@ -324,7 +388,7 @@ async fn search(
             }
         }
         // NEWEST ROW FIRST; in a row its thinking, then its text
-        let mut order: Vec<usize> = by_row.keys().chain(thought.keys()).copied().collect();
+        let mut order: Vec<usize> = by_row.keys().chain(thought.keys()).chain(&decoded_rows).copied().collect();
         order.sort_unstable_by(|a, b| b.cmp(a));
         order.dedup();
         for i in order {
@@ -332,6 +396,18 @@ async fn search(
             let rid = row.get("id").cloned().unwrap_or(Value::Null);
             for (n, line) in thought.remove(&i).unwrap_or_default() {
                 hits.push((rid.clone(), json!(n), labels(Some(row), &me, true, None), line));
+            }
+            // a reply row with a JSON body is searched by its decoded lines, not the store's
+            // (its escaped text is one line there)
+            if let Some(lines) = reply_row_lines(row) {
+                by_row.remove(&i);
+                for (n, line) in lines.iter().enumerate() {
+                    if line.to_lowercase().contains(&q) {
+                        let tag = tag_in(&lines, n + 1);
+                        hits.push((rid.clone(), json!(n + 1), labels(Some(row), &me, false, tag), line.clone()));
+                    }
+                }
+                continue;
             }
             for (id, n, line) in by_row.remove(&i).unwrap_or_default() {
                 let tag = n.as_u64().and_then(|n| tag_at(row, n as usize));
@@ -1454,4 +1530,35 @@ where
         .await;
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests_decoded {
+    use super::*;
+
+    /// A file's text inside a reply keeps its real lines for a grep (a folded read reply:
+    /// one JSON line in the store, the file's lines in its string value).
+    #[test]
+    fn a_json_reply_is_searched_by_the_lines_of_its_string_values() {
+        let body = json!({"path": "big.txt", "bytes": "L001 a\nL002 b\nL050 needle here\n", "eof": true}).to_string();
+        let lines = body_lines(&body);
+        assert_eq!(lines, ["big.txt", "L001 a", "L002 b", "L050 needle here", "true"]);
+        assert_eq!(lines.iter().position(|l| l.contains("needle")), Some(3));
+        // text that is no JSON keeps its own lines
+        assert_eq!(body_lines("one\ntwo"), ["one", "two"]);
+        assert_eq!(body_lines("\"just a string\""), ["\"just a string\""]);
+    }
+
+    #[test]
+    fn a_reply_row_is_searched_by_its_decoded_lines_under_its_tag() {
+        let row = json!({"role": "user", "content": format!(
+            "[reply to 7 · files read]\n{}",
+            json!({"bytes": "a\nb needle\nc"})
+        )});
+        let lines = reply_row_lines(&row).expect("a reply with a JSON body");
+        assert_eq!(lines, ["[reply to 7 · files read]", "a", "b needle", "c"]);
+        assert_eq!(tag_in(&lines, 3), Some(("files".to_string(), "read".to_string())));
+        assert!(reply_row_lines(&json!({"role": "user", "content": "plain"})).is_none());
+        assert!(reply_row_lines(&json!({"role": "assistant", "content": "[reply to 7 · files read]\n{}"})).is_none());
+    }
 }

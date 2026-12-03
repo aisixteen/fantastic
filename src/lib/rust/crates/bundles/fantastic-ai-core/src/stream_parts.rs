@@ -312,13 +312,29 @@ fn prose_and_unsent(text: &str) -> (String, Vec<String>) {
             }
             Body::Bad(_) => continue,
         };
-        lines.push(format!(
-            "[a {name} call to {} was not sent]",
-            to.unwrap_or_else(|| "the caller".to_string())
-        ));
+        lines.push(unsent(&name, to));
     }
     prose.push_str(&text[at..]);
     (prose, lines)
+}
+
+/// The line that names a call as not sent.
+fn unsent(name: &str, to: Option<String>) -> String {
+    format!("[a {name} call to {} was not sent]", to.unwrap_or_else(|| "the caller".to_string()))
+}
+
+/// The line naming the call a model's OWN dialect wrote and was cut off in (`held`: its
+/// text from the call's marker): its tool name and target, as far as they were written.
+#[must_use]
+pub(crate) fn unsent_line(held: &str) -> String {
+    let name = field_of(held, "name")
+        .or_else(|| {
+            let rest = &held[held.find("function=")? + "function=".len()..];
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.' || c == '-'))?;
+            Some(rest[..end].to_string()).filter(|n| !n.is_empty())
+        })
+        .unwrap_or_else(|| "call".to_string());
+    unsent(&name, field_of(held, "target_id"))
 }
 
 /// The text of the string `"key": "…"` in a call cut off before its end, when it was

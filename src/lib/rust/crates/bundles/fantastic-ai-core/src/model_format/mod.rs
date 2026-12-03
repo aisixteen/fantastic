@@ -25,6 +25,8 @@ mod tests_cache;
 #[cfg(test)]
 mod tests_chain;
 #[cfg(test)]
+mod tests_default;
+#[cfg(test)]
 mod tests_texts;
 #[cfg(test)]
 mod tests_determinism;

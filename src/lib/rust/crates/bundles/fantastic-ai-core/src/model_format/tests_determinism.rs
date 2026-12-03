@@ -742,6 +742,14 @@ fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
+            // the stored thinking is trimmed: white space just inside its tags is no part of it
+            .replace("<think> ", "<think>")
+            .replace(" </think>", "</think>")
+            // and a thought of white space only is none
+            .replace("<think></think>", "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     calls(got) == calls(want) && prose(got) == prose(want)
 }

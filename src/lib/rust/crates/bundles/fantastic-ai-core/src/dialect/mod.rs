@@ -30,6 +30,7 @@ pub struct Call {
 
 type RenderFn = dyn Fn(&[Call]) -> Result<String, String> + Send + Sync;
 type ParseFn = dyn Fn(&str) -> Result<(String, Vec<Call>), String> + Send + Sync;
+type MarkerFn = dyn Fn(&str) -> bool + Send + Sync;
 
 /// A model's call dialect: render our calls in its text, parse its text into our calls.
 pub struct Dialect {
@@ -39,6 +40,8 @@ pub struct Dialect {
     pub render: Box<RenderFn>,
     /// The model's text → (its prose, our calls).
     pub parse: Box<ParseFn>,
+    /// Whether a text holds a tool marker of this dialect (a call, whole or cut).
+    pub marker: Box<MarkerFn>,
 }
 
 /// Where a declared model's two functions come from.
@@ -53,27 +56,29 @@ enum Source {
 }
 
 /// THE DECLARATIONS: (id, model-id fragments matched case-insensitively, source). Order
-/// matters: the first entry with a matching fragment wins.
+/// matters: the first entry with a matching fragment wins. Only the families whose chat
+/// template is bundled and tested are mapped: any other id (a newer version of a family
+/// included) is our own form.
 const DIALECTS: &[(&str, &[&str], Source)] = &[
     // the ids a family's fragment would take that read no call form of that family
     (
         "json",
-        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill"],
+        &["embedding", "reranker", "qwen2.5-vl", "qwen2.5-omni", "qwen2.5-math", "deepseek-r1-distill", "qwen3.6"],
         Source::Default,
     ),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
-    ("qwen35", &["qwen3.5", "qwen3.6"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
+    ("qwen35", &["qwen3.5"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
     ("qwen3coder", &["qwen3-coder"], crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja"))),
     ("qwen3", &["qwen3"], crate_src("qwen", include_str!("templates/qwen3.jinja"))),
     ("qwen25", &["qwen2.5"], crate_src("qwen", include_str!("templates/qwen25.jinja"))),
     ("deepseek_v31", &["deepseek-v3.1"], crate_src("deepseek31", include_str!("templates/deepseek_v31.jinja"))),
     ("deepseek_v3", &["deepseek-v3"], crate_src("deepseek", include_str!("templates/deepseek_v3.jinja"))),
-    ("glm47", &["glm-4.7", "glm-5"], crate_src("glm47_moe", include_str!("templates/glm47.jinja"))),
+    ("glm47", &["glm-4.7"], crate_src("glm47_moe", include_str!("templates/glm47.jinja"))),
     ("glm46", &["glm-4.6"], crate_src("glm45_moe", include_str!("templates/glm46.jinja"))),
     ("glm45", &["glm-4.5"], crate_src("glm45_moe", include_str!("templates/glm45.jinja"))),
     ("kimi_k2", &["kimi-k2"], crate_src("kimik2", include_str!("templates/kimi_k2.jinja"))),
     ("minimax_m3", &["minimax-m3"], crate_src("minimax_m3", include_str!("templates/minimax_m3.jinja"))),
-    ("minimax_m2", &["minimax"], crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja"))),
+    ("minimax_m2", &["minimax-m2"], crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja"))),
     ("gemma4", &["gemma-4", "gemma4"], crate_src("gemma4", include_str!("templates/gemma4.jinja"))),
     ("inkling", &["inkling"], crate_src("inkling", include_str!("templates/inkling.jinja"))),
     ("granite", &["granite"], crate_src("qwen", include_str!("templates/granite.jinja"))),
@@ -191,6 +196,7 @@ fn default_dialect() -> Dialect {
     Dialect {
         id: DEFAULT_ID,
         render: Box::new(|calls| Ok(calls.iter().map(render_one).collect::<Vec<_>>().join("\n"))),
+        marker: Box::new(|text| text.contains(OPEN)),
         parse: Box::new(|text| {
             let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
             for f in scan(text) {
@@ -357,11 +363,18 @@ pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
 /// The argument keys that travel as JSON strings (typed values survive every format).
 const AS_STRING: [&str; 2] = ["routing", "payload"];
 
+/// `<`, `>` and `&` written as JSON escapes: lossless, and a format that unescapes markup
+/// in a value (MiniMax reads `&amp;`) or reads a tag in it (`</think>`, `</parameter>`)
+/// finds none. Compact JSON holds them only inside strings.
+fn escape_markup(json: &str) -> String {
+    json.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
+}
+
 fn encode(args: &Value) -> Value {
     let mut m = args.as_object().cloned().unwrap_or_default();
     for k in AS_STRING {
         if let Some(v) = m.get(k).cloned() {
-            m.insert(k.into(), Value::String(v.to_string()));
+            m.insert(k.into(), Value::String(escape_markup(&v.to_string())));
         }
     }
     Value::Object(m)
@@ -382,8 +395,11 @@ fn decode(mut args: Value) -> Value {
 
 /// The tool schema the crate is given: every key a string (the AS_STRING keys) or untyped.
 fn tools() -> Vec<openai_protocol::common::Tool> {
-    // `reason` (a `stop`'s text) is a string too: a native format must not read `42` or `{"a":1}` as a number or an object
-    let props: Map<String, Value> = AS_STRING.iter().chain(&["reason"]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
+    // the text arguments of the control tools are strings too (`reason`, `answer`, `text`,
+    // `summary`, and `of`, the row a `keep` names, which the router reads from a string): a
+    // native format must not read `42` or `{"a":1}` in them as a number or an object
+    let props: Map<String, Value> =
+        AS_STRING.iter().chain(&["reason", "answer", "text", "summary", "of"]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
     crate::tool_parse::TOOLS
         .iter()
         .filter_map(|n| {
@@ -488,7 +504,9 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str)
             .collect::<Result<_, String>>()?;
         Ok((prose, calls))
     };
-    Dialect { id, render: Box::new(render), parse: Box::new(parse) }
+    let probe = ParserFactory::new().registry().create_parser(parser);
+    let marker = move |text: &str| -> bool { probe.as_ref().is_some_and(|p| p.has_tool_markers(text)) };
+    Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker) }
 }
 
 /// The assistant turn's text: `full` past the generation prompt `pre`.

@@ -43,6 +43,7 @@ impl Timed {
                 out
             }),
             parse: Box::new(|t| Ok((t.to_string(), vec![]))),
+            marker: Box::new(|_| false),
         }));
         Self { decl: Box::leak(Box::new(Decl { dialect })), calls, nanos }
     }

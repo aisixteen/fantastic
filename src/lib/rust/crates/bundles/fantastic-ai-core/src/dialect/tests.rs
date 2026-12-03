@@ -269,9 +269,21 @@ v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!
     v
 }
 
-/// Markup of the native formats: a value holding it is ignored for them (their own format
-/// cannot carry it either), and carried by our form.
+/// Markup of the native formats. A value inside `routing` or `payload` holds it freely:
+/// a native dialect writes `<`, `>` and `&` there as JSON escapes (`\u003c`). A top-level
+/// string argument (a `stop`'s `reason`) travels as the format's own text, which cannot
+/// carry its markup.
 const NATIVE_MARKUP: [&str; 6] = ["docs/calls.md", "</parameter>", "<arg_value>", "<tool_call>", "<|tool_call>", "tool_call|>"];
+
+/// Whether `c` holds native markup in an argument that is no JSON string of ours.
+fn plain_markup(c: &Call) -> bool {
+    let mut a = c.arguments.clone();
+    if let Some(m) = a.as_object_mut() {
+        m.remove("routing");
+        m.remove("payload");
+    }
+    NATIVE_MARKUP.iter().any(|m| a.to_string().contains(m))
+}
 
 /// Calls a native format cannot carry by design: the layer declares the tools `send`,
 /// `stop`, `done` and the rest of [`crate::tool_parse::TOOLS`] to the crate's parser, so a
@@ -287,7 +299,7 @@ fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
         .filter(|(label, calls)| {
             id == "json"
                 || (!OUR_FORM_ONLY.contains(&label.as_str())
-                    && !calls.iter().any(|c| NATIVE_MARKUP.iter().any(|m| c.arguments.to_string().contains(m))))
+                    && !calls.iter().any(plain_markup))
         })
         .collect()
 }
@@ -313,22 +325,102 @@ fn every_dialect_round_trips_our_calls() {
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// REAL MODEL IDS (ported from the old `real_ids` table): each id as a provider names it
+/// (a hub path, an ollama tag, a bare name) and the dialect it is read and written in. Only
+/// the families whose chat template is bundled and tested are mapped; every other id, a
+/// newer version of a mapped family included, is our own form.
+const REAL_IDS: &[(&str, &str)] = &[
+    ("Qwen/Qwen3-8B", "qwen3"),
+    ("qwen3:8b", "qwen3"),
+    ("Qwen/Qwen3-30B-A3B-Instruct-2507", "qwen3"),
+    ("Qwen/Qwen3-235B-A22B-Instruct-2507", "qwen3"),
+    ("Qwen/Qwen3-VL-8B-Instruct", "qwen3"),
+    ("qwen3-vl-30b-a3b-instruct", "qwen3"),
+    ("Qwen/Qwen3-Omni-30B-A3B-Instruct", "qwen3"),
+    ("Qwen/QwQ-32B", "json"),
+    ("qwq:32b", "json"),
+    ("Qwen/Qwen2.5-7B-Instruct", "qwen25"),
+    ("qwen2.5-7b-instruct", "qwen25"),
+    ("qwen2.5:7b", "qwen25"),
+    ("Qwen/Qwen2.5-Coder-7B-Instruct", "qwen25"),
+    ("Qwen/Qwen2.5-Coder-32B-Instruct", "qwen25"),
+    ("qwen3-coder-30b", "qwen3coder"),
+    ("Qwen/Qwen3-Coder-30B-A3B-Instruct", "qwen3coder"),
+    ("Qwen/Qwen3-Coder-480B-A35B-Instruct", "qwen3coder"),
+    ("Qwen/Qwen3-Embedding-0.6B", "json"),
+    ("Qwen/Qwen3-Embedding-8B", "json"),
+    ("Qwen/Qwen3-Reranker-0.6B", "json"),
+    ("qwen3-reranker-4b", "json"),
+    ("Qwen/Qwen2.5-VL-7B-Instruct", "json"),
+    ("Qwen/Qwen2.5-Omni-7B", "json"),
+    ("Qwen/Qwen2.5-Math-7B-Instruct", "json"),
+    ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "json"),
+    ("deepseek-r1-distill-qwen-32b", "json"),
+    ("Qwen/Qwen2-7B-Instruct", "json"),
+    ("qwen2:7b", "json"),
+    ("Qwen/Qwen1.5-7B-Chat", "json"),
+    ("qwen1.5:7b", "json"),
+    ("Qwen/Qwen-7B-Chat", "json"),
+    ("qwen:7b", "json"),
+    ("hermes-3-llama-3.1-8b", "json"),
+    ("NousResearch/Hermes-3-Llama-3.1-8B", "json"),
+    ("llama-3.1-8b-instruct", "json"),
+    ("meta-llama/Llama-3.2-3B-Instruct", "json"),
+    ("meta-llama/Llama-4-Scout-17B-16E-Instruct", "json"),
+    ("gpt-oss-20b", "json"),
+    ("mistral-small-3.2-24b", "json"),
+    ("mistralai/Mistral-7B-Instruct-v0.3", "json"),
+    ("mistralai/Mixtral-8x7B-Instruct-v0.1", "json"),
+    ("mixtral-8x7b-instruct", "json"),
+    ("stub", "json"),
+    ("Qwen/Qwen3.5-35B-A3B", "qwen35"),
+    ("Qwen/Qwen3.6-27B", "json"),
+    ("Qwen/Qwen3.8-72B", "qwen38"),
+    ("qwen3.8-flash-next-iq3_s", "qwen38"),
+    ("nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B", "json"),
+    ("thinkingmachines/Inkling-Chat", "inkling"),
+    ("inkling-2-mini", "inkling"),
+    ("google/gemma-4-27b-it", "gemma4"),
+    ("gemma-4-27b-it", "gemma4"),
+    ("gemma4:12b", "gemma4"),
+    ("ibm-granite/granite-3.3-8b-instruct", "granite"),
+    ("deepseek-ai/DeepSeek-V3.1", "deepseek_v31"),
+    ("deepseek-v3.1", "deepseek_v31"),
+    ("deepseek-ai/DeepSeek-V3-0324", "deepseek_v3"),
+    ("deepseek-ai/DeepSeek-V4", "json"),
+    ("zai-org/GLM-4.5-Air", "glm45"),
+    ("zai-org/GLM-4.6", "glm46"),
+    ("zai-org/GLM-4.7-Flash", "glm47"),
+    ("GLM-4.7", "glm47"),
+    ("zai-org/GLM-5", "json"),
+    ("stepfun-ai/step3", "json"),
+    ("sbintuitions/sarashina2-8b", "json"),
+    ("moonshotai/Kimi-K2-Instruct", "kimi_k2"),
+    ("moonshotai/Kimi-K3", "json"),
+    ("hy_v4", "json"),
+    ("MiniMaxAI/MiniMax-M3", "minimax_m3"),
+    ("MiniMaxAI/MiniMax-M2", "minimax_m2"),
+    ("minimax-m2.5", "minimax_m2"),
+    ("MiniMaxAI/MiniMax-Text-01", "json"),
+    ("minimax", "json"),
+    ("mm-m3-mini", "json"),
+    ("CohereForAI/c4ai-command-r-plus", "json"),
+    ("command-a-03-2025", "json"),
+    ("claude-opus", "json"),
+    ("claude-sonnet-5-5", "json"),
+    ("gemini-3-pro", "json"),
+    ("gpt-5", "json"),
+    ("", "json"),
+];
+
 #[test]
 fn a_model_id_picks_its_dialect() {
-    for (model, id) in [
-        ("qwen3.8-flash-next-iq3_s", "qwen38"),
-        ("Qwen/Qwen3-8B", "qwen3"),
-        ("Qwen3-Coder-30B", "qwen3coder"),
-        ("inkling-2-mini", "inkling"),
-        ("gemma-4-27b-it", "gemma4"),
-        ("GLM-4.7", "glm47"),
-        ("deepseek-v3.1", "deepseek_v31"),
-        ("claude-opus", "json"),
-        ("gemini-3-pro", "json"),
-        ("gpt-5", "json"),
-    ] {
-        assert_eq!(for_model(model).id, id, "{model}");
-    }
+    let bad: Vec<String> = REAL_IDS
+        .iter()
+        .filter(|(model, id)| for_model(model).id != *id)
+        .map(|(model, id)| format!("{model}: want {id}, got {}", for_model(model).id))
+        .collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// THE REVERSE: the text a dialect renders, parsed and rendered again, is the very text
@@ -419,3 +511,4 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
         }
     }
 }
+

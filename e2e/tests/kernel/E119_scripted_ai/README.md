@@ -14,7 +14,7 @@ the root; nothing is written on a target.
 The script: a `reflect` call on the root (its reply, the root's id and none of
 its guid, is the next request's user message) → a `file_bridge` `write` (the bytes land verbatim) →
 one pass of three attempts, re-asked inside it (#766, `CALL_RETRIES = 2`): a call written
-wrong (the old tag form; the re-ask is the same messages plus the attempt
+wrong (a foreign `<invoke>` tag form; the re-ask is the same messages plus the attempt
 as written and the compiler-style report; nothing runs),
 then a call with text after its JSON (the second re-ask adds it and its fault), then a
 call inside the thought beside a real one in the answer (accepted; the thought's call is

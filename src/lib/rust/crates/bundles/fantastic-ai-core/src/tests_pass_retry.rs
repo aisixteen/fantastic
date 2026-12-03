@@ -176,6 +176,11 @@ fn reflect() -> String {
     call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None)
 }
 
+/// The same `reflect`, as a `qwen` model writes it.
+fn native_reflect() -> String {
+    native_send("kernel", json!({"type": "reflect", "tree": "none"}))
+}
+
 /// A `send` as a `qwen` model writes it: one JSON object in `<tool_call>`.
 fn native_send(target: &str, payload: Value) -> String {
     let call = json!({"name": "send", "arguments":
@@ -278,6 +283,8 @@ struct Steps {
     attempts: std::sync::Mutex<std::collections::VecDeque<Step>>,
     asked: std::sync::Mutex<Vec<Vec<Value>>>,
     model: std::sync::Mutex<String>,
+    /// What the endpoint reported of the last attempt: its stop reason.
+    stop: std::sync::Mutex<Option<String>>,
     dropped: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -290,6 +297,8 @@ struct Step {
     pending: bool,
     /// After its tokens the link fails.
     transport: bool,
+    /// The stop reason the endpoint reports for it (`max_tokens`: stopped at the bound).
+    stop: Option<&'static str>,
 }
 
 impl Step {
@@ -299,7 +308,13 @@ impl Step {
             model,
             pending: false,
             transport: false,
+            stop: None,
         }
+    }
+
+    /// An attempt the endpoint stopped at its output bound.
+    fn cut(text: &str, model: &'static str) -> Self {
+        Self { stop: Some("max_tokens"), ..Self::says(text, model) }
     }
 }
 
@@ -318,6 +333,7 @@ impl Steps {
             attempts: std::sync::Mutex::new(steps.into_iter().collect()),
             asked: std::sync::Mutex::new(Vec::new()),
             model: std::sync::Mutex::new(String::new()),
+            stop: std::sync::Mutex::new(None),
             dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
@@ -348,6 +364,7 @@ impl Provider for Steps {
         if !step.model.is_empty() {
             *self.model.lock().unwrap() = step.model.to_string();
         }
+        *self.stop.lock().unwrap() = step.stop.map(str::to_string);
         let mut evs: Vec<Result<ProviderEvent, ProviderError>> = step
             .tokens
             .into_iter()
@@ -369,6 +386,12 @@ impl Provider for Steps {
     }
     fn model(&self) -> String {
         self.model.lock().unwrap().clone()
+    }
+    fn report(&self) -> crate::provider::ProviderReport {
+        crate::provider::ProviderReport { stop_reason: self.stop.lock().unwrap().clone(), ..Default::default() }
+    }
+    fn clear_stop_reason(&self) {
+        *self.stop.lock().unwrap() = None;
     }
 }
 
@@ -417,7 +440,7 @@ async fn retry_leaves_no_trace() {
         let (kernel, backend) = mk_kernel(&tmp, &format!("tr_t1_{kind}")).await;
         let (bad, good, done) = if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            (still_malformed(KIND_QWEN), reflect(), DONE.to_string())
+            (still_malformed(KIND_QWEN), native_reflect(), H_DONE.to_string())
         } else {
             (wrapped.to_string(), reflect(), DONE.to_string())
         };
@@ -482,7 +505,7 @@ async fn malformed_then_reask_completes() {
         let done_call = crate::tests::call_text("done", &Map::new());
         let good = if kind == KIND_QWEN {
             set_model(&kernel, &backend, QWEN).await;
-            done_call.clone()
+            H_DONE.to_string()
         } else {
             done_call.clone()
         };
@@ -1036,7 +1059,7 @@ async fn qwen_cut_no_retry() {
     let (kernel, backend) = mk_qwen(&tmp, "tr_t15").await;
     let whole = native_send("kernel", json!({"type": "reflect"}));
     let cut_at = whole.find("\"payload\"").expect("a payload");
-    let steps = Steps::new(vec![Step::says(&whole[..cut_at], QWEN)]);
+    let steps = Steps::new(vec![Step::cut(&whole[..cut_at], QWEN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut);
     assert_eq!(steps.asked().len(), 1, "no retry for a cut");
@@ -1051,6 +1074,8 @@ async fn qwen_cut_no_retry() {
     );
 }
 
+/// A native answer cut at the bound after a whole call (owner, 2026-12-03): the whole call
+/// is kept and dispatched, the cut one is listed as not sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cut_lists_every_call() {
     let tmp = TempDir::new().unwrap();
@@ -1059,15 +1084,15 @@ async fn cut_lists_every_call() {
     let second = native_send("kernel", json!({"type": "reflect"}));
     let cut_at = second.find("\"payload\"").expect("a payload");
     let text = format!("{first}\n{}", &second[..cut_at]);
-    let steps = Steps::new(vec![Step::says(&text, QWEN)]);
+    let steps = Steps::new(vec![Step::cut(&text, QWEN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut, "the pass is cut");
     assert_eq!(steps.asked().len(), 1);
     let rows = answers(&kernel, &backend).await;
-    assert!(
-        rows[0].contains("[a send call to notes was not sent]"),
-        "{rows:?}"
-    );
+    // the whole call is kept as a call (it is dispatched), only the cut one is not sent
+    assert!(rows[0].starts_with("[model stopped generating]"), "{rows:?}");
+    assert!(rows[0].contains("<call>") && rows[0].contains("\"target_id\":\"notes\""), "{rows:?}");
+    assert!(!rows[0].contains("[a send call to notes was not sent]"), "{rows:?}");
     assert!(
         rows[0].contains("[a send call to kernel was not sent]"),
         "{rows:?}"
@@ -1256,6 +1281,7 @@ async fn drop_cancels_complete() {
             model: PLAIN,
             pending: true,
             transport: false,
+            stop: None,
         },
     ]);
     let run = generate(&kernel, &backend, &steps);
@@ -1384,13 +1410,13 @@ async fn retry_leaves_cache() {
     for (tag, retry) in [("tr_k36a", false), ("tr_k36b", true)] {
         let tmp = TempDir::new().unwrap();
         let (kernel, backend) = mk_qwen(&tmp, tag).await;
-        let first = Steps::new(vec![Step::says(DONE, QWEN)]);
+        let first = Steps::new(vec![Step::says(H_DONE, QWEN)]);
         answered(generate(&kernel, &backend, &first).await);
         let mut second = Vec::new();
         if retry {
-            second.push(Step::says(DONE, QWEN));
+            second.push(Step::says(H_DONE, QWEN));
         }
-        second.push(Step::says(DONE, QWEN));
+        second.push(Step::says(H_DONE, QWEN));
         let second = Steps::new(second);
         answered(generate(&kernel, &backend, &second).await);
         let st = crate::state::state_for(&backend).render_cache.stats();
@@ -1407,7 +1433,7 @@ async fn retry_leaves_cache() {
 async fn cancel_keeps_pure_entries() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_k37").await;
-    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
+    let first = Steps::new(vec![Step::says(H_DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let state = crate::state::state_for(&backend);
     let cache = &state.render_cache;
@@ -1417,6 +1443,7 @@ async fn cancel_keeps_pure_entries() {
         model: QWEN,
         pending: true,
         transport: false,
+        stop: None,
     }]);
     let r = tokio::time::timeout(
         Duration::from_millis(400),
@@ -1450,7 +1477,7 @@ async fn cancel_keeps_pure_entries() {
 async fn pins_released_on_drop() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_k41").await;
-    let first = Steps::new(vec![Step::says(DONE, QWEN)]);
+    let first = Steps::new(vec![Step::says(H_DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
     let pins = || crate::state::state_for(&backend).render_cache.stats().pins;
 
@@ -1460,6 +1487,7 @@ async fn pins_released_on_drop() {
         model: QWEN,
         pending: true,
         transport: false,
+        stop: None,
     }]);
     let r = tokio::time::timeout(
         Duration::from_millis(300),
@@ -1476,6 +1504,7 @@ async fn pins_released_on_drop() {
         model: QWEN,
         pending: false,
         transport: true,
+        stop: None,
     }]);
     assert!(matches!(
         generate(&kernel, &backend, &link).await,

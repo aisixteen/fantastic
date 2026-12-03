@@ -6,7 +6,7 @@
 
 use super::{check, risky, MAX_REPORTS};
 use crate::dialect::{by_id, Dialect, DEFAULT_ID};
-use crate::model_format::texts::{FORM, REPORT_JSON, REPORT_TAGS, REPORT_WRAPPED};
+use crate::model_format::texts::{FORM, REPORT_JSON, REPORT_WRAPPED};
 use crate::think::without_thinking;
 use crate::tool_parse::calls_of;
 use serde_json::json;
@@ -88,15 +88,6 @@ fn the_rewrite_is_in_the_models_own_dialect() {
     .unwrap();
     assert!(r.contains(&format!("write it as:\n{own}")), "{r}");
     assert!(!r.contains("write it as:\n<call>"), "{r}");
-}
-
-#[test]
-fn a_call_in_the_old_tag_form_is_reported_with_the_json_form() {
-    let r = check_ours("<call name=\"done\"></call>", 0);
-    assert_eq!(r.len(), 1, "{r:?}");
-    assert!(r[0].starts_with("[malformed call — nothing ran] line 1, col 1:\n  "), "{}", r[0]);
-    assert!(r[0].contains(REPORT_TAGS), "{}", r[0]);
-    assert!(r[0].contains(&format!("write it as:\n{DONE}")), "{}", r[0]);
 }
 
 #[test]

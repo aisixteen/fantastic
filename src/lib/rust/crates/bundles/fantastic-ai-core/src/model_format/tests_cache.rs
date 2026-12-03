@@ -88,6 +88,7 @@ fn dialect_of(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'st
             Ok(calls.iter().map(|c| f(c.arguments["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(""))
         }),
         parse: Box::new(|t| Ok((t.to_string(), vec![]))),
+        marker: Box::new(|_| false),
     }));
     Box::leak(Box::new(Decl { dialect: d }))
 }

@@ -18,7 +18,7 @@ page of that size is delivered inline.
   byte, its unfold call `recall` with row B's id.
 - P3: after the next answer the recall reply is a `<folded … verb="recall" …
   recalled="id B" …/>` marker, and the store row B is still whole.
-- P4: a malformed answer after thinking (a call in the old tag form and 50 closers)
+- P4: a malformed answer after thinking (a call in a foreign form (an `<invoke>` tag) and 50 closers)
   is re-asked inside its pass (#766): request 2 is request 1's messages, then the attempt
   without its thought and the
   `[malformed call — nothing ran]` report. The store holds neither.

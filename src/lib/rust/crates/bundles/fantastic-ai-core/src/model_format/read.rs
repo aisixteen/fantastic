@@ -12,7 +12,11 @@
 //!   call that is not JSON, a call no tool is named by, a call [`from_call`] refuses, a
 //!   wrapper around a call, a foreign call syntax ([`crate::call_check`]). The words are
 //!   the router's (S10).
-//! - `open`, the answer ended inside a call: the cut path, never re-asked.
+//! - `open`, the answer of our own form ended inside a call: the cut path, never re-asked;
+//!   nothing of the pass is dispatched.
+//! - `cut`, a native answer the provider stopped at its output bound with a tool marker of
+//!   the dialect after its last whole call: the whole calls are dispatched, the cut one is
+//!   named as not sent in the stored text.
 //!
 //! [`from_call`]: crate::tool_parse::from_call
 
@@ -30,8 +34,10 @@ pub(crate) struct Read {
     pub(crate) text: String,
     /// The report that re-asks the answer.
     pub(crate) bad: Option<String>,
-    /// The answer ended inside a call.
+    /// The answer of our own form ended inside a call.
     pub(crate) open: bool,
+    /// A native answer cut at the output bound inside a call: its whole calls go out.
+    pub(crate) cut: bool,
 }
 
 /// The `call NOT dispatched` report of a call that is not JSON, or not closed: `fault`,
@@ -45,11 +51,23 @@ fn malformed(fault: &str, block: &str) -> String {
 
 /// Read the finished answer `raw` for a pass of `decl`.
 pub(crate) fn read(raw: &str, decl: &Decl) -> Read {
+    read_at(raw, decl, false)
+}
+
+/// Whether a provider's stop reason says the output stopped AT its bound (`max_tokens`
+/// is how every backend reports an OpenAI-style `length`).
+pub(crate) fn at_bound(stop_reason: Option<&str>) -> bool {
+    matches!(stop_reason, Some("max_tokens" | "length"))
+}
+
+/// [`read`], knowing whether the provider stopped the answer at its output bound
+/// (`bound`, [`at_bound`]): only then can a native call left half written be a CUT.
+pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
     let d = decl.dialect;
     if d.id == DEFAULT_ID {
         ours(raw, d)
     } else {
-        theirs(raw, d)
+        theirs(raw, d, bound)
     }
 }
 
@@ -57,7 +75,7 @@ pub(crate) fn read(raw: &str, decl: &Decl) -> Read {
 fn ours(raw: &str, d: &Dialect) -> Read {
     let scanned = markup::scan(raw);
     if scanned.last().is_some_and(|s| matches!(s.found.body, Body::Open)) {
-        return Read { text: raw.to_string(), bad: None, open: true };
+        return Read { text: raw.to_string(), bad: None, open: true, cut: false };
     }
     let mut blocks: Vec<String> = Vec::new();
     for s in scanned.iter().filter(|s| s.wrapper.is_none()) {
@@ -72,17 +90,25 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&answer_of(raw), 0, d));
-    Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false }
+    Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
 }
 
 /// An answer of a model's own call form: read by its dialect's parser, stored in our form.
-fn theirs(raw: &str, d: &Dialect) -> Read {
-    let answer = crate::think::without_thinking(raw);
-    let (prose, calls) = match (d.parse)(&answer) {
-        Ok(read) => read,
-        Err(fault) => {
-            let text = stored(raw, &answer, &[]);
-            return Read { text, bad: Some(malformed(&fault, &answer)), open: false };
+fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
+    // the thinking split reads only what stands before the first call block: a native
+    // call's text may hold a think marker (a file's text), which is no closer
+    let (head, tail) = call_split(raw, d);
+    let answer = format!("{}{tail}", crate::think::without_thinking(head));
+    let parsed = (d.parse)(&answer);
+    // THE CUT (owner, 2026-12-03): the provider stopped at its output bound AND a tool
+    // marker of the dialect stands after the last call it could read
+    let cut = if bound { cut_of(&answer, d, &parsed) } else { None };
+    let (prose, calls, tail) = match (cut, parsed) {
+        (Some((prose, calls, tail)), _) => (prose, calls, Some(tail)),
+        (None, Ok((prose, calls))) => (prose, calls, None),
+        (None, Err(fault)) => {
+            let text = stored(head, &answer, &[]);
+            return Read { text, bad: Some(malformed(&fault, &answer)), open: false, cut: false };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);
@@ -93,18 +119,83 @@ fn theirs(raw: &str, d: &Dialect) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
-    Read {
-        text: stored(raw, &prose, &calls),
-        bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")),
-        open: false,
+    let mut text = stored(head, &prose, &calls);
+    if let Some(tail) = &tail {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&crate::stream_parts::unsent_line(tail));
+    }
+    Read { text, bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: tail.is_some() }
+}
+
+/// A cut answer of a native dialect: (the prose before the cut call, the whole calls
+/// before it, the cut call's text from its marker), when a tool marker of the dialect
+/// stands after the last call the parser read: the text before the LAST marker reads to
+/// the very calls the whole text does, and the marker's block gave none.
+fn cut_of(answer: &str, d: &Dialect, parsed: &Result<(String, Vec<dialect::Call>), String>) -> Option<(String, Vec<dialect::Call>, String)> {
+    if !(d.marker)(answer) {
+        return None;
+    }
+    let at = last_marker(answer, d);
+    let (prose, calls) = (d.parse)(&answer[..at]).ok().filter(|(prose, _)| !(d.marker)(prose))?;
+    match parsed {
+        Ok((_, all)) if all.len() != calls.len() => None,
+        _ => Some((prose, calls, answer[at..].to_string())),
+    }
+}
+
+/// The byte index where the last tool marker of `d` in `text` starts: the largest suffix
+/// start that still holds one (`text` holds one).
+fn last_marker(text: &str, d: &Dialect) -> usize {
+    let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    // the suffixes that hold a marker are a prefix of `starts`
+    let (mut lo, mut hi) = (0usize, starts.len());
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if (d.marker)(&text[starts[mid]..]) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    starts[lo]
+}
+
+/// `raw` split just past the end of the first tool marker of `d` that stands outside a
+/// thought: (the text up to it, the rest, the call block). No marker, or one inside a
+/// thought: all of it, and nothing.
+fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
+    if !(d.marker)(raw) {
+        return (raw, "");
+    }
+    // the smallest prefix that holds a marker: where that marker ends
+    let ends: Vec<usize> = raw.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let (mut lo, mut hi) = (0usize, ends.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if (d.marker)(&raw[..ends[mid]]) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let at = ends[lo];
+    let head = &raw[..at];
+    let seen = &head[crate::think::stray_end(head)..];
+    let in_thought = seen.rfind(THINK_OPEN).is_some_and(|o| seen.rfind(THINK_CLOSE).is_none_or(|c| c < o));
+    if in_thought {
+        (raw, "")
+    } else {
+        (head, &raw[at..])
     }
 }
 
 /// The stored text of a native answer: its thinking marked, its prose, its calls in our
 /// form one to a line.
-fn stored(raw: &str, prose: &str, calls: &[dialect::Call]) -> String {
+fn stored(thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
     let mut out = String::new();
-    if let Some(t) = crate::think::thinking_fields(raw).get("thinking").and_then(serde_json::Value::as_str) {
+    if let Some(t) = crate::think::thinking_fields(thought).get("thinking").and_then(serde_json::Value::as_str) {
         out.push_str(THINK_OPEN);
         out.push_str(t);
         out.push_str(THINK_CLOSE);

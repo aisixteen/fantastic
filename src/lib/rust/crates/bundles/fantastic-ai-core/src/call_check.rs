@@ -7,7 +7,6 @@
 //! - a call written INSIDE a wrapper tag (`<tool_call><call>{…}</call></tool_call>`): the
 //!   router refuses it (#188), and the report shows it bare;
 //! - an answer holding a wrapper tag and NO call (`<tool_call> <function_calls>`);
-//! - a call in the tag form (`<call name="send">…</call>`);
 //! - a JSON object `{"name": "send", …}` outside any `<call>`.
 //!
 //! Each is reported like a compiler error: the line, a caret under the first token that
@@ -23,7 +22,7 @@
 use crate::dialect::{self, Body, Call, Dialect};
 use crate::model_format::fill;
 use crate::model_format::texts::{
-    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_OTHER_FORM, REPORT_TAGS, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
+    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use crate::tool_parse::{defang, TOOLS};
@@ -47,12 +46,6 @@ fn json_re() -> &'static Regex {
         ))
         .expect("json")
     })
-}
-
-/// The old tag form's opener: `<call name="send">`.
-fn tag_form_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"<call\s+name\s*=\s*["']?([A-Za-z_]\w*)["']?\s*>"#).expect("tag form"))
 }
 
 /// The placeholder for a destructive command's `command` and `args` (#255).
@@ -289,28 +282,12 @@ fn skeleton() -> Value {
     serde_json::json!({"routing": {"target_id": "agent id"}, "payload": {"type": "verb"}})
 }
 
-/// The calls written in the tag form (`<call name="x">…`) and the JSON objects that name
-/// a tool, outside every call of the answer: `(start, end, report)`.
+/// The JSON objects that name a tool, outside every call of the answer: `(start, end, report)`.
 fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize, String)> {
     let found: Vec<dialect::Found> = dialect::scan(answer);
     let masked = blank_found(answer, &found);
     let inside = |at: usize| covered.iter().any(|(a, b)| at >= *a && at < *b);
     let mut out: Vec<(usize, usize, String)> = Vec::new();
-    for c in tag_form_re().captures_iter(&masked) {
-        let whole = c.get(0).expect("match");
-        if inside(whole.start()) {
-            continue;
-        }
-        let name = c.get(1).map_or("send", |g| g.as_str());
-        let call = Call {
-            name: name.to_string(),
-            arguments: if name == "send" { skeleton() } else { Value::Object(Map::new()) },
-        };
-        let mut lines = pointed(answer, whole.start(), whole.end(), REPORT_TAGS);
-        lines.extend(rewrite(d, &call));
-        lines.push(FORM.to_string());
-        out.push((whole.start(), whole.end(), lines.join("\n")));
-    }
     let mut at = 0usize;
     while let Some(m) = json_re().find_at(&masked, at) {
         let mut de = serde_json::Deserializer::from_str(&masked[m.start()..]).into_iter::<Value>();

@@ -29,7 +29,6 @@ use crate::events::{emit_status, to_caller, PartPublisher, PassParts};
 use crate::memory::MemoryStoreError;
 use crate::model_format::cache::View;
 use crate::model_format::pass::{Mode, Pass};
-use crate::model_format::read::read;
 use crate::provider::{Provider, ProviderError};
 use crate::state::{state_for, Arrival, BackendState, CurrentEntry};
 use crate::stream_parts::{cut_marker, PartSplitter};
@@ -815,9 +814,13 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         }
     };
     // THE ANSWER IS READ WHOLE, once, from the settle: the stream fed only the live view
-    let mut read = read(&raw, rec.cur().decl);
-    let attempt = rec.attempt;
     let report = rec.cur().report(Mode::Pass);
+    let mut read = crate::model_format::read::read_at(
+        &raw,
+        rec.cur().decl,
+        crate::model_format::read::at_bound(report.stop_reason.as_deref()),
+    );
+    let attempt = rec.attempt;
     if attempt == 1 {
         rec.window = Window::of(&report);
     }
@@ -829,7 +832,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
-    if read.bad.is_none() && !read.open && !crate::route::acts(&read.text) {
+    if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
         read.bad = Some(crate::model_format::texts::texts(crate::model_format::Section::NoCall).to_string());
     }
     let Some(why) = read.bad.take() else {
@@ -839,7 +842,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             view.finish(&mut events, Mode::Pass.name());
         }
         let accepted = rec.cur().accepted(&report);
-        return answered(rec, read.text, report, accepted, read.open).await;
+        return answered(rec, read.text, report, accepted, (read.open, read.cut)).await;
     };
     // a thrown-away attempt: its counts go to the next row's `pass.rejected`
     rec.cur().rejected(&report);
@@ -1010,13 +1013,16 @@ async fn answered(
     last_text: String,
     report: crate::provider::ProviderReport,
     accepted: crate::used::Accepted,
-    open: bool,
+    (open, native_cut): (bool, bool),
 ) {
     let (window, sent, request_parts) = closing(&rec);
     let run = &rec.run;
     // A block still open when the model stopped generating is CUT: nothing of the pass
     // dispatches, its closed calls included, and the marker lists every call as not sent.
     let cut = open;
+    // A NATIVE answer cut at the output bound: its whole calls go out, the cut one is
+    // named as not sent in the row
+    let short = open || native_cut;
     {
         let mut p = rec.parts.lock().await;
         let evs = p.splitter.finish();
@@ -1046,6 +1052,8 @@ async fn answered(
         "role": "assistant",
         "content": if cut {
             cut_marker(&last_text, "model stopped generating")
+        } else if native_cut {
+            format!("[model stopped generating]\n{}", crate::model_format::read::answer_of(&last_text))
         } else {
             crate::model_format::read::answer_of(&last_text)
         },
@@ -1075,7 +1083,7 @@ async fn answered(
     // THE ROW IS WRITTEN AS A STEP (#795): the pass ends, and its calls go out, once the
     // store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-    let done = Answered { last_text, message_id, cut };
+    let done = Answered { last_text, message_id, cut, short };
     crate::steps::append(&me, &k, &[row], (rec, landing, next, done), move |(rec, landing, next, done), r| async move {
         if let Err(e) = r {
             let PassRec { run, .. } = *rec;
@@ -1092,7 +1100,11 @@ async fn answered(
 struct Answered {
     last_text: String,
     message_id: i64,
+    /// Nothing of the pass is dispatched (our form, a call left open).
     cut: bool,
+    /// The pass ended at its output bound inside a call (`cut`, or a native cut whose
+    /// whole calls go out).
+    short: bool,
 }
 
 /// THE ANSWER ROW IS STORED: the pass's trace rows (steps), then the route.
@@ -1112,7 +1124,7 @@ async fn stored(rec: Box<PassRec>, done: Answered) {
 
 /// The trace rows are written: the pass ends, and its calls go out.
 async fn traced(rec: Box<PassRec>, done: Answered) {
-    let Answered { last_text, message_id, cut } = done;
+    let Answered { last_text, message_id, cut, short } = done;
     // a driven pass (tests) is told, and its answer is not routed
     #[cfg(test)]
     let rec = {
@@ -1120,7 +1132,7 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         let how = Generation::Answered {
             text: last_text.clone(),
             message_id,
-            cut,
+            cut: short,
         };
         if observed(&mut rec.run, Ok(how)) {
             crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);

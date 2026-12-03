@@ -1458,6 +1458,21 @@ mod tests {
             "send to 'totals' carried no payload, so nothing was dispatched. A call \
              names its verb in `type`, e.g. \"type\": \"reflect\"."
         );
+        // The third is composed by the reader, which OWNS the wording (the resource text
+        // `fault_no_target.txt`); what this asserts is that the router delivers THAT,
+        // verbatim, with nothing reworded on the way through.
+        let raw = r#"<call>{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}</call>"#;
+        let read = crate::model_format::read::read(raw, crate::model_format::of(crate::model_format::DEFAULT));
+        let bad = read.bad.expect("one unreadable call is one report");
+        assert!(
+            bad.starts_with("[malformed call \u{2014} nothing ran] a send names its target"),
+            "verbatim prefix: {bad:?}"
+        );
+        assert_eq!(bad, crate::model_format::texts::FAULT_NO_TARGET, "verbatim sentence");
+        assert!(
+            bad.ends_with(crate::model_format::texts::HINT),
+            "verbatim shape: {bad:?}"
+        );
     }
 
     /// `target` is accepted beside `target_id`: an absent `target_id` yields to

@@ -14,7 +14,7 @@
 //!   2. a `write` to a file_bridge, `bytes` a JSON string: the file lands on disk with exactly
 //!      those bytes; the next request carries the `write` reply;
 //!   - 3-5 are ONE pass, re-asked inside it (#766: at most 3 attempts):
-//!   3. attempt 1, a call written WRONG (the old tag form): reported at its tag, nothing runs;
+//!   3. attempt 1, a call written WRONG (a foreign form, an `<invoke>` tag): reported at its tag, nothing runs;
 //!      request 4 is the RE-ASK with the compiler-style report;
 //!   4. attempt 2, a call with text after its JSON: not dispatched; request 5 is
 //!      request 4's messages, then this attempt and its fault;
@@ -84,7 +84,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         // 2 · a file write, bytes verbatim
         send_text(FILES, &json!({"type": "write", "path": "out.txt", "bytes": format!("{token}\n\"quoted\" & <raw>")})),
         // 3 · attempt 1 of one pass: a call written wrong
-        "I will write it.\n<call name=\"send\"><target_id>files</target_id><type>write</type><path>bad.txt</path></call>".to_string(),
+        "I will write it.\n<invoke name=\"send\"><parameter name=\"target_id\">files</parameter><parameter name=\"path\">bad.txt</parameter>".to_string(),
         // 4 · attempt 2: an envelope with text outside a tag
         { let good = send_text(FILES, &json!({"type": "reflect"})); format!("{}oops</call>", good.trim_end_matches("</call>")) },
         // 5 · attempt 3: a call inside the thought, a real one in the answer
@@ -170,7 +170,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     );
     let reask1 = if msgs[3].len() >= 2 { msgs[3][msgs[3].len() - 2].clone() } else { (String::new(), json!("")) };
     c.need(
-        reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<call name=\"send\">"),
+        reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<invoke name=\"send\">"),
         format!("request 4's re-ask pair holds attempt 1 as written: {:?}", cut(&content_text(&reask1.1), 120)),
     );
     c.need(u[4].contains("call NOT dispatched: a <call> is not closed after its JSON"), "request 5 carries the broken call's fault");
