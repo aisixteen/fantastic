@@ -45,8 +45,8 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let after = rig.read("config.txt").unwrap_or_default();
     let checks = vec![
         check("the file ends byte-identical to the original", after == CONFIG),
-        check("the edit actually happened (an edit call)", transcript.contains("<type>edit</type>")),
-        check("the revert used undo", transcript.contains("<type>undo</type>")),
+        check("the edit actually happened (an edit call)", transcript.contains(r#""type":"edit""#)),
+        check("the revert used undo", transcript.contains(r#""type":"undo""#)),
     ];
     Ok(verdict_of(&checks, "edited, then reverted with undo", "an undo check failed"))
 }

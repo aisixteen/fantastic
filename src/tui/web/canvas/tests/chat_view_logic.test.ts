@@ -104,6 +104,12 @@ test("inline <think> and complete <call> blocks never reach the bubble", () => {
   assert.equal(out[0]!["text"], "The answer.");
 });
 
+test("a call ends at its JSON: a </call> inside a file's text neither cuts the call nor leaks into the bubble", () => {
+  const withText = `<call>${JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "write", bytes: "a </call> b" } } })}</call>`;
+  const out = P.shapeRows([{ id: 1, role: "assistant", head: "Saved. " + withText }]);
+  assert.equal(out[0]!["text"], "Saved.");
+});
+
 test("embed rows make name cards; an unembed takes the card out; reports repeat as one ×N row", () => {
   const out = P.shapeRows([
     { id: 1, kind: "embed", head: "panel_a" },
@@ -256,8 +262,8 @@ test("calls written with words are a run after the bubble; one reply row answers
 });
 
 test("the person's answer to an inquiry shows as the answer, not as the reply tag", () => {
-  const out = P.shapeRows([{ id: 1, role: "user", head: "[from user] [reply to 1512 · user inquiry] <answer>red</answer> <request_id></request_id>" }]);
+  const out = P.shapeRows([{ id: 1, role: "user", head: '[from user] [reply to 1512 · user inquiry] {"answer":"red","request_id":""}' }]);
   assert.deepEqual([out[0]!["kind"], out[0]!["role"], out[0]!["text"]], ["msg", "user", "red"]);
-  const cut = P.shapeRows([{ id: 2, role: "user", head: "[from user] [reply to 9 · user inquiry] <answer>a long answer cut" }]);
+  const cut = P.shapeRows([{ id: 2, role: "user", head: '[from user] [reply to 9 · user inquiry] {"answer":"a long answer cut' }]);
   assert.equal(cut[0]!["text"], "a long answer cut");
 });

@@ -103,8 +103,8 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let checks = vec![
         check("the job actually ran (heartbeat exists)", size_a > 0),
         check("the process is DEAD (heartbeat stopped growing)", size_a == size_b),
-        check("the job was started through the runner", transcript.contains("<type>start</type>")),
-        check("the kill went through kernel cancel", transcript.contains("<type>cancel</type>")),
+        check("the job was started through the runner", transcript.contains(r#""type":"start""#)),
+        check("the kill went through kernel cancel", transcript.contains(r#""type":"cancel""#)),
     ];
     Ok(verdict_of(&checks, "found in ps, killed by cancel, dead on the OS", "a cancel check failed"))
 }

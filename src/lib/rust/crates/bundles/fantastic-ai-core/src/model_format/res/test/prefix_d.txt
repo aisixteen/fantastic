@@ -1,7 +1,7 @@
 # recorded by model_format::tests_determinism::record_prefix (#766): res/test/history.json, each row's stored text through the dialect
 # dialect: json
 # fingerprint: 94a64aaeb06adde791eb12c4a25581823f1846b004c3d568d780634561c900b3
-# commit: d3a9e7ca6c3362df0ea17dfb0d5252fbdd9d7f7f
+# commit: e4f6cc2286a9e27fa19faa61d4aa8abe6607bf29
 == row 1 user ==
 Привіт! Склади, будь ласка, план для нотаток.
 == row 2 assistant ==
@@ -20,7 +20,7 @@ call NOT dispatched: kernel refused reflect — no line to kernel in your can. N
 == row 5 user ==
 [no call was dispatched] Your answer emitted no <call> element, so NOTHING ran — a call written in your thinking does not run: write it in your answer, after the thinking. If the task is unfinished, emit that call now. If it is finished, end the chain explicitly: <call>{"name":"done","arguments":{}}</call>
 [no progress — 2 answers in a row ran nothing] Your last 2 answers had no call, so nothing ran.
-Your next answer must START with <call name="…"> — the very first characters of the answer. If the task is finished, that call is <call>{"name":"done","arguments":{}}</call>.
+Your next answer must START with a call — the very first characters of the answer. If the task is finished, that call is <call>{"name":"done","arguments":{}}</call>.
 Then continue with your current step.
 == row 6 assistant ==
 <call>{"name":"line_summary","arguments":{"text":"Пишу план нотаток"}}</call>
@@ -42,7 +42,7 @@ Then continue with your current step.
   ^~~~~~~~~~~ not a call tag
 write it as:
 <call>{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"reflect"}}}</call>
-A call is <call name="…">, one child tag per argument, closed by </call>.
+A call is <call>{"name":"done","arguments":{}}</call>: the tool's `name` and its `arguments`, written exactly so.
 == row 10 assistant ==
 Готово.
 <call>{"name":"inquiry_answer","arguments":{"answer":"Так, план готовий: два пункти."}}</call>

@@ -85,7 +85,8 @@ fn theirs(raw: &str, d: &Dialect) -> Read {
             return Read { text, bad: Some(malformed(&fault, &answer)), open: false };
         }
     };
-    let mut blocks: Vec<String> = Vec::new();
+    let (prose, own) = crate::call_check::other_form(d, &prose);
+    let mut blocks: Vec<String> = own;
     for c in &calls {
         if let Err(fault) = tool_call(c) {
             blocks.push(fault);

@@ -127,6 +127,8 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"grep","pattern":"fn \\w+\\(","glob":"**/*.rs"}),
         json!({"type":"note","text":"","empty_list":[],"empty_obj":{},"zero":0,"no":false}),
         json!({"type":"big","text":"x".repeat(4000)}),
+        // numbers as written: past u64, an exponent, a fraction
+        serde_json::from_str::<Value>(r#"{"type":"nums","big":12345678901234567890,"exp":1e20,"frac":1.5,"neg":-7}"#).expect("numbers"),
         // FILE TEXT inside the JSON (owner, 2026-12-03): real files, escaped, every hazard
         json!({"type":"write","path":"src/main.rs","bytes":RUST_FILE}),
         json!({"type":"write","path":"docs/calls.md","bytes":CALLS_DOC}),

@@ -1,1 +1,1 @@
-The shape: <call>{"name":"send","arguments":{"routing":{"target_id":"agent id"},"payload":{"type":"verb","path":"a.md","bytes":"document, escaped as a JSON string"}}}</call> — one JSON object, `</call>` right after its closing brace.
+The shape: <call>{"name":"send","arguments":{"routing":{"target_id":"agent id"},"payload":{"type":"verb","path":"a.md","bytes":"document, escaped as a JSON string"}}}</call>

@@ -55,6 +55,28 @@ fn a_wrapped_call_keeps_a_payload_routing_name_in_its_payload() {
 }
 
 /// The call to write instead is written in the model's own dialect.
+/// A wrapped call with a fault inside is refused too, and the fault is named.
+#[test]
+fn a_malformed_call_inside_a_wrapper_names_its_fault() {
+    let answer = "<tool_call><call>{\"name\":\"send\",\"arguments\":{\"routing\":</call></tool_call>";
+    let r = &check_ours(answer, 0)[0];
+    assert!(r.contains("also: the call inside does not parse"), "{r}");
+    assert!(!r.contains("write it as:"), "{r}");
+}
+
+/// A native model that writes OUR form in its prose: reported, rewritten in its dialect,
+/// and gone from the stored prose, so nothing dispatches it.
+#[test]
+fn a_native_models_call_in_our_form_is_reported_and_not_stored() {
+    let qwen = by_id("qwen3");
+    let (kept, reports) = super::other_form(qwen, &format!("Doing it.\n{SEND}\nThanks."));
+    assert_eq!(kept, "Doing it.\n\nThanks.");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("write it as:") && !reports[0].contains("write it as:\n<call>"), "{}", reports[0]);
+    let (kept, reports) = super::other_form(qwen, "no call here");
+    assert!(reports.is_empty() && kept == "no call here");
+}
+
 #[test]
 fn the_rewrite_is_in_the_models_own_dialect() {
     let qwen = by_id("qwen3");

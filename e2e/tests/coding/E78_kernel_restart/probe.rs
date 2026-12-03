@@ -145,7 +145,7 @@ what audit marker did you find, if any? Answer with the value or the word none, 
     let (rows_a3, rows_b3) = (store_rows(k, "ai_a").await?, store_rows(k, "ai_b").await?);
     let ans_a = said(&rows_a3[rows_a2.len().min(rows_a3.len())..]);
     let ans_b = said(&rows_b3[rows_b2.len().min(rows_b3.len())..]);
-    let reads_after = rows_a3[rows_a2.len().min(rows_a3.len())..].iter().chain(rows_b3[rows_b2.len().min(rows_b3.len())..].iter()).filter(|r| r["content"].as_str().is_some_and(|c| c.contains("<type>read</type>"))).count();
+    let reads_after = rows_a3[rows_a2.len().min(rows_a3.len())..].iter().chain(rows_b3[rows_b2.len().min(rows_b3.len())..].iter()).filter(|r| r["content"].as_str().is_some_and(|c| c.contains(r#""type":"read""#))).count();
     let view_len = view_b.as_ref().and_then(|v| v["ids"].as_array()).map_or(0, Vec::len);
     println!(
         "     life1: a={} b={} folds_b={folds_b1} digested_b={digested_b1} next_id={top1}  life2: a={} b={} next_id={top2} view_b={view_len} origin_stubs_b={stubs_b2}  stop={{'exit': {stop}}}",

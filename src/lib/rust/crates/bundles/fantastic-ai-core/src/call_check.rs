@@ -23,7 +23,7 @@
 use crate::dialect::{self, Body, Call, Dialect};
 use crate::model_format::fill;
 use crate::model_format::texts::{
-    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_TAGS, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
+    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_OTHER_FORM, REPORT_TAGS, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use crate::tool_parse::{defang, TOOLS};
@@ -333,6 +333,23 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
     out.into_iter().map(|(a, _, r)| (a, r)).collect()
 }
 
+/// The calls of OUR form a native-dialect model wrote in its prose: each is reported (not run),
+/// rewritten in the model's dialect. Returns the prose without them, and the reports.
+pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
+    let (mut kept, mut reports, mut at) = (String::new(), Vec::new(), 0usize);
+    for f in dialect::scan(prose) {
+        let Body::Call(call) = &f.body else { continue };
+        kept.push_str(&prose[at..f.start]);
+        at = f.end;
+        let mut lines = pointed(prose, f.start, f.end, REPORT_OTHER_FORM);
+        lines.extend(rewrite(d, call));
+        lines.push(FORM.to_string());
+        reports.push(lines.join("\n"));
+    }
+    kept.push_str(&prose[at..]);
+    (kept, reports)
+}
+
 /// Every malformed call of the answer with where it starts, in document order,
 /// unbounded. [`check`] reports the first [`MAX_REPORTS`].
 fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
@@ -340,9 +357,20 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
     let mut found: Vec<(usize, String)> = Vec::new();
     let mut covered: Vec<(usize, usize)> = scanned.iter().map(|s| (s.found.start, s.found.end)).collect();
     for s in &scanned {
-        if let (Some(w), Body::Call(call)) = (&s.wrapper, &s.found.body) {
-            covered.push((w.start, s.found.start));
-            found.push((s.found.start, wrapped_report(d, answer, call, w)));
+        match (&s.wrapper, &s.found.body) {
+            (Some(w), Body::Call(call)) => {
+                covered.push((w.start, s.found.start));
+                found.push((s.found.start, wrapped_report(d, answer, call, w)));
+            }
+            // a wrapped call with a fault inside: refused too, and the fault named
+            (Some(w), Body::Bad(fault)) => {
+                covered.push((w.start, s.found.end));
+                let mut out = pointed(answer, w.start, w.end, REPORT_WRAPPED);
+                out.push(format!("also: the call inside does not parse — {fault}"));
+                out.push(FORM.to_string());
+                found.push((s.found.start, out.join("\n")));
+            }
+            _ => {}
         }
     }
     if found.is_empty() {

@@ -41,7 +41,7 @@
  {
   "id": 5,
   "role": "user",
-  "content": "[no call was dispatched] Your answer emitted no <call> element, so NOTHING ran — a call written in your thinking does not run: write it in your answer, after the thinking. If the task is unfinished, emit that call now. If it is finished, end the chain explicitly: <call>{\"name\":\"done\",\"arguments\":{}}</call>\n[no progress — 2 answers in a row ran nothing] Your last 2 answers had no call, so nothing ran.\nYour next answer must START with <call name=\"…\"> — the very first characters of the answer. If the task is finished, that call is <call>{\"name\":\"done\",\"arguments\":{}}</call>.\nThen continue with your current step.",
+  "content": "[no call was dispatched] Your answer emitted no <call> element, so NOTHING ran — a call written in your thinking does not run: write it in your answer, after the thinking. If the task is unfinished, emit that call now. If it is finished, end the chain explicitly: <call>{\"name\":\"done\",\"arguments\":{}}</call>\n[no progress — 2 answers in a row ran nothing] Your last 2 answers had no call, so nothing ran.\nYour next answer must START with a call — the very first characters of the answer. If the task is finished, that call is <call>{\"name\":\"done\",\"arguments\":{}}</call>.\nThen continue with your current step.",
   "parent": 4,
   "kind": "notice",
   "attributes": {
@@ -82,7 +82,7 @@
  {
   "id": 9,
   "role": "user",
-  "content": "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ not a call tag\nwrite it as:\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}</call>\nA call is <call name=\"…\">, one child tag per argument, closed by </call>.",
+  "content": "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ not a call tag\nwrite it as:\n<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"reflect\"}}}</call>\nA call is <call>{\"name\":\"done\",\"arguments\":{}}</call>: the tool's `name` and its `arguments`, written exactly so.",
   "parent": 8,
   "attributes": {
    "ts": 1792900120,

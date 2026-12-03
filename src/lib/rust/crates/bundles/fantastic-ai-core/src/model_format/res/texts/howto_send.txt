@@ -1,13 +1,13 @@
 ## Reaching other agents
-Everything is an agent with a string id; `send` reaches any of them. A call is one JSON object
-in a `<call>` element, the tool's `name` and its `arguments`:
+Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's `name`
+and its `arguments`; write it exactly as this example shows:
 <call>{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}</call>
 `routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
 `type` the verb, every other key an argument, each of the JSON type it has (`true`, `12`, a
 path as a string, a list, an object, a map whose keys may be any text, `$` included:
 "can":{"$parent":{"call":["VERB"]}}). A body (a file, a patch) goes in `bytes` as one JSON
 string, escaped as JSON escapes it: `\n` a new line, `\"` a quote, `\\` a backslash; the
-call ends at its closing brace, and `</call>` follows. `reply_to` in `routing` picks where the
+call is written as the example is. `reply_to` in `routing` picks where the
 reply goes: you by default (your next message), another id hands it to them, `null` discards it.
 
 ## Lines — every call is DENY-ALL

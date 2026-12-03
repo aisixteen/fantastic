@@ -474,6 +474,9 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str)
     let factory = ParserFactory::new();
     let parse = move |text: &str| -> Result<(String, Vec<Call>), String> {
         let p = factory.registry().create_parser(parser).ok_or_else(|| format!("no crate parser {parser}"))?;
+        // tool-parser is pinned `=1.11.0`; its `parse_complete_with_tools` awaits nothing (every
+        // dialect round trip in `tests.rs` finishes at once). A bump re-checks that: a parser that
+        // awaits would read as "did not finish" here, and the round trips fail.
         let out = p.parse_complete_with_tools(text, &tools()).now_or_never().ok_or("the parser did not finish")?;
         let (prose, items) = out.map_err(|e| e.to_string())?;
         let calls = items
