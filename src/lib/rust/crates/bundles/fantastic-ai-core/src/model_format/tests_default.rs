@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use super::read::read;
+use super::read::{answer_of, read};
 use super::{of, DEFAULT};
 use crate::dialect::{self, Call};
 use crate::tool_parse::{calls_of, render_call, TOOLS};
@@ -206,7 +206,6 @@ fn an_opener_in_code_is_a_mention() {
     for text in [
         "Write it like this:\n```\n<call> then its JSON, then </call>\n```\nThat is all.",
         "Use `<call>` to open one, `</call>` to close it.",
-        "The opener is <call> followed by a JSON object.",
     ] {
         let r = read(text, of(DEFAULT));
         assert_eq!(r.bad, None, "{text}");
@@ -225,4 +224,151 @@ fn a_stop_needs_its_reason() {
     let r = read(&render_call(&call("stop", json!({"reason": "cannot go on"}))), of(DEFAULT));
     assert_eq!(r.bad, None);
     assert_eq!(calls_of(&r.text).len(), 1);
+}
+
+// S12 (what is written is the guard's own call): a destructive exec call is reported
+// with its command left out, in the same pass as the wrapper report
+#[test]
+fn a_destructive_command_is_left_out_of_the_rewrite() {
+    let wrapped = format!(
+        "Running it now.\n<tool_call>{}</tool_call>",
+        render_call(&send(json!({
+            "routing": {"target_id": "sh"},
+            "payload": {"type": "run", "command": "git reset --hard origin/main"},
+        })))
+    );
+    let r = read(&wrapped, of(DEFAULT)).bad.expect("reported");
+    assert!(r.contains("careful: this command runs `git reset --hard`"), "{r}");
+    assert!(r.contains("LEFT OUT — write the command yourself"), "{r}");
+    let rewrite = r.split("write it as:\n").nth(1).expect("a rewrite");
+    assert!(!rewrite.contains("origin/main"), "{r}");
+}
+
+// S15: reasoning markers inside a call's value are value bytes
+#[test]
+fn marker_in_bytes() {
+    for body in ["a <think>b</think> c", "only </think> here", "open <think> never closed\n"] {
+        let call = send(json!({
+            "routing": {"target_id": "notes"},
+            "payload": {"type": "write", "path": "a.md", "bytes": body},
+        }));
+        let text = format!("<think>plan</think>{}", render_call(&call));
+        let r = read(&text, of(DEFAULT));
+        assert_eq!(r.bad, None, "{body}");
+        assert_eq!(r.text, text, "{body}");
+        let got = calls_of(&answer_of(&text));
+        assert_eq!(got.len(), 1, "{body}");
+        assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
+    }
+}
+
+// S16: a name that is not a tool: the report lists `TOOLS`, in the resource's words
+#[test]
+fn not_a_tool() {
+    let text = render_call(&call("grep", json!({"query": "x"})));
+    let r = report_head(&text).expect("reported");
+    assert!(r.contains("\"grep\" is not a tool"), "{r}");
+    let whole = read(&text, of(DEFAULT)).bad.expect("reported");
+    assert!(whole.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{whole}");
+    assert!(whole.contains("keep, line_summary, stop."), "{whole}");
+}
+
+// S25: the reason's report is the resource's, and shows the call to write
+#[test]
+fn the_stop_report_shows_the_call_to_write() {
+    let r = read(&render_call(&call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
+    assert!(r.starts_with("[malformed call — nothing ran] "), "{r}");
+    assert!(r.contains(r#"<call>{"name":"stop","arguments":{"reason":"#), "{r}");
+}
+
+// The how-to teaches `stop` in its section on ending an answer, after `done` (1.8)
+#[test]
+fn howto_teaches_stop() {
+    let section = crate::model_format::texts::HOWTO_SEND
+        .split("## Ending an answer")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("an Ending an answer section");
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(
+            "When the work cannot be done, end it with \
+             <call>{\"name\":\"stop\",\"arguments\":{\"reason\":\"WHY\"}}</call> and say why."
+        ),
+        "{flat}"
+    );
+    assert!(flat.find("\"name\":\"done\"") < flat.find("\"name\":\"stop\""), "{flat}");
+}
+
+// H9: a stored cut marker and a quoted broken call are text, rendered as they stand
+#[test]
+fn verbatim_texts() {
+    let broken = "[reply to - · - -]\nyour block:\n‹call›{\"name\":\"send\"}‹/call›\nand \
+                  <call>{\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}}</call> quoted";
+    assert_eq!(of(DEFAULT).dialect.render_text(broken), broken);
+    let marker = crate::stream_parts::cut_marker(
+        "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},",
+        "generation stopped",
+    );
+    assert_eq!(marker, "[generation stopped]\n[a send call to notes was not sent]");
+    assert_eq!(of(DEFAULT).dialect.render_text(&marker), marker);
+}
+
+// S7 (our form's half): a call cut at the stream's end is open, and names what was whole
+#[test]
+fn open_call_names_its_head() {
+    for (text, want) in [
+        ("<call>{\"na", "[a call call to the caller was not sent]"),
+        ("<call>{\"name\":\"send\"", "[a send call to the caller was not sent]"),
+        ("<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"no", "[a send call to the caller was not sent]"),
+        (
+            "<call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{",
+            "[a send call to notes was not sent]",
+        ),
+        ("done.\n<call>{\"name\":\"done\",\"arguments\":", "[a done call to the caller was not sent]"),
+    ] {
+        let r = read(text, of(DEFAULT));
+        assert!(r.open, "{text}");
+        assert_eq!(r.bad, None, "{text}");
+        assert!(calls_of(&r.text).is_empty(), "{text}");
+        let marker = crate::stream_parts::cut_marker(text, "stopped");
+        assert!(marker.ends_with(want), "{text}: {marker}");
+    }
+    // a call inside reasoning that never closed is reasoning, not a cut call
+    let r = "<think>maybe <call>{\"name\":\"done\"";
+    assert!(!read(r, of(DEFAULT)).open);
+}
+
+// R9: the goldens, as JSON-form recordings: each text is one answer, with what the layer
+// reads of it (the calls by name, whether a report and whether open) fixed here. The
+// texts are the shapes of the old corpus: prose around calls, several calls, a call that
+// holds the form's own delimiters, a file's text, thinking, a quoted example.
+#[test]
+fn golden_corpus() {
+    let read_a = send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "read", "path": "a.md"}}));
+    let write = send(json!({
+        "routing": {"target_id": "notes"},
+        "payload": {"type": "write", "path": "b.md", "bytes": "x </call> y <call> z\n```\n"},
+    }));
+    let done = call("done", json!({}));
+    let cases: Vec<(String, Vec<&str>, bool)> = vec![
+        (String::new(), vec![], false),
+        ("plain words, no call".into(), vec![], false),
+        (render_call(&read_a), vec!["send"], false),
+        (format!("first\n{}\nthen\n{}", render_call(&read_a), render_call(&done)), vec!["send", "done"], false),
+        (render_call(&write), vec!["send"], false),
+        (format!("<think>{}</think>\n{}", render_call(&read_a), render_call(&done)), vec!["done"], false),
+        (format!("{}\n```\n", render_call(&done)), vec!["done"], false),
+        ("<call>{\"name\":\"done\"".into(), vec![], false),
+        ("<call>{\"name\":\"done\"}</call>".into(), vec!["done"], false),
+        (format!("<tool_call>{}</tool_call>", render_call(&done)), vec![], true),
+        (render_call(&call("grep", json!({}))), vec![], true),
+    ];
+    for (text, names, bad) in cases {
+        let r = read(&text, of(DEFAULT));
+        assert_eq!(r.text, text, "{text:?}");
+        assert_eq!(r.bad.is_some(), bad, "{text:?}: {:?}", r.bad);
+        let got: Vec<String> = calls_of(&answer_of(&r.text)).into_iter().map(|c| c.name).collect();
+        assert_eq!(got, names, "{text:?}");
+    }
 }

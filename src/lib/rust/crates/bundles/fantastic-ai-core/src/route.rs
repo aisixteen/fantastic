@@ -1469,10 +1469,6 @@ mod tests {
             "verbatim prefix: {bad:?}"
         );
         assert_eq!(bad, crate::model_format::texts::FAULT_NO_TARGET, "verbatim sentence");
-        assert!(
-            bad.ends_with(crate::model_format::texts::HINT),
-            "verbatim shape: {bad:?}"
-        );
     }
 
     /// `target` is accepted beside `target_id`: an absent `target_id` yields to

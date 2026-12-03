@@ -136,3 +136,93 @@ fn a_leading_invoke_fragment_and_a_trailing_fence_together() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(bad_of(&text), None);
 }
+
+// ── the same cases, in a model's own (native) form ───────────────────────────────────
+
+/// A native model's answer: its own text for `calls`, written by its dialect.
+fn native(id: &str, calls: &[Call]) -> String {
+    (of(id).dialect.render)(calls).expect("renders")
+}
+
+fn native_bad(id: &str, raw: &str) -> Option<String> {
+    read(raw, of(id)).bad
+}
+
+fn call_of(name: &str, arguments: serde_json::Value) -> Call {
+    Call { name: name.into(), arguments }
+}
+
+const NATIVE: [&str; 4] = ["qwen3", "qwen3coder", "glm47", "deepseek_v3"];
+
+/// A good native answer is silent and its calls are the ones written.
+#[test]
+fn a_good_native_pass_reports_nothing() {
+    for id in NATIVE {
+        let want = call_of("send", json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}}));
+        let raw = format!("Looking.\n{}", native(id, std::slice::from_ref(&want)));
+        let r = read(&raw, of(id));
+        assert_eq!(r.bad, None, "{id}: {raw}");
+        assert_eq!(calls_of(&r.text).len(), 1, "{id}");
+    }
+}
+
+/// A native send with no target: the reader's own sentence, verbatim, as for our form.
+#[test]
+fn a_native_call_with_no_target_gets_the_readers_sentence() {
+    for id in NATIVE {
+        let raw = native(id, &[call_of("send", json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))]);
+        assert_eq!(native_bad(id, &raw).as_deref(), Some(FAULT_NO_TARGET), "{id}: {raw}");
+        assert!(calls_of(&read(&raw, of(id)).text).is_empty(), "{id}");
+    }
+}
+
+/// A native call of a name that is no tool: the filled not-a-tool sentence.
+#[test]
+fn a_native_call_that_is_no_tool_is_refused_by_name() {
+    for id in NATIVE {
+        let raw = native(id, &[call_of("nope", json!({}))]);
+        let want = fill(FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))]);
+        assert_eq!(native_bad(id, &raw), Some(want), "{id}: {raw}");
+    }
+}
+
+/// Two broken native calls are two reports, in document order.
+#[test]
+fn every_broken_native_call_gets_its_own_report() {
+    for id in NATIVE {
+        let raw = native(
+            id,
+            &[
+                call_of("send", json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}})),
+                call_of("nope", json!({})),
+            ],
+        );
+        let bad = native_bad(id, &raw).expect("reported");
+        let parts: Vec<&str> = bad.split("\n\n").collect();
+        assert_eq!(parts.len(), 2, "{id}: {bad}");
+        assert!(parts[0].contains("a send names its target"), "{id}: {bad}");
+        assert!(parts[1].contains("\"nope\" is not a tool"), "{id}: {bad}");
+    }
+}
+
+/// A native call whose block does not parse runs nothing: no call comes out of it (the
+/// dialect's parser leaves such a block as prose, so the pass is re-asked as one with no
+/// call).
+#[test]
+fn an_unparsable_native_block_runs_nothing() {
+    let raw = "<tool_call>\n{\"name\": \"send\", \"arguments\": {oops}\n</tool_call>";
+    let r = read(raw, of("qwen3"));
+    assert!(calls_of(&r.text).is_empty(), "{r:?}");
+    assert!(!r.open && !r.cut, "{r:?}");
+}
+
+/// A trailing fence after native calls is prose; the calls before it dispatch.
+#[test]
+fn a_trailing_fence_after_native_calls_leaves_them_dispatchable() {
+    for id in NATIVE {
+        let raw = format!("{}\n```\n", native(id, &[call_of("done", json!({}))]));
+        let r = read(&raw, of(id));
+        assert_eq!(r.bad, None, "{id}: {raw}");
+        assert_eq!(calls_of(&r.text).len(), 1, "{id}");
+    }
+}
