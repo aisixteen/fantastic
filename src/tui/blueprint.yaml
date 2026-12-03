@@ -188,8 +188,8 @@ agents:
         can:
           # the main canvas: chats and sub-canvases
           canvas_root: {create: {who: ["*"], what: {ai_chat.tools: {model: "*"}, canvas.tools: {}}}}
-          # a chat's store line: its rows, and `copy` of them to a fork it makes
-          memory: {call: [append, read, copy]}
+          # a chat's store line: its rows, `copy` of them to a fork it makes, `search` for its grep
+          memory: {call: [append, read, copy, search]}
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
@@ -205,7 +205,7 @@ agents:
             main: false
             can:
               credentials: {call: [get]}
-              memory: {call: [append, read, copy]}
+              memory: {call: [append, read, copy, search]}
               canvas_garage:
                 create:
                   who: ["*"]

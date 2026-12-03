@@ -97,7 +97,7 @@ pub fn store_of(self_id: &AgentId, kernel: &Kernel) -> MemResult<AgentId> {
             "{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a \
              memory store and runs without none. Create one (e.g. a ram_store), set \
              memory_store_id on {self_id}, and give {self_id} a line on it \
-             (can: {{<store>: {{call: [append, read]}}}})"
+             (can: {{<store>: {{call: [append, read, search]}}}})"
         ))),
     }
 }

@@ -241,9 +241,9 @@ const DIALOG: &str = "dialog";
 /// authority — added again when the AI is re-made).
 const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_store_id", "can"];
 
-/// What an AI's line on the memory store calls (the tree's chat line): its rows, and
-/// `copy` of its own rows to a fork it makes.
-const STORE_VERBS: [&str; 3] = ["append", "read", "copy"];
+/// What an AI's line on the memory store calls (the tree's chat line): its rows, `copy`
+/// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
+const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
 /// What a chat calls on its parent, the canvas it sits on (`initial-tree.md`, "What a
 /// new chat cell gets"). The canvas hands it out from its own self line (Q50).
@@ -1865,7 +1865,7 @@ pub(crate) mod create_tests {
         // no system block view here: no line on it; the store line carries `copy` for a fork
         let (_, chat, _) = BackendBundle::pair_specs(&me, "h2", "memory", None, json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
         assert!(chat["can"].get("prompt_file").is_none());
-        assert_eq!(chat["can"]["memory"], json!({"call": ["append", "read", "copy"]}));
+        assert_eq!(chat["can"]["memory"], json!({"call": ["append", "read", "copy", "search"]}));
     }
 
     /// Every request knob (#632) a spec carries lands on the chat and never on its provider.

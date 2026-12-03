@@ -57,7 +57,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("user"),
             json!({
                 "canvas_root": {"create": {"who": ["*"], "what": {"ai_chat.tools": {"model": "*"}, "canvas.tools": {}}}},
-                "memory": {"call": ["append", "read", "copy"]},
+                "memory": {"call": ["append", "read", "copy", "search"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
             }),
@@ -68,7 +68,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("canvas_root"),
             json!({
                 "credentials": {"call": ["get"]},
-                "memory": {"call": ["append", "read", "copy"]},
+                "memory": {"call": ["append", "read", "copy", "search"]},
                 "canvas_garage": {"create": {"who": ["*"], "what": {
                     "ai_chat.tools": {"model": "*"},
                     "exec_bridge.tools": {"allowed": "*"},
