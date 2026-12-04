@@ -10,7 +10,7 @@ import type { Harness, Obj } from "./view_harness.ts";
 // follows the events: the chat's own `line_summary_changed {text, ts}`, and the sidebar agent's
 // `line_summary_changed {agent, text, ts}`.
 
-const SIDEBAR = "src/tui/src/kern/sidebar_view.html";
+const SIDEBAR = "src/tui/src/kern/agents_view.html";
 const CHAT = "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_view.html";
 const now = (): number => Date.now() / 1000;
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;

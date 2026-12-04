@@ -239,8 +239,11 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // THE BROWSER'S SET-UP PAGE, host side. Registered so the page can create
     // it; it exists only while that page is open (`kern/setup_agent`).
     reg.register(crate::kern::setup_agent::HANDLER_MODULE, crate::kern::setup_agent::SetupBundle);
-    // THE SIDEBAR: the canvas's left column, one html view its reflect returns (`kern/sidebar`).
+    // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
+    // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
     reg.register(crate::kern::sidebar::HANDLER_MODULE, crate::kern::sidebar::SidebarBundle);
+    reg.register(crate::kern::kernels::HANDLER_MODULE, crate::kern::kernels::KernelsBundle);
+    reg.register(crate::kern::agents::HANDLER_MODULE, crate::kern::agents::AgentsBundle);
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -318,13 +321,17 @@ async fn set_web_bind(kernel: &Arc<Kernel>, id: &AgentId, addr: &str, notes: &mu
     }
 }
 
-/// The order the shell boots the tree in: every sidebar first (its boot taps the kernel's
-/// state stream, so a chat's status said at its own boot — `paused` from its store — is
-/// one it sees), then everyone else in registration order.
+/// The bundles whose boot taps the kernel's state stream (the sidebar's two lists): booted
+/// first.
+const TAPS_FIRST: [&str; 2] = [crate::kern::agents::HANDLER_MODULE, crate::kern::kernels::HANDLER_MODULE];
+
+/// The order the shell boots the tree in: every agent list and kernel list first (its boot
+/// taps the kernel's state stream, so a chat's status said at its own boot — `paused` from
+/// its store — is one it sees), then everyone else in registration order.
 pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
     let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| {
         kernel.resolve_target(id.as_str())
-            .is_some_and(|a| a.handler_module.as_deref() == Some(crate::kern::sidebar::HANDLER_MODULE))
+            .is_some_and(|a| a.handler_module.as_deref().is_some_and(|m| TAPS_FIRST.contains(&m)))
     });
     first.extend(rest);
     first
@@ -454,7 +461,7 @@ impl Host {
         }
         let done: Vec<String> = serde_json::from_value(started["booted"].clone()).unwrap_or_default();
 
-        // Everyone else: the sidebars, then the rest in registration order. A failure is logged and
+        // Everyone else: the agent and kernel lists, then the rest in registration order. A failure is logged and
         // skipped: one bundle refusing must not take the shell down with it.
         let mut notes = boot_the_rest(&kernel, &done, web_port, web_bind.as_deref()).await;
 
@@ -831,7 +838,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_sidebar_boots_before_a_chat_registered_ahead_of_it() {
+    fn the_lists_boot_before_a_chat_registered_ahead_of_them() {
         // the disk walk's order on a restart: `canvas_root`'s chat sorts before `sidebar`
         let kernel = Kernel::new();
         for (id, hm, parent) in [
@@ -839,6 +846,8 @@ mod tests {
             ("canvas_root", "canvas.tools", Some("kernel_state")),
             ("c1", "vllm_backend.tools", Some("canvas_root")),
             ("sidebar", crate::kern::sidebar::HANDLER_MODULE, Some("kernel_state")),
+            ("kernels", crate::kern::kernels::HANDLER_MODULE, Some("sidebar")),
+            ("agents", crate::kern::agents::HANDLER_MODULE, Some("sidebar")),
             ("user", "user.tools", Some("kernel_state")),
         ] {
             fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
@@ -851,7 +860,7 @@ mod tests {
             ));
         }
         let order: Vec<String> = boot_order(&kernel).into_iter().map(|a| a.0).collect();
-        assert_eq!(order, ["sidebar", "kernel_state", "canvas_root", "c1", "user"]);
+        assert_eq!(order, ["kernels", "agents", "kernel_state", "canvas_root", "c1", "sidebar", "user"]);
     }
 
     #[test]
@@ -961,6 +970,8 @@ mod tests {
             "scheduler.tools",
             "setup.tools",
             "sidebar.tools",
+            "kernels.tools",
+            "agents.tools",
             "sqlite_store.tools",
             "user.tools",
             "user_store.tools",

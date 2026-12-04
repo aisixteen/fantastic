@@ -28,7 +28,7 @@ pub const TABLE: &[Binding] = &[
     Binding {
         scope: "any",
         keys: "Tab / Shift-Tab",
-        does: "cycle focus: tree, panel, composer",
+        does: "cycle focus: kernels, tree, panel, composer",
     },
     Binding {
         scope: "any",
@@ -104,6 +104,16 @@ pub const TABLE: &[Binding] = &[
         scope: "tree",
         keys: "T",
         does: "type into the open terminal (Esc hands it back)",
+    },
+    Binding {
+        scope: "kernels",
+        keys: "↑ ↓ / j k",
+        does: "move between kernels",
+    },
+    Binding {
+        scope: "kernels",
+        keys: "Enter",
+        does: "open the kernel list: each kernel's guid and how it is connected",
     },
     Binding {
         scope: "tree",
@@ -349,20 +359,12 @@ fn key(app: &mut App, k: KeyEvent) {
             return;
         }
         KeyCode::Tab => {
-            app.focus = match app.focus {
-                Focus::Tree => Focus::Panel,
-                Focus::Panel => Focus::Composer,
-                Focus::Composer | Focus::Term => Focus::Tree,
-            };
+            app.focus = next_focus(app, true);
             app.dirty = true;
             return;
         }
         KeyCode::BackTab => {
-            app.focus = match app.focus {
-                Focus::Tree => Focus::Composer,
-                Focus::Panel | Focus::Term => Focus::Tree,
-                Focus::Composer => Focus::Panel,
-            };
+            app.focus = next_focus(app, false);
             app.dirty = true;
             return;
         }
@@ -370,11 +372,54 @@ fn key(app: &mut App, k: KeyEvent) {
     }
 
     match app.focus {
+        Focus::Kernels => kernels_key(app, k),
         Focus::Tree => tree_key(app, k),
         Focus::Panel => panel_key(app, k),
         Focus::Composer => composer_key(app, k),
         Focus::Term => term_key(app, k),
     }
+}
+
+/// THE FOCUS RING: the left pane's parts in their order (the kernel list, the agent list),
+/// then the panel and the composer. From the terminal both ways go to the agent list (or the
+/// ring's first stop when there is none).
+pub fn focus_ring(app: &App) -> Vec<Focus> {
+    let mut ring: Vec<Focus> = app
+        .side_parts()
+        .iter()
+        .map(|p| match p {
+            crate::ui::sidebar::Part::Kernels(_) => Focus::Kernels,
+            crate::ui::sidebar::Part::Agents(_) => Focus::Tree,
+        })
+        .collect();
+    ring.extend([Focus::Panel, Focus::Composer]);
+    ring
+}
+
+/// Where Tab (`forward`) or Shift-Tab moves the focus.
+pub fn next_focus(app: &App, forward: bool) -> Focus {
+    let ring = focus_ring(app);
+    let home = if ring.contains(&Focus::Tree) { Focus::Tree } else { ring[0] };
+    if app.focus == Focus::Term {
+        return home;
+    }
+    let Some(i) = ring.iter().position(|f| *f == app.focus) else { return home };
+    let n = ring.len();
+    ring[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+}
+
+/// A key while the kernel list has the focus.
+fn kernels_key(app: &mut App, k: KeyEvent) {
+    let n = app.kernel_rows().len();
+    match k.code {
+        KeyCode::Down | KeyCode::Char('j') => app.ksel = (app.ksel + 1).min(n.saturating_sub(1)),
+        KeyCode::Up | KeyCode::Char('k') => app.ksel = app.ksel.saturating_sub(1),
+        KeyCode::Char('g') => app.ksel = 0,
+        KeyCode::Char('G') => app.ksel = n.saturating_sub(1),
+        KeyCode::Enter => app.open_kernels(),
+        _ => return,
+    }
+    app.dirty = true;
 }
 
 /// A key while the terminal below the page has the keyboard.
@@ -771,6 +816,12 @@ pub fn click(app: &mut App, x: u16, y: u16) {
     }
     let a = areas(app, app.screen);
     match hit(&a, x, y) {
+        Hit::Kernels => {
+            app.focus = Focus::Kernels;
+            if let Some(i) = crate::ui::kernels::row_at(app.kernel_rows().len(), app.ksel, a.kernels, y) {
+                app.ksel = i;
+            }
+        }
         Hit::Tree => {
             app.focus = Focus::Tree;
             let row = crate::ui::tree::row_at(
@@ -822,6 +873,61 @@ mod tests {
         }
     }
 
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn tab_walks_the_left_panes_parts_in_order_then_the_panel_and_the_composer() {
+        let mut app = crate::ui::frame::tests::app();
+        app.focus = Focus::Composer;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            app.focus = next_focus(&app, true);
+            seen.push(app.focus);
+        }
+        assert_eq!(seen, [Focus::Kernels, Focus::Tree, Focus::Panel, Focus::Composer]);
+        app.focus = Focus::Kernels;
+        assert_eq!(next_focus(&app, false), Focus::Composer, "Shift-Tab goes back round");
+        app.focus = Focus::Term;
+        assert_eq!(next_focus(&app, true), Focus::Tree, "from the terminal: the agent list");
+        // no sidebar: no stop of the left pane
+        app.tree = None;
+        app.focus = Focus::Panel;
+        assert_eq!(next_focus(&app, true), Focus::Composer);
+        assert_eq!(next_focus(&app, false), Focus::Composer);
+        assert_eq!(focus_ring(&app), [Focus::Panel, Focus::Composer]);
+    }
+
+    #[test]
+    fn the_kernel_list_moves_its_own_highlight_and_enter_opens_the_list_agent() {
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g1", "name": "demo", "here": true}, {"guid": "g2aabb", "via": "ws"}]}));
+        app.focus = Focus::Kernels;
+        let sel = app.sel;
+        kernels_key(&mut app, key(KeyCode::Down));
+        kernels_key(&mut app, key(KeyCode::Down));
+        assert_eq!((app.ksel, app.sel), (1, sel), "the highlight stops at the last kernel; the agent selection stays");
+        kernels_key(&mut app, key(KeyCode::Char('g')));
+        assert_eq!(app.ksel, 0);
+        kernels_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.selected().map(String::as_str), Some("kernels"), "the kernel list's panel is on the right");
+        assert_eq!(app.focus, Focus::Panel);
+    }
+
+    #[test]
+    fn a_click_on_the_kernel_list_focuses_it_and_highlights_the_tile_under_it() {
+        let mut app = crate::ui::frame::tests::app();
+        app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
+        app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g1", "name": "demo", "here": true}, {"guid": "g2aabb", "via": "ws"}]}));
+        let a = crate::ui::frame::areas(&app, app.screen);
+        click(&mut app, a.kernels.x + 2, a.kernels.y + crate::ui::side::rail_y(1) + 1);
+        assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1));
+        click(&mut app, a.kernels_box.x + 2, a.kernels_box.y);
+        assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1), "the border row: focus, no tile");
+    }
+
     #[test]
     fn ctrl_c_exits_only_inside_the_window() {
         use std::time::{Duration, Instant};
@@ -846,7 +952,12 @@ mod tests {
         let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
         let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c")], ..leaf("root") });
+        let sidebar = TreeNode {
+            handler_module: Some(crate::kern::sidebar::HANDLER_MODULE.into()),
+            children: vec![TreeNode { handler_module: Some(crate::kern::agents::HANDLER_MODULE.into()), ..leaf("agents") }],
+            ..leaf("sidebar")
+        };
+        app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
         app.reflow();
         app.focus = Focus::Composer;
         let a = crate::ui::frame::areas(&app, app.screen);

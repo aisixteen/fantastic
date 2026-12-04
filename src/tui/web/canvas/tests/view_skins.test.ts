@@ -67,7 +67,7 @@ test("web/page/view_skins/<name>.css is the skin's block (node scripts/view_skin
 const views = shippedViews();
 
 test("the shipped views are found", () => {
-  for (const v of ["src/tui/src/kern/sidebar_view.html", "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_view.html", "src/lib/rust/crates/bundles/fantastic-file/src/file_view.html"])
+  for (const v of ["src/tui/src/kern/agents_view.html", "src/tui/src/kern/kernels_view.html", "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_view.html", "src/lib/rust/crates/bundles/fantastic-file/src/file_view.html"])
     assert.ok(views.includes(v), `${v} is not found among ${views.join(", ")}`);
 });
 

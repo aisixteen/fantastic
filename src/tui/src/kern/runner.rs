@@ -601,6 +601,16 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
     // The second argument is a traffic event's raw body. The shell shows no bytes,
     // so it is ignored here.
     let sub: fantastic_kernel::StateSubscriber = Arc::new(move |v: &Value, _body: Option<&fantastic_kernel::Blob>| {
+        // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
+        // an agent's, so the pane reads it again
+        if v.get("kind").and_then(Value::as_str) == Some("emit")
+            && v.pointer("/payload/type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+        {
+            if let (Some(agent), Some(payload)) = (v.get("agent_id").and_then(Value::as_str), v.get("payload")) {
+                let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));
+            }
+            return;
+        }
         if let Ok(ev) = serde_json::from_value::<crate::kern::model::StateEvent>(v.clone()) {
             let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::State(ev)));
         }
