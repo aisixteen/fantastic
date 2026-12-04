@@ -928,6 +928,11 @@ async fn cancel_during_reask() {
     // The send ceiling is a process-global env that other tests shorten; a ceiling
     // firing between `ps` and `cancel` ends the task first (`cancelled: false`).
     let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    assert_eq!(
+        crate::constants::send_timeout_secs(),
+        crate::constants::SEND_TIMEOUT_SECS,
+        "a leaked send-ceiling override"
+    );
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_t8").await;
     let s = script_as(
@@ -1546,6 +1551,7 @@ async fn pins_released_on_drop() {
 /// re-ask, and the pass ends in a blink.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_looping_foreign_tag_is_reasked() {
+    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_loop").await;
     let mut first = pass("I will send.\n<invoke name=\"send\">");
