@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn the_time_head_is_read_past() {
-        assert!(pick("[2026-11-11 10:20 +02:00]\nhello").starts_with("Listing"));
+    fn a_message_is_picked_as_sent() {
+        assert!(pick("hello").starts_with("Listing"));
     }
 }

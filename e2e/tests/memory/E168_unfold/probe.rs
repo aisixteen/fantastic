@@ -51,11 +51,11 @@ const LINE: usize = 795;
 const LINES: usize = 100;
 const KEY_AT: usize = 80;
 
-/// What an answer of the model's own must never open with: a time head, the old thought
+/// What an answer of the model's own must never open with: the old thought
 /// anchor, or a marker of either type (map-once).
 fn copied() -> Regex {
     Regex::new(
-        r#"^\s*(\[\d{4}-\d\d-\d\d|\[thought|<folded|<thought|<stripped|<image |<tool_response>|\{"folded"|\{"thought"|\{"stripped"|\{"image")"#,
+        r#"^\s*(\[thought|<folded|<thought|<stripped|<image |<tool_response>|\{"folded"|\{"thought"|\{"stripped"|\{"image")"#,
     )
     .expect("the copied-answer regex")
 }

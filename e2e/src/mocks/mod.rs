@@ -38,15 +38,13 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The NEWEST message of a chat body as a scripted model reads it: the text with the
-/// local-time head (#653) cut off, or the message's JSON when it is not a string.
+/// The NEWEST message of a chat body as a scripted model reads it: the text as sent, or the
+/// message's JSON when it is not a string.
 #[must_use]
 pub fn newest_message(req: &Value) -> String {
-    static HEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let head = HEAD.get_or_init(|| regex::Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("a valid pattern"));
     let Some(last) = req["messages"].as_array().and_then(|m| m.last()) else { return String::new() };
     match &last["content"] {
-        Value::String(s) => head.replace(s, "").into_owned(),
+        Value::String(s) => s.clone(),
         other => other.to_string(),
     }
 }
@@ -766,9 +764,9 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_message_loses_its_time_head() {
-        let req = json!({"messages": [{"content": "old"}, {"content": "[2026-11-11 10:20 +02:00]\nhello there"}]});
-        assert_eq!(newest_message(&req), "hello there");
+    fn the_newest_message_is_returned_whole() {
+        let req = json!({"messages": [{"content": "old"}, {"content": "[reply to 3]\nhello there"}]});
+        assert_eq!(newest_message(&req), "[reply to 3]\nhello there");
         assert_eq!(newest_message(&json!({})), "");
     }
 
