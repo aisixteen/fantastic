@@ -1543,6 +1543,7 @@ async fn pins_released_on_drop() {
 /// re-ask, and the pass ends in a blink.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_looping_foreign_tag_is_reasked() {
+    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_loop").await;
     let mut first = pass("I will send.\n<invoke name=\"send\">");

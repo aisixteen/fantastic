@@ -678,6 +678,7 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
 /// One thread, as python's event loop: the stop lands between two chunks.
 #[tokio::test]
 async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
+    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_stop")).await;
@@ -892,6 +893,7 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
 /// carries a part's lifecycle — start / end / abort — never a delta.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deltas_never_reach_the_state_stream() {
+    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_q")).await;
@@ -907,7 +909,11 @@ async fn deltas_never_reach_the_state_stream() {
     let fp = slow(&ai, &[said.as_str(), DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     until_requests(&fp, 2).await;
-    let inbox = types(&drain_parts(&mut rx));
+    // The second request is served while the second pass already streams: its
+    // `part_start` may be in the inbox. Judge the first pass's part, up to its end.
+    let mut inbox = types(&drain_parts(&mut rx));
+    let first_end = inbox.iter().position(|t| t == "part_end").expect("a part_end");
+    inbox.truncate(first_end + 1);
     assert!(inbox.iter().any(|t| t == "part_delta"), "{inbox:?}");
     assert_eq!(
         inbox.first().map(String::as_str),
