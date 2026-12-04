@@ -7661,6 +7661,20 @@ async fn rows_of_owner(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Va
     (pick("rows"), pick("fold_refs"))
 }
 
+/// `rows_of_owner` once the delete's purge has landed. The purge is a call the delete cascade
+/// starts and does not wait for (#795), so its prune settles after `delete_agent` replies: poll
+/// the store (bounded) until the owner has no rows left, and return what is there then.
+async fn rows_of_owner_after_purge(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Value>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let got = rows_of_owner(kernel, agent).await;
+        if (got.0.is_empty() && got.1.is_empty()) || std::time::Instant::now() >= deadline {
+            return got;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Search the store AS `agent` (a re-created id reads the owner's own key).
 async fn search_as(kernel: &Arc<Kernel>, agent: &AgentId, query: &str) -> Value {
     fantastic_kernel::test_support::as_agent(
@@ -7722,7 +7736,7 @@ async fn delete_agent_removes_its_rows_and_index() {
     let out = delete_agent_verb(&kernel, &backend, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
 
-    let (rows, folds) = rows_of_owner(&kernel, &id).await;
+    let (rows, folds) = rows_of_owner_after_purge(&kernel, &id).await;
     assert!(rows.is_empty(), "rows survived the delete: {rows:?}");
     assert!(folds.is_empty(), "fold refs survived: {folds:?}");
     // the same id re-created reads its own key: nothing to find
@@ -7753,7 +7767,7 @@ async fn delete_agent_keep_memory_keeps_them() {
     // a plain delete of the second agent purges it, the kept one stays
     let out = delete_agent_verb(&kernel, &other, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
-    let (rows, folds) = rows_of_owner(&kernel, other.as_str()).await;
+    let (rows, folds) = rows_of_owner_after_purge(&kernel, other.as_str()).await;
     assert!(rows.is_empty() && folds.is_empty());
     assert_eq!(rows_of_owner(&kernel, kept.as_str()).await.0.len(), 3);
 }
@@ -7803,7 +7817,7 @@ async fn rows_of_other_agents_are_untouched() {
     let out = delete_agent_verb(&kernel, &parent, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
     for gone in [parent.as_str(), child.as_str()] {
-        let (rows, folds) = rows_of_owner(&kernel, gone).await;
+        let (rows, folds) = rows_of_owner_after_purge(&kernel, gone).await;
         assert!(rows.is_empty() && folds.is_empty(), "{gone}: {rows:?}");
     }
     let after = (
