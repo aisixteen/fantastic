@@ -9,7 +9,9 @@
 //!   outside it needs a line, the parent included.
 //! - A call passes only when the caller's lines allow it AND every ancestor whose
 //!   tree does not hold the target allows it too (the cap).
-//! - Every denial is the unknown answer, byte-identical to a missing id.
+//! - A denial on an agent the caller holds nothing on is the unknown answer,
+//!   byte-identical to a missing id; on one it holds a line on (or on its parent),
+//!   it is `not_allowed` naming the verb or field (#783).
 
 use async_trait::async_trait;
 use fantastic_kernel::test_support::{grant, register, v9_tree};
@@ -1161,4 +1163,44 @@ async fn agent_created_carries_every_key_to_each_holder() {
     let b = created_record(&mut b_rx).expect("a watcher that is no agent gets it");
     assert_eq!(b["description"], "d", "{b}");
     assert!(b.get("note").is_none() && b.get("secret").is_none(), "{b}");
+}
+
+/// #783: an asker that holds a line on an agent, or on its parent, is told the
+/// agent exists: a refused verb or field is `not_allowed` naming it. A stranger
+/// gets the unknown answer, the same for an existing and a missing agent; the
+/// operator is not checked.
+#[tokio::test]
+async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answer() {
+    let (_t, k) = mk();
+    create(&k, "kernel_state", "p", json!({})).await;
+    create(&k, "p", "c", json!({"description": "d"})).await;
+    for who in ["on_c", "on_p", "stranger"] {
+        create(&k, "kernel_state", who, json!({})).await;
+    }
+    grant(&k, "on_c", "c", json!({"update": ["description"]}));
+    grant(&k, "on_p", "p", json!({"call": ["reflect"]}));
+    let upd = |id: &str, field: &str, v: Value| json!({"type": "update_agent", "id": id, field: v});
+    // a line on the agent, and a line on its parent: a forbidden field and a field the line lacks are named
+    for who in ["on_c", "on_p"] {
+        for field in ["handler_module", "parent", "note"] {
+            let r = as_agent(&k, who, "kernel", upd("c", field, json!("x"))).await.result;
+            assert!(names(&r, field), "{who} {field}: {r}");
+        }
+    }
+    // a verb the line lacks is named
+    let r = as_agent(&k, "on_p", "c", json!({"type": "ping"})).await.result;
+    assert!(names(&r, "ping"), "{r}");
+    assert!(reached(&as_agent(&k, "on_c", "c", json!({"type": "ping"})).await, "c"));
+    // a stranger: the exact unknown answer for an existing and for a missing agent
+    for field in ["handler_module", "note"] {
+        let seen = as_agent(&k, "stranger", "kernel", upd("c", field, json!("x"))).await.result;
+        let missing = as_agent(&k, "stranger", "kernel", upd("nope", field, json!("x"))).await.result;
+        assert_eq!(seen, unknown("c"), "{field}: {seen}");
+        assert_eq!(missing, unknown("nope"), "{field}: {missing}");
+    }
+    let r = as_agent(&k, "stranger", "c", json!({"type": "ping"})).await.result;
+    assert_eq!(r, unknown("c"), "{r}");
+    // the operator is unaffected: its ordinary write lands
+    let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;
+    assert_eq!(r["updated"], true, "{r}");
 }
