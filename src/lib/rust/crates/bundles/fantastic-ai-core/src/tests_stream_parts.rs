@@ -907,7 +907,11 @@ async fn deltas_never_reach_the_state_stream() {
     let fp = slow(&ai, &[said.as_str(), DONE], Duration::ZERO);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
     until_requests(&fp, 2).await;
-    let inbox = types(&drain_parts(&mut rx));
+    // The second request is served while the second pass already streams: its
+    // `part_start` may be in the inbox. Judge the first pass's part, up to its end.
+    let mut inbox = types(&drain_parts(&mut rx));
+    let first_end = inbox.iter().position(|t| t == "part_end").expect("a part_end");
+    inbox.truncate(first_end + 1);
     assert!(inbox.iter().any(|t| t == "part_delta"), "{inbox:?}");
     assert_eq!(
         inbox.first().map(String::as_str),

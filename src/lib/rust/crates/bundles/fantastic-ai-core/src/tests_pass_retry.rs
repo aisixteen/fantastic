@@ -925,6 +925,9 @@ async fn callless_reask_is_accepted() {
 /// assistant row comes from it, no pin is left.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_during_reask() {
+    // The send ceiling is a process-global env that other tests shorten; a ceiling
+    // firing between `ps` and `cancel` ends the task first (`cancelled: false`).
+    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_t8").await;
     let s = script_as(
