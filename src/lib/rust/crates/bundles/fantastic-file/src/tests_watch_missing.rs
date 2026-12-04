@@ -73,6 +73,30 @@ async fn next_changed(
     }
 }
 
+/// Write `file` until a `modified` for `path` arrives (at most `secs`). A write
+/// made the instant the watch was armed can be lost by the OS watcher (FSEvents
+/// starts delivering a moment after its stream is created; a coalesced burst can
+/// also read as one event), so the write is repeated with new content, each one a
+/// real change, and the wait is on the event, not on a delay.
+async fn write_until_modified(
+    rx: &mut fantastic_kernel::inbox::InboxReceiver,
+    file: &std::path::Path,
+    path: &str,
+    secs: u64,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    for n in 0u64.. {
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::fs::write(file, format!("write {n}")).unwrap();
+        if next_changed(rx, path, "modified", 1).await.is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn watch_of_a_missing_file_is_accepted_pending() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -114,11 +138,8 @@ async fn later_writes_fire_modified_after_the_path_appears() {
     assert!(next_changed(&mut rx, "a/b/c.txt", "added", 10)
         .await
         .is_some());
-    std::fs::write(served.join("a/b/c.txt"), b"hello").unwrap();
     assert!(
-        next_changed(&mut rx, "a/b/c.txt", "modified", 10)
-            .await
-            .is_some(),
+        write_until_modified(&mut rx, &served.join("a/b/c.txt"), "a/b/c.txt", 10).await,
         "no modified event after the path appeared"
     );
 }
@@ -218,11 +239,8 @@ async fn a_file_in_a_deep_missing_folder_created_at_once_fires_added() {
             .is_some(),
         "no added event for a/b/c/d/e.txt"
     );
-    std::fs::write(served.join("a/b/c/d/e.txt"), b"deep").unwrap();
     assert!(
-        next_changed(&mut rx, "a/b/c/d/e.txt", "modified", 10)
-            .await
-            .is_some(),
+        write_until_modified(&mut rx, &served.join("a/b/c/d/e.txt"), "a/b/c/d/e.txt", 10).await,
         "no modified event after the deep path appeared"
     );
 }
