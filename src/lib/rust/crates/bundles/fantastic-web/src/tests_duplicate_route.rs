@@ -73,7 +73,7 @@ fn leg_rec(web_id: &str, id: &str, module: &str) -> Value {
 
 /// A kernel with a web host `web_id` on a free port, no children yet. `legs`
 /// registers each `(module, routes)` bundle.
-async fn host(tmp: &TempDir, web_id: &str, legs: Vec<(&str, Value)>) -> (Arc<Kernel>, u16) {
+async fn host(tmp: &TempDir, web_id: &str, legs: Vec<(&str, Value)>) -> Arc<Kernel> {
     host_with(tmp, web_id, legs, true).await
 }
 
@@ -84,7 +84,7 @@ async fn host_with(
     web_id: &str,
     legs: Vec<(&str, Value)>,
     port_now: bool,
-) -> (Arc<Kernel>, u16) {
+) -> Arc<Kernel> {
     let port = free_port();
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
@@ -109,7 +109,18 @@ async fn host_with(
         rec["port"] = json!(port);
     }
     make(&kernel, rec).await;
-    (kernel, port)
+    kernel
+}
+
+/// A port number no parallel test can take: bound (so no other test's server or
+/// the OS can hand it out again) but never listening. A bare `free_port()` is
+/// released at once and a parallel test can bind it mid-test. The refusal guard
+/// is the `running` check on the boot reply, not anything on the port.
+fn held_refusing_port() -> (u16, tokio::net::TcpSocket) {
+    let sock = tokio::net::TcpSocket::new_v4().expect("socket");
+    sock.bind("127.0.0.1:0".parse().unwrap()).expect("bind 0");
+    let port = sock.local_addr().expect("local addr").port();
+    (port, sock)
 }
 
 async fn give_port(kernel: &Arc<Kernel>, web_id: &str, port: u16) {
@@ -138,11 +149,29 @@ fn table_of(web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {
         .expect("a running host")
 }
 
+/// The refusal ran BEFORE any bind. The held port makes an early `start_serving`
+/// fail its bind, which REMOVES the host's `SERVERS` entry and leaves no task, so
+/// "no task" alone cannot see it. A refused boot keeps its entry (inserted by the
+/// boot, untouched by the refusal) with no task: an entry gone means
+/// `start_serving` ran, a task present means it bound.
+fn assert_never_served(web_id: &str) {
+    let (present, has_task) = {
+        let servers = SERVERS.lock();
+        let handle = servers.get(&AgentId::from(web_id));
+        (handle.is_some(), handle.is_some_and(|h| h.task.is_some()))
+    };
+    assert!(
+        present,
+        "start_serving ran before the refusal (its failed bind removed the entry)"
+    );
+    assert!(!has_task, "no serving task may start");
+}
+
 #[tokio::test]
 async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_boot";
-    let (kernel, port) = host_with(
+    let kernel = host_with(
         &tmp,
         web_id,
         vec![
@@ -154,6 +183,7 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
     .await;
     make(&kernel, leg_rec(web_id, "a_dup", "dup_a.tools")).await;
     make(&kernel, leg_rec(web_id, "b_dup", "dup_b.tools")).await;
+    let (port, _held) = held_refusing_port();
     give_port(&kernel, web_id, port).await;
     let r = verb(&kernel, web_id, json!({"type": "boot"})).await;
     let text = r.to_string();
@@ -161,18 +191,7 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
     for needle in ["RuntimeError", "/shared/ws", "a_dup", "b_dup"] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    let serving = SERVERS
-        .lock()
-        .get(&AgentId::from(web_id))
-        .map(|h| h.task.is_some())
-        .unwrap_or(false);
-    assert!(!serving, "no serving task may start");
-    assert!(
-        tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_err(),
-        "nothing may answer on the port"
-    );
+    assert_never_served(web_id);
     stop(&kernel, web_id).await;
 }
 
@@ -180,7 +199,7 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
 async fn a_duplicate_literal_route_is_refused_on_mount_too() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_mount";
-    let (kernel, _) = host(
+    let kernel = host(
         &tmp,
         web_id,
         vec![
@@ -222,7 +241,7 @@ async fn a_duplicate_literal_route_is_refused_on_mount_too() {
 async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_pattern";
-    let (kernel, port) = host_with(
+    let kernel = host_with(
         &tmp,
         web_id,
         vec![
@@ -234,6 +253,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     .await;
     make(&kernel, leg_rec(web_id, "a_dup", "dup_a.tools")).await;
     make(&kernel, leg_rec(web_id, "b_dup", "dup_b.tools")).await;
+    let (port, _held) = held_refusing_port();
     give_port(&kernel, web_id, port).await;
     let r = verb(&kernel, web_id, json!({"type": "boot"})).await;
     let text = r.to_string();
@@ -247,18 +267,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     ] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    let serving = SERVERS
-        .lock()
-        .get(&AgentId::from(web_id))
-        .map(|h| h.task.is_some())
-        .unwrap_or(false);
-    assert!(!serving, "no serving task may start");
-    assert!(
-        tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_err(),
-        "nothing may answer on the port"
-    );
+    assert_never_served(web_id);
     stop(&kernel, web_id).await;
 }
 
@@ -266,7 +275,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
 async fn a_second_catch_all_ws_leg_is_refused_on_mount_too() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_pattern_mount";
-    let (kernel, _) = host(
+    let kernel = host(
         &tmp,
         web_id,
         vec![
@@ -309,7 +318,7 @@ async fn the_same_literal_path_with_different_kinds_or_methods_is_allowed() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_kinds";
     let post = json!({"kind": "http", "method": "POST", "path": "/shared/_reflect"});
-    let (kernel, _) = host(
+    let kernel = host(
         &tmp,
         web_id,
         vec![
@@ -338,7 +347,7 @@ async fn the_same_literal_path_with_different_kinds_or_methods_is_allowed() {
 async fn a_reboot_of_one_child_does_not_conflict_with_itself() {
     let tmp = TempDir::new().unwrap();
     let web_id = "web_dup_self";
-    let (kernel, _) = host(&tmp, web_id, vec![("dup_a.tools", ws("/shared/ws"))]).await;
+    let kernel = host(&tmp, web_id, vec![("dup_a.tools", ws("/shared/ws"))]).await;
     make(&kernel, leg_rec(web_id, "a_dup", "dup_a.tools")).await;
     let r = verb(&kernel, web_id, json!({"type": "boot"})).await;
     assert_eq!(r["running"], true, "boot: {r}");
