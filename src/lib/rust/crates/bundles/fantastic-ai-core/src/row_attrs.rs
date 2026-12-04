@@ -16,6 +16,27 @@ use sha2::{Digest, Sha256};
 /// reader never replays more than this many deltas.
 pub(crate) const CHECKPOINT_EVERY: u64 = 50;
 
+/// The attributes of a row the chat's own model may read in a retrieval reply (`rows`,
+/// `history`, #652): the declared visible set, `ts` only. People and tools get
+/// `attributes` whole.
+pub(crate) const VISIBLE: &[&str] = &["ts"];
+
+/// `attributes` cut to [`VISIBLE`].
+pub(crate) fn visible_of(attributes: &Value) -> Value {
+    let kept: Map<String, Value> = attributes
+        .as_object()
+        .map(|a| a.iter().filter(|(k, _)| VISIBLE.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    Value::Object(kept)
+}
+
+/// `row` with its `attributes` cut to [`VISIBLE`].
+pub(crate) fn keep_visible(row: &mut Value) {
+    if let Some(a) = row.get("attributes") {
+        row["attributes"] = visible_of(a);
+    }
+}
+
 /// The key of a row's UTC offset (#766, 1.13): whole seconds east of UTC, in force when
 /// the row was written. Set once, where the row's `ts` is set ([`offset_at`]); the
 /// environment section's date is read with it, never with the process's time zone.

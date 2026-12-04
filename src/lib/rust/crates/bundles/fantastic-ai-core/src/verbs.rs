@@ -333,6 +333,12 @@ pub(crate) async fn stopped(agent_id: &AgentId, stream_id: Option<&str>, kernel:
     rx.await.unwrap_or(Value::Null)
 }
 
+/// Whether the dispatch running here is the chat's OWN model asking (#652): the caller
+/// is the chat itself. A person (no caller) or another agent is not.
+fn asked_by_itself(agent_id: &AgentId) -> bool {
+    fantastic_kernel::current_origin().is_some_and(|s| s == *agent_id)
+}
+
 /// `rows` — a VIEW of this agent's conversation exactly as the agent HOLDS it in
 /// memory — its loaded head, in the order it lived it; no store read, no transform,
 /// so what a UI draws is what the agent has. Before the agent has loaded its head (a
@@ -344,6 +350,7 @@ pub(crate) async fn stopped(agent_id: &AgentId, stream_id: Option<&str>, kernel:
 /// page's last row id only when more rows follow; `total` is the whole head.
 #[must_use]
 pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
+    let own = asked_by_itself(agent_id);
     let head = crate::memory::mem(kernel)
         .heads
         .lock()
@@ -368,10 +375,13 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
         .limit
         .map(|l| usize::try_from(l).unwrap_or(usize::MAX));
     let more = limit.is_some_and(|l| l < rows.len());
-    let page: Vec<Value> = match limit {
+    let mut page: Vec<Value> = match limit {
         Some(l) => rows.into_iter().take(l).collect(),
         None => rows,
     };
+    if own {
+        page.iter_mut().for_each(crate::row_attrs::keep_visible);
+    }
     let next = if more {
         page.last()
             .and_then(|r| r.get("id").cloned())
@@ -385,7 +395,7 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
 /// One row at DIGEST resolution — python `_digest`: `{id, parent, kind, role,
 /// head, bytes}` (+ the row's `attributes`, whole), the head capped at 120 code points
 /// with newlines flattened.
-fn digest(r: &Value) -> Value {
+fn digest(r: &Value, own: bool) -> Value {
     // python `str(r.get("content", ""))`: an ABSENT content is the empty string, a
     // null one is `None` (4 bytes), a dict one is its repr.
     let content = r.get("content").cloned().unwrap_or_else(|| json!(""));
@@ -403,8 +413,9 @@ fn digest(r: &Value) -> Value {
         "bytes": text.chars().count(),
     });
     // what the row knows about itself, whole and for the caller only
+    // (the chat's own model gets only the visible set, #652)
     if let Some(a) = r.get("attributes") {
-        d["attributes"] = a.clone();
+        d["attributes"] = if own { crate::row_attrs::visible_of(a) } else { a.clone() };
     }
     // a row that kept its generation's thinking says so (python `has_thinking`)
     if r.get("thinking").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
@@ -427,17 +438,18 @@ pub(crate) async fn history(
     settle: crate::steps::Settle,
 ) {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    let own = asked_by_itself(agent_id);
     // ONE READ, a step (#795): the whole conversation for a fold, else the head
     if args.fold.is_some() {
         crate::steps::whole(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
-            settle.with(r.map(|all| history_page(&me, &args, &k, model_window, all, Vec::new())));
+            settle.with(r.map(|all| history_page(&me, &args, &k, model_window, all, Vec::new(), own)));
         })
         .await;
     } else {
         crate::steps::refreshed(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
             settle.with(r.map(|head| {
                 let cards: Vec<Value> = head.iter().filter(|r| crate::embed::is_card_row(r)).cloned().collect();
-                history_page(&me, &args, &k, model_window, crate::memory::chat_rows(head), cards)
+                history_page(&me, &args, &k, model_window, crate::memory::chat_rows(head), cards, own)
             }));
         })
         .await;
@@ -453,6 +465,7 @@ fn history_page(
     model_window: i64,
     rows: Vec<Value>,
     cards: Vec<Value>,
+    own: bool,
 ) -> Value {
     let mut head: Option<Value> = None;
     let rows: Vec<Value> = match args.fold {
@@ -497,7 +510,7 @@ fn history_page(
     let mut digests: Vec<Value> = rows
         .iter()
         .filter(|r| r.get("id").and_then(Value::as_i64).is_some())
-        .map(digest)
+        .map(|r| digest(r, own))
         .collect();
     // CHAT CARDS (#339): embed / unembed rows have no role, so `load_history` drops
     // them; the page redraws them from here, in their place among the rows.
@@ -506,7 +519,7 @@ fn history_page(
         let cards: Vec<Value> = cards
             .iter()
             .filter(|r| r.get("id").and_then(Value::as_i64).is_some())
-            .map(digest)
+            .map(|r| digest(r, own))
             .collect();
         card_count = cards.len();
         if !cards.is_empty() {
