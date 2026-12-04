@@ -240,3 +240,15 @@ async fn binary_and_json_channels_give_the_same_refusal() {
     let t = txt(&k, header).await;
     assert_eq!(b, t);
 }
+
+/// A bridge rooted over a work folder whose `allow` names no path under `.fantastic/`
+/// (the stock blueprint's form): a write there is `not_found` (not exposed) and creates nothing.
+#[tokio::test]
+async fn write_under_state_folder_outside_allow_is_refused_and_creates_nothing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = bridge(&tmp, json!({})).await;
+    let r = txt(&k, json!({"type": "write", "path": ".fantastic/agents/x.json", "bytes": "{}"})).await;
+    assert_eq!(r["reason"], "not_found", "{r}");
+    assert!(r["error"].as_str().unwrap().contains("is not exposed by this bridge"), "{r}");
+    assert!(!served(&tmp, ".fantastic/agents/x.json").exists());
+}
