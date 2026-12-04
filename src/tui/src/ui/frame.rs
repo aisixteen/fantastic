@@ -220,7 +220,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     let page_is_term = app.selected().map(String::as_str) == Some(TERM_ID);
     if a.kernels_box.width > 0 {
         frame_box(f, a.kernels_box, app.focus == Focus::Kernels, None);
-        crate::ui::kernels::render(f.buffer_mut(), a.kernels, &app.kernel_rows(), app.ksel, app.focus == Focus::Kernels);
+        let rows = app.kernel_rows();
+        let sel = app.ksel.min(rows.len().saturating_sub(1));
+        crate::ui::kernels::render(f.buffer_mut(), a.kernels, &rows, sel, app.focus == Focus::Kernels);
     }
     if a.tree_box.width > 0 {
         frame_box(f, a.tree_box, app.focus == Focus::Tree, None);

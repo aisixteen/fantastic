@@ -371,6 +371,10 @@ fn key(app: &mut App, k: KeyEvent) {
         _ => {}
     }
 
+    // a pane that left the tree (its agent deleted) holds no focus: the ring's home takes it
+    if app.focus != Focus::Term && !focus_ring(app).contains(&app.focus) {
+        app.focus = next_focus(app, true);
+    }
     match app.focus {
         Focus::Kernels => kernels_key(app, k),
         Focus::Tree => tree_key(app, k),
@@ -411,6 +415,8 @@ pub fn next_focus(app: &App, forward: bool) -> Focus {
 /// A key while the kernel list has the focus.
 fn kernels_key(app: &mut App, k: KeyEvent) {
     let n = app.kernel_rows().len();
+    // the list may have shrunk since the highlight was set
+    app.ksel = app.ksel.min(n.saturating_sub(1));
     match k.code {
         KeyCode::Down | KeyCode::Char('j') => app.ksel = (app.ksel + 1).min(n.saturating_sub(1)),
         KeyCode::Up | KeyCode::Char('k') => app.ksel = app.ksel.saturating_sub(1),
@@ -914,6 +920,19 @@ mod tests {
         kernels_key(&mut app, key(KeyCode::Enter));
         assert_eq!(app.selected().map(String::as_str), Some("kernels"), "the kernel list's panel is on the right");
         assert_eq!(app.focus, Focus::Panel);
+        // the list shrank under the highlight: the next key starts from its last row
+        app.focus = Focus::Kernels;
+        app.ksel = 5;
+        kernels_key(&mut app, key(KeyCode::Up));
+        assert_eq!(app.ksel, 0, "from the last of two rows, one up");
+    }
+
+    #[test]
+    fn a_focus_on_a_pane_that_left_the_tree_goes_home_on_the_next_key() {
+        let mut app = crate::ui::frame::tests::app();
+        app.focus = Focus::Kernels;
+        app.tree = None;
+        assert_eq!(next_focus(&app, true), Focus::Panel, "no left pane: the ring's first stop");
     }
 
     #[test]
