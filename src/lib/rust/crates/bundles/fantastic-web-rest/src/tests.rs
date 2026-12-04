@@ -189,14 +189,23 @@ async fn the_ingress_rule_never_judges_an_in_kernel_caller() {
                 ),
             );
         }
-        let ask = |who: &'static str| {
+        // the rule under test is really on the leg's record
+        let stored = kernel
+            .resolve_target("rest")
+            .expect("the leg")
+            .record()
+            .meta
+            .get("ingress_rule")
+            .and_then(|v| v.as_str().map(str::to_string));
+        assert_eq!(stored.as_deref(), rule, "the leg carries the rule under test");
+        let ask = |who: &'static str, payload: Value| {
             let kernel = Arc::clone(&kernel);
             async move {
                 fantastic_kernel::test_support::as_agent(
                     AgentId::from(who),
                     fantastic_kernel::test_support::send_settled(&kernel, vec![fantastic_kernel::Item::new(
                         AgentId::from("rest"),
-                        json!({"type": "get_routes"}),
+                        payload,
                     )]),
                 )
                 .await
@@ -204,12 +213,25 @@ async fn the_ingress_rule_never_judges_an_in_kernel_caller() {
                 .result
             }
         };
-        let held = ask("holder").await;
-        assert!(held["routes"].is_array(), "{rule:?}: {held}");
-        assert_eq!(
-            ask("stranger").await,
-            fantastic_kernel::refusal::unknown_agent("rest"),
-            "{rule:?}"
-        );
+        // every verb the transport reaches the leg by: a caller holding a line is
+        // answered whatever the rule, a caller without one gets the unknown answer
+        let hand_in = json!({"type": "inbound_call", "item": {"target": "rest", "payload": {"type": "get_routes"}}});
+        let payloads = vec![json!({"type": "get_routes"}), hand_in];
+        for payload in payloads {
+            let held = ask("holder", payload.clone()).await;
+            let said = held.to_string();
+            assert!(!said.contains("sealed by policy"), "{rule:?} {payload}: {held}");
+            if payload["type"] != "inbound_watch" {
+                assert!(
+                    held.get("error").is_none(),
+                    "{rule:?} {payload}: {held}"
+                );
+            }
+            assert_eq!(
+                ask("stranger", payload.clone()).await,
+                fantastic_kernel::refusal::unknown_agent("rest"),
+                "{rule:?} {payload}"
+            );
+        }
     }
 }

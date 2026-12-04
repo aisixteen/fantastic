@@ -630,6 +630,14 @@ const SKIP_STEPS: { [spec: string]: { [n: number]: { name: string; why: string }
     18: { name: "clearing the lock the refusal named lets the same cascade through", why: CRUD },
     19: { name: "", why: CRUD },
   },
+  file_roots: {
+    2: { name: "a readonly leg READS", why: IO },
+    3: { name: "and refuses to write, without the call gate being involved at all", why: IO },
+    4: { name: "which the disk confirms", why: dep(3) },
+    5: { name: "a file written through one leg is invisible to a leg rooted elsewhere", why: IO },
+    6: { name: "the vault leg sees its own file", why: IO },
+    7: { name: "and the data leg cannot — different roots, no shared view", why: IO },
+  },
 };
 
 // ─── core: PC-1..PC-5 ──────────────────────────────────────────────────────
@@ -937,7 +945,7 @@ for (const f of SPECS) {
 // What this kernel is expected to prove, decided up front: a requirement moving
 // between these sets is a change someone has to look at, not a silent drift.
 const EXPECTED = {
-  covered: ["PC-1", "PC-2", "PC-3", "C14", "C16", "TSG-1", "TSG-2", "TSG-3", "TSG-4", "TSG-5", "DOC-1", "DOC-2", "DOC-3", "DOC-4", "DOC-5", "FLT-1", "FLT-2", "FLT-3"],
+  covered: ["PC-1", "PC-2", "PC-3", "C14", "C16", "C23", "TSG-1", "TSG-2", "TSG-3", "TSG-4", "TSG-5", "DOC-1", "DOC-2", "DOC-3", "DOC-4", "DOC-5", "FLT-1", "FLT-2", "FLT-3"],
   // C18: only its PRECONDITIONS run here (the roster is live, the neighbour's
   // edge works) — the cascade itself is `delete_agent`, which this kernel lacks.
   partial: ["PC-4", "C15", "C18", "C20", "TSG-6"],

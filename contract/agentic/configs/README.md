@@ -42,7 +42,7 @@ exists to catch.
 name: roster_shape                 # defaults to the file stem
 description: >                     # what this scenario is for
   ...
-requirements: [C20]                 # ids from _engine.REQUIREMENTS; a typo raises at load
+requirements: [C20]                # ids from _engine.REQUIREMENTS; a typo raises at load
                                    # SCENARIO ids only — PC-1…PC-5 run on every
                                    # config and naming one raises (see below)
 
@@ -109,7 +109,7 @@ So an edge is an ATTEMPT. The runner sends `send:` from `from:` to `to:` through
 passes ungated, proving nothing) and asserts what the caller actually got:
 
 - `allow: true` → `reason != "unauthorized"`. Asserted as a NEGATIVE: a pass
-  returns the handler's own reply, which may itself carry an `error` (a sealed
+  returns the handler's own reply, which may itself carry an `error` (a readonly
   leg, a missing store). That is a different animal from a refusal.
 - `allow: false` → `reason == "unauthorized"`, a non-empty `hint`, and — when
   declared — `side` must match. `side` is the evidence the gate is two-sided at
@@ -193,7 +193,8 @@ against its spec in `../specs/`.
 
 | config | pins |
 |---|---|
-| `two_sided_gate.yaml` | TSG-1…TSG-6 — an edge is the intersection of both halves, and a denial names the half that refused |
+| `two_sided_gate.yaml` | C23, TSG-1…TSG-6 — an undeclared capability errors; an edge is the intersection of both halves, and a denial names the half that refused |
+| `file_roots.yaml` | C20 — a file_bridge leg's `readonly` and `root` decide what it serves |
 | `owned_subtree_delete.yaml` | C17, C18 — a delete consumes one loader's roster and spares its neighbour; a refused one mutates nothing |
 | `lifecycle.yaml` | C14…C16 — cancel stops the work, terminal states absorb, four failure classes stay four shapes |
 | `namespacing.yaml` | C20 — a child's state belongs to its POSITION in the tree |

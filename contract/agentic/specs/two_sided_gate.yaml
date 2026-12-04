@@ -12,7 +12,7 @@ description: >
   denial then names the OTHER one). Everything is a `file_bridge`, which has no gate of
   its own, so the call gate is the only gate that can refuse.
 
-requirements: [TSG-1, TSG-2, TSG-3, TSG-4, TSG-5, TSG-6]
+requirements: [C23, TSG-1, TSG-2, TSG-3, TSG-4, TSG-5, TSG-6]
 
 expect:
   hydration: ok
@@ -79,7 +79,7 @@ expect:
     - name: "rung 0 — neither half: refused, and egress answers FIRST"
       reach: {from: caller, to: neither_grants, send: {type: list, path: ""}}
       expect: {allow: false, side: egress}
-      because: TSG-1
+      because: C23
 
     - name: the refusal is not a quiet no-op — the write it carried never ran
       reach: {from: caller, to: neither_grants, send: {type: mkdir, path: never_created}}
