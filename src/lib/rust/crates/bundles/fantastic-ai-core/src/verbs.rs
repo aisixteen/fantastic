@@ -767,14 +767,13 @@ pub(crate) async fn context_status(
             Ok(reaction) => reaction,
             Err(e) => return settle.with(Err::<Value, _>(e)),
         };
-        // the `cache` part reads the stored rows, a step
+        // the `cache` part reads the stored rows, a step; a failed read leaves the part
+        // `null` and never fails the budget status
         let (me2, k2) = (me.clone(), Arc::clone(&k));
         crate::steps::rows(&me, &k, json!({"type": "read"}), settle, move |settle, rows| async move {
-            settle.with(rows.map(|rows| {
-                let mut status = status_of_context(&me2, &k2, model_window, reaction);
-                status["cache"] = crate::cache_usage::cache_of(&rows);
-                status
-            }));
+            let mut status = status_of_context(&me2, &k2, model_window, reaction);
+            status["cache"] = rows.map_or(Value::Null, |rows| crate::cache_usage::cache_of(&rows));
+            settle.reply(status);
         })
         .await;
     })

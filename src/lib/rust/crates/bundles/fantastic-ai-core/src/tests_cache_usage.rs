@@ -140,3 +140,31 @@ async fn cache_usage_counts_only_the_chats_the_caller_reaches() {
     assert_eq!(all["chats"].as_array().unwrap().len(), 3, "{all}");
     assert_eq!(all["total"]["totals"]["cache_read"], json!(147));
 }
+
+#[tokio::test]
+async fn a_failed_store_read_leaves_the_budget_status_and_drops_the_chat_from_cache_usage() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "cuf").await;
+    let leg = format!("ff_{}", id_for(&tmp, "cuf"));
+    let b = add_backend(&kernel, &format!("{a}_b"), &leg).await;
+    store(&kernel, &a, vec![answer((10, 1, 90, 0), (10, 90, 0))]).await;
+    store(&kernel, &b, vec![answer((50, 5, 50, 50), (50, 50, 50))]).await;
+    // b's store read now fails: it names no memory store
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": b.as_str(), "memory_store_id": ""}),
+        )])
+        .await;
+
+    // the budget status still answers, its `cache` part null
+    let st = ask(&kernel, None, &b, "context_status").await;
+    assert_eq!(st["context_window"], json!(32768), "{st}");
+    assert_eq!(st["cache"], Value::Null, "{st}");
+
+    // a reachable chat with no cache part is neither listed nor counted
+    let r = ask(&kernel, None, &a, "cache_usage").await;
+    let ids: Vec<&str> = r["chats"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec![a.as_str()], "{r}");
+    assert!(!r.to_string().contains(b.as_str()), "{r}");
+    assert_eq!(r["total"]["totals"]["cache_read"], json!(90), "{r}");
+}
