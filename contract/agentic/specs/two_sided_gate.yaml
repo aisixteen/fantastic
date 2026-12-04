@@ -9,10 +9,8 @@ description: >
   and the TARGET's `callable_by` (ingress) — and a denial names the half that
   refused. The roster is a TRUTH TABLE over those two halves: one `caller`, and
   one callee per quadrant, named for which half the manifest declares (the
-  denial then names the OTHER one). Everything is a `file_bridge` opened at its
-  own io leg, so the call gate is the only gate that can refuse: a sealed leg
-  denies with the same `reason: unauthorized` and NO `side`, which would make a
-  seal indistinguishable from an egress refusal.
+  denial then names the OTHER one). Everything is a `file_bridge`, which has no gate of
+  its own, so the call gate is the only gate that can refuse.
 
 requirements: [TSG-1, TSG-2, TSG-3, TSG-4, TSG-5, TSG-6]
 

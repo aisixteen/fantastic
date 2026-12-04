@@ -11,13 +11,11 @@ loaders:
         - id: asker
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
 
         # Granted `docs` on the root (egress; the spec grants the root's half).
         - id: reader
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           can_call:
             $root: [docs]
 
@@ -25,4 +23,3 @@ loaders:
         - id: shelf
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
