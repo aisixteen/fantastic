@@ -149,6 +149,19 @@ fn table_of(web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {
         .expect("a running host")
 }
 
+/// The refusal ran BEFORE any bind. The held port makes an early `start_serving`
+/// fail its bind, which REMOVES the host's `SERVERS` entry and leaves no task, so
+/// "no task" alone cannot see it. A refused boot keeps its entry (inserted by the
+/// boot, untouched by the refusal) with no task: an entry gone means
+/// `start_serving` ran, a task present means it bound.
+fn assert_never_served(web_id: &str) {
+    let servers = SERVERS.lock();
+    let handle = servers
+        .get(&AgentId::from(web_id))
+        .expect("start_serving ran before the refusal (its failed bind removed the entry)");
+    assert!(handle.task.is_none(), "no serving task may start");
+}
+
 #[tokio::test]
 async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot() {
     let tmp = TempDir::new().unwrap();
@@ -173,12 +186,7 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
     for needle in ["RuntimeError", "/shared/ws", "a_dup", "b_dup"] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    let serving = SERVERS
-        .lock()
-        .get(&AgentId::from(web_id))
-        .map(|h| h.task.is_some())
-        .unwrap_or(false);
-    assert!(!serving, "no serving task may start");
+    assert_never_served(web_id);
     stop(&kernel, web_id).await;
 }
 
@@ -254,12 +262,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     ] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    let serving = SERVERS
-        .lock()
-        .get(&AgentId::from(web_id))
-        .map(|h| h.task.is_some())
-        .unwrap_or(false);
-    assert!(!serving, "no serving task may start");
+    assert_never_served(web_id);
     stop(&kernel, web_id).await;
 }
 
