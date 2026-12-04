@@ -1269,6 +1269,21 @@ async fn the_list_is_validated_at_write() {
 }
 
 #[tokio::test]
+async fn an_ingress_rule_field_is_refused_at_the_write() {
+    // the bridge has no ingress gate of its own any more; the record does not carry the field
+    let tmp = tempfile::TempDir::new().unwrap();
+    served(&tmp);
+    let kernel = mk_kernel_with(&tmp, json!({})).await;
+    let r = call_root(
+        &kernel,
+        json!({"type": "update_agent", "id": "fb", "ingress_rule": "allow_all_ingress"}),
+    )
+    .await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert_eq!(r["arg"], "ingress_rule", "{r}");
+}
+
+#[tokio::test]
 async fn writes_stay_inside_the_list_and_readonly_still_holds() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = bridge(&tmp, Some(json!(["docs"]))).await;

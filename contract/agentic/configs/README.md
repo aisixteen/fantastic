@@ -42,7 +42,7 @@ exists to catch.
 name: roster_shape                 # defaults to the file stem
 description: >                     # what this scenario is for
   ...
-requirements: [C20]                # ids from _engine.REQUIREMENTS; a typo raises at load
+requirements: [C20, C23]           # ids from _engine.REQUIREMENTS; a typo raises at load
                                    # SCENARIO ids only — PC-1…PC-5 run on every
                                    # config and naming one raises (see below)
 
@@ -193,8 +193,7 @@ against its spec in `../specs/`.
 
 | config | pins |
 |---|---|
-| `two_sided_gate.yaml` | C23, TSG-1…TSG-6 — an undeclared capability errors; an edge is the intersection of both halves, and a denial names the half that refused |
-| `file_roots.yaml` | C20 — a file_bridge leg's `readonly` and `root` decide what it serves |
+| `two_sided_gate.yaml` | TSG-1…TSG-6 — an edge is the intersection of both halves, and a denial names the half that refused |
 | `owned_subtree_delete.yaml` | C17, C18 — a delete consumes one loader's roster and spares its neighbour; a refused one mutates nothing |
 | `lifecycle.yaml` | C14…C16 — cancel stops the work, terminal states absorb, four failure classes stay four shapes |
 | `namespacing.yaml` | C20 — a child's state belongs to its POSITION in the tree |

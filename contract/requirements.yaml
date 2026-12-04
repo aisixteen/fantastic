@@ -64,7 +64,7 @@ requirements:
     title: "stream order/terminal/fan-out — see tests/conformance/ + test_stream_semantics"
   - id: C23
     level: MUST
-    title: "an undeclared capability errors — a caller with no `can` line for a verb is refused, no byte moves"
+    title: "an undeclared capability errors — sealed by default, no byte moves"
   - id: TSG-1
     level: MUST
     title: "an edge exists only when BOTH halves grant it"

@@ -556,9 +556,7 @@ function match(s: Step, exp: Obj, reply: Obj, outcome: Outcome | null): void {
   }
   if ("side" in exp) {
     const got = sideOf(reply);
-    if (exp["side"] === null) {
-      if (got !== null) fail(`expected NO side (an io seal), got ${String(got)}`);
-    } else if (got !== exp["side"]) fail(`expected the ${String(exp["side"])} half to refuse, got ${String(got)}`);
+    if (got !== exp["side"]) fail(`expected the ${String(exp["side"])} half to refuse, got ${String(got)}`);
   }
   if ("reason" in exp && reply["reason"] !== exp["reason"]) fail(`expected reason ${String(exp["reason"])}, got ${String(reply["reason"])}`);
   if ("error_contains" in exp && !String(reply["error"] ?? "").includes(String(exp["error_contains"]))) {
@@ -629,14 +627,6 @@ const SKIP_STEPS: { [spec: string]: { [n: number]: { name: string; why: string }
     17: { name: "", why: dep(15) },
     18: { name: "clearing the lock the refusal named lets the same cascade through", why: CRUD },
     19: { name: "", why: CRUD },
-  },
-  file_roots: {
-    2: { name: "a readonly leg READS", why: IO },
-    3: { name: "and refuses to write, without the call gate being involved at all", why: IO },
-    4: { name: "which the disk confirms", why: dep(3) },
-    5: { name: "a file written through one leg is invisible to a leg rooted elsewhere", why: IO },
-    6: { name: "the vault leg sees its own file", why: IO },
-    7: { name: "and the data leg cannot — different roots, no shared view", why: IO },
   },
 };
 
@@ -945,7 +935,7 @@ for (const f of SPECS) {
 // What this kernel is expected to prove, decided up front: a requirement moving
 // between these sets is a change someone has to look at, not a silent drift.
 const EXPECTED = {
-  covered: ["PC-1", "PC-2", "PC-3", "C14", "C16", "C23", "TSG-1", "TSG-2", "TSG-3", "TSG-4", "TSG-5", "DOC-1", "DOC-2", "DOC-3", "DOC-4", "DOC-5", "FLT-1", "FLT-2", "FLT-3"],
+  covered: ["PC-1", "PC-2", "PC-3", "C14", "C16", "TSG-1", "TSG-2", "TSG-3", "TSG-4", "TSG-5", "DOC-1", "DOC-2", "DOC-3", "DOC-4", "DOC-5", "FLT-1", "FLT-2", "FLT-3"],
   // C18: only its PRECONDITIONS run here (the roster is live, the neighbour's
   // edge works) — the cascade itself is `delete_agent`, which this kernel lacks.
   partial: ["PC-4", "C15", "C18", "C20", "TSG-6"],
@@ -953,7 +943,7 @@ const EXPECTED = {
   // Registry rows whose evidence is NOT in the data corpus: the registry itself
   // points at host test files (C1, C12, C24) or at conformance/cases.json (C21, which
   // `c21_conformance.test.ts` replays against this kernel).
-  elsewhere: { C1: "the rust kernel tests (suspend/resume, inquiry) — no corpus data to replay", C12: "the rust kernel execution-ledger and memory-store tests + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C24: "the rust conformance and stream-semantics tests — no corpus data to replay" } as { [k: string]: string },
+  elsewhere: { C1: "the rust kernel tests (suspend/resume, inquiry) — no corpus data to replay", C12: "the rust kernel execution-ledger and memory-store tests + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C23: "no corpus spec carries it since the bridge ingress seal was removed (#784)", C24: "the rust conformance and stream-semantics tests — no corpus data to replay" } as { [k: string]: string },
 };
 
 test("coverage matrix — N of M requirements, and every exclusion with its reason", (t) => {
