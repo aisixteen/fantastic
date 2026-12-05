@@ -472,6 +472,32 @@ fn create_denial(
     }
 }
 
+/// `hm` is no bundle of this kernel but a folder `<state dir>/bundles/<hm>` exists:
+/// the root loader's cold pass (the host's hook for folder bundles) reads it, so
+/// `hm` resolves. Nothing else changes: a name with no folder stays unknown.
+fn load_folder_bundle(kernel: &Arc<Kernel>, hm: &str) {
+    if hm.is_empty() || hm == "." || hm == ".." || hm.contains(['/', '\\']) {
+        return;
+    }
+    if kernel.bundles.get(hm).is_some() {
+        return;
+    }
+    let Ok(dir) = kernel.state_dir() else {
+        return;
+    };
+    if !dir.join("bundles").join(hm).is_dir() {
+        return;
+    }
+    let Some(loader) = kernel
+        .root()
+        .and_then(|r| r.handler_module.clone())
+        .and_then(|h| kernel.bundles.get(&h))
+    else {
+        return;
+    };
+    loader.cold_boot(kernel, &dir);
+}
+
 /// The `create_agent` body, for the kernel verb alone (crate-private): a bundle
 /// that makes a child for its asker (a file bridge's view, `fork`)
 /// calls the verb with [`Kernel::call_for`], which reads the
@@ -496,10 +522,7 @@ pub(crate) async fn create_agent(
 ) -> Value {
     let pid = args.parent_id.clone();
     let supplied_id = args.id.clone();
-    // THE BUNDLE'S FIELDS go under the arguments' (`crate::inherit`).
-    // `carried` is the call's `meta`: never read, never stored, only carried to the
-    // parent's `agent_created` below.
-    let (hm, mut meta, carried) = crate::inherit::create_args(&kernel.bundles, args);
+    let hm = args.handler_module.clone();
     let hm = hm.as_str();
     let pid = pid.as_str();
 
@@ -533,6 +556,14 @@ pub(crate) async fn create_agent(
             return create_denial(kernel, c, parent, pid, hm, &id);
         }
     }
+
+    // A BUNDLE NOT YET LOADED whose folder is in the host's bundles folder loads
+    // first — part of the create the caller already holds (the line above passed).
+    load_folder_bundle(kernel, hm);
+    // THE BUNDLE'S FIELDS go under the arguments' (`crate::inherit`).
+    // `carried` is the call's `meta`: never read, never stored, only carried to the
+    // parent's `agent_created` below.
+    let (_, mut meta, carried) = crate::inherit::create_args(&kernel.bundles, args);
 
     // THE HANDLER MUST BE INSTALLED (issue #642): an agent of a bundle this kernel
     // does not run would be created, and fail only when called. Checked after the

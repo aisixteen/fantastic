@@ -2394,3 +2394,99 @@ async fn meta_is_never_a_record_field() {
     assert!(r.get("error").is_some(), "{r}");
     assert!(meta_of(&k, "c").get("meta").is_none());
 }
+
+// ─── create_agent loads a folder bundle that is not loaded yet ───
+
+/// A root loader stand-in whose cold pass reads `<fantastic dir>/bundles/*` the way
+/// the real loader does: each folder registers as a bundle of its name.
+struct FolderRoot {
+    deletes: Arc<AtomicUsize>,
+}
+#[async_trait]
+impl crate::Handler for FolderRoot {
+    type Call = crate::test_support::NoCall;
+    fn man(&self) -> &'static str {
+        "A test stand-in."
+    }
+    fn name(&self) -> &str {
+        "folderroot"
+    }
+    fn verbs(&self) -> &'static [crate::Verb] {
+        crate::test_support::no_verbs()
+    }
+    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
+        crate::test_support::no_dynamic(agent)
+    }
+    fn record(&self) -> &'static crate::RecordDecl {
+        crate::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        _call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<crate::Reply, crate::bundle::BundleError> {
+        Ok(None)
+    }
+    fn cold_boot(&self, kernel: &Kernel, fantastic_dir: &std::path::Path) {
+        let Ok(entries) = std::fs::read_dir(fantastic_dir.join("bundles")) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let bundle: Arc<dyn crate::bundle::Bundle> = Arc::new(CountingBundle {
+                deletes: Arc::clone(&self.deletes),
+            });
+            kernel
+                .bundles
+                .register_folder(&name, bundle, json!({"name": name, "handler_module": name}));
+        }
+    }
+}
+
+#[tokio::test]
+async fn create_agent_loads_a_folder_bundle_that_is_not_loaded_yet() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(state.join("bundles/late_bundle")).unwrap();
+    let mut kernel = Kernel::with_storage(crate::storage::StorageMode::Disk {
+        state_dir: state,
+        work_dir: tmp.path().to_path_buf(),
+    });
+    kernel.bundles.register(
+        "folderroot.tools",
+        FolderRoot {
+            deletes: Arc::new(AtomicUsize::new(0)),
+        },
+    );
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        Some("folderroot.tools".to_string()),
+        None,
+        Map::new(),
+        tmp.path().to_path_buf(),
+        false,
+    );
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+
+    let args = |hm: &str, id: &str| -> crate::declared::kernel::CreateAgent {
+        serde_json::from_value(json!({"parent_id": "kernel", "handler_module": hm, "id": id}))
+            .unwrap()
+    };
+
+    assert!(kernel.bundles.get("late_bundle").is_none());
+    let v = create_agent(&kernel, None, args("late_bundle", "late_1")).await;
+    assert_eq!(v["id"], "late_1", "{v}");
+    assert!(kernel.bundles.get("late_bundle").is_some());
+    assert!(kernel.agents.contains_key(&AgentId::from("late_1")));
+
+    // no folder, no bundle: refused as before
+    let v = create_agent(&kernel, None, args("no_such_bundle", "ghost_1")).await;
+    assert!(
+        v["error"].as_str().is_some_and(|e| e.contains("not installed")),
+        "{v}"
+    );
+    assert!(!kernel.agents.contains_key(&AgentId::from("ghost_1")));
+}
