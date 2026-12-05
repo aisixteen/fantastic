@@ -306,8 +306,22 @@ async fn restart_child() {
         let dead = call(&k, "probe", json!({"type": "fail"})).await;
         assert_eq!(dead.status.as_str(), "failed");
         // an AI pass, then a clear-fold over it
+        // the pass runs on after its send settles: read its end, then clear
+        let me = AgentId::from("w_pass");
+        let mut ends = k.ensure_inbox(&me);
+        assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("ai"), me)).await.is_none());
         let pass = call(&k, "ai", json!({"type": "send", "text": "remember the lighthouse"})).await;
         assert!(pass.result.get("error").is_none(), "{}", pass.result);
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while let Some(ev) = ends.recv().await {
+                let p = &ev.payload;
+                if p["type"] == "status" && ["done", "failed", "stalled"].contains(&p["phase"].as_str().unwrap_or_default()) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the pass ended");
         let cleared = call(&k, "ai", json!({"type": "context_clear", "why": "new thread"})).await.result;
         let fold = cleared["cleared"].as_i64().unwrap_or_else(|| panic!("no clear-fold: {cleared}"));
         let head = call(&k, "ai", json!({"type": "history"})).await.result;
