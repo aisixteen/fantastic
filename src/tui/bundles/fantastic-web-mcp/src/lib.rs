@@ -397,15 +397,9 @@ The server must start in the project directory.\n\
 
 
 /// The carrier-agnostic MCP handler for one leg.
-///
-/// Two shapes. The LEG's ([`McpCore::new`]): every item is the leg's own call, with
-/// exactly the leg's lines (an outside AI tool's MCP). The OPERATOR's
-/// ([`McpCore::operator`]): the CLI's own channel (`fantastic send`), where every
-/// item is the kernel operator's, unchecked, as the shell's own calls are.
 pub struct McpCore {
     kernel: Arc<Kernel>,
-    /// `None`: the operator's shape.
-    leg: Option<AgentId>,
+    leg: AgentId,
     server_version: String,
 }
 
@@ -414,12 +408,7 @@ pub type Answer = Option<Value>;
 
 impl McpCore {
     pub fn new(kernel: Arc<Kernel>, leg: AgentId, server_version: &str) -> Self {
-        Self { kernel, leg: Some(leg), server_version: server_version.to_string() }
-    }
-
-    /// The operator's shape: the CLI channel's core. Its calls are the operator's.
-    pub fn operator(kernel: Arc<Kernel>, server_version: &str) -> Self {
-        Self { kernel, leg: None, server_version: server_version.to_string() }
+        Self { kernel, leg, server_version: server_version.to_string() }
     }
 
     /// One message in. A tool call answers its ACK; `on_task` receives the call's pid
@@ -502,14 +491,11 @@ impl McpCore {
         S: FnOnce(Value) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let Some(leg) = self.leg.clone() else {
-            return self.run_as_operator(items, on_task, on_settle).await;
-        };
         let batch: Vec<Value> = items
             .iter()
             .map(|i| json!({"target": i.target.as_str(), "payload": i.payload, "timeout": i.timeout}))
             .collect();
-        let hand_in = Item::new(leg, json!({"type": "inbound_send", "items": batch}));
+        let hand_in = Item::new(self.leg.clone(), json!({"type": "inbound_send", "items": batch}));
         let ack = fantastic_kernel::send::as_operator(self.kernel.call(hand_in, move |out| async move {
             on_settle(settle_notification(&out)).await;
         }))
@@ -521,97 +507,6 @@ impl McpCore {
             }
             _ => tool_error(&format!("the leg did not take the batch: {}", ack.result)),
         }
-    }
-}
-
-/// One operator batch in flight: a row per item, and the settle once every row is
-/// in and the batch's pid (its first item's) is known.
-struct OperatorBatch {
-    state: Mutex<OperatorState>,
-}
-
-/// The carrier's settle continuation, boxed.
-type SettleFn = Box<dyn FnOnce(Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
-
-struct OperatorState {
-    rows: Vec<Option<Value>>,
-    pid: Option<i64>,
-    settle: Option<SettleFn>,
-}
-
-impl OperatorBatch {
-    async fn fill(&self, i: usize, row: Value) {
-        self.state.lock().expect("batch poisoned").rows[i] = Some(row);
-        self.finish().await;
-    }
-
-    async fn name(&self, pid: i64) {
-        self.state.lock().expect("batch poisoned").pid = Some(pid);
-        self.finish().await;
-    }
-
-    async fn finish(&self) {
-        let done = {
-            let mut g = self.state.lock().expect("batch poisoned");
-            if g.pid.is_some() && g.rows.iter().all(Option::is_some) {
-                let rows: Vec<Value> = g.rows.iter().flatten().cloned().collect();
-                g.settle.take().map(|s| (s, g.pid, rows))
-            } else {
-                None
-            }
-        };
-        if let Some((settle, pid, rows)) = done {
-            settle(json!({
-                "jsonrpc": "2.0",
-                "method": SETTLE_METHOD,
-                "params": {"type": "settle", "re": pid, "status": Status::Completed.as_str(), "data": {"outcomes": rows}},
-            }))
-            .await;
-        }
-    }
-}
-
-impl McpCore {
-    /// The operator's batch: each item is the kernel operator's call, unchecked. The ack
-    /// is the first item's (its pid names the batch, for a cancel); the settle is
-    /// `{outcomes}`, one row per item, once every item settled.
-    async fn run_as_operator<F, S, Fut>(&self, items: Vec<Item>, on_task: F, on_settle: S) -> Value
-    where
-        F: FnOnce(TaskId) + Send,
-        S: FnOnce(Value) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        if items.is_empty() {
-            return tool_error("the batch has no items");
-        }
-        let batch = Arc::new(OperatorBatch {
-            state: Mutex::new(OperatorState {
-                rows: vec![None; items.len()],
-                pid: None,
-                settle: Some(Box::new(move |note| Box::pin(on_settle(note)))),
-            }),
-        });
-        let mut on_task = Some(on_task);
-        for (i, item) in items.into_iter().enumerate() {
-            let b = Arc::clone(&batch);
-            let ack = fantastic_kernel::send::as_operator(self.kernel.call(item, move |out| async move {
-                b.fill(i, row(&out)).await;
-            }))
-            .await;
-            if ack.status != Status::Accepted {
-                if i == 0 {
-                    return tool_error(&format!("the kernel did not take the call: {}", ack.result));
-                }
-                batch.fill(i, row(&ack)).await;
-            } else if i == 0 {
-                if let (Some(f), Some(pid)) = (on_task.take(), ack.pid) {
-                    f(pid);
-                    batch.name(pid.get()).await;
-                }
-            }
-        }
-        let pid = batch.state.lock().expect("batch poisoned").pid;
-        text_result(&json!({"pid": pid, "status": Status::Accepted.as_str()}), false)
     }
 }
 

@@ -8,7 +8,7 @@
 //! `src/target/debug/fantastic` used.
 //!
 //! * [`client`] — the stdio client (2025-11-25), every read bounded;
-//! * [`session`] — a session on a RUNNING kernel's channel (`<state>/cli/mcp.yaml`, `send.yaml`);
+//! * [`session`] — a session on a RUNNING kernel's channel (`<state>/cli/mcp.yaml`);
 //! * [`disk`] — the memory store, records and owner-only dirs the scripted runners read.
 
 pub mod client;

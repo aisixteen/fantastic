@@ -738,8 +738,8 @@ pub(crate) fn exposed(allow: &[String], path: &str) -> bool {
         .any(|s| s == "." || *s == p || p.starts_with(&format!("{s}/")))
 }
 
-/// The kernel's own state folder (`.fantastic/`: records, the operator channel
-/// token `cli/send.yaml`). No `allow` list exposes it, at any depth.
+/// The kernel's own state folder (`.fantastic/`: records, the CLI channel
+/// token `cli/mcp.yaml`). No `allow` list exposes it, at any depth.
 pub(crate) fn is_state_path(norm_path: &str) -> bool {
     norm_path.split('/').any(|s| s == ".fantastic")
 }

@@ -303,9 +303,7 @@ async fn run(
                         }
                     }
                     // THE MCP CHANNEL: a coding CLI's `fantastic mcp` attaches here.
-                    // and the operator's own channel: `fantastic send` calls through it
                     match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli)
-                        .and_then(|()| crate::mcp::listen_operator(Arc::clone(&h), &paths.cli))
                     {
                         // serving, and the MCP channel listens: ready, for a `Type=notify` unit
                         Ok(_) => crate::sys::notify_ready(),

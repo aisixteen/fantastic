@@ -205,7 +205,7 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
         crate::kern::host::stop(&host.kernel).await;
         return code;
     }
-    if let Err(e) = listen(Arc::clone(&served), &paths.cli).and_then(|()| listen_operator(Arc::clone(&host), &paths.cli)) {
+    if let Err(e) = listen(Arc::clone(&served), &paths.cli) {
         let code = fatal(err_out, &e);
         crate::kern::host::stop(&host.kernel).await;
         return code;
@@ -232,26 +232,16 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
 pub struct Served {
     host: Arc<Host>,
     core: OnceCell<Arc<McpCore>>,
-    /// The CLI's operator channel (`fantastic send`): its calls are the operator's.
-    operator: bool,
 }
 
 impl Served {
     pub fn new(host: Arc<Host>) -> Arc<Self> {
-        Arc::new(Self { host, core: OnceCell::new(), operator: false })
-    }
-
-    /// The operator channel's: no leg, every call the kernel operator's.
-    pub fn operator(host: Arc<Host>) -> Arc<Self> {
-        Arc::new(Self { host, core: OnceCell::new(), operator: true })
+        Arc::new(Self { host, core: OnceCell::new() })
     }
 
     async fn core(&self) -> Result<Arc<McpCore>, String> {
         self.core
             .get_or_try_init(|| async {
-                if self.operator {
-                    return Ok::<_, String>(Arc::new(McpCore::operator(Arc::clone(&self.host.kernel), env!("CARGO_PKG_VERSION"))));
-                }
                 check_leg(&self.host)?;
                 Ok::<_, String>(Arc::new(McpCore::new(
                     Arc::clone(&self.host.kernel),
@@ -268,18 +258,8 @@ impl Served {
 /// once it has booted. The caller holds the state folder's lock, so an endpoint
 /// file already there is stale (`local::bind` replaces it).
 pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
-    listen_on(served, cli, crate::local::MCP)
-}
-
-/// Serve the kernel's OPERATOR channel (`send.yaml`): `fantastic send`, `import` and the
-/// harness's operator calls. Every call through it is the operator's.
-pub fn listen_operator(host: Arc<Host>, cli: &Path) -> Result<(), String> {
-    listen_on(Served::operator(host), cli, crate::local::SEND)
-}
-
-fn listen_on(served: Arc<Served>, cli: &Path, name: &'static str) -> Result<(), String> {
-    let l = crate::local::bind(cli, name)
-        .map_err(|e| format!("could not open the channel `{}`: {e}", cli.join(name).display()))?;
+    let l = crate::local::bind(cli, crate::local::MCP)
+        .map_err(|e| format!("could not open the MCP channel `{}`: {e}", cli.join(crate::local::MCP).display()))?;
     tokio::spawn(async move {
         loop {
             match l.accept().await {
@@ -300,7 +280,6 @@ fn listen_on(served: Arc<Served>, cli: &Path, name: &'static str) -> Result<(), 
 /// Remove the endpoint file, after the kernel has shut down.
 pub fn close_socket(cli: &Path) {
     crate::local::close(cli, crate::local::MCP);
-    crate::local::close(cli, crate::local::SEND);
 }
 
 /// One MCP connection: JSON-RPC lines in, replies and settle notifications out, until

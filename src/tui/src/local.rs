@@ -19,10 +19,6 @@ use tokio::net::{TcpListener, TcpStream};
 
 /// The MCP endpoint's file, in `<state>/cli/`.
 pub(crate) const MCP: &str = "mcp.yaml";
-/// The operator channel's endpoint file, in `<state>/cli/`: `fantastic send` and the
-/// shell's own tools call the kernel as its OPERATOR through it. The outside AI
-/// tool's `fantastic mcp` never does: it uses [`MCP`], which stays narrow.
-pub(crate) const SEND: &str = "send.yaml";
 /// The shared terminal view's endpoint file, in `<state>/cli/`.
 pub(crate) const TUI: &str = "tui.yaml";
 

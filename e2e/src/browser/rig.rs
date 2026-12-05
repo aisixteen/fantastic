@@ -248,9 +248,6 @@ pub struct Rig {
     pub log: PathBuf,
     /// A live (model) test.
     pub live: bool,
-    /// `true`: [`crate::browser::blueprint::send`] calls as the narrow `mcp` leg (`cli/mcp.yaml`, checked
-    /// by grants) instead of the operator; the tests of what the leg is refused set it.
-    pub leg: bool,
     /// The model plug, once asked for.
     pub plug: Option<Backend>,
     /// The private copy of the binary.
@@ -296,7 +293,6 @@ impl Rig {
             proj,
             art,
             live,
-            leg: false,
             plug: None,
             binary: PathBuf::new(),
             example: None,
@@ -473,8 +469,8 @@ impl Rig {
         self.port = url.split_once("://").map_or("", |(_, r)| r).split('/').next().unwrap_or("").rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(self.port); // what the host really serves on
         self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
-        let mcp = self.proj.join(".fantastic").join("cli").join("send.yaml");
-        // the send channel is a file the host writes once it listens: its creation is the event
+        let mcp = self.proj.join(".fantastic").join("cli").join("mcp.yaml");
+        // the MCP channel is a file the host writes once it listens: its creation is the event
         let fantastic_dir = self.proj.join(".fantastic");
         let opened = tokio::select! {
             ok = crate::fswatch::until(&fantastic_dir, || mcp.exists(), 120.0) => ok,
@@ -605,7 +601,7 @@ impl Rig {
     }
 
     // ── the operator: the shell's own channel (`fantastic send`) ─────────────
-    /// ONE operator call (the `send` tool on `.fantastic/cli/send.yaml`, the operator channel): the settled
+    /// ONE operator call (the `send` tool on `.fantastic/cli/mcp.yaml`): the settled
     /// result, or `{error}`.
     pub async fn op(&self, target: &str, payload: Value) -> Value {
         crate::mcp::session::result_of(&self.state(), target, payload, OP_SECS).await

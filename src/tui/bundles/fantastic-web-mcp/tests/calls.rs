@@ -134,35 +134,6 @@ async fn a_call_answers_its_ack_then_its_settle_as_a_notification() {
     assert!(started.elapsed() >= std::time::Duration::from_millis(1_500));
 }
 
-/// THE OPERATOR'S CORE (the CLI's own channel, `fantastic send`): its calls are the
-/// operator's, unchecked. The leg's core reaches only what the leg's lines name; the
-/// operator's core also reaches an agent the leg holds no line on.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_operator_core_calls_as_the_operator_and_the_leg_core_does_not() {
-    let (k, leg) = setup().await;
-    let operator = McpCore::operator(Arc::clone(&k), "test");
-    // `mcp` holds a line on `sleeper` only: `other`, another sleeper, is not its
-    let root = k.root().expect("root").id.0.clone();
-    let made = op(&k, &root, json!({"type": "create_agent", "parent_id": root, "id": "other", "handler_module": "sleeper.tools"})).await;
-    assert!(made.get("error").is_none(), "create other: {made}");
-    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send",
-        "arguments": {"items": [{"target": "other", "payload": {"type": "wait", "ms": 1}}]}}});
-    let (push, mut notes) = session();
-    let reply = leg.handle(&list, |_| {}, push).await.expect("a reply");
-    assert_eq!(ack(&reply)["status"], "accepted", "{reply}");
-    let note = notes.recv().await.expect("the leg's settle");
-    let row = &note["params"]["data"]["outcomes"][0];
-    assert!(row["result"].get("error").is_some(), "the leg is refused: {note}");
-    let (push, mut notes) = session();
-    let reply = operator.handle(&list, |_| {}, push).await.expect("a reply");
-    let a = ack(&reply);
-    assert_eq!(a["status"], "accepted", "{reply}");
-    let note = notes.recv().await.expect("the operator's settle");
-    assert_eq!(note["params"]["re"], a["pid"], "{note}");
-    let row = &note["params"]["data"]["outcomes"][0];
-    assert!(row["result"].get("error").is_none(), "the operator is not refused: {note}");
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_kills_a_call_still_running() {
     let (k, core) = setup().await;
