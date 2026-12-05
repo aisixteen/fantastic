@@ -324,7 +324,6 @@ async fn every_verb_of_user_is_checked_by_its_declaration() {
         (json!({"type": "inquiries", "asker": 3}), "asker"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": 3}), "answer"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": ""}), "answer"),
-        (json!({"type": "import_subtree", "path": "x", "parent_id": "p", "approve": "true"}), "approve"),
     ] {
         let r = op(&k, "user", p.clone()).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some(arg)), "{p}: {r}");

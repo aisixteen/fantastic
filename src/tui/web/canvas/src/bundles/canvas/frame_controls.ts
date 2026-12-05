@@ -1,6 +1,6 @@
 // THE FRAME'S CONTROLS, as the canvas's own `web_call`s (canvas_spec §5, waves §1.3).
 // The page holds no CRUD: every control is one call to the opened canvas, which
-// does the `update_agent` / `delete_agent` / `export_subtree` and its `user/memory`
+// does the `update_agent` / `delete_agent` and its `user/memory`
 // writes under its own lines. A move or a resize is sent ONCE, when the drag ends
 // (never per frame); the canvas's `frame` event then places the frame.
 
@@ -37,7 +37,6 @@ export function frameControls(send: Send) {
     /** the cells' order (the mobile column's reorder) */
     order: (ids: readonly string[]): void => send({ type: "order", ids: [...ids] }),
     delete: (id: string): void => send({ type: "delete", id }),
-    export: (id: string, path: string): void => send({ type: "export", id, path }),
   };
 }
 

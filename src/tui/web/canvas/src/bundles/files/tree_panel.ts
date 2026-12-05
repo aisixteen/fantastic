@@ -293,9 +293,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     const kind = li.dataset["kind"];
     const path = li.dataset["path"];
     if (kind === "agent" && li.dataset["agent"] !== undefined) return { kind: "agent", id: li.dataset["agent"] };
-    // a folder holding `blueprint.yaml` (as listed) is imported where it is dropped (#269)
-    if (kind === "dir" && path !== undefined) return { kind, path, ...(ctl.model.nodes.has(path === "" ? "blueprint.yaml" : `${path}/blueprint.yaml`) ? { blueprint: true as const } : {}) };
-    if (kind === "file" && path !== undefined) return { kind, path };
+    if ((kind === "file" || kind === "dir") && path !== undefined) return { kind, path };
     return null;
   };
 

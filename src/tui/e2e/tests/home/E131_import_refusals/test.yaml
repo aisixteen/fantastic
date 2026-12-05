@@ -1,9 +1,0 @@
-# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
-id: import_refusals
-group: home
-title: "import_subtree refuses a blueprint that carries a key (secret_found, the key never echoed), code without allow_code (code_not_allowed), a missing folder (not_found), a string where a literal true is required, and a line the importing leg does not hold (the unknown answer); each leaves the home as it was, and allow_code lets the same folder in"
-runner: probe.rs
-costs: free
-limits:
-  seconds: 180
-env: {}

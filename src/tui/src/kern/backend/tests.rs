@@ -79,7 +79,6 @@ fn lines(node: &str) -> Value {
     json!({
         node: {"create": {"who": ["*"], "what": "*"}},
         "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
-        "user": {"call": ["export_subtree", "import_subtree"]},
     })
 }
 
@@ -431,23 +430,6 @@ async fn web_call_unknown_type_is_refused() {
     let r = web(&h, MAIN, json!({"type": "keep", "zzz": 1})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "plain.tools", "id": "c1"}, "meta": 3})).await;
-    assert_eq!(r["reason"], "bad_arg", "{r}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_import_stays_on_its_canvas() {
-    let (h, dir) = world("web-import").await;
-    // the team goes on this canvas or under it, never on another canvas or above
-    for parent in [OTHER, crate::env::HUMAN] {
-        let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": parent})).await;
-        assert_eq!(r["reason"], "not_found", "{parent}: {r}");
-    }
-    // a port binds an agent on this canvas only
-    let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": MAIN, "bind": {"@store": "memory"}})).await;
-    assert_eq!(r["reason"], "not_found", "{r}");
-    // an argument `import_subtree` does not take is refused here
-    let r = web(&h, MAIN, json!({"type": "import", "path": "team", "parent_id": MAIN, "zzz": 1})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }

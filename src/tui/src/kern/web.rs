@@ -376,7 +376,6 @@ pub(crate) mod canvas_tree_tests {
         json!({
             CANVAS_NODE_ID: {"create": {"who": ["*"], "what": "*"}},
             "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
-            "user": {"call": ["export_subtree", "import_subtree"]},
         })
     }
 
@@ -617,18 +616,9 @@ mod blueprint_grant_tests {
         for verb in ["inquiry", "inquiries", "answer_inquiry"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
-        for verb in ["send", "export_subtree", "import_subtree"] {
+        for verb in ["send"] {
             assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
         }
-    }
-
-    #[test]
-    fn the_coding_cli_exports_through_user_and_the_root() {
-        let k = blueprint_kernel();
-        assert!(may(&k, "mcp", "export_subtree", "user"));
-        assert!(may(&k, "mcp", "import_subtree", "user"));
-        assert!(may(&k, "mcp", "export_subtree", ROOT), "its reach to the root");
-        assert!(!may(&k, "mcp", "kernel_stop", ROOT), "only export_subtree on the root");
     }
 
     #[test]

@@ -11,9 +11,7 @@
 //!   fails before anything is sent.
 //! - EVERYTHING ASYNC (#795, owner Q4): it prints the call's ACK —
 //!   `{pid, status: accepted}`, or the refusal — and the exit code is 0 when the call
-//!   was accepted, 1 otherwise. The result is a row: `ledger {id: <pid>}` reads it,
-//!   and the session's settle notification carries it (`fantastic import` reads it
-//!   there, [`call_settled`]).
+//!   was accepted, 1 otherwise. The result is a row: `ledger {id: <pid>}` reads it.
 
 use std::io::Write as _;
 
@@ -129,29 +127,10 @@ pub(crate) async fn call(item: Value, cli: &Path) -> Result<Value, String> {
     Ok(ack)
 }
 
-/// [`call`], then the call's SETTLE as the session's notification carries it: the
-/// item's row `{pid, status, result}`. The shell reads it as a client of the
-/// kernel's MCP channel; nothing in the kernel waits for it.
-pub(crate) async fn call_settled(item: Value, cli: &Path) -> Result<Value, String> {
-    let mut s = Session::open(cli).await?;
-    let ack = s.send(item).await?;
-    let re = ack.get("pid").cloned().ok_or_else(|| format!("the call was not accepted: {ack}"))?;
-    let settle = s.settle(&re).await;
-    s.close().await;
-    let data = settle?;
-    match data.pointer("/outcomes/0") {
-        Some(row) => Ok(row.clone()),
-        None => Err(format!("the settle carries no row: {data}")),
-    }
-}
-
 /// One MCP client session on the kernel's channel.
 struct Session {
     lines: tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
     w: tokio::net::tcp::OwnedWriteHalf,
-    /// Settle notifications read before they were asked for: a call that settles at
-    /// once may have its settle written before its ack.
-    early: Vec<Value>,
 }
 
 impl Session {
@@ -160,7 +139,7 @@ impl Session {
             .await
             .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", cli.join(MCP).display()))?;
         let (r, w) = sock.into_split();
-        let mut s = Self { lines: BufReader::new(r).lines(), w, early: Vec::new() };
+        let mut s = Self { lines: BufReader::new(r).lines(), w };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"protocolVersion": "2025-11-25", "capabilities": {},
                           "clientInfo": {"name": "fantastic send", "version": env!("CARGO_PKG_VERSION")}}}))
@@ -183,10 +162,6 @@ impl Session {
             .await?;
         while let Some(line) = self.lines.next_line().await.map_err(|e| format!("read: {e}"))? {
             let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-            if msg.get("method").and_then(Value::as_str) == Some(fantastic_web_mcp::SETTLE_METHOD) {
-                self.early.push(msg);
-                continue;
-            }
             if msg.get("id") != Some(&json!(2)) {
                 continue;
             }
@@ -201,24 +176,6 @@ impl Session {
             };
         }
         Err("the kernel closed the channel without an answer".into())
-    }
-
-    /// The settle notification naming `re`: its `data`.
-    async fn settle(&mut self, re: &Value) -> Result<Value, String> {
-        if let Some(at) = self.early.iter().position(|m| m.pointer("/params/re") == Some(re)) {
-            let msg = self.early.remove(at);
-            return Ok(msg.pointer("/params/data").cloned().unwrap_or(Value::Null));
-        }
-        while let Some(line) = self.lines.next_line().await.map_err(|e| format!("read: {e}"))? {
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-            if msg.get("method").and_then(Value::as_str) != Some(fantastic_web_mcp::SETTLE_METHOD) {
-                continue;
-            }
-            if msg.pointer("/params/re") == Some(re) {
-                return Ok(msg.pointer("/params/data").cloned().unwrap_or(Value::Null));
-            }
-        }
-        Err("the kernel closed the channel before the call settled".into())
     }
 
     async fn close(mut self) {
@@ -258,9 +215,8 @@ mod tests {
     }
 
     /// A fake kernel channel in `cli`: it takes the token, answers the `send` tool with
-    /// its ack and pushes the settle — BEFORE the ack when `early` (a call that settles
-    /// at once may be written in that order).
-    async fn fake_channel(cli: &Path, early: bool) {
+    /// its ack and pushes the settle after it.
+    async fn fake_channel(cli: &Path) {
         let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = l.local_addr().unwrap().port();
         std::fs::create_dir_all(cli).unwrap();
@@ -286,8 +242,7 @@ mod tests {
                 let note = json!({"jsonrpc": "2.0", "method": fantastic_web_mcp::SETTLE_METHOD,
                     "params": {"type": "settle", "re": 7, "status": "completed",
                                "data": {"outcomes": [{"pid": 8, "status": "completed", "result": {"ok": true}}]}}});
-                let order = if early { [note, ack] } else { [ack, note] };
-                for v in order {
+                for v in [ack, note] {
                     w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
                 }
             }
@@ -304,21 +259,9 @@ mod tests {
     #[tokio::test]
     async fn send_answers_only_the_ack() {
         let cli = scratch("ack");
-        fake_channel(&cli, false).await;
+        fake_channel(&cli).await;
         let ack = call(json!({"target": "t", "payload": {"type": "v"}}), &cli).await.unwrap();
         assert_eq!(ack, json!({"pid": 7, "status": "accepted"}));
-    }
-
-    /// The settle is read from the session's notification — also when it was written
-    /// before the ack.
-    #[tokio::test]
-    async fn the_settle_is_read_from_the_notification_in_either_order() {
-        for early in [false, true] {
-            let cli = scratch(if early { "early" } else { "late" });
-            fake_channel(&cli, early).await;
-            let row = call_settled(json!({"target": "t", "payload": {"type": "v"}}), &cli).await.unwrap();
-            assert_eq!(row, json!({"pid": 8, "status": "completed", "result": {"ok": true}}), "early={early}");
-        }
     }
 
     #[test]

@@ -1,13 +1,10 @@
 //! The verbs `user` declares (issue #642): one struct per verb, then `verbs!` — the
 //! list the agent's own entry checks every call against, and that `reflect` and `docs`
-//! render. `reflect` is declared once, in the kernel; `export_subtree` is the root's
-//! own declaration (`fantastic_core::verbs`), the same engine under `user`.
+//! render. `reflect` is declared once, in the kernel.
 
 use schemars::JsonSchema;
 use fantastic_kernel::inquiry::{AnswerInquiry, Inquiries, Inquiry};
 use serde::Deserialize;
-
-pub use fantastic_core::verbs::ExportSubtree;
 
 /// The kernel starts `user`: the scan of the human's programs begins, off the boot's path. Answers nothing.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -47,36 +44,6 @@ pub struct Path {
     pub rescan: Option<bool>,
 }
 
-/// A map of port name to a non-empty agent id.
-fn agent_ids(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    serde_json::from_value(serde_json::json!({
-        "type": "object",
-        "additionalProperties": {"type": "string", "minLength": 1},
-        "default": {},
-    }))
-    .expect("a map schema")
-}
-
-/// The other half of `export_subtree`: the blueprint folder at `path` becomes agents under `parent_id`, every id fresh (one `_<k>` suffix), every port bound. Without `approve: true` it only shows what the team will reach and the code it carries ({approval_required, agents, new_ids, reaches, ports, code}) and nothing is created; with it, the agents are made as the asker, each holding its own lines ({imported, ids, parent_id, ports}). Refused: unbound_ports, bad_binding, secret_found, code_not_allowed.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ImportSubtree {
-    /// A blueprint folder: a path under the running dir, or absolute (no `..`).
-    #[schemars(length(min = 1), regex(pattern = r"^/?(?:(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/+)*(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/*$"))]
-    pub path: String,
-    /// The agent the imported team goes under.
-    #[schemars(length(min = 1))]
-    pub parent_id: String,
-    /// Every declared port, bound to an agent of its kind: `{"@port": "<agent id>"}`.
-    #[serde(default)]
-    #[schemars(schema_with = "agent_ids")]
-    pub bind: std::collections::BTreeMap<String, String>,
-    /// `true` allows code (a handler that is not a registered bundle, or a file other than the blueprint and directives).
-    pub allow_code: Option<bool>,
-    /// `true` creates the agents; absent or `false`, the preview.
-    pub approve: Option<bool>,
-}
-
 fantastic_kernel::verbs! {
     "boot" => Boot,
     "around" => Around,
@@ -84,6 +51,4 @@ fantastic_kernel::verbs! {
     "inquiry" => Inquiry,
     "inquiries" => Inquiries,
     "answer_inquiry" => AnswerInquiry,
-    "export_subtree" => ExportSubtree,
-    "import_subtree" => ImportSubtree,
 }

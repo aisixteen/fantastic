@@ -101,18 +101,6 @@ pub struct ReadBundles {
     pub name: Option<String>,
 }
 
-/// Write an agent and everything under it as a blueprint folder: outside references become ports; no keys, no absolute paths, no rows. Reply {exported, path, ports, files}.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExportSubtree {
-    /// The agent whose subtree is written.
-    #[schemars(length(min = 1))]
-    pub agent_id: String,
-    /// A new or empty folder, relative to the running dir (no `..` segment).
-    #[schemars(length(min = 1), regex(pattern = r"^/*(?:(?:\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*|\.)/+)*(?:\.\.[^/]+|\.[^/.][^/]*|[^/.][^/]*|\.)?$"))]
-    pub path: String,
-}
-
 fantastic_kernel::verbs! {
     "boot" => Boot,
     "shutdown" => Shutdown,
@@ -123,5 +111,4 @@ fantastic_kernel::verbs! {
     "load_blob" => LoadBlob,
     "reload_bundle" => ReloadBundle,
     "read_bundles" => ReadBundles,
-    "export_subtree" => ExportSubtree,
 }

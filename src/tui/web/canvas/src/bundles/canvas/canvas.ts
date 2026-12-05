@@ -11,8 +11,6 @@ import { CELL_MENU, closeIntent } from "./cell_menu.ts";
 import { frameControls, trackDrag } from "./frame_controls.ts";
 import type { Box } from "./frame_controls.ts";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
-import { dropParent, runImportDrop } from "../files/import_drop.ts";
-import type { ImportAnswer, ImportView } from "../files/import_drop.ts";
 import { agentIndex, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
 import { mountFiles } from "../files/files_view.ts";
 import { nameOf } from "../files/paths.ts";
@@ -631,14 +629,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     }
     controls.delete(id);
   };
-  // EXPORT a cell's agent and everything under it as a blueprint folder (#268)
-  const exportCell = (id: string): void => {
-    const path = prompt("Export to folder", `export_${id}`)?.trim();
-    if (path === undefined || path === "") return;
-    void ask({ type: "export", id, path }).then((r) => {
-      if (r !== null) toast(`exported ${String(r["exported"] ?? 0)} agents to ${path}`);
-    });
-  };
   // THE HEAD'S MENU (right-click, #133): one at a time, closed by a pick, a click outside it or Esc
   let cellMenuEl: HTMLElement | null = null;
   const closeCellMenu = (): void => {
@@ -661,7 +651,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
         e.stopPropagation();
         closeCellMenu();
         if (item.intent === "hide") controls.hide(id);
-        else if (item.intent === "export") exportCell(id);
         else deleteCell(id);
       });
       menu.appendChild(b);
@@ -925,7 +914,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
 
   // THE DROP (#134, #135): tree rows dragged onto the canvas land where they are
   // dropped — an agent of this canvas moved there (shown when hidden), a file or a
-  // folder made as its file agent, a blueprint folder imported after a preview
+  // folder made as its file agent
   canvas.addEventListener("dragover", (e) => {
     if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
     e.preventDefault();
@@ -935,56 +924,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   canvas.addEventListener("dragleave", (e) => {
     if (!canvas.contains(e.relatedTarget as Node | null)) canvas.classList.remove("drop-target");
   });
-  // THE IMPORT DIALOG (#269): the preview's lines with Approve/Cancel; the ports a blueprint
-  // needs get an input each, code its own "allow code" tick. A refusal is the toast.
-  const importDialog = (v: ImportView): Promise<ImportAnswer> => {
-    if (v.kind === "refused" || v.kind === "done") {
-      toast(v.lines.join(" "));
-      return Promise.resolve({ approve: false, bind: {}, allowCode: false });
-    }
-    return new Promise((resolve) => {
-      const el = document.createElement("div");
-      el.className = "action-popup";
-      el.style.cssText = "left:50%;top:14vh;transform:translateX(-50%);padding-bottom:10px";
-      const title = document.createElement("div");
-      title.className = "title";
-      title.textContent = v.kind === "bind" ? "import: bind ports" : "import blueprint";
-      const body = document.createElement("pre");
-      body.style.cssText = "margin:8px 16px;white-space:pre-wrap;font-size:12px;max-height:40vh;overflow:auto";
-      body.textContent = v.lines.join("\n");
-      el.append(title, body);
-      const inputs = v.ports.map((port) => {
-        const i = document.createElement("input");
-        i.placeholder = `${port} = agent id`;
-        i.style.cssText = "margin:2px 16px;width:calc(100% - 32px)";
-        el.append(i);
-        return [port, i] as const;
-      });
-      const tick = document.createElement("input");
-      tick.type = "checkbox";
-      if (v.code) {
-        const l = document.createElement("label");
-        l.style.cssText = "display:block;margin:6px 16px;font-size:12px";
-        tick.style.cssText = "width:auto;display:inline;margin-right:6px";
-        l.append(tick, "allow code (this blueprint carries code)");
-        el.append(l);
-      }
-      const done = (approve: boolean): void => {
-        el.remove();
-        resolve({ approve, bind: Object.fromEntries(inputs.map(([p, i]) => [p, i.value.trim()]).filter(([, id]) => id !== "")), allowCode: tick.checked });
-      };
-      const row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin:8px 16px 0";
-      for (const [label, ok] of [["Cancel", false], ["Approve", true]] as const) {
-        const b = document.createElement("button");
-        b.textContent = v.kind === "bind" && ok ? "Preview" : label;
-        b.addEventListener("click", () => done(ok));
-        row.append(b);
-      }
-      el.append(row);
-      document.body.append(el);
-    });
-  };
   canvas.addEventListener("drop", (e) => {
     canvas.classList.remove("drop-target");
     if (!e.dataTransfer?.types.includes(DRAG_MIME)) return;
@@ -993,7 +932,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     if ("error" in got) return toast(`✕ ${got.error}`);
     // several items sit around the drop point, one slot each (no two overlap)
     const plan = dropPlan(got.items, e.clientX, e.clientY, canvas.getBoundingClientRect(), view, DROP_SLOT);
-    const parentId = dropParent(e.target instanceof Element ? e.target : null, { backendOf: (cell) => cell, canvasHost: CANVAS });
     void (async (): Promise<void> => {
       for (const { item: it, x, y } of plan) {
         if (it.kind === "agent") {
@@ -1005,17 +943,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
           if (c.place.hidden) controls.show(it.id);
           controls.moved(it.id, { x, y, w: c.place.w, h: c.place.h });
           continue;
-        }
-        // A FOLDER HOLDING `blueprint.yaml` is IMPORTED, after a preview the human approves (#269): the
-        // page cannot list it, so the canvas's `import` preview says (`not_found` names `blueprint.yaml`)
-        if (it.kind === "dir") {
-          const imported = await runImportDrop({
-            item: it,
-            parentId,
-            send: async (payload) => ((await ws.call(CANVAS, { ...payload, type: "import" })) as Record<string, unknown> | null) ?? {},
-            show: importDialog,
-          });
-          if (imported) continue;
         }
         make({ type: "create", record: fileRecord(it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } }, null);
       }

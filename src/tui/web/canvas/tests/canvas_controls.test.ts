@@ -51,7 +51,6 @@ test("each control sends its web_call", () => {
   c.pin("a", false);
   c.show("a");
   c.order(["b", "a"]);
-  c.export("a", "out/a");
   assert.deepEqual(sent, [
     { type: "lock", id: "a", on: true },
     { type: "lock", id: "a", on: false },
@@ -63,7 +62,6 @@ test("each control sends its web_call", () => {
     { type: "unpin", id: "a" },
     { type: "show", id: "a" },
     { type: "order", ids: ["b", "a"] },
-    { type: "export", id: "a", path: "out/a" },
   ]);
 });
 

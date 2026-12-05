@@ -28,7 +28,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
         ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
         ("kernels", Some("sidebar"), none.clone()),
         ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),
@@ -43,8 +43,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             json!({
                 "canvas_root": star.clone(),
                 "static_files": {"call": ["read", "list", "read_stream"]},
-                "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
-                DEFAULT_ROOT_ID: {"call": ["export_subtree"]},
+                "user": {"call": ["web_call", "reflect", "watch"]},
             }),
         ),
         // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
@@ -55,8 +54,6 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("web"),
             json!({
                 "canvas_root": star.clone(),
-                "user": {"call": ["export_subtree", "import_subtree"]},
-                DEFAULT_ROOT_ID: {"call": ["export_subtree"]},
             }),
         ),
         ("mcp_config", Some("mcp"), none.clone()),

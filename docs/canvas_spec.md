@@ -78,7 +78,7 @@
 - One canvas, one view, opened by URL.
 - **Frame controls go through the canvas's own `web_call` (owner: "Very good").**
   - The page's ws leg calls nothing but `web_call`, and holds no CRUD lines.
-  - The canvas backend does the `update_agent`/`delete_agent`/`export_subtree` and `user/memory` writes, under its own `can` lines.
+  - The canvas backend does the `update_agent`/`delete_agent` and `user/memory` writes, under its own `can` lines.
 - **The frame stays as it is** (`canvas.ts:774-790`). The canvas backend maps each control to:
 
   | control | becomes |
@@ -87,7 +87,6 @@
   | lock | `update_agent {id, delete_lock}` |
   | hide / min / max / pin / order | canvas state in `user/memory` |
   | delete | `delete_agent` |
-  | export | `export_subtree` |
   | reload | page-only redraw |
 
 - Terminals stay in the page DOM, with the shared WebGL context and atlas (`vendor-src/addon-webgl`).
