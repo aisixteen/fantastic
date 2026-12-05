@@ -16,7 +16,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "terminal_input_box", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -60,9 +59,11 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
         let s = ch.to_string();
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "text": s, "key": s, "unmodifiedText": s})).await?;
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": s})).await?;
-        tokio::time::sleep(Duration::from_millis(30)).await;
     }
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    // the keys reach the program, which writes them to its file (the file's own events end the
+    // wait); a key delivered twice would still be on its way, so the page settles after
+    fantastic_e2e::fswatch::until(log, || got(log).len() >= TYPED.len(), 10.0).await;
+    pg.settled().await?;
     let typed = got(log);
     info.insert("typed".into(), json!(typed));
     info.insert("box_after_typing".into(), pg.js(&format!("{bx}.value")).await?);
@@ -73,10 +74,10 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     let n = got(log).len();
     for h in ["SEV", "SEVEN", COMMIT] {
         pg.cdp("Input.imeSetComposition", json!({"text": h, "selectionStart": h.len(), "selectionEnd": h.len()})).await?;
-        tokio::time::sleep(Duration::from_millis(120)).await;
     }
     pg.cdp("Input.insertText", json!({"text": COMMIT})).await?;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    fantastic_e2e::fswatch::until(log, || got(log).len() >= n + COMMIT.len(), 10.0).await;
+    pg.settled().await?;
     let all = got(log);
     let committed = all.get(n..).unwrap_or("").to_string();
     info.insert("box_after_commit".into(), pg.js(&format!("{bx}.value")).await?);

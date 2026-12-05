@@ -22,7 +22,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "bundle_rewrite", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -89,11 +88,9 @@ async fn click_reaches(pg: &Page, rig: &Rig, cell: &str, agent: &str, verb: &str
     let before = calls_to(rig, agent, verb);
     for _ in 0..6 {
         click_panel(pg, cell).await?;
-        for _ in 0..20 {
-            if calls_to(rig, agent, verb) > before {
-                return Ok(true);
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        // the host log's own file events end the wait (2 s the guard before the next click)
+        if fantastic_e2e::fswatch::until(&rig.log, || calls_to(rig, agent, verb) > before, 2.0).await {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -135,7 +132,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     std::fs::write(folder.join("renderer.js"), PANEL)?;
     // c) the placed frame is drawn by the new renderer, and its click reaches the agent
     r.push(("panel_rerendered".into(), pg.until(&drawn_has(&cell, "SCAN-E67"), 20.0).await?));
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    pg.settled().await?;
     r.push(("panel_click_reaches_new_verb".into(), click_reaches(&pg, rig, &cell, &inst, WEB).await?));
     // f) the renderer alone: only the file's content changes
     std::fs::write(folder.join("renderer.js"), PANEL.replace("SCAN-E67", "SCAN-E67-PANEL-ONLY"))?;
@@ -144,7 +141,8 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     pg.until(&format!("!{}", drawn_has(&cell, "SCAN-E67-PANEL-ONLY")), 20.0).await?;
     // d) bundled under a new name → a popup tile
     fantastic_e2e::oslayer::copy_tree(&folder, &bundles.join(RELEASE))?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // the load is asked for (`reload_bundle`, as the watcher sends it): its answer is the moment the bundle is known
+    rig.op("kernel", json!({"type": "reload_bundle", "name": RELEASE})).await;
     for c in [1, 2] {
         pg.mouse("mousePressed", 900.0, 200.0, c, 0).await?;
         pg.mouse("mouseReleased", 900.0, 200.0, c, 0).await?;
@@ -154,7 +152,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     info.insert("bundle_tiles".into(), tiles.clone());
     r.push(("release_is_a_tile".into(), tiles.as_array().is_some_and(|a| a.iter().any(|t| t == RELEASE))));
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    pg.until("!document.querySelector('.action-popup')", 5.0).await?;
     // e) placed from the popup, working
     spot(&pg, 900.0, 200.0, RELEASE).await?;
     let rel = format!("{RELEASE}_1");
@@ -170,7 +168,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     info.insert("release_cell".into(), json!(rcell));
     r.push(("release_placed".into(), placed && !rcell.is_empty()));
     if !rcell.is_empty() {
-        tokio::time::sleep(Duration::from_secs(1)).await; // its panel's script attached, as in (c)
+        pg.settled().await?; // its panel's script attached, as in (c)
         r.push(("release_click_works".into(), click_reaches(&pg, rig, &rcell, &rel, WEB).await?));
     }
     info.insert("page_errors".into(), json!(pg.logs().into_iter().take(5).collect::<Vec<_>>()));

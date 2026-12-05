@@ -65,18 +65,27 @@ fn start(rig: &Rig, binary: &Path, argv: &[String], cwd: &Path, log: &Path) -> R
 }
 
 /// Until `pred` holds, or `proc` has exited (then its last word), at most `secs`.
-async fn until(mut pred: impl FnMut() -> bool, secs: f64, proc: &mut Proc) -> bool {
+async fn until(root: &std::path::Path, mut pred: impl FnMut() -> bool, secs: f64, proc: &mut Proc) -> bool {
+    // the file system's own events and the child's exit are the two wakes; `secs` is the guard
+    let w = fantastic_e2e::fswatch::Watch::tree(root);
     let end = Instant::now() + Duration::from_secs_f64(secs);
-    while Instant::now() < end {
+    loop {
         if pred() {
             return true;
         }
         if proc.exited().is_some() {
             return pred();
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        tokio::select! {
+            _ = w.event() => {}
+            _ = proc.exit() => {}
+            _ = tokio::time::sleep(left) => {}
+        }
     }
-    false
 }
 
 /// A one-shot run to its end: its exit code and its stdout, within `secs`.
@@ -99,7 +108,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let cwd = fresh(rig, &format!("mode_{kind}"))?;
         let mut proc = start(rig, &binary, &argv, &cwd, &rig.art.join(format!("mode_{kind}.log")))?;
         let state = cwd.join(".fantastic");
-        let seeded = until(|| has_all(&state, &STOCK) && state.join("lock.yaml").is_file(), 60.0, &mut proc).await && no_loaders(&state);
+        let seeded = until(&state, || has_all(&state, &STOCK) && state.join("lock.yaml").is_file(), 60.0, &mut proc).await && no_loaders(&state);
         proc.stop().await;
         r.set(&format!("a {kind}: a fresh folder gets the stock tree, written by the launcher, and the kernel runs on it"), seeded);
     }
@@ -131,7 +140,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let mut proc = start(rig, &example, &argv, &cwd, &rig.art.join("embedder.log"))?;
     let res: Result<()> = async {
         let want: Vec<&str> = STOCK.iter().copied().chain([EXTRA]).collect();
-        let up = until(|| has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("send.yaml").is_file(), 60.0, &mut proc).await;
+        let up = until(&state, || has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("send.yaml").is_file(), 60.0, &mut proc).await;
         r.set("c1 the stock tree and the embedder's record are in the state folder; the kernel runs on it", up);
         let mut listed: Vec<String> = Vec::new();
         if up {

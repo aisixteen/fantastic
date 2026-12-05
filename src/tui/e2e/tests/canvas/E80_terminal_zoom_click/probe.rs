@@ -17,7 +17,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "terminal_zoom_click", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -75,7 +74,8 @@ async fn zoom_until(pg: &Page, delta: f64, ok: impl Fn(f64) -> bool, info: &mut 
             let mut last = Value::Null;
             let mut cur = gr;
             for _ in 0..50 {
-                tokio::time::sleep(Duration::from_millis(150)).await;
+                // the zoom's lerp runs on the page's frames: nine of them are its own clock
+                pg.frames(9).await?;
                 cur = pg.js(&grid()).await?;
                 if cur == last {
                     break;
@@ -85,7 +85,7 @@ async fn zoom_until(pg: &Page, delta: f64, ok: impl Fn(f64) -> bool, info: &mut 
             return Ok(Some(cur));
         }
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": bx, "y": by, "deltaX": 0, "deltaY": delta})).await?;
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        pg.frames(9).await?;
     }
     Ok(None)
 }
@@ -100,12 +100,8 @@ async fn press(pg: &Page, log: &std::path::Path, name: &'static str, gr: Option<
     let before = clicks(log).len();
     pg.mouse("mousePressed", x, y, 1, 0).await?;
     pg.mouse("mouseReleased", x, y, 1, 0).await?;
-    for _ in 0..30 {
-        if clicks(log).len() > before {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // the program writes the click to its file: the file system's own events end the wait
+    fantastic_e2e::fswatch::until(log, || clicks(log).len() > before, 3.0).await;
     let got: Vec<String> = clicks(log).into_iter().skip(before).take(1).collect();
     info.insert(name.into(), json!({"scale": (g(&gr, "scale") * 1000.0).round() / 1000.0, "at": [x.round_ties_even() as i64, y.round_ties_even() as i64], "got": got}));
     r.push((name, got == [format!("{} {}", COL as i64, ROW as i64)]));
@@ -120,7 +116,8 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
         // what the terminal shows instead (the guest's traceback, a prompt)
         info.insert("screen".into(), pg.js(&screen_head(CELL, 12)).await?);
     }
-    tokio::time::sleep(Duration::from_secs(1)).await; // the first fit's resizes answered
+    // the first fit's resizes answered: the page has settled
+    pg.settled().await?;
     let g1 = pg.js(&grid()).await?;
     press(&pg, log, "zoom_1", (!g1.is_null()).then_some(g1), r, info).await?;
     let zin = zoom_until(&pg, -100.0, |s| s > 1.5, info).await?;

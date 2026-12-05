@@ -446,18 +446,26 @@ impl Rig {
         let mut host = Proc::spawn(&mut cmd)?;
         let announce = Regex::new(r"(?m)^fantastic: the canvas: (\S+)")?;
         let mut found = None;
-        for _ in 0..600 {
-            if let Some(code) = host.exited() {
-                return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
+        // the host log's own file events end the wait; the host's exit ends it too
+        let said = {
+            let log = self.log.clone();
+            let mut seen = None;
+            let look = || {
+                let text = read_lossy(&log);
+                let run = text.rsplit("=== start").next().unwrap_or("");
+                seen = announce.captures(run).map(|m| m[1].to_string());
+                seen.is_some()
+            };
+            tokio::select! {
+                _ = crate::fswatch::until(&self.log, look, 120.0) => {}
+                code = host.exit() => {
+                    return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
+                }
             }
-            let log = read_lossy(&self.log);
-            let run = log.rsplit("=== start").next().unwrap_or("");
-            if let Some(m) = announce.captures(run) {
-                found = Some(m[1].to_string());
-                break;
-            }
-            // NO EVENT: the host announces its url only in its log file
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            seen
+        };
+        if let Some(u) = said {
+            found = Some(u);
         }
         let Some(url) = found else {
             return Err("the host never announced the canvas".into());
@@ -466,15 +474,16 @@ impl Rig {
         self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
         let mcp = self.proj.join(".fantastic").join("cli").join("send.yaml");
-        for _ in 0..600 {
-            if let Some(code) = host.exited() {
+        // the send channel is a file the host writes once it listens: its creation is the event
+        let fantastic_dir = self.proj.join(".fantastic");
+        let opened = tokio::select! {
+            ok = crate::fswatch::until(&fantastic_dir, || mcp.exists(), 120.0) => ok,
+            code = host.exit() => {
                 return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
             }
-            if mcp.exists() {
-                return Ok(host);
-            }
-            // NO EVENT: the send channel is a file the host writes once it listens
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        if opened {
+            return Ok(host);
         }
         Err("the host never opened its send channel".into())
     }
@@ -677,24 +686,23 @@ impl Rig {
     /// helper `fantastic_agent.py`), then an instance `id` of it placed on the main canvas at
     /// `rect` (`[x, y, w, h]`), its display name `name`, with `web` merged into its record
     /// (the lines its web handlers call with). The bundle watcher loads a new folder a moment
-    /// after it lands: the create is retried while it is refused, at most 20 s.
+    /// after it lands: the load is asked for (`reload_bundle`) and its answer is awaited before the create.
     ///
     /// # Errors
-    /// A file cannot be written, or the create was still refused at 20 s.
+    /// A file cannot be written, the load was refused, or the create was refused after it.
     #[allow(clippy::too_many_arguments)]
     pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
         self.panel_bundle(name, renderer_js, verbs_yaml, program_py)?;
         let rec = with(json!({"id": id, "handler_module": name, "display_name": name}), web.clone());
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            match self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await {
-                Ok(r) => return Ok(r),
-                Err(e) if Instant::now() >= end => return Err(e),
-                // NO EVENT: the bundle watcher's load of a new folder is seen only as
-                // the create no longer being refused
-                Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
-            }
+        // The bundle watcher loads a new folder on the disk's own event, and the load is
+        // seen from outside only as the create no longer being refused. The load is asked
+        // for here instead (`reload_bundle`, the verb the watcher itself sends): its answer
+        // is the moment the bundle is known, and the create follows it.
+        let loaded = self.op("kernel", json!({"type": "reload_bundle", "name": name})).await;
+        if loaded.get("error").is_some() {
+            return Err(format!("kernel reload_bundle {name}: {loaded}").into());
         }
+        self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await
     }
 
     /// Write the panel bundle `.fantastic/bundles/<name>/` (see [`Rig::panel`]); a file
@@ -965,17 +973,9 @@ impl Rig {
         if resize {
             let win = pg.cdp("Browser.getWindowForTarget", json!({})).await?;
             pg.cdp("Browser.setWindowBounds", json!({"windowId": win["windowId"], "bounds": {"width": width, "height": height}})).await?;
-            let mut seen = Value::Null;
-            for _ in 0..30 {
-                // until the window has settled at its size
-                let now = pg.js("[innerWidth, innerHeight]").await?;
-                if now == seen {
-                    break;
-                }
-                seen = now;
-                // NO EVENT: "settled" is two equal reads of the size a beat apart
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+            // the window has settled at its size when the page has drawn two frames at it:
+            // the page's own frame events, no beat
+            pg.js("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))").await?;
         }
         pg.viewport(i64::from(width), i64::from(height)).await?;
         if env("CANVAS_WS_LOG").as_deref() == Some("1") {
@@ -992,9 +992,19 @@ impl Rig {
         }
         pg.open(&self.url).await?;
         pg.until("!!document.getElementById('canvas')", 30.0).await?;
-        // NO EVENT: the page marks no moment its first state frame is laid out (a mark
-        // would be a new field), so the twins take a beat after the canvas exists
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // The first state frame is laid out when every cell the canvas holds as shown has its
+        // frame on the page (no new mark on the page: the host's own list of cells says which).
+        let shown: Vec<String> = self
+            .rects(CANVAS)
+            .await
+            .map(|m| m.into_iter().filter(|(_, p)| p.get("w").is_some() && p["hidden"] != json!(true)).map(|(k, _)| k).collect())
+            .unwrap_or_default();
+        // (a canvas of many cells draws the ones in view: its first frame is the mark)
+        if shown.len() > 40 {
+            pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
+        } else if !shown.is_empty() {
+            pg.until(&format!("{}.every((id) => !!document.querySelector('.agent-frame[data-id=' + JSON.stringify(id) + ']'))", json!(shown)), 15.0).await?;
+        }
         Ok(pg)
     }
 

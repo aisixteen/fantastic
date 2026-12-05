@@ -28,7 +28,6 @@ use fantastic_e2e::value::{cut, truthy};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "import_refusals", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -144,13 +143,7 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
 
     // g) an import aimed outside the user space
     // c's import (`x_1`) is saved to disk a moment after its reply: take the listing once it is there
-    for _ in 0..100 {
-        if record_ids(rig).iter().any(|i| i == "x_1") {
-            break;
-        }
-        // NO EVENT: the imported record lands on disk with no notice to the run
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || record_ids(rig).iter().any(|i| i == "x_1"), 10.0).await;
     let saved = record_ids(rig);
     let g = importing(rig, "withfile", "files", &Value::Null, &json!({"approve": true, "allow_code": true})).await;
     info.insert("outside_canvas_root".into(), g.clone());

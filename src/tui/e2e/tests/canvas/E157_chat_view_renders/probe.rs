@@ -20,7 +20,6 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "chat_view_renders", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -56,14 +55,15 @@ fn len_of(v: &Value) -> usize {
 
 /// The chat's rows once `pred` holds of them (they must have drawn), polled twice a second for `secs`.
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
-    let mut got = json!({});
-    for _ in 0..((secs * 2.0) as u64) {
-        got = chat_rows(pg, 0).await?;
-        if truthy(&got) && pred(&got) {
-            return Ok(got);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    let got = std::sync::Mutex::new(json!({}));
+    pg.until_fn(secs, || async {
+        let now = chat_rows(pg, 0).await?;
+        let hit = truthy(&now) && pred(&now);
+        *got.lock().expect("lock") = now;
+        Ok(hit)
+    })
+    .await?;
+    let got = got.into_inner().expect("lock");
     Ok(got)
 }
 
@@ -88,7 +88,6 @@ async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Val
 }
 
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    tokio::time::sleep(Duration::from_millis(1500)).await;
     open_chat(rig, stub, pg, info).await?;
     let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
     info.insert("head".into(), json!({"name": got["name"]}));
@@ -121,14 +120,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     );
     let before_user = len_of(&got["user"]);
     pg.open(&rig.url).await?;
-    let mut ok = false;
-    for _ in 0..60 {
-        if chat_drawn(pg, 1.0, 0).await? {
-            ok = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    let ok = chat_drawn(pg, 30.0, 0).await?;
     let got = if ok { until(pg, |g| len_of(&g["user"]) >= before_user && len_of(&g["tools"]) >= 2, 25.0).await? } else { json!({}) };
     info.insert("reloaded".into(), got.clone());
     r.set(

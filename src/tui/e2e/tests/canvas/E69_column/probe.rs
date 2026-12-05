@@ -8,7 +8,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "column", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -55,7 +54,8 @@ fn len(v: &Value) -> usize {
 async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(390, 800, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await; // the loader flushes the placed rects
+    // the loader flushes the placed rects: the page has drawn them when it has settled
+    pg.settled().await?;
     info.insert("phone_a".into(), left_top(&pg, "a").await?);
     info.insert("phone_b".into(), left_top(&pg, "b").await?);
     // the column is the phone's own layout: where it draws each cell
@@ -64,7 +64,7 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     if let Some(body) = pg.rect(".agent-frame[data-id=b] .frame-body").await? {
         // the head's chrome shows while the cell is pointed at
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + 20.0, "y": body.y + 20.0})).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        pg.settled().await?;
     }
     let pin = pg.rect(".agent-frame[data-id=b] .frame-head .pin").await?;
     info.insert("pin_chip".into(), pin.map_or(Value::Null, |p| json!({"x": p.x, "y": p.y, "w": p.w, "h": p.h})));
@@ -89,7 +89,7 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let head = pg.rect(".agent-frame[data-id=a] > .frame-head").await?;
     let wheel_x = head.map_or(0.0, |h| h.x) + 12.0;
     pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": wheel_x, "y": head.map_or(0.0, |h| h.y) + 16.0, "deltaX": 0, "deltaY": 300})).await?;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    pg.settled().await?;
     info.insert("pinned_after_scroll".into(), pg.js(bottom).await?);
     info.insert("phone_a_after_scroll".into(), left_top(&pg, "a").await?);
     info.insert("a_top_after_scroll".into(), pg.js("document.querySelector('.agent-frame[data-id=a]').getBoundingClientRect().top").await?);
@@ -99,7 +99,7 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
 async fn desktop(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    pg.settled().await?;
     info.insert("desk_a".into(), left_top(&pg, "a").await?);
     rig.close_page(pg).await
 }
@@ -141,11 +141,15 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         r.push(("column_scrolled", info["a_top_after_scroll"].is_number() && info["a_top_after_scroll"].as_f64().unwrap_or(f64::NAN) < 0.0));
         r.push(("pin_holds_while_scrolling", ps == pa));
         // the pin is the canvas's state (`place.pin`), written a moment after the click: waited for
-        for _ in 0..40 {
-            if rig.pinned(CANVAS).await?.as_deref() == Some("b") {
+        // the file system's own events (the canvas's state is saved in its folder) wake each
+        // read; 10 s is the guard
+        let watch = fantastic_e2e::fswatch::Watch::tree(&rig.state().join(fantastic_e2e::browser::rig::FOLDER));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rig.pinned(CANVAS).await?.as_deref() != Some("b") {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, watch.event()).await.is_err() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
         }
         r.push(("pin_saved_in_layout", rig.pinned(CANVAS).await?.as_deref() == Some("b")));
         desktop(&mut rig, &mut info).await?;

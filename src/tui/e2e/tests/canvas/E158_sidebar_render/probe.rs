@@ -20,7 +20,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "sidebar_render", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -135,13 +134,8 @@ async fn side_true(pg: &Page, expr: &str) -> Result<bool> {
 }
 
 async fn until(pg: &Page, expr: &str, secs: f64) -> Result<bool> {
-    for _ in 0..((secs * 5.0) as u64) {
-        if side_true(pg, expr).await? {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    Ok(false)
+    // read again at each change of the page (the view is a shadow root: its mutations count)
+    pg.until_fn(secs, || side_true(pg, expr)).await
 }
 
 /// A real mouse click at the middle of `sel` (an element of the view). The view is in the page
@@ -187,7 +181,7 @@ impl Shots {
         if light && self.light.is_file() {
             let css = std::fs::read_to_string(&self.light)?;
             side(pg, &"(()=>{const s=document.getElementById('fantastic-skin'); document.documentElement.dataset.dark=s.textContent; s.textContent=%s; document.body.style.background='var(--fc-color-page-bg)'; return true;})()".replacen("%s", &serde_json::to_string(&css)?, 1)).await?;
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pg.frames(6).await?;
             self.one(dir, pg, tree, &format!("{name}-light"), info, false).await?;
             side(pg, "(()=>{const s=document.getElementById('fantastic-skin'); s.textContent=document.documentElement.dataset.dark; document.body.style.background=''; return true;})()").await?;
         }
@@ -197,7 +191,7 @@ impl Shots {
     async fn one(&self, dir: &Path, pg: &Page, tree: &str, name: &str, info: &mut Map<String, Value>, cell: bool) -> Result<()> {
         std::fs::create_dir_all(dir)?;
         side(pg, &format!("(()=>{{document.querySelector('#tree [data-id=\"{A}\"]')?.scrollIntoView({{block:'center'}}); return true;}})()")).await?;
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        pg.frames(6).await?;
         let rows = side(
             pg,
             &format!(
@@ -333,14 +327,12 @@ impl Part8<'_> {
 
     /// Until A's drawn states, after the first `after`, hold `marks` in order (kind:word).
     async fn ends(&self, after: usize, marks: &[&str], secs: f64) -> Result<bool> {
-        for _ in 0..((secs * 5.0) as u64) {
-            let got: Vec<String> = self.seen().await?.iter().skip(after).filter(|x| x.starts_with(&format!("{A}:"))).map(|x| x.split_once(':').map_or(String::new(), |p| p.1.to_string())).collect();
-            if in_order(&got, marks) {
-                return Ok(true);
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        Ok(false)
+        self.pg
+            .until_fn(secs, || async {
+                let got: Vec<String> = self.seen().await?.iter().skip(after).filter(|x| x.starts_with(&format!("{A}:"))).map(|x| x.split_once(':').map_or(String::new(), |p| p.1.to_string())).collect();
+                Ok(in_order(&got, marks))
+            })
+            .await
     }
 
     async fn now(&self, key: &str, info: &mut Map<String, Value>) -> Result<Value> {
@@ -421,7 +413,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Done: a call that completed keeps the check until the next call
     r.set("8d Done: a call that completed, the check on ok", p8.ends(0, &["active:thinking", "done:done"], 30.0).await?);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    pg.frames(6).await?;
     let x = p8.now("done", info).await?;
     r.set("8d2 kept after the call: the check on ok, the word done", look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
     p8.shot("3-done", info, true).await?;
@@ -442,7 +434,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     // the link retry dies too: the call fails, and nothing re-runs it (#795)
     r.set("8g Failed: the retry died too, the cross on error", p8.ends(n, &["active:retrying", "failed:failed"], 45.0).await?);
     info.insert("retry".into(), joined(retry).await);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    pg.frames(6).await?;
     let x = p8.now("failed", info).await?;
     r.set("8g2 kept after the call: the cross on error, the word failed", look(&x, "failed", "\u{d7}", "error", "accent_on", "failed"));
     p8.shot("6-failed", info, true).await?;
@@ -470,7 +462,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     let n = p8.seen().await?.len();
     let ask = spawn_send(&state, "S_ASK");
     r.set("8j Asks you: the ? on warn, the word asks you", p8.state("!!b && b.classList.contains('ask')", 30.0).await?);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    pg.frames(6).await?;
     let x = p8.now("ask", info).await?;
     r.set("8j2 drawn as the design: ? on warn", look(&x, "ask", "?", "warn", "warn_on", "asks you"));
     p8.shot("8-asks-you", info, true).await?;

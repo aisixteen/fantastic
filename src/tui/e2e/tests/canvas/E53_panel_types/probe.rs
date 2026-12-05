@@ -5,7 +5,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "panel_types", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -58,15 +57,16 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
         "overlay_before": rp.js(&overlay()).await?,
     });
     spot(&rp, 1250.0, 450.0, "stream").await?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    tokio::time::sleep(Duration::from_secs(2)).await; // the loader's flush lands before any reload
+    // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
+    rp.settled().await?;
     let before = rp.js(IDS).await?;
     let n_before = before.as_array().map_or(0, Vec::len);
     let mut seen = Vec::new();
     for _ in 0..2 {
         rp.open(&url).await?;
         rp.until(&format!("document.querySelectorAll('.agent-frame').length >= {n_before}"), seconds).await?;
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        rp.until(&format!("String({TERM_TEXT}).trim().length > 0"), seconds).await?;
+        rp.settled().await?;
         let term_text = rp.js(TERM_TEXT).await?;
         seen.push(json!({
             "ids": rp.js(IDS).await?,

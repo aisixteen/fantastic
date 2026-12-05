@@ -25,7 +25,7 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "canvas_cells", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -76,7 +76,8 @@ async fn tile(pg: &Page, x: f64, y: f64, label: &str) -> Result<bool> {
         pg.mouse("mouseReleased", x, y, c, 0).await?;
     }
     pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
-    tokio::time::sleep(Duration::from_secs(1)).await; // the coding agents come with the presets
+    // the coding agents come with the presets: the tile is there when its label is
+    pg.until(&format!("[...document.querySelectorAll('.action-popup .tile')].some(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}')"), 10.0).await?;
     pg.js_true(&format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile')].find(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}'); if(!t) return false; t.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}})); return true}})()")).await
 }
 
@@ -98,7 +99,6 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
-    tokio::time::sleep(Duration::from_secs(2)).await;
     // a) nothing floats
     r.insert("bare".into(), pg.js(&format!("!document.getElementById('toolbar') && !document.getElementById('chats') && {FRAMES}.length === 0")).await?);
     // b) the coding agents group, the fake first on PATH
@@ -112,7 +112,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // listed by its name alone — no path under or on the tile (owner 2026-10-09)
     r.insert("coding_listed".into(), json!(hint == FAKE));
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    pg.until("!document.querySelector('.action-popup')", 5.0).await?;
     // c) its tile starts exactly that program, interactive
     r.insert("coding_clicked".into(), json!(tile(pg, 300.0, 300.0, FAKE).await?));
     r.insert("coding_runs".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.includes('{MARK}'))"), secs).await?));
@@ -148,7 +148,8 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     pg.open(&rig.url_of(made["id"].as_str().unwrap_or(""))).await?;
     r.insert("peer_opened".into(), json!(pg.until(&format!("location.search.includes('canvas={PEER}')"), secs).await?));
     pg.until("!!document.getElementById('canvas')", 20.0).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // no event says "nothing more will be drawn": the peer has had its turns when it has drawn six frames
+    pg.frames(6).await?;
     r.insert("peer_empty".into(), pg.js(&format!("{FRAMES}.length === 0")).await?);
     let tree2 = open_tree(pg, 300.0, 200.0).await?;
     let t2 = tree2.clone().unwrap_or_default();
@@ -167,13 +168,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
 }
 
 async fn body_has(pg: &Page, secs: f64, text: &str) -> Result<bool> {
-    for _ in 0..((secs * 2.0) as u64) {
-        if frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?.iter().any(|v| v.as_str().is_some_and(|s| s.contains(text))) {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
+    pg.until_fn(secs, || async { Ok(frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?.iter().any(|v| v.as_str().is_some_and(|s| s.contains(text)))) }).await
 }
 
 async fn second(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
@@ -210,15 +205,15 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // f) a py_agent bundle with a renderer, an instance made on the peer (no `meta`: the
     // canvas places it in free space); the bundle watcher loads the new folder a moment after it lands
     rig.panel_bundle("card", CARD_JS, "", CARD_PY)?;
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
-        let made = rig.op("kernel", json!({"type": "create_agent", "parent_id": PEER, "id": "card_1", "handler_module": "card"})).await;
-        if made.get("error").is_none() || Instant::now() >= end {
-            info.insert("card".into(), made);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    // the load of the new folder is asked for (`reload_bundle`, as the watcher sends it) and its
+    // answer awaited: the create follows it
+    let loaded = rig.op("kernel", json!({"type": "reload_bundle", "name": "card"})).await;
+    let made = if loaded.get("error").is_some() {
+        loaded
+    } else {
+        rig.op("kernel", json!({"type": "create_agent", "parent_id": PEER, "id": "card_1", "handler_module": "card"})).await
+    };
+    info.insert("card".into(), made);
     second(rig, r, info).await
 }
 

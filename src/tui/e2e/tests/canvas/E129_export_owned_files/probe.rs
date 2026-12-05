@@ -30,7 +30,6 @@ use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "export_owned_files", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -146,7 +145,7 @@ async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Valu
         o => o.to_string(),
     };
     r.set("c2 and the refusal names the code files", err.contains(&format!("bundles/{BUNDLE}/agent.py")));
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // the refusal is the reply: nothing is made before an allowed call (no wait)
     let base = rig.proj.join(".fantastic").join(FOLDER).join("agents").join("newparent").join("agents");
     r.set("c3 and nothing is created", nothing_in(&base));
     let done = user(json!({"type": "import_subtree", "path": "out/owned", "parent_id": "newparent", "bind": bind, "allow_code": true, "approve": true})).await?;
@@ -155,11 +154,16 @@ async fn run(rig: &Rig, bdir: &Path, r: &mut Checks, info: &mut Map<String, Valu
     r.set("c4 with allow_code and approve three agents are made", done["imported"] == 3 && ids.len() == TEAM.len() && TEAM.iter().all(|t| ids.contains_key(*t)));
     let id = |o: &str| ids.get(o).and_then(Value::as_str).unwrap_or("?").to_string();
     let mut rec = json!({});
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end && !fantastic_e2e::value::truthy(&rec) {
-        rec = rig.host_record(&id("mid")).unwrap_or_else(|| json!({}));
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    // the file system's own events end the wait (20 s the guard)
+    fantastic_e2e::fswatch::until(
+        &rig.proj.join(".fantastic"),
+        || {
+            rec = rig.host_record(&id("mid")).unwrap_or_else(|| json!({}));
+            fantastic_e2e::value::truthy(&rec)
+        },
+        20.0,
+    )
+    .await;
     info.insert("new_mid".into(), rec.clone());
     r.set("c5 the new mid keeps the pointers", rec["system_prompt_file"] == "mid/directive.md");
     let leaf = rig.host_record(&id("leaf")).unwrap_or_else(|| json!({}));

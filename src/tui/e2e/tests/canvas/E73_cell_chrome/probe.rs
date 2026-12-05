@@ -69,6 +69,7 @@ async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<
         if k % 10 == 0 {
             cpu.push(gpu_cpu(profile).await);
         }
+        // MEASUREMENT WINDOW: the pointer sweeps and the GPU process is sampled at this pace; the span is the quantity measured
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     let fps = f(&pg.js("Math.round(window.__n * 1000 / (performance.now() - window.__t0))").await?).round_ties_even() as i64;
@@ -102,22 +103,22 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 6", 20.0).await?;
     rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    pg.settled().await?;
     pg.until("!!document.querySelector('.agent-frame[data-id=c0] .frame-body')", 10.0).await?;
     let body = pg.rect(".agent-frame[data-id=c0] .frame-body").await?.ok_or("no c0 body")?;
     info.insert("c0".into(), json!({"x": body.x, "y": body.y, "w": body.w, "h": body.h}));
     info.insert("frames_at_measure".into(), pg.js("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id+':'+!!f.querySelector('.frame-body'))").await?);
     // 1. the pointer 10px ABOVE the cell and 10px RIGHT of it: the chrome shows
     mv(&pg, 700.0, 880.0).await?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    pg.settled().await?;
     info.insert("head_away".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
     mv(&pg, body.x + 60.0, body.y - 38.0).await?;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    pg.settled().await?;
     info.insert("head_above".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
     mv(&pg, 700.0, 880.0).await?;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    pg.settled().await?;
     mv(&pg, body.x + body.w + 10.0, body.y + 60.0).await?;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    pg.settled().await?;
     info.insert("head_right".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
     // 2. every corner resizes; the opposite corner stays
     let mut corners = Map::new();
@@ -125,14 +126,14 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         let before = pg.js(&format!("({GEO})('c4')")).await?;
         let fr = pg.rect(".agent-frame[data-id=c4] .frame-body").await?.ok_or("no c4 body")?;
         mv(&pg, fr.x + 40.0, fr.y + 40.0).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        pg.settled().await?;
         let h = pg.rect(&format!(".agent-frame[data-id=c4] > .resize-handle.{corner}")).await?.ok_or("no resize handle")?;
         let (cx, cy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
         mv(&pg, cx, cy).await?;
         pg.mouse("mousePressed", cx, cy, 1, 0).await?;
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": cx + dx, "y": cy + dy, "buttons": 1})).await?;
         pg.mouse("mouseReleased", cx + dx, cy + dy, 1, 0).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        pg.settled().await?;
         let after = pg.js(&format!("({GEO})('c4')")).await?;
         corners.insert(corner.into(), json!([before, after]));
     }

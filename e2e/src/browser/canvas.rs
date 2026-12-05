@@ -94,18 +94,19 @@ impl Host {
         cmd.args(&args).current_dir(&self.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
         // guarded from the spawn: an error, a cancel or no announcement kills the group
         let mut child = Proc::spawn(&mut cmd)?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            if let Some(code) = child.exited() {
+        // the host log's own file events end the wait; the host's exit ends it too
+        let log = self.log.clone();
+        let mut url = None;
+        tokio::select! {
+            _ = crate::fswatch::until(&self.log, || { url = announced(&oslayer::read_lossy(&log)); url.is_some() }, 30.0) => {}
+            code = child.exit() => {
                 return Err(format!("host exited {code}:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into());
             }
-            if let Some(u) = announced(&oslayer::read_lossy(&self.log)) {
-                self.url = Some(u);
-                self.child = Some(child);
-                return Ok(());
-            }
-            // NO EVENT: the host announces its url only in its log file
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if let Some(u) = url {
+            self.url = Some(u);
+            self.child = Some(child);
+            return Ok(());
         }
         Err(format!("the host never announced the canvas:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into())
     }
@@ -296,21 +297,13 @@ pub fn host_record(cwd: &Path, agent_id: &str) -> Option<PathBuf> {
     })
 }
 
-/// Poll `cond` every 100 ms, at most `timeout` s; it is read once more at the deadline.
-/// NO EVENT: a file on disk changes with no notice to the run.
-pub async fn wait_disk(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-    while Instant::now() < deadline {
-        if cond() {
-            return true;
-        }
-        // NO EVENT: a file on disk changes with no notice to the run
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    cond()
+/// Wait until `cond` holds, resuming on each file change under `root`, at most `timeout` s
+/// (the failure guard); it is read once more at the guard.
+pub async fn wait_disk(root: &Path, cond: impl FnMut() -> bool, timeout: f64) -> bool {
+    crate::fswatch::until(root, cond, timeout).await
 }
 
-/// [`wait_disk`] for a condition that asks the host: polled every 200 ms, at most `timeout` s, once more at the deadline.
+/// [`wait_disk`] for a condition that asks the host: asked again every 200 ms, at most `timeout` s, once more at the deadline.
 pub async fn wait_async<F, Fut>(mut cond: F, timeout: f64) -> bool
 where
     F: FnMut() -> Fut,
@@ -543,7 +536,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         if !page.until(&format!("{}.length > {}", deep_all(".agent-frame", shown_sel), before), 10.0).await? {
             bad.push(format!("no {kind} appeared after the double click"));
         }
-        wait_disk(|| !members(cwd).is_empty(), 15.0).await;
+        wait_disk(cwd, || !members(cwd).is_empty(), 15.0).await;
     }
     if let Some(d) = run.get("drag") {
         match page.rect(&format!("{} .frame-head", cell_sel(cwd))).await? {
@@ -659,7 +652,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     for p in list("files_exist") {
-        if !wait_disk(|| cwd.join(&p).exists(), 15.0).await {
+        if !wait_disk(cwd, || cwd.join(&p).exists(), 15.0).await {
             bad.push(format!("missing {p}"));
         }
     }
@@ -669,12 +662,12 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     if let Some(n) = exp.get("canvas_members").and_then(Value::as_u64) {
-        if !wait_disk(|| members(cwd).len() as u64 == n, 15.0).await {
+        if !wait_disk(cwd, || members(cwd).len() as u64 == n, 15.0).await {
             bad.push(format!("{} members under the canvas, want {n}: {:?}", members(cwd).len(), members(cwd).iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>()));
         }
     }
     if let Some(want) = exp.get("member").and_then(Value::as_object) {
-        wait_disk(|| members(cwd).first().is_some_and(|m| want.iter().all(|(k, v)| m.get(k).unwrap_or(&Value::Null) == v)), 15.0).await;
+        wait_disk(cwd, || members(cwd).first().is_some_and(|m| want.iter().all(|(k, v)| m.get(k).unwrap_or(&Value::Null) == v)), 15.0).await;
     }
     let ms = members(cwd);
     let m = ms.first();
@@ -702,7 +695,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     if crate::value::truthy(&exp["backend_in_group"]) {
         if let Some(m) = m {
             let bid = m["id"].as_str().unwrap_or("").to_string();
-            if !wait_disk(|| group_ids(cwd).contains(&bid), 15.0).await {
+            if !wait_disk(cwd, || group_ids(cwd).contains(&bid), 15.0).await {
                 bad.push(format!("agent {bid} is not a child of the canvas's folder (record at {:?})", host_record(cwd, &bid)));
             }
         }
@@ -718,7 +711,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     if crate::value::truthy(&exp["view_bound"]) {
         if let Some(m) = m {
             let bid = m["id"].as_str().unwrap_or("").to_string();
-            wait_disk(|| group_ids(cwd).contains(&bid), 15.0).await;
+            wait_disk(cwd, || group_ids(cwd).contains(&bid), 15.0).await;
             if !group_ids(cwd).contains(&bid) {
                 bad.push(format!("cell {bid:?} is not a child of canvas_root: {:?}", group_ids(cwd)));
             }
@@ -735,7 +728,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     if let Some(n) = exp.get("group_size").and_then(Value::as_u64) {
-        if !wait_disk(|| group_ids(cwd).len() as u64 == n, 15.0).await {
+        if !wait_disk(cwd, || group_ids(cwd).len() as u64 == n, 15.0).await {
             bad.push(format!("{} agents in the canvas's folder, want {n}: {:?}", group_ids(cwd).len(), group_ids(cwd)));
         }
     }
@@ -743,7 +736,7 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         let bid = state.member.as_ref().and_then(|s| s["id"].as_str()).unwrap_or("").to_string();
         if bid.is_empty() {
             bad.push("no id on the member".into());
-        } else if !wait_disk(|| host_record(cwd, &bid).is_some() == want, 15.0).await {
+        } else if !wait_disk(cwd, || host_record(cwd, &bid).is_some() == want, 15.0).await {
             bad.push(format!("host record of {bid}: {}", if want { "missing" } else { "still there" }));
         }
     }
@@ -806,9 +799,9 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     if let Some(n) = exp.get("page_frames") {
         // the frame count lands at `n` the moment the page draws it; the guard bounds a miss
         page.until(&format!("document.querySelectorAll({}).length === {n}", js_str(&cell_sel(cwd))), 5.0).await?;
-        // NO EVENT: the count is read after the page has settled, so an extra frame drawn
-        // late (got = n + 1) is caught; no event says "nothing more will be drawn"
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // No event says "nothing more will be drawn": the count is read after the page has
+        // drawn six more frames, so an extra frame drawn late (got = n + 1) is caught
+        page.js("new Promise((r) => { let n = 0; const t = () => (++n >= 6 ? r(true) : requestAnimationFrame(t)); requestAnimationFrame(t); })").await?;
         let got = page.js(&format!("document.querySelectorAll({}).length", js_str(&cell_sel(cwd)))).await?;
         if &got != n {
             bad.push(format!("{got} frames on the page, want {n}"));

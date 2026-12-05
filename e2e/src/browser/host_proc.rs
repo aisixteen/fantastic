@@ -59,6 +59,20 @@ impl Proc {
         }
     }
 
+    /// Resume when it exits: its code. The runtime's own wait on the child is the event.
+    pub async fn exit(&mut self) -> i32 {
+        if let Some(c) = self.exited() {
+            return c;
+        }
+        match self.child.wait().await {
+            Ok(st) => {
+                self.gone = true;
+                crate::mcp::client::exit_code(st)
+            }
+            Err(_) => -1,
+        }
+    }
+
     /// Ask this one process to stop (its SIGTERM).
     pub fn term(&self) {
         oslayer::stop_one(self.pid());

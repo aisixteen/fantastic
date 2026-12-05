@@ -2,7 +2,7 @@
 //! frame on the host's `/user/ws`, and the facts read
 //! from a system agent's own source (its handler module, its `VERBS`, its view).
 
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
@@ -20,10 +20,11 @@ pub async fn emit_state(port: u16, target: &str, state: &Value) -> crate::Result
         .await
         .map_err(|_| "emit: no upgrade in 30 s")??;
     ws.send(Message::Text(json!({"type": "emit", "target": target, "payload": {"type": "state", "state": state}}).to_string())).await?;
-    // NO EVENT: an `emit` is fire-and-forget (no ack); the beat lets it leave before the
-    // close (a close first can drop it)
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // an `emit` is fire-and-forget (no ack): the close handshake is the event. The host reads
+    // its frames in order, so its answer to the close says the emit before it was taken
+    // (the guard bounds a host that never answers)
     let _ = ws.close(None).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), async { while ws.next().await.is_some() {} }).await;
     Ok(())
 }
 

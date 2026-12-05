@@ -7,11 +7,11 @@
 //! which the agent keeps for its `fitted` verb.
 
 use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -56,20 +56,25 @@ async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
     rig.op(target, payload).await
 }
 
-/// Ask the panel to fit, then its report once the renderer sent it (`{}` when it never did).
-async fn fit(rig: &Rig, cid: &str, payload: Value) -> Value {
+/// Ask the panel to fit, then its report once the renderer sent it (`{}` when it never did):
+/// asked again at each change of the page, 10 s the guard.
+async fn fit(rig: &Rig, pg: &Page, cid: &str, payload: Value) -> Value {
     let asked = send(rig, cid, payload).await;
     if asked.get("asked").is_none() {
         return asked;
     }
-    for _ in 0..40 {
-        let got = send(rig, cid, json!({"type": "fitted"})).await;
-        if got.get("width").is_some_and(|w| !w.is_null()) {
-            return got;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    json!({})
+    let report = std::sync::Mutex::new(json!({}));
+    let _ = pg
+        .until_fn(10.0, || async {
+            let got = send(rig, cid, json!({"type": "fitted"})).await;
+            let done = got.get("width").is_some_and(|w| !w.is_null());
+            if done {
+                *report.lock().expect("lock") = got;
+            }
+            Ok(done)
+        })
+        .await;
+    report.into_inner().expect("lock")
 }
 
 /// The canvas's placement of each child, from its state (`{id: {x,y,w,h,…}}`).
@@ -86,9 +91,9 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let pg = rig.page(1800, 1100, &[]).await?;
     pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].filter(b=>b.shadowRoot?.querySelector('.view')?.children.length).length === 3", 20.0).await?;
     for cid in ["sb", "tb"] {
-        let rep = fit(rig, cid, json!({"type": "fit"})).await;
+        let rep = fit(rig, &pg, cid, json!({"type": "fit"})).await;
         info.insert(format!("{cid}_reply"), rep.clone());
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        pg.settled().await?;
         let fr = pg.js(&format!("({FRAME})({})", json!(cid))).await?;
         let fr = if fr.is_null() { json!([0, 0]) } else { fr };
         info.insert(format!("{cid}_frame"), fr.clone());
@@ -100,9 +105,9 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     }
     info.insert("tb_overflow".into(), pg.js(&format!("({OVER})('tb')")).await?);
     r.push(("tb: its document no longer overflows".into(), info["tb_overflow"] == json!([false, false])));
-    let rep = fit(rig, "tx", json!({"type": "fit", "max_width": 400})).await;
+    let rep = fit(rig, &pg, "tx", json!({"type": "fit", "max_width": 400})).await;
     info.insert("tx_reply".into(), rep.clone());
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    pg.settled().await?;
     info.insert("tx_overflow".into(), pg.js(&format!("({OVER})('tx')")).await?);
     r.push((
         "tx: the paragraph wraps at the max width, its height fitted".into(),
@@ -114,14 +119,15 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     info.insert("nope_reply".into(), nope.clone());
     r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
     // the canvas state holds it (a reload keeps it)
-    let mut rects = places(rig).await?;
-    for _ in 0..40 {
-        if held(&rects, info) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        rects = places(rig).await?;
-    }
+    let rects_now = std::sync::Mutex::new(Map::new());
+    pg.until_fn(10.0, || async {
+        let now = places(rig).await?;
+        let ok = held(&now, info);
+        *rects_now.lock().expect("lock") = now;
+        Ok(ok)
+    })
+    .await?;
+    let rects = rects_now.into_inner().expect("lock");
     info.insert("rects".into(), Value::Object(["sb", "tb", "tx"].iter().map(|k| ((*k).to_string(), rects.get(*k).cloned().unwrap_or(Value::Null))).collect()));
     r.push(("the layout holds the fitted rects".into(), held(&rects, info)));
     rig.close_page(pg).await

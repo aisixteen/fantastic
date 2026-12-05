@@ -28,7 +28,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "export_cell_menu", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -95,14 +94,15 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
         r.set("c1 its menu opens", pg.until(&format!("!!document.querySelector('{ITEM}')"), 10.0).await?);
         click_item(pg, ITEM).await?;
         r.set("c2 it toasts that it has no host agent", pg.until(&format!("({TOASTS}).includes('has no host agent')"), 10.0).await?);
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // no event says "nothing more was asked": the page has settled after its toast
+        pg.settled().await?;
         r.set("c3 the host was asked nothing more", calls(rig) == before + 1);
         // d) an empty answer writes nothing
         pg.js("window.__answer = ''; true").await?;
         right_click(pg, CELL).await?;
         pg.until(&format!("!!document.querySelector('{ITEM}')"), 10.0).await?;
         click_item(pg, ITEM).await?;
-        tokio::time::sleep(Duration::from_millis(800)).await;
+        pg.settled().await?;
         r.set("d1 an empty answer asks the host nothing", calls(rig) == before + 1);
         let mut names: Vec<String> = std::fs::read_dir(rig.proj.join("out"))?.filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned())).collect();
         names.sort();

@@ -187,14 +187,8 @@ pub async fn click_button(pg: &Page, label: &str, secs: f64) -> crate::Result<bo
         "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
         serde_json::to_string(&label.to_lowercase())?
     );
-    for _ in 0..((secs * 2.0) as u64) {
-        if frame_eval(pg, &expr, None).await?.iter().any(crate::value::truthy) {
-            return Ok(true);
-        }
-        // NO EVENT: the button appears in a panel frame with no event to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
+    // the button appears in a panel frame: read again at each change of the page
+    pg.until_fn(secs, || async { Ok(frame_eval(pg, &expr, None).await?.iter().any(crate::value::truthy)) }).await
 }
 
 /// Every panel's text (renderers and embedded frames), joined by newlines.
@@ -231,22 +225,6 @@ async fn app_shows(pg: &Page, port: u16, want: &str) -> crate::Result<bool> {
     Ok(app_text(pg, port).await?.contains(want))
 }
 
-/// Poll `pred` every half second, at most `secs`.
-async fn until_true<F, Fut>(secs: f64, mut pred: F) -> crate::Result<bool>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = crate::Result<bool>>,
-{
-    for _ in 0..((secs * 2.0) as u64) {
-        if pred().await? {
-            return Ok(true);
-        }
-        // NO EVENT: `pred` reads a page or an app with no push to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
-}
-
 /// Build → Run → Stop → edit + Build + Run, each observed on the page. RAPID: a check
 /// whose click found no button fails at once — nothing waits on an effect whose cause
 /// never happened; a check that passes returns on its first hit.
@@ -262,13 +240,13 @@ pub async fn reactive_check(pg: &Page, proj: &Path, port: u16) -> crate::Result<
 
     let c = click_button(pg, "build", 8.0).await?;
     set(&mut r, "build_clicked", c);
-    let v = get(&r, "build_clicked") && until_true(20.0, || has(pg, "built: Hello v1")).await?;
+    let v = get(&r, "build_clicked") && pg.until_fn(20.0, || has(pg, "built: Hello v1")).await?;
     set(&mut r, "build_logged", v);
     let c = click_button(pg, "run", 8.0).await?;
     set(&mut r, "run_clicked", c);
-    let v = get(&r, "run_clicked") && until_true(20.0, || has(pg, r"(?i)\brunning\b")).await?;
+    let v = get(&r, "run_clicked") && pg.until_fn(20.0, || has(pg, r"(?i)\brunning\b")).await?;
     set(&mut r, "run_status", v);
-    let v = get(&r, "run_clicked") && until_true(25.0, || app_shows(pg, port, "Hello v1")).await?;
+    let v = get(&r, "run_clicked") && pg.until_fn(25.0, || app_shows(pg, port, "Hello v1")).await?;
     set(&mut r, "app_shown", v);
     if get(&r, "run_clicked") && !get(&r, "app_shown") {
         // what the page holds instead: every frame's url, the app frame's src, the run log
@@ -282,14 +260,14 @@ pub async fn reactive_check(pg: &Page, proj: &Path, port: u16) -> crate::Result<
     }
     let c = click_button(pg, "stop", 8.0).await?;
     set(&mut r, "stop_clicked", c);
-    let v = get(&r, "stop_clicked") && until_true(20.0, || has(pg, r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
+    let v = get(&r, "stop_clicked") && pg.until_fn(20.0, || has(pg, r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
     set(&mut r, "stop_status", v);
     std::fs::write(proj.join("app").join("title.txt"), "Hello v2")?;
     let rebuild = click_button(pg, "build", 8.0).await?;
-    let v = rebuild && until_true(20.0, || has(pg, "built: Hello v2")).await?;
+    let v = rebuild && pg.until_fn(20.0, || has(pg, "built: Hello v2")).await?;
     set(&mut r, "rebuilt", v);
     let rerun = click_button(pg, "run", 8.0).await?;
-    let v = rerun && until_true(25.0, || app_shows(pg, port, "Hello v2")).await?;
+    let v = rerun && pg.until_fn(25.0, || app_shows(pg, port, "Hello v2")).await?;
     set(&mut r, "app_changed", v);
     click_button(pg, "stop", 8.0).await?;
     Ok(r)

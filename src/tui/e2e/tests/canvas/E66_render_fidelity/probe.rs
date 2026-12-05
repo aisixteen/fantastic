@@ -15,7 +15,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "render_fidelity", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -79,7 +78,9 @@ window.__fid = (() => {
 async fn settle(pg: &Page, rounds: usize) -> Result<Value> {
     let mut last = Value::Null;
     for _ in 0..rounds {
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        // two snapshots agree when the page has drawn the frames between them: no event says "still"
+        pg.frames(20).await?;
+        println!("  settling");
         let s = pg.js("window.__fid.snap()").await?;
         if s == last {
             return Ok(s);
@@ -112,13 +113,15 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
         // its login shell: running a moment after its cell drew its first text
         let mut found = None;
         let mut st = Value::Null;
+        // the cell drew text, so its shell runs; a status that says otherwise is asked again
+        // when the page has drawn its next frames (the guard is 150 asks)
         for _ in 0..150 {
             st = rig.op(&bid, json!({"type": "status"})).await;
             found = st["jobs"].as_array().into_iter().flatten().find(|j| fantastic_e2e::value::truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
             if found.is_some() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            pg.frames(12).await?;
         }
         match found {
             Some(j) => jobs.push(j),
@@ -131,6 +134,8 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
     let mut blank: Vec<String> = Vec::new();
     for rnd in 0..rounds {
         let mk = format!("DONE{rnd:02}");
+        // progress for the launcher (a loaded box makes a round long)
+        println!("  round {rnd} of {rounds}");
         // the sweep, then a marker line the probe waits for
         let calls = (0..k).map(|i| {
             let line = format!("{}\r", py_typed(&["glyphs.py", &i.to_string(), &rnd.to_string(), &mk]));
@@ -177,8 +182,13 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
     // a LOST context: every terminal back, as it was
     settle(pg, 12).await?;
     pg.js("window.__fid.keep()").await?;
+    // each terminal's WebGL addon is a new object once the page has rebuilt it (the addon waits
+    // for a restore, then the renderer attaches another): that is the event, not a clock
+    let had_gl = pg.js("(window.__glBefore = [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm).map(f => f.querySelector('.frame-body').webgl)).filter(Boolean).length").await?;
     pg.js("window.__fantasticWebgl.loseContext()").await?;
-    tokio::time::sleep(Duration::from_millis(4500)).await; // the addon waits 3 s for a restore, then rebuilds
+    if had_gl.as_i64().unwrap_or(0) > 0 {
+        pg.until("(() => { const b = window.__glBefore; const now = [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm).map(f => f.querySelector('.frame-body').webgl); return now.length === b.length && now.every((w, i) => !b[i] || (w && w !== b[i])); })()", 30.0).await?;
+    }
     let post = settle(pg, 20).await?;
     let ch = pg.js("window.__fid.changed()").await?;
     info.insert("context_loss_changed_px".into(), ch.clone());

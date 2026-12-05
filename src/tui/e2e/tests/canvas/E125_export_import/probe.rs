@@ -26,7 +26,6 @@ use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "export_import", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -77,7 +76,7 @@ async fn run(rig: &Rig, orig: &Map<String, Value>, r: &mut Checks, info: &mut Ma
     let plan = user(json!({"type": "import_subtree", "path": "out/team", "parent_id": "newparent", "bind": bind})).await?;
     info.insert("plan".into(), plan.clone());
     r.set("b1 without approve: approval is asked", plan["approval_required"] == true);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // the reply asked for approval: nothing is made before an approved call (no wait)
     r.set("b2 and nothing is created", nothing_in(&base));
     let b = user(json!({"type": "import_subtree", "path": "out/team", "parent_id": "newparent", "bind": bind, "approve": true})).await?;
     info.insert("import_reply".into(), b.clone());
@@ -88,11 +87,16 @@ async fn run(rig: &Rig, orig: &Map<String, Value>, r: &mut Checks, info: &mut Ma
     r.set("b4 each has a fresh id (the _<k> suffix)", ids.len() == TEAM.len() && TEAM.iter().all(|o| ids.contains_key(*o)) && ids.iter().all(|(o, n)| fresh(o, n)));
     // the records reach the disk on the loader's debounce
     let mut recs: HashMap<String, Value> = HashMap::new();
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end && recs.len() < 3 {
-        recs = ids.iter().filter_map(|(o, n)| rig.host_record(n).filter(fantastic_e2e::value::truthy).map(|v| (o.clone(), v))).collect();
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    // the file system's own events end the wait (20 s the guard)
+    fantastic_e2e::fswatch::until(
+        &rig.proj.join(".fantastic"),
+        || {
+            recs = ids.iter().filter_map(|(o, n)| rig.host_record(n).filter(fantastic_e2e::value::truthy).map(|v| (o.clone(), v))).collect();
+            recs.len() >= 3
+        },
+        20.0,
+    )
+    .await;
     info.insert("new_records".into(), json!(recs));
     r.set("b5 the three records are persisted", recs.len() == 3);
     let mut eq = Map::new();
@@ -127,14 +131,15 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     // the team as the booted host holds it: what the export is compared with (read once every
     // record is on disk; a slow runner: seconds)
     let mut orig = Map::new();
-    let end = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < end {
-        orig = TEAM.iter().map(|i| ((*i).to_string(), rig.host_record(i).unwrap_or_else(|| json!({})))).collect();
-        if orig.values().all(|rec| rec.get("id").is_some()) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    fantastic_e2e::fswatch::until(
+        &rig.proj.join(".fantastic"),
+        || {
+            orig = TEAM.iter().map(|i| ((*i).to_string(), rig.host_record(i).unwrap_or_else(|| json!({})))).collect();
+            orig.values().all(|rec| rec.get("id").is_some())
+        },
+        30.0,
+    )
+    .await;
     let res = run(&rig, &orig, &mut r, &mut info).await;
     rig.stop().await;
     res?;

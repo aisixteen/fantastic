@@ -10,7 +10,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "full_return", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -64,15 +63,16 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     // the canvas's own background (its state), set through its `web_call` as the page does
     let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
-    pg.js("location.reload()").await?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    pg.until("document.querySelectorAll('.agent-frame').length === 2 && window.__draws > 0", 20.0).await?;
+    // the old document is marked, so the new one (its mark gone) is told from it
+    pg.js("window.__stale = true; location.reload()").await?;
+    pg.until("!window.__stale && document.querySelectorAll('.agent-frame').length === 2 && window.__draws > 0", 20.0).await?;
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {
         pg.js("location.hash='#view=a'").await?;
         pg.until("document.getElementById('canvas').classList.contains('full-view')", 10.0).await?;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        pg.settled().await?;
+        // MEASUREMENT WINDOW: the draws counted over 300 ms are the quantity (`full_view_bg_draws_per_300ms`)
         let full_draws = pg.js("(()=>{const d=window.__draws; return new Promise(res=>setTimeout(()=>res(window.__draws-d), 300))})()").await?;
         let d0 = pg.js(WATCH).await?.as_i64().unwrap_or(0);
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
@@ -80,7 +80,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
         pg.until("window.__s.length >= 120", 40.0).await?;
         let s = pg.js("window.__s").await?;
         info.insert(format!("round{round}"), round_facts(&full_draws, d0, s.as_array().map_or(&[][..], Vec::as_slice)));
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        pg.settled().await?;
     }
     rig.close_page(pg).await
 }

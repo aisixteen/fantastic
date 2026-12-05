@@ -14,6 +14,7 @@
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -77,7 +78,7 @@ fn unacked(c: &Value) -> Option<i64> {
 }
 
 /// (first read = this reload's peak, last read, ever paused across every poll, settled in time)
-async fn settled(rig: &Rig) -> Result<(Value, Value, bool, bool)> {
+async fn settled(rig: &Rig, pg: &Page) -> Result<(Value, Value, bool, bool)> {
     let end = Instant::now() + Duration::from_secs_f64(SETTLE_S);
     let mut c = count(rig).await?;
     let peak = c.clone();
@@ -86,7 +87,8 @@ async fn settled(rig: &Rig) -> Result<(Value, Value, bool, bool)> {
         if Instant::now() >= end {
             return Ok((peak, c, paused, false));
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // paced by the page's own frames: the acks the page sends are what drain the count
+        pg.frames(1).await?;
         c = count(rig).await?;
         paused = paused || c["paused"].as_bool().unwrap_or(false);
     }
@@ -102,8 +104,11 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     for i in 0..RELOADS {
         pg.open(&rig.url).await?;
         pg.until(&drawing, 15.0).await?;
-        tokio::time::sleep(Duration::from_millis(400 + (i as u64 % 3) * 150)).await; // a reload lands mid-batch
-        let (peak, c, was_paused, ok_s) = settled(rig).await?;
+        // a reload lands mid-batch: the measure starts once the ticker has written 8, 11 or 14
+        // more lines past the first the new page drew (the ticker's own output is the clock)
+        let t0 = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
+        pg.until(&format!("(()=>{{const m=[...String({}).matchAll(/TICK (\\d+)/g)].map(x=>+x[1]); return m.length>0 && Math.max(...m) >= {};}})()", screen(), t0 + 8 + (i as i64 % 3) * 3), 15.0).await?;
+        let (peak, c, was_paused, ok_s) = settled(rig, &pg).await?;
         all_settled = all_settled && ok_s;
         peaks.push(peak.get("unacked").cloned().unwrap_or(Value::Null));
         settles.push(c.get("unacked").cloned().unwrap_or(Value::Null));
@@ -118,7 +123,8 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     info.insert("peaks".into(), json!(peaks));
     info.insert("settled".into(), json!(settles));
     let a = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // still drawing: the ticker's next lines reach the screen (the guard bounds a stall)
+    pg.until(&format!("(()=>{{const m=[...String({}).matchAll(/TICK (\\d+)/g)].map(x=>+x[1]); return m.length>0 && Math.max(...m) > {a};}})()", screen()), 10.0).await?;
     let b = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
     info.insert("ticks".into(), json!([a, b]));
     r.push(("still_drawing", b > a));

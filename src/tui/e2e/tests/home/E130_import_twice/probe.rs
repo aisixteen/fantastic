@@ -21,7 +21,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "import_twice", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -106,11 +105,8 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
     put(r, "d4 the second copy holds its own lines; the bound store is still unchanged", record(rig, "lead_2", 10.0).await["can"] == lines_of("scout_2") && snap(rig).await == store_0);
     let edit = send(rig, "kernel_state", json!({"type": "update_agent", "id": "lead_1", "description": "edited"}), 60.0).await;
     info.insert("edit".into(), edit);
-    let end = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < end && record(rig, "lead_1", 1.0).await["description"] != "edited" {
-        // NO EVENT: the edited record lands on disk with no notice to the run
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    // the host's own file events end the wait (10 s the guard)
+    fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || rig.host_record("lead_1").is_some_and(|v| v["description"] == "edited"), 10.0).await;
     put(r, "d5 editing copy 1 changes copy 1", record(rig, "lead_1", 10.0).await["description"] == "edited");
     put(r, "d6 copy 2 is unchanged", record(rig, "lead_2", 10.0).await["description"] == "first");
 

@@ -18,8 +18,10 @@ impl Checks {
         Self::default()
     }
 
-    /// Record `name`.
+    /// Record `name`, and print it as it is made: a test that is working is a test that
+    /// is writing (the launcher stops a test whose log goes quiet).
     pub fn set(&mut self, name: &str, ok: bool) {
+        println!("  {} {name}", if ok { "ok " } else { "BAD" });
         match self.0.iter_mut().find(|(n, _)| n == name) {
             Some(slot) => slot.1 = ok,
             None => self.0.push((name.to_string(), ok)),

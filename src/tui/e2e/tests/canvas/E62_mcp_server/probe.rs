@@ -21,7 +21,6 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "mcp_server", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -43,7 +42,6 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
     // a) the tile → the form (an add form in a frame, or the page asking for the url and the key)
     pg.js(&answer_prompts(&fake.url(), &fake.key)?).await?;
     spot(pg, 400.0, 300.0, "mcp connector").await?;
@@ -69,12 +67,8 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     // e) ⟳ lists again
     let before = fake.calls("tools/list").len();
     pg.js(&format!("{DEEP}('.mcp-view h4 button')?.click()")).await?;
-    for _ in 0..((secs * 2.0) as u64) {
-        if fake.calls("tools/list").len() > before {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    // the fake's own request arrivals are the event; `secs` is the guard
+    fake.calls_beyond("tools/list", before, secs).await;
     r.insert("relisted".into(), json!(fake.calls("tools/list").len() > before));
     rig.close_page(rp).await?;
     Ok(())

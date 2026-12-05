@@ -7,7 +7,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "dev_reactive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -157,7 +156,6 @@ const DRAWN: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].
 async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
     let rp = rig.page(1900, 1100, &[]).await?;
     rp.until(DRAWN, 20.0).await?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
     let r = reactive_check(&rp, &rig.proj, port).await?;
     rig.close_page(rp).await?;
     Ok(r)

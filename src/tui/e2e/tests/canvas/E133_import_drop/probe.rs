@@ -32,7 +32,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "import_drop", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -79,17 +78,16 @@ fn made_since(now: &[String], base: &[String]) -> Vec<String> {
     n.difference(&b).map(|s| (*s).clone()).collect()
 }
 
-/// Wait (20 s) for at least three agents beyond `base`; what was made.
-async fn made_three(rig: &Rig, base: &[String]) -> Vec<String> {
-    let mut made = Vec::new();
-    for _ in 0..80 {
-        made = made_since(&agent_ids(rig).await, base);
-        if made.len() >= 3 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    made
+/// The import ends in a toast (the page's own event, past `toasts` already shown); then the
+/// host is asked once. At most 20 s for the toast (the failure guard). What was made.
+async fn made_three(rig: &Rig, pg: &Page, base: &[String], toasts: i64) -> Vec<String> {
+    let _ = pg.until(&format!("window.__toasts.length > {toasts}"), 20.0).await;
+    made_since(&agent_ids(rig).await, base)
+}
+
+/// How many toasts the page has shown.
+async fn toast_count(pg: &Page) -> i64 {
+    pg.js("window.__toasts.length").await.ok().and_then(|v| v.as_i64()).unwrap_or(0)
 }
 
 fn strs(v: &[&str]) -> Vec<String> {
@@ -126,15 +124,16 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
 
         // c) Cancel
         pg.js(&format!("{}.click()", button("Cancel"))).await?;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        pg.until(&format!("!document.querySelector('{POPUP}')"), 10.0).await?;
         r.set("c1 the dialog is gone", !pg.js_true(&format!("!!document.querySelector('{POPUP}')")).await?);
         r.set("c2 Cancel created nothing and sent nothing more", agent_ids(rig).await == base && previews(rig) == calls0 + 1);
 
         // d) dropped again, approved
         pg.js(&drop_js(&row("bp"), canvas, 900, 600)).await?;
         pg.until(&format!("!!{}", button("Approve")), 20.0).await?;
+        let t0 = toast_count(pg).await;
         pg.js(&format!("{}.click()", button("Approve"))).await?;
-        let made = made_three(rig, &base).await;
+        let made = made_three(rig, pg, &base, t0).await;
         info.insert("d_made".into(), json!(made));
         r.set("d1 the three agents exist after Approve", made == strs(&["crew_1", "deckhand_1", "mate_1"]));
         r.set("d2 the top one is under the canvas host", record(rig, "crew_1", 10.0).await["parent_id"] == CANVAS_HOST);
@@ -151,8 +150,9 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
         pg.js(&drop_js(&row("bp"), &frame(CELL), 600, 150)).await?;
         pg.until(&format!("!!{}", button("Approve")), 20.0).await?;
         r.set("e0 the dialog opens on a cell drop", pg.js_true(&format!("!!{}", button("Approve"))).await?);
+        let t0 = toast_count(pg).await;
         pg.js(&format!("{}.click()", button("Approve"))).await?;
-        let made = made_three(rig, &base2).await;
+        let made = made_three(rig, pg, &base2, t0).await;
         info.insert("e_made".into(), json!(made));
         r.set("e1 a second copy exists", made == strs(&["crew_2", "deckhand_2", "mate_2"]));
         r.set("e2 its top is under the cell's backend, not the canvas host", record(rig, "crew_2", 10.0).await["parent_id"] == CELL);
@@ -180,8 +180,9 @@ async fn drive(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> 
             .await?,
         );
         r.set("f5 still nothing is created", agent_ids(rig).await == base3);
+        let t0 = toast_count(pg).await;
         pg.js(&format!("{}.click()", button("Approve"))).await?;
-        let made = made_three(rig, &base3).await;
+        let made = made_three(rig, pg, &base3, t0).await;
         info.insert("f_made".into(), json!(made));
         r.set("f6 the blueprint is imported", made == strs(&["lead_1", "scout_1", "squad_1"]));
         let lead = record(rig, "lead_1", 10.0).await;

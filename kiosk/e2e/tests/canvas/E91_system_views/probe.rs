@@ -39,7 +39,6 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "system_views", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -134,14 +133,8 @@ async fn cell_js(pg: &Page, agent: &str, expr: &str) -> Result<Value> {
 }
 
 async fn cell_until(pg: &Page, agent: &str, expr: &str, secs: f64) -> Result<bool> {
-    for _ in 0..((secs * 5.0) as u32) {
-        let v = cell_js(pg, agent, expr).await?;
-        if truthy(&v) && !v.as_str().is_some_and(|s| s.starts_with("ERR")) {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    Ok(false)
+    // the cell's own value is read through the page's event wait; an `ERR …` read is no hit
+    pg.until(&format!("(() => {{ const v = {}; return !!v && !(typeof v === 'string' && v.startsWith('ERR')); }})()", in_cell(agent, expr)), secs).await
 }
 
 /// (sender, verb) for every logged call on `agent`.
@@ -159,14 +152,21 @@ fn js(s: &str) -> String {
 }
 
 async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<String>)>, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let mut refused: BTreeMap<String, Value> = BTreeMap::new();
     for (i, a) in IDS.iter().enumerate() {
         let (module, _) = &facts[*a];
         let (x, y) = (40 + 520 * (i % 3), 40 + 420 * (i / 3));
         let made = rig
             .op("kernel", json!({"type": "create_agent", "parent_id": CANVAS, "id": a, "handler_module": module, "display_name": a, "meta": {"x": x, "y": y, "w": 500, "h": 400}}))
             .await;
+        // an agent the kernel refused to make has no cell: what waits on its cell fails at once
+        // (nothing waits on an effect whose cause never happened)
+        if made.get("error").is_some() {
+            refused.insert(a.to_string(), made.clone());
+        }
         r.set(&format!("0 {a} is made"), made.get("error").is_none());
     }
+    info.insert("refused".into(), json!(refused));
     let places = rig.rects(CANVAS).await?;
     for a in IDS {
         r.set(&format!("0 {a} is placed"), places.get(a).is_some_and(|p| p.get("w").is_some()));
@@ -179,15 +179,16 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
     info.insert("real_available".into(), json!(IDS.iter().map(|a| (a.to_string(), real[a]["available"].clone())).collect::<Map<_, _>>()));
 
     for a in IDS {
-        r.set(&format!("1 {a}: the cell's view is mounted"), cell_until(pg, a, "document.body.children.length > 0", 30.0).await?);
+        let up = !refused.contains_key(a) && cell_until(pg, a, "document.body.children.length > 0", 30.0).await?;
+        r.set(&format!("1 {a}: the cell's view is mounted"), up);
     }
-    for a in IDS {
+    for a in IDS.iter().filter(|a| !refused.contains_key(**a)) {
         emit_state(rig.port, a, &fixture(a)).await?;
     }
     for a in IDS {
-        let mut shown = true;
+        let mut shown = !refused.contains_key(a);
         for (sel, text) in shows(a) {
-            shown &= cell_until(pg, a, &format!("(document.querySelector({})?.textContent||'').includes({})", js(sel), js(text)), 15.0).await?;
+            shown = shown && cell_until(pg, a, &format!("(document.querySelector({})?.textContent||'').includes({})", js(sel), js(text)), 15.0).await?;
         }
         r.set(&format!("2 {a}: the cell draws the fixture"), shown);
     }
@@ -199,6 +200,10 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
     );
     // b) unavailable: the why, no enabled control
     for a in IDS {
+        if refused.contains_key(a) {
+            r.set(&format!("3 {a}: unavailable shows its why and no control"), false);
+            continue;
+        }
         let why = format!("E91 {a} has no OS here");
         let mut st = unavailable(a);
         st["available"] = json!(false);
@@ -213,7 +218,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
     let mark = log_text(rig).chars().count();
     let log0 = log_text(rig);
     let others: BTreeMap<&str, usize> = IDS.iter().map(|a| (*a, host_calls(&log0, a).len())).collect();
-    let driven: Vec<&str> = IDS.iter().copied().filter(|a| real[a]["available"] != json!(true)).collect();
+    let driven: Vec<&str> = IDS.iter().copied().filter(|a| !refused.contains_key(*a) && real[a]["available"] != json!(true)).collect();
     info.insert("driven".into(), json!(driven));
     for a in &driven {
         let a = *a;
@@ -232,15 +237,12 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
                 ),
             };
             let clicked = truthy(&cell_js(pg, a, &act).await?);
-            let mut got: Vec<(String, String)> = Vec::new();
-            for _ in 0..50 {
-                got = host_calls(&log_text(rig), a).into_iter().skip(before).collect();
-                // the renderer's `web_call` is the transport; the agent's own call of the verb follows it
-                if got.iter().any(|(_, v)| v == verb) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
+            // the renderer's `web_call` is the transport; the agent's own call of the verb follows it:
+            // the host log's own file events end the wait (the guard bounds a miss)
+            let log = rig.log.clone();
+            let from_log = |log: &Path| -> Vec<(String, String)> { host_calls(&read_lossy(log), a).into_iter().skip(before).collect() };
+            fantastic_e2e::fswatch::until(&rig.log, || from_log(&log).iter().any(|(_, v)| v == verb), 10.0).await;
+            let got: Vec<(String, String)> = from_log(&log);
             info.insert(format!("4_{a}_{verb}"), json!({"clicked": clicked, "calls": got}));
             let own = &facts[a].1;
             r.set(

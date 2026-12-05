@@ -35,7 +35,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "tree_drag", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -160,8 +159,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         info.insert("d_drop".into(), dropped);
         r.set("d2 both cells come back", pg.until(&format!("!!{} && !!{}", frame(CELL_A), frame(CELL_B)), 20.0).await?);
         let (t_a, t_b) = (last_tick(&pg, CELL_A, &tick).await?, last_tick(&pg, CELL_B, &tick).await?);
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        let live = last_tick(&pg, CELL_A, &tick).await? > t_a && last_tick(&pg, CELL_B, &tick).await? > t_b;
+        let live = pg.until_fn(15.0, || async { Ok(last_tick(&pg, CELL_A, &tick).await? > t_a && last_tick(&pg, CELL_B, &tick).await? > t_b) }).await?;
         r.set("d3 both reattach live: their ticks advance", live);
         r.set("d4 nothing is duplicated", frames(&pg).await? == start_frames);
         // e) a file: a preview pinned to it, following its changes

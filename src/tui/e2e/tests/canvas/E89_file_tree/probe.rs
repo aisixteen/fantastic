@@ -108,14 +108,9 @@ fn save_keys(mod_key: i64) -> [Value; 2] {
 }
 
 async fn disk_is(p: &Path, text: &str, secs: f64) -> bool {
-    let end = Instant::now() + Duration::from_secs_f64(secs);
-    while Instant::now() < end {
-        if p.exists() && std::fs::read_to_string(p).is_ok_and(|t| t == text) {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    false
+    // the file system's own events end the wait (the guard bounds a miss)
+    let root = p.parent().unwrap_or(p).to_path_buf();
+    fantastic_e2e::fswatch::until(&root, || std::fs::read_to_string(p).is_ok_and(|t| t == text), secs).await
 }
 
 fn disk(p: &Path) -> String {
@@ -219,7 +214,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         for k in save_keys(mod_key) {
             pg.cdp("Input.dispatchKeyEvent", k).await?;
         }
-        tokio::time::sleep(Duration::from_millis(800)).await;
+        // the save keys were taken by the page when it has drawn its next frames: no event says "refused"
+        pg.frames(6).await?;
         let sv = json!({"conflict_shown": pg.js_true(&conflict_shown(PIN)).await?, "disk": disk(&one)});
         r.set("9d save is refused as locked", sv["conflict_shown"] == true && sv["disk"] == "disk wins");
         info.insert("9_save".into(), sv);
