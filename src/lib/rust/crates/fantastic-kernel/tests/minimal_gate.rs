@@ -619,11 +619,14 @@ async fn chat_never_updates_or_deletes_canvas_root() {
 async fn siblings_reach_each_other_only_by_a_line() {
     let k = mk_v9();
     let ping = json!({"type": "ping"});
-    assert_eq!(as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await.result, unknown("t1_w2"));
+    // refused, and named: their `$parent` line covers the sibling's parent (#783)
+    let r = as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await.result;
+    assert!(names(&r, "ping"), "{r}");
     grant(&k, "t1_w1", "t1_w2", json!({"call": ["ping"]}));
     assert!(reached(&as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await, "t1_w2"));
     // the line is one way
-    assert_eq!(as_agent(&k, "t1_w2", "t1_w1", ping).await.result, unknown("t1_w1"));
+    let r = as_agent(&k, "t1_w2", "t1_w1", ping).await.result;
+    assert!(names(&r, "ping"), "{r}");
 }
 
 #[tokio::test]
@@ -1174,37 +1177,52 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
     let (_t, k) = mk();
     create(&k, "kernel_state", "p", json!({})).await;
     create(&k, "p", "c", json!({"description": "d"})).await;
-    for who in ["on_c", "on_p", "stranger"] {
+    for who in ["on_c", "on_p", "stranger", "capper"] {
         create(&k, "kernel_state", who, json!({})).await;
     }
+    // siblings of `c`: one holds a `$parent` line, one holds none
+    create(&k, "p", "sib", json!({})).await;
+    create(&k, "p", "sib_bare", json!({})).await;
+    // a line on `c` its ancestor `capper` does not hold: capped
+    create(&k, "capper", "capped", json!({})).await;
     grant(&k, "on_c", "c", json!({"update": ["description"]}));
     grant(&k, "on_p", "p", json!({"call": ["reflect"]}));
+    grant(&k, "sib", "$parent", json!({"call": ["reflect"]}));
+    grant(&k, "capped", "c", json!({"update": ["description"]}));
     let upd = |id: &str, field: &str, v: Value| json!({"type": "update_agent", "id": id, field: v});
-    // a line on the agent, and a line on its parent: a forbidden field and a field the line lacks are named
-    for who in ["on_c", "on_p"] {
+    // a line on the agent, a line on its parent, and a `$parent` line on its
+    // parent: a forbidden field and a field the line lacks are named
+    for who in ["on_c", "on_p", "sib"] {
         for field in ["handler_module", "parent", "note"] {
             let r = as_agent(&k, who, "kernel", upd("c", field, json!("x"))).await.result;
             assert!(names(&r, field), "{who} {field}: {r}");
         }
     }
     // a verb the line lacks is named
-    let r = as_agent(&k, "on_p", "c", json!({"type": "ping"})).await.result;
-    assert!(names(&r, "ping"), "{r}");
-    assert!(reached(&as_agent(&k, "on_c", "c", json!({"type": "ping"})).await, "c"));
-    // a stranger: the exact unknown answer for an existing and for a missing agent
-    for field in ["handler_module", "note"] {
-        let seen = as_agent(&k, "stranger", "kernel", upd("c", field, json!("x"))).await.result;
-        let missing = as_agent(&k, "stranger", "kernel", upd("nope", field, json!("x"))).await.result;
-        assert_eq!(seen, unknown("c"), "{field}: {seen}");
-        assert_eq!(missing, unknown("nope"), "{field}: {missing}");
+    for who in ["on_p", "sib"] {
+        let r = as_agent(&k, who, "c", json!({"type": "ping"})).await.result;
+        assert!(names(&r, "ping"), "{who}: {r}");
     }
-    // an empty patch too: no key to refuse, still the unknown answer
-    let seen = as_agent(&k, "stranger", "kernel", json!({"type": "update_agent", "id": "c"})).await.result;
-    let missing = as_agent(&k, "stranger", "kernel", json!({"type": "update_agent", "id": "nope"})).await.result;
-    assert_eq!(seen, unknown("c"), "empty patch: {seen}");
-    assert_eq!(missing, unknown("nope"), "empty patch: {missing}");
-    let r = as_agent(&k, "stranger", "c", json!({"type": "ping"})).await.result;
-    assert_eq!(r, unknown("c"), "{r}");
+    assert!(reached(&as_agent(&k, "on_c", "c", json!({"type": "ping"})).await, "c"));
+    // the `$parent` line names its own node only: it still reaches nothing on `c`
+    assert!(!k.may_call(&AgentId::from("sib"), "reflect", &AgentId::from("c")));
+    // a stranger, a sibling with no line, and an asker whose ancestor caps its
+    // line: the exact unknown answer for an existing and for a missing agent
+    for who in ["stranger", "sib_bare", "capped"] {
+        for field in ["handler_module", "description", "note"] {
+            let seen = as_agent(&k, who, "kernel", upd("c", field, json!("x"))).await.result;
+            let missing = as_agent(&k, who, "kernel", upd("nope", field, json!("x"))).await.result;
+            assert_eq!(seen, unknown("c"), "{who} {field}: {seen}");
+            assert_eq!(missing, unknown("nope"), "{who} {field}: {missing}");
+        }
+        // an empty patch too: no key to refuse, still the unknown answer
+        let seen = as_agent(&k, who, "kernel", json!({"type": "update_agent", "id": "c"})).await.result;
+        let missing = as_agent(&k, who, "kernel", json!({"type": "update_agent", "id": "nope"})).await.result;
+        assert_eq!(seen, unknown("c"), "{who} empty patch: {seen}");
+        assert_eq!(missing, unknown("nope"), "{who} empty patch: {missing}");
+        let r = as_agent(&k, who, "c", json!({"type": "ping"})).await.result;
+        assert_eq!(r, unknown("c"), "{who}: {r}");
+    }
     // the operator is unaffected: its ordinary write lands
     let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;
     assert_eq!(r["updated"], true, "{r}");

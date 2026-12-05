@@ -233,8 +233,8 @@ fn forced_field(kernel: &Arc<Kernel>, target: &Agent, key: &str) -> bool {
 const NEVER_OWN: [&str; 5] = ["can", "id", "parent", "parent_id", "handler_module"];
 
 /// The refusal of the first key of `patch` that `caller` may not change on
-/// `target`, or `None`. A caller that holds nothing on the target gets the unknown
-/// answer; one that sees it (its own record included) gets `not_allowed` naming
+/// `target`, or `None`. A caller that does not cover the target gets the unknown
+/// answer; one that does (its own record included) gets `not_allowed` naming
 /// the key, and what to do: a structure field is never updated, a forced field is
 /// the operator's, its own `can` is written by whoever holds `update can` on it,
 /// any other field by whoever holds a wider line.
@@ -261,7 +261,7 @@ fn refused_key(
     })?;
     let key = fantastic_bundle::py_repr(k);
     let t = fantastic_bundle::py_repr(target.id.as_str());
-    let seen = || kernel.held(caller, &target.id) != crate::send::gate::Held::Nothing;
+    let seen = || kernel.covers(caller, &target.id);
     Some(if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
         crate::refusal::not_allowed(
             k,
@@ -328,10 +328,10 @@ async fn update_agent(
     };
     let origin = crate::send::current_origin();
     if let Some(caller) = &origin {
-        // A caller that holds nothing on the target gets the unknown answer before
-        // any key is looked at: an empty patch included, so it never tells an
-        // existing agent from a missing one.
-        if *caller != target.id && kernel.held(caller, &target.id) == crate::send::gate::Held::Nothing {
+        // A caller that does not cover the target (`Kernel::covers`) gets the
+        // unknown answer before any key is looked at: an empty patch included, so
+        // it never tells an existing agent from a missing one.
+        if *caller != target.id && !kernel.covers(caller, &target.id) {
             return crate::refusal::unknown_agent(id.as_str());
         }
         if let Some(refused) = refused_key(kernel, caller, &target, &patch) {
