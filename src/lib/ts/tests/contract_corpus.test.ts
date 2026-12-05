@@ -943,7 +943,7 @@ const EXPECTED = {
   // Registry rows whose evidence is NOT in the data corpus: the registry itself
   // points at host test files (C1, C12, C24) or at conformance/cases.json (C21, which
   // `c21_conformance.test.ts` replays against this kernel).
-  elsewhere: { C1: "the rust kernel tests (suspend/resume, inquiry) — no corpus data to replay", C12: "the rust kernel execution-ledger and memory-store tests + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C23: "no corpus spec carries it since the bridge ingress seal was removed (#784)", C24: "the rust conformance and stream-semantics tests — no corpus data to replay" } as { [k: string]: string },
+  elsewhere: { C1: "the rust kernel tests (suspend/resume, inquiry) — no corpus data to replay", C12: "the rust kernel execution-ledger and memory-store tests + e2e scenario E13_deadletter — no corpus data to replay", C21: "contract/conformance/cases.json — replayed by c21_conformance.test.ts", C24: "the rust conformance and stream-semantics tests — no corpus data to replay" } as { [k: string]: string },
 };
 
 test("coverage matrix — N of M requirements, and every exclusion with its reason", (t) => {

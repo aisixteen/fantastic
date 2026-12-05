@@ -42,7 +42,7 @@ exists to catch.
 name: roster_shape                 # defaults to the file stem
 description: >                     # what this scenario is for
   ...
-requirements: [C20, C23]           # ids from _engine.REQUIREMENTS; a typo raises at load
+requirements: [C20, TSG-1]           # ids from _engine.REQUIREMENTS; a typo raises at load
                                    # SCENARIO ids only — PC-1…PC-5 run on every
                                    # config and naming one raises (see below)
 
