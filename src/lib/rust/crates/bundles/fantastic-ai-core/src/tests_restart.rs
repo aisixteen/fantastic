@@ -283,14 +283,10 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
             "{told}"
         );
         // THE ASKER's message is not lost: stored and acked, the boot's pass reads it
-        until_true("the lead to read the asker's message", || {
-            sl.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|m| Value::Array(m.clone()).to_string().contains("question"))
-        })
-        .await;
+        assert!(
+            crate::tests::until_request(&sl, |m| Value::Array(m.to_vec()).to_string().contains("question")).await,
+            "the lead never read the asker's message"
+        );
 
         // THE CHAIN GOES ON: the lead's resend is answered and reaches it
         let back = asked(&sl, "slept").await;

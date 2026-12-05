@@ -296,6 +296,8 @@ struct Steps {
     /// What the endpoint reported of the last attempt: its stop reason.
     stop: std::sync::Mutex<Option<String>>,
     dropped: Arc<std::sync::atomic::AtomicUsize>,
+    /// Told whenever a stream of it is dropped.
+    drop_noted: Arc<tokio::sync::Notify>,
 }
 
 /// One scripted attempt.
@@ -329,11 +331,12 @@ impl Step {
 }
 
 /// Counts a drop.
-struct DropFlag(Arc<std::sync::atomic::AtomicUsize>);
+struct DropFlag(Arc<std::sync::atomic::AtomicUsize>, Arc<tokio::sync::Notify>);
 
 impl Drop for DropFlag {
     fn drop(&mut self) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.1.notify_one();
     }
 }
 
@@ -345,6 +348,7 @@ impl Steps {
             model: std::sync::Mutex::new(String::new()),
             stop: std::sync::Mutex::new(None),
             dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            drop_noted: Arc::new(tokio::sync::Notify::new()),
         })
     }
 
@@ -387,7 +391,7 @@ impl Provider for Steps {
         if !step.pending {
             return Ok(Box::pin(head));
         }
-        let flag = DropFlag(Arc::clone(&self.dropped));
+        let flag = DropFlag(Arc::clone(&self.dropped), Arc::clone(&self.drop_noted));
         let tail = futures_util::stream::pending().map(move |e| {
             let _ = &flag;
             e
@@ -410,7 +414,7 @@ impl Provider for Steps {
 async fn stop_pass(kernel: &Arc<Kernel>, agent: &AgentId) {
     let _ = fantastic_kernel::test_support::as_agent(agent.clone(), crate::verbs::stopped(agent, None, kernel)).await;
     let st = crate::state::state_for(agent);
-    until_true("the stopped pass to drop its view", || st.render_cache.stats().pins == 0).await;
+    until_noted("the stopped pass to drop its view", &st.render_cache.released, || st.render_cache.stats().pins == 0).await;
     assert!(crate::tests::settle(kernel).await);
 }
 
@@ -1300,12 +1304,13 @@ async fn drop_cancels_complete() {
         },
     ]);
     let run = generate(&kernel, &backend, &steps);
+    // absence window: no event can show nothing happened
     let r = tokio::time::timeout(Duration::from_millis(500), run).await;
     assert!(r.is_err(), "the attempt never ends on its own");
     stop_pass(&kernel, &backend).await;
     assert_eq!(steps.asked().len(), 2, "the re-ask was streaming");
     // the stream is dropped by the task that held it: wait for the drop, not a clock
-    until_true("the stream to be dropped", || steps.dropped() >= 1).await;
+    until_noted("the stream to be dropped", &steps.drop_noted, || steps.dropped() >= 1).await;
     assert_eq!(steps.dropped(), 1, "its stream went with the generation");
     assert_eq!(
         crate::state::state_for(&backend).render_cache.stats().pins,

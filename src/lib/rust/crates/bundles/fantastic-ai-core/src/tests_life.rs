@@ -308,16 +308,14 @@ async fn a_pass_ends_when_it_sends_complete() {
         .remove(0)
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
-    until_true("the provider's complete in flight", || completes(&kernel, "prov_gated") == 1).await;
+    // the provider's `complete` is in flight once its handler is entered (its execution is in `ps` then)
+    crate::tests::until_noted("the provider's complete in flight", &crate::tests::echo_entered("m-gated-ends"), || {
+        completes(&kernel, "prov_gated") == 1
+    })
+    .await;
     // the provider's execution is the request; nothing of the chat waits on it
-    let mut theirs = Vec::new();
-    for _ in 0..100 {
-        theirs = tasks_of(&kernel, "prov_gated", Some("complete")).await;
-        if !theirs.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let theirs = tasks_of(&kernel, "prov_gated", Some("complete")).await;
+    assert!(!theirs.is_empty(), "the provider's complete is in ps");
     // one execution is the request; the provider's own I/O (its stream) runs under it
     let ids: Vec<Value> = theirs.iter().map(|t| t["id"].clone()).collect();
     let requests = theirs.iter().filter(|t| !ids.contains(&t["parent"])).count();
@@ -339,14 +337,11 @@ async fn a_cancelled_complete_ends_the_pass() {
     let chat = echo_chat(&kernel, "chat_cut", "prov_cut", "m-gated-cut").await;
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))])
         .await;
-    let mut theirs = Vec::new();
-    for _ in 0..200 {
-        theirs = tasks_of(&kernel, "prov_cut", Some("complete")).await;
-        if !theirs.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::tests::until_noted("the provider's complete in flight", &crate::tests::echo_entered("m-gated-cut"), || {
+        completes(&kernel, "prov_cut") == 1
+    })
+    .await;
+    let theirs = tasks_of(&kernel, "prov_cut", Some("complete")).await;
     let pid = theirs.first().and_then(|t| t["id"].as_i64()).expect("the provider's complete in ps");
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), json!({"type": "cancel", "task_id": pid}))])
         .await

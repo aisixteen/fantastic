@@ -3883,17 +3883,23 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     assert!(until_passes(&s, 2).await, "the next message ran no pass");
 }
 
-/// Poll `cond` until it holds, with a deadline — a wait on the CONDITION, never a
-/// fixed sleep. Names `what` when the deadline passes.
-pub(crate) async fn until_true(what: &str, cond: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for: {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Wait until `cond` holds, woken by `changed`: the Notify a test mock fires whenever the
+/// counter `cond` reads moves (never a poll). The timeout is only the failure bound.
+pub(crate) async fn until_noted(what: &str, changed: &tokio::sync::Notify, cond: impl Fn() -> bool) {
+    let wait = async {
+        loop {
+            let moved = changed.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if cond() {
+                return;
+            }
+            moved.await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for: {what}"));
 }
 
 /// Wait until `cond` holds of `agent`'s life, woken by the life's own change event
@@ -7896,11 +7902,21 @@ pub(crate) fn echo_gate(model: &str) -> Arc<tokio::sync::Notify> {
     Arc::clone(gates.entry(model.to_string()).or_default())
 }
 
+/// Told when an `m-gated…` request (one per model name) has entered the provider's `complete`,
+/// before it waits on its gate: a test waits on it for the request to be in flight.
+pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
+    static ENTERED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    let mut entered = ENTERED.get_or_init(Default::default).lock().unwrap();
+    Arc::clone(entered.entry(model.to_string()).or_default())
+}
+
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
         // `m-gated`: the pass waits on `echo_gate` before it answers `done`
         if self.0.starts_with("m-gated") {
+            echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),

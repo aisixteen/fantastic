@@ -58,7 +58,7 @@ fn the_dialect_of_a_model_id_is_a_function() {
 // ─── the row's stored UTC offset (1.13) ─────────────────────────────────────────
 
 use crate::row_attrs::{day_of, local_offset, offset_at, UTC_OFFSET};
-use crate::tests::{mk_kernel, opens_with_a_time, pass, script, until_true};
+use crate::tests::{mk_kernel, opens_with_a_time, pass, script};
 use fantastic_kernel::test_support::as_agent;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Value};
@@ -201,16 +201,12 @@ async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
 
 /// A send, once the last chain has ended (each send here is its own chain).
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    until_true("the chain to end", || {
-        crate::state::state_for(agent).is_quiet()
-    })
-    .await;
+    // the life's own change events wake it (no poll)
+    assert!(crate::tests::settle(kernel).await, "the chain never ended");
     let r = verb(kernel, agent, json!({"type": "send", "text": text})).await;
     assert!(r.get("error").is_none(), "{r}");
-    until_true("the chain to end", || {
-        crate::state::state_for(agent).is_quiet()
-    })
-    .await;
+    // the life's own change events wake it (no poll)
+    assert!(crate::tests::settle(kernel).await, "the chain never ended");
 }
 
 /// The pass request whose new input is `said` (a recall's side call is not one).

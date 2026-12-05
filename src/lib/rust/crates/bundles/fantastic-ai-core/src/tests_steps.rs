@@ -91,6 +91,7 @@ impl Gated {
             return;
         };
         g.held.fetch_add(1, Ordering::SeqCst);
+        MOVED.notify_waiters();
         let mut rx = g.open.subscribe();
         while !*rx.borrow_and_update() {
             if rx.changed().await.is_err() {
@@ -174,6 +175,7 @@ impl Provider for Mock {
                 r#"{"name":"done","arguments":{}}"#.to_string()
             };
             reqs.push(messages.to_vec());
+            MOVED.notify_waiters();
             text
         };
         let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(text))];
@@ -267,6 +269,7 @@ impl Handler for Probe {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
             Call::Ping(_) => {
                 *PINGS.get_or_init(Default::default).lock().unwrap().entry(agent_id.as_str().to_string()).or_default() += 1;
+                MOVED.notify_waiters();
                 json!({"pong": true})
             }
         };
@@ -323,15 +326,26 @@ async fn setup(tmp: &TempDir, agent: &str, store: Option<&str>) -> Arc<Kernel> {
 }
 
 /// `cond` within about 5 seconds.
+///
+/// Woken by [`MOVED`], which every mock counter it reads fires when it moves (never a
+/// poll); the 5 seconds are only the failure bound.
 async fn until(cond: impl Fn() -> bool) -> bool {
-    for _ in 0..250 {
-        if cond() {
-            return true;
+    let wait = async {
+        loop {
+            let moved = MOVED.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if cond() {
+                return;
+            }
+            moved.await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    cond()
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait).await.is_ok() || cond()
 }
+
+/// Told whenever a counter of this file's mocks moves (held calls, served requests, pings).
+static MOVED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The agent's own tasks in `ps` now: `(verb, id)`.
 fn own_tasks(kernel: &Kernel, agent: &str) -> Vec<(String, i64)> {
@@ -502,7 +516,7 @@ async fn a_memory_verb_is_answered_by_the_settle_of_its_store_read() {
             until(|| g.held.load(Ordering::SeqCst) >= 1).await,
             "{verb}: the store read never went out"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!settle.is_finished(), "{verb} was answered before its read settled");
         let _ = g.open.send(true);
         let out = tokio::time::timeout(Duration::from_secs(5), settle)
@@ -587,6 +601,7 @@ impl Handler for HeldCreds {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
             Call::Get(_) => {
                 CREDS_HELD.fetch_add(1, Ordering::SeqCst);
+                MOVED.notify_waiters();
                 let mut rx = creds_gate().subscribe();
                 while !*rx.borrow_and_update() {
                     if rx.changed().await.is_err() {
