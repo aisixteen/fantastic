@@ -25,7 +25,7 @@
 //! (`kern/saved`), so the page asks `canvas_root`. The AI is its direct
 //! child, on the PROJECT's memory store from its first pass (owner D4,
 //! 2026-10-03: no per-cell RAM store; a closed, unkept cell's rows stay in
-//! SQLite). Its record holds its own lines (`$parent` `send`, the store, the system
+//! SQLite). Its record holds its own lines (`user`'s inquiries, the store, the system
 //! block, its provider), handed out by the canvas node from its own lines; the person
 //! reaches it by position (it is in the user space).
 //!
@@ -128,7 +128,9 @@ pub(crate) enum By {
     /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
     /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
     /// the work under its own `can` lines (spec §5).
-    Own { agent: fantastic_kernel::Inherited },
+    /// `asker` is the page's leg itself, for the few calls the person's own lines judge
+    /// ([`By::page_asker`]).
+    Own { agent: fantastic_kernel::Inherited, asker: Option<fantastic_kernel::Asker> },
 }
 
 impl By {
@@ -148,7 +150,7 @@ impl By {
     pub(crate) fn for_page(&self) -> Self {
         match self {
             By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
-                By::Own { agent: agent.clone() }
+                By::Own { agent: agent.clone(), asker: Some(a.clone()) }
             }
             other => other.clone(),
         }
@@ -158,7 +160,7 @@ impl By {
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(work).await,
         }
     }
 
@@ -171,7 +173,7 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 
@@ -184,7 +186,7 @@ impl By {
     {
         match self {
             By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -197,7 +199,21 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
-            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Own { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+        }
+    }
+
+    /// THE PAGE LEG'S OWN CALL, for the calls the person's lines judge (`export`, `import`):
+    /// as the asker of the page's `web_call` (`canvas_ws`), under its lines, never the
+    /// canvas's. Any other `By` is [`By::asker`].
+    pub(crate) async fn page_asker<F, Fut>(&self, host: &Host, target: &str, payload: Value, then: F)
+    where
+        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        match self {
+            By::Own { asker, .. } => host.asker_then(asker, target, payload, then).await,
+            other => other.asker(host, target, payload, then).await,
         }
     }
 }
@@ -319,9 +335,9 @@ const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_st
 /// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
 const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
-/// What a chat calls on its parent, the canvas it sits on (`initial-tree.md`, "What a
-/// new chat cell gets"). The canvas hands it out from its own self line (Q50).
-const PARENT_VERBS: [&str; 1] = ["send"];
+/// What a chat calls on `user`: the person's questions and their answers. The canvas hands
+/// them out from its own line on `user` (round 3, owner).
+const USER_VERBS: [&str; 3] = ["inquiry", "inquiries", "answer_inquiry"];
 
 /// What a chat calls on the project's system block (the `prompt_file` view): the
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
@@ -718,7 +734,7 @@ impl BackendBundle {
     /// on memory `store`. The provider takes the spec but the chat's own fields (`chat_only`:
     /// those the chat's record declares, its request knobs among them): its line on the store and
     /// its key's `get`. The chat takes those and [`BOTH`]: the lines a new chat cell gets
-    /// (`initial-tree.md`) — `$parent` `send`, the store (`copy` included, for its forks), the
+    /// (`initial-tree.md`) — the person's questions on `user`, the store (`copy` included, for its forks), the
     /// system block `prompt` when that view is here, and its provider's verbs — and the caller's
     /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
     /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
@@ -746,7 +762,7 @@ impl BackendBundle {
         // caller's (the caller's win on a clash); the provider's: the store and,
         // when its record names a key here, `get` on the key store
         let mut can = Map::new();
-        can.insert("$parent".to_string(), json!({"call": PARENT_VERBS}));
+        can.insert("user".to_string(), json!({"call": USER_VERBS}));
         can.insert(store.to_string(), json!({"call": STORE_VERBS}));
         if let Some(p) = prompt {
             can.insert(p.to_string(), json!({"call": PROMPT_VERBS}));
@@ -1562,7 +1578,7 @@ pub(crate) mod create_tests {
         assert!(prov.get("provider_id").is_none() && prov.get("context_strategy").is_none(), "the provider holds none of the chat's");
         // the lines, exactly, each in its holder's own record: the chat calls its store and
         // the provider's complete/watch, the provider its store; the store keeps no list
-        assert_eq!(chat["can"], json!({"$parent": {"call": ["send"]}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}}));
+        assert_eq!(chat["can"], json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}}));
         assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
         assert!(record_of(&h, "memory").get("can").is_none(), "the store holds no line");
         // asked again as either handler, it is the same child
@@ -2015,8 +2031,8 @@ pub(crate) mod create_tests {
         assert_eq!(chat["can"]["helper_provider"], json!({"call": ["complete", "watch", "capabilities"]}));
         assert!(chat["can"].get("credentials").is_none());
         assert!(chat.get("callable_by").is_none(), "no target keeps a list of callers");
-        // the lines a new chat cell gets: its canvas's `send`, the system block's `read` and `watch`
-        assert_eq!(chat["can"]["$parent"], json!({"call": ["send"]}));
+        // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries", "answer_inquiry"]}));
         assert_eq!(chat["can"]["prompt_file"], json!({"call": ["read", "watch"]}));
         // the lines the ASKER supplied, apart: the caller's (winning a clash) and the peer's
         assert_eq!(

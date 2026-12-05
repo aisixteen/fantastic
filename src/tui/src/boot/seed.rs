@@ -349,7 +349,7 @@ mod tests {
                 }),
             ),
             // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
+            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}, "user": {"call": ["export_subtree", "import_subtree"]}})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
             (
                 "mcp",
@@ -369,9 +369,9 @@ mod tests {
                     "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
-                    "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
+                    "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
                     "home": {"call": ["load_tree"]},
-                    "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
+                    "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
                 }),
             ),
             (
@@ -379,8 +379,7 @@ mod tests {
                 Some("canvas_root"),
                 json!({
                     "credentials": {"call": ["get"]},
-                    "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
-                    "user": {"call": ["export_subtree", "import_subtree"]},
+                    "memory": {"call": ["append", "read", "copy", "search"]},
                     "canvas_garage": {"create": {"who": ["*"], "what": {
                         "ai_chat.tools": {"model": "*"},
                         "exec_bridge.tools": {"allowed": "*"},

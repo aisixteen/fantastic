@@ -28,7 +28,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
         ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
         ("kernels", Some("sidebar"), none.clone()),
         ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),
@@ -48,7 +48,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             }),
         ),
         // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-        ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
+        ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}, "user": {"call": ["export_subtree", "import_subtree"]}})),
         ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
         (
             "mcp",
@@ -68,10 +68,9 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
-                "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
+                "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
                 "home": {"call": ["load_tree"]},
-                DEFAULT_ROOT_ID: {"call": ["reload_bundle"]},
-                "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
+                "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
             }),
         ),
         (
@@ -79,8 +78,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("canvas_root"),
             json!({
                 "credentials": {"call": ["get"]},
-                "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
-                "user": {"call": ["export_subtree", "import_subtree"]},
+                "memory": {"call": ["append", "read", "copy", "search"]},
                 "canvas_garage": {"create": {"who": ["*"], "what": {
                     "ai_chat.tools": {"model": "*"},
                     "exec_bridge.tools": {"allowed": "*"},

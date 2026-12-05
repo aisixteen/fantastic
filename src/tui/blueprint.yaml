@@ -185,6 +185,8 @@ agents:
             ingress_rule: allow_all_ingress
             can:
               canvas_root: {call: [web_call, reflect, watch]}
+              # the person's export and import of a cell's subtree, through the page
+              user: {call: [export_subtree, import_subtree]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -226,16 +228,14 @@ agents:
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
-          # a cell's subtree out and in, the person's questions and answers for its chats
-          # (`inquiry`, `inquiries`, `answer_inquiry`: it holds them to hand them down), and
-          # `send`, which it hands its chats as their `$parent` line (a create line gives
-          # nothing on the canvas itself, so its own `send` is held here, in writing)
-          user: {call: [export_subtree, import_subtree, inquiry, inquiries, answer_inquiry, send]}
+          # the person's questions and answers for its chats (`inquiry`, `inquiries`,
+          # `answer_inquiry`: it holds them to hand them down)
+          user: {call: [inquiry, inquiries, answer_inquiry]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
-          # the project's files: the line its file views (a file tree, a previewer, a
-          # dropped file) get from it, their trees and previewers sent on through them
-          files: {call: [list, read, read_stream, watch_path, unwatch_path, write, edit, undo, watch]}
+          # the project's files: the line its file views (a file tree, a previewer) get from
+          # it: read, list and watch
+          files: {call: [list, read, watch_path, unwatch_path, watch]}
         agents:
           # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage
@@ -243,8 +243,7 @@ agents:
             main: false
             can:
               credentials: {call: [get]}
-              memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
-              user: {call: [export_subtree, import_subtree]}
+              memory: {call: [append, read, copy, search]}
               canvas_garage:
                 create:
                   who: ["*"]
