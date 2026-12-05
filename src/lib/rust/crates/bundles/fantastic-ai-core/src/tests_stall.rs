@@ -116,9 +116,6 @@ const ENDPOINT: &str = "https://api.example/v1/messages";
 /// ends the first. The first pass's `status` is `failed` with `reason='error'`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends() {
-    // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
-    // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_stall_q").await;
     let s = script(
@@ -202,10 +199,9 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
 /// one waits. The message was acked when it was stored (#795).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_timed_out_pass_says_timeout_and_is_not_retried() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _ceiling = Ceiling::set("0.1");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to_reason").await;
+    set_root_timeout(&kernel, json!(0.1));
     let s = script(
         &backend,
         vec![pass("never arrives"), pass("never arrives")],
@@ -244,7 +240,6 @@ async fn a_timed_out_pass_says_timeout_and_is_not_retried() {
 /// error row names it; the sender had its ack (#795).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_provider_pass_emits_failed_error_once() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_fail_done").await;
     let s = script(
@@ -300,10 +295,9 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
 /// pass leaves its error row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_held_to").await;
+    set_root_timeout(&kernel, json!(0.5));
     let s = script(
         &backend,
         vec![pass("never arrives"), pass("never arrives")],
@@ -360,10 +354,9 @@ fn send_with_deadline(target: &str, text: &str, secs: u64) -> String {
 /// its error row. Nothing of the parent waits on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "rt_parent_to").await;
+    set_root_timeout(&kernel, json!(0.5));
     let child = add_peer(&kernel, &tmp, &parent).await;
     let cs = script(
         &child,
@@ -404,7 +397,6 @@ async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
 /// naming the provider's words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_during_a_failed_pass_is_read_by_the_next_pass() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_held_fail").await;
     let s = script(
@@ -469,7 +461,6 @@ fn status_reason<'a>(events: &'a [Value], reason: &str) -> Option<&'a Value> {
 /// self-sent retry, no loop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_pass_ends_with_its_error_row_and_no_pass_of_its_own() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_once").await;
     let s = script(
@@ -511,7 +502,6 @@ async fn a_failed_pass_ends_with_its_error_row_and_no_pass_of_its_own() {
 /// failed status name the cut (#533, #795).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pass_cut_at_max_tokens_fails_naming_the_cut() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_cut").await;
     let s = script(
@@ -543,7 +533,6 @@ async fn a_pass_cut_at_max_tokens_fails_naming_the_cut() {
 /// A cancelled pass is not retried (#533).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_pass_is_not_retried() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_cancel").await;
     let s = script(
@@ -578,7 +567,6 @@ async fn a_cancelled_pass_is_not_retried() {
 /// the chain's pass failed (#533, #795).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_message_is_answered_after_the_failed_pass() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_held").await;
     let s = script(

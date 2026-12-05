@@ -7,39 +7,6 @@ use fantastic_kernel::test_support::as_agent;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
-fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
-    let root = kernel.root().unwrap().id.clone();
-    fantastic_kernel::test_support::update(
-        kernel,
-        &root,
-        serde_json::Map::from_iter([("send_timeout".to_string(), v)]),
-    );
-}
-
-/// Sets `FANTASTIC_AI_SEND_TIMEOUT` and restores what it found on drop.
-struct EnvGuard(Option<String>);
-
-impl EnvGuard {
-    fn set(v: Option<&str>) -> Self {
-        shell_send_timeout();
-        let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-        match v {
-            Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-            None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-        }
-        Self(prev)
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        match &self.0 {
-            Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-            None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-        }
-    }
-}
-
 async fn rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     as_agent(
         agent.clone(),
@@ -98,8 +65,6 @@ async fn an_ai_send_never_times_out_it_is_acked_at_once() {
 /// acked, and the call can be sent again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_call_past_its_deadline_tells_the_sender_its_dead_letter_and_can_be_resent() {
-    let _lock = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _env = EnvGuard::set(None);
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = with_sleeper(&tmp, "dl_resend").await;
     set_root_timeout(&kernel, json!(0.3));
@@ -182,19 +147,13 @@ async fn status_answers_at_once_and_an_unread_message_gets_one_next_pass() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_route_deadline_takes_the_root_field_then_the_env_then_600() {
-    let _lock = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
+async fn the_route_deadline_takes_the_root_field_then_600() {
     let tmp = TempDir::new().unwrap();
     let (kernel, _backend) = mk_kernel(&tmp, "dl_route").await;
-    {
-        let _env = EnvGuard::set(None);
-        assert_eq!(
-            crate::route::route_deadline(&kernel),
-            crate::constants::SEND_TIMEOUT_SECS
-        );
-    }
-    let _env = EnvGuard::set(Some("45"));
-    assert_eq!(crate::route::route_deadline(&kernel), 45.0);
+    assert_eq!(
+        crate::route::route_deadline(&kernel),
+        crate::constants::SEND_TIMEOUT_SECS
+    );
     set_root_timeout(&kernel, json!(7));
     assert_eq!(crate::route::route_deadline(&kernel), 7.0);
     set_root_timeout(&kernel, json!(0.5));
@@ -219,8 +178,6 @@ fn send_call(target: &str, text: &str, timeout: Option<&str>) -> String {
 /// `timeout`. To a peer AI the reply is its ack, stored for the sender's next pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_send_reply_states_its_deadline_and_a_per_call_timeout_overrides_it() {
-    let _lock = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _env = EnvGuard::set(None);
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "dl_told").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;

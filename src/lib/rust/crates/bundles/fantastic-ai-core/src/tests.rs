@@ -1233,68 +1233,26 @@ async fn send_reply_carries_the_stored_row() {
     assert_eq!(assistant["content"], json!("ack {\"name\":\"done\",\"arguments\":{}}"));
 }
 
-/// The env is process-global, so the test that overrides the send ceiling must
-/// not overlap any other. It takes this lock and restores what it found.
-///
-/// A test that overrides the ceiling holds it EXCLUSIVELY; every other test that runs a
-/// pass holds it SHARED (it needs the default ceiling), so those run side by side.
-struct EnvLock(tokio::sync::RwLock<()>);
-
-impl EnvLock {
-    async fn exclusive(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
-        self.0.write().await
-    }
-
-    async fn shared(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
-        self.0.read().await
-    }
+/// Sets the root record's `send_timeout`: the kernel's own send ceiling and route deadline.
+fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
+    let root = kernel.root().unwrap().id.clone();
+    fantastic_kernel::test_support::update(
+        kernel,
+        &root,
+        serde_json::Map::from_iter([("send_timeout".to_string(), v)]),
+    );
 }
 
-static SEND_TIMEOUT_ENV_LOCK: EnvLock = EnvLock(tokio::sync::RwLock::const_new(()));
-
-/// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
-/// override (every site that sets the env calls this first).
-fn shell_send_timeout() -> Option<&'static str> {
-    static SHELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SHELL
-        .get_or_init(|| std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok())
-        .as_deref()
-}
-
-/// Holds the process-wide send ceiling at `secs` and restores what it found.
-struct Ceiling(Option<String>);
-
-impl Ceiling {
-    fn set(secs: &str) -> Self {
-        shell_send_timeout();
-        let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-        std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", secs);
-        Self(prev)
-    }
-}
-
-impl Drop for Ceiling {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-            None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-        }
-    }
-}
-
-/// The ceiling is a python FLOAT: `FANTASTIC_AI_SEND_TIMEOUT=0.05` is a
+/// The ceiling is a python FLOAT: root `send_timeout: 0.05` is a
 /// 50ms ceiling on a pass (rust parsed `u64`, failed, and silently used 180), its
 /// error row spells the value with python's `repr`, and the `status(failed)` detail carries
 /// `reason` plus the auto-fills and nothing else (rust added
 /// `partial_chars`/`partial_head`/`partial_tail`, a shape python never emits).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    shell_send_timeout();
-    let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-    std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to").await;
+    set_root_timeout(&kernel, json!(0.05));
     let _s = script(
         &backend,
         vec![pass("never arrives")],
@@ -1310,10 +1268,6 @@ async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
         .remove(0)
         .result;
     let elapsed = started.elapsed();
-    match prev {
-        Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-        None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-    }
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = error_rows(&kernel, &backend).await;
     assert!(

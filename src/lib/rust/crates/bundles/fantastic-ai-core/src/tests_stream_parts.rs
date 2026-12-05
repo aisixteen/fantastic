@@ -418,9 +418,6 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
 /// pass, and `status` reports `generating: false` straight after (#177).
 #[tokio::test]
 async fn stop_during_a_stalled_stream_clears_generating() {
-    // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
-    // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_stall")).await;
@@ -510,9 +507,6 @@ impl Handler for DeafBundle {
 /// and the stream is gone, so the FIFO lock is free for the next send at once.
 #[tokio::test]
 async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
-    // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
-    // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| k.bundles.register(SLOW_DEAF, DeafBundle)).await;
     let ai = make_ai_as(&kernel, &id_for(&tmp, "sp_deaf"), SLOW_DEAF).await;
@@ -577,9 +571,6 @@ async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
 /// `status` reads `generating: false`, and the next send runs at once.
 #[tokio::test]
 async fn stop_reaches_a_reply_woken_pass() {
-    // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
-    // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_reply")).await;
@@ -644,7 +635,6 @@ async fn stop_reaches_a_reply_woken_pass() {
 /// send runs at once.
 #[tokio::test]
 async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_abort_arm")).await;
@@ -713,7 +703,6 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
 /// One thread, as python's event loop: the stop lands between two chunks.
 #[tokio::test]
 async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_stop")).await;
@@ -922,7 +911,6 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
 /// carries a part's lifecycle — start / end / abort — never a delta.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deltas_never_reach_the_state_stream() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_q")).await;
