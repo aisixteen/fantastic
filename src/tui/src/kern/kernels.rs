@@ -181,7 +181,7 @@ mod tests {
         let guids = |kernel: &Arc<Kernel>| -> Vec<String> {
             rows(kernel).as_array().unwrap().iter().map(|r| r["guid"].as_str().unwrap().to_string()).collect()
         };
-        // a kernel that is known but has no route: not listed
+        // no route registered: only this kernel is listed
         assert_eq!(guids(&kernel), ["g-here"]);
         let r = route("web");
         kernel.register_peer("g-peer", &r);
