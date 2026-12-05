@@ -473,7 +473,9 @@ impl PeerLink {
             Some(b) => fantastic_kernel::inbox::InboxItem::binary(payload.clone(), b),
             None => fantastic_kernel::inbox::InboxItem::text(payload.clone()),
         };
-        kernel.peer_event(guid, src, &item).await;
+        // the leg's own read loop: its own inbox (it may watch) never makes it wait
+        let leg = self.leg.as_deref().map(AgentId::from);
+        kernel.peer_event(guid, src, &item, leg.as_ref()).await;
     }
 
     /// An inbound `{type:"error", src, …refusal}` from a kernel's leg: it refused
@@ -498,10 +500,12 @@ impl PeerLink {
         if let Some(m) = refusal.as_object_mut() {
             m.remove("id");
         }
+        let leg = self.leg.as_deref().map(AgentId::from);
         kernel.peer_watch_refused(
             guid,
             src,
             &fantastic_kernel::inbox::InboxItem::text(refusal),
+            leg.as_ref(),
         )
         .await;
         true

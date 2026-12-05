@@ -3274,3 +3274,121 @@ mod shared_payloads {
         assert_eq!(mirror.bytes.as_ptr(), sent.as_ptr(), "the mirror is the caller's buffer");
     }
 }
+
+/// #851 owner decision: SELF-DELIVERY NEVER BLOCKS. A delivery to an agent's OWN
+/// inbox goes past the bound; every other sender waits; nothing is dropped.
+mod self_delivery {
+    use super::*;
+    use crate::inbox::InboxItem;
+
+    const BOUND: usize = 2;
+
+    /// A kernel whose inboxes hold `BOUND`, and an agent `a` whose reader has
+    /// not read: its inbox is full.
+    async fn full() -> (Arc<Kernel>, crate::inbox::InboxReceiver) {
+        let kernel = Arc::new(Kernel::new_with_inbox_bound(BOUND));
+        kernel.register(make_agent("a"));
+        let rx = kernel.ensure_inbox(&AgentId::from("a"));
+        for n in 0..BOUND {
+            as_operator(kernel.emit(&AgentId::from("a"), json!({"type": "fill", "n": n}))).await;
+        }
+        (kernel, rx)
+    }
+
+    fn drain(rx: &mut crate::inbox::InboxReceiver) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Some(i) = rx.try_recv() {
+            out.push(i.into_payload());
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn an_agents_own_call_with_its_own_inbox_full_does_not_wait() {
+        let (kernel, mut rx) = full().await;
+        let me = AgentId::from("a");
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            as_agent("a", crate::test_support::settled(&kernel, vec![Item::new(me, json!({"type": "nope", "own": 1}))])),
+        )
+        .await
+        .expect("a call to itself must not wait on its own full inbox");
+        assert_eq!(out.len(), 1);
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), BOUND + 1, "nothing dropped, the own delivery past the bound: {got:?}");
+        assert_eq!(got[BOUND]["own"], 1, "in order, after what was queued");
+    }
+
+    #[tokio::test]
+    async fn an_agents_emit_into_its_own_full_inbox_does_not_wait() {
+        let (kernel, mut rx) = full().await;
+        let me = AgentId::from("a");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            as_agent("a", kernel.emit(&me, json!({"type": "own_emit"}))),
+        )
+        .await
+        .expect("an emit into its own full inbox must not wait");
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), BOUND + 1, "{got:?}");
+        assert_eq!(got[BOUND]["type"], "own_emit");
+    }
+
+    #[tokio::test]
+    async fn every_other_sender_still_waits_and_nothing_is_dropped() {
+        let (kernel, mut rx) = full().await;
+        kernel.register(make_agent("b"));
+        let me = AgentId::from("a");
+        let k = Arc::clone(&kernel);
+        let other = tokio::spawn(async move {
+            as_operator(k.emit(&me, json!({"type": "from_b"}))).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!other.is_finished(), "another agent's delivery waits at the bound");
+        assert_eq!(rx.try_recv().expect("the first queued").payload["n"], 0);
+        tokio::time::timeout(std::time::Duration::from_secs(5), other)
+            .await
+            .expect("a slot freed")
+            .unwrap();
+        let got = drain(&mut rx);
+        assert_eq!(got.len(), BOUND, "the slot taken, the rest queued: {got:?}");
+        assert_eq!(got[BOUND - 1]["type"], "from_b");
+    }
+
+    #[tokio::test]
+    async fn a_legs_read_loop_delivering_to_its_own_watch_does_not_wait() {
+        let kernel = Arc::new(Kernel::new_with_inbox_bound(BOUND));
+        kernel.register(make_agent("leg"));
+        let mut rx = kernel.ensure_inbox(&AgentId::from("leg"));
+        kernel
+            .peer_watches
+            .lock()
+            .unwrap()
+            .entry(("g1".to_string(), "x".to_string()))
+            .or_default()
+            .insert("leg".to_string());
+        let leg = AgentId::from("leg");
+        let item = |n: i64| InboxItem::text(json!({"type": "streamed", "n": n}));
+        for n in 0..BOUND as i64 {
+            kernel.peer_event("g1", "x", &item(n), None).await;
+        }
+        // the leg's read loop, from the leg itself
+        tokio::time::timeout(std::time::Duration::from_secs(5), kernel.peer_event("g1", "x", &item(9), Some(&leg)))
+            .await
+            .expect("the leg's read loop must not wait on its own inbox");
+        // a delivery that is not the leg's own waits
+        let k = Arc::clone(&kernel);
+        let other = tokio::spawn(async move { k.peer_event("g1", "x", &item(10), None).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!other.is_finished(), "another reader's delivery waits at the bound");
+        let mut got = Vec::new();
+        while got.len() < BOUND + 2 {
+            if let Some(i) = rx.try_recv() {
+                got.push(i.payload["n"].as_i64().unwrap());
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }
+        assert_eq!(got, vec![0, 1, 9, 10], "nothing dropped, in order");
+    }
+}

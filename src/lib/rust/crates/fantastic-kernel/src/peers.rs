@@ -246,8 +246,15 @@ impl Kernel {
     /// An event the peer `guid` streamed for its agent `agent_id`: into the inbox
     /// of every local watcher of `<guid>|<agent_id>`, as a local watch mirrors —
     /// and nothing on the state stream (the event happened on the other kernel).
-    /// An event nobody here watches is dropped.
-    pub async fn peer_event(&self, guid: &str, agent_id: &str, item: &crate::inbox::InboxItem) {
+    /// An event nobody here watches is dropped. `from` is the leg whose read loop
+    /// delivers: when it is itself a watcher, its own inbox never makes it wait.
+    pub async fn peer_event(
+        &self,
+        guid: &str,
+        agent_id: &str,
+        item: &crate::inbox::InboxItem,
+        from: Option<&AgentId>,
+    ) {
         let watchers: Vec<AgentId> = self
             .peer_watch_table()
             .get(&(guid.to_string(), agent_id.to_string()))
@@ -256,7 +263,7 @@ impl Kernel {
         for w in watchers {
             let tx = self.inboxes.get(&w).map(|e| e.clone());
             if let Some(tx) = tx {
-                tx.send(item.clone()).await;
+                Self::deliver_inbox(&tx, &w, from, item.clone()).await;
             }
         }
     }
@@ -270,6 +277,7 @@ impl Kernel {
         guid: &str,
         agent_id: &str,
         refusal: &crate::inbox::InboxItem,
+        from: Option<&AgentId>,
     ) {
         let watchers = self
             .peer_watch_table()
@@ -281,7 +289,7 @@ impl Kernel {
                 .get(&AgentId::from(w.as_str()))
                 .map(|e| e.clone());
             if let Some(tx) = tx {
-                tx.send(refusal.clone()).await;
+                Self::deliver_inbox(&tx, &AgentId::from(w.as_str()), from, refusal.clone()).await;
             }
         }
     }

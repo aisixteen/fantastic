@@ -2027,6 +2027,23 @@ impl Kernel {
         self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
     }
 
+    /// Deliver `item` to `to`'s inbox `tx`. `from` is who sent it: `to` itself
+    /// delivering to its own inbox never waits (it goes to the overflow, see
+    /// [`crate::inbox::InboxSender::send_own`]); every other sender waits at the
+    /// bound.
+    pub(crate) async fn deliver_inbox(
+        tx: &crate::inbox::InboxSender,
+        to: &AgentId,
+        from: Option<&AgentId>,
+        item: crate::inbox::InboxItem,
+    ) {
+        if from == Some(to) {
+            tx.send_own(item).await;
+        } else {
+            tx.send(item).await;
+        }
+    }
+
     /// Python's `Agent._fanout` — the ONE place a payload reaches an inbox.
     ///
     /// The target's OWN inbox first (a reader that registered one sees what was
@@ -2072,7 +2089,7 @@ impl Kernel {
         if let Some(item) = mine(cut_for(&target.id)) {
             let tx = self.inboxes.get(&target.id).map(|e| e.clone());
             if let Some(tx) = tx {
-                tx.send(item).await;
+                Self::deliver_inbox(&tx, &target.id, sender, item).await;
             }
         }
         // the traffic events are built only when a tap would read them, the
@@ -2094,7 +2111,7 @@ impl Kernel {
             let wa = self.agents.get(w).map(|e| Arc::clone(&e));
             let item = if wa.is_some() { mine(cut_for(w)) } else { Some(public.clone()) };
             if let Some(item) = item {
-                tx.send(item).await;
+                Self::deliver_inbox(&tx, w, sender, item).await;
             }
             if let (Some(wa), Some(summary)) = (wa, &summary) {
                 self.publish_state_with_body(
@@ -2130,7 +2147,7 @@ impl Kernel {
         if let Some(tx) = own {
             // At the bound the delivery WAITS for the reader (backpressure):
             // nothing is dropped.
-            tx.send(item.clone()).await;
+            Self::deliver_inbox(&tx, &target.id, sender, item.clone()).await;
         }
         if let Some(summary) = &summary {
             self.publish_state_with_body(
@@ -2145,7 +2162,7 @@ impl Kernel {
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
-            tx.send(item.clone()).await;
+            Self::deliver_inbox(&tx, w, sender, item.clone()).await;
             let Some(summary) = &summary else {
                 continue;
             };

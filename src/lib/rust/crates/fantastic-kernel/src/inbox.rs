@@ -19,6 +19,12 @@
 //! overshoot is what one reader adds while handling one payload, so memory stays
 //! bounded; nothing is dropped.
 //!
+//! SELF-DELIVERY NEVER BLOCKS. A delivery an agent makes to its OWN inbox (its
+//! own call mirrored to itself, its own emit, a leg's read loop delivering to the
+//! leg's own watch) goes past the bound ([`InboxSender::send_own`]): the agent
+//! that would free the slot is the one waiting for it. Every other sender still
+//! gets backpressure, and nothing is dropped.
+//!
 //! An inbox exists iff a READER registered it (`Kernel::ensure_inbox`); nothing
 //! auto-vivifies one, so every queue here has someone draining it.
 
@@ -176,6 +182,18 @@ impl InboxSender {
     /// payload and leaves more behind passes the wake on ([`Shared::take`]), so a
     /// second reader is never left asleep behind a payload.
     pub async fn send(&self, item: InboxItem) {
+        self.deliver(item, false).await;
+    }
+
+    /// Deliver to the OWNER's own inbox: appended at once, past the bound when
+    /// the queue is full (an unbounded overflow). The owner is the only one that
+    /// could free a slot, so waiting would deadlock it; the overshoot is what the
+    /// owner adds to itself, and nothing is dropped.
+    pub async fn send_own(&self, item: InboxItem) {
+        self.deliver(item, true).await;
+    }
+
+    async fn deliver(&self, item: InboxItem, own_inbox: bool) {
         let shared = &*self.0;
         loop {
             let space = shared.space.notified();
@@ -189,7 +207,8 @@ impl InboxSender {
                 // a reader delivering to its own queue never parks: nothing
                 // else would free the slot it waits for
                 let own = q.items.len() >= shared.bound
-                    && tokio::task::try_id().is_some_and(|t| q.reading.iter().any(|(_, r)| *r == t));
+                    && (own_inbox
+                        || tokio::task::try_id().is_some_and(|t| q.reading.iter().any(|(_, r)| *r == t)));
                 if q.items.len() < shared.bound || own {
                     let was_empty = q.items.is_empty();
                     q.items.push_back(item);
