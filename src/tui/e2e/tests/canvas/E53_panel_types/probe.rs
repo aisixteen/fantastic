@@ -59,6 +59,8 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
     spot(&rp, 1250.0, 450.0, "stream").await?;
     // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
     rp.settled().await?;
+    // NO EVENT: the loader flush is a kernel write the page never shows (it was a fixed 2 s before)
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let before = rp.js(IDS).await?;
     let n_before = before.as_array().map_or(0, Vec::len);
     let mut seen = Vec::new();

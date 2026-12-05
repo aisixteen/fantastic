@@ -55,14 +55,14 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     }
     let bx = boxsel();
     pg.js(&format!("{bx}.focus()")).await?;
-    for ch in TYPED.chars() {
+    // one key at a time, as a person types: the next key goes once the program has written the
+    // last one (the file's own events); a key delivered twice shows as an extra byte after
+    for (i, ch) in TYPED.chars().enumerate() {
         let s = ch.to_string();
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "text": s, "key": s, "unmodifiedText": s})).await?;
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": s})).await?;
+        fantastic_e2e::fswatch::until(log, || got(log).len() > i, 10.0).await;
     }
-    // the keys reach the program, which writes them to its file (the file's own events end the
-    // wait); a key delivered twice would still be on its way, so the page settles after
-    fantastic_e2e::fswatch::until(log, || got(log).len() >= TYPED.len(), 10.0).await;
     pg.settled().await?;
     let typed = got(log);
     info.insert("typed".into(), json!(typed));

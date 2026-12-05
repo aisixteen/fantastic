@@ -996,9 +996,11 @@ impl Rig {
         // frame on the page (no new mark on the page: the host's own list of cells says which).
         let shown: Vec<String> = self
             .rects(CANVAS)
-            .await
-            .map(|m| m.into_iter().filter(|(_, p)| p.get("w").is_some() && p["hidden"] != json!(true)).map(|(k, _)| k).collect())
-            .unwrap_or_default();
+            .await?
+            .into_iter()
+            .filter(|(_, p)| p.get("w").is_some() && p["hidden"] != json!(true))
+            .map(|(k, _)| k)
+            .collect();
         // (a canvas of many cells draws the ones in view: its first frame is the mark)
         if shown.len() > 40 {
             pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
