@@ -4,8 +4,7 @@
 //! - `cancel` refuses the execution flusher; `ps` still lists it and it
 //!   keeps flushing.
 //! - The kernel's own ledger-flush send publishes NOTHING on the state
-//!   stream (its rows stay recorded by the flush row) — a long-poll waiter is not
-//!   woken; an id block reserved inside the flush is quiet too.
+//!   stream — a long-poll waiter is not woken.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -139,13 +138,13 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
         "{:?}",
         seen.lock().unwrap()
     );
-    // the flush is recorded: its own flush row is in the store
+    // the flush wrote the call's rows
     let dump = call(&k, "memory", json!({"type": "dump"})).await.result;
     assert!(dump["tables"]["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["row"]["kind"] == json!("flush")));
+        .any(|r| r["row"]["kind"] == json!("call")));
     seen.lock().unwrap().clear();
     woken.store(false, Ordering::SeqCst);
     // traffic outside the flush still publishes
@@ -153,40 +152,6 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
     assert!(
         !seen.lock().unwrap().is_empty(),
         "the stream is not muted, only the flush"
-    );
-    k.remove_state_subscriber(token);
-}
-
-#[tokio::test]
-async fn an_id_block_reserved_inside_the_flush_is_quiet() {
-    let k = started().await;
-    k.flush_executions().await;
-    let seen: Seen = Arc::default();
-    let woken = Arc::new(AtomicBool::new(false));
-    let token = tap(&k, &seen, &woken);
-    call(&k, "kernel", json!({"type": "list_agents"})).await;
-    // the block is spent: the flush row's id — the flush's one mint (its store
-    // write is bookkeeping, no call row) — crosses the bound inside the silent
-    // flush
-    while k.rows.next_id() < k.rows.id_reserved() {
-        k.mint_id();
-    }
-    let before = k.rows.id_reserved();
-    // the next call's mints cross the bound (in the call or in the flusher's
-    // write, which runs at once)
-    call(&k, "kernel", json!({"type": "list_agents"})).await;
-    k.flush_executions().await;
-    assert!(k.rows.id_reserved() > before);
-    // the reservation published nothing about the store
-    assert!(
-        seen.lock().unwrap().iter().all(|e| e["agent_id"] != json!("memory")),
-        "{:?}",
-        seen.lock().unwrap()
-    );
-    // the bound is on the root record (the loader's writer queues it directly)
-    assert_eq!(
-        k.root().unwrap().record().meta["next_id"],
-        json!(k.rows.id_reserved())
     );
     k.remove_state_subscriber(token);
 }

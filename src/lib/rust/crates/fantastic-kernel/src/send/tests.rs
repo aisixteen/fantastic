@@ -3176,7 +3176,7 @@ mod shared_payloads {
     fn call_row_payload(kernel: &Kernel) -> Arc<Value> {
         kernel
             .rows
-            .batch(usize::MAX)
+            .batch()
             .into_iter()
             .find_map(|(_, h)| match h.row() {
                 crate::rows::ExecRow::Call(c) => Some(Arc::clone(&c.payload)),

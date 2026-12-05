@@ -30,9 +30,6 @@ use crate::tasks::TaskId;
 /// backoff on a failing store, never a delay of a write that would succeed.
 const RETRY_AFTER_REFUSAL: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Rows one flush writes at most: a batch is bounded, whatever is held.
-pub(crate) const COMMIT_ROWS: usize = 4096;
-
 /// Rows per store page when the kernel reads its own key back.
 const READ_PAGE: i64 = 1000;
 
@@ -457,14 +454,14 @@ impl Kernel {
     }
 
     /// Write every execution row still in RAM to the memory store, as ONE batch
-    /// closed by a self-describing `flush` row; on success the rows leave RAM and a
+    /// on success the rows leave RAM and a
     /// settled execution whose settle row landed leaves the ledger (the store is
     /// its record now). All or nothing: a refused batch stays in RAM for the next
     /// flush, and the refusal is said on stderr.
     ///
     /// The write is KERNEL BOOKKEEPING ([`Kernel::bookkeeping`]): the kernel runs
     /// the store's `append` directly — not a send, so the flush mints no call or
-    /// settle row of its own, and the `flush` row is its whole record.
+    /// settle row of its own, and mints no row of its own either.
     pub async fn flush_executions(self: &Arc<Self>) -> Value {
         let out = self.flush_held().await;
         if let Some(e) = out.get("error") {
@@ -488,65 +485,48 @@ impl Kernel {
                 "error": crate::refusal::unknown_agent(store_id.as_str()),
             });
         };
-        // what is held NOW, in bounded batches: rows put while this runs go to a
-        // later flush, so a flush ends however busy the kernel is
+        // what is held NOW, in ONE batch: rows put while this runs go to the next
+        // flush, so a flush ends however busy the kernel is
         let upto = self.rows.next_id();
-        let (mut flushed, mut last, mut pruned) = (0, None, 0);
+        let (mut flushed, mut pruned) = (0, 0);
         loop {
             match self.flush_batch(&store, upto).await {
                 Ok(None) => break,
-                Ok(Some((n, fid, p))) => {
+                Ok(Some((n, p))) => {
                     flushed += n;
-                    last = Some(fid);
                     pruned += p;
                 }
                 Err(e) => return json!({"flushed": flushed, "error": e}),
             }
         }
-        match last {
-            None => json!({"flushed": 0}),
-            Some(fid) => json!({"flushed": flushed, "flush": fid, "pruned": pruned}),
-        }
+        json!({"flushed": flushed, "pruned": pruned})
     }
 
-    /// ONE BATCH of [`Self::flush_executions`]: the oldest rows below `upto`, at
-    /// most [`COMMIT_ROWS`], each rendered once into the `append` and closed by
-    /// its `flush` row. `(rows, flush id, pruned)`, `None` when nothing is held
-    /// below `upto`, or the store's refusal.
+    /// ONE BATCH of [`Self::flush_executions`]: every row held below `upto`, each
+    /// rendered once into the `append`. A flush mints no row of its own.
+    /// `(rows, pruned)`, `None` when nothing is held below `upto`, or the store's
+    /// refusal.
     async fn flush_batch(
         self: &Arc<Self>,
         store: &Arc<crate::agent::Agent>,
         upto: i64,
-    ) -> Result<Option<(usize, i64, usize)>, Value> {
+    ) -> Result<Option<(usize, usize)>, Value> {
         let guard = self.exec.lock.lock().await;
-        let mut held = self.rows.batch(COMMIT_ROWS);
+        let mut held = self.rows.batch();
         held.retain(|(id, _)| *id < upto);
         if held.is_empty() {
             return Ok(None);
         }
-        // Nothing of this flush is published — its own id mint (and an id-block
-        // reservation it crosses) included.
-        let fid = crate::send::STATE_QUIET.sync_scope(true, || self.mint_id());
         let mut calls = 0;
         let mut settled: Vec<i64> = Vec::new();
         let mut ids: Vec<i64> = Vec::with_capacity(held.len());
-        let mut batch: Vec<Value> = Vec::with_capacity(held.len() + 1);
+        let mut batch: Vec<Value> = Vec::with_capacity(held.len());
         for (id, h) in held {
             calls += usize::from(h.row().is_call());
             settled.extend(h.row().settles());
             batch.push(Value::Object(h.render(id)));
             ids.push(id);
         }
-        let mut flush = Map::new();
-        flush.insert("id".to_string(), Value::from(fid));
-        flush.insert("kind".to_string(), Value::from("flush"));
-        flush.insert(
-            "covers".to_string(),
-            Value::Array(ids.iter().map(|i| Value::from(*i)).collect()),
-        );
-        flush.insert("status".to_string(), Value::from("done"));
-        flush.insert("ts".to_string(), Value::from(now_secs()));
-        batch.push(Value::Object(flush));
         let mut payload = Map::new();
         payload.insert("type".to_string(), Value::from("append"));
         payload.insert("rows".to_string(), Value::Array(batch));
@@ -578,13 +558,13 @@ impl Kernel {
         if over {
             pruned = self.prune_executions().await;
         }
-        Ok(Some((ids.len(), fid, pruned)))
+        Ok(Some((ids.len(), pruned)))
     }
 
     /// THE STORE-SIDE RETENTION WINDOW (`ledger_cap`). Over the cap, the OLDEST
     /// settled executions leave the kernel's store — unnamed first, then named (a
     /// named one carries a dedup contract, so it goes last) — each with its settle
-    /// and ack rows, and the task/flush rows that only covered what was pruned. A
+    /// and ack rows, and the task rows that only belonged to what was pruned. A
     /// DEAD LETTER that nobody acked stays: it is waiting for a person. In-flight
     /// work is never pruned, nor the task a call in flight was made in. Returns how
     /// many executions went.
@@ -689,19 +669,6 @@ impl Kernel {
                 continue;
             };
             match kind_of(r) {
-                Some("flush") => {
-                    let covers: Vec<i64> = r
-                        .get("covers")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter_map(Value::as_i64).collect())
-                        .unwrap_or_default();
-                    let all_gone = covers
-                        .iter()
-                        .all(|x| doomed.contains(x) || floor.is_some_and(|f| *x < f));
-                    if all_gone {
-                        doomed.insert(rid);
-                    }
-                }
                 // the task a call still in flight was made in stays with it: a
                 // restart's `settle_cut` reads it to tell the call's caller
                 Some("task")

@@ -118,7 +118,8 @@ fn queue_room(readers: usize) -> i64 {
 /// the window of unflushed rows. Set from the measure of the
 /// redesigned kernel (#851: 106–120 MiB, the allocator's arenas included) as a
 /// guard: a backlog that grows with the run (hundreds of MiB) is far over it.
-const PEAK_GROWTH: i64 = 192 * 1024 * 1024;
+// no-wait kernel: the in-flight backlog lives in RAM; owner 2026-12-05
+const PEAK_GROWTH: i64 = 256 * 1024 * 1024;
 
 /// A path's budget (release).
 #[derive(Clone, Copy)]
@@ -1137,9 +1138,8 @@ fn kernel_message_io_stays_within_budget() {
         // the warm-up is the whole path)
         run!("many_agents", b(45.0, 50_000.0, 3.0), n_call, path_many_agents, 1, n_call);
         // message = one CRUD call. Each batch of BATCH calls waits for its settles,
-        // and a settle is released only once the store took its rows: about one
-        // group commit (one `flush` row) per batch, two when a slow build splits
-        // the batch over two commit windows
+        // and a settle is released only once the store took its rows: a flush
+        // mints no row of its own
         run!("parent_crud", b(60.0, 7_000.0, 3.02), f.n(2_000), path_parent_crud);
         // THE LENGTH RUNS: the same paths, four times longer
         run!("call_reply x4", b(45.0, 50_000.0, 3.0), n_call * LONGER, path_call_reply, LONGER, n_call);

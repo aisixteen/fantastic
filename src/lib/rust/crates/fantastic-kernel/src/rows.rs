@@ -428,13 +428,12 @@ impl RowStore {
         self.lock().rows.is_empty()
     }
 
-    /// The OLDEST `max` rows, shared (not copied): a flush renders them outside
-    /// the lock while they stay readable here.
-    pub(crate) fn batch(&self, max: usize) -> Vec<(i64, Arc<Held>)> {
+    /// EVERY row held, oldest first, shared (not copied): a flush renders them
+    /// outside the lock while they stay readable here.
+    pub(crate) fn batch(&self) -> Vec<(i64, Arc<Held>)> {
         self.lock()
             .rows
             .iter()
-            .take(max)
             .map(|(id, h)| (*id, Arc::clone(h)))
             .collect()
     }

@@ -149,8 +149,7 @@ tokio::task_local! {
     /// `send` — and every send, emit and state event inside its execution (the
     /// store's dispatch, its drain) — publishes nothing: a subscriber woken by
     /// the flush (a long-poll `events` waiter) would make a call, the call rows,
-    /// the rows the next flush, forever, filling the store. The rows stay
-    /// recorded by the flush row. Carried into the dispatch and the forks the
+    /// the rows the next flush, forever, filling the store. Carried into the dispatch and the forks the
     /// flush starts. Python `_state_quiet`.
     pub(crate) static STATE_QUIET: bool;
 }
