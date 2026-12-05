@@ -86,7 +86,7 @@ pub fn canvas_url(web: &Map<String, Value>) -> Result<(String, u16), String> {
         h if h.contains(':') => format!("[{h}]:{port}"),
         h => format!("{h}:{port}"),
     };
-    let url = format!("http://{authority}/{CANVAS_NODE_ID}/");
+    let url = format!("http://{authority}/");
     match Canvas::local(&url) {
         Some(_) => Ok((url, port)),
         None => Err(format!(

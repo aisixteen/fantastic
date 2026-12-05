@@ -36,7 +36,7 @@ mod tests {
         allowed(
             &url(u),
             &[url(
-                "http://127.0.0.1:8200/canvas_root/",
+                "http://127.0.0.1:8200/",
             )],
         )
     }

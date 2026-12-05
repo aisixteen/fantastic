@@ -36,7 +36,7 @@ use tokio_tungstenite::tungstenite::Message;
 /// JS: the first terminal's buffer as text.
 pub const XTERM_TEXT: &str = r#"((()=>{const t=[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.xterm).find(Boolean); if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\n';} return s;})())"#;
 
-/// The main canvas: the page at `/canvas_root/`.
+/// The main canvas: the page at `/`.
 pub const CANVAS: &str = "canvas_root";
 
 /// The tree agent's bundle: a frame showing it is the tree cell, not this scenario's subject.

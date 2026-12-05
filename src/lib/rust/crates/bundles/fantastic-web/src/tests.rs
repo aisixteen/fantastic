@@ -1512,7 +1512,7 @@ fn server_pings_and_closes_1011_without_pong() {
     );
 }
 
-/// The route table is python's baked routes (no `/`). The rust-only
+/// The route table is python's baked routes plus the page at `/`. The rust-only
 /// extras are gone: no `/<id>/` server-side render, no `/transport.js`, no
 /// `/_assets/*` vendored JS, no `/favicon.ico`.
 #[tokio::test]
@@ -1537,8 +1537,8 @@ async fn render_route_is_absent() {
             .expect("get");
         assert_eq!(resp.status().as_u16(), 404, "{gone} must not be a route");
     }
-    // The baked routes that remain DO serve — `/` is not one of them: the host
-    // renders nothing of its own.
+    // The baked routes that remain DO serve (`/` and `/<id>/` are the canvas page, a 404
+    // while no `canvas_page` agent exists).
     for kept in ["/_assets/favicon.png"] {
         let resp = client
             .get(format!("http://127.0.0.1:{port}{kept}"))
