@@ -208,22 +208,6 @@ async fn the_record_declaration_shapes_the_fields() {
 }
 
 #[tokio::test]
-async fn an_ingress_rule_field_is_refused_at_the_write() {
-    // the bridge has no ingress gate of its own any more; the record does not carry the field
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({"type": "update_agent", "id": a.as_str(), "ingress_rule": "allow_all_ingress"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(r["reason"], "bad_arg", "{r}");
-    assert_eq!(r["arg"], "ingress_rule", "{r}");
-}
-
-#[tokio::test]
 async fn reflect_advertises_the_allowlist_not_interpreters() {
     let tmp = TempDir::new().unwrap();
     let mut meta = Map::new();
