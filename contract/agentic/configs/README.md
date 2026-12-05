@@ -90,7 +90,7 @@ and a test never touches the user's home).
 The five core ids (`PC-1`…`PC-5`) are pinned by the runner on
 every config in this directory, by construction — shape, edges, closure, reboot,
 verdict. A config that listed one would be claiming credit for a walk it does
-not control, so `load_config` **raises** on a core id. What belongs here is the
+not control, so none belongs in `requirements:`. What belongs here is the
 scenario's own ids: the ones its validator beside the runner tags with
 `check(...)`. Engine fixtures declare none — the runner IS their subject.
 
@@ -127,10 +127,14 @@ is loud by default. A config must name which it expects.
 | `refused_at_write` | the `manifest` field has the wrong SHAPE (not a non-empty path string) — the only write-time check | `validate_meta` → `{"error": …, "reason": "invalid_meta"}`, and the loader never enters the roster |
 | `boot_error` | the manifest could not be READ (missing, or escaping the running-dir clamp), or it read fine and an ENTRY failed | **nowhere, by default** — the create reply looks clean |
 
-That last row is why the engine always re-sends `boot`. `_verb_create_agent`
-boots the child it just made, DISCARDS the reply and swallows the exception,
-while `static_loader._boot` never raises — it
-RETURNS `{"error": …, "booted": false}` and returns on the FIRST bad entry. A
+That last row is why the engine always re-sends `boot` (`hydrate` in
+`src/lib/rust/crates/bundles/fantastic-static-loader/tests/agentic.rs`).
+`create_agent` boots the child it just made and swallows the boot's failure: a
+boot the kernel runs directly answers `{"booted": true}` at once and only
+prints the refusal for a bad entry, but for an unreadable manifest it returns
+`{"error": …, "booted": false}`, which `create_agent` drops without a word
+(it prints only a boot that failed by raising). The static loader's `boot` never raises — sent as a call, it
+settles `{"error": …, "booted": false}` and stops on the FIRST bad entry. A
 manifest with a bad entry therefore produces a clean-looking create, a silently
 PARTIAL roster (entries before the bad one exist and persist, entries after it
 never do) and no complaint on any channel. Without the explicit re-boot the
@@ -143,23 +147,20 @@ config declares loaders and nothing else, so anything the manifest cannot say is
 a gap to be fixed at its cause, not worked around per scenario. What would have
 to change is noted per gap.
 
-1. ~~**The persistence store cannot be declared.**~~ **FIXED.** `_find_store`
-   scanned only the DIRECT CHILDREN of the root loader,
-   so a store declared in a manifest landed a grandchild and was never
-   discovered — `aflush` then no-opped with no error anywhere and the tree
+1. ~~**The persistence store cannot be declared.**~~ **FIXED.** The store
+   discovery (`find_store_for` in `fantastic-kernel/src/persistence.rs`)
+   scanned only the DIRECT CHILDREN of the root loader, so a store declared in
+   a manifest landed a grandchild and was never discovered — the flush
+   (`Kernel::flush_records`) then no-opped with no error anywhere and the tree
    silently stayed in RAM. Declaring it was never the problem; finding it was.
    It walks the subtree breadth-first now (shallowest match still wins), so the
    store is an ordinary roster entry. This is what removed `prelude:`.
 
 2. **Nesting cannot be declared.** Every entry is created as a child of the
-   loader. A `parent:` key crashes `Agent.create`
-   with `TypeError: got multiple values for keyword argument 'parent'` — inside
-   the swallowed boot, so the loader boots inert and the create reply still
-   looks clean. A `parent_id:` key is worse: it is not stripped, so the RECORD
-   reports a parent the tree does not have, `$parent` resolves asymmetrically
-   between the two gate halves, and a reboot silently overwrites the lie from
-   disk position. *Would need:* a real parent key in the spec, stripped and
-   honoured by `create_agent` (the loader passes its own id as `parent_id`).
+   loader: the loader's `entry` (`fantastic-static-loader/src/lib.rs`) sets
+   `parent_id` to its own id AFTER the entry's own keys, so an entry that names
+   a parent cannot place the agent outside the loader's subtree. *Would need:*
+   a real parent key in the spec, honoured by `create_agent`.
    No scenario needs deeper nesting today.
 
 3. **An id-less entry is not idempotent.** Skip-by-id
@@ -201,10 +202,11 @@ against its spec in `../specs/`.
 | `credential_store.yaml` | CRED-1…CRED-5 — `set` stores a declared ref's value and `get` answers it; the call gate alone decides who reaches a ref; the host is the declaration's (`set` takes none) and a pinned host must match; forget drops the value and keeps the declaration, and `set` never declares a ref |
 
 `lifecycle.yaml` names one non-shipped bundle, `lifecycle_probe.tools`, which
-lives at `tests/agentic/lifecycle_probe/` and is registered UNLISTED by the
-suite's setup (a `handler_module` resolves only from the bundle catalog
-plus what the suite registered),
-because the manifest's `handler_module` has to resolve inside `Kernel.load` at
+is the `LifecycleProbe` in
+`src/lib/rust/crates/bundles/fantastic-static-loader/tests/agentic.rs` and is
+registered UNLISTED by the runner's `mk_kernel` (a `handler_module` resolves
+only from the bundle catalog plus what the suite registered), because the
+manifest's `handler_module` has to resolve inside `Kernel::load_json` at
 reboot as well as at dispatch.
 
 ### What a validator may assert

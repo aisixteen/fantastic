@@ -46,7 +46,7 @@ The entry point loads the dotenv, builds ONE kernel, bootstraps it from the pers
 
 - **Reserved verbs** (the system verbs): `create_agent, delete_agent, update_agent, list_agents, shutdown_kernel`; plus `get` is reserved (returns the agent record), and `reflect`/`boot`/`shutdown` are native. A read verb must be `read`, never `get`.
 - **Root-id asymmetry** (BY DESIGN): root ids differ by runtime: rust = `core`, ts its own. The `kernel` alias resolves to root for dispatch (`call`/`forward`); `watch`/`emit` need the literal id.
-- **Readme reachability mechanism** (verified): `fs_loader._seed_readme` copies `importlib.resources.files(handler_module.split('.')[0]) / "readme.md"` into the agent dir on first persist; `Agent._read_readme` returns `<self._root_path>/readme.md` on `reflect readme=true`. **An entry-point-LESS library is never any record's `handler_module` top package → its readme is never seeded → never wire-reachable.** This is why `see:'io_core'` dangles today.
+- **Readme reachability mechanism** (verified): `fs_loader._seed_readme` copies the `readme.md` shipped with the record's `handler_module` top package into the agent dir on first persist; `Agent._read_readme` returns `<self._root_path>/readme.md` on `reflect readme=true`. **An entry-point-LESS library is never any record's `handler_module` top package → its readme is never seeded → never wire-reachable.** This is why `see:'io_core'` dangles today.
 
 ---
 
@@ -63,7 +63,7 @@ One new package, three recast bundles, one stable host.
 ```
 io/
   io_bridge/     NEW — the BASE bundle (entry point: io_bridge)
-                 deps: none (no websockets/fastapi — the base stays dependency-free)
+                 deps: none (no transport deps — the base stays dependency-free)
                  ships: the keystone readme (was io_core's), the base agent
                  (make_verbs(build_transport=memory, default_kind="memory") + handler/on_delete
                  delegating to the engine), the transport-agnostic engine (was bridge_core's core:
@@ -151,7 +151,7 @@ Derivations (each = TransportSeam + ExtractorBinding, REUSE the engine + rules):
 | `HttpHeaderExtractor` + HTTP token-placement convention | ✅ (extractor in base) | http_bridge/web_rest bind it |
 | WS frame codec (text + binary `_binary_path`), state-stream bridge, call-as-cancellable-task | — | web_ws (inbound-ws derivation) |
 | `get_routes` route specs + `sender_context` tagging | — | web_ws/web_rest |
-| uvicorn lifecycle, render/static routes, mount/unmount registry | — | `web` host (NOT a derivation; stays as-is) |
+| HTTP server lifecycle, render/static routes, mount/unmount registry | — | `web` host (NOT a derivation; stays as-is) |
 
 ### 2.4 Bundle/agent naming — with reserved-verb + root-id constraints
 
