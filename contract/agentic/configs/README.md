@@ -128,8 +128,8 @@ is loud by default. A config must name which it expects.
 | `boot_error` | the manifest could not be READ (missing, or escaping the running-dir clamp), or it read fine and an ENTRY failed | **nowhere, by default** — the create reply looks clean |
 
 That last row is why the engine always re-sends `boot`. `_verb_create_agent`
-boots the child it just made, DISCARDS the reply and swallows the exception,
-while `static_loader._boot` never raises — it
+boots the child it just made, DISCARDS the reply and swallows the exception
+(`kernel/_agent.py:1231-1236`), while `static_loader._boot` never raises — it
 RETURNS `{"error": …, "booted": false}` and returns on the FIRST bad entry. A
 manifest with a bad entry therefore produces a clean-looking create, a silently
 PARTIAL roster (entries before the bad one exist and persist, entries after it
@@ -144,7 +144,7 @@ a gap to be fixed at its cause, not worked around per scenario. What would have
 to change is noted per gap.
 
 1. ~~**The persistence store cannot be declared.**~~ **FIXED.** `_find_store`
-   scanned only the DIRECT CHILDREN of the root loader,
+   (`kernel_state/tools.py`) scanned only the DIRECT CHILDREN of the root loader,
    so a store declared in a manifest landed a grandchild and was never
    discovered — `aflush` then no-opped with no error anywhere and the tree
    silently stayed in RAM. Declaring it was never the problem; finding it was.
@@ -152,7 +152,7 @@ to change is noted per gap.
    store is an ordinary roster entry. This is what removed `prelude:`.
 
 2. **Nesting cannot be declared.** Every entry is created as a child of the
-   loader. A `parent:` key crashes `Agent.create`
+   loader (`static_loader/tools.py:106`). A `parent:` key crashes `Agent.create`
    with `TypeError: got multiple values for keyword argument 'parent'` — inside
    the swallowed boot, so the loader boots inert and the create reply still
    looks clean. A `parent_id:` key is worse: it is not stripped, so the RECORD
@@ -162,7 +162,8 @@ to change is noted per gap.
    honoured by `create_agent` (the loader passes its own id as `parent_id`).
    No scenario needs deeper nesting today.
 
-3. **An id-less entry is not idempotent.** Skip-by-id is the ENTIRE idempotency mechanism, so an
+3. **An id-less entry is not idempotent.** Skip-by-id
+   (`static_loader/tools.py:100-102`) is the ENTIRE idempotency mechanism, so an
    entry with no `id` mints a fresh `<bundle>_<hex6>` on every boot — including
    the hydrator's own explicit re-boot, which is why a single hydration of such
    a config already produces two. PC-1 refuses the entry and PC-4 catches the

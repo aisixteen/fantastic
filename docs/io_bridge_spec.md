@@ -1,7 +1,5 @@
 # io_bridge — Sealed Edges & the Channel Model (current state)
 
-> Historical: the Python kernel and its `python/` tree were removed (#822); the Python file paths, test names and commands named below describe the code as it was and no longer exist. The design and wire contracts stay as the record.
-
 Branch `kernel_auth` · greenfield (no back-compat, single author).
 
 This is the **state-of-the-IO-layer** doc: what shipped in the io_bridge collapse,
@@ -31,7 +29,7 @@ by default, open consciously (the denial is the locked door, not a bug).
 
 ### 2.1 The `io_bridge` base — a pure shared library (NOT an agent)
 
-`bundled_agents/io/io_bridge/` — `fantastic-io-bridge`, deps `[]`, **no entry
+The `io_bridge` base — no deps, **no entry
 point, never instantiated**. The merge of the former `io_core` (channel model + rule
 registries) and `bridge_core` (transport-agnostic engine) into ONE shared library
 that every derivation IMPORTS. (An earlier iteration registered it as a reflectable
@@ -40,28 +38,27 @@ promoting a library to an agent just to serve a readme was a category error. Dis
 is now handled by each derivation's OWN short readme + the denial's inline `hint`; the
 `see` field is empty and the keystone-agent boot/seed machinery is gone.)
 
-Package layout (`src/io_bridge/`):
+Package contents:
 
-- `tools.py` — the base agent: `make_verbs(build_transport=_memory.build_transport,
-  sentence=SENTENCE, reflect_fields=_memory.reflect_fields, default_kind="memory")`
+- **Base agent:** `make_verbs(build_transport=memory, default_kind="memory")`
   + handler/on_delete delegating to the engine. The canonical fully-usable case is
   two `Kernel` instances in one process bridged over `memory`.
-- `_engine.py` — the transport-agnostic engine (was `bridge_core/core.py`):
+- **Engine** — the transport-agnostic engine (was bridge_core's core):
   `_BridgeState`, `_read_loop`, `boot`, `_teardown`, `on_delete`, the 6 verbs,
   `make_verbs`, `dispatch`, the shared `_bridges` registry, AND the unified choke
   point (§2.3).
-- `_transport.py` — `_BaseTransport` contract, `ConnectionClosed`,
+- **Transport contract** — `_BaseTransport`, `ConnectionClosed`,
   `MemoryTransport.pair()` (the in-process loopback / test backbone).
-- `_memory.py` — the `memory` transport's `build_transport` + `reflect_fields`
+- **Memory transport** — the `memory` transport's `build_transport` + `reflect_fields`
   (memory is a first-class build kind, not the old `_test_transport_inject` bypass;
   the injection slot is kept for tests that seat a specific pre-paired half).
-- `channel.py` — `Channel(direction, modality, transport, rule, extractor)`,
+- **Channel model** — `Channel(direction, modality, transport, rule, extractor)`,
   `CredentialExtractor` ABC, `EnvelopeExtractor` (message modality).
-- `_base.py` — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` ABCs,
+- **Decision surface** — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` ABCs,
   `parse_spec`/`construct`/`describe`.
-- `ingress_rules/` — `allow_all`, `deny_inbound`, `password` + `resolve_ingress`
+- **Ingress rules** — `allow_all`, `deny_inbound`, `password` + `resolve_ingress`
   (absent ⇒ `DenyInbound`; unknown ⇒ `ValueError`).
-- `egress_rules/` — `silent`, `password` + `resolve_egress` (absent ⇒ `Silent`).
+- **Egress rules** — `silent`, `password` + `resolve_egress` (absent ⇒ `Silent`).
 - `readme.md` — **THE KEYSTONE**: the trust-domain model, G1/G2, the five-fact
   channel, the rule table, the discovery-through-denial recipe, and it names the
   shipped derivations.
@@ -94,7 +91,7 @@ seam that the inbound faces bind through.
 
 ### 2.3 The unified choke point — `gate_inbound` / `stamp_egress`
 
-`_engine.py` ships two shared helpers that BOTH the engine read-loop and the web
+The engine ships two shared helpers that BOTH the engine read-loop and the web
 inbound legs call, collapsing the two formerly near-identical gate implementations
 into one extract+authorize path:
 
@@ -131,7 +128,7 @@ The extractor varies by **modality**, not by transport:
 ### 2.5 Deny-all by default (the flip)
 
 `resolve_ingress(record)` returns `DenyInbound()` when the record carries no
-`ingress_rule`/`auth` (`io_bridge/ingress_rules/__init__.py`). Egress default stays
+`ingress_rule`/`auth`. Egress default stays
 `Silent`. So **securing a leg happens by NOT setting a rule** — the seal is the
 default; opening is the conscious, explicit step. The open interior is unaffected:
 `kernel.send` between in-process agents never resolves a rule. `DenyInbound` denies
@@ -167,11 +164,11 @@ The `see` field is **empty** (the keystone-agent boot/seed machinery was reverte
 promoting a library to an agent just to serve a readme was a category error); the
 denial's `hint` carries the inline open recipe.
 
-### 2.7 main.py — the `_build_kernel` seam
+### 2.7 Boot — the `build_kernel` seam
 
-`main.py` stays single-kernel. The structural change is a carved seam:
-`_build_kernel(root_dir=Path('.fantastic')) -> Kernel` constructs + hydrates ONE
-kernel. `main_dispatch` calls it once today; a future kernel-LIST launcher would call
+Boot stays single-kernel. The structural change is a carved seam:
+`build_kernel(root_dir=.fantastic) -> Kernel` constructs + hydrates ONE
+kernel. The boot entry calls it once today; a future kernel-LIST launcher would call
 it per root and bridge the kernels IN-PROCESS via io_bridge's now-first-class memory
 transport (each seats a `MemoryTransport.pair()` half on an io_bridge agent). The
 list is **not** built now; two-kernels-in-one-process is exercised in integration
@@ -242,7 +239,7 @@ The following is decided-later and is **not** built; do not treat it as present:
   as *planned*.
 - **The `/file/` octet concern (mostly SHIPPED — only the capability-URL tier is
   deferred).** The `web` host's octet route `/{agent_id}/file/{path}`
-  (`bundled_agents/web/host/src/web/app.py`) is **`read_stream`-only and GATED by the
+  is **`read_stream`-only and GATED by the
   served agent's own seal**: it pipes the file chunk-by-chunk over the served agent's
   `read_stream` (the SOURCE verb), so a **sealed `file_bridge` denies → 404** — the
   allowance IS that agent's existing ingress gate (reused, no new mechanism), path
@@ -256,15 +253,3 @@ These two are jointly "http_file," to be revisited as one later decision. Other
 out-of-scope-for-now items: verb-level elevation/privileged-verb policy, browser PoP for the message channel, and the
 existing-project migration script — all tracked in the historical blueprint, none on
 this doc's current-state critical path.
-
----
-
-## 5. Key paths
-
-- Base: `bundled_agents/io/io_bridge/src/io_bridge/`
-  (`tools.py`, `_engine.py`, `_transport.py`, `_memory.py`, `channel.py`, `_base.py`,
-  `ingress_rules/`, `egress_rules/`, `readme.md`).
-- Derivations: `bundled_agents/io/{ws_bridge,relay_connector}/`,
-  `bundled_agents/web/{web_ws,web_rest}/`.
-- Render-only host (unchanged): `bundled_agents/web/host/`.
-- Boot seam: `main.py` (`_build_kernel`).
