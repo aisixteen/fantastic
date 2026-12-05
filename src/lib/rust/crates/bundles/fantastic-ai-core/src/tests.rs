@@ -1225,11 +1225,21 @@ async fn send_reply_carries_the_stored_row() {
 /// not overlap any other. It takes this lock and restores what it found.
 static SEND_TIMEOUT_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
+/// override (every site that sets the env calls this first).
+fn shell_send_timeout() -> Option<&'static str> {
+    static SHELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SHELL
+        .get_or_init(|| std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok())
+        .as_deref()
+}
+
 /// Holds the process-wide send ceiling at `secs` and restores what it found.
 struct Ceiling(Option<String>);
 
 impl Ceiling {
     fn set(secs: &str) -> Self {
+        shell_send_timeout();
         let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
         std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", secs);
         Self(prev)
@@ -1253,6 +1263,7 @@ impl Drop for Ceiling {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
     let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    shell_send_timeout();
     let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
     std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
     let tmp = TempDir::new().unwrap();

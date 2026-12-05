@@ -14,7 +14,9 @@
 //! folder appears. After every batch of events, and after every re-arm, the
 //! pending paths are checked on disk, so an `added` is reported even when the
 //! OS did not deliver the create event (inotify does not replay the events of a
-//! folder that is created before its watch is in place).
+//! folder that is created before its watch is in place). FSEvents starts
+//! delivering a moment after its stream is created, so on macOS a write made the
+//! instant a watch is (re-)armed can be missed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
