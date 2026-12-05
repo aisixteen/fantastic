@@ -99,7 +99,10 @@ async fn main() {
             .await.remove(0).result;
         println!("  create_agent {id} → ok={}", r["ok"]);
     }
-    assert_or_die(kernel.exists("alpha"), "alpha in kernel.agents");
+    assert_or_die(
+        kernel.exists("alpha"),
+        "alpha in kernel.agents",
+    );
     assert_or_die(
         !cwd.join(".fantastic").exists(),
         "STILL no .fantastic/ dir on disk after 3 creates",
@@ -140,33 +143,30 @@ async fn main() {
     assert_or_die(snapshot == snapshot2, "round-trip byte-identical");
 
     banner("Step 6: mutate the restored kernel + show the snapshot diff");
-    let _ = fantastic_kernel::test_support::send_settled(
-        &kernel2,
-        vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(&kernel2, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type":"update_agent","id":"alpha","note":"tutor pipeline"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
-    let _ = fantastic_kernel::test_support::send_settled(
-        &kernel2,
-        vec![Item::new(
+        )])
+        .await
+        .remove(0)
+        .result;
+    let _ = fantastic_kernel::test_support::send_settled(&kernel2, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type":"delete_agent","id":"gamma"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     let snapshot3 = kernel2.save_json();
     let pretty: Value = serde_json::from_str(&snapshot3).unwrap();
     println!("  post-mutation snapshot:");
     for line in serde_json::to_string_pretty(&pretty).unwrap().lines() {
         println!("    {line}");
     }
-    assert_or_die(!kernel2.exists("gamma"), "gamma deleted");
+    assert_or_die(
+        !kernel2.exists("gamma"),
+        "gamma deleted",
+    );
     assert_or_die(snapshot3.contains("tutor pipeline"), "note field on alpha");
     assert_or_die(
         !cwd.join(".fantastic").exists(),

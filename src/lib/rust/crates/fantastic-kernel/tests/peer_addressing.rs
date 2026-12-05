@@ -101,15 +101,10 @@ fn connect(k: &Arc<Kernel>, calls: &Calls, reply: Option<Value>) -> Arc<PeerRout
 async fn send(k: &Arc<Kernel>, target: &str, payload: Value, as_: Option<&str>) -> Outcome {
     let item = vec![Item::new(AgentId::from(target), payload)];
     match as_ {
-        None => fantastic_kernel::test_support::send_settled(k, item)
+        None => fantastic_kernel::test_support::send_settled(k, item).await.remove(0),
+        Some(s) => fantastic_kernel::test_support::as_agent(AgentId::from(s), fantastic_kernel::test_support::send_settled(k, item))
             .await
             .remove(0),
-        Some(s) => fantastic_kernel::test_support::as_agent(
-            AgentId::from(s),
-            fantastic_kernel::test_support::send_settled(k, item),
-        )
-        .await
-        .remove(0),
     }
 }
 
@@ -172,11 +167,7 @@ async fn an_agent_needs_the_qualified_target_in_its_can() {
     assert_eq!(calls.lock().unwrap().len(), 2);
     // a verb the grant does not name is refused at egress too
     let denied = send(&k, &canvas, json!({"type": "clear"}), Some("named")).await;
-    assert_eq!(
-        denied.result["reason"], "unknown_agent",
-        "{:?}",
-        denied.result
-    );
+    assert_eq!(denied.result["reason"], "unknown_agent", "{:?}", denied.result);
 }
 
 #[tokio::test]
@@ -523,11 +514,7 @@ async fn verb_docs_of_an_unknown_guid_or_own_guid() {
         None,
     )
     .await;
-    assert!(
-        own.result["verbs"].get("create_agent").is_some(),
-        "{:?}",
-        own.result
-    );
+    assert!(own.result["verbs"].get("create_agent").is_some(), "{:?}", own.result);
     assert!(calls.lock().unwrap().is_empty());
 }
 
@@ -556,10 +543,7 @@ async fn verb_docs_part_picks_text_schemas_or_both() {
     assert!(text["verbs"].get("ps").is_some(), "{text}");
     assert!(text.get("schemas").is_none(), "{text}");
     let all = send(&k, "kernel", ask(None), None).await.result;
-    assert!(
-        all["verbs"].get("ps").is_some() && all["schemas"].get("ps").is_some(),
-        "{all}"
-    );
+    assert!(all["verbs"].get("ps").is_some() && all["schemas"].get("ps").is_some(), "{all}");
     let bad = send(&k, "kernel", ask(Some("most")), None).await.result;
     assert_eq!(bad["reason"], json!("bad_arg"), "{bad}");
 }
@@ -581,19 +565,14 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
             "required": ["x"]}}})),
     );
     let target = format!("{PAGE}|view_root");
-    assert!(fantastic_kernel::typing::needs_remote_schema(
-        &k, &target, "place"
-    ));
+    assert!(fantastic_kernel::typing::needs_remote_schema(&k, &target, "place"));
     // the ask is a call to the peer (#795): its answer comes to the continuation
     let (tx, rx) = tokio::sync::oneshot::channel();
     fantastic_kernel::typing::remote_schema(&k, &target, "place", move |schema| async move {
         let _ = tx.send(schema);
     })
     .await;
-    let schema = rx
-        .await
-        .expect("the peer answered")
-        .expect("the peer declares place");
+    let schema = rx.await.expect("the peer answered").expect("the peer declares place");
     let mut payload = json!({"type": "place", "x": "100", "kind": "007"})
         .as_object()
         .cloned()
@@ -608,12 +587,8 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
             json!({"type": "reflect", "verb": "place", "part": "schema"})
         )]
     );
-    let mut wrong = json!({"type": "place", "x": "far"})
-        .as_object()
-        .cloned()
-        .unwrap();
-    let refused =
-        fantastic_kernel::typing::payload(&k, &target, &mut wrong, Some(&schema)).unwrap_err();
+    let mut wrong = json!({"type": "place", "x": "far"}).as_object().cloned().unwrap();
+    let refused = fantastic_kernel::typing::payload(&k, &target, &mut wrong, Some(&schema)).unwrap_err();
     assert_eq!(refused["arg"], json!("x"), "{refused}");
 }
 
@@ -633,14 +608,9 @@ async fn a_schema_ask_the_peer_drops_ends_with_no_schema() {
     );
     k.register_peer(PAGE, &dropped);
     let (tx, rx) = tokio::sync::oneshot::channel();
-    fantastic_kernel::typing::remote_schema(
-        &k,
-        &format!("{PAGE}|view_root"),
-        "place",
-        move |schema| async move {
-            let _ = tx.send(schema);
-        },
-    )
+    fantastic_kernel::typing::remote_schema(&k, &format!("{PAGE}|view_root"), "place", move |schema| async move {
+        let _ = tx.send(schema);
+    })
     .await;
     assert_eq!(rx.await.expect("the continuation ran"), None);
 }
@@ -666,13 +636,7 @@ async fn a_peer_call_settles_from_its_later_answer() {
     k.register_peer(PAGE, &r);
     let k2 = Arc::clone(&k);
     let call = tokio::spawn(async move {
-        send(
-            &k2,
-            &format!("{PAGE}|canvas"),
-            json!({"type": "around"}),
-            None,
-        )
-        .await
+        send(&k2, &format!("{PAGE}|canvas"), json!({"type": "around"}), None).await
     });
     let answer = loop {
         if let Some(a) = held.lock().unwrap().clone() {
@@ -680,28 +644,15 @@ async fn a_peer_call_settles_from_its_later_answer() {
         }
         tokio::task::yield_now().await;
     };
-    assert!(
-        !call.is_finished(),
-        "the call settled before the peer answered"
-    );
+    assert!(!call.is_finished(), "the call settled before the peer answered");
     assert!(answer.is_open());
-    assert!(answer.answer(
-        (json!({"key": "v", "ok": 1}), None),
-        vec!["key".to_string()]
-    ));
+    assert!(answer.answer((json!({"key": "v", "ok": 1}), None), vec!["key".to_string()]));
     let out = tokio::time::timeout(std::time::Duration::from_secs(3), call)
         .await
         .expect("settles")
         .unwrap();
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     assert_eq!(out.result, json!({"key": "v", "ok": 1}));
-    assert_eq!(
-        out.secret,
-        vec!["key".to_string()],
-        "the reply's marks ride the settle"
-    );
-    assert!(
-        !answer.answer((json!({"late": true}), None), Vec::new()),
-        "a second answer was taken"
-    );
+    assert_eq!(out.secret, vec!["key".to_string()], "the reply's marks ride the settle");
+    assert!(!answer.answer((json!({"late": true}), None), Vec::new()), "a second answer was taken");
 }

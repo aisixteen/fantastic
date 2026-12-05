@@ -203,12 +203,11 @@ async fn on_cancel_runs_as_the_agent_on_the_deadline_path() {
     let kernel = mk(&log);
     let gc = grandchild(&kernel).await;
     let mut inbox = kernel.ensure_inbox(&gc);
-    let out = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(gc.clone(), json!({"type": "slow"})).with_timeout(0.2)],
-    )
-    .await
-    .remove(0);
+    let out = crate::test_support::send_settled(&kernel, vec![
+            Item::new(gc.clone(), json!({"type": "slow"})).with_timeout(0.2)
+        ])
+        .await
+        .remove(0);
     assert_eq!(out.status.as_str(), "timed_out", "{:?}", out.result);
     assert_eq!(
         *log.lock().unwrap(),

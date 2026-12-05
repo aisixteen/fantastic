@@ -46,7 +46,9 @@ impl KernelState {
     /// Empty snapshot. Mostly useful for
     /// tests and for constructing a kernel from no prior state.
     pub fn empty() -> Self {
-        Self { agents: Vec::new() }
+        Self {
+            agents: Vec::new(),
+        }
     }
 
     /// Return the root agent record (the entry whose `parent_id`

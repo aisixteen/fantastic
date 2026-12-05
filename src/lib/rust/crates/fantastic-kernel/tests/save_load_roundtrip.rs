@@ -168,7 +168,10 @@ async fn load_weak_loads_unknown_handler_modules() {
 
     assert!(kernel.exists("kernel_state"));
     assert!(kernel.exists("alive"));
-    assert!(!kernel.exists("ghost"), "ghost dropped — bundle unknown");
+    assert!(
+        !kernel.exists("ghost"),
+        "ghost dropped — bundle unknown"
+    );
 }
 
 #[tokio::test]
@@ -241,16 +244,13 @@ async fn persist_merge_preserves_extra_fields_on_disk() {
     .unwrap();
 
     // Update something else via the kernel — should merge, not overwrite.
-    let _ = fantastic_kernel::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type":"update_agent","id":"merge_test","port":9090}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     kernel.flush_records().await;
 
     let after: Map<String, Value> =

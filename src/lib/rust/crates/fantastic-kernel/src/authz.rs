@@ -30,8 +30,8 @@
 
 mod line;
 pub use line::{parse_can, Level, Line, Target, What};
-pub(crate) mod glue;
 pub(crate) mod solver;
+pub(crate) mod glue;
 
 #[cfg(test)]
 mod tests;

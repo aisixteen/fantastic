@@ -286,10 +286,7 @@ impl Ledger {
         if let Some(row) = g.rows.get_mut(&execution_id) {
             outcome.attempts = row.attempts.max(1);
             row.outcome = Some(outcome.clone());
-            joiners = std::mem::take(&mut row.joiners)
-                .into_iter()
-                .map(|(_, j)| j)
-                .collect();
+            joiners = std::mem::take(&mut row.joiners).into_iter().map(|(_, j)| j).collect();
         }
         (outcome, joiners)
     }
@@ -298,11 +295,7 @@ impl Ledger {
     /// [`Self::unjoin`] takes it back with. `Err` hands `deliver` back with the
     /// recorded outcome when the execution already settled, or with `None` when it
     /// is gone from the ring.
-    pub(crate) fn join(
-        &self,
-        execution_id: i64,
-        deliver: Joined,
-    ) -> Result<u64, (Joined, Option<Box<Outcome>>)> {
+    pub(crate) fn join(&self, execution_id: i64, deliver: Joined) -> Result<u64, (Joined, Option<Box<Outcome>>)> {
         let mut g = self.inner.lock().expect("ledger poisoned");
         g.joiner_seq += 1;
         let token = g.joiner_seq;

@@ -130,10 +130,7 @@ pub async fn persist_blob(
         // Carry the provider's own machine fields through — a gate denial on the
         // store must not be relabelled, and python copies each only when truthy.
         for k in ["reason", "hint"] {
-            if let Some(v) = reply
-                .get(k)
-                .filter(|v| !v.is_null() && v.as_str() != Some(""))
-            {
+            if let Some(v) = reply.get(k).filter(|v| !v.is_null() && v.as_str() != Some("")) {
                 out[k] = v.clone();
             }
         }
@@ -231,10 +228,7 @@ pub async fn load_blob(
             ),
             "reason": "unauthorized",
         });
-        if let Some(h) = last
-            .get("hint")
-            .filter(|v| !v.is_null() && v.as_str() != Some(""))
-        {
+        if let Some(h) = last.get("hint").filter(|v| !v.is_null() && v.as_str() != Some("")) {
             out["hint"] = h.clone();
         }
         return Ok(out);

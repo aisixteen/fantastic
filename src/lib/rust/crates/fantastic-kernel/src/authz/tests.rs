@@ -48,22 +48,13 @@ fn parent_key_is_call_level_only() {
 fn call_star_gives_no_update_create_or_delete() {
     let k = v9();
     set_can(&k, "t1_tasks", json!({"kernel_state": {"call": ["*"]}}));
-    for verb in [
-        "create_agent",
-        "update_agent",
-        "delete_agent",
-        "kernel_stop",
-        "watch",
-    ] {
+    for verb in ["create_agent", "update_agent", "delete_agent", "kernel_stop", "watch"] {
         assert!(ok(&k, "t1_tasks", &call(verb), "kernel_state"), "{verb}");
     }
     // `call *` is calling only: no level above it, anywhere on the root's tree
     for target in ["kernel_state", "user", "t1_exec"] {
         assert!(!ok(&k, "t1_tasks", &upd("description"), target), "{target}");
-        assert!(
-            !ok(&k, "t1_tasks", &crt("worker", "x_1"), target),
-            "{target}"
-        );
+        assert!(!ok(&k, "t1_tasks", &crt("worker", "x_1"), target), "{target}");
         assert!(!ok(&k, "t1_tasks", &Act::Delete, target), "{target}");
     }
 }
@@ -71,11 +62,7 @@ fn call_star_gives_no_update_create_or_delete() {
 #[test]
 fn per_verb_list_grants_exactly_those() {
     let k = v9();
-    set_can(
-        &k,
-        "t1_tasks",
-        json!({"t1_exec": {"call": ["read", "send"]}}),
-    );
+    set_can(&k, "t1_tasks", json!({"t1_exec": {"call": ["read", "send"]}}));
     assert!(ok(&k, "t1_tasks", &call("read"), "t1_exec"));
     assert!(ok(&k, "t1_tasks", &call("send"), "t1_exec"));
     assert!(!ok(&k, "t1_tasks", &call("write"), "t1_exec"));
@@ -86,13 +73,7 @@ fn per_verb_list_grants_exactly_those() {
 fn removed_tokens_match_nothing() {
     // `$self`, `$subtree` and every other `$` key but `$parent` are refused at the
     // write: no line can carry them
-    for key in [
-        "$loader",
-        "$children",
-        "$subtree:worker",
-        "$self",
-        "$subtree",
-    ] {
+    for key in ["$loader", "$children", "$subtree:worker", "$self", "$subtree"] {
         let v = json!({ key: {"call": ["*"]} });
         assert!(parse_can(&v).is_err(), "{key}");
     }
@@ -491,12 +472,7 @@ fn a_create_line_gives_nothing_on_its_own_target() {
         assert!(!ok(&k, "canvas_ws", &upd(field), "canvas_root"), "{field}");
     }
     assert!(!ok(&k, "canvas_ws", &Act::Delete, "canvas_root"));
-    assert!(!k.cedar_all(
-        &aid("canvas_ws"),
-        Slot::Verb,
-        &aid("canvas_root"),
-        Basis::Whole
-    ));
+    assert!(!k.cedar_all(&aid("canvas_ws"), Slot::Verb, &aid("canvas_root"), Basis::Whole));
     // below it, the line reaches
     assert!(ok(&k, "canvas_ws", &call("send"), "chat_a"));
 }
@@ -690,12 +666,7 @@ fn the_wide_set_holds_only_tree_wide_lines() {
     // a create line selecting some bundles (who `*`): written, not wide
     assert!(k.cedar_written(&aid("canvas_garage"), &call("complete"), &aid("prov_1")));
     assert!(!wide("canvas_garage", &call("complete"), "prov_1"));
-    assert!(!k.cedar_all(
-        &aid("canvas_garage"),
-        Slot::Verb,
-        &aid("prov_1"),
-        Basis::Wide
-    ));
+    assert!(!k.cedar_all(&aid("canvas_garage"), Slot::Verb, &aid("prov_1"), Basis::Wide));
     // a call line on a literal id is wide, for its verbs only
     assert!(wide("chat_a", &call("append"), "memory"));
     assert!(!wide("chat_a", &call("write"), "memory"));
@@ -706,14 +677,10 @@ fn the_wide_set_holds_only_tree_wide_lines() {
     assert!(k.cedar_all(&aid("canvas_ws"), Slot::Verb, &aid("prov_1"), Basis::Wide));
     assert!(!wide("canvas_ws", &call("send"), "canvas_root"));
     // a `*` bundle key is wide for the `*` bundle's freed fields only
-    set_can(
-        &k,
-        "github",
-        json!({"canvas_root": {"create": {"who": ["*"], "what": {
-            "*": {"description": "*"},
-            "chat": {"model": "*"},
-        }}}}),
-    );
+    set_can(&k, "github", json!({"canvas_root": {"create": {"who": ["*"], "what": {
+        "*": {"description": "*"},
+        "chat": {"model": "*"},
+    }}}}));
     assert!(wide("github", &call("send"), "chat_a"));
     assert!(wide("github", &upd("description"), "chat_a"));
     assert!(!wide("github", &upd("model"), "chat_a"));
@@ -944,10 +911,7 @@ fn held_candidates_are_cached_per_caller_and_rebuilt_on_a_can_change() {
     let k = v9();
     let first = k.candidates_for(&aid("canvas_ws"));
     let again = k.candidates_for(&aid("canvas_ws"));
-    assert!(
-        std::sync::Arc::ptr_eq(&first, &again),
-        "unchanged: the same candidates"
-    );
+    assert!(std::sync::Arc::ptr_eq(&first, &again), "unchanged: the same candidates");
     // another caller's cache is its own
     let other = k.candidates_for(&aid("chat_a"));
     assert!(!std::sync::Arc::ptr_eq(&first, &other));
@@ -955,10 +919,7 @@ fn held_candidates_are_cached_per_caller_and_rebuilt_on_a_can_change() {
     assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
     set_can(&k, "canvas_ws", json!({"credentials": {"call": ["get"]}}));
     let mine = k.candidates_for(&aid("canvas_ws"));
-    assert!(
-        !std::sync::Arc::ptr_eq(&first, &mine),
-        "its own can changed"
-    );
+    assert!(!std::sync::Arc::ptr_eq(&first, &mine), "its own can changed");
     assert!(mine.verbs.contains("get"));
     // `web` caps it: its tree does not hold `credentials`, and it holds no line there
     assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
@@ -968,33 +929,16 @@ fn held_candidates_are_cached_per_caller_and_rebuilt_on_a_can_change() {
         .get(&aid("canvas_ws"))
         .and_then(|a| a.parent_id.clone())
         .expect("canvas_ws has a parent");
-    set_can(
-        &k,
-        parent.as_str(),
-        json!({"credentials": {"call": ["get", "list_refs"]}}),
-    );
+    set_can(&k, parent.as_str(), json!({"credentials": {"call": ["get", "list_refs"]}}));
     let capped = k.candidates_for(&aid("canvas_ws"));
-    assert!(
-        !std::sync::Arc::ptr_eq(&mine, &capped),
-        "an ancestor's can changed"
-    );
+    assert!(!std::sync::Arc::ptr_eq(&mine, &capped), "an ancestor's can changed");
     assert!(capped.verbs.contains("list_refs"));
     assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Call);
     // a register clears every cached set
     let before = k.candidates_for(&aid("chat_a"));
-    let extra = Agent::new(
-        aid("extra_1"),
-        Some("x.tools".into()),
-        Some(aid("canvas_root")),
-        Map::new(),
-        std::path::PathBuf::from("/tmp/extra_1"),
-        false,
-    );
+    let extra = Agent::new(aid("extra_1"), Some("x.tools".into()), Some(aid("canvas_root")), Map::new(), std::path::PathBuf::from("/tmp/extra_1"), false);
     k.register(extra);
-    assert!(!std::sync::Arc::ptr_eq(
-        &before,
-        &k.candidates_for(&aid("chat_a"))
-    ));
+    assert!(!std::sync::Arc::ptr_eq(&before, &k.candidates_for(&aid("chat_a"))));
     // every answer equals a fresh, uncached build
     let ids = k.agent_ids();
     for p in &ids {
@@ -1043,8 +987,5 @@ fn held_on_a_missing_or_remote_id_does_not_panic() {
 fn the_structure_fields_are_the_forbidden_ones() {
     let generic = solver::generic();
     let listed = solver::STRUCTURE.map(|f| format!("\"{f}\"")).join(",");
-    assert!(
-        generic.contains(&format!("[{listed}].contains(context.field)")),
-        "{generic}"
-    );
+    assert!(generic.contains(&format!("[{listed}].contains(context.field)")), "{generic}");
 }

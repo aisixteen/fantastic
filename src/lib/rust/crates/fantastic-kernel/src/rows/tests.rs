@@ -128,9 +128,7 @@ async fn a_dropped_tail_is_pruned() {
 async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
     let s = RowStore::new();
     let mut tail = s.subscribe(0);
-    let ids: Vec<i64> = (0..5)
-        .map(|_| s.put(&aid("probe"), row("call")).unwrap().0)
-        .collect();
+    let ids: Vec<i64> = (0..5).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
     for id in &ids {
         s.remove(*id);
     }

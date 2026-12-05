@@ -134,9 +134,7 @@ impl RowStore {
         // A DROPPED TAIL LEAVES A DEAD SENDER. Python removes the queue in the
         // generator's `finally`; here the receiver's drop closes the channel and
         // the next append prunes it.
-        inner
-            .tails
-            .retain(|tx| tx.send((rid, stored.clone())).is_ok());
+        inner.tails.retain(|tx| tx.send((rid, stored.clone())).is_ok());
         inner.rows.insert(rid, stored);
         Ok((rid, bound))
     }

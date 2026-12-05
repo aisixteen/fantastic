@@ -138,13 +138,10 @@ impl Handler for Rcv {
                 let to = AgentId::from(p["to"].as_str().unwrap_or(""));
                 let seen = Arc::clone(&self.seen);
                 let ack = kernel
-                    .call(
-                        Item::new(to, json!({"type": "work"})),
-                        move |o| async move {
-                            let me = crate::send::current_sender().map(|s| s.0);
-                            seen.thens.lock().unwrap().push((me, o));
-                        },
-                    )
+                    .call(Item::new(to, json!({"type": "work"})), move |o| async move {
+                        let me = crate::send::current_sender().map(|s| s.0);
+                        seen.thens.lock().unwrap().push((me, o));
+                    })
                     .await;
                 ack.to_value()
             }
@@ -153,14 +150,10 @@ impl Handler for Rcv {
                 let seen = Arc::clone(&self.seen);
                 let asker = crate::Asker::current().expect("a dispatch has an asker");
                 let ack = kernel
-                    .call_for(
-                        &asker,
-                        Item::new(to, json!({"type": "work"})),
-                        move |o| async move {
-                            let me = crate::send::current_sender().map(|s| s.0);
-                            seen.thens.lock().unwrap().push((me, o));
-                        },
-                    )
+                    .call_for(&asker, Item::new(to, json!({"type": "work"})), move |o| async move {
+                        let me = crate::send::current_sender().map(|s| s.0);
+                        seen.thens.lock().unwrap().push((me, o));
+                    })
                     .await;
                 ack.to_value()
             }
@@ -210,9 +203,7 @@ fn delivered_rows(kernel: &Arc<Kernel>, pid: i64) -> Vec<crate::rows::Row> {
         .rows
         .all()
         .into_iter()
-        .filter(|r| {
-            r.get("kind") == Some(&json!("delivered")) && r.get("parent") == Some(&json!(pid))
-        })
+        .filter(|r| r.get("kind") == Some(&json!("delivered")) && r.get("parent") == Some(&json!(pid)))
         .collect()
 }
 
@@ -258,9 +249,7 @@ async fn a_call_returns_its_ack_before_the_handler_runs() {
     assert!(settles(&k, pid).is_empty(), "no settle row yet");
     // the call row is written at launch, and the execution is in `ps`
     assert!(
-        k.rows
-            .get_one(pid)
-            .is_some_and(|r| r["kind"] == json!("call")),
+        k.rows.get_one(pid).is_some_and(|r| r["kind"] == json!("call")),
         "the call row is written with the ack"
     );
     assert!(k.tasks.contains(&TaskId(pid)) || until(|| k.tasks.contains(&TaskId(pid))).await);
@@ -281,16 +270,10 @@ async fn a_settle_is_delivered_to_reply_to_once() {
     agent(&k, "b", Value::Null).await;
     agent(&k, "c", Value::Null).await;
     // the default: the caller receives it
-    let pid = send_settled(
-        &k,
-        vec![Item::new(
-            AgentId::from("a"),
-            json!({"type": "ask", "to": "b"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result["pid"]
+    let pid = send_settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask", "to": "b"}))])
+        .await
+        .remove(0)
+        .result["pid"]
         .as_i64()
         .expect("a's call to b has a pid");
     assert!(until(|| !seen.replies().is_empty()).await);
@@ -298,11 +281,7 @@ async fn a_settle_is_delivered_to_reply_to_once() {
     assert_eq!(replies.len(), 1, "delivered once: {replies:?}");
     let (to, payload, ran_as) = &replies[0];
     assert_eq!(to, "a");
-    assert_eq!(
-        ran_as.as_deref(),
-        Some("a"),
-        "the receiver's handler runs as itself"
-    );
+    assert_eq!(ran_as.as_deref(), Some("a"), "the receiver's handler runs as itself");
     assert_eq!(payload["re"], json!(pid));
     assert_eq!(payload["target"], json!("b"));
     assert_eq!(payload["verb"], json!("work"));
@@ -311,11 +290,7 @@ async fn a_settle_is_delivered_to_reply_to_once() {
     let rows = settles(&k, pid);
     assert_eq!(rows.len(), 1);
     assert!(until(|| delivered_rows(&k, pid).len() == 1).await);
-    assert_eq!(
-        delivered_rows(&k, pid)[0]["settle"],
-        rows[0]["id"],
-        "it names the settle row"
-    );
+    assert_eq!(delivered_rows(&k, pid)[0]["settle"], rows[0]["id"], "it names the settle row");
     assert!(!rows[0].contains_key("delivered"));
     assert_eq!(
         k.rows.get_one(pid).unwrap()["reply_to"],
@@ -326,16 +301,13 @@ async fn a_settle_is_delivered_to_reply_to_once() {
     // named: another agent receives it, the caller does not
     let pid = send_settled(
         &k,
-        vec![Item::new(
-            AgentId::from("a"),
-            json!({"type": "ask", "to": "b", "reply_to": "c"}),
-        )],
+        vec![Item::new(AgentId::from("a"), json!({"type": "ask", "to": "b", "reply_to": "c"}))],
     )
     .await
     .remove(0)
     .result["pid"]
-        .as_i64()
-        .unwrap();
+    .as_i64()
+    .unwrap();
     assert!(until(|| seen.replies().len() == 2).await);
     let (to, payload, _) = seen.replies()[1].clone();
     assert_eq!(to, "c");
@@ -352,36 +324,23 @@ async fn reply_to_null_writes_only_the_row() {
     agent(&k, "b", Value::Null).await;
     let pid = send_settled(
         &k,
-        vec![Item::new(
-            AgentId::from("a"),
-            json!({"type": "ask", "to": "b", "reply_to": ""}),
-        )],
+        vec![Item::new(AgentId::from("a"), json!({"type": "ask", "to": "b", "reply_to": ""}))],
     )
     .await
     .remove(0)
     .result["pid"]
-        .as_i64()
-        .unwrap();
+    .as_i64()
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(
-        seen.replies().is_empty(),
-        "nobody is told: {:?}",
-        seen.replies()
-    );
+    assert!(seen.replies().is_empty(), "nobody is told: {:?}", seen.replies());
     let rows = settles(&k, pid);
     assert_eq!(rows.len(), 1, "the settle row is written");
-    assert!(
-        delivered_rows(&k, pid).is_empty(),
-        "nothing is owed, nothing is appended"
-    );
+    assert!(delivered_rows(&k, pid).is_empty(), "nothing is owed, nothing is appended");
     assert_eq!(k.rows.get_one(pid).unwrap()["reply_to"], Value::Null);
     // the operator, too, gets the row only
-    let out = send_settled(
-        &k,
-        vec![Item::new(AgentId::from("b"), json!({"type": "work"}))],
-    )
-    .await
-    .remove(0);
+    let out = send_settled(&k, vec![Item::new(AgentId::from("b"), json!({"type": "work"}))])
+        .await
+        .remove(0);
     assert_eq!(out.status, Status::Completed);
     assert!(seen.replies().is_empty());
 }
@@ -409,10 +368,7 @@ async fn a_timed_out_call_delivers_its_dead_letter() {
     assert_eq!(replies[0].1["status"], json!("timed_out"));
     assert_eq!(replies[0].1["re"], json!(ack.pid.unwrap().0));
     assert!(
-        replies[0].1["result"]["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("timeout"),
+        replies[0].1["result"]["error"].as_str().unwrap_or("").contains("timeout"),
         "{:?}",
         replies[0].1
     );
@@ -439,9 +395,7 @@ async fn a_joiner_gets_the_same_pid_and_the_settle() {
     assert_eq!(acks[0].pid, acks[1].pid, "the joiner acks the same pid");
     assert!(until(|| outs.lock().unwrap().len() == 2).await);
     let outs = outs.lock().unwrap().clone();
-    assert!(outs
-        .iter()
-        .all(|o| o.status == Status::Completed && o.pid == acks[0].pid));
+    assert!(outs.iter().all(|o| o.status == Status::Completed && o.pid == acks[0].pid));
     assert_eq!(outs[0].result, outs[1].result);
     assert_eq!(seen.runs(), 1, "one execution");
     // a third call of the settled name: the recorded outcome, nothing runs
@@ -475,17 +429,11 @@ async fn a_deferred_settle_settles_later() {
     assert_eq!(d.pid(), pid);
     // the handler returned; the execution is still open — in `ps`, not settled
     tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(
-        got.lock().unwrap().is_none(),
-        "a deferred call does not settle with its handler"
-    );
+    assert!(got.lock().unwrap().is_none(), "a deferred call does not settle with its handler");
     assert!(k.tasks.contains(&pid), "the open execution stays in ps");
     assert!(settles(&k, pid.0).is_empty());
     // the later answer settles it
-    assert!(k.settle_deferred(
-        pid,
-        Outcome::new(None, Status::Completed, json!({"later": 1}))
-    ));
+    assert!(k.settle_deferred(pid, Outcome::new(None, Status::Completed, json!({"later": 1}))));
     assert!(until(|| got.lock().unwrap().is_some()).await);
     let out = got.lock().unwrap().clone().unwrap();
     assert_eq!(out.status, Status::Completed);
@@ -514,15 +462,8 @@ async fn defer_is_refused_in_a_bookkeeping_run() {
     );
     let out = crate::send::as_operator(run).await;
     assert_ne!(out.status, Status::Completed, "{}", out.result);
-    assert!(
-        out.result.to_string().contains("bookkeeping"),
-        "{}",
-        out.result
-    );
-    assert!(
-        seen.deferred.lock().unwrap().is_empty(),
-        "a bookkeeping run deferred"
-    );
+    assert!(out.result.to_string().contains("bookkeeping"), "{}", out.result);
+    assert!(seen.deferred.lock().unwrap().is_empty(), "a bookkeeping run deferred");
 }
 
 #[tokio::test]
@@ -539,24 +480,14 @@ async fn a_late_settle_wakes_nothing() {
     .await;
     let pid = ack.pid.unwrap();
     assert!(until(|| outs.lock().unwrap().len() == 1).await);
-    assert_eq!(
-        outs.lock().unwrap()[0].status,
-        Status::TimedOut,
-        "the deadline ends a deferred call"
-    );
+    assert_eq!(outs.lock().unwrap()[0].status, Status::TimedOut, "the deadline ends a deferred call");
     // the answer comes after: nothing waits for it
-    assert!(!k.settle_deferred(
-        pid,
-        Outcome::new(None, Status::Completed, json!({"late": true}))
-    ));
+    assert!(!k.settle_deferred(pid, Outcome::new(None, Status::Completed, json!({"late": true}))));
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(outs.lock().unwrap().len(), 1, "no second delivery");
     assert_eq!(settles(&k, pid.0).len(), 1, "one settle row");
     // and a pid nobody deferred
-    assert!(!k.settle_deferred(
-        TaskId(999_999),
-        Outcome::new(None, Status::Completed, json!(null))
-    ));
+    assert!(!k.settle_deferred(TaskId(999_999), Outcome::new(None, Status::Completed, json!(null))));
 }
 
 #[tokio::test]
@@ -565,16 +496,10 @@ async fn the_continuation_runs_as_the_caller_in_place_of_its_reply_verb() {
     let k = mk(&seen);
     agent(&k, "a", json!({"b": {"call": ["*"]}})).await;
     agent(&k, "b", Value::Null).await;
-    let ack = send_settled(
-        &k,
-        vec![Item::new(
-            AgentId::from("a"),
-            json!({"type": "call_then", "to": "b"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+    let ack = send_settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "call_then", "to": "b"}))])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(ack["status"], json!("accepted"), "{ack}");
     let pid = ack["pid"].as_i64().unwrap();
     assert!(until(|| !seen.thens().is_empty()).await);
@@ -591,10 +516,9 @@ async fn the_continuation_runs_as_the_caller_in_place_of_its_reply_verb() {
     // a refused call acks the refusal, and its continuation never runs
     let refused = as_agent(
         AgentId::from("b"),
-        k.call(
-            Item::new(AgentId::from("a"), json!({"type": "work"})),
-            |_| async { panic!("a refused call has no settle") },
-        ),
+        k.call(Item::new(AgentId::from("a"), json!({"type": "work"})), |_| async {
+            panic!("a refused call has no settle")
+        }),
     )
     .await;
     assert_eq!(refused.status, Status::Failed);
@@ -607,16 +531,10 @@ async fn a_delivery_leaves_the_settle_row_byte_for_byte() {
     let k = mk(&seen);
     agent(&k, "a", json!({"b": {"call": ["*"]}})).await;
     agent(&k, "b", Value::Null).await;
-    let pid = send_settled(
-        &k,
-        vec![Item::new(
-            AgentId::from("a"),
-            json!({"type": "ask", "to": "b"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result["pid"]
+    let pid = send_settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask", "to": "b"}))])
+        .await
+        .remove(0)
+        .result["pid"]
         .as_i64()
         .unwrap();
     assert!(until(|| delivered_rows(&k, pid).len() == 1).await);
@@ -640,13 +558,7 @@ async fn a_call_for_the_asker_is_gated_as_it_and_continues_as_the_caller() {
     agent(&k, "y", json!({"a": {"call": ["*"]}})).await;
     let ack = as_agent(
         AgentId::from("x"),
-        crate::test_support::settled(
-            &k,
-            vec![Item::new(
-                AgentId::from("a"),
-                json!({"type": "ask_for", "to": "b"}),
-            )],
-        ),
+        crate::test_support::settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask_for", "to": "b"}))]),
     )
     .await
     .remove(0)
@@ -660,13 +572,7 @@ async fn a_call_for_the_asker_is_gated_as_it_and_continues_as_the_caller() {
     // y may call a, not b: the call for y is refused at launch
     let refused = as_agent(
         AgentId::from("y"),
-        crate::test_support::settled(
-            &k,
-            vec![Item::new(
-                AgentId::from("a"),
-                json!({"type": "ask_for", "to": "b"}),
-            )],
-        ),
+        crate::test_support::settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask_for", "to": "b"}))]),
     )
     .await
     .remove(0)
@@ -688,27 +594,18 @@ async fn call_then_runs_its_continuation_once_with_the_settle_or_the_refusal() {
     agent(&k, "b", Value::Null).await;
     let got: Arc<Mutex<Vec<Outcome>>> = Arc::default();
     let slot = Arc::clone(&got);
-    crate::send::as_operator(k.call_then(
-        Item::new(AgentId::from("b"), json!({"type": "gate"})),
-        move |o| async move {
-            slot.lock().unwrap().push(o);
-        },
-    ))
+    crate::send::as_operator(k.call_then(Item::new(AgentId::from("b"), json!({"type": "gate"})), move |o| async move {
+        slot.lock().unwrap().push(o);
+    }))
     .await;
-    assert!(
-        got.lock().unwrap().is_empty(),
-        "the handler is held: nothing settled"
-    );
+    assert!(got.lock().unwrap().is_empty(), "the handler is held: nothing settled");
     seen.gate.notify_one();
     assert!(until(|| !got.lock().unwrap().is_empty()).await);
     // refused at launch: the continuation has run before `call_then` returns
     let slot = Arc::clone(&got);
-    crate::send::as_operator(k.call_then(
-        Item::new(AgentId::from("nobody"), json!({"type": "work"})),
-        move |o| async move {
-            slot.lock().unwrap().push(o);
-        },
-    ))
+    crate::send::as_operator(k.call_then(Item::new(AgentId::from("nobody"), json!({"type": "work"})), move |o| async move {
+        slot.lock().unwrap().push(o);
+    }))
     .await;
     let outs = got.lock().unwrap().clone();
     assert_eq!(outs.len(), 2, "{outs:?}");
@@ -731,12 +628,9 @@ async fn write_own_hands_its_reply_to_its_continuation() {
     let mut patch = Map::new();
     patch.insert("display_name".into(), json!("Bee"));
     let slot = Arc::clone(&got);
-    as_agent(
-        AgentId::from("b"),
-        k.write_own(&AgentId::from("b"), patch, move |r| async move {
-            slot.lock().unwrap().push(r);
-        }),
-    )
+    as_agent(AgentId::from("b"), k.write_own(&AgentId::from("b"), patch, move |r| async move {
+        slot.lock().unwrap().push(r);
+    }))
     .await;
     assert!(until(|| got.lock().unwrap().len() == 1).await);
     let r = got.lock().unwrap()[0].clone();
@@ -748,21 +642,14 @@ async fn write_own_hands_its_reply_to_its_continuation() {
     let mut patch = Map::new();
     patch.insert("parent_id".into(), json!("b"));
     let slot = Arc::clone(&got);
-    as_agent(
-        AgentId::from("b"),
-        k.write_own(&AgentId::from("b"), patch, move |r| async move {
-            slot.lock().unwrap().push(r);
-        }),
-    )
+    as_agent(AgentId::from("b"), k.write_own(&AgentId::from("b"), patch, move |r| async move {
+        slot.lock().unwrap().push(r);
+    }))
     .await;
     assert!(until(|| got.lock().unwrap().len() == 2).await);
     let r = got.lock().unwrap()[1].clone();
     assert!(crate::refusal::is_refused(&r), "{r}");
-    assert_eq!(
-        k.resolve_target("b").unwrap().parent_id,
-        parent,
-        "the record is untouched"
-    );
+    assert_eq!(k.resolve_target("b").unwrap().parent_id, parent, "the record is untouched");
 }
 
 /// THE FLIP (#795): `send` returns the ACK of every item before any handler runs —
@@ -780,28 +667,17 @@ async fn a_send_returns_its_acks_before_the_handlers_run() {
     };
     let acks = crate::send::as_operator(k.send(vec![to_a(), to_a()])).await;
     assert_eq!(acks.len(), 2);
-    assert!(
-        acks.iter().all(|a| a.status == Status::Accepted),
-        "{acks:?}"
-    );
-    let pids: Vec<i64> = acks
-        .iter()
-        .map(|a| a.pid.expect("an ack carries its pid").0)
-        .collect();
+    assert!(acks.iter().all(|a| a.status == Status::Accepted), "{acks:?}");
+    let pids: Vec<i64> = acks.iter().map(|a| a.pid.expect("an ack carries its pid").0).collect();
     assert!(pids[0] < pids[1], "minted in item order: {pids:?}");
     for pid in &pids {
         assert!(
-            k.rows
-                .get_one(*pid)
-                .is_some_and(|r| r["kind"] == json!("call")),
+            k.rows.get_one(*pid).is_some_and(|r| r["kind"] == json!("call")),
             "the call row is written with the ack"
         );
         assert!(settles(&k, *pid).is_empty(), "nothing settled yet");
     }
-    assert!(
-        seen.replies().is_empty(),
-        "no settle is delivered while the handlers are held"
-    );
+    assert!(seen.replies().is_empty(), "no settle is delivered while the handlers are held");
     // release both held handlers, however late each one starts waiting
     assert!(
         until(|| {
@@ -812,17 +688,10 @@ async fn a_send_returns_its_acks_before_the_handlers_run() {
         "{:?}",
         seen.replies()
     );
-    let mut res: Vec<i64> = seen
-        .replies()
-        .iter()
-        .map(|r| r.1["re"].as_i64().unwrap())
-        .collect();
+    let mut res: Vec<i64> = seen.replies().iter().map(|r| r.1["re"].as_i64().unwrap()).collect();
     res.sort_unstable();
     assert_eq!(res, pids, "each settle reaches `a` once, by its pid");
-    assert!(seen
-        .replies()
-        .iter()
-        .all(|r| r.1["result"] == json!({"opened": true})));
+    assert!(seen.replies().iter().all(|r| r.1["result"] == json!({"opened": true})));
 }
 
 /// A launch refusal is the ack itself: no pid, nothing runs, nothing is delivered.
@@ -831,12 +700,9 @@ async fn a_send_refused_at_launch_acks_the_refusal() {
     let seen = Arc::new(Seen::default());
     let k = mk(&seen);
     agent(&k, "a", Value::Null).await;
-    let out = crate::send::as_operator(k.send(vec![Item::new(
-        AgentId::from("nobody"),
-        json!({"type": "work"}),
-    )]))
-    .await
-    .remove(0);
+    let out = crate::send::as_operator(k.send(vec![Item::new(AgentId::from("nobody"), json!({"type": "work"}))]))
+        .await
+        .remove(0);
     assert_ne!(out.status, Status::Accepted);
     assert!(out.pid.is_none());
     assert_eq!(out.result, crate::refusal::unknown_agent("nobody"));
@@ -860,36 +726,19 @@ async fn a_joiner_of_a_send_is_delivered_the_settle() {
             .with_id("job-s")
             .with_reply_to(ReplyTo::Agent(AgentId::from(to)))
     };
-    let first = crate::send::as_operator(k.send(vec![named("a")]))
-        .await
-        .remove(0);
-    let joiner = crate::send::as_operator(k.send(vec![named("c")]))
-        .await
-        .remove(0);
+    let first = crate::send::as_operator(k.send(vec![named("a")])).await.remove(0);
+    let joiner = crate::send::as_operator(k.send(vec![named("c")])).await.remove(0);
     assert_eq!(first.status, Status::Accepted);
     assert_eq!(joiner.status, Status::Accepted);
     assert_eq!(first.pid, joiner.pid, "the joiner acks the same pid");
-    assert!(
-        until(|| seen.replies().len() == 2).await,
-        "{:?}",
-        seen.replies()
-    );
+    assert!(until(|| seen.replies().len() == 2).await, "{:?}", seen.replies());
     let mut to: Vec<String> = seen.replies().iter().map(|r| r.0.clone()).collect();
     to.sort();
-    assert_eq!(
-        to,
-        vec!["a", "c"],
-        "the owner's receiver and the joiner's both get it"
-    );
-    assert!(seen
-        .replies()
-        .iter()
-        .all(|r| r.1["re"] == json!(first.pid.unwrap().0)));
+    assert_eq!(to, vec!["a", "c"], "the owner's receiver and the joiner's both get it");
+    assert!(seen.replies().iter().all(|r| r.1["re"] == json!(first.pid.unwrap().0)));
     assert_eq!(seen.runs(), 1, "one execution");
     // a send of the settled name: its recorded outcome is delivered, nothing runs
-    let again = crate::send::as_operator(k.send(vec![named("c")]))
-        .await
-        .remove(0);
+    let again = crate::send::as_operator(k.send(vec![named("c")])).await.remove(0);
     assert_eq!(again.pid, first.pid);
     assert!(until(|| seen.replies().len() == 3).await);
     assert_eq!(seen.replies()[2].1["result"], json!({"done": true}));
@@ -912,25 +761,17 @@ async fn a_joiner_timeout_bounds_only_its_own_delivery() {
     .await;
     let joined = send_settled(
         &k,
-        vec![
-            Item::new(AgentId::from("b"), json!({"type": "work", "ms": 300}))
-                .with_id("job-t")
-                .with_timeout(0.05),
-        ],
+        vec![Item::new(AgentId::from("b"), json!({"type": "work", "ms": 300}))
+            .with_id("job-t")
+            .with_timeout(0.05)],
     )
     .await
     .remove(0);
     assert_eq!(joined.status, Status::TimedOut, "{joined:?}");
     assert_eq!(joined.result["task_id"], json!(ack.pid.unwrap().0));
-    assert!(
-        owner.lock().unwrap().is_none(),
-        "the execution is still running"
-    );
+    assert!(owner.lock().unwrap().is_none(), "the execution is still running");
     assert!(until(|| owner.lock().unwrap().is_some()).await);
-    assert_eq!(
-        owner.lock().unwrap().clone().unwrap().status,
-        Status::Completed
-    );
+    assert_eq!(owner.lock().unwrap().clone().unwrap().status, Status::Completed);
     assert_eq!(seen.runs(), 1);
 }
 
@@ -942,25 +783,14 @@ async fn lifecycle_call_hands_the_host_its_settle_and_a_refusal_at_once() {
     let seen = Arc::new(Seen::default());
     let k = mk(&seen);
     agent(&k, "b", Value::Null).await;
-    let out = k
-        .lifecycle_call(Item::new(
-            AgentId::from("b"),
-            json!({"type": "work", "ms": 20}),
-        ))
-        .await;
+    let out = k.lifecycle_call(Item::new(AgentId::from("b"), json!({"type": "work", "ms": 20}))).await;
     assert_eq!(out.status, Status::Completed, "{out:?}");
     assert_eq!(out.result, json!({"done": true}));
     let pid = out.pid.expect("a call: it has a pid").0;
-    assert!(
-        k.rows
-            .get_one(pid)
-            .is_some_and(|r| r["kind"] == json!("call") && r["caller"].is_null()),
-        "a call row, the operator's"
-    );
+    assert!(k.rows.get_one(pid).is_some_and(|r| r["kind"] == json!("call") && r["caller"].is_null()),
+        "a call row, the operator's");
     assert_eq!(settles(&k, pid).len(), 1, "a settle row");
-    let refused = k
-        .lifecycle_call(Item::new(AgentId::from("nobody"), json!({"type": "work"})))
-        .await;
+    let refused = k.lifecycle_call(Item::new(AgentId::from("nobody"), json!({"type": "work"}))).await;
     assert_eq!(refused.result, crate::refusal::unknown_agent("nobody"));
     assert!(refused.pid.is_none());
 }

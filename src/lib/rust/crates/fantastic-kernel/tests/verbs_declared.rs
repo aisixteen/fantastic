@@ -267,13 +267,10 @@ fn mk() -> (TempDir, Arc<Kernel>) {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(
-        kernel,
-        vec![Item::new(AgentId::from(target), payload)],
-    )
-    .await
-    .remove(0)
-    .result
+    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 async fn with_probe() -> (TempDir, Arc<Kernel>) {
@@ -705,7 +702,10 @@ async fn reflect_and_its_verb_docs_render_both_kinds_of_verb_from_the_agent() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(names, ["tools", "reflect", "search", "ping"]);
+    assert_eq!(
+        names,
+        ["tools", "reflect", "search", "ping"]
+    );
     assert_eq!(
         r["verbs"]["search"],
         "args: q:string (req), limit:int? — Find pages"
@@ -744,7 +744,11 @@ async fn reflect_renders_the_verbs_from_the_declarations() {
     let r = call(&k, "p", json!({"type": "reflect"})).await;
     let verbs = r["verbs"].as_object().expect("a verbs block");
     let names: Vec<&str> = verbs.keys().map(String::as_str).collect();
-    assert_eq!(names, ["greet", "tally", "reflect"], "{r}");
+    assert_eq!(
+        names,
+        ["greet", "tally", "reflect"],
+        "{r}"
+    );
     assert_eq!(
         verbs["greet"],
         "args: name:string (req), times:int (default 1), style:'calm'|'loud'? — Say hello to someone, a number of times"
@@ -785,9 +789,17 @@ async fn verb_docs_render_both_tiers_from_the_declarations() {
         "{text}"
     );
     assert_eq!(det["verbs"].as_object().unwrap().len(), 1, "{det}");
-    let r = call(&k, "p", json!({"type": "reflect", "verb": "nope"})).await;
+    let r = call(
+        &k,
+        "p",
+        json!({"type": "reflect", "verb": "nope"}),
+    )
+    .await;
     assert_eq!(r["error"], "reflect: p has no verb 'nope'", "{r}");
-    assert_eq!(r["hint"], "its verbs: greet, tally, reflect", "{r}");
+    assert_eq!(
+        r["hint"], "its verbs: greet, tally, reflect",
+        "{r}"
+    );
 }
 
 #[tokio::test]
@@ -868,15 +880,30 @@ async fn text_is_a_name_never_a_task_id() {
 async fn verb_docs_carry_the_bundles_one_man_text_and_no_other_prose() {
     let (_t, k) = with_probe().await;
     for tier in ["oneliners", "detailed"] {
-        let r = call(&k, "p", json!({"type": "reflect", "tier": tier})).await;
+        let r = call(
+            &k,
+            "p",
+            json!({"type": "reflect", "tier": tier}),
+        )
+        .await;
         assert_eq!(r["man"], "A test stand-in.", "{tier}: {r}");
         assert_eq!(r["tier"], tier, "{r}");
     }
     // one verb's entry carries the verb alone
-    let r = call(&k, "p", json!({"type": "reflect", "verb": "tally"})).await;
+    let r = call(
+        &k,
+        "p",
+        json!({"type": "reflect", "verb": "tally"}),
+    )
+    .await;
     assert!(r.get("man").is_none(), "{r}");
     // the tier is the declared enum
-    let r = call(&k, "p", json!({"type": "reflect", "tier": "full"})).await;
+    let r = call(
+        &k,
+        "p",
+        json!({"type": "reflect", "tier": "full"}),
+    )
+    .await;
     assert_eq!(r["arg"], "tier", "{r}");
 }
 

@@ -238,22 +238,14 @@ impl Kernel {
         }
         let live_can = |id: &AgentId, built: &Value| -> bool {
             self.agents.get(id).is_some_and(|a| {
-                a.meta
-                    .read()
-                    .expect("meta lock poisoned")
-                    .get("can")
-                    .unwrap_or(&Value::Null)
-                    == built
+                a.meta.read().expect("meta lock poisoned").get("can").unwrap_or(&Value::Null) == built
             })
         };
         {
             let ix = self.authz.read().expect("authz index poisoned");
             if let Some(e) = ix.cands.get(caller) {
                 let same = e.chain.len() == ids.len()
-                    && e.chain
-                        .iter()
-                        .zip(&ids)
-                        .all(|((id, built), live)| id == live && live_can(id, built));
+                    && e.chain.iter().zip(&ids).all(|((id, built), live)| id == live && live_can(id, built));
                 if same {
                     return Arc::clone(&e.cands);
                 }
@@ -263,29 +255,16 @@ impl Kernel {
             .iter()
             .filter_map(|id| {
                 let a = self.agents.get(id).map(|e| Arc::clone(&e))?;
-                let can = a
-                    .meta
-                    .read()
-                    .expect("meta lock poisoned")
-                    .get("can")
-                    .cloned()
-                    .unwrap_or(Value::Null);
+                let can = a.meta.read().expect("meta lock poisoned").get("can").cloned().unwrap_or(Value::Null);
                 Some((id.clone(), can))
             })
             .collect();
         let cands = Arc::new(self.candidates_of(&ids));
         if chain.len() == ids.len() {
-            self.authz
-                .write()
-                .expect("authz index poisoned")
-                .cands
-                .insert(
-                    caller.clone(),
-                    crate::authz::solver::CandEntry {
-                        chain,
-                        cands: Arc::clone(&cands),
-                    },
-                );
+            self.authz.write().expect("authz index poisoned").cands.insert(
+                caller.clone(),
+                crate::authz::solver::CandEntry { chain, cands: Arc::clone(&cands) },
+            );
         }
         cands
     }
@@ -374,11 +353,9 @@ impl Kernel {
         if self.allowed(sender_id, &Act::Call(verb.to_string()), target) {
             return None;
         }
-        Some(
-            self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
-                format!("holds no call {} on", fantastic_bundle::py_repr(verb))
-            }),
-        )
+        Some(self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
+            format!("holds no call {} on", fantastic_bundle::py_repr(verb))
+        }))
     }
 
     /// THE ONE REFUSAL of an act `caller`'s lines do not hold on `target`
@@ -401,11 +378,7 @@ impl Kernel {
         let t = fantastic_bundle::py_repr(target.as_str());
         crate::refusal::not_allowed(
             arg,
-            format!(
-                "{} {} {t}",
-                fantastic_bundle::py_repr(caller.as_str()),
-                what()
-            ),
+            format!("{} {} {t}", fantastic_bundle::py_repr(caller.as_str()), what()),
             format!("your lines on {t} do not hold it; ask whoever holds a wider line"),
         )
     }
