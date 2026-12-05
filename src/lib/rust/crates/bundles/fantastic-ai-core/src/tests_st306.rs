@@ -434,6 +434,7 @@ async fn done_with_a_running_job_ends_and_its_run_stays_open() {
         "the pass did not end with the run open: owed={} events={seen:?}",
         owes(owner)
     );
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         last_request_with(&served, WAKE).is_none(),
@@ -469,6 +470,7 @@ async fn a_finished_job_wakes_its_owner_once() {
     );
     // the job printed 39 lines, of which the tail shows the last
     assert!(woken.contains("printed") && woken.contains("39"), "no line total in the wake: {woken}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert!(!owes(owner), "a finished job's run is still owed");
@@ -498,6 +500,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     release(exec);
     let woken = await_request(&served, WAKE).await.expect("the job's end never woke its owner");
     assert!(woken.contains("hello from the job"), "no tail in the wake: {woken}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert_eq!(served.requests.lock().unwrap().len(), 2, "one pass per job end");
@@ -521,6 +524,7 @@ async fn done_with_no_job_ends_visibly_and_nothing_wakes_it() {
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
     assert!(ended, "a bare done did not end visibly: {seen:?}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         served.requests.lock().unwrap().len(),
@@ -556,6 +560,7 @@ async fn a_job_started_by_another_agent_does_not_wake_this_one() {
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
     assert!(ended, "the bystander's done did not end visibly: {seen:?}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         wakes(&served_for(other)),
@@ -592,6 +597,7 @@ async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
     )
     .await;
     release(exec);
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 0, "a deleted owner was woken by its job's end");
     assert_eq!(served.requests.lock().unwrap().len(), 1, "a deleted owner ran a pass");
