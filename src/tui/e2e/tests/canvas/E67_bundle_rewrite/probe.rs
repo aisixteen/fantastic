@@ -133,6 +133,11 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     // c) the placed frame is drawn by the new renderer, and its click reaches the agent
     r.push(("panel_rerendered".into(), pg.until(&drawn_has(&cell, "SCAN-E67"), 20.0).await?));
     pg.settled().await?;
+    // the instance offers the new verb and not the old one (the grant of `can_call` is gone: its verbs are the agent's own)
+    let shown = rig.op(&inst, json!({"type": "reflect"})).await;
+    let has = |w: &str| shown["verbs"].get(w).is_some();
+    info.insert("instance_verbs".into(), shown["verbs"].clone());
+    r.push(("panel_granted_new_verb".into(), has("scan") && !has("hello")));
     r.push(("panel_click_reaches_new_verb".into(), click_reaches(&pg, rig, &cell, &inst, WEB).await?));
     // f) the renderer alone: only the file's content changes
     std::fs::write(folder.join("renderer.js"), PANEL.replace("SCAN-E67", "SCAN-E67-PANEL-ONLY"))?;
