@@ -138,7 +138,13 @@ async fn run(
             let path = caps.get(1).cloned().unwrap_or_default();
             file_proxy(state, agent_id, path).await
         }
-        Handler::Page => file_proxy(state, "canvas_page".to_string(), "index.html".to_string()).await,
+        Handler::Page => {
+            // no page agent here: this path is no route at all, FastAPI's 404
+            if !state.kernel.exists("canvas_page") {
+                return routes::not_found();
+            }
+            file_proxy(state, "canvas_page".to_string(), "index.html".to_string()).await
+        }
         Handler::RestPost(owner) => {
             let target = caps.first().cloned().unwrap_or_default();
             let (parts, body) = req.into_parts();
