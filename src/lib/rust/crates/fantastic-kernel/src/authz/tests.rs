@@ -279,7 +279,6 @@ fn legal_can_lines_parse() {
 use super::solver::{generic, line_policies, lines_of, Act, Basis, Slot};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
-use std::collections::HashMap;
 
 /// A verb no line names: allowed only where every verb is.
 const PROBE: &str = "\u{1}probe";
@@ -695,19 +694,9 @@ fn the_wide_set_holds_only_tree_wide_lines() {
 fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set() {
     let k = v9();
     let ids = k.agent_ids();
-    for p in &ids {
-        k.cedar(p, &Act::Delete, p);
-    }
-    let before: HashMap<AgentId, Value> = k
-        .authz
-        .read()
-        .expect("index")
-        .per
-        .iter()
-        .map(|(id, (v, _))| (id.clone(), v.clone()))
-        .collect();
-    assert_eq!(before.len(), ids.len());
+    let before = k.grant_sets();
     let (chat_a, github) = (aid("chat_a"), aid("github"));
+    assert!(before.contains_key(&chat_a));
     assert!(!k.cedar(&chat_a, &call("issues"), &github));
     let new_can = json!({
         "$parent": {"call": ["send"]},
@@ -716,16 +705,13 @@ fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set
     set_can(&k, "chat_a", new_can.clone());
     assert!(k.cedar(&chat_a, &call("issues"), &github));
     assert!(!k.cedar(&chat_a, &call("append"), &aid("memory")));
-    {
-        let ix = k.authz.read().expect("index");
-        assert_eq!(ix.per.len(), before.len());
-        for (id, v) in &before {
-            let built = &ix.per[id].0;
-            if *id == chat_a {
-                assert_eq!(built, &new_can);
-            } else {
-                assert_eq!(built, v, "{id:?} was rebuilt");
-            }
+    let after = k.grant_sets();
+    assert_eq!(after.len(), before.len());
+    for (id, s) in &before {
+        if *id == chat_a {
+            assert_eq!(after[id].can, new_can);
+        } else {
+            assert!(std::sync::Arc::ptr_eq(&after[id], s), "{id:?} was rebuilt");
         }
     }
     // one global set of every principal's lines decides the same
@@ -760,11 +746,27 @@ fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set
         for r in &ids {
             for act in &acts {
                 let local = k.cedar(p, act, r);
-                let whole = k.authz.read().expect("index").decide(&global, p, act, r);
+                let whole = k.decide_with(&global, p, act, r);
                 assert_eq!(local, whole, "{p:?} {act:?} {r:?}");
             }
         }
     }
+}
+
+/// The entities the kernel builds per agent are the schema's: every one of the
+/// fixture's validates against it, together, with the closure they carry.
+#[test]
+fn every_grant_entity_conforms_to_the_schema() {
+    let k = v9();
+    let (schema, _) =
+        cedar_policy::Schema::from_cedarschema_str(super::solver::SCHEMA).expect("grant schema parses");
+    let ids: Vec<AgentId> = k.agents.iter().map(|e| e.key().clone()).collect();
+    let es: Vec<cedar_policy::Entity> = ids
+        .iter()
+        .filter_map(|id| k.grant_entity(id))
+        .collect();
+    assert_eq!(es.len(), ids.len());
+    cedar_policy::Entities::from_entities(es, Some(&schema)).expect("every grant entity conforms");
 }
 
 // ---------------------------------------------------------------- the ancestor cap and held (U5)
@@ -902,57 +904,6 @@ fn reflect_candidates_from_own_and_ancestor_lines_equal_the_whole_model() {
     }
 }
 
-/// Q1 (perf): `held`'s probe candidates are built once per caller and reused
-/// while no `can` on its chain changes; a changed `can` (its own or an
-/// ancestor's) and a register rebuild them, and the answers stay those of a fresh
-/// build.
-#[test]
-fn held_candidates_are_cached_per_caller_and_rebuilt_on_a_can_change() {
-    let k = v9();
-    let first = k.candidates_for(&aid("canvas_ws"));
-    let again = k.candidates_for(&aid("canvas_ws"));
-    assert!(std::sync::Arc::ptr_eq(&first, &again), "unchanged: the same candidates");
-    // another caller's cache is its own
-    let other = k.candidates_for(&aid("chat_a"));
-    assert!(!std::sync::Arc::ptr_eq(&first, &other));
-    // the caller's own `can` changes: rebuilt, with the new literals
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
-    set_can(&k, "canvas_ws", json!({"credentials": {"call": ["get"]}}));
-    let mine = k.candidates_for(&aid("canvas_ws"));
-    assert!(!std::sync::Arc::ptr_eq(&first, &mine), "its own can changed");
-    assert!(mine.verbs.contains("get"));
-    // `web` caps it: its tree does not hold `credentials`, and it holds no line there
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Nothing);
-    // an ancestor's `can` changes: rebuilt too
-    let parent = k
-        .agents
-        .get(&aid("canvas_ws"))
-        .and_then(|a| a.parent_id.clone())
-        .expect("canvas_ws has a parent");
-    set_can(&k, parent.as_str(), json!({"credentials": {"call": ["get", "list_refs"]}}));
-    let capped = k.candidates_for(&aid("canvas_ws"));
-    assert!(!std::sync::Arc::ptr_eq(&mine, &capped), "an ancestor's can changed");
-    assert!(capped.verbs.contains("list_refs"));
-    assert_eq!(held(&k, "canvas_ws", "credentials"), Held::Call);
-    // a register clears every cached set
-    let before = k.candidates_for(&aid("chat_a"));
-    let extra = Agent::new(aid("extra_1"), Some("x.tools".into()), Some(aid("canvas_root")), Map::new(), std::path::PathBuf::from("/tmp/extra_1"), false);
-    k.register(extra);
-    assert!(!std::sync::Arc::ptr_eq(&before, &k.candidates_for(&aid("chat_a"))));
-    // every answer equals a fresh, uncached build
-    let ids = k.agent_ids();
-    for p in &ids {
-        let mut fresh = vec![p.clone()];
-        if let Some(a) = k.agents.get(p).map(|e| std::sync::Arc::clone(&e)) {
-            fresh.extend(k.ancestor_chain(&a));
-        }
-        let fresh = k.candidates_of(&fresh);
-        for r in &ids {
-            assert_eq!(k.held(p, r), k.held_from(p, r, &fresh), "{p:?} on {r:?}");
-        }
-    }
-}
-
 #[test]
 fn held_on_a_missing_or_remote_id_does_not_panic() {
     let k = v9();
@@ -988,4 +939,53 @@ fn the_structure_fields_are_the_forbidden_ones() {
     let generic = solver::generic();
     let listed = solver::STRUCTURE.map(|f| format!("\"{f}\"")).join(",");
     assert!(generic.contains(&format!("[{listed}].contains(context.field)")), "{generic}");
+}
+
+/// A bare agent `id` under `parent` (registered, not adopted: the grant index
+/// reads only `parent_id`).
+fn bare(k: &Kernel, id: &str, parent: &str) {
+    k.register(Agent::new(
+        aid(id),
+        Some("x.tools".into()),
+        Some(aid(parent)),
+        Map::new(),
+        std::path::PathBuf::from(format!("/tmp/{id}")),
+        false,
+    ));
+}
+
+/// The gate's `Call` fast path reads the cached chain: an id deleted and created
+/// again under another parent answers from the NEW tree, never the cached one.
+#[test]
+fn a_deleted_id_created_again_elsewhere_answers_from_its_new_tree() {
+    let k = v9();
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("t1_w1")));
+    k.unregister(&aid("t1_w1"));
+    bare(&k, "t1_w1", "files");
+    assert!(!k.may_call(&aid("t1_lead"), "anything", &aid("t1_w1")));
+    assert!(k.may_call(&aid("user"), "anything", &aid("t1_w1")));
+}
+
+/// A decision over a partial chain (a child registered before its parent) is not
+/// kept: the parent's later register is a fresh id and forgets nothing.
+#[test]
+fn a_decision_over_a_partial_chain_is_not_kept() {
+    let k = v9();
+    bare(&k, "orphan_c", "orphan_p");
+    assert!(!ok(&k, "t1_lead", &call("anything"), "orphan_c"));
+    bare(&k, "orphan_p", "t1_lead");
+    assert!(ok(&k, "t1_lead", &call("anything"), "orphan_c"));
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("orphan_c")));
+}
+
+/// A register that replaces a live id drops every cached chain through it.
+#[test]
+fn a_replacing_register_moves_the_subtree() {
+    let k = v9();
+    bare(&k, "mid", "t1_lead");
+    bare(&k, "leaf", "mid");
+    assert!(k.may_call(&aid("t1_lead"), "anything", &aid("leaf")));
+    bare(&k, "mid", "files");
+    assert!(!k.may_call(&aid("t1_lead"), "anything", &aid("leaf")));
+    assert!(k.may_call(&aid("files"), "anything", &aid("leaf")));
 }

@@ -73,10 +73,11 @@ const WALK_KEYS: [&str; 2] = ["children", "pruned"];
 
 /// WHO IS LOOKING, and so what a reflect shows. The operator (no viewer) sees
 /// everything; an agent sees each agent at the level it holds there
-/// ([`Kernel::held_from`]), its probe candidates computed once per reflect.
+/// ([`Kernel::held`], read off the compiled grants), and the probe literals of
+/// its lines computed once per reflect (what it may create).
 pub(crate) struct Sight {
     kernel: Arc<Kernel>,
-    viewer: Option<(AgentId, Arc<Candidates>)>,
+    viewer: Option<(AgentId, Candidates)>,
 }
 
 impl Sight {
@@ -92,7 +93,7 @@ impl Sight {
     pub(crate) fn held(&self, id: &AgentId) -> Held {
         match &self.viewer {
             None => Held::Own,
-            Some((c, cands)) => self.kernel.held_from(c, id, cands),
+            Some((c, _)) => self.kernel.held(c, id),
         }
     }
 
@@ -158,7 +159,7 @@ impl Sight {
     /// what that verb does somewhere: a `create` line creates, deletes and updates
     /// what it selects; an `update` line updates. Any other verb answers `false`.
     fn may_tree_verb(&self, verb: &str) -> bool {
-        let Some((c, cands)) = &self.viewer else {
+        let Some((c, _)) = &self.viewer else {
             return true;
         };
         let Some(me) = self.kernel.agents.get(c).map(|e| Arc::clone(&e)) else {
@@ -183,7 +184,7 @@ impl Sight {
                 (crate::authz::Level::Update(_), "update_agent") => Held::Update,
                 _ => return false,
             };
-            self.kernel.held_from(c, &AgentId::from(t.as_str()), cands) >= gives
+            self.kernel.held(c, &AgentId::from(t.as_str())) >= gives
         })
     }
 

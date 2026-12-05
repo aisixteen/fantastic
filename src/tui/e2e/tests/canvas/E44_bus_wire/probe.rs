@@ -67,7 +67,7 @@ fa.serve({\"hit\": hit}, web={\"state\": state})
 
 async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, "Wire Kick, Snare and Hat to the Mixer so their hits reach it. Leave Noise unwired.", total, quiet).await?;
     // NO EVENT: the wired cells' frames load with no mark

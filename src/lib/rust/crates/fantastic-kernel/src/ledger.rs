@@ -28,12 +28,16 @@
 use crate::agent::AgentId;
 use crate::outcome::{Outcome, Status};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 /// A JOINER's delivery: run once with the joined execution's settle
 /// ([`Ledger::settle`] hands every one back to the settler).
 pub(crate) type Joined = Box<dyn FnOnce(Outcome) + Send>;
+
+/// A ledger table bigger than this gives its room back once it drained to a
+/// quarter ([`Ledger::forget_done`]).
+const SHRINK_ABOVE: usize = 1024;
 
 /// Default ring size. Big enough that a normal session never evicts, bounded so
 /// a long-lived kernel cannot grow without limit.
@@ -45,8 +49,8 @@ struct Row {
     /// The PAYLOAD of the execution this row NAMES. A joiner is handed this
     /// row's outcome verbatim, so it must be authorized for THIS call's verb — not
     /// for whatever it happened to send. Kept here because the row outlives the
-    /// dispatch that opened it.
-    payload: Value,
+    /// dispatch that opened it. SHARED with the dispatch and its call row.
+    payload: Arc<Value>,
     retries: u32,
     attempts: u32,
     /// The caller's NAME for this execution, when it chose one. The row's ID is
@@ -61,10 +65,16 @@ struct Row {
     /// `None` while in flight. Set ONCE, at the final outcome — a retrying
     /// execution does not settle its intermediate attempts, so a joiner never
     /// sees an answer that was later retried away.
-    outcome: Option<Outcome>,
+    outcome: Option<Arc<Outcome>>,
+    /// The outcome may be SEEN: the store accepted the batch holding its call and
+    /// settle rows ([`Ledger::release`]). Until then the execution is SEALED: it
+    /// has its outcome, and a re-send or a joiner still joins it in flight.
+    released: bool,
     /// The JOINERS of this execution in flight, by token: each is delivered the
     /// settle once it comes. Nothing waits for it.
     joiners: Vec<(u64, Joined)>,
+    /// Its place in [`Inner::order`].
+    seq: u64,
 }
 
 /// What [`Ledger::open`] decided for one item.
@@ -76,9 +86,9 @@ pub enum Opened {
     Fresh,
     /// Someone else is running this id — join its settle ([`Ledger::join`]), run
     /// nothing.
-    Join(Value),
+    Join(Arc<Value>),
     /// Already settled: this IS the answer, the handler must not run again.
-    Settled(Box<Outcome>, Value),
+    Settled(Box<Outcome>, Arc<Value>),
     /// The id is unusable — the refusal to hand back verbatim.
     Refused(Box<Value>),
 }
@@ -91,8 +101,11 @@ struct Inner {
     /// outside callers supply names, the kernel makes ids, and an id arriving
     /// from outside is a reference to check, never a claim.
     names: HashMap<String, i64>,
-    /// Insertion order, for the ring. Mirrors python's dict ordering.
-    order: Vec<i64>,
+    /// Insertion order, for the ring: place → id. Mirrors python's dict
+    /// ordering; a row leaves it by its place, never by a scan.
+    order: BTreeMap<u64, i64>,
+    /// The next place in [`Self::order`].
+    next_seq: u64,
     cap: Option<usize>,
     /// The last joiner token handed out.
     joiner_seq: u64,
@@ -118,7 +131,8 @@ impl Ledger {
             inner: Mutex::new(Inner {
                 rows: HashMap::new(),
                 names: HashMap::new(),
-                order: Vec::new(),
+                order: BTreeMap::new(),
+                next_seq: 0,
                 cap,
                 joiner_seq: 0,
             }),
@@ -138,7 +152,7 @@ impl Ledger {
         execution_id: i64,
         caller_id: &Value,
         target: &AgentId,
-        payload: &Value,
+        payload: &Arc<Value>,
         retries: u32,
         name: Option<&str>,
         caller: Option<AgentId>,
@@ -172,8 +186,11 @@ impl Ledger {
             return match &row.outcome {
                 // The joiner is authorized against THIS row's verb by the
                 // caller — hand it out with the decision.
-                Some(o) => Opened::Settled(Box::new(o.clone()), row.payload.clone()),
-                None => Opened::Join(row.payload.clone()),
+                Some(o) if row.released => {
+                    Opened::Settled(Box::new(Outcome::clone(o)), Arc::clone(&row.payload))
+                }
+                // in flight, or sealed and not yet released: join it
+                _ => Opened::Join(Arc::clone(&row.payload)),
             };
         }
 
@@ -183,21 +200,24 @@ impl Ledger {
         if let Some(n) = name {
             g.names.insert(n.to_string(), execution_id);
         }
+        let seq = g.next_seq;
         g.rows.insert(
             execution_id,
             Row {
                 target: target.clone(),
-                payload: payload.clone(),
+                payload: Arc::clone(payload),
                 retries,
                 attempts: 0,
                 name: name.map(str::to_string),
                 caller,
                 acked: false,
                 outcome: None,
+                released: false,
                 joiners: Vec::new(),
+                seq,
             },
         );
-        g.order.push(execution_id);
+        g.place(execution_id);
         Self::evict(&mut g);
         Opened::Fresh
     }
@@ -277,18 +297,42 @@ impl Ledger {
             .is_some_and(|r| r.attempts <= r.retries)
     }
 
-    /// Record the FINAL outcome, and hand back every joiner it is owed to (the
-    /// settler delivers it once the settle row is written). Stamps `attempts`, so
-    /// a caller can see what its work actually cost.
-    pub(crate) fn settle(&self, execution_id: i64, mut outcome: Outcome) -> (Outcome, Vec<Joined>) {
+    /// SEAL the FINAL outcome: recorded, not yet seen. Stamps `attempts`, so a
+    /// caller can see what its work actually cost. A re-send and a joiner still
+    /// JOIN a sealed execution; [`Self::release`] hands the outcome out once the
+    /// store accepted its rows.
+    ///
+    /// The outcome is SHARED with the row: the settler gets the same `Arc` the
+    /// ledger keeps, never a copy.
+    pub(crate) fn seal(&self, execution_id: i64, mut outcome: Outcome) -> Arc<Outcome> {
         let mut g = self.inner.lock().expect("ledger poisoned");
-        let mut joiners = Vec::new();
-        if let Some(row) = g.rows.get_mut(&execution_id) {
-            outcome.attempts = row.attempts.max(1);
-            row.outcome = Some(outcome.clone());
-            joiners = std::mem::take(&mut row.joiners).into_iter().map(|(_, j)| j).collect();
-        }
-        (outcome, joiners)
+        let Some(row) = g.rows.get_mut(&execution_id) else {
+            return Arc::new(outcome);
+        };
+        outcome.attempts = row.attempts.max(1);
+        let outcome = Arc::new(outcome);
+        row.outcome = Some(Arc::clone(&outcome));
+        outcome
+    }
+
+    /// RELEASE a sealed execution: its outcome may be seen from now on (a re-send
+    /// gets it, a joiner is handed it at once). Hands back the outcome and every
+    /// joiner it is owed to; `None` when no sealed row is there.
+    pub(crate) fn release(&self, execution_id: i64) -> Option<(Arc<Outcome>, Vec<Joined>)> {
+        let mut g = self.inner.lock().expect("ledger poisoned");
+        let row = g.rows.get_mut(&execution_id)?;
+        let out = Arc::clone(row.outcome.as_ref()?);
+        row.released = true;
+        let joiners = std::mem::take(&mut row.joiners).into_iter().map(|(_, j)| j).collect();
+        Some((out, joiners))
+    }
+
+    /// [`Self::seal`] and [`Self::release`] at once: the outcome and its joiners.
+    #[cfg(test)]
+    pub(crate) fn settle(&self, execution_id: i64, outcome: Outcome) -> (Arc<Outcome>, Vec<Joined>) {
+        let out = self.seal(execution_id, outcome);
+        let joiners = self.release(execution_id).map(|(_, j)| j).unwrap_or_default();
+        (out, joiners)
     }
 
     /// JOIN `execution_id` in flight: `deliver` runs with its settle. The token
@@ -301,8 +345,9 @@ impl Ledger {
         let token = g.joiner_seq;
         match g.rows.get_mut(&execution_id) {
             Some(row) => match &row.outcome {
-                Some(o) => Err((deliver, Some(Box::new(o.clone())))),
-                None => {
+                Some(o) if row.released => Err((deliver, Some(Box::new(Outcome::clone(o))))),
+                // in flight, or sealed: delivered at the release
+                _ => {
                     row.joiners.push((token, deliver));
                     Ok(token)
                 }
@@ -333,7 +378,7 @@ impl Ledger {
         self.inner.lock().expect("ledger poisoned").cap
     }
 
-    /// Is `execution_id` held AND settled?
+    /// Is `execution_id` held AND settled (sealed or released)?
     #[must_use]
     pub fn is_done(&self, execution_id: i64) -> bool {
         self.inner
@@ -350,7 +395,7 @@ impl Ledger {
     pub fn unsettled(&self) -> Vec<i64> {
         let g = self.inner.lock().expect("ledger poisoned");
         g.order
-            .iter()
+            .values()
             .filter(|id| g.rows.get(id).is_some_and(|r| r.outcome.is_none()))
             .copied()
             .collect()
@@ -382,12 +427,25 @@ impl Ledger {
     /// now. The name binding goes with it, but only if it still points HERE.
     pub fn forget(&self, execution_id: i64) {
         let mut g = self.inner.lock().expect("ledger poisoned");
-        if let Some(name) = g.rows.remove(&execution_id).and_then(|r| r.name) {
-            if g.names.get(&name) == Some(&execution_id) {
-                g.names.remove(&name);
+        g.drop_row(execution_id);
+    }
+
+    /// FORGET every execution of `ids` that is settled and released
+    /// ([`Self::forget`] of each done one), under one lock: what a flush that
+    /// landed their settle rows does.
+    pub fn forget_done(&self, ids: impl IntoIterator<Item = i64>) {
+        let mut g = self.inner.lock().expect("ledger poisoned");
+        for id in ids {
+            if g.rows.get(&id).is_some_and(|r| r.outcome.is_some() && r.released) {
+                g.drop_row(id);
             }
         }
-        g.order.retain(|i| *i != execution_id);
+        // a burst's backlog does not stay: once the rows drained, the table
+        // gives back the room the burst grew it to
+        if g.rows.capacity() > SHRINK_ABOVE && g.rows.len() * 4 < g.rows.capacity() {
+            let keep = g.rows.len() * 2;
+            g.rows.shrink_to(keep);
+        }
     }
 
     /// The RAM half of the `ledger` PROJECTION, oldest first — python
@@ -398,7 +456,7 @@ impl Ledger {
     pub fn entries(&self) -> Vec<(i64, Map<String, Value>, bool)> {
         let g = self.inner.lock().expect("ledger poisoned");
         g.order
-            .iter()
+            .values()
             .filter_map(|id| g.rows.get(id).map(|r| (*id, r)))
             .map(|(id, r)| {
                 let mut e = Map::new();
@@ -414,7 +472,7 @@ impl Ledger {
                 if let Some(name) = &r.name {
                     e.insert("name".to_string(), json!(name));
                 }
-                match &r.outcome {
+                match r.outcome.as_ref().filter(|_| r.released) {
                     Some(out) => {
                         e.insert("status".to_string(), json!(out.status.as_str()));
                         // THE SAME SHAPE flushed or not: what the settle row keeps,
@@ -512,13 +570,14 @@ impl Ledger {
         if let Some(n) = &name {
             g.names.insert(n.clone(), execution_id);
         }
+        let seq = g.next_seq;
         g.rows.insert(
             execution_id,
             Row {
                 target: AgentId::from(target),
                 // The ORIGINAL call's payload: a joiner of a recalled execution
                 // is authorized against exactly that call.
-                payload: call.get("payload").cloned().unwrap_or(Value::Null),
+                payload: Arc::new(call.get("payload").cloned().unwrap_or(Value::Null)),
                 retries: retries as u32,
                 attempts,
                 name,
@@ -527,11 +586,13 @@ impl Ledger {
                     .and_then(Value::as_str)
                     .map(AgentId::from),
                 acked: false,
-                outcome: Some(out),
+                outcome: Some(Arc::new(out)),
+                released: true,
                 joiners: Vec::new(),
+                seq,
             },
         );
-        g.order.push(execution_id);
+        g.place(execution_id);
         Self::evict(&mut g);
         true
     }
@@ -544,29 +605,46 @@ impl Ledger {
             return;
         }
         for named_pass in [false, true] {
-            let mut i = 0;
-            while g.rows.len() > cap && i < g.order.len() {
-                let id = g.order[i];
-                let evictable = g
-                    .rows
-                    .get(&id)
-                    .is_some_and(|r| r.outcome.is_some() && r.name.is_some() == named_pass);
-                if evictable {
-                    // DROP THE NAME BINDING WITH THE ROW — but only if it still
-                    // points HERE. A name rebound to a newer execution must not
-                    // be orphaned by the eviction of the older one it once named.
-                    if let Some(name) = g.rows.remove(&id).and_then(|r| r.name) {
-                        if g.names.get(&name) == Some(&id) {
-                            g.names.remove(&name);
-                        }
-                    }
-                    g.order.remove(i);
-                } else {
-                    i += 1;
-                }
+            let over = g.rows.len() - cap;
+            let gone: Vec<i64> = g
+                .order
+                .values()
+                .copied()
+                .filter(|id| {
+                    g.rows
+                        .get(id)
+                        .is_some_and(|r| {
+                            r.outcome.is_some() && r.released && r.name.is_some() == named_pass
+                        })
+                })
+                .take(over)
+                .collect();
+            for id in gone {
+                g.drop_row(id);
             }
             if g.rows.len() <= cap {
                 return;
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// Give the row just inserted under `id` its place in the order.
+    fn place(&mut self, id: i64) {
+        self.order.insert(self.next_seq, id);
+        self.next_seq += 1;
+    }
+
+    /// Drop one row, its place, and its NAME BINDING — but the binding only if it
+    /// still points HERE: a name rebound to a newer execution must not be
+    /// orphaned by the drop of the older one it once named.
+    fn drop_row(&mut self, id: i64) {
+        let Some(r) = self.rows.remove(&id) else { return };
+        self.order.remove(&r.seq);
+        if let Some(name) = r.name {
+            if self.names.get(&name) == Some(&id) {
+                self.names.remove(&name);
             }
         }
     }
@@ -607,15 +685,19 @@ pub fn is_dead(status: Status) -> bool {
 #[must_use]
 pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::BodyAs) -> Value {
     let status = Value::from(out.status.as_str());
-    let res = crate::jsonsafe::with_body(&out.result, out.body.as_ref(), body_as);
-    let res = crate::secret::shown(&res, &out.secret);
+    // the result as kept, built only where it is kept (named, dead)
+    let res = || {
+        let res = crate::jsonsafe::with_body(&out.result, out.body.as_ref(), body_as);
+        crate::secret::shown_owned(res, &out.secret)
+    };
     let mut kept = Map::new();
     kept.insert("status".to_string(), status);
     if named {
-        kept.insert("result".to_string(), res);
+        kept.insert("result".to_string(), res());
         return Value::Object(kept);
     }
     if is_dead(out.status) {
+        let res = res();
         if let Value::Object(m) = &res {
             for k in ["error", "reason", "side", "cancelled", "timed_out"] {
                 if let Some(v) = m.get(k) {
@@ -631,9 +713,14 @@ pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::Body
     }
     // `len(json.dumps(_store_safe(res), default=str))` — python's separators and
     // ASCII escaping, measured over the STORE form (bytes as `{len}`).
-    let stored =
-        crate::jsonsafe::with_body(&out.result, out.body.as_ref(), crate::jsonsafe::BodyAs::Len);
-    let size = fantastic_bundle::py_json_dumps(&stored, true, None).len();
+    // counted, not written out; the result is copied only to place a body's `{len}`
+    let size = match out.body.as_ref() {
+        None => fantastic_bundle::py_json_dumps_len(&out.result, true),
+        Some(_) => fantastic_bundle::py_json_dumps_len(
+            &crate::jsonsafe::with_body(&out.result, out.body.as_ref(), crate::jsonsafe::BodyAs::Len),
+            true,
+        ),
+    };
     kept.insert("bytes".to_string(), json!(size));
     Value::Object(kept)
 }

@@ -1848,7 +1848,7 @@ async fn octet_leg_header_contract_matches_python() {
     assert_eq!((env["offset"].clone(), env["next_offset"].clone(), env["eof"].clone(), env["size"].clone()), (json!(0), json!(7), json!(true), json!(7)), "{env}");
     let chunk = chunk.expect("the chunk rides the settle");
     assert_eq!(chunk.path, vec![fantastic_kernel::Step::from("bytes")]);
-    assert_eq!(chunk.bytes, b"naive!\n");
+    assert_eq!(chunk.bytes, &b"naive!\n"[..]);
 
     // An EMPTY payload header parses as `{}` (`headers.get(...) or "{}"`),
     // so the dispatch is a typeless send, not a 400.
@@ -2711,7 +2711,7 @@ async fn json_leg_read_stream_settles_with_its_chunk_including_an_empty_one() {
     let (env, chunk) = settles.of(&resp.json::<Value>().await.unwrap()).await;
     let chunk = chunk.expect("a chunk");
     assert_eq!(chunk.path, vec![fantastic_kernel::Step::from("bytes")]);
-    assert_eq!(chunk.bytes, b"hello world\n");
+    assert_eq!(chunk.bytes, &b"hello world\n"[..]);
     assert_eq!((env["path"].clone(), env["size"].clone(), env["eof"].clone()), (json!("hello.txt"), json!(12), json!(true)), "{env}");
 
     // AN EMPTY FILE IS STILL A FILE: a chunk, 0 bytes.
@@ -3527,7 +3527,7 @@ async fn an_unknown_verb_echoes_the_raw_type() {
         let reply = <WebBundle as fantastic_kernel::Bundle>::handle_binary(
             &WebBundle,
             &AgentId::from("web_x"),
-            payload.clone(),
+            Arc::new(payload.clone()),
             None,
             &kernel,
         )

@@ -11,8 +11,10 @@
 //! * EVERY RUN KEEPS ITS LOG: `e2e/runs/<stamp>/<group>.<id>.log` (`:` as `@`), a
 //!   result line per test, the final table, and `SUMMARY.txt`
 //!   (`state\tname\tnote`) — the forms the rig's watchers read.
-//! * THE HARD STOP: 15 minutes (or `hard_stop_minutes`), then the lane's group is
-//!   stopped, killed 20 s later, and scored `FAIL — HARD STOP`.
+//! * THE NO-PROGRESS STOP: a test whose log gets no new output for 120 s (or its
+//!   `no_progress_seconds`) is stopped, its group killed 20 s later, and scored
+//!   `FAIL — NO PROGRESS: <its last line>`. There is no wall-clock cap: a test that
+//!   keeps writing runs as long as it needs.
 
 use crate::probe::Probe;
 use crate::suite::{self, Selection, TestCase};
@@ -348,25 +350,65 @@ async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Resu
     let mut child = oslayer::group_tokio(&mut cmd).spawn()?;
     let pid = child.id().ok_or("the probe exited at spawn")?;
     run.running.lock().expect("running").insert(pid);
-    let stop_s = t.hard_stop_secs();
-    let rc = match tokio::time::timeout(Duration::from_secs(stop_s), child.wait()).await {
-        Ok(st) => st?.code().unwrap_or(-1),
-        Err(_) => {
-            oslayer::stop_group(pid);
-            let st = match tokio::time::timeout(Duration::from_secs(20), child.wait()).await {
-                Ok(st) => st?,
-                Err(_) => {
-                    oslayer::kill_group(pid);
-                    child.wait().await?
-                }
-            };
-            writeln!(fh, "\n{MARKER} FAIL — HARD STOP: still running after {} min", stop_s / 60)?;
-            fh.flush()?;
-            st.code().unwrap_or(-1)
-        }
-    };
+    let window = Duration::from_secs(t.no_progress_secs());
+    let (rc, stalled) = wait_no_progress(&mut child, pid, log, window, STOP_GRACE).await?;
+    if let Some(last) = stalled {
+        writeln!(fh, "\n{MARKER} FAIL — NO PROGRESS: {last}")?;
+        fh.flush()?;
+    }
     run.running.lock().expect("running").remove(&pid);
     Ok(rc)
+}
+
+/// Between a stop and the kill of its group.
+const STOP_GRACE: Duration = Duration::from_secs(20);
+
+/// Wait for `child` (leader of group `pid`, writing `log`). It runs as long as
+/// `log` keeps growing; when nothing new was written for `window` its group is
+/// stopped, then killed after `grace`. Answers the exit code, and the last line
+/// the log held when the test was stopped for making no progress.
+async fn wait_no_progress(
+    child: &mut tokio::process::Child,
+    pid: u32,
+    log: &Path,
+    window: Duration,
+    grace: Duration,
+) -> Result<(i32, Option<String>)> {
+    let size = || std::fs::metadata(log).map(|m| m.len()).unwrap_or(0);
+    let (mut seen, mut since) = (size(), Instant::now());
+    // NO EVENT: progress is bytes appearing in a file the probe writes; the poll is
+    // the watch (a stalled test is the one case nothing announces)
+    let mut tick = tokio::time::interval((window / 4).clamp(Duration::from_millis(100), Duration::from_secs(1)));
+    loop {
+        tokio::select! {
+            st = child.wait() => return Ok((st?.code().unwrap_or(-1), None)),
+            _ = tick.tick() => {
+                let now = size();
+                if now != seen {
+                    (seen, since) = (now, Instant::now());
+                } else if since.elapsed() >= window {
+                    break;
+                }
+            }
+        }
+    }
+    let last = last_line(log);
+    oslayer::stop_group(pid);
+    let st = match tokio::time::timeout(grace, child.wait()).await {
+        Ok(st) => st?,
+        Err(_) => {
+            oslayer::kill_group(pid);
+            child.wait().await?
+        }
+    };
+    Ok((st.code().unwrap_or(-1), Some(last)))
+}
+
+/// The last non-empty line of `log`, cut short, for the note of a stopped test.
+fn last_line(log: &Path) -> String {
+    let body = String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).to_string();
+    let line = body.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("(no output)");
+    crate::value::cut(line, 160)
 }
 
 async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio::process::Child, String)> {
@@ -696,12 +738,63 @@ mod tests {
     use crate::probe::{Ctx, ProbeFuture, RosterAgent};
     use crate::verdict::Outcome;
 
+    /// Run `script` as a probe would run: its group, its output into a log.
+    async fn spawn_script(script: &str, tag: &str) -> (tokio::process::Child, u32, PathBuf) {
+        let log = std::env::temp_dir().join(format!("e2e-noprogress-{}-{tag}.log", std::process::id()));
+        let fh = std::fs::File::create(&log).unwrap();
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", script]).stdout(fh.try_clone().unwrap()).stderr(fh).kill_on_drop(true);
+        let child = oslayer::group_tokio(&mut cmd).spawn().unwrap();
+        let pid = child.id().unwrap();
+        (child, pid, log)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_test_that_writes_nothing_new_is_stopped_with_its_last_line() {
+        let (mut child, pid, log) = spawn_script("echo first; echo waiting for the page; sleep 60", "stall").await;
+        let began = Instant::now();
+        let (rc, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(stalled.as_deref(), Some("waiting for the page"));
+        assert_ne!(rc, 0, "stopped, not finished");
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let _ = std::fs::remove_file(&log);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_test_that_keeps_writing_is_never_cut_by_the_clock() {
+        // three lines 0.7 s apart: 2.1 s in all, over the 1 s window
+        let (mut child, pid, log) = spawn_script("for i in 1 2 3; do echo $i; sleep 0.7; done", "live").await;
+        let (rc, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!((rc, stalled), (0, None));
+        let _ = std::fs::remove_file(&log);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_test_that_ignores_the_stop_is_killed_after_the_grace() {
+        let (mut child, pid, log) =
+            spawn_script("trap '' TERM; echo stuck; while true; do sleep 1; done", "kill").await;
+        let began = Instant::now();
+        let (_, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(stalled.as_deref(), Some("stuck"));
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let _ = std::fs::remove_file(&log);
+    }
+
     #[test]
     fn verdicts_are_read_as_the_launcher_reads_them() {
         assert_eq!(read_verdict("x\nE2E-VERDICT: PASS — rust: 0 failed\n", 0), Verdict { state: "pass", note: "rust: 0 failed".into() });
         assert_eq!(
-            read_verdict("E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — HARD STOP: still running after 15 min\n", -1),
-            Verdict { state: "fail", note: "HARD STOP: still running after 15 min".into() }
+            read_verdict("E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — NO PROGRESS: waiting for the page\n", -1),
+            Verdict { state: "fail", note: "NO PROGRESS: waiting for the page".into() }
         );
         assert_eq!(read_verdict("E2E-VERDICT: PASS\n", 0).note, "");
         assert_eq!(read_verdict("E2E-SKIP: needs python\nE2E-VERDICT: PASS\n", 0).state, "skip");

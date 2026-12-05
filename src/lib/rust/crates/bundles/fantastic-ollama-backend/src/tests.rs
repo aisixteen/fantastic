@@ -150,7 +150,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
     for _ in 0..40 {
         while let Some(v) = rx.try_recv() {
-            out.push(v.payload);
+            out.push(v.into_payload());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
         if out.iter().any(|v| {
@@ -158,7 +158,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
                 && v.get("phase").and_then(Value::as_str) == Some("done")
         }) {
             while let Some(v) = rx.try_recv() {
-                out.push(v.payload);
+                out.push(v.into_payload());
             }
             break;
         }
@@ -504,7 +504,7 @@ async fn history_persists_and_round_trips() {
             {
                 dones += 1;
             }
-            events.push(v.payload);
+            events.push(v.into_payload());
         }
         if dones >= 1 {
             rows = fantastic_kernel::test_support::as_agent(

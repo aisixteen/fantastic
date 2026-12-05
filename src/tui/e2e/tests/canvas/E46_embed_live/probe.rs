@@ -26,7 +26,7 @@ const BODIES: &str = "[...document.querySelectorAll('.agent-frame .frame-body')]
 
 async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, &format!("Show the page at {url} in a panel next to you."), total, quiet).await?;
     // NO EVENT: the embedded page's frame loads with no mark

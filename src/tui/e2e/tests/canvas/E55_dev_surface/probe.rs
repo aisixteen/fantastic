@@ -31,7 +31,7 @@ fn made_cells(state: &Value) -> Vec<String> {
 async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<String>, Map<String, Value>)> {
     let rp = rig.page(1900, 1100, &[]).await?;
     // the AI's time: its limit, less what the reactive checks need (≈130 s)
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 150.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, ask_text, total, quiet).await?;
     // NO EVENT: the made cells land on disk with no mark

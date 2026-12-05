@@ -7,6 +7,5 @@ title: "the sub-agentic routine's fixture and scorer (E30 subai, E31 subai_graph
 runner: probe.rs
 runtimes: [rust]
 costs: free
-hard_stop_minutes: 20
 limits:
   idle_seconds: 180

@@ -406,7 +406,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
             s2.lock().expect("samples").push(json!({"t": t0.elapsed().as_secs_f64().round(), "status": status}));
         }
     });
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 60.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let asked = ask(rig, &rp, 250, 300, ASK, total, quiet).await;
     sampler.abort();

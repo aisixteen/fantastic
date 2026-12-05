@@ -26,11 +26,6 @@ pub const STATE_PLACEHOLDER: &str = "@state";
 /// A record path under the agent's own folder: `@self` or `@self/<rel>`.
 pub const SELF_PLACEHOLDER: &str = "@self";
 
-/// Bounded inbox capacity per agent — matches Python's `INBOX_BOUND`.
-/// 256 fits a chat-paced workload comfortably and bounds memory on a
-/// runaway emitter. Tunable via [`Kernel::new_with_inbox_bound`].
-pub const DEFAULT_INBOX_BOUND: usize = 256;
-
 /// A subscriber callback fired on every state event (`send` / `emit`
 /// / `removed` / etc.). Synchronous, called inline — keep it cheap;
 /// off-thread the work if it might block.
@@ -47,7 +42,12 @@ pub type StateSubscriber = Arc<dyn Fn(&Value, Option<&crate::outcome::Blob>) + S
 /// The registry of state taps. Agent lifecycle + traffic telemetry only:
 /// conversation rows are NOT on it — the kernel holds none; an AI agent announces
 /// its own rows to its watchers (`watch`, gated by that agent).
-pub(crate) type StateSubs = RwLock<Vec<(SubscriberToken, StateSubscriber)>>;
+/// Each tap with whether it reads EVERY event (`true`) or the lifecycle kinds
+/// alone ([`LIFECYCLE_KINDS`], [`Kernel::add_lifecycle_subscriber`]).
+pub(crate) type StateSubs = RwLock<Vec<(SubscriberToken, StateSubscriber, bool)>>;
+
+/// The kinds of the tree's own changes: what a lifecycle tap reads.
+const LIFECYCLE_KINDS: [&str; 3] = ["added", "updated", "removed"];
 
 /// [`Kernel::publish_state_with_body`]'s body, against the bare registry.
 ///
@@ -56,7 +56,7 @@ pub(crate) type StateSubs = RwLock<Vec<(SubscriberToken, StateSubscriber)>>;
 /// remember to add one. No subscribers = no work at all, as in python.
 pub(crate) fn publish_state_to(
     subs: &StateSubs,
-    event: &Value,
+    event: Value,
     body: Option<&crate::outcome::Blob>,
 ) {
     // The subscribers are copied out and the registry's lock released BEFORE any
@@ -69,13 +69,24 @@ pub(crate) fn publish_state_to(
         if subs.is_empty() || crate::send::state_quiet() {
             return;
         }
-        subs.iter().map(|(_token, cb)| Arc::clone(cb)).collect()
+        let lifecycle = event
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| LIFECYCLE_KINDS.contains(&k));
+        subs.iter()
+            .filter(|(_token, _cb, every)| *every || lifecycle)
+            .map(|(_token, cb, _every)| Arc::clone(cb))
+            .collect()
     };
+    if subs.is_empty() {
+        return;
+    }
+    // the event is the publisher's own: `ts` goes straight into it
     let mut stamped = match event {
-        Value::Object(m) => m.clone(),
+        Value::Object(m) => m,
         other => {
             for cb in &subs {
-                call_state_subscriber(cb, other, body);
+                call_state_subscriber(cb, &other, body);
             }
             return;
         }
@@ -136,14 +147,16 @@ pub struct Kernel {
     /// Active state-event taps (telemetry, debugging). Keyed by token
     /// for clean detach.
     state_subscribers: Arc<StateSubs>,
+    /// How many taps [`Self::state_subscribers`] holds that read EVERY event, read
+    /// without its lock: an event nobody would receive is never built
+    /// ([`Self::state_wanted`]).
+    state_taps: std::sync::atomic::AtomicUsize,
     /// Monotonic counter for [`SubscriberToken`].
     next_subscriber: AtomicU64,
     /// Compile-time bundle registry — caller fills before bootstrap.
     pub bundles: BundleRegistry,
     /// The root agent (`id="kernel_state"` by convention). Set during bootstrap.
     pub root: ArcSwapOption<Agent>,
-    /// Per-inbox bound; same value applied to every channel.
-    pub inbox_bound: usize,
     /// State medium. [`StorageMode::Disk`] auto-flushes to
     /// `<workdir>/.fantastic/state.json` on every mutation;
     /// [`StorageMode::InMemory`] never touches the filesystem. See
@@ -209,11 +222,10 @@ pub struct Kernel {
     /// self-describing layout sets e.g. `host_agents`); [`Self::load`] reads it,
     /// default `agents`. Python `Kernel.children_dir`.
     children_dir: RwLock<String>,
-    /// The grant solver index (#754): every local agent as a Cedar entity, and
-    /// each principal's `can` lines as its own policy set. [`Self::register`] and
-    /// [`Self::unregister`] mark the entities dirty; a principal's sets follow its
-    /// live `can`. See [`crate::authz::solver`].
-    pub(crate) authz: std::sync::RwLock<crate::authz::solver::Index>,
+    /// The compiled grants (#851): Cedar's capped answers per agent, recompiled
+    /// by [`Self::register`], [`Self::unregister`] and every `can` write. See
+    /// [`crate::authz::compiled`].
+    pub(crate) grants: crate::authz::compiled::Compiled,
 }
 
 /// One bound for every agent's `shutdown` dispatch. Python
@@ -236,8 +248,7 @@ impl Default for Kernel {
 }
 
 impl Kernel {
-    /// Empty kernel — no agents, no root, default inbox bound,
-    /// [`StorageMode::InMemory`]. The `Disk` mode is opt-in via
+    /// Empty kernel — no agents, no root, [`StorageMode::InMemory`]. The `Disk` mode is opt-in via
     /// [`Self::with_storage`]; the no-arg ctor keeps the existing
     /// per-test default (these tests never persist).
     pub fn new() -> Self {
@@ -248,28 +259,16 @@ impl Kernel {
     /// [`crate::bootstrap::bootstrap`] to pick `Disk` or `InMemory`
     /// based on caller options.
     pub fn with_storage(storage: StorageMode) -> Self {
-        Self::with_storage_and_inbox(storage, DEFAULT_INBOX_BOUND)
-    }
-
-    /// Empty kernel with a custom inbox bound. Use for testing
-    /// back-pressure paths.
-    pub fn new_with_inbox_bound(bound: usize) -> Self {
-        Self::with_storage_and_inbox(StorageMode::InMemory, bound)
-    }
-
-    /// Empty kernel with both a [`StorageMode`] and a custom inbox
-    /// bound — the underlying ctor every other variant funnels into.
-    pub fn with_storage_and_inbox(storage: StorageMode, bound: usize) -> Self {
         let state_subscribers: Arc<StateSubs> = Arc::new(RwLock::new(Vec::new()));
         Self {
             agents: DashMap::new(),
             agent_order: RwLock::new(Vec::new()),
             inboxes: DashMap::new(),
             state_subscribers,
+            state_taps: std::sync::atomic::AtomicUsize::new(0),
             next_subscriber: AtomicU64::new(1),
             bundles: BundleRegistry::new(),
             root: ArcSwapOption::const_empty(),
-            inbox_bound: bound,
             storage,
             shutdown: Notify::new(),
             draining: std::sync::atomic::AtomicBool::new(false),
@@ -284,7 +283,7 @@ impl Kernel {
             peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             peer_watches: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             children_dir: RwLock::new(crate::declared::record::children_dir(&serde_json::Map::new())),
-            authz: std::sync::RwLock::new(crate::authz::solver::Index::new()),
+            grants: crate::authz::compiled::Compiled::new(),
         }
     }
 
@@ -343,7 +342,7 @@ impl Kernel {
         ev.insert("agent_id".to_string(), Value::String(id.0.clone()));
         ev.insert("kind".to_string(), Value::String("updated".to_string()));
         ev.insert("changed".to_string(), Value::Array(changed));
-        self.publish_state(&Value::Object(ev));
+        self.publish_state(Value::Object(ev));
         Some(rec)
     }
 
@@ -447,11 +446,12 @@ impl Kernel {
             }
         };
         if changed {
+            self.grants_can_changed(id);
             let mut ev = serde_json::Map::new();
             ev.insert("agent_id".to_string(), Value::String(id.0.clone()));
             ev.insert("kind".to_string(), Value::String("updated".to_string()));
             ev.insert("changed".to_string(), json!(["can"]));
-            self.publish_state(&Value::Object(ev));
+            self.publish_state(Value::Object(ev));
         }
         Ok(changed)
     }
@@ -799,10 +799,7 @@ impl Kernel {
                 order.push(agent.id.clone());
             }
         }
-        self.agents.insert(agent.id.clone(), agent);
-        let mut ix = self.authz.write().expect("authz index poisoned");
-        ix.entities_dirty = true;
-        ix.cands.clear();
+        self.grants_register(&agent);
     }
 
     /// Resolve a `send`-style operand end to end: `"kernel"` names the root;
@@ -831,9 +828,19 @@ impl Kernel {
     pub fn ensure_inbox(&self, id: &AgentId) -> crate::inbox::InboxReceiver {
         use dashmap::mapref::entry::Entry;
         match self.inboxes.entry(id.clone()) {
-            Entry::Occupied(e) => e.get().receiver(),
+            // another read half on the live queue; a queue whose readers are
+            // all gone (closed, checked under the queue's own lock) is no
+            // inbox: a fresh one
+            Entry::Occupied(mut e) => match e.get().receiver() {
+                Some(rx) => rx,
+                None => {
+                    let (tx, rx) = crate::inbox::inbox();
+                    e.insert(tx);
+                    rx
+                }
+            },
             Entry::Vacant(e) => {
-                let (tx, rx) = crate::inbox::inbox(self.inbox_bound);
+                let (tx, rx) = crate::inbox::inbox();
                 e.insert(tx);
                 rx
             }
@@ -843,7 +850,9 @@ impl Kernel {
     /// Drop `id`'s inbox — the reader is gone (a browser disconnected, a relay
     /// proxy was released). Idempotent.
     pub fn remove_inbox(&self, id: &AgentId) {
-        self.inboxes.remove(id);
+        if let Some((_, tx)) = self.inboxes.remove(id) {
+            tx.close();
+        }
     }
 
     /// Every registered id, in REGISTRATION ORDER — python's registry walk.
@@ -867,18 +876,15 @@ impl Kernel {
     /// Unregister an agent + drop its inbox. Caller has already run
     /// the bundle's `on_delete` hook + rmtreed the dir.
     pub(crate) fn unregister(&self, id: &AgentId) {
-        self.inboxes.remove(id);
-        self.agents.remove(id);
+        self.remove_inbox(id);
+        let gone = self.agents.remove(id);
         self.agent_order
             .write()
             .expect("agent order poisoned")
             .retain(|a| a != id);
-        let mut ix = self.authz.write().expect("authz index poisoned");
-        ix.entities_dirty = true;
-        ix.cands.clear();
-        ix.per.remove(id);
-        ix.written.remove(id);
-        ix.wide.remove(id);
+        if let Some((_, a)) = gone {
+            self.grants_unregister(&a);
+        }
     }
 
     /// Cheap clone of the current root pointer (`None` until
@@ -951,25 +957,44 @@ impl Kernel {
     /// `ts` is stamped HERE and LAST (python `{**event, "ts": time.time()}`), so
     /// every event carries the moment it was published and no caller has to
     /// remember to add one. No subscribers = no work at all, as in python.
-    pub fn publish_state(&self, event: &Value) {
+    pub fn publish_state(&self, event: Value) {
         self.publish_state_with_body(event, None);
+    }
+
+    /// Would a state event that is no lifecycle change (traffic, a row, a drain)
+    /// published now reach anyone: a tap that reads every event is registered and
+    /// this is not the kernel's own silent flush. A hot path builds its event only
+    /// when it would — no subscribers, no work at all.
+    pub(crate) fn state_wanted(&self) -> bool {
+        self.state_taps.load(Ordering::Acquire) > 0 && !crate::send::state_quiet()
     }
 
     /// [`Self::publish_state`] for a traffic event whose payload carried bytes:
     /// the raw body travels beside the event so a tap can rebuild the binary
     /// frame python sends.
-    pub fn publish_state_with_body(&self, event: &Value, body: Option<&crate::outcome::Blob>) {
+    pub fn publish_state_with_body(&self, event: Value, body: Option<&crate::outcome::Blob>) {
         publish_state_to(&self.state_subscribers, event, body);
     }
 
     /// Register a state-event tap. Returns a token the caller can
     /// pass to [`Self::remove_state_subscriber`] to detach.
     pub fn add_state_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
+        self.subscribe_state(cb, true)
+    }
+
+    /// A tap of the tree's own changes alone: the `added`, `updated` and `removed`
+    /// events ([`LIFECYCLE_KINDS`]). The root loader's record writer reads nothing
+    /// else, so traffic is never built for it.
+    pub(crate) fn add_lifecycle_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
+        self.subscribe_state(cb, false)
+    }
+
+    fn subscribe_state(&self, cb: StateSubscriber, every: bool) -> SubscriberToken {
         let token = SubscriberToken(self.next_subscriber.fetch_add(1, Ordering::SeqCst));
-        self.state_subscribers
-            .write()
-            .expect("state subs poisoned")
-            .push((token, cb));
+        let mut subs = self.state_subscribers.write().expect("state subs poisoned");
+        subs.push((token, cb, every));
+        self.state_taps
+            .store(subs.iter().filter(|s| s.2).count(), Ordering::Release);
         token
     }
 
@@ -1018,10 +1043,10 @@ impl Kernel {
     /// Detach a previously-registered subscriber. No-op if `token`
     /// isn't (or no longer is) registered.
     pub fn remove_state_subscriber(&self, token: SubscriberToken) {
-        self.state_subscribers
-            .write()
-            .expect("state subs poisoned")
-            .retain(|(t, _)| *t != token);
+        let mut subs = self.state_subscribers.write().expect("state subs poisoned");
+        subs.retain(|(t, _, _)| *t != token);
+        self.state_taps
+            .store(subs.iter().filter(|s| s.2).count(), Ordering::Release);
     }
 
     // ── save / load — the foundation primitive both storage modes share ──
@@ -1155,12 +1180,15 @@ impl Kernel {
 
         // Drop the current tree. Inboxes close as their senders are
         // dropped from the DashMap (subscribers see the channel
-        // closing and clean up).
-        self.agents.clear();
+        // closing and clean up). The compiled grants go with the tree.
+        self.grants_clear();
         self.agent_order
             .write()
             .expect("agent order poisoned")
             .clear();
+        for e in self.inboxes.iter() {
+            e.value().close();
+        }
         self.inboxes.clear();
         self.root.store(None);
 

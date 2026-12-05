@@ -652,7 +652,7 @@ pub(crate) async fn create_agent(
         "name": new_agent.name_or_id(),
         "parent_id": parent.id.0,
     });
-    kernel.publish_state(&event);
+    kernel.publish_state(event);
 
     let created = new_agent.record();
     let rec_value = crate::jsonsafe::record_value(&created);
@@ -692,6 +692,7 @@ pub(crate) async fn create_agent(
     // state stream) gets the identity keys only. Every receiver gets the call's
     // `meta` as given (`null` when absent): the parent's to read.
     let carried = carried.map_or(Value::Null, Value::Object);
+    let identity = Kernel::identity_record(created.clone());
     let event = |rec: crate::agent::AgentRecord| {
         crate::inbox::InboxItem::text(crate::jsonsafe::obj([
             ("type", Value::from("agent_created")),
@@ -702,13 +703,13 @@ pub(crate) async fn create_agent(
     };
     kernel
         .fanout_each(
-            parent,
+            &parent,
             "emit",
-            |receiver| match receiver {
-                Some(r) => kernel
-                    .record_cut_for(Some(r), &new_agent, created.clone())
-                    .map(&event),
-                None => Some(event(Kernel::identity_record(created.clone()))),
+            event(identity.clone()),
+            |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {
+                None => crate::send::Cut::Skip,
+                Some(cut) if cut == identity => crate::send::Cut::Same,
+                Some(cut) => crate::send::Cut::Own(event(cut)),
             },
             crate::send::current_sender().as_ref(),
         )
@@ -854,7 +855,7 @@ pub(crate) async fn delete_agent(
     if let Some(p) = &parent {
         let rec = target.record();
         let mut receivers = vec![p.id.clone()];
-        receivers.extend(p.watcher_ids.read().await.iter().cloned());
+        receivers.extend(p.watchers().iter().cloned());
         for r in receivers {
             if kernel.record_cut_for(Some(&r), &target, rec.clone()).is_some() {
                 told.insert(r);
@@ -902,9 +903,13 @@ pub(crate) async fn delete_agent(
             .fanout_each(
                 p,
                 "emit",
-                |receiver| match receiver {
-                    Some(r) => told.contains(r).then(&event),
-                    None => Some(event()),
+                event(),
+                |r| {
+                    if told.contains(r) {
+                        crate::send::Cut::Same
+                    } else {
+                        crate::send::Cut::Skip
+                    }
                 },
                 crate::send::current_sender().as_ref(),
             )
@@ -965,7 +970,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
         "kind": "removed",
         "name": target.name_or_id(),
     });
-    kernel.publish_state(&event);
+    kernel.publish_state(event);
 }
 
 #[cfg(test)]

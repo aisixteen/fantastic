@@ -50,7 +50,7 @@ fn canvas_calls(log: &str, cells: &[String]) -> Vec<String> {
 
 async fn drive(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(1900, 1100, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, "Give me an inventory of this canvas: how many cells of each kind are there?", total, quiet).await?;
     rig.close_page(rp).await?;

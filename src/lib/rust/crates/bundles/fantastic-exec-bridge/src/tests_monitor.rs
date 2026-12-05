@@ -616,13 +616,13 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
             .expect("no monitor_dead event within 3s")
             .expect("inbox closed");
         if it.payload["type"] == json!("monitor_dead") {
-            dead.push(it.payload);
+            dead.push(it.into_payload());
         }
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     while let Some(it) = inbox.try_recv() {
         if it.payload["type"] == json!("monitor_dead") {
-            dead.push(it.payload);
+            dead.push(it.into_payload());
         }
     }
     assert_eq!(

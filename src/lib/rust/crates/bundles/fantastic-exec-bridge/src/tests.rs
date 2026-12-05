@@ -650,7 +650,7 @@ async fn until(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
-            Ok(Some(v)) if pred(&v.payload) => return Some(v.payload),
+            Ok(Some(v)) if pred(&v.payload) => return Some(v.into_payload()),
             Ok(Some(_)) => {}
             Ok(None) => return None,
             Err(_) => {}
@@ -1060,7 +1060,7 @@ impl Handler for BlobStore {
         ),
         fantastic_kernel::bundle::BundleError,
     > {
-        let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+        let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
         match call {
             blob_verbs::Call::WriteStreamV(_) => {
                 let n = blob.len();
@@ -1517,7 +1517,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     assert_eq!(out, fantastic_kernel::refusal::unknown_agent(a.as_str()), "{out}");
     send_as(&kernel, "holder", &a, json!({"type": "after"})).await;
     let first = rx.recv().await.expect("after queued");
-    assert_eq!(first.payload, json!({"type": "after"}));
+    assert_eq!(*first.payload, json!({"type": "after"}));
     assert_eq!(
         crate::relay::drain_verdict(&first.payload, &a),
         Some(json!({"op": "inbox", "payload": {"type": "after"}}))
@@ -2536,7 +2536,7 @@ async fn the_relay_forwards_a_send_untouched_and_a_binary_one_through_the_batch(
     assert!(reply["data"].get("error").is_none(), "{reply}");
     let mirrored = tap_rx.try_recv().expect("the send was mirrored");
     assert_eq!(
-        mirrored.payload,
+        *mirrored.payload,
         json!({"type": "status"}),
         "relayed untouched"
     );

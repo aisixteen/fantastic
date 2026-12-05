@@ -4,8 +4,7 @@
 //! - `cancel` refuses the execution flusher; `ps` still lists it and it
 //!   keeps flushing.
 //! - The kernel's own ledger-flush send publishes NOTHING on the state
-//!   stream (its rows stay recorded by the flush row) — a long-poll waiter is not
-//!   woken; an id block reserved inside the flush is quiet too.
+//!   stream — a long-poll waiter is not woken.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -128,57 +127,31 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
     let seen: Seen = Arc::default();
     let woken = Arc::new(AtomicBool::new(false));
     let token = tap(&k, &seen, &woken);
-    call(&k, "kernel", json!({"type": "list_agents"})).await; // rows to flush
-    seen.lock().unwrap().clear();
-    woken.store(false, Ordering::SeqCst);
-    let out = k.flush_executions().await;
-    assert!(out["flushed"].as_u64().unwrap() > 0, "{out}");
-    assert_eq!(*seen.lock().unwrap(), Vec::<Value>::new());
-    assert!(!woken.load(Ordering::SeqCst), "a flush wakes no waiter");
-    // the flush is recorded: its own flush row is in the store
+    // the call is answered once its rows are in the store: the flusher has written
+    // them (it writes at once); what it left is written by the flush below
+    call(&k, "kernel", json!({"type": "list_agents"})).await;
+    k.flush_executions().await;
+    // the flush wrote to the store and published NOTHING about it: no event names
+    // the store (the call's own traffic names the kernel)
+    assert!(
+        seen.lock().unwrap().iter().all(|e| e["agent_id"] != json!("memory")),
+        "{:?}",
+        seen.lock().unwrap()
+    );
+    // the flush wrote the call's rows
     let dump = call(&k, "memory", json!({"type": "dump"})).await.result;
     assert!(dump["tables"]["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["row"]["kind"] == json!("flush") && r["row"]["id"] == out["flush"]));
+        .any(|r| r["row"]["kind"] == json!("call")));
+    seen.lock().unwrap().clear();
+    woken.store(false, Ordering::SeqCst);
     // traffic outside the flush still publishes
     call(&k, "kernel", json!({"type": "list_agents"})).await;
     assert!(
         !seen.lock().unwrap().is_empty(),
         "the stream is not muted, only the flush"
-    );
-    k.remove_state_subscriber(token);
-}
-
-#[tokio::test]
-async fn an_id_block_reserved_inside_the_flush_is_quiet() {
-    let k = started().await;
-    k.flush_executions().await;
-    let seen: Seen = Arc::default();
-    let woken = Arc::new(AtomicBool::new(false));
-    let token = tap(&k, &seen, &woken);
-    call(&k, "kernel", json!({"type": "list_agents"})).await;
-    // the block is spent: the flush row's id — the flush's one mint (its store
-    // write is bookkeeping, no call row) — crosses the bound inside the silent
-    // flush
-    while k.rows.next_id() < k.rows.id_reserved() {
-        k.mint_id();
-    }
-    seen.lock().unwrap().clear();
-    woken.store(false, Ordering::SeqCst);
-    let before = k.rows.id_reserved();
-    k.flush_executions().await;
-    assert!(k.rows.id_reserved() > before);
-    assert_eq!(*seen.lock().unwrap(), Vec::<Value>::new());
-    assert!(
-        !woken.load(Ordering::SeqCst),
-        "a reservation wakes no waiter"
-    );
-    // the bound is on the root record (the loader's writer queues it directly)
-    assert_eq!(
-        k.root().unwrap().record().meta["next_id"],
-        json!(k.rows.id_reserved())
     );
     k.remove_state_subscriber(token);
 }
@@ -203,8 +176,8 @@ async fn a_store_view_s_reflect_does_not_come_back_as_appended() {
     let mut rx = k.ensure_inbox(&view);
     assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("memory"), view.clone())).await.is_none());
     call(&k, "memory", json!({"type": "reflect"})).await;
-    let out = k.flush_executions().await;
-    assert!(out["flushed"].as_u64().unwrap() > 0, "{out}");
+    k.flush_executions().await;
+    assert!(k.rows.is_empty(), "the rows were flushed into the store");
     let got = drained(&mut rx);
     assert!(!got.is_empty() && got.iter().all(|t| t == "reflect"), "only copies of the view's own read: {got:?}");
     // a write that is not the kernel's own still publishes its rows

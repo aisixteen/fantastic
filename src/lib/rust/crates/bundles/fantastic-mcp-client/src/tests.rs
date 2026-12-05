@@ -589,7 +589,7 @@ async fn an_sse_answer_settles_and_its_notes_reach_the_watchers() {
     while let Some(item) = rx.try_recv() {
         let t = item.payload["type"].as_str().unwrap_or("").to_string();
         if t == "progress" {
-            prog = item.payload.clone();
+            prog = Value::clone(&item.payload);
         }
         kinds.push(t);
     }

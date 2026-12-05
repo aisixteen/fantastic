@@ -154,7 +154,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
 
         // THE HOLD IS BOUNDED: a pass or task that stays live with no new pass for a whole
         // per-send ceiling is a wedged call, not work (the kernel's own ceiling is the
-        // same bound); the run is cut and says so, never held to the hard stop.
+        // same bound); the run is cut and says so, never held to the no-progress stop.
         if let Some(t) = held_since.filter(|t| t.elapsed().as_secs_f64() >= SEND_CEILING) {
             capped = format!("HELD OPEN {:.0}s: a pass or task stayed live and no new pass landed", t.elapsed().as_secs_f64());
         }

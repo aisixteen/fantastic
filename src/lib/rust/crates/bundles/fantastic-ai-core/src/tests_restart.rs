@@ -33,12 +33,18 @@ struct Ids {
 /// send to the others, the root naming the memory store. Not started. `next_id`:
 /// where the id counter goes on (the root record's bound, in a real reboot).
 async fn world(tmp: &TempDir, next_id: Option<i64>) -> (Arc<Kernel>, Ids) {
-    let kernel = base_kernel(tmp, |k| k.bundles.register("sleeper.tools", Sleeper)).await;
-    if let Some(n) = next_id {
-        let mut meta = Map::new();
-        meta.insert("next_id".to_string(), json!(n));
-        kernel.restore_counter(&meta);
-    }
+    // the counter goes on BEFORE anything is minted, as a real reboot's load does:
+    // an id minted below it would name a row the store already holds, and the
+    // store refuses the whole batch, so no settle would ever be released
+    let kernel = base_kernel(tmp, |k| {
+        k.bundles.register("sleeper.tools", Sleeper);
+        if let Some(n) = next_id {
+            let mut meta = Map::new();
+            meta.insert("next_id".to_string(), json!(n));
+            k.restore_counter(&meta);
+        }
+    })
+    .await;
     let lead = id_for(tmp, "rs");
     let ids = Ids {
         slow: AgentId::from(format!("{lead}_slow")),

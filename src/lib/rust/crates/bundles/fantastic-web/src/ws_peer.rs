@@ -26,7 +26,7 @@ use fantastic_kernel::{AgentId, Kernel, PeerAnswer, PeerRoute};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc::WeakSender;
+use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
@@ -41,7 +41,7 @@ struct LegConn {
     me: String,
     route: Arc<PeerRoute>,
     calls: Arc<Mutex<Calls>>,
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
 }
 
 /// This connection's peer: the pinned guid, its route, and the calls in flight.
@@ -108,7 +108,7 @@ fn settle_gone(calls: &Mutex<Calls>, guid: &str) {
 /// connection that is gone answers at once.
 async fn call_leg(
     calls: Arc<Mutex<Calls>>,
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
     guid: String,
     agent_id: String,
     mut payload: Value,
@@ -154,22 +154,21 @@ async fn call_leg(
 /// Ask a kernel's leg to start (`on`) or stop streaming its agent `agent_id`:
 /// an outbound `{type:"watch"|"unwatch", src}` frame. A gone socket drops it —
 /// the host's watch stays, and is asked for again when the guid reconnects.
-async fn watch_leg(out: WeakSender<Out>, agent_id: String, on: bool) {
+async fn watch_leg(out: WeakUnboundedSender<Out>, agent_id: String, on: bool) {
     let Some(out) = out.upgrade() else {
         return;
     };
     let kind = if on { "watch" } else { "unwatch" };
     let f = json!({"type": kind, "src": agent_id});
     let _ = out
-        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)))
-        .await;
+        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)));
 }
 
 /// ONE emit into the dialing kernel: an outbound `{type:"emit", target, payload}`
 /// frame. The body rides the binary channel at `payload.<its path>`, as on a
 /// call. No answer: a gone socket drops it.
 async fn emit_leg(
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
     agent_id: String,
     mut payload: Value,
     body: Option<fantastic_kernel::Blob>,
@@ -220,7 +219,7 @@ impl PeerLink {
         &mut self,
         kernel: &Arc<Kernel>,
         leg: &AgentId,
-        out: &tokio::sync::mpsc::Sender<Out>,
+        out: &tokio::sync::mpsc::UnboundedSender<Out>,
         frame: &Value,
         env: &Envelope,
         fid: &Value,
@@ -310,8 +309,7 @@ impl PeerLink {
                     .send(Out::Close(Some(CloseFrame {
                         code: CloseCode::Normal,
                         reason: format!("replaced by a newer hello for {guid}").into(),
-                    })))
-                    .await;
+                    })));
             }
         }
         kernel.register_peer(guid, &route);
@@ -479,12 +477,11 @@ impl PeerLink {
 }
 
 /// python `{"type": "error", "id": frame.get("id", ""), **refusal}`.
-async fn answer_error(out: &tokio::sync::mpsc::Sender<Out>, fid: &Value, r: &Value) {
+async fn answer_error(out: &tokio::sync::mpsc::UnboundedSender<Out>, fid: &Value, r: &Value) {
     let _ = out
         .send(Out::Text(fantastic_io_bridge::codec::encode_frame(
             &error_frame(fid, r),
-        )))
-        .await;
+        )));
 }
 
 /// THE LEG SAYS A PEER IS NOW ADDRESSABLE through it (after `hello`), on its own inbox —

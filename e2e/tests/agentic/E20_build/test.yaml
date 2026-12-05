@@ -9,8 +9,8 @@ runner: probe.rs
 # REST. The Python product keeps the old grant model (#170).
 runtimes: [rust]
 costs: passes
-# 30 min: it builds and runs a program; the 15 min default can stop a progressing run.
-hard_stop_minutes: 30
+# model passes can stay silent for minutes (think budget); the 120 s default would cut them
+no_progress_seconds: 600
 limits:
   idle_seconds: 40
   max_passes: 40

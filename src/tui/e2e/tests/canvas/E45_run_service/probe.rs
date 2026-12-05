@@ -29,7 +29,7 @@ fn ports_in(s: &str) -> Vec<u32> {
 
 async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(
         rig,
@@ -49,7 +49,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
         }
     }
     say(&rp, "Now stop that server.", 0).await?;
-    wait_quiet(&rp, rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0), quiet, 0).await?;
+    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), quiet, 0).await?;
     // NO EVENT: the stopped server's port closes with no notice to the run
     tokio::time::sleep(Duration::from_secs(2)).await;
     let down = match up {

@@ -138,7 +138,7 @@ pub fn start(host: &Host, me: &AgentId) {
     let task = fantastic_kernel::spawn_inherit(async move {
         let by = By::here();
         while let Some(item) = rx.recv().await {
-            react(&h, &by, &me2, item.payload).await;
+            react(&h, &by, &me2, (*item.payload).clone()).await;
         }
     });
     all.insert(me.0.clone(), task.abort_handle());

@@ -399,6 +399,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // The check reads other records with no lock held, so the write that follows
     // is a compare-and-set on `can` (as `Kernel::edit_can`): it lands only when the
     // stored `can` is still the one checked.
+    let can_written = patch.contains_key("can");
     let checked_can = match (&origin, patch.get("can")) {
         (Some(caller), Some(new)) => {
             let old = current.get("can").cloned().unwrap_or(Value::Null);
@@ -428,6 +429,9 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         },
         None => target.update_meta(patch),
     };
+    if can_written {
+        kernel.grants_can_changed(&target.id);
+    }
     // NO INLINE PERSIST: the `updated` event published below is what the root
     // loader's `persist_writer` turns into the merge-write.
     // Telemetry state event, python's shape: `{agent_id, kind:"updated",
@@ -439,7 +443,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         "kind": "updated",
         "changed": changed.clone(),
     });
-    kernel.publish_state(&event);
+    kernel.publish_state(event);
     tell_parent_updated(kernel, &target, &rec, &changed, carried).await;
     updated_reply(kernel, origin.as_ref(), &target, rec)
 }
@@ -466,6 +470,7 @@ async fn tell_parent_updated(
         return;
     };
     let carried = carried.map_or(Value::Null, Value::Object);
+    let identity = Kernel::identity_record(rec.clone());
     let event = |shown: crate::agent::AgentRecord| {
         crate::inbox::InboxItem::text(crate::jsonsafe::obj([
             ("type", Value::from("agent_updated")),
@@ -479,11 +484,11 @@ async fn tell_parent_updated(
         .fanout_each(
             &parent,
             "emit",
-            |receiver| match receiver {
-                Some(r) => kernel
-                    .record_cut_for(Some(r), target, rec.clone())
-                    .map(&event),
-                None => Some(event(Kernel::identity_record(rec.clone()))),
+            event(identity.clone()),
+            |r| match kernel.record_cut_for(Some(r), &target, rec.clone()) {
+                None => crate::send::Cut::Skip,
+                Some(cut) if cut == identity => crate::send::Cut::Same,
+                Some(cut) => crate::send::Cut::Own(event(cut)),
             },
             crate::send::current_sender().as_ref(),
         )

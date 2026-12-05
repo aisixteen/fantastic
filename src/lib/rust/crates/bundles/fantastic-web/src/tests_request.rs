@@ -472,7 +472,7 @@ async fn each_request_served_is_published_on_the_agents_inbox() {
     let mut got = Vec::new();
     while let Ok(Some(it)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
         if it.payload["type"] == json!("request_served") {
-            got.push(it.payload.clone());
+            got.push(Value::clone(&it.payload));
         }
     }
     assert_eq!(got.len(), 2, "{got:?}");

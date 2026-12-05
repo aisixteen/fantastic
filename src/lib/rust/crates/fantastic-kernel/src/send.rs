@@ -149,8 +149,7 @@ tokio::task_local! {
     /// `send` — and every send, emit and state event inside its execution (the
     /// store's dispatch, its drain) — publishes nothing: a subscriber woken by
     /// the flush (a long-poll `events` waiter) would make a call, the call rows,
-    /// the rows the next flush, forever, filling the store. The rows stay
-    /// recorded by the flush row. Carried into the dispatch and the forks the
+    /// the rows the next flush, forever, filling the store. Carried into the dispatch and the forks the
     /// flush starts. Python `_state_quiet`.
     pub(crate) static STATE_QUIET: bool;
 }
@@ -158,6 +157,21 @@ tokio::task_local! {
 /// Is this inside the kernel's own ledger flush?
 pub(crate) fn state_quiet() -> bool {
     STATE_QUIET.try_with(|v| *v).unwrap_or(false)
+}
+
+tokio::task_local! {
+    /// INSIDE THE FLUSH'S OWN STORE WRITE — the `append` the flusher awaits, and
+    /// the dispatches that write awaits. A call settled in here cannot wait for
+    /// the store (the flush it would wait for is the one awaiting it), so it is
+    /// released at once. NARROWER than
+    /// [`STATE_QUIET`]: a fork the write starts runs on its own (nothing awaits
+    /// it) and does not carry this, so its calls wait for their rows like any.
+    pub(crate) static FLUSH_WRITE: bool;
+}
+
+/// Is this inside the flush's own store write ([`FLUSH_WRITE`])?
+pub(crate) fn flush_write() -> bool {
+    FLUSH_WRITE.try_with(|v| *v).unwrap_or(false)
 }
 
 /// One-line, bytes-shrunk summary for telemetry — python's `_summarize_payload`.
@@ -337,7 +351,11 @@ struct FastReflect {
 /// One item that passed the gate and is on its way to a handler.
 struct Dispatch {
     target: Arc<Agent>,
-    payload: Value,
+    /// The call's payload, SHARED by the handler, the ledger and the call row.
+    payload: Arc<Value>,
+    /// The payload as watchers see it: the same `Arc` when nothing is cut, else
+    /// one cut (marks shown, the body's slot `null`) built once for every attempt.
+    mirror: Arc<Value>,
     verb: String,
     timeout: Option<Deadline>,
     /// The execution's id — the kernel counter's number, and the ledger key.
@@ -585,8 +603,7 @@ impl Kernel {
         // read by the handler; every wire leg places its body before it gets here,
         // so this only refuses an in-process caller's typo.
         if let Some(blob) = &item.binary {
-            let mut probe = item.payload.clone();
-            if blob.place(&mut probe, Value::Null).is_err() {
+            if !fantastic_bundle::path::fits(&item.payload, &blob.path) {
                 return Launched::Settled(Outcome::refused(crate::refusal::bad(
                     "send",
                     "binary",
@@ -775,12 +792,16 @@ impl Kernel {
         // batch visible in `ps` at once.
         let execution_id = join_id.unwrap_or_else(|| self.mint_id());
         let task_id = TaskId(execution_id);
+        // ONE PAYLOAD from here on: the ledger, the call row, the mirrors and the
+        // handler share it; a holder that needs it different builds its own cut.
+        let payload = Arc::new(item.payload);
+        let mirror: Arc<Value>;
 
         match self.ledger.open(
             execution_id,
             &caller_id,
             &target.id,
-            &item.payload,
+            &payload,
             retries,
             name.as_deref(),
             caller.clone(),
@@ -842,53 +863,36 @@ impl Kernel {
                 // flush or a restart. `attempts` is updated on this row at every
                 // retry while it is still in RAM. `caller` scopes who may see it
                 // through `ledger` (it was `origin`; replies own `origin` now).
-                let mut row = Map::new();
-                row.insert("id".to_string(), Value::from(execution_id));
-                row.insert("kind".to_string(), Value::from("call"));
-                row.insert(
-                    "verb".to_string(),
-                    item.payload.get("type").cloned().unwrap_or(Value::Null),
-                );
-                row.insert(
-                    "parent".to_string(),
-                    Value::from(current_task().map(TaskId::get)),
-                );
-                row.insert(
-                    "caller".to_string(),
-                    Value::from(caller.as_ref().map(|o| o.0.clone())),
-                );
-                row.insert(
-                    "payload".to_string(),
-                    taped_payload(
-                        &crate::secret::shown(&item.payload, &marks),
-                        item.binary.as_ref(),
-                    ),
-                );
-                row.insert("named".to_string(), Value::from(name.is_some()));
-                row.insert(
-                    "reply_to".to_string(),
-                    Value::from(recipient.as_ref().map(|r| r.0.clone())),
-                );
-                row.insert("retries".to_string(), Value::from(retries));
-                row.insert("attempts".to_string(), Value::from(1));
-                row.insert(
-                    "timeout".to_string(),
-                    timeout.as_ref().map_or(Value::Null, |d| d.given.clone()),
-                );
-                if let Some(n) = name.as_deref() {
-                    row.insert("name".to_string(), Value::from(n));
-                }
-                if !marks.is_empty() {
+                let (row_payload, cut) = recorded_payloads(&payload, &marks, item.binary.as_ref());
+                mirror = cut;
+                let call = crate::rows::CallRow {
+                    verb: payload.get("type").cloned().unwrap_or(Value::Null),
+                    parent: current_task().map(TaskId::get),
+                    caller: caller.as_ref().map(|o| o.0.clone()),
+                    payload: row_payload,
+                    named: name.is_some(),
+                    reply_to: recipient.as_ref().map(|r| r.0.clone()),
+                    retries,
+                    attempts: 1,
+                    timeout: timeout.as_ref().map_or(Value::Null, |d| d.given.clone()),
+                    name: name.clone(),
                     // the marks are paths, not values
-                    row.insert("secret".to_string(), json!(marks.as_ref()));
-                }
-                let _ = self.rows_put(&target.id, row);
+                    secret: (!marks.is_empty()).then(|| marks.as_ref().clone()),
+                    outcome: None,
+                };
+                let _ = self.rows_put_exec(
+                    &target.id,
+                    Some(execution_id),
+                    crate::rows::ExecRow::Call(Box::new(call)),
+                    None,
+                );
             }
         }
 
         Launched::Dispatched(Box::new(Dispatch {
             target,
-            payload: item.payload,
+            payload,
+            mirror,
             verb,
             timeout,
             execution_id,
@@ -953,17 +957,21 @@ impl Kernel {
         let parent = current_task();
         tokio::spawn(Inherited::capture().scope(async move {
             let run = kernel.settle_core(launched, has_then);
-            let (out, owed) = match parent {
+            let settled = match parent {
                 Some(p) => CURRENT_TASK.scope(p, run).await,
                 None => run.await,
             };
+            // never released (the kernel is gone before the store took the
+            // rows): nobody is told
+            let Some((out, owed)) = settled else { return };
             match (owed, fast) {
                 (None, Some((target, recipient))) => {
+                    let out = Arc::unwrap_or_clone(out);
                     kernel
                         .deliver_to(then, recipient, None, &target, "reflect", out, caller)
                         .await;
                 }
-                (owed, _) => kernel.finish(owed, &out, then, caller).await,
+                (owed, _) => kernel.finish(owed, out, then, caller).await,
             }
         }));
         Outcome::accepted(pid)
@@ -973,22 +981,27 @@ impl Kernel {
     /// this item ran — what its settle still owes ([`deliver::Owed`]). `has_then`:
     /// a continuation ([`Self::call`]) takes the settle, not the receiver's
     /// `reply` verb.
+    ///
+    /// RELEASED AFTER COMMIT: on a started kernel the outcome is answered only
+    /// once the store accepted the batch holding its call and settle rows
+    /// ([`Self::stamp_call_rows`]); a refused batch keeps it waiting. `None`: it
+    /// was never released (the kernel went away first), and nobody may see it.
     async fn settle_core(
         self: &Arc<Self>,
         launched: Launched,
         has_then: bool,
-    ) -> (Outcome, Option<deliver::Owed>) {
+    ) -> Option<(Arc<Outcome>, Option<deliver::Owed>)> {
         let d = match launched {
             // a refusal, a join and a recorded outcome are answered by `start`
-            Launched::Settled(o) | Launched::Recorded(o, _) => return (o, None),
+            Launched::Settled(o) | Launched::Recorded(o, _) => return Some((Arc::new(o), None)),
             Launched::Joining(j) => {
-                return (
-                    Outcome::refused(crate::refusal::refusal(
+                return Some((
+                    Arc::new(Outcome::refused(crate::refusal::refusal(
                         crate::refusal::BAD_ARG,
                         format!("send: execution {} is joined, not run", j.execution_id),
-                    )),
+                    ))),
                     None,
-                )
+                ))
             }
             Launched::KernelReflectFast(fr) => {
                 let FastReflect {
@@ -1037,13 +1050,14 @@ impl Kernel {
                         }
                     }
                 };
-                return (Outcome::new(None, status, reply), None);
+                return Some((Arc::new(Outcome::new(None, status, reply)), None));
             }
             Launched::Dispatched(d) => *d,
         };
         let Dispatch {
             target,
             payload,
+            mirror,
             verb,
             timeout,
             execution_id,
@@ -1060,7 +1074,8 @@ impl Kernel {
         // caller died with it (a leg's `inbound_call` cancelled by a drain);
         // the guard records it `cancelled`, as python's `CancelledError` does on
         // its way out through `_settle`.
-        let _settle_on_drop = SettleOnDrop {
+        let mut settle_on_drop = SettleOnDrop {
+            armed: true,
             kernel: Arc::clone(self),
             execution_id,
             target: target.id.clone(),
@@ -1078,9 +1093,7 @@ impl Kernel {
                 // THE ROW COUNTS REAL RUNS. The call row went down with
                 // `attempts: 1`; every re-dispatch updates it in place while it
                 // is in RAM, and the settle row carries the final count.
-                let mut bump = Map::new();
-                bump.insert("attempts".to_string(), Value::from(attempts));
-                self.rows.stamp(execution_id, &bump);
+                self.rows.stamp_attempts(execution_id, attempts);
             }
             if std::mem::take(&mut fast_first) {
                 // The caller-NAMED `kernel` reflect's first attempt: a bare
@@ -1119,6 +1132,7 @@ impl Kernel {
                 .run_dispatch(
                     &target,
                     &payload,
+                    &mirror,
                     &verb,
                     Some(&mut this_pid),
                     timeout.clone(),
@@ -1193,21 +1207,30 @@ impl Kernel {
         // plus the ones the handler noted for a reply it relayed from a connected
         // kernel's store.
         let reply_marks = crate::secret::well_formed(reply_marks, &noted_marks);
-        let (out, joiners) = self.ledger.settle(
+        let out = self.ledger.seal(
             execution_id,
             Outcome::new(pid, status, reply)
                 .with_body(body)
                 .with_secret(reply_marks),
         );
-        // A SETTLE IS A ROW — see `stamp_call` — and then a MESSAGE: delivered to
-        // the call's receiver (a continuation, else its `reply` verb). A settle
-        // owed to nobody is its row alone.
+        // SEALED: the outcome is the ledger's, whatever happens to this future
+        // from here on (a released execution even leaves the ledger)
+        settle_on_drop.armed = false;
+        // A SETTLE IS A ROW — see `stamp_call_rows` — and then a MESSAGE:
+        // delivered to the call's receiver (a continuation, else its `reply`
+        // verb). A settle owed to nobody is its row alone.
         let reply_verb = !has_then && recipient.as_ref().is_some_and(|r| self.declares_reply(r));
         let owes = has_then || reply_verb;
-        let settle_row = self.stamp_call(pid, &out, &target.id).await;
-        // every joiner gets the settle once its row is written
-        for j in joiners {
-            j(out.clone());
+        let (dead, settle_row, wait) = self.stamp_call_rows(execution_id, pid, &out, &target.id);
+        // RELEASED once its rows are in the store: the flusher hands the joiners
+        // the outcome then; a settle that waits for nothing was released already
+        if let Some(stored) = wait {
+            stored.await.ok()?;
+        }
+        // A dead ending is ANNOUNCED — `on_deadletter` — because nothing retries
+        // it on its own: someone has to look.
+        if let Some(dead) = dead {
+            self.announce_deadletter(dead).await;
         }
         let owed = deliver::Owed {
             pid: execution_id,
@@ -1216,7 +1239,7 @@ impl Kernel {
             recipient: reply_verb.then_some(recipient).flatten(),
             settle_row: settle_row.filter(|_| owes),
         };
-        (out, Some(owed))
+        Some((out, Some(owed)))
     }
 
     /// The kernel's OWN dispatch of one payload — python `_run_dispatch`, kept
@@ -1234,29 +1257,21 @@ impl Kernel {
     ) -> (Value, Status) {
         let pid = self.mint_id();
         let caller = current_sender();
-        let mut row = Map::new();
-        row.insert("id".to_string(), Value::from(pid));
-        row.insert("kind".to_string(), Value::from("call"));
-        row.insert(
-            "verb".to_string(),
-            payload.get("type").cloned().unwrap_or(Value::Null),
-        );
-        row.insert(
-            "parent".to_string(),
-            Value::from(current_task().map(TaskId::get)),
-        );
-        row.insert(
-            "caller".to_string(),
-            Value::from(caller.as_ref().map(|o| o.0.clone())),
-        );
-        row.insert("payload".to_string(), payload.clone());
-        row.insert("internal".to_string(), Value::from(true));
-        let _ = self.rows_put(&target.id, row);
+        // ONE copy of the borrowed payload, shared by the row and the dispatch
+        let payload = Arc::new(payload.clone());
+        let row = crate::rows::ExecRow::Internal {
+            verb: payload.get("type").cloned().unwrap_or(Value::Null),
+            parent: current_task().map(TaskId::get),
+            caller: caller.as_ref().map(|o| o.0.clone()),
+            payload: Arc::clone(&payload),
+        };
+        let _ = self.rows_put_exec(&target.id, Some(pid), row, None);
         let (reply, status, _no_body) = self
             .run_dispatch(
                 target,
-                payload,
-                verb_of(payload),
+                &payload,
+                &payload,
+                verb_of(&payload),
                 None,
                 None,
                 TaskId(pid),
@@ -1305,20 +1320,31 @@ impl Kernel {
     ) -> Outcome {
         use futures_util::FutureExt;
         let _in_flight = InFlightGuard::enter(self, agent);
-        let item = match body.clone() {
-            Some(blob) => {
-                let mut head = payload.clone();
-                let _ = blob.place(&mut head, Value::Null);
-                crate::inbox::InboxItem::binary(head, blob)
-            }
-            None => crate::inbox::InboxItem::text(payload.clone()),
-        };
-        self.fanout(agent, "send", &item, current_sender().as_ref())
-            .await;
-        let mut for_handler = payload;
-        if let Some(b) = &body {
-            let _ = b.take(&mut for_handler);
+        let payload = Arc::new(payload);
+        // inside the kernel's own silent flush nothing is mirrored: no copy made
+        if !state_quiet() && self.mirrored(agent) {
+            let item = match body.clone() {
+                Some(blob) => {
+                    let mut head = Value::clone(&payload);
+                    let _ = blob.place(&mut head, Value::Null);
+                    crate::inbox::InboxItem::binary(head, blob)
+                }
+                // the mirrors share the payload the handler reads
+                None => crate::inbox::InboxItem::shared(Arc::clone(&payload)),
+            };
+            self.fanout(agent, "send", &item, current_sender().as_ref())
+                .await;
         }
+        // the handler's header: the payload itself (taken whole when nothing else
+        // holds it), or a copy with the body's slot taken out
+        let for_handler = match &body {
+            None => payload,
+            Some(b) => {
+                let mut header = Arc::unwrap_or_clone(payload);
+                let _ = b.take(&mut header);
+                Arc::new(header)
+            }
+        };
         let run = IN_BOOKKEEPING.scope(
             true,
             crate::secret::CURRENT_SECRET.scope(
@@ -1358,36 +1384,33 @@ impl Kernel {
     /// comes from the live execution. While the call row is still in RAM it takes
     /// the python stamp `{status, error?, reason?}` (the error cut to 200 CODE
     /// POINTS, both optional keys by python truthiness). ON THE ROOT: a settle is
-    /// KERNEL bookkeeping; `settled` names the target. A dead ending (failed /
-    /// timed_out / cancelled) is ANNOUNCED — `on_deadletter` — because nothing
-    /// retries it on its own: someone has to look.
+    /// KERNEL bookkeeping; `settled` names the target.
     ///
-    /// Answers the settle row's id: once its delivery ran, a `delivered` row
-    /// naming it is appended ([`Self::finish`]); the settle row is never touched.
-    async fn stamp_call(
-        self: &Arc<Self>,
-        pid: Option<TaskId>,
-        out: &Outcome,
-        target: &AgentId,
-    ) -> Option<i64> {
-        let (dead, row) = self.stamp_call_rows(pid, out, target);
-        if let Some(pid) = dead {
-            self.announce_deadletter(pid.get(), out, out.attempts).await;
-        }
-        row
-    }
-
-    /// The rows half of [`Self::stamp_call`], synchronous: the call row's
-    /// `outcome` and the root's settle row. `Some(pid)` when the outcome is a
-    /// dead letter still to be announced, and the settle row's id.
+    /// Answers `(dead, settle row, wait)`: the dead letter still to be announced
+    /// when the outcome is one (failed / timed_out / cancelled), read off the
+    /// ledger before the settle row exists (a flush that lands it may forget
+    /// the execution); the settle
+    /// row's id — once its delivery ran, a `delivered` row naming it is appended
+    /// ([`Self::finish`]), the settle row is never touched; and, on a STARTED
+    /// kernel (outside its own flush), what tells the settle the store accepted
+    /// the batch holding the settle row and so the call row (put before it):
+    /// the flusher releases the execution then ([`Self::release_settle`]).
+    /// `None` = nothing to wait for: it is RELEASED here, BEFORE its settle row
+    /// is put, so a flush that takes that row finds it released and forgets it.
     fn stamp_call_rows(
         &self,
+        exec: i64,
         pid: Option<TaskId>,
         out: &Outcome,
         target: &AgentId,
-    ) -> (Option<TaskId>, Option<i64>) {
+    ) -> (
+        Option<crate::executions::Deadletter>,
+        Option<i64>,
+        Option<tokio::sync::oneshot::Receiver<()>>,
+    ) {
         let Some(pid) = pid else {
-            return (None, None);
+            self.release_settle(exec);
+            return (None, None, None);
         };
         let mut stamp = Map::new();
         stamp.insert("status".to_string(), Value::from(out.status.as_str()));
@@ -1405,9 +1428,7 @@ impl Kernel {
                 }
             }
         }
-        let mut onto = Map::new();
-        onto.insert("outcome".to_string(), Value::Object(stamp));
-        self.rows.stamp(pid.get(), &onto);
+        self.rows.stamp_outcome(pid.get(), stamp);
         let named = self
             .ledger
             .info(pid.get())
@@ -1416,20 +1437,43 @@ impl Kernel {
             .ledger
             .info(pid.get())
             .map_or_else(|| target.clone(), |(t, _, _)| t);
-        let mut row = None;
-        if let Some(root) = self.root() {
-            let mut settle = Map::new();
-            settle.insert("kind".to_string(), Value::from("settle"));
-            settle.insert("parent".to_string(), Value::from(pid.get()));
-            settle.insert("settled".to_string(), Value::from(settled.0));
-            settle.insert(
-                "outcome".to_string(),
-                crate::ledger::stored_outcome(out, named, crate::jsonsafe::BodyAs::Len),
-            );
-            settle.insert("attempts".to_string(), Value::from(out.attempts));
-            row = self.rows_put(&root.id, settle).ok();
+        // read while the ledger holds it: once its settle row is put, a flush
+        // that lands it may forget the execution
+        let dead = crate::ledger::is_dead(out.status)
+            .then(|| self.deadletter(pid.get(), out, out.attempts));
+        let (mut row, mut wait) = (None, None);
+        let Some(root) = self.root() else {
+            self.release_settle(exec);
+            return (dead, None, None);
+        };
+        {
+            let settle = crate::rows::SettleRow {
+                parent: pid.get(),
+                settled: settled.0,
+                outcome: crate::ledger::stored_outcome(out, named, crate::jsonsafe::BodyAs::Len),
+                attempts: out.attempts,
+            };
+            // nothing is durable while no flusher runs (before the start, after
+            // the stop); a call the flush's own store write awaits cannot wait
+            // for that flush
+            let (release, stored) = if self.flushing() && !flush_write() {
+                let (done, stored) = tokio::sync::oneshot::channel();
+                (Some(crate::rows::Release { exec: pid.get(), done }), Some(stored))
+            } else {
+                self.release_settle(exec);
+                (None, None)
+            };
+            match self.rows_put_exec(&root.id, None, crate::rows::ExecRow::Settle(settle), release) {
+                Ok(id) => {
+                    row = Some(id);
+                    wait = stored;
+                }
+                // no row, nothing to wait for: released now
+                Err(_) if stored.is_some() => self.release_settle(exec),
+                Err(_) => {}
+            }
         }
-        (crate::ledger::is_dead(out.status).then_some(pid), row)
+        (dead, row, wait)
     }
 
     /// Run ONE dispatch as a registered, killable task and await it — the unit
@@ -1466,7 +1510,8 @@ impl Kernel {
     async fn run_dispatch(
         self: &Arc<Self>,
         target: &Arc<Agent>,
-        payload: &Value,
+        payload: &Arc<Value>,
+        mirror: &Arc<Value>,
         verb: &str,
         task_out: Option<&mut Option<TaskId>>,
         timeout: Option<Deadline>,
@@ -1506,24 +1551,18 @@ impl Kernel {
         // the fanout applies (python's `RemoteTarget` has neither). It keeps
         // everything else — the task row above, the deadline, the settle.
         let _in_flight = (!target.is_remote()).then(|| InFlightGuard::enter(self, target));
-        if !target.is_remote() {
-            // A MARKED call is mirrored as shown (`crate::secret`).
-            let payload = &crate::secret::shown(payload, &marks);
-            let item = match binary.clone() {
-                // A REQUEST BODY rides at ITS path — where python's own payload
-                // dict holds it, in the caller's position when the payload names
-                // the slot — so a watcher receives the body, not a header with a
-                // hole where it was. A call that only READS a raw chunk carries
-                // none: its payload is a plain dict, a text frame.
-                Some(blob) => {
-                    let mut head = payload.clone();
-                    // admitted at launch: the path names a slot of the payload.
-                    // The watcher's frame names it step by step, as python's
-                    // encoder does (`_binary_path` is a list of steps).
-                    let _ = blob.place(&mut head, Value::Null);
-                    crate::inbox::InboxItem::binary(head, blob)
-                }
-                None => crate::inbox::InboxItem::text(payload.clone()),
+        if !target.is_remote() && self.mirrored(target) {
+            // A MARKED call is mirrored as shown (`crate::secret`): `mirror` is
+            // that cut, built once at launch — the payload itself when nothing
+            // is cut. A REQUEST BODY rides at ITS path — where python's own
+            // payload dict holds it, in the caller's position when the payload
+            // names the slot — so a watcher receives the body, not a header with
+            // a hole where it was (`mirror` holds `null` there). A call that only
+            // READS a raw chunk carries none: its payload is a plain dict, a text
+            // frame.
+            let item = crate::inbox::InboxItem {
+                payload: Arc::clone(mirror),
+                body: binary.clone(),
             };
             self.fanout(target, "send", &item, caller.as_ref()).await;
         }
@@ -1533,12 +1572,17 @@ impl Kernel {
         // header the handler gets holds nothing there — a caller names the slot
         // only to keep python's key order on the row and the watcher frame. Any
         // handler may answer a reply body; nothing about the call decides that.
-        let mut payload_for_handler = payload.clone();
-        if let Some(b) = &binary {
-            // a payload that only NAMED the slot holds `null` there; one that
-            // did not leaves nothing to take
-            let _ = b.take(&mut payload_for_handler);
-        }
+        // Without a body the handler reads the shared payload itself.
+        let payload_for_handler = match &binary {
+            None => Arc::clone(payload),
+            Some(b) => {
+                let mut header = Value::clone(payload);
+                // a payload that only NAMED the slot holds `null` there; one that
+                // did not leaves nothing to take
+                let _ = b.take(&mut header);
+                Arc::new(header)
+            }
+        };
 
         // a deferred settle's own reply marks land where the handler's would
         let deferred_marks = Arc::clone(&sink);
@@ -1557,8 +1601,10 @@ impl Kernel {
             // Inside the kernel's own ledger flush, the dispatch it starts is
             // silent too (python copies `_state_quiet` into the task).
             let quiet = state_quiet();
+            // the flush's write awaits this dispatch: its calls cannot wait for it
+            let in_flush = flush_write();
             tokio::spawn(async move {
-                STATE_QUIET
+                FLUSH_WRITE.scope(in_flush, STATE_QUIET
                     .scope(
                         quiet,
                         crate::secret::REPLY_SECRET.scope(
@@ -1591,7 +1637,10 @@ impl Kernel {
                                                         // answer settles it, verbatim (#795).
                                                         if let Some(remote) = tgt.remote.as_ref() {
                                                             return Ok(crate::peers::call_peer(
-                                                                &kernel, remote, payload, binary,
+                                                                &kernel,
+                                                                remote,
+                                                                Arc::unwrap_or_clone(payload),
+                                                                binary,
                                                             )
                                                             .await);
                                                         }
@@ -1604,7 +1653,7 @@ impl Kernel {
                                 ),
                             ),
                         ),
-                    )
+                    ))
                     .await
             })
         };
@@ -1840,7 +1889,7 @@ impl Kernel {
             return Some(r);
         }
         {
-            src.watcher_ids.write().await.insert(watcher_id.clone());
+            src.add_watcher(&watcher_id);
         }
         None
     }
@@ -1903,12 +1952,15 @@ impl Kernel {
     ///
     /// For the watcher path of a transport; an in-process bookkeeping
     /// subscriber ([`Self::add_state_subscriber`]) reads the stream unfiltered.
-    pub fn state_watch_event(
+    ///
+    /// BORROWED when the watcher sees the event as published; a copy is made only
+    /// when its `sender` is cut.
+    pub fn state_watch_event<'e>(
         &self,
         watcher: &AgentId,
         node: &AgentId,
-        event: &Value,
-    ) -> Option<Value> {
+        event: &'e Value,
+    ) -> Option<std::borrow::Cow<'e, Value>> {
         let Value::Object(ev) = event else {
             return None;
         };
@@ -1916,13 +1968,16 @@ impl Kernel {
         if !self.state_watch_covers(watcher, node, &id) {
             return None;
         }
-        let mut ev = ev.clone();
-        if let Some(sender) = ev.get("sender").and_then(Value::as_str).map(AgentId::from) {
-            if self.held(watcher, &sender) == gate::Held::Nothing {
-                ev.insert("sender".to_string(), Value::Null);
-            }
+        let hidden = ev
+            .get("sender")
+            .and_then(Value::as_str)
+            .is_some_and(|s| self.held(watcher, &AgentId::from(s)) == gate::Held::Nothing);
+        if !hidden {
+            return Some(std::borrow::Cow::Borrowed(event));
         }
-        Some(Value::Object(ev))
+        let mut ev = ev.clone();
+        ev.insert("sender".to_string(), Value::Null);
+        Some(std::borrow::Cow::Owned(Value::Object(ev)))
     }
 
     /// [`Self::state_snapshot`] cut to the agents of `node`'s subtree that
@@ -1946,7 +2001,7 @@ impl Kernel {
         let local = self.agents.get(src_id).map(|e| Arc::clone(&e));
         match local {
             Some(src) => {
-                src.watcher_ids.write().await.remove(watcher_id);
+                src.remove_watcher(watcher_id);
             }
             None => self.unwatch_peer(src_id.as_str(), watcher_id).await,
         }
@@ -1958,8 +2013,13 @@ impl Kernel {
         let Some(src) = self.agents.get(src_id).map(|e| Arc::clone(&e)) else {
             return false;
         };
-        let watched = !src.watcher_ids.read().await.is_empty();
-        watched
+        !src.watchers().is_empty()
+    }
+
+    /// Would a fanout on `target` reach anyone: its own reader, a watcher, or a
+    /// state tap. The payload is copied for the mirror only when it would.
+    pub(crate) fn mirrored(&self, target: &Agent) -> bool {
+        self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
     }
 
     /// Python's `Agent._fanout` — the ONE place a payload reaches an inbox.
@@ -1982,49 +2042,59 @@ impl Kernel {
         self.fanout_with(target, kind, item, sender, true).await;
     }
 
-    /// [`Self::fanout`] of an item each receiver gets its OWN copy of: the
-    /// target and each watcher that is an agent get `item_for(Some(id))`; a
-    /// watcher that is no agent and the state stream get `item_for(None)`. A
-    /// receiver whose `item_for` answers `None` gets nothing (for kernel
-    /// bookkeeping that carries a record, cut per receiver).
+    /// [`Self::fanout`] of an item cut PER RECEIVER (kernel bookkeeping that
+    /// carries a record): `public` is what a receiver the kernel cannot place (a
+    /// watcher that is no agent) and the state stream get; the target and each
+    /// watcher that is an agent get what `cut_for` answers — the public item
+    /// itself (shared, never copied) when its cut is the same, its own item only
+    /// when the cut differs, or nothing.
     pub(crate) async fn fanout_each(
         &self,
         target: &Arc<Agent>,
         kind: &str,
-        item_for: impl Fn(Option<&AgentId>) -> Option<crate::inbox::InboxItem>,
+        public: crate::inbox::InboxItem,
+        cut_for: impl Fn(&AgentId) -> Cut,
         sender: Option<&AgentId>,
     ) {
         if state_quiet() {
             return;
         }
-        let public = item_for(None);
-        if let Some(item) = item_for(Some(&target.id)) {
-            if let Some(tx) = self.inboxes.get(&target.id) {
+        let mine = |cut: Cut| match cut {
+            Cut::Same => Some(public.clone()),
+            Cut::Own(item) => Some(item),
+            Cut::Skip => None,
+        };
+        if let Some(item) = mine(cut_for(&target.id)) {
+            let tx = self.inboxes.get(&target.id).map(|e| e.clone());
+            if let Some(tx) = tx {
                 tx.send(item);
             }
         }
-        if let Some(item) = &public {
-            let summary = summarize_payload(&item.payload, item.body.as_ref());
+        // the traffic events are built only when a tap would read them, the
+        // summary once for all of them
+        let summary = self
+            .state_wanted()
+            .then(|| summarize_payload(&public.payload, public.body.as_ref()));
+        if let Some(summary) = &summary {
             self.publish_state_with_body(
-                &traffic_event(&target.id, kind, target.in_flight(), sender, &summary, item),
-                item.body.as_ref(),
+                traffic_event(&target.id, kind, target.in_flight(), sender, summary, &public),
+                public.body.as_ref(),
             );
         }
-        let watchers: Vec<AgentId> = target.watcher_ids.read().await.iter().cloned().collect();
-        for w in watchers {
-            let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) else {
+        let watchers = target.watchers();
+        for w in watchers.iter() {
+            let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
-            let wa = self.agents.get(&w).map(|e| Arc::clone(&e));
-            let mine = if wa.is_some() { item_for(Some(&w)) } else { public.clone() };
-            if let Some(item) = mine {
+            let wa = self.agents.get(w).map(|e| Arc::clone(&e));
+            let item = if wa.is_some() { mine(cut_for(w)) } else { Some(public.clone()) };
+            if let Some(item) = item {
                 tx.send(item);
             }
-            if let (Some(wa), Some(item)) = (wa, &public) {
-                let summary = summarize_payload(&item.payload, item.body.as_ref());
+            if let (Some(wa), Some(summary)) = (wa, &summary) {
                 self.publish_state_with_body(
-                    &traffic_event(&w, kind, wa.in_flight(), sender, &summary, item),
-                    item.body.as_ref(),
+                    traffic_event(w, kind, wa.in_flight(), sender, summary, &public),
+                    public.body.as_ref(),
                 );
             }
         }
@@ -2048,32 +2118,33 @@ impl Kernel {
             return;
         }
         // `sender` is THE CALLER, not the target; an operator send carries JSON
-        // null.
-        let summary = summarize_payload(&item.payload, item.body.as_ref());
-        if let Some(tx) = self.inboxes.get(&target.id) {
-            // Never blocks the emitter, and at the bound the OLDEST payload is
-            // evicted — python's `_put_drop_oldest`
-            // rule.
+        // null. The traffic events are built only when a tap would read them.
+        let summary = (publish && self.state_wanted())
+            .then(|| summarize_payload(&item.payload, item.body.as_ref()));
+        let own = self.inboxes.get(&target.id).map(|e| e.clone());
+        if let Some(tx) = own {
             tx.send(item.clone());
         }
-        if publish {
+        if let Some(summary) = &summary {
             self.publish_state_with_body(
-                &traffic_event(&target.id, kind, target.in_flight(), sender, &summary, item),
+                traffic_event(&target.id, kind, target.in_flight(), sender, summary, item),
                 item.body.as_ref(),
             );
         }
-        let watchers: Vec<AgentId> = target.watcher_ids.read().await.iter().cloned().collect();
-        for w in watchers {
-            let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) else {
+        let watchers = target.watchers();
+        for w in watchers.iter() {
+            // the sender is taken out of the map first: no map guard is held
+            // across the delivery
+            let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
             tx.send(item.clone());
-            if !publish {
+            let Some(summary) = &summary else {
                 continue;
-            }
-            if let Some(wa) = self.agents.get(&w).map(|e| Arc::clone(&e)) {
+            };
+            if let Some(wa) = self.agents.get(w).map(|e| Arc::clone(&e)) {
                 self.publish_state_with_body(
-                    &traffic_event(&w, kind, wa.in_flight(), sender, &summary, item),
+                    traffic_event(w, kind, wa.in_flight(), sender, summary, item),
                     item.body.as_ref(),
                 );
             }
@@ -2111,8 +2182,18 @@ fn traffic_event(
         Value::from(sender.map(|s| s.0.clone())),
     );
     out.insert("summary".to_string(), Value::from(summary));
-    out.insert("payload".to_string(), item.payload.clone());
+    out.insert("payload".to_string(), Value::clone(&item.payload));
     Value::Object(out)
+}
+
+/// One receiver's item in [`Kernel::fanout_each`].
+pub(crate) enum Cut {
+    /// The public item, shared: this receiver's cut is the same.
+    Same,
+    /// This receiver's own item: its cut differs.
+    Own(crate::inbox::InboxItem),
+    /// Nothing for this receiver.
+    Skip,
 }
 
 /// The `{agent_id, kind:"drain", backlog}` event every dispatch publishes once
@@ -2142,8 +2223,10 @@ impl InFlightGuard {
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         self.target.in_flight_leave();
-        self.kernel
-            .publish_state(&drain_event(&self.target.id, self.target.in_flight()));
+        if self.kernel.state_wanted() {
+            self.kernel
+                .publish_state(drain_event(&self.target.id, self.target.in_flight()));
+        }
     }
 }
 
@@ -2183,6 +2266,8 @@ impl Drop for DispatchGuard {
 /// are written here, synchronously, so a drain waiting on `unsettled` sees the
 /// call end; the dead-letter announcement is a fanout and runs as its own task.
 struct SettleOnDrop {
+    /// Still owed: the settle has not sealed the outcome yet.
+    armed: bool,
     kernel: Arc<Kernel>,
     execution_id: i64,
     target: AgentId,
@@ -2193,11 +2278,11 @@ struct SettleOnDrop {
 
 impl Drop for SettleOnDrop {
     fn drop(&mut self) {
-        if self.kernel.ledger.is_done(self.execution_id) {
+        if !self.armed || self.kernel.ledger.is_done(self.execution_id) {
             return;
         }
         let pid = Some(TaskId(self.execution_id));
-        let (out, joiners) = self.kernel.ledger.settle(
+        let out = self.kernel.ledger.seal(
             self.execution_id,
             Outcome::new(pid, Status::Cancelled, json!({ "cancelled": true })),
         );
@@ -2205,10 +2290,9 @@ impl Drop for SettleOnDrop {
             .recipient
             .take()
             .filter(|r| self.kernel.declares_reply(r));
-        let (dead, row) = self.kernel.stamp_call_rows(pid, &out, &self.target);
-        for j in joiners {
-            j(out.clone());
-        }
+        // released once its rows are in the store, as any settle (one that
+        // waits for nothing was released already)
+        let (dead, row, wait) = self.kernel.stamp_call_rows(self.execution_id, pid, &out, &self.target);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let kernel = Arc::clone(&self.kernel);
             let owed = deliver::Owed {
@@ -2219,12 +2303,15 @@ impl Drop for SettleOnDrop {
                 recipient,
             };
             rt.spawn(async move {
-                if let Some(pid) = dead {
-                    kernel
-                        .announce_deadletter(pid.get(), &out, out.attempts)
-                        .await;
+                if let Some(stored) = wait {
+                    if stored.await.is_err() {
+                        return;
+                    }
                 }
-                kernel.finish(Some(owed), &out, None, None).await;
+                if let Some(dead) = dead {
+                    kernel.announce_deadletter(dead).await;
+                }
+                kernel.finish(Some(owed), out, None, None).await;
             });
         }
     }
@@ -2251,7 +2338,7 @@ impl Drop for SettleOnDrop {
 fn dispatch(
     kernel: Arc<Kernel>,
     target: Arc<Agent>,
-    payload: Value,
+    payload: Arc<Value>,
     body: Option<crate::outcome::Blob>,
 ) -> std::pin::Pin<
     Box<
@@ -2349,7 +2436,11 @@ fn dispatch(
     })
 }
 
-/// A payload or a result AS THE TAPE RECORDS IT — verbatim, except for the ONE
+/// The CALL ROW's payload and the WATCHERS' payload of one call: `(row, mirror)`.
+/// Both show its marks as `[secret]`; without a body they are ONE value, and that
+/// value is the call's own payload when no mark hits it (nothing is copied).
+///
+/// The row is the payload AS THE TAPE RECORDS IT — verbatim, except for the ONE
 /// reduction.
 ///
 /// XML text cannot carry raw bytes and base64 is banned, so a raw body is
@@ -2358,14 +2449,28 @@ fn dispatch(
 /// Everything else — all text, all JSON — is untouched. Durable bytes live behind
 /// `file_bridge`, the one disk surface; the tape records that N of them passed,
 /// not which.
-fn taped_payload(value: &Value, body: Option<&crate::outcome::Blob>) -> Value {
+fn recorded_payloads(
+    payload: &Arc<Value>,
+    marks: &[String],
+    body: Option<&crate::outcome::Blob>,
+) -> (Arc<Value>, Arc<Value>) {
+    let shown = crate::secret::shown(payload, marks);
     let Some(body) = body else {
-        return value.clone();
+        // nothing to place: the row and the mirrors share one value — the
+        // payload itself when no mark hit it
+        let one = match shown {
+            std::borrow::Cow::Borrowed(_) => Arc::clone(payload),
+            std::borrow::Cow::Owned(cut) => Arc::new(cut),
+        };
+        return (Arc::clone(&one), one);
     };
-    let mut out = value.clone();
+    let mut head = shown.into_owned();
+    let mut row = head.clone();
     // admitted at launch: the path names a slot of the payload
-    let _ = body.place(&mut out, json!({"len": body.bytes.len()}));
-    out
+    let _ = body.place(&mut row, json!({"len": body.bytes.len()}));
+    // the watcher's frame names the slot step by step, as python's encoder does
+    let _ = body.place(&mut head, Value::Null);
+    (Arc::new(row), Arc::new(head))
 }
 
 /// How one attempt's handler ended: it answered (or was stopped, or raised),

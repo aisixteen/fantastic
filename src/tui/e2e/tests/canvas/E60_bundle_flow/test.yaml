@@ -6,7 +6,7 @@ title: "a python agent from the double-click, edited live, kept, bundled into a 
 runner: probe.rs
 costs: passes
 limits:
-  # f's two AI asks; a–e are scripted (cut to fit the runner's 15-minute hard stop)
+  # f's two AI asks; a–e are scripted
   ask_seconds: 300
   quiet_seconds: 30
 env: {}

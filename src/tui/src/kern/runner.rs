@@ -389,7 +389,7 @@ impl Runner {
         let who = agent.clone();
         let task = tokio::spawn(async move {
             while let Some(item) = rx.recv().await {
-                let ev = Ev::Link(crate::ev::LinkEv::AgentEvent { agent: who.clone(), payload: item.payload });
+                let ev = Ev::Link(crate::ev::LinkEv::AgentEvent { agent: who.clone(), payload: item.into_payload() });
                 if tx.send(ev).await.is_err() {
                     break;
                 }

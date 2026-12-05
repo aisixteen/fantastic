@@ -66,9 +66,10 @@ pub use bundle::{Bundle, BundleError, BundleRegistry, Handler, Reply};
 pub use errors::{KernelError, KernelResult};
 pub use lifecycle::AskerCreate;
 pub use kernel::{
-    Kernel, StateSubscriber, SubscriberToken, DEFAULT_INBOX_BOUND, SELF_PLACEHOLDER,
+    Kernel, StateSubscriber, SubscriberToken, SELF_PLACEHOLDER,
     STATE_PLACEHOLDER,
 };
+pub use bytes::Bytes;
 pub use outcome::{body_at, Blob, Item, Outcome, ReplyTo, Status, Step};
 pub use paging::page;
 pub use peers::{PeerAnswer, PeerEmitFuture, PeerReply, PeerRoute};

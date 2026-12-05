@@ -2678,7 +2678,7 @@ fn an_imageless_request_body_is_byte_identical_to_before_images() {
 
 fn one_image(r: i64, media: &str, bytes: &[u8]) -> Images {
     let mut i = Images::default();
-    i.0.insert(r.to_string(), (media.to_string(), bytes.to_vec()));
+    i.0.insert(r.to_string(), (media.to_string(), bytes.to_vec().into()));
     i
 }
 
@@ -2715,7 +2715,7 @@ fn an_image_row_with_no_text_sends_no_blank_text_block_and_keeps_its_mark() {
     ];
     let mut imgs = Images::default();
     imgs.0
-        .insert("a".into(), ("image/jpeg".into(), vec![1, 2, 3]));
+        .insert("a".into(), ("image/jpeg".into(), vec![1, 2, 3].into()));
     let (_, _, messages) = to_wire(&messages, true, &imgs);
     let blocks = messages[0]["content"].as_array().expect("blocks");
     assert_eq!(blocks[0]["type"], json!("image"));
@@ -2970,7 +2970,7 @@ fn an_entry_whose_complete_never_comes_is_dropped_after_the_request_timeout() {
         .lock()
         .unwrap()
         .insert(("img5".into(), "c~old".into()), (old, Images::default()));
-    stash_image("img5", "c~new", &json!(1), "image/png", vec![1]);
+    stash_image("img5", "c~new", &json!(1), "image/png", vec![1].into());
     assert!(!stashed("img5", "c~old"));
     assert!(stashed("img5", "c~new"));
     take_images("img5", "c~new");

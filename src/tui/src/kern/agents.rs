@@ -231,7 +231,7 @@ mod tests {
         let ask = |payload: Value| {
             let kernel = Arc::clone(&kernel);
             async move {
-                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), payload, None, &kernel)
+                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), Arc::new(payload), None, &kernel)
                     .await
                     .unwrap()
                     .0
@@ -409,13 +409,14 @@ mod tests {
 
     /// The next event the agent list published on its own inbox: `(type, the whole event)`.
     /// The `reflect` calls the test makes arrive on that inbox as messages too: they are not events.
+    /// The event is waited for; the timeout only ends a test that would hang.
     async fn next(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Value {
         loop {
-            let p = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            let p = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
                 .await
                 .expect("the agent list published")
                 .expect("its inbox is open")
-                .payload;
+                .into_payload();
             if p["type"] != "reflect" {
                 return p;
             }
@@ -443,7 +444,7 @@ mod tests {
         let ask = |payload: Value| {
             let kernel = Arc::clone(&kernel);
             async move {
-                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), payload, None, &kernel)
+                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), Arc::new(payload), None, &kernel)
                     .await
                     .unwrap()
                     .0
@@ -475,7 +476,7 @@ mod tests {
         );
 
         // an agent came (the kernel's lifecycle); a kernel that connected is the kernels agent's
-        kernel.publish_state(&json!({"agent_id": "c2", "kind": "added", "parent_id": "kernel"}));
+        kernel.publish_state(json!({"agent_id": "c2", "kind": "added", "parent_id": "kernel"}));
         assert_eq!(next(&mut rx).await, json!({"type": "tree_changed"}));
         emit("web", json!({"type": "peer_connected", "guid": "g2"})).await;
 
@@ -506,8 +507,11 @@ mod tests {
         // deleted: it follows no more
         fantastic_kernel::Bundle::on_delete(&AgentsBundle, &me, &kernel).await.unwrap();
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
-        kernel.publish_state(&json!({"agent_id": "c3", "kind": "added", "parent_id": "kernel"}));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        kernel.publish_state(json!({"agent_id": "c3", "kind": "added", "parent_id": "kernel"}));
+        // the tap is gone; let its task run what it could still hold
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+        }
         assert!(quiet(&mut rx), "a deleted agent list publishes nothing");
     }
 }

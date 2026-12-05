@@ -50,7 +50,7 @@ async fn register_and_lookup() {
     );
     kernel.register(agent);
     let (reply, body) = b
-        .handle_binary(&AgentId::from("x"), json!({"type": "ping"}), None, &kernel)
+        .handle_binary(&AgentId::from("x"), Arc::new(json!({"type": "ping"})), None, &kernel)
         .await
         .unwrap();
     assert_eq!(reply, Some(json!({"ok": true})));
@@ -116,7 +116,7 @@ async fn default_handle_binary_dispatches_header_and_drops_blob() {
     let (reply, body) = b
         .handle_binary(
             &AgentId::from("x"),
-            header,
+            Arc::new(header),
             Some(crate::outcome::Blob::key("data", blob.clone())),
             &kernel,
         )

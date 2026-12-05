@@ -5,7 +5,7 @@
 //! * [`Harness`] — what a binary runs: its repo, test roots and kernel ([`init`]);
 //! * [`probe_registry`] — the `build.rs` generator of a binary's probe registry;
 //! * [`suite`] — `test.yaml` discovery, selection, order, mutes, the limit env;
-//! * [`runner`] — the launcher: lanes, hard stops, run dirs, `SUMMARY.txt`;
+//! * [`runner`] — the launcher: lanes, no-progress stops, run dirs, `SUMMARY.txt`;
 //! * [`host`] — a spawned kernel ([`host::HostKernel`]): seed, boot, REST, settles;
 //! * [`http`] / [`ws`] — the REST and ws clients the driver speaks;
 //! * [`artifacts`] — build + package the kernel the way the release does;

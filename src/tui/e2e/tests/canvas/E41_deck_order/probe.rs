@@ -52,7 +52,8 @@ fn looks_at(log: &str, ids: &[String]) -> Vec<String> {
 
 async fn drive(rig: &mut Rig) -> Result<(bool, String)> {
     let rp = rig.page(1800, 1000, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    rp.keep_ws_received();
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (done, said) = ask(rig, &rp, 250, 300, "What is this deck? In what order do the slides go, and is anything missing?", total, quiet).await?;
     rig.close_page(rp).await?;

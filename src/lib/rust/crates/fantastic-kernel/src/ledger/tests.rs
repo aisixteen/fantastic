@@ -26,7 +26,7 @@ fn open(l: &Ledger, name: &str, target: &str, retries: u32) -> (i64, Opened) {
         id,
         &json!(name),
         &tid(target),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         retries,
         Some(name),
         None,
@@ -161,7 +161,7 @@ fn an_int_id_rebind_renders_bare_digits() {
         301,
         &json!(301),
         &tid("desk"),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         0,
         None,
         None,
@@ -170,7 +170,7 @@ fn an_int_id_rebind_renders_bare_digits() {
         301,
         &json!(301),
         &tid("elsewhere"),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         0,
         None,
         None,
@@ -212,7 +212,7 @@ fn the_view_is_caller_scoped() {
         101,
         &json!("mine"),
         &tid("desk"),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         0,
         Some("mine"),
         Some(tid("alice")),
@@ -221,7 +221,7 @@ fn the_view_is_caller_scoped() {
         102,
         &json!("yours"),
         &tid("desk"),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         0,
         Some("yours"),
         Some(tid("bob")),
@@ -257,7 +257,7 @@ fn the_ring_evicts_settled_unnamed_before_named_and_never_in_flight() {
             id,
             &Value::Null,
             &tid("d"),
-            &json!({"type": "probe"}),
+            &std::sync::Arc::new(json!({"type": "probe"})),
             0,
             None,
             None,
@@ -325,7 +325,7 @@ fn a_settled_call_comes_back_from_its_store_rows() {
             assert_eq!(o.pid, Some(crate::tasks::TaskId(201)));
             assert_eq!(o.attempts, 1);
             // THE ORIGINAL CALL's payload: a joiner is authorized against it.
-            assert_eq!(payload, json!({"type": "probe"}));
+            assert_eq!(*payload, json!({"type": "probe"}));
         }
         _ => panic!("a recalled entry must dedup a re-send"),
     }
@@ -358,7 +358,7 @@ fn an_unnamed_settle_comes_back_as_what_it_kept() {
         301,
         &json!(301),
         &tid("desk"),
-        &json!({"type": "probe"}),
+        &std::sync::Arc::new(json!({"type": "probe"})),
         0,
         None,
         None,
@@ -531,4 +531,47 @@ fn a_reply_with_a_binary_body_stays_whole_in_the_ledger() {
         }
         _ => panic!("expected the recalled outcome"),
     }
+}
+
+/// #851: a SEALED execution (its outcome recorded, its rows not yet in the store)
+/// is still in flight to everyone else — a re-send joins it, a joiner waits, the
+/// `ledger` view says `in_flight`, a flush does not forget it, the ring does not
+/// evict it — until [`Ledger::release`] hands the joiners the outcome.
+#[test]
+fn a_sealed_execution_is_in_flight_until_it_is_released() {
+    let l = Ledger::new(Some(1));
+    let (id, _) = open(&l, "sealed-1", "t", 0);
+    let out = l.seal(id, done("kept"));
+    assert!(l.is_done(id), "sealed counts as settled for the settler");
+    assert!(l.unsettled().is_empty());
+    assert!(matches!(
+        l.open(id, &json!("sealed-1"), &tid("t"), &Arc::new(json!({"type": "probe"})), 0, Some("sealed-1"), None),
+        Opened::Join(_)
+    ));
+    let slot: Arc<std::sync::Mutex<Option<Outcome>>> = Arc::default();
+    let s = Arc::clone(&slot);
+    assert!(l.join(id, Box::new(move |o| *s.lock().unwrap() = Some(o))).is_ok());
+    let (_, e, _) = l.entries().into_iter().find(|(i, _, _)| *i == id).unwrap();
+    assert_eq!(e["status"], json!("in_flight"));
+    assert!(e.get("outcome").is_none());
+    // a second execution over the cap of 1 evicts nothing sealed
+    let (other, _) = open(&l, "sealed-2", "t", 0);
+    assert!(l.has(id));
+    l.forget_done([id]);
+    assert!(l.has(id), "a flush does not forget what it did not release");
+
+    let (released, joiners) = l.release(id).expect("sealed");
+    assert!(Arc::ptr_eq(&released, &out));
+    assert_eq!(joiners.len(), 1);
+    for j in joiners {
+        j(Outcome::clone(&released));
+    }
+    assert_eq!(slot.lock().unwrap().as_ref().map(|o| o.result.clone()), Some(json!({"v": "kept"})));
+    assert!(matches!(
+        l.open(id, &json!("sealed-1"), &tid("t"), &Arc::new(json!({"type": "probe"})), 0, Some("sealed-1"), None),
+        Opened::Settled(..)
+    ));
+    let _ = l.release(other);
+    l.forget_done([id]);
+    assert!(!l.has(id));
 }

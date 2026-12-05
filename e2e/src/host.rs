@@ -10,7 +10,7 @@
 //!
 //! STOPPED WHOLE. The kernel leads its own process group; [`HostKernel::close`] and
 //! `Drop` stop the group, and a probe process asked to stop (SIGTERM from the
-//! launcher's hard stop) stops every kernel it booted first ([`stop_all`]).
+//! launcher's no-progress stop) stops every kernel it booted first ([`stop_all`]).
 
 use crate::oslayer;
 use crate::stores::{self, CREDS, MEMORY};

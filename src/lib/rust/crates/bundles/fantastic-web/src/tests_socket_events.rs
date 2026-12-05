@@ -13,7 +13,7 @@ async fn next_of(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> V
     loop {
         while let Some(item) = rx.try_recv() {
             if item.payload["type"] == json!(ty) {
-                return item.payload;
+                return item.into_payload();
             }
         }
         assert!(tokio::time::Instant::now() < end, "no `{ty}` in time");

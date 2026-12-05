@@ -154,8 +154,9 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
   - `exclusive` tests run after the pool, one at a time;
   - a muted test is not run and is reported SKIP `muted #N: reason`.
 - Each test is its own process (`fantastic-e2e probe <dir>`), in its own process group.
-  - The hard stop is 15 min, or `hard_stop_minutes`: SIGTERM to the group, a kill 20 s
-    later, then `FAIL — HARD STOP`.
+  - The stop is on NO PROGRESS, never on the clock: a test whose log gets nothing new
+    for 120 s (or its `no_progress_seconds`) gets SIGTERM to the group, a kill 20 s
+    later, then `FAIL — NO PROGRESS: <its last line>`.
   - A probe asked to stop stops every kernel it booted and exits 143.
   - Ctrl-C stops every lane.
 - The env it sets:

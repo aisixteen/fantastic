@@ -39,7 +39,7 @@ fn made_panels(state: &Value) -> Vec<String> {
 
 async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(
         rig,

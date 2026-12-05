@@ -100,9 +100,10 @@ pub(super) async fn site(dir: &Path, chat: &str, fields: Value, ids_from: Option
         );
         k.bundles
             .register("echo_provider.tools", crate::tests::EchoProvider);
+        // before anything is minted, as a real reboot's load does
+        k.rows.restore_counter(ids_from);
     })
     .await;
-    kernel.rows.restore_counter(ids_from);
     let db = format!("{chat}_db");
     store_agent(
         &kernel,
