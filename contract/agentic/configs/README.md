@@ -131,7 +131,9 @@ That last row is why the engine always re-sends `boot` (`hydrate` in
 `src/lib/rust/crates/bundles/fantastic-static-loader/tests/agentic.rs`).
 `create_agent` boots the child it just made and swallows the boot's failure: a
 boot the kernel runs directly answers `{"booted": true}` at once and only
-prints a refusal. The static loader's `boot` never raises — sent as a call, it
+prints the refusal for a bad entry, but for an unreadable manifest it returns
+`{"error": …, "booted": false}`, which `create_agent` drops without a word
+(it prints only a boot that failed by raising). The static loader's `boot` never raises — sent as a call, it
 settles `{"error": …, "booted": false}` and stops on the FIRST bad entry. A
 manifest with a bad entry therefore produces a clean-looking create, a silently
 PARTIAL roster (entries before the bad one exist and persist, entries after it
