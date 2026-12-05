@@ -256,7 +256,7 @@ pub struct Rig {
     pub example: Option<PathBuf>,
     host: Option<Proc>,
     warm: Option<Chrome>,
-    /// The main canvas's page: `http://127.0.0.1:<port>/canvas_root/`.
+    /// The main canvas's page: `http://127.0.0.1:<port>/`.
     pub url: String,
     /// The port the host serves on.
     pub port: u16,
@@ -520,9 +520,13 @@ impl Rig {
         self.start().await
     }
 
-    /// The page of canvas `canvas` (one canvas per tab, opened by URL).
+    /// The page of canvas `canvas` (one canvas per tab, opened by URL): the main canvas
+    /// at `/`, any other at `/<id>/`.
     #[must_use]
     pub fn url_of(&self, canvas: &str) -> String {
+        if canvas == CANVAS {
+            return format!("http://127.0.0.1:{}/", self.port);
+        }
         format!("http://127.0.0.1:{}/{canvas}/", self.port)
     }
 
@@ -681,23 +685,15 @@ impl Rig {
     /// renderer `renderer.js`, its program `agent.py`, its `verbs` from `verbs_yaml`, the
     /// helper `fantastic_agent.py`), then an instance `id` of it placed on the main canvas at
     /// `rect` (`[x, y, w, h]`), its display name `name`, with `web` merged into its record
-    /// (the lines its web handlers call with). The bundle watcher loads a new folder a moment
-    /// after it lands: the load is asked for (`reload_bundle`) and its answer is awaited before the create.
+    /// (the lines its web handlers call with). The instance is created with `create_agent`,
+    /// which loads the new folder itself.
     ///
     /// # Errors
-    /// A file cannot be written, the load was refused, or the create was refused after it.
+    /// A file cannot be written or the create was refused.
     #[allow(clippy::too_many_arguments)]
     pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
         self.panel_bundle(name, renderer_js, verbs_yaml, program_py)?;
         let rec = with(json!({"id": id, "handler_module": name, "display_name": name}), web.clone());
-        // The bundle watcher loads a new folder on the disk's own event, and the load is
-        // seen from outside only as the create no longer being refused. The load is asked
-        // for here instead (`reload_bundle`, the verb the watcher itself sends): its answer
-        // is the moment the bundle is known, and the create follows it.
-        let loaded = self.op("kernel", json!({"type": "reload_bundle", "name": name})).await;
-        if loaded.get("error").is_some() {
-            return Err(format!("kernel reload_bundle {name}: {loaded}").into());
-        }
         self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await
     }
 
@@ -1367,7 +1363,7 @@ mod tests {
         let d = scratch("url");
         let mut rig = Rig::new(&d, false).unwrap();
         rig.port = 4321;
-        assert_eq!(rig.url_of(CANVAS), "http://127.0.0.1:4321/canvas_root/");
+        assert_eq!(rig.url_of(CANVAS), "http://127.0.0.1:4321/");
         assert!(rig.url_of("canvas_second").ends_with("/canvas_second/"));
         let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);

@@ -42,7 +42,7 @@ use crate::kern::host::Host;
 pub const WEB_ID: &str = "web";
 pub const CANVAS_PAGE_ID: &str = "canvas_page";
 pub const CANVAS_WS_ID: &str = "canvas_ws";
-/// The main canvas, under `user`: the one the page at `/canvas_root/` opens.
+/// The main canvas, under `user`: the one the page at `/` opens.
 pub const CANVAS_NODE_ID: &str = "canvas_root";
 /// The canvas's one file view, under `files`: every view's cells load
 /// `GET /static_files/file/<path>` from it.
@@ -158,9 +158,13 @@ pub(crate) fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("no free port to pick: {e}"))
 }
 
-/// The page of canvas `canvas` at `authority`: one canvas per tab, at `/<id>/`.
+/// The page of canvas `canvas` at `authority`: one canvas per tab. The main canvas is
+/// at `/`; any other at `/<id>/`.
 #[must_use]
 pub fn page_url(authority: &str, canvas: &str) -> String {
+    if canvas == CANVAS_NODE_ID {
+        return format!("http://{authority}/");
+    }
     format!("http://{authority}/{canvas}/")
 }
 
@@ -254,7 +258,7 @@ mod tests {
     fn the_page_url_opens_one_canvas_by_its_path() {
         assert_eq!(
             page_url("127.0.0.1:8123", CANVAS_NODE_ID),
-            "http://127.0.0.1:8123/canvas_root/"
+            "http://127.0.0.1:8123/"
         );
         assert_eq!(
             page_url("localhost:8088", "canvas_garage"),

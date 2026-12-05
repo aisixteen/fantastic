@@ -30,6 +30,6 @@ never touches it.
 
 Runner: `e2e/src/browser/canvas.rs` (the scenario player). Host: the product,
 `fantastic canvas --port N`. Page: the canvas app `src/tui/web/canvas`, embedded in the
-binary, opened at `/canvas_root/`.
+binary, opened at `/`.
 
     cargo run --manifest-path e2e/Cargo.toml --locked -- --id canvas

@@ -36,7 +36,7 @@ pub(crate) enum Handler {
     Favicon,
     /// `GET /{agent_id}/file/{path:path}` — the gated read_stream proxy.
     FileProxy,
-    /// `GET /{canvas_id}/` — the canvas page's `index.html`, through the same gated proxy.
+    /// `GET /` and `GET /{canvas_id}/` — the canvas page's `index.html`, through the same gated proxy.
     Page,
     /// `POST /<rest_id>/{target_id}` — the REST verb channel.
     RestPost(AgentId),
@@ -161,7 +161,7 @@ pub(crate) struct RouteTable {
 
 impl RouteTable {
     /// python `make_app` — the baked routes, in FastAPI's declaration order. No
-    /// `/`: the host renders nothing of its own, so an undeclared `/` is a 404.
+    /// other `/`: the host renders nothing of its own; `/` is the page of the main canvas.
     pub(crate) fn base() -> Self {
         let mut t = Self {
             base: vec![
@@ -171,6 +171,7 @@ impl RouteTable {
                     "/{agent_id}/file/{path:path}",
                     Handler::FileProxy,
                 ),
+                Route::http(Method::GET, "/", Handler::Page),
                 Route::http(Method::GET, "/{canvas_id}/", Handler::Page),
             ],
             children: Vec::new(),

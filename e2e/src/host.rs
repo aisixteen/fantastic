@@ -678,7 +678,7 @@ mod tests {
             env: vec![],
             workdir: wd.clone(),
             reach: vec!["outside".into(), lines::ROOT.into()],
-            root_verbs: vec!["reload_bundle".into()],
+            root_verbs: vec![],
             watch_root: true,
             port: 0,
             fixed_port: None,
@@ -693,14 +693,14 @@ mod tests {
         assert_eq!(root["memory_store_id"], "memory");
         let web = read(".fantastic/agents/web/agent.yaml");
         assert_eq!(web["port"], json!(port));
-        assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "reload_bundle", "watch"]}));
+        assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
         assert_eq!(web["can"]["outside"], lines::all());
         let ws = read(".fantastic/agents/web/agents/ws/agent.yaml");
         assert_eq!(ws["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
         assert_eq!(ws["can"]["rest"], lines::all());
         let rest = read(".fantastic/agents/web/agents/rest/agent.yaml");
         assert_eq!(rest["can"]["rest"], lines::create_any());
-        assert_eq!(rest["can"]["kernel_state"], json!({"call": ["reflect", "reload_bundle"]}));
+        assert_eq!(rest["can"]["kernel_state"], json!({"call": ["reflect"]}));
         assert_eq!(read(".fantastic/agents/records/agent.yaml")["root"], ".fantastic");
         // a reopen keeps what the stores hold
         std::fs::write(wd.join(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml"), "id: memory\nx: 1\n").unwrap();

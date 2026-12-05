@@ -28,7 +28,7 @@ fn web(v: Value) -> Map<String, Value> {
 
 #[test]
 fn the_web_record_names_the_main_canvas_url() {
-    let page = "/canvas_root/";
+    let page = "/";
     assert_eq!(
         canvas_url(&web(json!({"port": 8123}))),
         Ok((format!("http://127.0.0.1:8123{page}"), 8123)),

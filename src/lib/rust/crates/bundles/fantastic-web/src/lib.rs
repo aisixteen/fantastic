@@ -11,7 +11,7 @@
 //! |---------------------------------|----------------------------------------|
 //! | `GET /_assets/favicon.png`      | the bundled favicon                    |
 //! | `GET /{agent_id}/file/{path}`   | pipe the agent's `read_stream` SOURCE  |
-//! | `GET /{canvas_id}/`             | the canvas page (`canvas_page`)        |
+//! | `GET /`, `GET /{canvas_id}/`    | the canvas page (`canvas_page`)        |
 //!
 //! Verb-invocation surfaces (WS, REST) are NOT baked in: they live in
 //! `fantastic-web-ws` / `fantastic-web-rest` child agents and mount through
