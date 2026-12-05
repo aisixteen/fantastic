@@ -25,6 +25,6 @@ Backend from `e2e/backends/` (env), exactly like the e2e. The clone at
 `tmp/repos/polyglot-benchmark` stays pristine (per-exercise workdir, cleaned).
 Prints a per-exercise table + a pass-rate per runtime.
 
-Iter-1: python exercises, host (no container), 3 kernels. Roadmap: other 5
+Iter-1: python exercises, host (no container), Rust kernel. Roadmap: other 5
 languages (→ container venue), a committed baseline to diff, per-model compare,
 an E55 map-first arm. See tmp/exercism_gym.md.
