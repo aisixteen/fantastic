@@ -114,7 +114,7 @@ const ENDPOINT: &str = "https://api.example/v1/messages";
 /// once its window passes, naming the stall. A message that arrives meanwhile is
 /// stored and acked at once (#795); it is read by the next pass, the moment the window
 /// ends the first. The first pass's `status` is `failed` with `reason='error'`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_stall_q").await;
@@ -197,7 +197,7 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
 /// A pass that outlives the ceiling fails with `status(failed, reason: timeout)` and an
 /// error row naming the ceiling, and it is NOT retried: one pass served, however long
 /// one waits. The message was acked when it was stored (#795).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_timed_out_pass_says_timeout_and_is_not_retried() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to_reason").await;
@@ -293,7 +293,7 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
 /// A message that lands during a pass that times out was acked at once (#795): no sender
 /// waits on the pass. It is read by the next pass, which times out too here; each failed
 /// pass leaves its error row.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_held_to").await;
@@ -352,7 +352,7 @@ fn send_with_deadline(target: &str, text: &str, secs: u64) -> String {
 /// A parent that sends to a child AI is handed the child's ACK at once (#795), however
 /// long the child's pass takes; the child's timed-out pass is the child's own, said in
 /// its error row. Nothing of the parent waits on it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "rt_parent_to").await;
@@ -531,7 +531,7 @@ async fn a_pass_cut_at_max_tokens_fails_naming_the_cut() {
 }
 
 /// A cancelled pass is not retried (#533).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_cancelled_pass_is_not_retried() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_cancel").await;
@@ -565,7 +565,7 @@ async fn a_cancelled_pass_is_not_retried() {
 
 /// A message held while the chain runs is answered by the one pass that reads it after
 /// the chain's pass failed (#533, #795).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds
 async fn a_held_message_is_answered_after_the_failed_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_retry_held").await;
