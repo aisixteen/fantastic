@@ -1275,16 +1275,11 @@ impl Reply {
 
 /// The route's default deadline for a call to an agent, in seconds. PRECEDENCE:
 /// the call's own `timeout` (applied where the item is built) > the root
-/// record's `send_timeout` (any finite positive number, no floor) > the env
-/// `FANTASTIC_AI_SEND_TIMEOUT` > 600 ([`crate::constants::send_timeout_secs`]).
-/// Only the route default reads the root field: the generation and held-wait
-/// ceilings keep `send_timeout_secs()`.
+/// record's `send_timeout` (any finite positive number, no floor) > 600
+/// ([`crate::constants::send_timeout_secs`]). The generation and held-wait
+/// ceilings read the same field.
 pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
-    kernel
-        .root()
-        .and_then(|r| r.record().meta.get("send_timeout").cloned())
-        .and_then(|v| v.as_f64())
-        .unwrap_or_else(crate::constants::send_timeout_secs)
+    crate::constants::send_timeout_secs(kernel)
 }
 
 /// A CHAIN CUT BY A RESTART (#726). Everything is records: at its start the kernel

@@ -544,8 +544,6 @@ async fn running_survives_restart() {
 /// over the rows is still the running sum.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pending_lands_on_next_row() {
-    // a pass that hangs must run under the default ceiling, not one a ceiling test sets
-    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_pending").await;
     let p = Metered::new(vec![

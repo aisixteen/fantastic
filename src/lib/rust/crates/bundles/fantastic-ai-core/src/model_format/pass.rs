@@ -473,7 +473,7 @@ where
             next(rec, pass).await;
         })
     });
-    let secs = crate::constants::send_timeout_secs();
+    let secs = crate::constants::send_timeout_secs(kernel);
     crate::provider::begin(
         provider,
         kernel,
@@ -541,7 +541,7 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
                     let _ = tx.send(r);
                 })
             });
-            let secs = crate::constants::send_timeout_secs();
+            let secs = crate::constants::send_timeout_secs(&kernel);
             crate::provider::begin(
                 Arc::clone(&pass.provider),
                 kernel,

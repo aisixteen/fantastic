@@ -1233,68 +1233,54 @@ async fn send_reply_carries_the_stored_row() {
     assert_eq!(assistant["content"], json!("ack {\"name\":\"done\",\"arguments\":{}}"));
 }
 
-/// The env is process-global, so the test that overrides the send ceiling must
-/// not overlap any other. It takes this lock and restores what it found.
-///
-/// A test that overrides the ceiling holds it EXCLUSIVELY; every other test that runs a
-/// pass holds it SHARED (it needs the default ceiling), so those run side by side.
-struct EnvLock(tokio::sync::RwLock<()>);
-
-impl EnvLock {
-    async fn exclusive(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
-        self.0.write().await
-    }
-
-    async fn shared(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
-        self.0.read().await
-    }
+/// The test's own watch on a file view: an inbox that hears the same events the
+/// agent's loader hears (a `changed` per edit), so a test waits on that event, not on a clock.
+async fn watch_view(kernel: &Arc<Kernel>, view: &str, tag: &str) -> fantastic_kernel::inbox::InboxReceiver {
+    let inbox = AgentId::from(format!("{tag}/test_watch"));
+    let rx = kernel.ensure_inbox(&inbox);
+    let denied = fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(view), inbox)).await;
+    assert!(denied.is_none(), "{denied:?}");
+    rx
 }
 
-static SEND_TIMEOUT_ENV_LOCK: EnvLock = EnvLock(tokio::sync::RwLock::const_new(()));
-
-/// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
-/// override (every site that sets the env calls this first).
-fn shell_send_timeout() -> Option<&'static str> {
-    static SHELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SHELL
-        .get_or_init(|| std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok())
-        .as_deref()
-}
-
-/// Holds the process-wide send ceiling at `secs` and restores what it found.
-struct Ceiling(Option<String>);
-
-impl Ceiling {
-    fn set(secs: &str) -> Self {
-        shell_send_timeout();
-        let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-        std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", secs);
-        Self(prev)
-    }
-}
-
-impl Drop for Ceiling {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-            None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
+/// The next `changed` event for `path` on a [`watch_view`] inbox. The bound is a failure
+/// guard around the event wait, not a pause.
+async fn next_change(rx: &mut fantastic_kernel::inbox::InboxReceiver, path: &str) {
+    let seen = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(item) = rx.recv().await {
+            let p = &item.payload;
+            if p.get("type").and_then(Value::as_str) == Some("changed")
+                && p.get("path").and_then(Value::as_str) == Some(path)
+            {
+                return true;
+            }
         }
-    }
+        false
+    })
+    .await;
+    assert_eq!(seen, Ok(true), "no `changed` for {path}");
 }
 
-/// The ceiling is a python FLOAT: `FANTASTIC_AI_SEND_TIMEOUT=0.05` is a
+/// Sets the root record's `send_timeout`: the kernel's own send ceiling and route deadline.
+fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
+    let root = kernel.root().unwrap().id.clone();
+    fantastic_kernel::test_support::update(
+        kernel,
+        &root,
+        serde_json::Map::from_iter([("send_timeout".to_string(), v)]),
+    );
+}
+
+/// The ceiling is a python FLOAT: root `send_timeout: 0.05` is a
 /// 50ms ceiling on a pass (rust parsed `u64`, failed, and silently used 180), its
 /// error row spells the value with python's `repr`, and the `status(failed)` detail carries
 /// `reason` plus the auto-fills and nothing else (rust added
 /// `partial_chars`/`partial_head`/`partial_tail`, a shape python never emits).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    shell_send_timeout();
-    let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-    std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to").await;
+    set_root_timeout(&kernel, json!(0.05));
     let _s = script(
         &backend,
         vec![pass("never arrives")],
@@ -1310,10 +1296,6 @@ async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
         .remove(0)
         .result;
     let elapsed = started.elapsed();
-    match prev {
-        Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-        None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-    }
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = error_rows(&kernel, &backend).await;
     assert!(
@@ -3901,17 +3883,23 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     assert!(until_passes(&s, 2).await, "the next message ran no pass");
 }
 
-/// Poll `cond` until it holds, with a deadline — a wait on the CONDITION, never a
-/// fixed sleep. Names `what` when the deadline passes.
-pub(crate) async fn until_true(what: &str, cond: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for: {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Wait until `cond` holds, woken by `changed`: the Notify a test mock fires whenever the
+/// counter `cond` reads moves (never a poll). The timeout is only the failure bound.
+pub(crate) async fn until_noted(what: &str, changed: &tokio::sync::Notify, cond: impl Fn() -> bool) {
+    let wait = async {
+        loop {
+            let moved = changed.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if cond() {
+                return;
+            }
+            moved.await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for: {what}"));
 }
 
 /// Wait until `cond` holds of `agent`'s life, woken by the life's own change event
@@ -4333,7 +4321,7 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_cli_caller_round_trips_through_the_cli_agent() {
     /// Stands in for the real `cli` bundle: records what it was handed.
-    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>);
+    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>, Arc<tokio::sync::Notify>);
     /// The one verb the cli sink answers: a streamed token, with where it came from.
     #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     struct Token {
@@ -4375,6 +4363,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
                     .lock()
                     .expect("sink poisoned")
                     .push(serde_json::to_value(&t).expect("a token"));
+                self.1.notify_waiters();
             }
             Ok(None)
         }
@@ -4382,7 +4371,8 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
 
     let tmp = TempDir::new().unwrap();
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = CliSink(Arc::clone(&seen));
+    let sink_noted = Arc::new(tokio::sync::Notify::new());
+    let sink = CliSink(Arc::clone(&seen), Arc::clone(&sink_noted));
     let kernel = base_kernel(&tmp, move |k| k.bundles.register("cli.sink", sink)).await;
     let backend_id = id_for(&tmp, "evt_cli");
     let file_id = format!("ff_{backend_id}");
@@ -4409,12 +4399,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
     )
     .await;
     // the event is a call to the `cli` agent (#795): it lands once that call ran
-    for _ in 0..250 {
-        if !seen.lock().expect("sink poisoned").is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the event", &sink_noted, || !seen.lock().expect("sink poisoned").is_empty()).await;
     let handed = seen.lock().expect("sink poisoned").clone();
     assert_eq!(handed.len(), 1, "the cli handler must run: {handed:?}");
     assert_eq!(handed[0]["client_id"], json!("cli"));
@@ -4450,12 +4435,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
         seen.lock().expect("sink poisoned").len() < 6,
         "the run waited for the terminal to print"
     );
-    for _ in 0..250 {
-        if seen.lock().expect("sink poisoned").len() == 6 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the run", &sink_noted, || seen.lock().expect("sink poisoned").len() == 6).await;
     let order: Vec<Value> = seen.lock().expect("sink poisoned")[1..].iter().map(|t| t["n"].clone()).collect();
     assert_eq!(order, (0..5u64).map(|n| json!(n)).collect::<Vec<_>>(), "the terminal's feed is out of order");
 }
@@ -7914,11 +7894,21 @@ pub(crate) fn echo_gate(model: &str) -> Arc<tokio::sync::Notify> {
     Arc::clone(gates.entry(model.to_string()).or_default())
 }
 
+/// Told when an `m-gated…` request (one per model name) has entered the provider's `complete`,
+/// before it waits on its gate: a test waits on it for the request to be in flight.
+pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
+    static ENTERED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    let mut entered = ENTERED.get_or_init(Default::default).lock().unwrap();
+    Arc::clone(entered.entry(model.to_string()).or_default())
+}
+
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
         // `m-gated`: the pass waits on `echo_gate` before it answers `done`
         if self.0.starts_with("m-gated") {
+            echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),

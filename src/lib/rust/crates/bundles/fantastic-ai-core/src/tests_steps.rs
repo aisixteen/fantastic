@@ -91,6 +91,7 @@ impl Gated {
             return;
         };
         g.held.fetch_add(1, Ordering::SeqCst);
+        MOVED.notify_waiters();
         let mut rx = g.open.subscribe();
         while !*rx.borrow_and_update() {
             if rx.changed().await.is_err() {
@@ -174,6 +175,7 @@ impl Provider for Mock {
                 r#"{"name":"done","arguments":{}}"#.to_string()
             };
             reqs.push(messages.to_vec());
+            MOVED.notify_waiters();
             text
         };
         let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(text))];
@@ -267,6 +269,7 @@ impl Handler for Probe {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
             Call::Ping(_) => {
                 *PINGS.get_or_init(Default::default).lock().unwrap().entry(agent_id.as_str().to_string()).or_default() += 1;
+                MOVED.notify_waiters();
                 json!({"pong": true})
             }
         };
@@ -323,15 +326,26 @@ async fn setup(tmp: &TempDir, agent: &str, store: Option<&str>) -> Arc<Kernel> {
 }
 
 /// `cond` within about 5 seconds.
+///
+/// Woken by [`MOVED`], which every mock counter it reads fires when it moves (never a
+/// poll); the 5 seconds are only the failure bound.
 async fn until(cond: impl Fn() -> bool) -> bool {
-    for _ in 0..250 {
-        if cond() {
-            return true;
+    let wait = async {
+        loop {
+            let moved = MOVED.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if cond() {
+                return;
+            }
+            moved.await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    cond()
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait).await.is_ok() || cond()
 }
+
+/// Told whenever a counter of this file's mocks moves (held calls, served requests, pings).
+static MOVED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The agent's own tasks in `ps` now: `(verb, id)`.
 fn own_tasks(kernel: &Kernel, agent: &str) -> Vec<(String, i64)> {
@@ -367,6 +381,7 @@ async fn a_pass_holds_no_task_while_its_history_read_is_out() {
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the pass never read its history");
     let state = crate::state::state_for(&AgentId::from(a));
     assert!(state.life.lock().unwrap().running, "the pass is not in flight");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     let tasks = own_tasks(&kernel, a);
     assert!(
@@ -388,6 +403,7 @@ async fn a_send_is_acked_once_its_row_is_stored() {
     let g = gate(a, What::Append);
     let settle = send_bg(&kernel, a, "store me");
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the row never went to the store");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!settle.is_finished(), "the send was acked before its row was stored");
     let _ = g.open.send(true);
@@ -427,6 +443,7 @@ async fn a_store_that_cannot_take_the_row_fails_the_send_as_a_raise() {
         out.result
     );
     assert_eq!(crate::life::unread_count(&AgentId::from(a)), 0);
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(served(a), 0, "a pass ran over a message never stored");
 }
@@ -442,6 +459,7 @@ async fn an_answers_calls_go_out_once_its_row_is_stored() {
     let g = gate(a, What::Answer);
     let _ = send_bg(&kernel, a, "ping your probe").await.unwrap();
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the answer row never went to the store");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(pings("steps_t4_probe"), 0, "a call went out before its answer row was stored");
     let state = crate::state::state_for(&AgentId::from(a));
@@ -502,6 +520,7 @@ async fn a_memory_verb_is_answered_by_the_settle_of_its_store_read() {
             until(|| g.held.load(Ordering::SeqCst) >= 1).await,
             "{verb}: the store read never went out"
         );
+        // absence window: no event can show nothing happened
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!settle.is_finished(), "{verb} was answered before its read settled");
         let _ = g.open.send(true);
@@ -587,6 +606,7 @@ impl Handler for HeldCreds {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
             Call::Get(_) => {
                 CREDS_HELD.fetch_add(1, Ordering::SeqCst);
+                MOVED.notify_waiters();
                 let mut rx = creds_gate().subscribe();
                 while !*rx.borrow_and_update() {
                     if rx.changed().await.is_err() {
@@ -707,6 +727,7 @@ async fn a_providers_key_read_is_a_step_and_its_settle_runs_the_pass() {
         until(|| CREDS_HELD.load(Ordering::SeqCst) > before).await,
         "the key was never read"
     );
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!settle.is_finished(), "complete was answered before its key was read");
     let _ = creds_gate().send(true);
@@ -729,6 +750,7 @@ async fn a_providers_setting_write_and_read_are_steps() {
     let g = gate(p, What::Append);
     let settle = call_bg(&kernel, p, json!({"type": "set_default_model", "model": "m-2"}));
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the setting never went to the store");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!settle.is_finished(), "set_default_model was answered before its write settled");
     let _ = g.open.send(true);
@@ -740,6 +762,7 @@ async fn a_providers_setting_write_and_read_are_steps() {
     let g = gate(p, What::Read);
     let settle = call_bg(&kernel, p, json!({"type": "models"}));
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the default was never read");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!settle.is_finished(), "models was answered before its read settled");
     let _ = g.open.send(true);

@@ -40,12 +40,11 @@ pub const RECALL_EVERY: usize = 3;
 /// `TRIGGER`.
 pub const TRIGGER: f64 = 0.8;
 
-/// Default per-`send` ceiling, in seconds — overridable via the
-/// `FANTASTIC_AI_SEND_TIMEOUT` env (see [`send_timeout_secs`]). Mirrors the
-/// python default; a slow LOCAL model can raise it via the env. Python
-/// `SEND_TIMEOUT` (the hard ceiling per generation; releases the lock). The
-/// root record's `send_timeout` field sets the route's default per-call
-/// deadline above this (see `route::route_deadline`).
+/// Default per-`send` ceiling, in seconds — the root record's `send_timeout`
+/// field overrides it per kernel (see [`send_timeout_secs`]); a slow LOCAL model
+/// can raise it there. Python `SEND_TIMEOUT` (the hard ceiling per generation;
+/// releases the lock). The same field is the route's default per-call deadline
+/// (see `route::route_deadline`).
 pub const SEND_TIMEOUT_SECS: f64 = 600.0;
 
 /// The output budget a request carries when the record names no `max_tokens`
@@ -74,27 +73,17 @@ pub fn default_max_tokens(thinking_budget: Option<i64>, model_max: i64) -> i64 {
         .min(model_max)
 }
 
-/// The effective per-`send` ceiling: `FANTASTIC_AI_SEND_TIMEOUT` if set, else
-/// [`SEND_TIMEOUT_SECS`]. python `SEND_TIMEOUT = float(os.environ.get(
-/// "FANTASTIC_AI_SEND_TIMEOUT", "600"))`.
-///
-/// A FLOAT, and PARSED LIKE PYTHON'S: `0.05` is a sub-second ceiling, and the
-/// ceiling printed in a refusal reads like python's (`600.0s`). A value python's
-/// `float()` rejects is a MISCONFIGURATION and fails loud NAMING the variable,
-/// exactly as python's import-time `float()` raises; there is no fallback to the
-/// default.
-///
-/// # Panics
-/// When `FANTASTIC_AI_SEND_TIMEOUT` is set to something python's `float()`
-/// would reject.
-pub fn send_timeout_secs() -> f64 {
-    let Ok(raw) = std::env::var("FANTASTIC_AI_SEND_TIMEOUT") else {
-        return SEND_TIMEOUT_SECS;
-    };
-    match raw.trim().parse::<f64>() {
-        Ok(v) => v,
-        Err(e) => panic!("FANTASTIC_AI_SEND_TIMEOUT is not a number: {e}"),
-    }
+/// The effective per-`send` ceiling of THIS kernel: the root record's existing
+/// `send_timeout` field (any finite positive number, no floor), else
+/// [`SEND_TIMEOUT_SECS`]. A float: `0.05` is a sub-second ceiling and the ceiling
+/// printed in a refusal reads like python's (`600.0s`). It is the kernel's own
+/// field, so two kernels in one process hold their own ceilings.
+pub fn send_timeout_secs(kernel: &fantastic_kernel::Kernel) -> f64 {
+    kernel
+        .root()
+        .and_then(|r| r.record().meta.get("send_timeout").cloned())
+        .and_then(|v| v.as_f64())
+        .unwrap_or(SEND_TIMEOUT_SECS)
 }
 
 /// Recursion guard: AI→AI→… chains refuse past this depth (python

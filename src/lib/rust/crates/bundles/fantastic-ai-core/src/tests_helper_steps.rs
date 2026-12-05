@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 struct Held {
     open: tokio::sync::watch::Sender<bool>,
     asked: Mutex<Vec<Vec<Value>>>,
+    /// Told whenever a request arrives.
+    arrived: tokio::sync::Notify,
 }
 
 impl Held {
@@ -26,6 +28,7 @@ impl Held {
         Arc::new(Self {
             open,
             asked: Mutex::new(Vec::new()),
+            arrived: tokio::sync::Notify::new(),
         })
     }
 
@@ -42,6 +45,7 @@ impl Provider for Held {
             asked.push(messages.to_vec());
             asked.len()
         };
+        self.arrived.notify_one();
         let mut rx = self.open.subscribe();
         while !*rx.borrow_and_update() {
             if rx.changed().await.is_err() {
@@ -83,12 +87,7 @@ async fn a_helpers_task_request_is_a_step_and_its_settle_runs_the_helper_again()
     .await
     .expect("the step waited for the model");
     assert!(rx.try_recv().is_err(), "the helper ended before its request settled");
-    for _ in 0..100 {
-        if provider.asked() == 1 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::tests::until_noted("the first request", &provider.arrived, || provider.asked() >= 1).await;
     assert_eq!(provider.asked(), 1, "the first request is out, and only it");
     let _ = provider.open.send(true);
     let got = tokio::time::timeout(Duration::from_secs(5), rx)

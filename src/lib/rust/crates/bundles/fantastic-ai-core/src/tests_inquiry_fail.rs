@@ -130,10 +130,9 @@ async fn a_refused_record_tells_the_asker() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_timed_out_pass_tells_the_asker() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "iq_timeout").await;
+    set_root_timeout(&kernel, json!(0.5));
     let fb = asker(&kernel, &tmp, &a).await;
     script(&a, vec![pass("never arrives")], Duration::from_secs(3));
     start(&kernel, &peer_of(&a)).await;
@@ -230,10 +229,9 @@ async fn a_fold_summary_that_never_fits_tells_the_asker() {
 /// the second inquiry is held behind the first — and each asker is told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_asker_of_a_solver_whose_passes_fail_is_told() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, solver) = mk_kernel(&tmp, "iq_multi").await;
+    set_root_timeout(&kernel, json!(0.5));
     let mut askers = Vec::new();
     for n in 1..=2 {
         let id = format!("{solver}_asker{n}");

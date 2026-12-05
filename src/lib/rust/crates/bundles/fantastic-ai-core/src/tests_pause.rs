@@ -248,6 +248,7 @@ async fn pause_stops_the_generation_and_holds_a_send() {
     assert_eq!(r["held"], 1, "{r}");
     // a paused agent holds the message unread, so it never goes quiet: `settle` cannot
     // end this window, and "no pass ran" has no event, so a short wait is all there is
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     let ran = served
         .requests

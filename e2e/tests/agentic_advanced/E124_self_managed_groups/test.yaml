@@ -19,7 +19,7 @@ limits:
   max_passes: 50
   no_progress_passes: 0
 env:
-  FANTASTIC_AI_SEND_TIMEOUT: "420"
+  SEND_TIMEOUT: "420"
   UNATTENDED: "3600"
   # the same queue for every run, so MAX_GROUPS=1 and MAX_GROUPS=3 compare
   EXERCISES: "phone-number,pig-latin,proverb,grade-school,transpose,wordy"

@@ -351,6 +351,9 @@ pub(crate) struct RenderCache<H: Hasher = Sha> {
     /// Unix seconds now: read for `kept_endpoint` only, never on a render path.
     clock: Box<dyn Fn() -> f64 + Send + Sync>,
     hasher: PhantomData<fn() -> H>,
+    /// Told when a view lets go of its pins (tests wait on it, never a poll).
+    #[cfg(test)]
+    pub(crate) released: tokio::sync::Notify,
 }
 
 impl<H: Hasher> Default for RenderCache<H> {
@@ -373,6 +376,8 @@ impl<H: Hasher> RenderCache<H> {
             inner: Mutex::new(Inner::default()),
             clock: Box::new(clock),
             hasher: PhantomData,
+            #[cfg(test)]
+            released: tokio::sync::Notify::new(),
         }
     }
 
@@ -780,5 +785,8 @@ impl<H: Hasher> Drop for View<'_, H> {
             inner.unpin(key);
         }
         inner.evict(self.bound);
+        drop(inner);
+        #[cfg(test)]
+        self.cache.released.notify_one();
     }
 }
