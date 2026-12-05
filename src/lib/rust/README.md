@@ -291,8 +291,8 @@ HTTP + WebSocket:
   top-level key (the body lands in `payload[field]`: `a.b` is the key `"a.b"`;
   `Blob::key`), both ways. There is no chunked-upload dialect — a large
   transfer is one frame, or a `write_stream` per offset.
-- **permessage-deflate** — the ws leg answers an offer as uvicorn's
-  websockets server does and `ws_bridge` offers `permessage-deflate;
+- **permessage-deflate** — the ws leg accepts a `permessage-deflate`
+  offer and `ws_bridge` offers `permessage-deflate;
   client_max_window_bits`; the frames run through
   `fantastic_io_bridge::ws_deflate::DeflateStream` under tungstenite.
 - **Raw reply bodies** — ANY verb may answer raw bytes beside its JSON
@@ -361,8 +361,8 @@ exact string is contract.
 
 An `exec_bridge` record names its own interpreters in the
 `interpreters` allowlist — there is no default and no PATH probing, so
-the record itself is the durable, deterministic answer both runtimes
-hit on subsequent opens.
+the record itself is the durable, deterministic answer every later
+open hits.
 
 ## Cold start
 

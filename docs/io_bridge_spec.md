@@ -86,7 +86,7 @@ the bridge frames to a `partner_guid` — no certs/TLS/token-issuer, the relay a
 the connection and routes by `target`. (It replaced the old `cloud_bridge` zero-trust
 relay; the cross-runtime any-to-any matrix moved to a live `relayd`.) The `web` host
 is **unchanged** and is **not** a derivation
-— it stays the render-only uvicorn host and keeps the duck-typed `get_routes` mount
+— it stays the render-only HTTP host and keeps the duck-typed `get_routes` mount
 seam that the inbound faces bind through.
 
 ### 2.3 The unified choke point — `gate_inbound` / `stamp_egress`
