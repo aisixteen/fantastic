@@ -43,7 +43,8 @@ async fn told(fb: &Arc<MockScript>, target: &AgentId, why: &str) {
 /// The asker is handed an error reply containing `error`, as the reply to its inquiry.
 async fn told_error(fb: &Arc<MockScript>, target: &AgentId, error: &str) {
     let head = format!(" · {} inquiry", target.as_str());
-    for _ in 0..400 {
+    let seen_with = |m: &[Value]| Value::Array(m.to_vec()).to_string().contains(error);
+    if crate::tests::until_request(fb, seen_with).await {
         let seen: Vec<String> = fb
             .requests
             .lock()
@@ -51,11 +52,9 @@ async fn told_error(fb: &Arc<MockScript>, target: &AgentId, error: &str) {
             .iter()
             .map(|m| Value::Array(m.clone()).to_string())
             .collect();
-        if let Some(s) = seen.iter().find(|s| s.contains(error)) {
-            assert!(s.contains("[reply to ") && s.contains(&head), "{s}");
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        let s = seen.iter().find(|s| s.contains(error)).expect("a request");
+        assert!(s.contains("[reply to ") && s.contains(&head), "{s}");
+        return;
     }
     panic!(
         "the asker was never told {error}: {:?}",

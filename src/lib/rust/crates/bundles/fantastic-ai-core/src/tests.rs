@@ -338,6 +338,22 @@ pub(crate) async fn until_passes(script: &Arc<MockScript>, n: usize) -> bool {
         .unwrap_or(false)
 }
 
+/// Wait until a request of `script` satisfies `pred`, woken by each served request (the
+/// timeout is only the failure bound). `true` when one did.
+pub(crate) async fn until_request(script: &Arc<MockScript>, pred: impl Fn(&[Value]) -> bool) -> bool {
+    let served = async {
+        loop {
+            if script.requests.lock().unwrap().iter().any(|m| pred(m)) {
+                return true;
+            }
+            script.served.notified().await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), served)
+        .await
+        .unwrap_or(false)
+}
+
 /// A call exactly as the `default` `send` how-to (`res/default/howto_send.txt`) teaches it, BUILT BY
 /// THE RENDERER so a fixture cannot drift from the grammar the parser accepts.
 /// `reply_to`: `Some(v)` writes the key (`"self"`, another id, `"null"`),
@@ -781,15 +797,7 @@ async fn add_backend_on(kernel: &Arc<Kernel>, id: &str, file_id: &str, module: &
     // its boot reads are steps (#795): a message sent while they run is stored and read
     // back by them, so a test's first send waits for THIS agent's boot to end
     let me = AgentId::from(id);
-    let mut booted = false;
-    for _ in 0..2000 {
-        if !crate::state::state_for(&me).life.lock().unwrap().booting {
-            booted = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert!(booted, "{id} never finished booting");
+    until_life(&format!("{id} to finish booting"), &me, |l| !l.booting).await;
     me
 }
 
@@ -806,23 +814,24 @@ fn rebind_backend_inbox(
 
 async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
-    for _ in 0..40 {
-        while let Some(v) = rx.try_recv() {
-            out.push(v.into_payload());
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        // a status that ENDS the call: done, failed or stalled
-        if out.iter().any(|v| {
-            v.get("type").and_then(Value::as_str) == Some("status")
-                && v.get("phase")
+    // woken by each event; the timeout is only the failure bound (no ending status)
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
+            let p = v.into_payload();
+            // a status that ENDS the call: done, failed or stalled
+            let ends = p.get("type").and_then(Value::as_str) == Some("status")
+                && p.get("phase")
                     .and_then(Value::as_str)
-                    .is_some_and(|p| ["done", "failed", "stalled"].contains(&p))
-        }) {
-            while let Some(v) = rx.try_recv() {
-                out.push(v.into_payload());
+                    .is_some_and(|ph| ["done", "failed", "stalled"].contains(&ph));
+            out.push(p);
+            if ends {
+                break;
             }
-            break;
         }
+    })
+    .await;
+    while let Some(v) = rx.try_recv() {
+        out.push(v.into_payload());
     }
     out
 }
@@ -3663,8 +3672,10 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
             pass(r#"nothing more now {"name":"done","arguments":{}}"#),
             pass(r#"{"name":"done","arguments":{}}"#),
         ],
-        Duration::from_millis(300),
+        Duration::ZERO,
     );
+    // the first pass is held at its request until the second message is stored
+    let release = s.hold_next();
     let k = Arc::clone(&kernel);
     let b = backend.clone();
     let first = tokio::spawn(async move {
@@ -3673,14 +3684,15 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
             .remove(0)
             .result
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
             json!({"type": "send", "text": "two"}),
-        )]))
+        )])
         .await
         .remove(0)
         .result;
+    release.notify_one();
     let _ = first.await.expect("first send");
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the queued message is the next pass");
@@ -3902,12 +3914,33 @@ pub(crate) async fn until_true(what: &str, cond: impl Fn() -> bool) {
     }
 }
 
+/// Wait until `cond` holds of `agent`'s life, woken by the life's own change event
+/// (never a poll). The timeout is only the failure bound.
+pub(crate) async fn until_life(
+    what: &str,
+    agent: &AgentId,
+    cond: impl Fn(&crate::state::Life) -> bool,
+) {
+    let st = crate::state::state_for(agent);
+    let wait = async {
+        loop {
+            let changed = st.life_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if cond(&st.life.lock().unwrap()) {
+                return;
+            }
+            changed.await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for: {what}"));
+}
+
 /// Wait until `n` messages are stored and not read yet: the next pass reads them.
 async fn until_unread(backend: &AgentId, n: usize) {
-    until_true("a message to wait unread", || {
-        crate::state::state_for(backend).life.lock().unwrap().unread.len() >= n
-    })
-    .await;
+    until_life("a message to wait unread", backend, |l| l.unread.len() >= n).await;
 }
 
 /// Whether the agent's store holds a `late` row (a reply recorded, not acted on).
@@ -8191,21 +8224,15 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
             json!({"type": "send", "text": "go"}),
         )]))
         .await;
-    let mut text = String::new();
-    for _ in 0..50 {
-        let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    let text = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("chat_grants"),
                 json!({"type": "rows"}),
             )])
             .await
             .remove(0)
-            .result;
-        text = rows.to_string();
-        if text.contains("· vault reflect") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+            .result
+        .to_string();
     assert!(
         text.contains("· vault reflect"),
         "the call's reply is in the chat: {text}"
@@ -8268,21 +8295,15 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
         woke.get("reason").is_none(),
         "boss may wake the chat: {woke}"
     );
-    let mut text = String::new();
-    for _ in 0..50 {
-        let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    let text = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("chat2"),
                 json!({"type": "rows"}),
             )])
             .await
             .remove(0)
-            .result;
-        text = rows.to_string();
-        if text.contains("· vault reflect") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+            .result
+        .to_string();
     assert!(
         text.contains("· vault reflect"),
         "the call's reply is in the chat: {text}"

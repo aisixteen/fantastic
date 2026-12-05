@@ -812,14 +812,8 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     // second request starts: wait until the head holds the whole pass — hi, done — so
     // the two reads below page one settled head (each `rows` call is atomic; two
     // calls are not one snapshot)
-    let mut settled = Value::Null;
-    for _ in 0..250 {
-        settled = rows(json!({"type": "rows"})).await;
-        if settled["total"] == json!(4) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
+    let settled = rows(json!({"type": "rows"})).await;
     // hi, the prose attempt and its re-ask (kept, `kind: attempt`), done
     assert_eq!(settled["total"], json!(4), "{settled}");
     let page = rows(json!({"type": "rows", "limit": 1})).await;

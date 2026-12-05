@@ -237,10 +237,7 @@ async fn a_stored_row_maps_the_same_on_every_request() {
     for text in ["go", "again", "third"] {
         // ONE CHAIN PER AGENT (#227): a send while the last chain is still alive is held
         // and answered by a wake pass; each pass here is its own chain
-        until_true("the chain to end", || {
-            crate::state::state_for(&agent).is_quiet()
-        })
-        .await;
+        assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
         say(&kernel, &agent, text).await;
     }
     let all = rows(&kernel, &agent).await;
@@ -294,10 +291,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
-    until_true("the chain to end", || {
-        crate::state::state_for(&agent).is_quiet()
-    })
-    .await;
+    assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
     let all = rows(&kernel, &agent).await;
     let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user" && r["kind"] != "attempt").collect();
     assert_eq!(users.len(), 1, "{all:#?}");

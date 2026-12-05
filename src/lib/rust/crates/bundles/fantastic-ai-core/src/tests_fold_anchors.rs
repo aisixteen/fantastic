@@ -634,12 +634,7 @@ async fn context_forget_waits_for_a_running_pass() {
     let s = script(&backend, vec![pass(DONE)], Duration::from_millis(400));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "go"}))])
         .await;
-    for _ in 0..250 {
-        if !s.requests.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    assert!(crate::tests::until_passes(&s, 1).await, "the pass never reached the model");
     assert!(
         !s.requests.lock().unwrap().is_empty(),
         "the pass reached the model"
@@ -742,17 +737,12 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
         let kernel = Arc::clone(&kernel);
         let backend = backend.clone();
         async move {
-            for _ in 0..100 {
-                let rows = store(&kernel, &backend).await;
-                if rows.iter().any(|r| {
-                    r["role"] == "assistant"
-                        && r["content"].as_str().is_some_and(|c| c.starts_with(&want))
-                }) {
-                    return true;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            false
+            crate::tests::settle(&kernel).await;
+            let rows = store(&kernel, &backend).await;
+            rows.iter().any(|r| {
+                r["role"] == "assistant"
+                    && r["content"].as_str().is_some_and(|c| c.starts_with(&want))
+            })
         }
     };
     let one_pass = |text: String, reply: String| {

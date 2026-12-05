@@ -261,16 +261,17 @@ async fn events_until(
     end: impl Fn(&Value) -> bool,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    for _ in 0..200 {
-        while let Some(v) = rx.try_recv() {
+    // woken by each event; the timeout is only the failure bound
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
             let stop = end(&v.payload);
             out.push(v.into_payload());
             if stop {
-                return out;
+                return;
             }
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    })
+    .await;
     out
 }
 
@@ -460,7 +461,7 @@ async fn retry_leaves_no_trace() {
             until_passes(&s, 3).await,
             "{kind}: the reply never came back"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         let rows = answers(&kernel, &backend).await;
         assert_eq!(rows[0], reflect(), "{kind}: {rows:?}");
         // the failed attempt and its report are kept as attempt rows (the cache holds them);
@@ -560,7 +561,7 @@ async fn malformed_then_reask_completes() {
                 .any(|v| is_status(v, "failed") || is_cancelled(v)),
             "{kind}: {evs:#?}"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         assert_eq!(s.passes_served(), 2, "{kind}");
         let view = s.request_messages(0);
         let n = view.len();
@@ -618,7 +619,7 @@ async fn all_malformed_gives_up() {
         assert_eq!(st["detail"]["reason"], json!("gave_up"), "{kind}: {st}");
         assert_eq!(st["detail"]["error"], json!(reason), "{kind}: {st}");
         assert!(!evs.iter().any(is_cancelled), "{kind}: {evs:#?}");
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         assert_eq!(s.passes_served(), n, "{kind}");
         let mut args = Map::new();
         args.insert("reason".to_string(), json!(reason));
