@@ -127,7 +127,7 @@ async fn run_chain(tag: &str, model: Option<&str>, passes: Vec<Vec<ScriptEvent>>
         until_passes(&fb, 3).await,
         "{tag}: the asker never heard back"
     );
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let mut ends = Vec::new();
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
@@ -330,7 +330,7 @@ async fn give_up_status_unchanged() {
         )]))
         .await;
     assert!(until_passes(&s, n).await, "the pass stalled before its last attempt");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), n, "nothing is asked after the stop");
     let st = last_end(&mut rx);
     assert_eq!(st["phase"], json!("failed"), "{st}");
@@ -424,7 +424,7 @@ async fn stop_beside_other_calls() {
         until_passes(&fb, 1).await,
         "the send beside the stop never ran"
     );
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert!(
         fb.request(0).contains("beside the stop"),
         "{}",

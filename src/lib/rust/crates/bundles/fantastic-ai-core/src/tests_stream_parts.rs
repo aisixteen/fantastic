@@ -105,9 +105,24 @@ struct SlowScript {
     scripts: std::sync::Mutex<std::collections::VecDeque<String>>,
     step: std::sync::Mutex<Duration>,
     requests: std::sync::Mutex<Vec<Vec<Value>>>,
+    /// Fired when a request is served and when a chunk is sent: the tests wake on these
+    /// events instead of polling a clock.
+    progress: tokio::sync::Notify,
+    /// How many chunks the provider has streamed, all passes.
+    chunks: std::sync::atomic::AtomicUsize,
 }
 
 impl SlowScript {
+    fn new(scripts: std::collections::VecDeque<String>, step: Duration) -> Self {
+        Self {
+            scripts: std::sync::Mutex::new(scripts),
+            step: std::sync::Mutex::new(step),
+            requests: std::sync::Mutex::new(Vec::new()),
+            progress: tokio::sync::Notify::new(),
+            chunks: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
     fn requests(&self) -> usize {
         self.requests.lock().unwrap().len()
     }
@@ -128,11 +143,7 @@ fn slow_scripts() -> std::sync::MutexGuard<'static, HashMap<String, Arc<SlowScri
 }
 
 fn slow(agent: &AgentId, scripts: &[&str], step: Duration) -> Arc<SlowScript> {
-    let s = Arc::new(SlowScript {
-        scripts: std::sync::Mutex::new(scripts.iter().map(|t| (*t).to_string()).collect()),
-        step: std::sync::Mutex::new(step),
-        requests: std::sync::Mutex::new(Vec::new()),
-    });
+    let s = Arc::new(SlowScript::new(scripts.iter().map(|t| (*t).to_string()).collect(), step));
     slow_scripts().insert(agent.as_str().to_string(), Arc::clone(&s));
     s
 }
@@ -147,6 +158,7 @@ impl Provider for SlowProvider {
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         self.0.requests.lock().unwrap().push(messages.to_vec());
+        self.0.progress.notify_waiters();
         let text = self
             .0
             .scripts
@@ -154,15 +166,22 @@ impl Provider for SlowProvider {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| DONE.to_string());
-        let step = *self.0.step.lock().unwrap();
+        let script = Arc::clone(&self.0);
         let chars: Vec<char> = text.chars().collect();
         let chunks: Vec<String> = chars.chunks(4).map(|c| c.iter().collect()).collect();
         Ok(Box::pin(futures_util::stream::iter(chunks).then(
-            move |c| async move {
-                if !step.is_zero() {
-                    tokio::time::sleep(step).await;
+            move |c| {
+                let script = Arc::clone(&script);
+                async move {
+                    // the step is read per chunk: a test may speed the stream up midway
+                    let step = *script.step.lock().unwrap();
+                    if !step.is_zero() {
+                        tokio::time::sleep(step).await;
+                    }
+                    script.chunks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    script.progress.notify_waiters();
+                    Ok(ProviderEvent::Token(c))
                 }
-                Ok(ProviderEvent::Token(c))
             },
         )))
     }
@@ -191,11 +210,7 @@ impl Handler for SlowBundle {
         let me = agent_id.as_str().to_string();
         let script_now = move || {
             Arc::clone(slow_scripts().entry(me.clone()).or_insert_with(|| {
-                Arc::new(SlowScript {
-                    scripts: std::sync::Mutex::new(std::collections::VecDeque::new()),
-                    step: std::sync::Mutex::new(Duration::ZERO),
-                    requests: std::sync::Mutex::new(Vec::new()),
-                })
+                Arc::new(SlowScript::new(std::collections::VecDeque::new(), Duration::ZERO))
             }))
         };
         let reply = verbs::handle(
@@ -312,13 +327,31 @@ fn types(evs: &[Value]) -> Vec<String> {
 }
 
 async fn until_requests(s: &Arc<SlowScript>, n: usize) {
-    for _ in 0..250 {
-        if s.requests() >= n {
-            return;
+    until_progress(s, |s| s.requests() >= n, &format!("{n} requests")).await;
+}
+
+/// Wait until the provider has streamed `n` chunks (some text is out).
+async fn until_chunks(s: &Arc<SlowScript>, n: usize) {
+    until_progress(s, |s| s.chunks.load(std::sync::atomic::Ordering::SeqCst) >= n, &format!("{n} chunks")).await;
+}
+
+/// Wake on each request and chunk until `done`; the bound only FAILS a hang.
+async fn until_progress(s: &Arc<SlowScript>, done: impl Fn(&SlowScript) -> bool, what: &str) {
+    let wait = async {
+        loop {
+            // register before the check, so a request landing between them is not lost
+            let woken = s.progress.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if done(s) {
+                return;
+            }
+            woken.await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    if tokio::time::timeout(Duration::from_secs(60), wait).await.is_err() {
+        panic!("timed out waiting for {what}: {} requests", s.requests());
     }
-    panic!("timed out: {} of {n} requests", s.requests());
 }
 
 /// The last assistant message handed to the model in pass `n`.
@@ -352,6 +385,8 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     assert!(crate::tests::settle(&kernel).await);
     call(&kernel, ai.as_str(), json!({"type": "send", "text": "next"})).await;
     until_requests(&fp, 2).await;
+    // the second pass ends before its parts are read
+    assert!(crate::tests::settle(&kernel).await);
     let marker = last_assistant(&fp, 1);
     assert_eq!(
         marker.lines().collect::<Vec<_>>(),
@@ -385,7 +420,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
 async fn stop_during_a_stalled_stream_clears_generating() {
     // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
     // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_stall")).await;
@@ -477,7 +512,7 @@ impl Handler for DeafBundle {
 async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
     // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
     // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| k.bundles.register(SLOW_DEAF, DeafBundle)).await;
     let ai = make_ai_as(&kernel, &id_for(&tmp, "sp_deaf"), SLOW_DEAF).await;
@@ -544,7 +579,7 @@ async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
 async fn stop_reaches_a_reply_woken_pass() {
     // the send ceiling is process-wide: hold the lock a ceiling test takes, so this
     // pass runs under the default ceiling
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_reply")).await;
@@ -609,7 +644,7 @@ async fn stop_reaches_a_reply_woken_pass() {
 /// send runs at once.
 #[tokio::test]
 async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_abort_arm")).await;
@@ -678,7 +713,7 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
 /// One thread, as python's event loop: the stop lands between two chunks.
 #[tokio::test]
 async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_stop")).await;
@@ -698,8 +733,7 @@ async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
         .await
         .remove(0)
     });
-    until_requests(&fp, 1).await;
-    tokio::time::sleep(Duration::from_millis(200)).await; // some text has streamed
+    until_chunks(&fp, 4).await; // "partial words" has streamed
     let out = as_agent(
         "rx",
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
@@ -840,8 +874,7 @@ async fn status_during_a_stream_is_json() {
         .await
         .remove(0)
     });
-    until_requests(&fp, 1).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_chunks(&fp, 1).await;
     let out = call(&kernel, ai.as_str(), json!({"type": "status"})).await;
     serde_json::to_string(&out).expect("a status is JSON");
     assert!(
@@ -850,6 +883,8 @@ async fn status_during_a_stream_is_json() {
             .is_none_or(|c| !c.contains_key("parts")),
         "{out}"
     );
+    // the assertions are made: let the rest of the stream out at once
+    *fp.step.lock().unwrap() = Duration::ZERO;
     pass_task.await.unwrap();
 }
 
@@ -893,7 +928,7 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
 /// carries a part's lifecycle — start / end / abort — never a delta.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deltas_never_reach_the_state_stream() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_q")).await;

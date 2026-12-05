@@ -970,7 +970,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     assert_eq!(crate::think::without_thinking(&streamed), answer);
 
     // …and the mid-thought call NEVER RAN: it was thinking.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert!(
         !probe.exists(),
         "a call written inside thinking was dispatched"
@@ -1037,7 +1037,7 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
         "the re-ask says why: {}",
         s.request(1)
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "history"}))])
         .await
         .remove(0)
@@ -1095,7 +1095,9 @@ impl Provider for SummaryProvider {
 async fn status_current_shape_matches_python() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_status").await;
-    let _s = script(&backend, vec![pass("ack")], Duration::from_millis(400));
+    let _s = script(&backend, vec![pass("ack")], Duration::ZERO);
+    // the pass is held at its request while status is read
+    let release = _s.hold_next();
     let send_kernel = Arc::clone(&kernel);
     let backend_for_task = backend.clone();
     let join = tokio::spawn(async move {
@@ -1184,6 +1186,7 @@ async fn status_current_shape_matches_python() {
         assert_eq!(bare["current"]["is_mine"], json!(false));
         assert!(bare["current"]["queued_at"].as_f64().unwrap_or(0.0) > 0.0);
     }
+    release.notify_one();
     let _ = join.await.unwrap();
 }
 
@@ -1223,7 +1226,22 @@ async fn send_reply_carries_the_stored_row() {
 
 /// The env is process-global, so the test that overrides the send ceiling must
 /// not overlap any other. It takes this lock and restores what it found.
-static SEND_TIMEOUT_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+///
+/// A test that overrides the ceiling holds it EXCLUSIVELY; every other test that runs a
+/// pass holds it SHARED (it needs the default ceiling), so those run side by side.
+struct EnvLock(tokio::sync::RwLock<()>);
+
+impl EnvLock {
+    async fn exclusive(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+        self.0.write().await
+    }
+
+    async fn shared(&self) -> tokio::sync::RwLockReadGuard<'_, ()> {
+        self.0.read().await
+    }
+}
+
+static SEND_TIMEOUT_ENV_LOCK: EnvLock = EnvLock(tokio::sync::RwLock::const_new(()));
 
 /// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
 /// override (every site that sets the env calls this first).
@@ -1262,7 +1280,7 @@ impl Drop for Ceiling {
 /// `partial_chars`/`partial_head`/`partial_tail`, a shape python never emits).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    let _guard = SEND_TIMEOUT_ENV_LOCK.exclusive().await;
     shell_send_timeout();
     let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
     std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
@@ -1686,7 +1704,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
 async fn kernel_cancel_kills_an_in_flight_send() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "intr").await;
-    script(&backend, vec![pass("slow")], Duration::from_secs(2));
+    let st = script(&backend, vec![pass("slow")], Duration::from_secs(2));
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let client_id = "browser_intr";
     let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1697,7 +1715,7 @@ async fn kernel_cancel_kills_an_in_flight_send() {
         .remove(0)
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(until_passes(&st, 1).await, "the pass never started");
 
     // Discover the pass's request in the live task table…
     let table = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1751,7 +1769,9 @@ async fn kernel_cancel_kills_an_in_flight_send() {
 async fn status_during_in_flight_shows_phase() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "stat").await;
-    let st = script(&backend, vec![pass("x")], Duration::from_millis(500));
+    let st = script(&backend, vec![pass("x")], Duration::ZERO);
+    // the pass is held at its request while status is read
+    let release = st.hold_next();
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let client_id = "browser_stat";
     let k = Arc::clone(&kernel);
@@ -1786,6 +1806,7 @@ async fn status_during_in_flight_shows_phase() {
         ["thinking", "streaming", "tool_calling"].contains(&phase),
         "unexpected phase {phase:?}: {snap:#?}",
     );
+    release.notify_one();
     let _ = send_join.await.expect("send join");
 }
 
@@ -1826,7 +1847,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
         until_passes(&s, 2).await,
         "the call's reply never came back"
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         2,
@@ -1882,7 +1903,7 @@ async fn a_self_chain_does_not_deadlock() {
     })
     .await
     .expect("a self-addressed chain must not deadlock");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 3, "expected 3 passes");
 }
 
@@ -2034,7 +2055,7 @@ async fn discarding_a_reply_must_be_said_explicitly() {
         until_passes(&fo, 1).await,
         "the send itself must still happen"
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         1,
@@ -2241,7 +2262,7 @@ async fn an_error_reply_does_not_route() {
     assert_eq!(r["accepted"], json!(true), "{r:#?}");
     let errors = error_rows(&kernel, &backend).await;
     assert!(errors.iter().any(|e| e.contains("exploded")), "{errors:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a failed pass is not re-run");
 }
 
@@ -2608,7 +2629,7 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
             n + 1
         );
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 4, "done ended it; nothing asks after");
 }
 
@@ -2702,7 +2723,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
         .remove(0)
         .result;
     assert!(until_passes(&s, n).await, "the pass stalled before its last attempt");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), n, "nothing is asked after the harness stop");
     // every re-ask carries the answer and the type's no-call report
     let report = crate::model_format::texts::REPORT_NO_CALL;
@@ -2771,7 +2792,7 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "done must end the chain silently");
 }
 
@@ -2797,7 +2818,7 @@ async fn a_first_pass_with_no_call_is_nudged_too() {
         .await
         .remove(0)
         .result;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         2,
@@ -2966,7 +2987,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
         pass_req.contains("reply_to='1001' names no agent, so nothing was dispatched"),
         "{pass_req}"
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(sb.passes_served(), 0, "the call must not have run");
 }
 
@@ -3009,7 +3030,7 @@ async fn all_fire_and_forget_calls_are_not_a_silent_pass() {
         .await
         .remove(0)
         .result;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         sa.passes_served(),
         1,
@@ -3617,7 +3638,7 @@ async fn done_leaves_the_agent_idle_and_the_next_message_wakes_it() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 1).await, "the first pass never ran");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "done left the agent idle");
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -3661,7 +3682,7 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
         .remove(0)
         .result;
     let _ = first.await.expect("first send");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the queued message is the next pass");
     assert!(s.request(1).contains("two"), "{}", s.request(1));
 }
@@ -3799,7 +3820,7 @@ async fn stop_ends_the_pass_and_wakes_nothing() {
     assert_eq!(stopped["stopped"], json!(true), "{stopped}");
     gate.notify_one();
     assert!(settle(&kernel).await, "the agent never went quiet");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "stop woke the unread message");
 }
 
@@ -3952,7 +3973,7 @@ async fn a_context_clear_leaves_the_unread_to_the_old_thread() {
         .await;
     gate.notify_one();
     assert!(settle(&kernel).await, "the agent never went quiet");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "the cleared message woke a pass");
 }
 
@@ -3960,10 +3981,10 @@ async fn a_context_clear_leaves_the_unread_to_the_old_thread() {
 /// that settles later acts on nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shutdown_runs_nothing_after() {
-    let (_tmp, _kernel, backend, s, gate) = unread_behind_a_pass("shutchain").await;
+    let (_tmp, kernel, backend, s, gate) = unread_behind_a_pass("shutchain").await;
     crate::state::drop_state(&backend);
     gate.notify_one();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a pass ran after the shutdown");
 }
 
@@ -5582,7 +5603,7 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
         .result;
     assert!(until_passes(&r, 1).await, "the peer was never asked");
     assert!(until_passes(&a, 2).await, "the accepted reply never reached the asker");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(a.passes_served(), 2, "the peer's `done` closed the inquiry");
     // still open: the peer's next pass on that thread answers it
     let client = crate::route::open_inquiries()
@@ -7119,7 +7140,7 @@ async fn broken_only_passes_count_toward_giving_up() {
         until_passes(&s, cap).await,
         "the chain stalled before the cap"
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         cap,
@@ -7160,7 +7181,7 @@ async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let all = user_rows(&kernel, &backend).await;
     let users: Vec<&Value> = all.iter().filter(|r| r["kind"] != json!("attempt")).collect();
     assert_eq!(users.len(), 1, "{all:#?}");
@@ -7187,7 +7208,7 @@ async fn a_batch_with_a_reply_is_not_a_notice() {
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let users = user_rows(&kernel, &backend).await;
     assert!(users[1]["content"]
         .as_str()
@@ -7238,7 +7259,7 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
     })
     .await;
     assert!(until_passes(&s, 1).await, "{:?}", out[0].result);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let users = user_rows(&kernel, &backend).await;
     assert!(
         users[0]["content"]
@@ -7455,7 +7476,7 @@ async fn two_empty_answers_are_reasked_and_the_third_attempt_runs() {
     for n in [1, 2] {
         assert_eq!(last_content(&s, n), crate::model_format::texts::REPORT_NO_CALL);
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 3, "the third attempt ended it");
 }
 

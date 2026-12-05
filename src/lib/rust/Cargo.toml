@@ -106,3 +106,23 @@ tracing = "0.1"
 # "can't find crate".
 [profile.release.build-override]
 strip = "none"
+
+# The dialect layer renders and parses text through these crates; the property tests in
+# `fantastic-ai-core` (2 000 seeded histories per dialect) spend their time in them, 3x
+# slower unoptimised. Only the leaf crates, so the build of the rest is unchanged.
+[profile.dev.package.minijinja]
+opt-level = 3
+[profile.dev.package.minijinja-contrib]
+opt-level = 3
+[profile.dev.package.serde_json]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.regex-syntax]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3

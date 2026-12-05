@@ -76,7 +76,7 @@ async fn a_large_reply_is_summarised_and_kept_before_its_first_send() {
     assert!(until_passes(&s, 2).await);
     let first = s.request(1);
     assert!(first.contains("THE-SUMMARY") && !first.contains(&"x".repeat(1000)), "{}", &first[first.len().saturating_sub(600)..]);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "[reply to 10 \u{b7} notes read]\nsmall").await;
     assert!(until_passes(&s, 3).await);
     let stored = fantastic_kernel::test_support::as_agent(
@@ -121,7 +121,7 @@ async fn a_keep_beside_a_done_ends_the_chain() {
     );
     say(&kernel, &agent, &large_reply()).await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the summary task, then the one chat pass");
 }
 
@@ -137,7 +137,7 @@ async fn the_summary_folds_the_body_from_the_first_send_and_recall_returns_it_wh
     );
     say(&kernel, &agent, &large_reply()).await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "again").await;
     assert!(until_passes(&s, 3).await);
     let id = row_id_of(&kernel, &agent).await;
@@ -178,7 +178,7 @@ async fn an_over_cap_summary_folds_to_the_plain_anchor() {
     );
     say(&kernel, &agent, &large_reply()).await;
     assert!(until_passes(&s, 1).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "again").await;
     assert!(until_passes(&s, 2).await);
     let id = row_id_of(&kernel, &agent).await;

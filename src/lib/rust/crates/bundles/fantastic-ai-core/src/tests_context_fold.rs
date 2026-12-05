@@ -456,30 +456,26 @@ async fn a_pass_running_for_the_agent_refuses_the_fold() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "cf_running").await;
     send_all(&kernel, &backend, &SIX[..2]).await;
-    let s = script(&backend, vec![pass(DONE)], Duration::from_millis(400));
+    let s = script(&backend, vec![pass(DONE)], Duration::ZERO);
+    // the pass is held at its request while the fold is tried
+    let release = s.hold_next();
     let k2 = Arc::clone(&kernel);
     let b2 = backend.clone();
     let pass_task = tokio::spawn(async move {
         crate::tests::settled(&k2, fantastic_kernel::test_support::send_settled(&k2, vec![Item::new(b2, json!({"type": "send", "text": "go"}))]))
             .await
     });
-    for _ in 0..250 {
-        if !s.requests.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert!(
-        !s.requests.lock().unwrap().is_empty(),
-        "the pass reached the model"
-    );
+    assert!(crate::tests::until_passes(&s, 1).await, "the pass reached the model");
 
-    let out = verb(
+    // sent without a settle: the pass is held, so the agent is not quiet until the release
+    let out = fantastic_kernel::test_support::send_settled(
         &kernel,
-        &backend,
-        json!({"type": "context_fold", "summary": "mid-pass"}),
+        vec![Item::new(backend.clone(), json!({"type": "context_fold", "summary": "mid-pass"}))],
     )
-    .await;
+    .await
+    .remove(0)
+    .result;
+    release.notify_one();
     assert_eq!(out["reason"], "locked", "{out}");
     assert!(
         out["error"].as_str().unwrap().contains("a pass is running"),
