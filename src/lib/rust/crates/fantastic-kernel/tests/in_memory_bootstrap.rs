@@ -75,24 +75,30 @@ async fn in_memory_boots_and_creates_agents_without_touching_disk() {
     assert_eq!(v["id"], "brainpipe");
     assert!(kernel.exists("brainpipe"));
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type":"update_agent","id":"brainpipe","note":"tutor"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let snap = kernel.save();
     let bp = snap.agents.iter().find(|a| a.id == "brainpipe").unwrap();
     assert_eq!(bp.meta.get("note"), Some(&json!("tutor")));
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type":"delete_agent","id":"brainpipe"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(!kernel.exists("brainpipe"));
 
     // Critical assertion: no `.fantastic/` dir appeared anywhere

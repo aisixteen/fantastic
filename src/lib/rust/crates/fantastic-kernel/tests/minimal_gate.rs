@@ -84,12 +84,15 @@ impl Handler for Probe {
                     .unwrap_or_default();
                 if meta.contains_key("hydrate") {
                     let kid = format!("{}_hydrated", id.0);
-                    let _ = fantastic_kernel::test_support::settled(kernel, vec![Item::new(
+                    let _ = fantastic_kernel::test_support::settled(
+                        kernel,
+                        vec![Item::new(
                             "kernel",
                             json!({"type": "create_agent", "parent_id": id.0,
                                    "handler_module": MOD, "id": kid}),
-                        )])
-                        .await;
+                        )],
+                    )
+                    .await;
                 }
                 if let Some(c) = meta.get("boot_create") {
                     let _ = kernel
@@ -106,15 +109,23 @@ impl Handler for Probe {
                 for (k, v) in payload["fields"].as_object().cloned().unwrap_or_default() {
                     p[k] = v;
                 }
-                Some(fantastic_kernel::test_support::settled(kernel, vec![Item::new("kernel", p)]).await.remove(0).result)
+                Some(
+                    fantastic_kernel::test_support::settled(kernel, vec![Item::new("kernel", p)])
+                        .await
+                        .remove(0)
+                        .result,
+                )
             }
             "inbound_call" => {
                 // the frame's `sender` is never an identity: the leg sends as itself
                 let item = &payload["item"];
                 let target = item["target"].as_str().unwrap_or("");
-                let out = fantastic_kernel::test_support::settled(kernel, vec![Item::new(target, item["payload"].clone())])
-                    .await
-                    .remove(0);
+                let out = fantastic_kernel::test_support::settled(
+                    kernel,
+                    vec![Item::new(target, item["payload"].clone())],
+                )
+                .await
+                .remove(0);
                 Some(out.result)
             }
             _ => Some(json!({"ok": id.as_str(), "verb": verb})),
@@ -191,25 +202,37 @@ fn mk_v9() -> Arc<Kernel> {
 }
 
 async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn as_agent(kernel: &Arc<Kernel>, sender: &str, target: &str, payload: Value) -> Outcome {
     let k = Arc::clone(kernel);
     let t = target.to_string();
     fantastic_kernel::test_support::as_agent(AgentId::from(sender), async move {
-        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(AgentId::from(t.as_str()), payload)])
-            .await
-            .remove(0)
+        fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(AgentId::from(t.as_str()), payload)],
+        )
+        .await
+        .remove(0)
     })
     .await
 }
 
 /// `create_agent` of `bundle` sent by `sender` to the kernel.
-async fn create_as(kernel: &Arc<Kernel>, sender: &str, parent: &str, id: &str, bundle: &str) -> Value {
+async fn create_as(
+    kernel: &Arc<Kernel>,
+    sender: &str,
+    parent: &str,
+    id: &str,
+    bundle: &str,
+) -> Value {
     as_agent(
         kernel,
         sender,
@@ -264,12 +287,23 @@ async fn a_new_agent_gets_no_stamped_line_and_calls_its_own_tree() {
     let rec = k.resolve_target("a").unwrap().record().meta;
     assert!(rec.get("can").is_none(), "nothing is stamped: {rec:?}");
     // its own tree, itself included, by position
-    assert!(reached(&as_agent(&k, "a", "a", json!({"type": "ping"})).await, "a"));
-    assert!(reached(&as_agent(&k, "a", "a_kid", json!({"type": "ping"})).await, "a_kid"));
+    assert!(reached(
+        &as_agent(&k, "a", "a", json!({"type": "ping"})).await,
+        "a"
+    ));
+    assert!(reached(
+        &as_agent(&k, "a", "a_kid", json!({"type": "ping"})).await,
+        "a_kid"
+    ));
     // anything outside it needs a line, the parent included
-    assert_eq!(as_agent(&k, "a", "b", json!({"type": "ping"})).await.result, unknown("b"));
     assert_eq!(
-        as_agent(&k, "a_kid", "a", json!({"type": "ping"})).await.result,
+        as_agent(&k, "a", "b", json!({"type": "ping"})).await.result,
+        unknown("b")
+    );
+    assert_eq!(
+        as_agent(&k, "a_kid", "a", json!({"type": "ping"}))
+            .await
+            .result,
         unknown("a")
     );
 }
@@ -277,12 +311,24 @@ async fn a_new_agent_gets_no_stamped_line_and_calls_its_own_tree() {
 #[tokio::test]
 async fn one_line_in_the_callers_can_is_the_whole_edge() {
     let (_t, k) = mk();
-    create(&k, "kernel_state", "a", json!({"can": {"b": {"call": ["ping"]}}})).await;
+    create(
+        &k,
+        "kernel_state",
+        "a",
+        json!({"can": {"b": {"call": ["ping"]}}}),
+    )
+    .await;
     create(&k, "kernel_state", "b", json!({})).await;
     // the caller's line alone: b keeps no list of callers
     let out = as_agent(&k, "a", "b", json!({"type": "ping"})).await;
     assert!(reached(&out, "b"), "{}", out.result);
-    assert!(k.resolve_target("b").unwrap().record().meta.get("can").is_none());
+    assert!(k
+        .resolve_target("b")
+        .unwrap()
+        .record()
+        .meta
+        .get("can")
+        .is_none());
     // a verb the line does not name: a sees b, so the verb is named, no `side`
     let out = as_agent(&k, "a", "b", json!({"type": "send"})).await;
     assert!(names(&out.result, "send"), "{}", out.result);
@@ -311,17 +357,32 @@ async fn a_send_with_no_origin_scope_is_refused() {
 async fn operator_send_is_ungated() {
     let (_t, k) = mk();
     create(&k, "kernel_state", "a", json!({})).await;
-    let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new("a", json!({"type": "ping"}))])
-        .await
-        .remove(0);
+    let out = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new("a", json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0);
     assert!(reached(&out, "a"), "{}", out.result);
 }
 
 #[tokio::test]
 async fn a_frame_handed_to_a_leg_runs_with_the_legs_lines_only() {
     let (_t, k) = mk();
-    create(&k, "kernel_state", "leg", json!({"can": {"b": {"call": ["ping"]}}})).await;
-    create(&k, "kernel_state", "a", json!({"can": {"c": {"call": ["ping"]}}})).await;
+    create(
+        &k,
+        "kernel_state",
+        "leg",
+        json!({"can": {"b": {"call": ["ping"]}}}),
+    )
+    .await;
+    create(
+        &k,
+        "kernel_state",
+        "a",
+        json!({"can": {"c": {"call": ["ping"]}}}),
+    )
+    .await;
     create(&k, "kernel_state", "b", json!({})).await;
     create(&k, "kernel_state", "c", json!({})).await;
     let hand_in = |target: &str, sender: Option<&str>| {
@@ -349,7 +410,10 @@ async fn a_kernel_verb_sent_to_another_agent_is_not_here_only_after_the_gate() {
     create(&k, "kernel_state", "b", json!({})).await;
     let ps = json!({"type": "ps"});
     // no line on b: the unknown answer, as for a missing id
-    assert_eq!(as_agent(&k, "a", "b", ps.clone()).await.result, unknown("b"));
+    assert_eq!(
+        as_agent(&k, "a", "b", ps.clone()).await.result,
+        unknown("b")
+    );
     // holding the verb on b, the gate passes and the kernel verb is not answered there
     grant(&k, "a", "b", json!({"call": ["ps"]}));
     let out = as_agent(&k, "a", "b", ps.clone()).await;
@@ -362,12 +426,21 @@ async fn a_kernel_verb_sent_to_another_agent_is_not_here_only_after_the_gate() {
 async fn only_the_originator_joins_an_execution() {
     let (_t, k) = mk();
     create(&k, "kernel_state", "a", json!({})).await;
-    create(&k, "kernel_state", "b", json!({"can": {"a": {"call": ["ping"]}}})).await;
+    create(
+        &k,
+        "kernel_state",
+        "b",
+        json!({"can": {"a": {"call": ["ping"]}}}),
+    )
+    .await;
     let named = |k: Arc<Kernel>, sender: &'static str| async move {
         fantastic_kernel::test_support::as_agent(AgentId::from(sender), async move {
-            fantastic_kernel::test_support::send_settled(&k, vec![Item::new("a", json!({"type": "ping"})).with_id("job")])
-                .await
-                .remove(0)
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new("a", json!({"type": "ping"})).with_id("job")],
+            )
+            .await
+            .remove(0)
         })
         .await
     };
@@ -379,9 +452,12 @@ async fn only_the_originator_joins_an_execution() {
     // its originator joins it, and so does the operator
     let again = named(Arc::clone(&k), "a").await;
     assert_eq!(again.result, first.result);
-    let by_op = fantastic_kernel::test_support::send_settled(&k, vec![Item::new("a", json!({"type": "ping"})).with_id("job")])
-        .await
-        .remove(0);
+    let by_op = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new("a", json!({"type": "ping"})).with_id("job")],
+    )
+    .await
+    .remove(0);
     assert_eq!(by_op.result, first.result);
 }
 
@@ -407,10 +483,19 @@ async fn a_create_line_on_itself_creates_under_itself() {
         json!({"can": {"a": {"create": {"who": ["*"], "what": {MOD: {}}}}}}),
     )
     .await;
-    create(&k, "kernel_state", "b", json!({"can": {"kernel_state": {"call": ["*"]}}})).await;
+    create(
+        &k,
+        "kernel_state",
+        "b",
+        json!({"can": {"kernel_state": {"call": ["*"]}}}),
+    )
+    .await;
     let r = create_as(&k, "a", "a", "kid", MOD).await;
     assert_eq!(r["id"], "kid", "{r}");
-    assert_eq!(k.resolve_target("kid").unwrap().parent_id, Some(AgentId::from("a")));
+    assert_eq!(
+        k.resolve_target("kid").unwrap().parent_id,
+        Some(AgentId::from("a"))
+    );
     // `call *` on the root creates nothing (b sees the root: the bundle is named)
     let r = create_as(&k, "b", "kernel_state", "nope", MOD).await;
     assert!(names(&r, "handler_module"), "{r}");
@@ -435,17 +520,31 @@ async fn create_star_on_the_root_never_reaches_self_or_ancestors() {
     // never upward: its own `can`, the root, its own delete
     let r = as_agent(&k, "a", "kernel", upd("a", "can")).await.result;
     assert!(names(&r, "can"), "{r}");
-    let r = as_agent(&k, "a", "kernel", json!({"type": "update_agent", "id": "kernel_state", "description": "x"}))
-        .await
-        .result;
+    let r = as_agent(
+        &k,
+        "a",
+        "kernel",
+        json!({"type": "update_agent", "id": "kernel_state", "description": "x"}),
+    )
+    .await
+    .result;
     assert!(names(&r, "description"), "{r}");
     for id in ["a", "kernel_state"] {
-        let r = as_agent(&k, "a", "kernel", json!({"type": "delete_agent", "id": id})).await.result;
+        let r = as_agent(&k, "a", "kernel", json!({"type": "delete_agent", "id": id}))
+            .await
+            .result;
         assert!(names(&r, "delete"), "{id}: {r}");
         assert_eq!(r["deleted"], false, "{id}: {r}");
     }
     // a sibling it selects goes
-    let r = as_agent(&k, "a", "kernel", json!({"type": "delete_agent", "id": "other"})).await.result;
+    let r = as_agent(
+        &k,
+        "a",
+        "kernel",
+        json!({"type": "delete_agent", "id": "other"}),
+    )
+    .await
+    .result;
     assert_eq!(r["deleted"], true, "{r}");
 }
 
@@ -607,9 +706,14 @@ async fn chat_never_updates_or_deletes_canvas_root() {
     .await
     .result;
     assert!(names(&r, "description"), "{r}");
-    let r = as_agent(&k, "chat_a", "kernel", json!({"type": "delete_agent", "id": "canvas_root"}))
-        .await
-        .result;
+    let r = as_agent(
+        &k,
+        "chat_a",
+        "kernel",
+        json!({"type": "delete_agent", "id": "canvas_root"}),
+    )
+    .await
+    .result;
     assert!(names(&r, "delete"), "{r}");
     assert_eq!(r["deleted"], false);
     assert!(k.exists("canvas_root"));
@@ -619,11 +723,20 @@ async fn chat_never_updates_or_deletes_canvas_root() {
 async fn siblings_reach_each_other_only_by_a_line() {
     let k = mk_v9();
     let ping = json!({"type": "ping"});
-    assert_eq!(as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await.result, unknown("t1_w2"));
+    assert_eq!(
+        as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await.result,
+        unknown("t1_w2")
+    );
     grant(&k, "t1_w1", "t1_w2", json!({"call": ["ping"]}));
-    assert!(reached(&as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await, "t1_w2"));
+    assert!(reached(
+        &as_agent(&k, "t1_w1", "t1_w2", ping.clone()).await,
+        "t1_w2"
+    ));
     // the line is one way
-    assert_eq!(as_agent(&k, "t1_w2", "t1_w1", ping).await.result, unknown("t1_w1"));
+    assert_eq!(
+        as_agent(&k, "t1_w2", "t1_w1", ping).await.result,
+        unknown("t1_w1")
+    );
 }
 
 #[tokio::test]
@@ -633,11 +746,15 @@ async fn parent_line_gives_send_on_the_parent_and_no_create() {
         &as_agent(&k, "t1_w1", "t1_lead", json!({"type": "send"})).await,
         "t1_lead"
     ));
-    let r = as_agent(&k, "t1_w1", "t1_lead", json!({"type": "ping"})).await.result;
+    let r = as_agent(&k, "t1_w1", "t1_lead", json!({"type": "ping"}))
+        .await
+        .result;
     assert!(names(&r, "ping"), "{r}");
     // nothing on the grandparent
     assert_eq!(
-        as_agent(&k, "t1_w1", "team_1", json!({"type": "send"})).await.result,
+        as_agent(&k, "t1_w1", "team_1", json!({"type": "send"}))
+            .await
+            .result,
         unknown("team_1")
     );
     let r = create_as(&k, "t1_w1", "t1_lead", "t1_w9", "worker").await;
@@ -673,16 +790,28 @@ async fn a_line_outside_the_tree_is_capped_by_every_ancestor() {
     let k = mk_v9();
     let issues = json!({"type": "issues"});
     // the lead's line on github, with team_1's and canvas_root's
-    assert!(reached(&as_agent(&k, "t1_lead", "github", issues.clone()).await, "github"));
+    assert!(reached(
+        &as_agent(&k, "t1_lead", "github", issues.clone()).await,
+        "github"
+    ));
     // a worker with no line of its own
-    assert_eq!(as_agent(&k, "t1_w1", "github", issues).await.result, unknown("github"));
+    assert_eq!(
+        as_agent(&k, "t1_w1", "github", issues).await.result,
+        unknown("github")
+    );
     // a worker line its ancestors do not hold: capped
     grant(&k, "t1_w1", "credentials", json!({"call": ["get"]}));
     assert_eq!(
-        as_agent(&k, "t1_w1", "credentials", json!({"type": "get"})).await.result,
+        as_agent(&k, "t1_w1", "credentials", json!({"type": "get"}))
+            .await
+            .result,
         unknown("credentials")
     );
-    assert!(!k.may_call(&AgentId::from("t1_w1"), "get", &AgentId::from("credentials")));
+    assert!(!k.may_call(
+        &AgentId::from("t1_w1"),
+        "get",
+        &AgentId::from("credentials")
+    ));
 }
 
 #[tokio::test]
@@ -695,7 +824,9 @@ async fn an_ancestor_losing_a_line_cuts_every_descendant() {
     // the lead's own line is unchanged; the cap cuts it
     assert!(!k.may_call(&lead, "issues", &github));
     assert_eq!(
-        as_agent(&k, "t1_lead", "github", json!({"type": "issues"})).await.result,
+        as_agent(&k, "t1_lead", "github", json!({"type": "issues"}))
+            .await
+            .result,
         unknown("github")
     );
     assert!(!k.may_call(&AgentId::from("team_1"), "issues", &github));
@@ -705,8 +836,16 @@ async fn an_ancestor_losing_a_line_cuts_every_descendant() {
 async fn providers_use_the_key_and_chats_never_get_it() {
     let k = mk_v9();
     let get = json!({"type": "get"});
-    assert!(reached(&as_agent(&k, "prov_1", "credentials", get.clone()).await, "credentials"));
-    assert_eq!(as_agent(&k, "chat_a", "credentials", get.clone()).await.result, unknown("credentials"));
+    assert!(reached(
+        &as_agent(&k, "prov_1", "credentials", get.clone()).await,
+        "credentials"
+    ));
+    assert_eq!(
+        as_agent(&k, "chat_a", "credentials", get.clone())
+            .await
+            .result,
+        unknown("credentials")
+    );
     // a provider made in the garage gets its key line from the garage's create line
     // (forced `can`), whatever its creator asks for
     let r = as_agent(
@@ -724,11 +863,17 @@ async fn providers_use_the_key_and_chats_never_get_it() {
         k.resolve_target("prov_2").unwrap().record().meta["can"],
         json!({"credentials": {"call": ["get"]}})
     );
-    assert!(reached(&as_agent(&k, "prov_2", "credentials", get.clone()).await, "credentials"));
+    assert!(reached(
+        &as_agent(&k, "prov_2", "credentials", get.clone()).await,
+        "credentials"
+    ));
     // a chat made in the same garage gets no key line
     let r = create_as(&k, "canvas_garage", "canvas_garage", "chat_g", "chat").await;
     assert_eq!(r["id"], "chat_g", "{r}");
-    assert_eq!(as_agent(&k, "chat_g", "credentials", get).await.result, unknown("credentials"));
+    assert_eq!(
+        as_agent(&k, "chat_g", "credentials", get).await.result,
+        unknown("credentials")
+    );
 }
 
 #[tokio::test]
@@ -740,7 +885,10 @@ async fn the_page_leg_creates_in_the_user_space_under_webs_cap() {
     let r = create_as(&k, "canvas_ws", "canvas_garage", "cell_2", "chat").await;
     assert_eq!(r["id"], "cell_2", "{r}");
     // never outside the user space
-    assert_eq!(create_as(&k, "canvas_ws", "user", "cell_3", "chat").await, unknown("user"));
+    assert_eq!(
+        create_as(&k, "canvas_ws", "user", "cell_3", "chat").await,
+        unknown("user")
+    );
     // h': web loses its line; the leg's own line is unchanged and the cap cuts it
     drop_line(&k, "web", "canvas_root");
     assert_eq!(
@@ -762,9 +910,14 @@ async fn a_leg_cannot_hand_out_call_all_through_an_empty_update_line() {
             let line = json!({helper: {"update": []}});
             // at create
             let id = format!("x_{leg}_{helper}");
-            let r = as_agent(&k, leg, "kernel", json!({"type": "create_agent",
+            let r = as_agent(
+                &k,
+                leg,
+                "kernel",
+                json!({"type": "create_agent",
                 "parent_id": "canvas_root", "handler_module": "chat", "id": id,
-                "can": line.clone()}))
+                "can": line.clone()}),
+            )
             .await
             .result;
             assert_eq!(r, unknown(helper), "{leg} creates with {line}");
@@ -773,8 +926,12 @@ async fn a_leg_cannot_hand_out_call_all_through_an_empty_update_line() {
             let cell = format!("cell_{leg}_{helper}");
             let r = create_as(&k, leg, "canvas_root", &cell, "chat").await;
             assert_eq!(r["id"], json!(cell), "{r}");
-            let r = as_agent(&k, leg, "kernel",
-                json!({"type": "update_agent", "id": cell, "can": line.clone()}))
+            let r = as_agent(
+                &k,
+                leg,
+                "kernel",
+                json!({"type": "update_agent", "id": cell, "can": line.clone()}),
+            )
             .await
             .result;
             assert_eq!(r, unknown(helper), "{leg} gives {cell} {line}");
@@ -798,7 +955,11 @@ async fn a_create_line_deletes_only_selected_agents() {
     for id in ["t1_tasks", "t1_exec", "t1_lead", "team_1"] {
         let r = as_agent(&k, "t1_lead", "kernel", del(id)).await.result;
         assert_eq!(r["deleted"], false, "{id}: {r}");
-        if k.holds(Some(&lead), fantastic_kernel::Held::Call, &AgentId::from(id)) {
+        if k.holds(
+            Some(&lead),
+            fantastic_kernel::Held::Call,
+            &AgentId::from(id),
+        ) {
             seen += 1;
             assert!(names(&r, "delete"), "{id}: {r}");
         } else {
@@ -823,16 +984,26 @@ async fn delete_needs_the_right_on_the_target_only_and_a_locked_descendant_refus
     let k = mk_v9();
     // a child of a bundle the lead's line does not select goes with its parent
     create(&k, "t1_w1", "w1_tool", json!({})).await;
-    let r = as_agent(&k, "t1_lead", "kernel", json!({"type": "delete_agent", "id": "t1_w1"}))
-        .await
-        .result;
+    let r = as_agent(
+        &k,
+        "t1_lead",
+        "kernel",
+        json!({"type": "delete_agent", "id": "t1_w1"}),
+    )
+    .await
+    .result;
     assert_eq!(r["deleted"], true, "{r}");
     assert!(!k.exists("w1_tool"));
     // a locked descendant refuses the whole delete: a lock, not a right
     create(&k, "t1_w2", "w2_tool", json!({"delete_lock": true})).await;
-    let r = as_agent(&k, "t1_lead", "kernel", json!({"type": "delete_agent", "id": "t1_w2"}))
-        .await
-        .result;
+    let r = as_agent(
+        &k,
+        "t1_lead",
+        "kernel",
+        json!({"type": "delete_agent", "id": "t1_w2"}),
+    )
+    .await
+    .result;
     assert_eq!(r["reason"], "locked", "{r}");
     assert!(k.exists("t1_w2") && k.exists("w2_tool"));
 }
@@ -856,11 +1027,21 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
         true,
     );
     fantastic_kernel::test_support::adopt(&k, a);
-    let r = as_agent(&k, "t1_lead", "kernel", json!({"type": "delete_agent", "id": "t1_wbare"}))
-        .await
-        .result;
+    let r = as_agent(
+        &k,
+        "t1_lead",
+        "kernel",
+        json!({"type": "delete_agent", "id": "t1_wbare"}),
+    )
+    .await
+    .result;
     assert_eq!(r["deleted"], false, "{r}");
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "t1_wbare"})).await;
+    let r = op(
+        &k,
+        "kernel",
+        json!({"type": "delete_agent", "id": "t1_wbare"}),
+    )
+    .await;
     assert_eq!(r["deleted"], true, "{r}");
 }
 
@@ -910,17 +1091,30 @@ async fn every_boot_runs_as_the_agent_itself() {
     .await;
     assert_eq!(r["id"], "sl_3", "{r}");
     for id in ["sl_1", "sl_2", "sl_3"] {
-        assert!(BOOTS.lock().unwrap().contains(&(id.to_string(), Some(id.to_string()))), "{id}");
+        assert!(
+            BOOTS
+                .lock()
+                .unwrap()
+                .contains(&(id.to_string(), Some(id.to_string()))),
+            "{id}"
+        );
     }
     assert!(!k.exists("sl_1_hydrated"));
     assert!(!k.exists("sl_2_hydrated"));
     assert!(k.exists("sl_3_hydrated"));
     // after load: the same pass
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "sl_3_hydrated"})).await;
+    let r = op(
+        &k,
+        "kernel",
+        json!({"type": "delete_agent", "id": "sl_3_hydrated"}),
+    )
+    .await;
     assert_eq!(r["deleted"], true, "{r}");
     for id in ["sl_1", "sl_2", "sl_3"] {
         let a = k.resolve_target(id).expect(id);
-        k.announce(&a, json!({"type": "boot"})).await.expect("boot declared");
+        k.announce(&a, json!({"type": "boot"}))
+            .await
+            .expect("boot declared");
     }
     assert!(!k.exists("sl_1_hydrated"));
     assert!(!k.exists("sl_2_hydrated"));
@@ -936,9 +1130,7 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
         "canvas_root",
         json!({"create": {"who": ["*"], "what": {"boot_maker": {"boot_create": "*"}, "worker": {}}}}),
     );
-    let inner = |parent: &str, id: &str| {
-        json!({"type": "create_agent", "parent_id": parent, "handler_module": "worker", "id": id})
-    };
+    let inner = |parent: &str, id: &str| json!({"type": "create_agent", "parent_id": parent, "handler_module": "worker", "id": id});
     // canvas_root may create a worker there, yet the boot's create is bm_1's own
     let r = as_agent(
         &k,
@@ -950,7 +1142,10 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
     .await
     .result;
     assert_eq!(r["id"], "bm_1", "{r}");
-    assert!(!k.exists("bm_1_kid"), "the boot hook created with its creator's lines");
+    assert!(
+        !k.exists("bm_1_kid"),
+        "the boot hook created with its creator's lines"
+    );
     // the operator's create: the same
     let r = op(
         &k,
@@ -960,7 +1155,10 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
     )
     .await;
     assert_eq!(r["id"], "bm_2", "{r}");
-    assert!(!k.exists("bm_2_kid"), "the boot hook created as the operator");
+    assert!(
+        !k.exists("bm_2_kid"),
+        "the boot hook created as the operator"
+    );
     // its own line: created
     let r = op(
         &k,
@@ -985,7 +1183,14 @@ async fn only_key_users_reach_credentials_get() {
         .map(|a| a.0)
         .collect();
     // the root and `user` by position; the key users and their caps by their lines
-    let mut want = vec!["kernel_state", "user", "github", "canvas_root", "canvas_garage", "prov_1"];
+    let mut want = vec![
+        "kernel_state",
+        "user",
+        "github",
+        "canvas_root",
+        "canvas_garage",
+        "prov_1",
+    ];
     want.sort_unstable();
     let mut got: Vec<&str> = reach.iter().map(String::as_str).collect();
     got.sort_unstable();
@@ -996,14 +1201,24 @@ async fn only_key_users_reach_credentials_get() {
 async fn no_leg_line_reaches_the_system_helpers() {
     let k = mk_v9();
     for leg in ["web", "canvas_ws", "canvas_page", "mcp"] {
-        for helper in ["credentials", "memory", "store", "exec", "home", "term", "kernel_memory"] {
+        for helper in [
+            "credentials",
+            "memory",
+            "store",
+            "exec",
+            "home",
+            "term",
+            "kernel_memory",
+        ] {
             for verb in ["get", "set", "read", "write", "append", "run"] {
                 assert!(
                     !k.may_call(&AgentId::from(leg), verb, &AgentId::from(helper)),
                     "{leg} -> {helper}.{verb}"
                 );
             }
-            let r = as_agent(&k, leg, helper, json!({"type": "reflect"})).await.result;
+            let r = as_agent(&k, leg, helper, json!({"type": "reflect"}))
+                .await
+                .result;
             assert_eq!(r, unknown(helper), "{leg} reflects {helper}");
         }
     }
@@ -1020,14 +1235,24 @@ async fn nothing_is_inherited_from_a_parents_can() {
     )
     .await;
     assert_eq!(r["id"], "kid", "{r}");
-    assert!(k.resolve_target("kid").unwrap().record().meta.get("can").is_none());
+    assert!(k
+        .resolve_target("kid")
+        .unwrap()
+        .record()
+        .meta
+        .get("can")
+        .is_none());
     // canvas_root holds github and memory lines; its child holds none
     assert_eq!(
-        as_agent(&k, "kid", "github", json!({"type": "issues"})).await.result,
+        as_agent(&k, "kid", "github", json!({"type": "issues"}))
+            .await
+            .result,
         unknown("github")
     );
     assert_eq!(
-        as_agent(&k, "kid", "memory", json!({"type": "append"})).await.result,
+        as_agent(&k, "kid", "memory", json!({"type": "append"}))
+            .await
+            .result,
         unknown("memory")
     );
 }
@@ -1064,7 +1289,12 @@ async fn self_writes_are_one_rule_for_code_and_verb() {
         }
         let by_verb = as_agent(&k, "a", "kernel", p).await.result;
         // by code: its handler sends the same write as itself
-        let by_code = op(&k, "a", json!({"type": "write_own", "fields": fields.clone()})).await;
+        let by_code = op(
+            &k,
+            "a",
+            json!({"type": "write_own", "fields": fields.clone()}),
+        )
+        .await;
         if ok {
             assert_eq!(by_verb["updated"], true, "{fields}: {by_verb}");
             assert_eq!(by_code["updated"], true, "{fields}: {by_code}");
@@ -1073,12 +1303,19 @@ async fn self_writes_are_one_rule_for_code_and_verb() {
                 assert_eq!(&meta[key], v, "{fields}");
             }
         } else {
-            assert!(fantastic_kernel::is_refused(&by_verb), "{fields}: {by_verb}");
+            assert!(
+                fantastic_kernel::is_refused(&by_verb),
+                "{fields}: {by_verb}"
+            );
             // its own record: the refused field is named
             let key = fields.as_object().unwrap().keys().next().unwrap().clone();
             assert!(names(&by_verb, &key), "{fields}: {by_verb}");
             assert_eq!(by_code, by_verb, "{fields}: one rule both ways");
-            assert_eq!(k.resolve_target("a").unwrap().record(), before, "{fields}: nothing written");
+            assert_eq!(
+                k.resolve_target("a").unwrap().record(),
+                before,
+                "{fields}: nothing written"
+            );
         }
     }
 }
@@ -1134,8 +1371,20 @@ fn created_record(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Option<Val
 async fn agent_created_carries_every_key_to_each_holder() {
     let (_t, k) = mk();
     create(&k, "kernel_state", "p", json!({})).await;
-    create(&k, "kernel_state", "w", json!({"can": {"p": {"call": ["watch"]}}})).await;
-    create(&k, "kernel_state", "u", json!({"can": {"p": {"update": ["note"]}}})).await;
+    create(
+        &k,
+        "kernel_state",
+        "w",
+        json!({"can": {"p": {"call": ["watch"]}}}),
+    )
+    .await;
+    create(
+        &k,
+        "kernel_state",
+        "u",
+        json!({"can": {"p": {"update": ["note"]}}}),
+    )
+    .await;
     let id = |s: &str| AgentId::from(s);
     let mut p_rx = k.ensure_inbox(&id("p"));
     let mut w_rx = k.ensure_inbox(&id("w"));
@@ -1151,12 +1400,30 @@ async fn agent_created_carries_every_key_to_each_holder() {
     }
     let r = fantastic_kernel::send::as_operator(k.watch(&id("p"), id("browser_1"))).await;
     assert!(r.is_none(), "{r:?}");
-    create(&k, "p", "c", json!({"description": "d", "note": "n", "secret": "s"})).await;
+    create(
+        &k,
+        "p",
+        "c",
+        json!({"description": "d", "note": "n", "secret": "s"}),
+    )
+    .await;
     let whole = created_record(&mut p_rx).expect("the parent gets it");
-    assert_eq!((whole["note"].clone(), whole["secret"].clone()), (json!("n"), json!("s")), "{whole}");
+    assert_eq!(
+        (whole["note"].clone(), whole["secret"].clone()),
+        (json!("n"), json!("s")),
+        "{whole}"
+    );
     let w = created_record(&mut w_rx).expect("a watcher with a line gets it");
-    assert_eq!((w["id"].clone(), w["description"].clone()), (json!("c"), json!("d")), "{w}");
-    assert_eq!((w["note"].clone(), w["secret"].clone()), (json!("n"), json!("s")), "{w}");
+    assert_eq!(
+        (w["id"].clone(), w["description"].clone()),
+        (json!("c"), json!("d")),
+        "{w}"
+    );
+    assert_eq!(
+        (w["note"].clone(), w["secret"].clone()),
+        (json!("n"), json!("s")),
+        "{w}"
+    );
     let u = created_record(&mut u_rx).expect("an update watcher gets it");
     assert_eq!(u["note"], "n", "{u}");
     assert_eq!(u["secret"], "s", "{u}");
@@ -1183,22 +1450,54 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
     // a line on the agent, and a line on its parent: a forbidden field and a field the line lacks are named
     for who in ["on_c", "on_p"] {
         for field in ["handler_module", "parent", "note"] {
-            let r = as_agent(&k, who, "kernel", upd("c", field, json!("x"))).await.result;
+            let r = as_agent(&k, who, "kernel", upd("c", field, json!("x")))
+                .await
+                .result;
             assert!(names(&r, field), "{who} {field}: {r}");
         }
     }
     // a verb the line lacks is named
-    let r = as_agent(&k, "on_p", "c", json!({"type": "ping"})).await.result;
+    let r = as_agent(&k, "on_p", "c", json!({"type": "ping"}))
+        .await
+        .result;
     assert!(names(&r, "ping"), "{r}");
-    assert!(reached(&as_agent(&k, "on_c", "c", json!({"type": "ping"})).await, "c"));
+    assert!(reached(
+        &as_agent(&k, "on_c", "c", json!({"type": "ping"})).await,
+        "c"
+    ));
     // a stranger: the exact unknown answer for an existing and for a missing agent
     for field in ["handler_module", "note"] {
-        let seen = as_agent(&k, "stranger", "kernel", upd("c", field, json!("x"))).await.result;
-        let missing = as_agent(&k, "stranger", "kernel", upd("nope", field, json!("x"))).await.result;
+        let seen = as_agent(&k, "stranger", "kernel", upd("c", field, json!("x")))
+            .await
+            .result;
+        let missing = as_agent(&k, "stranger", "kernel", upd("nope", field, json!("x")))
+            .await
+            .result;
         assert_eq!(seen, unknown("c"), "{field}: {seen}");
         assert_eq!(missing, unknown("nope"), "{field}: {missing}");
     }
-    let r = as_agent(&k, "stranger", "c", json!({"type": "ping"})).await.result;
+    // an empty patch too: no key to refuse, still the unknown answer
+    let seen = as_agent(
+        &k,
+        "stranger",
+        "kernel",
+        json!({"type": "update_agent", "id": "c"}),
+    )
+    .await
+    .result;
+    let missing = as_agent(
+        &k,
+        "stranger",
+        "kernel",
+        json!({"type": "update_agent", "id": "nope"}),
+    )
+    .await
+    .result;
+    assert_eq!(seen, unknown("c"), "empty patch: {seen}");
+    assert_eq!(missing, unknown("nope"), "empty patch: {missing}");
+    let r = as_agent(&k, "stranger", "c", json!({"type": "ping"}))
+        .await
+        .result;
     assert_eq!(r, unknown("c"), "{r}");
     // the operator is unaffected: its ordinary write lands
     let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;

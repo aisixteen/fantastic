@@ -66,10 +66,13 @@ fn mk() -> (TempDir, Arc<Kernel>) {
 }
 
 async fn call(kernel: &Arc<Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 fn bad_values() -> Vec<(Value, &'static str)> {

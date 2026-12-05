@@ -155,7 +155,9 @@ fn kernel_at(store_root: &Path) -> Arc<Kernel> {
 
 /// Wire the store + a counting agent, exactly as an operator would.
 async fn wire(kernel: &Arc<Kernel>, store_root: &Path, desk: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -163,16 +165,20 @@ async fn wire(kernel: &Arc<Kernel>, store_root: &Path, desk: &str) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
-        .await;
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+        )],
+    )
+    .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "counting.tools", "id": desk,
             }),
-        )])
-        .await;
+        )],
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -184,16 +190,19 @@ async fn a_sidecar_round_trips_and_lands_beside_the_record() {
     let kernel = kernel_at(&store);
     wire(&kernel, &store, DESK).await;
 
-    let w = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let w = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "persist_blob", "agent_id": DESK,
                 "name": "state.yaml", "content": "k: v\n",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(w["ok"], true, "{w}");
 
     // The CONSUMER never computed this path — the loader did.
@@ -201,13 +210,16 @@ async fn a_sidecar_round_trips_and_lands_beside_the_record() {
     assert!(on_disk.exists(), "sidecar not at {on_disk:?}");
     assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "k: v\n");
 
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "load_blob", "agent_id": DESK, "name": "state.yaml"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["content"], "k: v\n");
 }
 
@@ -219,13 +231,16 @@ async fn a_never_written_sidecar_reads_empty_not_error() {
     let kernel = kernel_at(&store);
     wire(&kernel, &store, DESK).await;
 
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "load_blob", "agent_id": DESK, "name": "nothing.yaml"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // "nothing saved yet" is the normal FIRST state, not a failure.
     assert!(r["content"].is_null(), "{r}");
     assert!(r.get("error").is_none(), "{r}");
@@ -243,20 +258,27 @@ async fn an_agent_cannot_write_another_agents_namespace() {
     wire(&kernel, &store, DESK).await;
 
     let forged = fantastic_kernel::test_support::as_agent(AgentId::from("attacker"), async {
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel"),
                 json!({
                     "type": "persist_blob", "agent_id": DESK,
                     "name": "state.yaml", "content": "owned: true\n",
                 }),
-            )])
-            .await
-            .remove(0)
-            .result
+            )],
+        )
+        .await
+        .remove(0)
+        .result
     })
     .await;
 
-    assert_eq!(forged, fantastic_kernel::unknown_agent("kernel"), "{forged}");
+    assert_eq!(
+        forged,
+        fantastic_kernel::unknown_agent("kernel"),
+        "{forged}"
+    );
     assert!(
         !store.join("agents").join(DESK).join("state.yaml").exists(),
         "the forged sidecar was written"
@@ -282,9 +304,12 @@ async fn a_walk_that_escapes_the_root_raises_the_blob_verb() {
         json!({"type": "persist_blob", "agent_id": "ghost", "name": "s.yaml", "content": "x"}),
         json!({"type": "load_blob", "agent_id": "ghost", "name": "s.yaml"}),
     ] {
-        let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), payload)])
-            .await
-            .remove(0);
+        let out = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), payload)],
+        )
+        .await
+        .remove(0);
         assert_eq!(out.status, Status::Failed, "{}", out.result);
         assert_eq!(
             out.result,

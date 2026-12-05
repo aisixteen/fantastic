@@ -177,8 +177,12 @@ fn a_running_program_declares_verbs_the_same_engine_checks() {
     assert_eq!(r["arg"], "x");
 
     // a later declaration REPLACES the list; forget drops it
-    reg.declare("a1", &json!([{"name":"only","inputSchema":{}}]), PROGRAM_VERBS)
-        .unwrap();
+    reg.declare(
+        "a1",
+        &json!([{"name":"only","inputSchema":{}}]),
+        PROGRAM_VERBS,
+    )
+    .unwrap();
     assert_eq!(reg.of("a1").len(), 1);
     reg.forget("a1");
     assert!(reg.of("a1").is_empty());
@@ -194,7 +198,10 @@ fn a_program_cannot_declare_a_reserved_or_repeated_or_malformed_verb() {
             json!([{"name":"x","inputSchema":{}},{"name":"x","inputSchema":{}}]),
             "already a verb",
         ),
-        (json!([{"description":"no name","inputSchema":{}}]), "missing field `name`"),
+        (
+            json!([{"description":"no name","inputSchema":{}}]),
+            "missing field `name`",
+        ),
         (json!([{"name":"","inputSchema":{}}]), "empty or already"),
         (json!([{"name":"x"}]), "missing field `inputSchema`"),
         (json!([{"name":"x","inputSchema":5}]), "invalid type"),
@@ -304,12 +311,12 @@ fn reflect_and_docs_render_the_alternatives() {
 
 fn versions() -> Value {
     json!({"type": "object", "required": ["versions"], "properties": {
-        "versions": {"type": "array", "items": {"type": "object",
-            "required": ["branch"], "additionalProperties": false,
-            "properties": {
-                "branch": {"type": "string", "minLength": 1},
-                "tags": {"type": "array", "items": {"type": "string", "pattern": "^[a-z]+$"}}
-            }}}}})
+    "versions": {"type": "array", "items": {"type": "object",
+        "required": ["branch"], "additionalProperties": false,
+        "properties": {
+            "branch": {"type": "string", "minLength": 1},
+            "tags": {"type": "array", "items": {"type": "string", "pattern": "^[a-z]+$"}}
+        }}}}})
 }
 
 fn refused_at(payload: Value) -> (String, String) {
@@ -324,15 +331,24 @@ fn refused_at(payload: Value) -> (String, String) {
 fn array_items_are_checked_by_their_fields_and_the_refusal_names_the_path() {
     assert!(validate("v", &versions(), &json!({"versions": [{"branch": "main"}]})).is_ok());
     // empty text
-    assert_eq!(refused_at(json!({"versions": [{"branch": "main"}, {"branch": ""}]})).0, "versions[1].branch");
+    assert_eq!(
+        refused_at(json!({"versions": [{"branch": "main"}, {"branch": ""}]})).0,
+        "versions[1].branch"
+    );
     // missing required field
     let r = validate("v", &versions(), &json!({"versions": [{}]})).unwrap_err();
     assert_eq!(r["arg"], "versions[0].branch");
     assert_eq!(r["reason"], "missing_arg");
     // wrong type
-    assert_eq!(refused_at(json!({"versions": [{"branch": 3}]})).0, "versions[0].branch");
+    assert_eq!(
+        refused_at(json!({"versions": [{"branch": 3}]})).0,
+        "versions[0].branch"
+    );
     // unknown field
-    assert_eq!(refused_at(json!({"versions": [{"branch": "a", "x": 1}]})).0, "versions[0].x");
+    assert_eq!(
+        refused_at(json!({"versions": [{"branch": "a", "x": 1}]})).0,
+        "versions[0].x"
+    );
     // an item that is not an object
     assert_eq!(refused_at(json!({"versions": ["a"]})).0, "versions[0]");
     // a pattern inside a list inside an item
@@ -355,16 +371,27 @@ fn required_nullable_takes_null_and_is_refused_when_absent() {
     let ok = validate("v", &nullable(), &json!({"max": null, "name": "a"})).unwrap();
     assert!(ok["max"].is_null());
     let r = validate("v", &nullable(), &json!({"name": "a"})).unwrap_err();
-    assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("max")));
+    assert_eq!(
+        (r["reason"].as_str(), r["arg"].as_str()),
+        (Some("missing_arg"), Some("max"))
+    );
     // a nullable that is not required may be absent or null
-    assert!(validate("v", &nullable(), &json!({"max": 1, "name": "a", "note": null})).is_ok());
+    assert!(validate(
+        "v",
+        &nullable(),
+        &json!({"max": 1, "name": "a", "note": null})
+    )
+    .is_ok());
     assert!(validate("v", &nullable(), &json!({"max": 1, "name": "a"})).is_ok());
 }
 
 #[test]
 fn null_is_refused_where_the_type_does_not_include_null() {
     let r = validate("v", &nullable(), &json!({"max": 1, "name": null})).unwrap_err();
-    assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("name")));
+    assert_eq!(
+        (r["reason"].as_str(), r["arg"].as_str()),
+        (Some("bad_arg"), Some("name"))
+    );
     let r = validate("v", &versions(), &json!({"versions": null})).unwrap_err();
     assert_eq!(r["arg"], "versions");
 }

@@ -65,10 +65,13 @@ fn mk() -> (TempDir, Arc<Kernel>) {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn mk_child(kernel: &Arc<Kernel>, id: &str) {
@@ -193,12 +196,11 @@ async fn ledger_rows_carry_no_verb_key() {
     let (_t, kernel) = mk();
     mk_child(&kernel, "kid").await;
     // One NAMED execution, so the row is settled and carries an outcome.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kid"),
-            json!({"type": "poke"}),
-        )
-        .with_id("job-1")])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kid"), json!({"type": "poke"})).with_id("job-1")],
+    )
+    .await;
     let r = call(&kernel, "kernel", json!({"type": "ledger"})).await;
     let rows = r["executions"].as_array().expect("executions");
     assert!(!rows.is_empty(), "{r}");

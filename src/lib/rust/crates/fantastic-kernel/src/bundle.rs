@@ -237,17 +237,12 @@ impl<T: Handler> Bundle for T {
         // built at runtime for it) judge the call; the handler gets a typed `Call` or
         // the call never reaches it.
         let Some(agent) = kernel.agents.get(agent_id).map(|e| Arc::clone(&e)) else {
-            return Ok((
-                Some(crate::refusal::unknown_agent(agent_id.as_str())),
-                None,
-            ));
+            return Ok((Some(crate::refusal::unknown_agent(agent_id.as_str())), None));
         };
         let dynamic = Handler::dynamic_verbs(self, &agent);
         match <T::Call as Parse>::parse(&agent_id.0, &header, &dynamic) {
             Err(refused) => Ok((Some(refused), None)),
-            Ok(call) => {
-                Handler::handle_binary(self, agent_id, call, body, kernel).await
-            }
+            Ok(call) => Handler::handle_binary(self, agent_id, call, body, kernel).await,
         }
     }
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

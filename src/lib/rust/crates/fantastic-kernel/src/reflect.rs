@@ -125,7 +125,11 @@ impl Sight {
 
     /// Cut `rec`, a record of `a`, to what the viewer holds on `a`: `None` when
     /// it holds nothing there.
-    fn cut(&self, a: &Agent, mut rec: crate::agent::AgentRecord) -> Option<crate::agent::AgentRecord> {
+    fn cut(
+        &self,
+        a: &Agent,
+        mut rec: crate::agent::AgentRecord,
+    ) -> Option<crate::agent::AgentRecord> {
         let held = self.held(&a.id);
         if held == Held::Nothing {
             return None;
@@ -897,9 +901,8 @@ fn descendant_entries(
         return vec![crate::docs::pruned_stub(target, sight)];
     }
     let listed = seen
-        && handlers.is_none_or(|names| {
-            handler_listed(target.handler_module.as_deref(), names, bundles)
-        });
+        && handlers
+            .is_none_or(|names| handler_listed(target.handler_module.as_deref(), names, bundles));
     let mut out = if listed {
         vec![json!(target.id.0)]
     } else {
