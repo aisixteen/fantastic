@@ -30,11 +30,9 @@ caching none) runs on a scripted vllm plug.
 Shape sources. Rust: `fantastic-ai-core/src/history_view.rs` (`docs_dropped` :126-133,
 `drop_read_docs` :202-245, autofold :522-603), `caching.rs` (`mark` :182-219),
 `retrieval.rs:83-238` (grep), `verbs.rs:60,741`; vllm plug `fantastic-vllm-backend/src/
-lib.rs:309-326`. Python: `ai_core/core.py` (`_DOCS_DROPPED` :1502-1505, `drop_read_docs`
-:1556, `_grep` :4784, recall :4651), `autofold.py:146-192`, `caching.py:117-149`;
-`anthropic_backend/provider.py:386-428,532-548`.
+lib.rs:309-326`.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id fold_cache --lanes 2
 ```

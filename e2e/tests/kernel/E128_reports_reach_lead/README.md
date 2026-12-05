@@ -19,7 +19,7 @@ pass after the kick reads a report for the first time (no wake without news); th
 ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id reports_reach_lead --lanes 999
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E128_reports_reach_lead
 ```

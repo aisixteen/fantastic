@@ -22,7 +22,7 @@ What it proves (details in `probe.rs`'s header):
   `job_id` is `bad_arg`, an unknown one `not_found`.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id exec_jobs --lanes 3
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E115_exec_jobs
 ```

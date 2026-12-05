@@ -7,7 +7,7 @@ discovery verb. No client library: the protocol IS the API.
 
 ## Status
 
-Production runtime — full parity with the Python reference kernel.
+Production runtime.
 
 |                                              | value                                   |
 |----------------------------------------------|-----------------------------------------|
@@ -16,7 +16,6 @@ Production runtime — full parity with the Python reference kernel.
 | `./scripts/quality.sh`                       | 8 / 8 PASS (compile, fmt, clippy, test, deny, audit, machete, tree) |
 | Feature gates                                | `full` (default) / `embedded` (no-subprocess) |
 | Embedded slice (`cli --no-default-features --features embedded`) | clean compile, subprocess-using bundles excluded |
-| Cross-runtime workdir                        | byte-identical `.fantastic/` round-trip |
 | Cold start                                   | 30 / 30 / 88 ms (virgin / hydrate / boot-to-listening) |
 | Prebuilt binaries                            | 4 targets (macOS arm64+x86_64, Linux x86_64+aarch64) via [RELEASING.md](RELEASING.md) |
 
@@ -124,7 +123,7 @@ Rust bundle over Apple's Foundation Models calls: the swift
 library `libFantasticFMBridge.a` through its C ABI
 (`crates/bundles/fantastic-foundation-models-backend/swift/Sources/FantasticFMBridge/fm_bridge.h`). The swift package lives in
 the crate; it is the only swift left in the repo (the swift kernel runtime is
-retired). Python has no such backend (Apple-only native).
+retired).
 
 - **macOS target:** the crate's `build.rs` runs `swift build -c release
   --product FantasticFMBridge --arch <arm64|x86_64>` over the crate's `swift/` package into
@@ -285,15 +284,15 @@ HTTP + WebSocket:
   `["payload", "a.b"]` is the key `"a.b"`), a list index as an int; they are
   routed by `type` exactly like text frames. The body reaches the target AT
   THAT SLOT (`fantastic_kernel::Blob` — the payload's steps beside the bytes),
-  so each handler reads its own key as python's does (`paste_image` → `data`,
+  so each handler reads its own key as the handler expects (`paste_image` → `data`,
   `write_stream` → `bytes`), and a reply's body leaves at ITS slot the same
   way; REST's octet leg names it with `X-Fantastic-Bytes-Field` — ONE LITERAL
-  top-level key (python's `payload[field] = body`: `a.b` is the key `"a.b"`;
+  top-level key (the body lands in `payload[field]`: `a.b` is the key `"a.b"`;
   `Blob::key`), both ways. There is no chunked-upload dialect — a large
   transfer is one frame, or a `write_stream` per offset.
-- **permessage-deflate** — the ws leg answers an offer as uvicorn's
+- **permessage-deflate** — the ws leg answers an offer as a standard
   websockets server does and `ws_bridge` offers `permessage-deflate;
-  client_max_window_bits` as python's client does; the frames run through
+  client_max_window_bits` as a standard client does; the frames run through
   `fantastic_io_bridge::ws_deflate::DeflateStream` under tungstenite.
 - **Raw reply bodies** — ANY verb may answer raw bytes beside its JSON
   (`Bundle::handle_binary`, the one dispatch the kernel runs for every call);
@@ -312,8 +311,8 @@ HTTP + WebSocket:
 - **REST** `POST /<rest_id>/<target_id>` body=payload → `kernel.send` → JSON
   (octet when the reply carries a raw body at a top-level key).
   `GET /<rest_id>/_reflect[/<target_id>]` for static discovery.
-- **`.fantastic/`** — disk-mode workdir state. Python-compatible
-  per-agent layout: `agent.yaml` for the root + `agents/<id>/agent.yaml`
+- **`.fantastic/`** — disk-mode workdir state. The
+  per-agent layout is `agent.yaml` for the root + `agents/<id>/agent.yaml`
   recursively for every child. `lock.yaml` holds the daemon's PID.
   Bundle-local sidecar files (chat history, scheduler state, etc.)
   live next to each agent's `agent.yaml` in its dir.
@@ -347,22 +346,19 @@ and `diff`-style review.
 A black-box `scripts/compat-python.sh` runs wire-protocol probes
 against the running binary; it exits non-zero on any divergence.
 
-## Cross-runtime workdir compatibility
+## Workdir compatibility
 
-Same `.fantastic/` directory loads under either Python or Rust
-kernel. Records hydrate from identical per-agent `agent.yaml` JSON.
-Bundles missing in one runtime log a single skip line and the boot
-continues:
+Records hydrate from the per-agent `agent.yaml` JSON. A bundle missing
+from a build logs a single skip line and the boot continues:
 
     [kernel] skipping agent <id>: bundle <module> not installed in this runtime
 
-Wire-identical across runtimes — AI agents grep this line so the
-exact string is contract.
+AI agents grep this line, so the exact string is contract.
 
 An `exec_bridge` record names its own interpreters in the
 `interpreters` allowlist — there is no default and no PATH probing, so
-the record itself is the durable, deterministic answer both runtimes
-hit on subsequent opens.
+the record itself is the durable, deterministic answer every open
+hits.
 
 ## Cold start
 

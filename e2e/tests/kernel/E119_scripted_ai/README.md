@@ -26,7 +26,7 @@ A thought shows in the next request as its autofold marker (`<thought id="N" tok
 #556, map-once) at the top of the next user-side message, never in an assistant message. The checks are listed in `probe.rs`'s header.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id scripted_ai --lanes 3
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E119_scripted_ai
 ```

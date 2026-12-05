@@ -18,11 +18,10 @@ probe bundle as the call that is in flight:
    in `rest`'s own `ledger`, `ack_deadletter` retires it; then the SIGTERM stop
    with a call in flight once more settles the caller and exits 0.
 
-The in-process python twin of step 3 (dead letter across a restart) is
-`memory/E90_graceful_stop` (muted, #170); the one-shot CLI's lock is in the parity `cli` family.
+The one-shot CLI's lock is in the parity `cli` family.
 A drain waits out the kernel's quiet window (10 s), so this runs ~30 s.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id drain_lock --lanes 3
 ```

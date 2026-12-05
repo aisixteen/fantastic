@@ -2,14 +2,14 @@
 
 **The host must not know this package exists.** Client↔server is a *weak
 binding* (same rule as `ws_bridge`: addressed by URL + path only, no shared
-types). The Python `web` bundle is a generic static host; it serves whatever
+types). The Rust `web` bundle is a generic static host; it serves whatever
 `file_bridge` agents an operator (or an LLM following this recipe) wires
-up. Nothing in `python/` references `ts/`. That decoupling is the point — and it
+up. Nothing in the Rust crates references `ts/`. That decoupling is the point — and it
 means **the same recipe serves any view package** (this TS kernel, a different
 framework's `dist/`, a plain HTML app): point a `file_bridge` agent at its build output
 and let it serve a caller-supplied mount page from there too.
 
-One duck-typed route in `python/bundled_agents/web/host/src/web/app.py` does all the work:
+One duck-typed route in the `fantastic-web` crate does all the work:
 
 | route | what answers it |
 |---|---|

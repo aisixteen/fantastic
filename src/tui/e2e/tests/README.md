@@ -12,7 +12,7 @@ ARTIFACTS: `src/tui/e2e/runs/<CANVAS_E2E_STAMP or time>/<id>/` — host.log, the
 project dir, the page's final DOM, page errors, summary.json. Gitignored; wipe
 with `src/tui/e2e/wipe.sh`.
 
-    cd src/lib/python && export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
+    export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
       BACKEND=vllm VLLM_ENDPOINT=… FANTASTIC_AI_MODEL=… VLLM_KV_SLOTS=… VLLM_KV_OVERFLOW=… \
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --lanes 2        # live (+ --free for all)
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --no-model --lanes 2   # scripted only
