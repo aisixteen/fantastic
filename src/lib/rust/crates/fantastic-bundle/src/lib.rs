@@ -19,7 +19,7 @@ mod text;
 mod unicode;
 mod unicode_tables;
 
-pub use json::py_json_dumps;
+pub use json::{py_json_dumps, py_json_dumps_len};
 pub use oserror::{
     errno_of, io_error_str, os_error_class, os_error_str, os_error_str2, strerror,
     utf8_decode_error_str,

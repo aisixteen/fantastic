@@ -327,7 +327,7 @@ impl HomeKernel {
                 let receivers: Vec<mpsc::Sender<Value>> = fed.senders().clone();
                 let mut gone = Vec::new();
                 for tx in receivers {
-                    if tx.send(item.payload.clone()).await.is_err() {
+                    if tx.send((*item.payload).clone()).await.is_err() {
                         gone.push(tx);
                     }
                 }

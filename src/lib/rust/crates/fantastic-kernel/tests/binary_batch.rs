@@ -54,7 +54,7 @@ impl Handler for Sink {
     ) -> Result<(Reply, Option<fantastic_kernel::Blob>), Box<dyn std::error::Error + Send + Sync>>
     {
         let header = call.payload();
-        let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+        let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
         // A READ answers a chunk; it never received one.
         if header.get("type").and_then(Value::as_str) == Some("read_stream") {
             return Ok((

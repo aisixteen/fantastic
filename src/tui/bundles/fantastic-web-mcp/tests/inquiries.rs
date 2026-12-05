@@ -247,7 +247,7 @@ async fn opening_and_closing_an_inquiry_is_published_on_the_holder_and_the_asker
         while let Ok(Some(it)) = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await {
             let t = it.payload["type"].as_str().unwrap_or("");
             if t.starts_with("inquiry_") {
-                out.push(it.payload.clone());
+                out.push(Value::clone(&it.payload));
             }
         }
         out

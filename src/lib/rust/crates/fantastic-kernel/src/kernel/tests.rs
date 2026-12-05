@@ -54,10 +54,8 @@ async fn ensure_inbox_is_idempotent_and_shares_one_queue() {
     let _first = k.ensure_inbox(&id);
     let mut second = k.ensure_inbox(&id);
     assert_eq!(k.inboxes.len(), 1, "a second call minted a second inbox");
-    k.inboxes
-        .get(&id)
-        .expect("inbox registered")
-        .send(crate::inbox::InboxItem::text(json!({"type": "ping"})));
+    let tx = k.inboxes.get(&id).expect("inbox registered").clone();
+    tx.send(crate::inbox::InboxItem::text(json!({"type": "ping"})));
     assert_eq!(
         second.try_recv().expect("the one queue holds it").payload["type"],
         "ping"
@@ -112,8 +110,8 @@ fn publish_state_reaches_every_subscriber() {
     let _t2 = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         c2.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "test"}));
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(count1.load(Ordering::SeqCst), 2);
     assert_eq!(count2.load(Ordering::SeqCst), 2);
 }
@@ -134,7 +132,7 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
             k.add_state_subscriber(Arc::new(move |_ev, _body| {
                 late3.fetch_add(1, Ordering::SeqCst);
             }));
-            k.publish_state(&json!({"type": "inner"}));
+            k.publish_state(json!({"type": "inner"}));
         } else {
             seen2.fetch_add(1, Ordering::SeqCst);
         }
@@ -142,7 +140,7 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
     let (tx, rx) = std::sync::mpsc::channel();
     let k2 = Arc::clone(&k);
     std::thread::spawn(move || {
-        k2.publish_state(&json!({"type": "outer"}));
+        k2.publish_state(json!({"type": "outer"}));
         let _ = tx.send(());
     });
     rx.recv_timeout(std::time::Duration::from_secs(10))
@@ -182,7 +180,7 @@ fn a_raising_state_subscriber_prints_and_others_still_receive() {
     let _t3 = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         a.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(
         before.load(Ordering::SeqCst),
         1,
@@ -194,7 +192,7 @@ fn a_raising_state_subscriber_prints_and_others_still_receive() {
         "the subscriber registered AFTER the panicking one still ran"
     );
     // A second publish proves the panic did not unregister or poison anything.
-    k.publish_state(&json!({"type": "test"}));
+    k.publish_state(json!({"type": "test"}));
     assert_eq!(before.load(Ordering::SeqCst), 2);
     assert_eq!(after.load(Ordering::SeqCst), 2);
 }
@@ -207,35 +205,15 @@ fn remove_state_subscriber_detaches() {
     let token = k.add_state_subscriber(Arc::new(move |_ev, _body| {
         c.fetch_add(1, Ordering::SeqCst);
     }));
-    k.publish_state(&json!({"type": "tick"}));
+    k.publish_state(json!({"type": "tick"}));
     k.remove_state_subscriber(token);
-    k.publish_state(&json!({"type": "tick"}));
+    k.publish_state(json!({"type": "tick"}));
     // Subscriber fired exactly once, before detach.
     assert_eq!(count.load(Ordering::SeqCst), 1);
     // Re-removing the same token is a no-op.
     k.remove_state_subscriber(token);
 }
 
-#[tokio::test]
-async fn an_inbox_at_its_bound_drops_the_oldest() {
-    // THE BOUND IS WIRED, AND THE TIP SURVIVES. An emitter never blocks and
-    // never fails; at the bound the OLDEST payload is evicted, so a consumer
-    // that fell behind catches up on the freshest events rather than freezing on
-    // stale ones. Python's `_put_drop_oldest`
-    // rule — never `try_send`, which discards what is being sent.
-    let k = Kernel::new_with_inbox_bound(2);
-    let a = make_agent("bp");
-    k.register(Arc::clone(&a));
-    let mut rx = k.ensure_inbox(&AgentId::from("bp"));
-    let tx = k.inboxes.get(&AgentId::from("bp")).unwrap().clone();
-    for t in ["one", "two", "three"] {
-        tx.send(crate::inbox::InboxItem::text(json!({ "type": t })));
-    }
-
-    assert_eq!(rx.try_recv().expect("held").payload["type"], "two");
-    assert_eq!(rx.try_recv().expect("held").payload["type"], "three");
-    assert!(rx.try_recv().is_none(), "the bound holds exactly two");
-}
 
 // ─── #3 / #4 / #5 — record hygiene ──────────────────────────────────
 

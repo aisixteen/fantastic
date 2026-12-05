@@ -157,7 +157,7 @@ impl Handler for FakeStore {
     ) -> Result<(Reply, Option<fantastic_kernel::Blob>), Box<dyn std::error::Error + Send + Sync>>
     {
         let header = call.payload();
-        let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+        let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
         let verb = header.get("type").and_then(Value::as_str).unwrap_or("");
         let path = header.get("path").and_then(Value::as_str).unwrap_or("");
         let target = self.root.join(path);
@@ -594,7 +594,7 @@ impl Handler for PagingStore {
     ) -> Result<(Reply, Option<fantastic_kernel::Blob>), Box<dyn std::error::Error + Send + Sync>>
     {
         let header = call.payload();
-        let blob: Vec<u8> = body.map(|b| b.bytes).unwrap_or_default();
+        let blob: Vec<u8> = body.map(|b| b.bytes.to_vec()).unwrap_or_default();
         let verb = header.get("type").and_then(Value::as_str).unwrap_or("");
         let path = header.get("path").and_then(Value::as_str).unwrap_or("");
         let target = self.root.join(path);

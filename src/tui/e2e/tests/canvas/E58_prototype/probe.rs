@@ -138,7 +138,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     let (p1, p2, quiet) = (lim("pass1_seconds"), lim("pass2_seconds"), lim("quiet_seconds"));
     let rp = rig.page(1900, 1100, &[]).await?;
     // pass 1: its limit, less pass 2 and both passes' clicks
-    let (done1, said1) = ask(rig, &rp, 250, 300, ASK, rig.budget(p1, p2 + 90.0), quiet).await?;
+    let (done1, said1) = ask(rig, &rp, 250, 300, ASK, p1, quiet).await?;
     // NO EVENT: the made scripts land on disk with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let scripts = made_script(rig, t0);
@@ -157,7 +157,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     // it STOPS only if it counted first — holding still never started is no stop
     r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
     say(&rp, CHANGE, 0).await?;
-    let done2 = wait_quiet(&rp, rig.budget(p2, 45.0), quiet, 0).await?;
+    let done2 = wait_quiet(&rp, p2, quiet, 0).await?;
     // NO EVENT: the changed panel's frame reloads with no mark
     tokio::time::sleep(Duration::from_secs(3)).await;
     let start2 = click_button(&rp, "start", 8.0).await?;

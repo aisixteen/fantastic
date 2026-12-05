@@ -46,7 +46,7 @@ fn call_payload(frame: &str) -> Option<(String, Value)> {
 async fn drive(rig: &mut Rig) -> Result<(bool, String, Vec<String>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
     rp.keep_ws_received();
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (done, said) = ask(rig, &rp, 250, 300, "What is this deck? In what order do the slides go, and is anything missing?", total, quiet).await?;
     rp.js("1").await?; // read the frames still queued

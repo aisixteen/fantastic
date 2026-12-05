@@ -165,7 +165,7 @@ async fn task_of(kernel: &Arc<Kernel>, agent: &str, verb: &str) -> i64 {
 
 fn drained(rx: &mut crate::inbox::InboxReceiver) -> Vec<Value> {
     std::iter::from_fn(|| rx.try_recv())
-        .map(|i| i.payload)
+        .map(crate::inbox::InboxItem::into_payload)
         .collect()
 }
 

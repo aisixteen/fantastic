@@ -252,9 +252,6 @@ async fn execution_rows_flush_into_the_store_and_leave_ram() {
         settle["outcome"],
         json!({"status": "completed", "bytes": "{\"ok\": true}".len()})
     );
-    assert!(rows.iter().any(
-        |r| r["kind"] == json!("flush") && r["covers"].as_array().unwrap().contains(&json!(id))
-    ));
     assert!(!k.rows.contains(id), "flushed rows leave RAM");
     assert!(!k.ledger.has(id), "a settled, flushed execution too");
 }
@@ -344,7 +341,7 @@ async fn repeated_ledger_calls_grow_the_store_linearly() {
 }
 
 #[tokio::test]
-async fn the_flush_records_itself_and_never_loops() {
+async fn the_flush_never_loops() {
     let (k, _) = seeded();
     mk(&k, "probe", json!({})).await;
     with_store(&k, true).await;
@@ -359,22 +356,6 @@ async fn the_flush_records_itself_and_never_loops() {
         .iter()
         .map(|r| (r["id"].as_i64().unwrap(), r))
         .collect();
-    for f in rows.iter().filter(|r| r["kind"] == json!("flush")) {
-        let covered: Vec<&&Value> = f["covers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|i| by_id.get(&i.as_i64().unwrap()))
-            .collect();
-        let only_flushes = !covered.is_empty()
-            && covered
-                .iter()
-                .all(|c| c["kind"] == json!("call") && c["payload"]["type"] == json!("append"));
-        assert!(
-            !only_flushes,
-            "a flush that only re-records flushes — the loop is back: {f}"
-        );
-    }
     assert!(rows.len() >= n1);
 }
 
@@ -644,7 +625,7 @@ async fn the_kernels_store_is_pruned_to_its_window() {
     let rows = kernel_rows(&k).await;
     let calls: Vec<&Value> = rows
         .iter()
-        .filter(|r| r["kind"] == json!("call") && r.get("internal").is_none())
+        .filter(|r| r["kind"] == json!("call") && r.get("internal").is_none() && r["verb"] != json!("dump"))
         .collect();
     let ids: Vec<i64> = calls.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(

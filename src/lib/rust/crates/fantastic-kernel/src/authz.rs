@@ -21,9 +21,12 @@
 //!   included ([`glue`]); narrowing is always allowed. A `call`/`update` line
 //!   on a literal id reaches a whole tree, so only tree-wide holds count for
 //!   it, and an `update` line needs every verb held as well.
-//! - **Cedar.** Each agent is a Cedar entity and each principal's lines its own
-//!   policy set ([`solver`]); the gate (`send::gate`) asks Cedar per agent in the
-//!   chain. The operator (origin `None`) is never checked.
+//! - **Cedar, compiled.** Each agent is a Cedar entity and each principal's lines
+//!   its own policy set ([`solver`]). Cedar is asked when a tree or a `can`
+//!   changes and its capped answers are kept in an immutable per-agent table
+//!   ([`compiled`]); the gate (`send::gate`) reads that table, and only a create
+//!   with a real id and the writer checks ask Cedar directly. The operator
+//!   (origin `None`) is never checked.
 //!
 //! Peer targets (`<guid>|…`) are parked: no line names one, and a remote target
 //! answers as an unknown agent to every agent caller.
@@ -31,6 +34,7 @@
 mod line;
 pub use line::{parse_can, Level, Line, Target, What};
 pub(crate) mod solver;
+pub(crate) mod compiled;
 pub(crate) mod glue;
 
 #[cfg(test)]

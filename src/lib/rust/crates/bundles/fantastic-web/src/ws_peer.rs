@@ -30,14 +30,14 @@ use fantastic_kernel::{AgentId, Kernel, PeerAnswer, PeerRoute};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::mpsc::WeakSender;
+use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
 /// The live connections of each `(kernel, hello guid)`, by connection (its
 /// client id) — the tabs of one identity, for the reply mirror. Python `_TABS`,
 /// keyed `(id(kernel.ctx), guid)`.
-type TabMap = BTreeMap<(usize, String), Vec<(String, WeakSender<Out>)>>;
+type TabMap = BTreeMap<(usize, String), Vec<(String, WeakUnboundedSender<Out>)>>;
 static TABS: Mutex<TabMap> = Mutex::new(BTreeMap::new());
 
 /// The ONE live connection of each `(kernel, hello guid)` a kernel's leg said
@@ -51,7 +51,7 @@ struct LegConn {
     me: String,
     route: Arc<PeerRoute>,
     calls: Arc<Mutex<Calls>>,
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
 }
 
 /// This connection's peer: the pinned guid, its route, and the calls in flight.
@@ -83,7 +83,7 @@ pub(super) struct Mirror {
 impl Mirror {
     /// The OTHER live connections of this connection's hello guid — none before
     /// hello.
-    pub(super) fn siblings(&self) -> Vec<tokio::sync::mpsc::Sender<Out>> {
+    pub(super) fn siblings(&self) -> Vec<tokio::sync::mpsc::UnboundedSender<Out>> {
         let Some(guid) = self.guid.get() else {
             return Vec::new();
         };
@@ -108,7 +108,7 @@ impl Mirror {
 // unsolved — a mirror informs the other tabs, nothing reconciles tabs that have
 // diverged. Think later.
 pub(super) async fn mirror_reply(
-    siblings: Vec<tokio::sync::mpsc::Sender<Out>>,
+    siblings: Vec<tokio::sync::mpsc::UnboundedSender<Out>>,
     fid: &Value,
     data: &Value,
     body: Option<&fantastic_kernel::Blob>,
@@ -187,7 +187,7 @@ fn settle_gone(calls: &Mutex<Calls>, guid: &str) {
 /// that is gone answers at once.
 async fn call_page(
     calls: Arc<Mutex<Calls>>,
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
     guid: String,
     agent_id: String,
     mut payload: Value,
@@ -233,22 +233,21 @@ async fn call_page(
 /// Ask a kernel's leg to start (`on`) or stop streaming its agent `agent_id`:
 /// an outbound `{type:"watch"|"unwatch", src}` frame. A gone socket drops it —
 /// the host's watch stays, and is asked for again when the guid reconnects.
-async fn watch_leg(out: WeakSender<Out>, agent_id: String, on: bool) {
+async fn watch_leg(out: WeakUnboundedSender<Out>, agent_id: String, on: bool) {
     let Some(out) = out.upgrade() else {
         return;
     };
     let kind = if on { "watch" } else { "unwatch" };
     let f = json!({"type": kind, "src": agent_id});
     let _ = out
-        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)))
-        .await;
+        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)));
 }
 
 /// ONE emit into the page: an outbound `{type:"emit", target, payload}` frame.
 /// The body rides the binary channel at `payload.<its path>`, as on a call. No
 /// answer: a gone socket drops it.
 async fn emit_page(
-    out: WeakSender<Out>,
+    out: WeakUnboundedSender<Out>,
     agent_id: String,
     mut payload: Value,
     body: Option<fantastic_kernel::Blob>,
@@ -312,7 +311,7 @@ impl PeerLink {
         &mut self,
         kernel: &Arc<Kernel>,
         leg: &AgentId,
-        out: &tokio::sync::mpsc::Sender<Out>,
+        out: &tokio::sync::mpsc::UnboundedSender<Out>,
         frame: &Value,
         env: &Envelope,
         fid: &Value,
@@ -416,8 +415,7 @@ impl PeerLink {
                     .send(Out::Close(Some(CloseFrame {
                         code: CloseCode::Normal,
                         reason: format!("replaced by a newer hello for {guid}").into(),
-                    })))
-                    .await;
+                    })));
             }
         }
         kernel.register_peer(guid, &route);
@@ -594,12 +592,11 @@ impl PeerLink {
 }
 
 /// python `{"type": "error", "id": frame.get("id", ""), **refusal}`.
-async fn answer_error(out: &tokio::sync::mpsc::Sender<Out>, fid: &Value, r: &Value) {
+async fn answer_error(out: &tokio::sync::mpsc::UnboundedSender<Out>, fid: &Value, r: &Value) {
     let _ = out
         .send(Out::Text(fantastic_io_bridge::codec::encode_frame(
             &error_frame(fid, r),
-        )))
-        .await;
+        )));
 }
 
 /// THE LEG SAYS A PEER IS NOW ADDRESSABLE through it (after `hello`), on its own inbox —

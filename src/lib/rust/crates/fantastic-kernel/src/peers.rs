@@ -254,7 +254,8 @@ impl Kernel {
             .map(|w| w.iter().map(|id| AgentId::from(id.as_str())).collect())
             .unwrap_or_default();
         for w in watchers {
-            if let Some(tx) = self.inboxes.get(&w).map(|e| e.clone()) {
+            let tx = self.inboxes.get(&w).map(|e| e.clone());
+            if let Some(tx) = tx {
                 tx.send(item.clone());
             }
         }
@@ -275,11 +276,11 @@ impl Kernel {
             .remove(&(guid.to_string(), agent_id.to_string()))
             .unwrap_or_default();
         for w in watchers {
-            if let Some(tx) = self
+            let tx = self
                 .inboxes
                 .get(&AgentId::from(w.as_str()))
-                .map(|e| e.clone())
-            {
+                .map(|e| e.clone());
+            if let Some(tx) = tx {
                 tx.send(refusal.clone());
             }
         }
@@ -510,7 +511,7 @@ pub(crate) async fn emit_peer(
     for r in &remote.routes {
         r.emit(
             remote.agent_id.clone(),
-            item.payload.clone(),
+            Value::clone(&item.payload),
             item.body.clone(),
         )
         .await;

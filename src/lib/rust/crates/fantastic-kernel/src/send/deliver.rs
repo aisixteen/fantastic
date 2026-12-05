@@ -281,15 +281,17 @@ impl Kernel {
     pub(crate) async fn finish(
         self: &Arc<Self>,
         owed: Option<Owed>,
-        out: &Outcome,
+        out: Arc<Outcome>,
         then: Option<Then>,
         caller: Option<AgentId>,
     ) {
+        // the settle is the ledger's too: taken whole only when nothing else holds it
         if let Some(then) = then {
-            run_then(then, out.clone(), caller).await;
+            run_then(then, Arc::unwrap_or_clone(out), caller).await;
         } else if let Some(o) = &owed {
             if let Some(r) = &o.recipient {
-                self.deliver_reply(r, Some(o.pid), &o.target, &o.verb, out).await;
+                self.deliver_reply(r, Some(o.pid), &o.target, &o.verb, Arc::unwrap_or_clone(out))
+                    .await;
             }
         }
         if let Some(o) = owed {
@@ -306,23 +308,28 @@ impl Kernel {
         pid: Option<i64>,
         target: &AgentId,
         verb: &str,
-        out: &Outcome,
+        out: Outcome,
     ) {
         let Some(agent) = self.agents.get(recipient).map(|e| Arc::clone(&e)) else {
             return;
         };
-        let payload = json!({
-            "type": "reply",
-            "re": pid,
-            "target": target.as_str(),
-            "verb": verb,
-            "status": out.status.as_str(),
-            "result": out.result,
-        });
-        let body = out
-            .body
-            .as_ref()
-            .map(|b| crate::outcome::Blob::new(b.nested_in("result"), b.bytes.clone()));
+        // BUILT BY HAND, the result MOVED in (see `traffic_event` on why no
+        // `json!` carries a caller's value); the reply body is the same buffer
+        let Outcome {
+            status,
+            result,
+            body,
+            ..
+        } = out;
+        let mut payload = serde_json::Map::new();
+        payload.insert("type".to_string(), Value::from("reply"));
+        payload.insert("re".to_string(), Value::from(pid));
+        payload.insert("target".to_string(), Value::from(target.as_str()));
+        payload.insert("verb".to_string(), Value::from(verb));
+        payload.insert("status".to_string(), Value::from(status.as_str()));
+        payload.insert("result".to_string(), result);
+        let payload = Value::Object(payload);
+        let body = body.map(|b| crate::outcome::Blob::new(b.nested_in("result"), b.bytes));
         let r = self.bookkeeping(&agent, payload, body).await;
         if r.status != Status::Completed {
             eprintln!(
@@ -352,7 +359,7 @@ impl Kernel {
         if let Some(then) = then {
             run_then(then, out, caller).await;
         } else if let Some(r) = recipient.filter(|r| self.declares_reply(r)) {
-            self.deliver_reply(&r, pid, target, verb, &out).await;
+            self.deliver_reply(&r, pid, target, verb, out).await;
         }
     }
 
@@ -417,11 +424,8 @@ impl Kernel {
     /// Append the `delivered` row for settle row `settle` of execution `pid`.
     fn append_delivered(&self, pid: i64, settle: i64) {
         let Some(root) = self.root() else { return };
-        let mut row = Map::new();
-        row.insert("kind".to_string(), Value::from("delivered"));
-        row.insert("parent".to_string(), Value::from(pid));
-        row.insert("settle".to_string(), Value::from(settle));
-        if let Err(e) = self.rows_put(&root.id, row) {
+        let row = crate::rows::ExecRow::Delivered { parent: pid, settle };
+        if let Err(e) = self.rows_put_exec(&root.id, None, row, None) {
             eprintln!("  [kernel] the delivery of {pid} could not be recorded: {e}");
         }
     }
@@ -513,7 +517,7 @@ impl Kernel {
             );
             let verb = call.get("verb").and_then(Value::as_str).unwrap_or("").to_string();
             let out = recorded_outcome(pid, &row);
-            self.deliver_reply(&recipient, Some(pid), &target, &verb, &out).await;
+            self.deliver_reply(&recipient, Some(pid), &target, &verb, out).await;
             self.append_delivered(pid, sid);
         }
     }

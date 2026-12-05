@@ -12,7 +12,7 @@ pub const PROBE: Probe = Probe { id: "lay_out", endpoints: &[], roster: &[], run
 
 async fn drive(rig: &mut Rig) -> Result<(bool, String)> {
     let rp = rig.page(1800, 1000, &[]).await?;
-    let total = rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0);
+    let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let r = ask(rig, &rp, 250, 300, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
     // NO EVENT: the loader writes the placed rects to disk with no mark

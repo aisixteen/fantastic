@@ -430,7 +430,7 @@ async fn a_mark_and_a_sent_mail_are_published_on_the_agents_inbox() {
     let mut got = Vec::new();
     while let Ok(Some(it)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
         if matches!(it.payload["type"].as_str(), Some("marked" | "sent")) {
-            got.push(it.payload.clone());
+            got.push(Value::clone(&it.payload));
         }
     }
     assert_eq!(got.len(), 2, "{got:?}");

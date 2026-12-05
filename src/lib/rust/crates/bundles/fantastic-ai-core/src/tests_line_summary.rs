@@ -273,7 +273,7 @@ async fn at_boot_the_chat_restores_its_last_line_from_its_history() {
     );
     let mut evs = Vec::new();
     while let Some(v) = rx.try_recv() {
-        evs.push(v.payload);
+        evs.push(v.into_payload());
     }
     assert_eq!(
         lines_published(&evs),

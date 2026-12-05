@@ -68,7 +68,7 @@ impl From<MemoryStoreError> for fantastic_kernel::bundle::BundleError {
 pub type MemResult<T> = Result<T, MemoryStoreError>;
 
 /// A store's reply and the reply body beside it (the byte verbs' bytes).
-pub(crate) type StoreReply = (Map<String, Value>, Option<Vec<u8>>);
+pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes>);
 
 /// This bundle's RAM for ONE kernel — the head caches, the bodies held this run,
 /// the row watchers — kept ON the kernel's context, so two
@@ -219,7 +219,7 @@ pub(crate) async fn get_bytes(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    body.map(|b| (media, b)).ok_or_else(|| {
+    body.map(|b| (media, b.to_vec())).ok_or_else(|| {
         MemoryStoreError(format!(
             "{self_id}: memory store returned no bytes for image `{image_ref}`"
         ))

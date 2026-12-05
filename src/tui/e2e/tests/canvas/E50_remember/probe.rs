@@ -15,7 +15,7 @@ async fn first(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let ai = open_chat(rig, &rp, 250, 300).await?;
     say(&rp, "Remember this: my build code is ZEBRA-42. Just say OK.", 0).await?;
-    wait_quiet(&rp, rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
+    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
     rig.close_page(rp).await?;
     Ok(ai)
 }
@@ -36,7 +36,7 @@ async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
     // NO EVENT: the reopened dialog's frame loads with no mark
     tokio::time::sleep(Duration::from_secs(2)).await;
     say(&rp, "What is my build code?", 0).await?;
-    wait_quiet(&rp, rig.budget(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), 0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
+    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
     let said = answer(&rp, 0).await?;
     rig.close_page(rp).await?;
     Ok(said)

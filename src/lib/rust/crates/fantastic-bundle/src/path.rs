@@ -163,6 +163,21 @@ pub fn place(obj: &mut Value, path: &[Step], value: Value) -> Result<(), String>
     set_path(obj, &steps_value(path), value).map(|_| ())
 }
 
+/// Would [`place`] put a value at `path` in `obj` — the same rules, read in
+/// place: every step before the last resolves, and the last is a key at an object
+/// or an index inside a list.
+#[must_use]
+pub fn fits(obj: &Value, path: &[Step]) -> bool {
+    let Some((last, head)) = path.split_last() else {
+        return false;
+    };
+    match (get(obj, head), last) {
+        (Some(Value::Object(_)), Step::Key(_)) => true,
+        (Some(Value::Array(a)), Step::Index(i)) => *i < a.len(),
+        _ => false,
+    }
+}
+
 /// The value at `path` in `obj`, when every step resolves: a key at an object,
 /// an index at a list.
 #[must_use]
@@ -226,5 +241,33 @@ pub fn take(obj: &mut Value, path: &[Step]) -> Result<(), String> {
             crate::py_repr_value(&s.to_value()),
             kind(other)
         )),
+    }
+}
+
+#[cfg(test)]
+mod fits_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn fits_answers_what_place_does() {
+        let obj = json!({"a": {"b": 1}, "l": [1, {"x": 2}], "s": "str"});
+        let paths: Vec<Vec<Step>> = vec![
+            vec![],
+            vec![Step::from("new")],
+            vec![Step::from("a"), Step::from("b")],
+            vec![Step::from("a"), Step::from("c")],
+            vec![Step::from("l"), Step::Index(1)],
+            vec![Step::from("l"), Step::Index(2)],
+            vec![Step::from("l"), Step::Index(1), Step::from("y")],
+            vec![Step::from("l"), Step::from("0")],
+            vec![Step::from("s"), Step::from("x")],
+            vec![Step::from("missing"), Step::from("x")],
+            vec![Step::Index(0)],
+        ];
+        for p in paths {
+            let mut probe = obj.clone();
+            assert_eq!(fits(&obj, &p), place(&mut probe, &p, Value::Null).is_ok(), "{p:?}");
+        }
     }
 }

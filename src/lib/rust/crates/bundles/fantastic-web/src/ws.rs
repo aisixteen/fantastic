@@ -308,7 +308,7 @@ enum InboundRaw {
 /// keeps `null` at the body's slot, in its python position, and names it in
 /// `_binary_path` (`[key, …the body's own steps]`).
 async fn send_envelope(
-    out_tx: &tokio::sync::mpsc::Sender<Out>,
+    out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
     envelope: Value,
     body: Option<fantastic_kernel::Blob>,
     key: &str,
@@ -317,7 +317,7 @@ async fn send_envelope(
         None => Out::Text(encode_frame(&envelope)),
         Some(body) => Out::Binary(binary_out(envelope, &body, key)),
     };
-    let _ = out_tx.send(out).await;
+    let _ = out_tx.send(out);
 }
 
 /// `envelope[key]` holding `body` at its slot, as one binary frame: `null` placed
@@ -339,7 +339,7 @@ fn binary_out(mut envelope: Value, body: &fantastic_kernel::Blob, key: &str) -> 
 /// _binary_path | body]`. The rust carrier keeps the body beside the payload, so
 /// the path is the item's own path nested under this envelope's `payload`.
 async fn forward_event(
-    out_tx: &tokio::sync::mpsc::Sender<Out>,
+    out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
     item: fantastic_kernel::inbox::InboxItem,
     src: Option<&str>,
 ) -> bool {
@@ -348,7 +348,7 @@ async fn forward_event(
         Some(s) => json!({"type": "event", "src": s, "payload": item.payload}),
     };
     match item.body {
-        None => out_tx.send(Out::Text(encode_frame(&frame))).await.is_ok(),
+        None => out_tx.send(Out::Text(encode_frame(&frame))).is_ok(),
         Some(body) => {
             send_envelope(out_tx, frame, Some(body), INBOUND_PAYLOAD_KEY).await;
             true
@@ -384,10 +384,9 @@ pub(crate) async fn ws_loop(
 
     let (mut sink, mut stream) = socket.split();
 
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Out>(state.kernel.inbox_bound);
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     // Hook the synthetic client inbox into the kernel. THE READER REGISTERS
-    // FIRST, and the queue drops the OLDEST at the bound — a browser that
-    // stalls catches up on the freshest frames rather than freezing on stale.
+    // FIRST; its queue is unbounded, so a delivery never waits for the browser.
     //
     // ONE OUTBOUND ORDER, PYTHON'S. Both python and rust fan a payload into this
     // client's queue BEFORE the target's handler runs, so at the moment a reply
@@ -526,12 +525,11 @@ pub(crate) async fn ws_loop(
                         .send(Out::Close(Some(CloseFrame {
                             code: CloseCode::from(CLOSE_INTERNAL_ERROR),
                             reason: KEEPALIVE_TIMEOUT_REASON.into(),
-                        })))
-                        .await;
+                        })));
                     break;
                 }
                 awaiting_pong = Some(tokio::time::Instant::now());
-                if out_tx.send(Out::Ping).await.is_err() {
+                if out_tx.send(Out::Ping).is_err() {
                     break;
                 }
                 continue;
@@ -546,7 +544,7 @@ pub(crate) async fn ws_loop(
                 continue;
             }
             Ok(Message::Close(frame)) => {
-                let _ = out_tx.send(Out::Close(frame)).await;
+                let _ = out_tx.send(Out::Close(frame));
                 break;
             }
             Err(_) => break,
@@ -557,12 +555,12 @@ pub(crate) async fn ws_loop(
         // there — each is answered and the SOCKET IS KEPT, with every in-flight
         // call on it.
         let Ok(inbound) = decode_inbound(raw) else {
-            let _ = out_tx.send(Out::Text(encode_frame(&frame_error()))).await;
+            let _ = out_tx.send(Out::Text(encode_frame(&frame_error())));
             continue;
         };
         let frame = inbound.envelope;
         let Ok(mut env) = Envelope::deserialize(&frame) else {
-            let _ = out_tx.send(Out::Text(encode_frame(&frame_error()))).await;
+            let _ = out_tx.send(Out::Text(encode_frame(&frame_error())));
             continue;
         };
         // python `frame.get("target", "")` — the URL host is NEVER the default.
@@ -585,7 +583,7 @@ pub(crate) async fn ws_loop(
                 };
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
-                    let _ = out.send(Out::Text(encode_frame(&f))).await;
+                    let _ = out.send(Out::Text(encode_frame(&f)));
                     peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
                     continue;
                 }
@@ -594,7 +592,7 @@ pub(crate) async fn ws_loop(
                 if secret.as_ref().is_some_and(|m| !m.is_array()) {
                     let data = fantastic_kernel::refusal::bad("secret", "secret", "a list of paths");
                     let f = json!({"type": "reply", "id": fid, "data": data});
-                    let _ = out.send(Out::Text(encode_frame(&f))).await;
+                    let _ = out.send(Out::Text(encode_frame(&f)));
                     peer::mirror_reply(peer.mirror().siblings(), &fid, &data, None).await;
                     continue;
                 }
@@ -846,7 +844,7 @@ struct Conn {
     client_id: AgentId,
     /// WEAK: a settle that lands after the socket closed has nowhere to go and
     /// keeps nothing open.
-    out: tokio::sync::mpsc::WeakSender<Out>,
+    out: tokio::sync::mpsc::WeakUnboundedSender<Out>,
     readers: Readers,
     watching: std::sync::Mutex<Watches>,
     /// The executions of this connection's calls not yet settled (their ack pids)
@@ -864,13 +862,13 @@ struct AckGate {
 }
 
 impl Conn {
-    fn out(&self) -> Option<tokio::sync::mpsc::Sender<Out>> {
+    fn out(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Out>> {
         self.out.upgrade()
     }
 
     async fn send_text(&self, frame: &Value) {
         if let Some(o) = self.out() {
-            let _ = o.send(Out::Text(encode_frame(frame))).await;
+            let _ = o.send(Out::Text(encode_frame(frame)));
         }
     }
 
@@ -1130,7 +1128,7 @@ impl Conn {
             "type": "state_snapshot",
             "agents": self.kernel.state_watch_snapshot(&self.leg, &node),
         });
-        let _ = out_tx.send(Out::Text(encode_frame(&snapshot))).await;
+        let _ = out_tx.send(Out::Text(encode_frame(&snapshot)));
         let out_for_cb = out_tx.clone();
         let kernel_for_cb = Arc::clone(&self.kernel);
         let leg_for_cb = self.leg.clone();
@@ -1142,8 +1140,10 @@ impl Conn {
                 // THE PER-WATCHER CUT: only the events of the node's
                 // subtree the leg covers, a sender it cannot see as
                 // `null`.
-                let Some(Value::Object(ev)) =
-                    kernel_for_cb.state_watch_event(&leg_for_cb, &node, event)
+                // the frame is built anew either way: the cut is taken owned
+                let Some(Value::Object(ev)) = kernel_for_cb
+                    .state_watch_event(&leg_for_cb, &node, event)
+                    .map(std::borrow::Cow::into_owned)
                 else {
                     return;
                 };
@@ -1182,7 +1182,7 @@ impl Conn {
                     None => Out::Text(encode_frame(&frame)),
                     Some(b) => Out::Binary(binary_out(frame, b, INBOUND_PAYLOAD_KEY)),
                 };
-                let _ = out_for_cb.try_send(out);
+                let _ = out_for_cb.send(out);
             },
         ));
         let refused = {

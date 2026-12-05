@@ -253,7 +253,7 @@ mod tests {
         payload: Value,
     ) -> (Value, Option<fantastic_kernel::Blob>) {
         let (reply, body) =
-            fantastic_kernel::Bundle::handle_binary(&CanvasPageBundle, &AgentId::from(id), payload, None, kernel)
+            fantastic_kernel::Bundle::handle_binary(&CanvasPageBundle, &AgentId::from(id), Arc::new(payload), None, kernel)
                 .await
                 .expect("handled");
         (reply.unwrap_or(Value::Null), body)

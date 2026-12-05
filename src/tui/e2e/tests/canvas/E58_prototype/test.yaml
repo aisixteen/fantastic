@@ -6,7 +6,7 @@ title: "an AI prototypes back end + front end from an empty canvas, wired both w
 runner: probe.rs
 costs: passes
 limits:
-  # each pass's time; both cut to fit the runner's 15-minute hard stop
+  # each pass's time
   pass1_seconds: 600
   pass2_seconds: 150
   quiet_seconds: 30

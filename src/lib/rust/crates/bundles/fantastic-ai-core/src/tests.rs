@@ -808,7 +808,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
     for _ in 0..40 {
         while let Some(v) = rx.try_recv() {
-            out.push(v.payload);
+            out.push(v.into_payload());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
         // a status that ENDS the call: done, failed or stalled
@@ -819,7 +819,7 @@ async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
                     .is_some_and(|p| ["done", "failed", "stalled"].contains(&p))
         }) {
             while let Some(v) = rx.try_recv() {
-                out.push(v.payload);
+                out.push(v.into_payload());
             }
             break;
         }
@@ -2714,7 +2714,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
     }
     let mut dones = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p["type"] == json!("status")
             && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
         {
@@ -4258,7 +4258,7 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
 
     let mut seen = Vec::new();
     while let Some(v) = agent_rx.try_recv() {
-        seen.push(v.payload);
+        seen.push(v.into_payload());
     }
     assert_eq!(seen.len(), 1, "the event must reach the agent: {seen:?}");
     for ev in &seen {
@@ -4844,7 +4844,7 @@ async fn context_recall_folds_a_head_longer_than_the_budget() {
     let mut evs = Vec::new();
     while let Some(v) = agent_rx.try_recv() {
         if v.payload["type"] == "context" {
-            evs.push(v.payload);
+            evs.push(v.into_payload());
         }
     }
     assert_eq!(evs.len(), 1, "{evs:?}");

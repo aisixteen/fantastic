@@ -650,7 +650,7 @@ pub(crate) async fn create_agent(
         "name": new_agent.name_or_id(),
         "parent_id": parent.id.0,
     });
-    kernel.publish_state(&event);
+    kernel.publish_state(event);
 
     let created = new_agent.record();
     let rec_value = crate::jsonsafe::record_value(&created);
@@ -688,6 +688,7 @@ pub(crate) async fn create_agent(
     // and the fields it holds `update` on, a watcher that holds nothing on it no
     // event. A receiver the kernel cannot place (a watcher that is no agent, the
     // state stream) gets the identity keys only.
+    let identity = Kernel::identity_record(created.clone());
     let event = |rec: crate::agent::AgentRecord| {
         crate::inbox::InboxItem::text(crate::jsonsafe::obj([
             ("type", Value::from("agent_created")),
@@ -699,11 +700,11 @@ pub(crate) async fn create_agent(
         .fanout_each(
             parent,
             "emit",
-            |receiver| match receiver {
-                Some(r) => kernel
-                    .record_cut_for(Some(r), &new_agent, created.clone())
-                    .map(&event),
-                None => Some(event(Kernel::identity_record(created.clone()))),
+            event(identity.clone()),
+            |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {
+                None => crate::send::Cut::Skip,
+                Some(cut) if cut == identity => crate::send::Cut::Same,
+                Some(cut) => crate::send::Cut::Own(event(cut)),
             },
             crate::send::current_sender().as_ref(),
         )
@@ -921,7 +922,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
         "kind": "removed",
         "name": target.name_or_id(),
     });
-    kernel.publish_state(&event);
+    kernel.publish_state(event);
 }
 
 #[cfg(test)]

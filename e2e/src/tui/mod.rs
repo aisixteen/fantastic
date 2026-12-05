@@ -531,7 +531,7 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
                 println!("  ✕ {rname}  — {e}");
                 failures.push(format!("{rname}: {e}"));
                 // the later runs would run over a shell this one may have left up, and
-                // on into the HARD STOP: the scenario ends here
+                // on into the no-progress stop: the scenario ends here
                 break;
             }
         };

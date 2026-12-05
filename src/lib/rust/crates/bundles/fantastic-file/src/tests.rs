@@ -1463,7 +1463,7 @@ async fn both(
     (
         serde_json::to_string(&txt).unwrap(),
         serde_json::to_string(&bin.result).unwrap(),
-        bin.body.map(|b| b.bytes),
+        bin.body.map(|b| b.bytes.to_vec()),
     )
 }
 

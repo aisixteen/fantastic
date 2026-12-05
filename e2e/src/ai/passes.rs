@@ -500,7 +500,7 @@ fn done_re() -> &'static Regex {
 /// nothing in flight ANYWHERE (no sub-AI pass, job or tick of a peer), so a test whose
 /// peers still report back keeps the 30 s rule. A chain whose last pass called `done`
 /// stays open while any peer has work in flight (#795: `done` is "nothing more from me
-/// now", a peer's report wakes it; the 15-min hard stop still bounds it).
+/// now", a peer's report wakes it; the no-progress stop still bounds it).
 ///
 /// `check` is called only while no new pass has landed; it reads `ps` at most every
 /// [`PS_EVERY`] seconds.

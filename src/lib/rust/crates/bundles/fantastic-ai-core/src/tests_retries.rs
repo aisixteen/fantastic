@@ -115,7 +115,7 @@ async fn retries_are_off_by_default() {
 fn ending_statuses(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
     while let Some(v) = rx.try_recv() {
-        let p = v.payload;
+        let p = v.into_payload();
         if p["type"] == json!("status")
             && ["done", "failed"]
                 .contains(&p["phase"].as_str().unwrap_or_default())
