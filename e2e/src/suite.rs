@@ -13,6 +13,9 @@ pub const RUST_RUNNER: &str = "probe.rs";
 /// The think budget every test runs with — the suite's ONE constant: `ai::backends`
 /// builds its records from this, never from a copy. An explicit `MAX_TOKENS` in the
 /// environment wins.
+/// How long a test may write nothing new to its log before the launcher stops it
+/// (`no_progress_seconds` in its `test.yaml` sets its own).
+pub const NO_PROGRESS_SECS: u64 = 120;
 pub const THINK_BUDGET: u64 = 65_536;
 /// Groups whose tests drive a headless Chrome.
 pub const CHROME_GROUPS: [&str; 3] = ["canvas", "home", "canvas_user"];
@@ -95,10 +98,11 @@ impl TestCase {
         self.muted().map(|m| format!("muted {}", scalar(m)))
     }
 
-    /// The hard stop: `hard_stop_minutes`, else 15 minutes.
+    /// The no-progress window: `no_progress_seconds`, else [`NO_PROGRESS_SECS`]. A
+    /// test whose log gets nothing new for this long is stopped.
     #[must_use]
-    pub fn hard_stop_secs(&self) -> u64 {
-        self.doc.get("hard_stop_minutes").and_then(Value::as_u64).filter(|m| *m > 0).unwrap_or(15) * 60
+    pub fn no_progress_secs(&self) -> u64 {
+        self.doc.get("no_progress_seconds").and_then(Value::as_u64).filter(|s| *s > 0).unwrap_or(NO_PROGRESS_SECS)
     }
 
     fn limits(&self) -> Map<String, Value> {
@@ -385,8 +389,8 @@ mod tests {
         assert_eq!(e["MAX_PASSES"], "7");
         assert!(e.contains_key("MAX_TOKENS"));
         assert!(!e.contains_key("NO_PROGRESS"));
-        assert_eq!(t.hard_stop_secs(), 900);
-        assert_eq!(case("t", json!({"hard_stop_minutes": 2})).hard_stop_secs(), 120);
+        assert_eq!(t.no_progress_secs(), 120);
+        assert_eq!(case("t", json!({"no_progress_seconds": 300})).no_progress_secs(), 300);
     }
 
     #[test]

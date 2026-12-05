@@ -117,7 +117,7 @@ pub fn knob(var: &str) -> Option<String> {
 }
 
 /// The probe PROCESS: run `probe` on a fresh runtime, print its verdict, and
-/// return the exit code. Asked to stop (the launcher's hard stop), it stops every
+/// return the exit code. Asked to stop (the launcher's no-progress stop), it stops every
 /// kernel it booted and exits 143.
 #[must_use]
 pub fn main(probe: &Probe, dir: PathBuf) -> i32 {

@@ -6,7 +6,7 @@ title: "an AI builds a reactive dev surface — controls, logs, live app, status
 runner: probe.rs
 costs: passes
 limits:
-  # the AI's time; cut to fit the runner's 15-minute hard stop (canvas_live.budget)
+  # the AI's time
   total_seconds: 900
   quiet_seconds: 30
 env: {}

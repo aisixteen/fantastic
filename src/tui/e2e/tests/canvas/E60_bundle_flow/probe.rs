@@ -173,14 +173,14 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
             250,
             300,
             &format!("In the bundle `{RELEASE}` (.fantastic/bundles/{RELEASE}/agent.py) make hello greet with 'from-release' instead of 'hi there'. Do not touch the bundle `{dev}`."),
-            rig.budget(ask_s, ask_s + 30.0),
+            ask_s,
             quiet,
         )
         .await?;
         let v = until(20.0, || async { ctl.hello(&rel1).await == "from-release, world" }).await && ctl.hello(&format!("{dev}_1")).await == "dev-three, world";
         set(r, "ai_updates_release", v);
         say(&rp, &format!("Now overwrite the bundle `{RELEASE}` with the code of the bundle `{dev}` (its agent.py)."), 0).await?;
-        let done2 = wait_quiet(&rp, rig.budget(ask_s, 20.0), quiet, 0).await?;
+        let done2 = wait_quiet(&rp, ask_s, quiet, 0).await?;
         let v = until(20.0, || async { ctl.hello(&rel1).await == "dev-three, world" }).await;
         set(r, "ai_overwrites_release", v);
         info.insert("said1".into(), json!(said1));

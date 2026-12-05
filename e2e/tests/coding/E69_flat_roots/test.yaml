@@ -7,7 +7,6 @@ runner: probe.rs
 runtimes: [rust]
 costs: passes
 long: true  # > 8 min measured; at most 2 run at once (`runner::LONG_LANES`)
-hard_stop_minutes: 25  # an exception to the launcher's 15-min stop
 limits:
   idle_seconds: 60
   max_passes: 140

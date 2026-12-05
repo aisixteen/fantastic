@@ -43,8 +43,6 @@ pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses",
 pub const GEOMETRY: [&str; 4] = ["x", "y", "width", "height"];
 /// The main canvas's folder on the host (`canvas_root`, under `user`): a cell's backend lives here.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
-/// The runner's hard stop per test (the old launcher's hard stop), less a margin for teardown and the verdict line.
-pub const HARD_STOP_S: f64 = 15.0 * 60.0 - 30.0;
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
 pub const DEFAULT_SIZE: (u32, u32) = (1500, 950);
 /// The narrowest page that takes over the Chrome `init()` left up.
@@ -189,8 +187,6 @@ impl std::ops::Deref for RigPage {
 
 /// One test's world: its artifacts dir, its binary, its home, its host.
 pub struct Rig {
-    /// When the rig was made: the runner's HARD STOP counts from here — build and boot included.
-    pub born: Instant,
     /// The test's dir.
     pub dir: PathBuf,
     /// Its `test.yaml`.
@@ -245,7 +241,6 @@ impl Rig {
         std::fs::create_dir(&proj)?;
         let limits = spec.get("limits").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!({}));
         Ok(Self {
-            born: Instant::now(),
             dir: test_dir.to_path_buf(),
             spec,
             id: id.clone(),
@@ -821,19 +816,6 @@ impl Rig {
         // would be a new field), so the twins take a beat after the canvas exists
         tokio::time::sleep(Duration::from_millis(1500)).await;
         Ok(pg)
-    }
-
-    /// Seconds still usable under the runner's 15-minute hard stop, keeping `reserve` for
-    /// what must run after (the scripted checks).
-    #[must_use]
-    pub fn left(&self, reserve: f64) -> f64 {
-        (HARD_STOP_S - self.born.elapsed().as_secs_f64() - reserve).max(0.0)
-    }
-
-    /// The test's own `limit`, cut to what the hard stop leaves.
-    #[must_use]
-    pub fn budget(&self, limit: f64, reserve: f64) -> f64 {
-        limit.min(self.left(reserve))
     }
 
     /// Record the summary; the probe returns the outcome this makes.
