@@ -58,8 +58,9 @@ const MAN: &str = "The user's home: the saved set-ups (named agent-record bluepr
 /// stored locations, the keys and the saved set-ups.
 const RENDERER: &str = include_str!("home_renderer.js");
 
-/// The `payload.type`s its `web_call` answers: the renderer's calls, each the verb it names.
-pub const WEB_TYPES: [&str; 5] = ["list", SWITCH, "name_home_folder", "unstore", "unstore_others"];
+/// The `payload.type`s its `web_call` answers: the renderer's read, the verb it names. The
+/// writers of the registry are not a page's.
+pub const WEB_TYPES: [&str; 1] = ["list"];
 
 /// A renderer's `web_call` as the home's own verb ([`WEB_TYPES`]), parsed and checked as
 /// any call to it is; any other type is refused (`unknown_web`).
@@ -1001,35 +1002,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn web_call_register_home_folder_and_name_home_folder_answer_like_their_verbs() {
+    async fn web_call_refuses_the_writers_of_the_registry() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let (k, id) = fantastic(Some("g-1"), json!({}));
-        let on = call(&s, &k, &id, web(json!({"type": SWITCH, "value": true}))).await;
-        assert!(on.get("error").is_none(), "{on}");
-        assert_eq!(meta(&k, &id).get(SWITCH), Some(&json!(true)));
-        assert_eq!(folders(&h), ["g-1"]);
-        let named = call(&s, &k, &id, web(json!({"type": "name_home_folder", "name": "mine"}))).await;
-        assert!(named.get("error").is_none(), "{named}");
-        assert_eq!(folders(&h), ["mine"]);
-        // its arguments are checked as the verb's are
-        let bad = call(&s, &k, &id, web(json!({"type": "name_home_folder", "name": "../up"}))).await;
-        let direct = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "../up"})).await;
-        assert_eq!(bad, direct);
-        assert_eq!(bad["reason"].as_str(), Some(BAD_ARG), "{bad}");
-    }
-
-    #[tokio::test]
-    async fn web_call_unstore_and_unstore_others_answer_like_their_verbs() {
-        let h = home();
-        let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
-        let direct = call(&s, &k, &id, json!({"type": "unstore", "guid": "g-none"})).await;
-        let via = call(&s, &k, &id, web(json!({"type": "unstore", "guid": "g-none"}))).await;
-        assert_eq!(via, direct);
-        let direct = call(&s, &k, &id, json!({"type": "unstore_others"})).await;
-        let via = call(&s, &k, &id, web(json!({"type": "unstore_others"}))).await;
-        assert_eq!(via, direct);
+        for p in [json!({"type": SWITCH, "value": true}), json!({"type": "name_home_folder", "name": "mine"}), json!({"type": "unstore", "guid": "g-none"}), json!({"type": "unstore_others"})] {
+            let r = call(&s, &k, &id, web(p.clone())).await;
+            assert_eq!(r["reason"], "unhandled", "{p}: {r}");
+        }
+        assert!(meta(&k, &id).get(SWITCH).is_none());
+        assert!(folders(&h).is_empty());
     }
 
     #[tokio::test]
@@ -1040,7 +1022,7 @@ mod tests {
         for ty in ["boot", "shutdown", "set_canvas", "persist_record", "load_tree", "reflect", "web_call"] {
             let r = call(&s, &k, &id, web(json!({"type": ty}))).await;
             assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
-            assert!(r["hint"].as_str().unwrap().contains("list, register_home_folder, name_home_folder, unstore, unstore_others"), "{ty}: {r}");
+            assert!(r["hint"].as_str().unwrap().contains("list"), "{ty}: {r}");
         }
     }
 }
