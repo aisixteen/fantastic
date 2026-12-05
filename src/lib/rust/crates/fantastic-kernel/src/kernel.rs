@@ -26,11 +26,6 @@ pub const STATE_PLACEHOLDER: &str = "@state";
 /// A record path under the agent's own folder: `@self` or `@self/<rel>`.
 pub const SELF_PLACEHOLDER: &str = "@self";
 
-/// Bounded inbox capacity per agent — matches Python's `INBOX_BOUND`.
-/// 256 fits a chat-paced workload comfortably and bounds memory on a
-/// runaway emitter. Tunable via [`Kernel::new_with_inbox_bound`].
-pub const DEFAULT_INBOX_BOUND: usize = 256;
-
 /// A subscriber callback fired on every state event (`send` / `emit`
 /// / `removed` / etc.). Synchronous, called inline — keep it cheap;
 /// off-thread the work if it might block.
@@ -162,8 +157,6 @@ pub struct Kernel {
     pub bundles: BundleRegistry,
     /// The root agent (`id="kernel_state"` by convention). Set during bootstrap.
     pub root: ArcSwapOption<Agent>,
-    /// Per-inbox bound; same value applied to every channel.
-    pub inbox_bound: usize,
     /// State medium. [`StorageMode::Disk`] auto-flushes to
     /// `<workdir>/.fantastic/state.json` on every mutation;
     /// [`StorageMode::InMemory`] never touches the filesystem. See
@@ -255,8 +248,7 @@ impl Default for Kernel {
 }
 
 impl Kernel {
-    /// Empty kernel — no agents, no root, default inbox bound,
-    /// [`StorageMode::InMemory`]. The `Disk` mode is opt-in via
+    /// Empty kernel — no agents, no root, [`StorageMode::InMemory`]. The `Disk` mode is opt-in via
     /// [`Self::with_storage`]; the no-arg ctor keeps the existing
     /// per-test default (these tests never persist).
     pub fn new() -> Self {
@@ -267,18 +259,6 @@ impl Kernel {
     /// [`crate::bootstrap::bootstrap`] to pick `Disk` or `InMemory`
     /// based on caller options.
     pub fn with_storage(storage: StorageMode) -> Self {
-        Self::with_storage_and_inbox(storage, DEFAULT_INBOX_BOUND)
-    }
-
-    /// Empty kernel with a custom inbox bound. Use for testing
-    /// back-pressure paths.
-    pub fn new_with_inbox_bound(bound: usize) -> Self {
-        Self::with_storage_and_inbox(StorageMode::InMemory, bound)
-    }
-
-    /// Empty kernel with both a [`StorageMode`] and a custom inbox
-    /// bound — the underlying ctor every other variant funnels into.
-    pub fn with_storage_and_inbox(storage: StorageMode, bound: usize) -> Self {
         let state_subscribers: Arc<StateSubs> = Arc::new(RwLock::new(Vec::new()));
         Self {
             agents: DashMap::new(),
@@ -289,7 +269,6 @@ impl Kernel {
             next_subscriber: AtomicU64::new(1),
             bundles: BundleRegistry::new(),
             root: ArcSwapOption::const_empty(),
-            inbox_bound: bound,
             storage,
             shutdown: Notify::new(),
             draining: std::sync::atomic::AtomicBool::new(false),
@@ -855,13 +834,13 @@ impl Kernel {
             Entry::Occupied(mut e) => match e.get().receiver() {
                 Some(rx) => rx,
                 None => {
-                    let (tx, rx) = crate::inbox::inbox(self.inbox_bound);
+                    let (tx, rx) = crate::inbox::inbox();
                     e.insert(tx);
                     rx
                 }
             },
             Entry::Vacant(e) => {
-                let (tx, rx) = crate::inbox::inbox(self.inbox_bound);
+                let (tx, rx) = crate::inbox::inbox();
                 e.insert(tx);
                 rx
             }

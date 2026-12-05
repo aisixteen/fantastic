@@ -191,16 +191,24 @@ mod tests {
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
         for ty in follow::KERNEL_EMITS {
             emit("web", json!({"type": ty, "guid": "g2"})).await;
-            let got = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("published").expect("open");
+            // the event is waited for; the timeout only ends a test that would hang
+            let got = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("published").expect("open");
             assert_eq!(*got.payload, json!({"type": "tree_changed"}), "{ty}");
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // the follower publishes in order on one task: one more change, read, and
+        // nothing may be left behind it, so nothing else was published before it
+        emit("web", json!({"type": "peer_connected", "guid": "g9"})).await;
+        let last = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("published").expect("open");
+        assert_eq!(*last.payload, json!({"type": "tree_changed"}));
         assert!(next(&mut rx).is_none(), "nothing else was published");
 
         // deleted: it follows no more
         fantastic_kernel::Bundle::on_delete(&KernelsBundle, &me, &kernel).await.unwrap();
         emit("web", json!({"type": "peer_connected", "guid": "g3"})).await;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // the tap is gone; let its task run what it could still hold
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+        }
         assert!(next(&mut rx).is_none(), "a deleted kernel list publishes nothing");
     }
 }

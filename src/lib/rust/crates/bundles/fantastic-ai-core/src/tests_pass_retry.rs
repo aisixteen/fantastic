@@ -1334,12 +1334,8 @@ async fn bad_attempt_read_unseen() {
     first.extend((0..500).map(|_| ScriptEvent::Token("\n</invoke".into())));
     let s = script_as(&backend, PLAIN, vec![first, pass(DONE)]);
     let mut rx = watch(&kernel, &backend).await;
-    // the 500 tokens are more events than a watcher's inbox holds: a reader that
-    // waits for the pass to end before it reads would hold the pass at the bound
-    // (backpressure, #851), so it reads while the pass runs
-    let reader = tokio::spawn(async move { events_until(&mut rx, ends_call).await });
     send_go(&kernel, &backend).await;
-    let evs = reader.await.unwrap();
+    let evs = events_until(&mut rx, ends_call).await;
     assert_eq!(s.passes_served(), 2);
     assert!(!evs.is_empty());
     let reask = s.request_messages(1);

@@ -164,7 +164,7 @@ tokio::task_local! {
     /// INSIDE THE FLUSH'S OWN STORE WRITE — the `append` the flusher awaits, and
     /// the dispatches that write awaits. A call settled in here cannot wait for
     /// the store (the flush it would wait for is the one awaiting it), so it is
-    /// released at once, and it never waits for room. NARROWER than
+    /// released at once. NARROWER than
     /// [`STATE_QUIET`]: a fork the write starts runs on its own (nothing awaits
     /// it) and does not carry this, so its calls wait for their rows like any.
     pub(crate) static FLUSH_WRITE: bool;
@@ -496,9 +496,6 @@ impl Kernel {
                 return items.iter().map(|_| Outcome::refused(r.clone())).collect();
             }
         }
-        // BACKPRESSURE: while the kernel holds a full window of unflushed
-        // execution rows, new work waits for the flusher (nothing is dropped).
-        self.rows_room().await;
         // SYNCHRONOUS launch: resolve, gate and register EVERY item before the
         // first handler runs, so `ps` shows the whole batch rather than it
         // appearing one row at a time.
@@ -1462,8 +1459,7 @@ impl Kernel {
             // for that flush
             let (release, stored) = if self.flushing() && !flush_write() {
                 let (done, stored) = tokio::sync::oneshot::channel();
-                let since = tokio::time::Instant::now();
-                (Some(crate::rows::Release { exec: pid.get(), done, since }), Some(stored))
+                (Some(crate::rows::Release { exec: pid.get(), done }), Some(stored))
             } else {
                 self.release_settle(exec);
                 (None, None)
@@ -2027,23 +2023,6 @@ impl Kernel {
         self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
     }
 
-    /// Deliver `item` to `to`'s inbox `tx`. `from` is who sent it: `to` itself
-    /// delivering to its own inbox never waits (it goes to the overflow, see
-    /// [`crate::inbox::InboxSender::send_own`]); every other sender waits at the
-    /// bound.
-    pub(crate) async fn deliver_inbox(
-        tx: &crate::inbox::InboxSender,
-        to: &AgentId,
-        from: Option<&AgentId>,
-        item: crate::inbox::InboxItem,
-    ) {
-        if from == Some(to) {
-            tx.send_own(item).await;
-        } else {
-            tx.send(item).await;
-        }
-    }
-
     /// Python's `Agent._fanout` — the ONE place a payload reaches an inbox.
     ///
     /// The target's OWN inbox first (a reader that registered one sees what was
@@ -2089,7 +2068,7 @@ impl Kernel {
         if let Some(item) = mine(cut_for(&target.id)) {
             let tx = self.inboxes.get(&target.id).map(|e| e.clone());
             if let Some(tx) = tx {
-                Self::deliver_inbox(&tx, &target.id, sender, item).await;
+                tx.send(item);
             }
         }
         // the traffic events are built only when a tap would read them, the
@@ -2111,7 +2090,7 @@ impl Kernel {
             let wa = self.agents.get(w).map(|e| Arc::clone(&e));
             let item = if wa.is_some() { mine(cut_for(w)) } else { Some(public.clone()) };
             if let Some(item) = item {
-                Self::deliver_inbox(&tx, w, sender, item).await;
+                tx.send(item);
             }
             if let (Some(wa), Some(summary)) = (wa, &summary) {
                 self.publish_state_with_body(
@@ -2145,9 +2124,7 @@ impl Kernel {
             .then(|| summarize_payload(&item.payload, item.body.as_ref()));
         let own = self.inboxes.get(&target.id).map(|e| e.clone());
         if let Some(tx) = own {
-            // At the bound the delivery WAITS for the reader (backpressure):
-            // nothing is dropped.
-            Self::deliver_inbox(&tx, &target.id, sender, item.clone()).await;
+            tx.send(item.clone());
         }
         if let Some(summary) = &summary {
             self.publish_state_with_body(
@@ -2157,12 +2134,12 @@ impl Kernel {
         }
         let watchers = target.watchers();
         for w in watchers.iter() {
-            // the sender is taken out of the map first: a delivery may wait, and
-            // no map guard is held across it
+            // the sender is taken out of the map first: no map guard is held
+            // across the delivery
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
-            Self::deliver_inbox(&tx, w, sender, item.clone()).await;
+            tx.send(item.clone());
             let Some(summary) = &summary else {
                 continue;
             };

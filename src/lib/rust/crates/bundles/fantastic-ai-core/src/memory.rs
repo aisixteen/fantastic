@@ -522,7 +522,7 @@ pub async fn save_history(
         return Ok(Vec::new());
     }
     store_call(self_id, kernel, append_payload(&rows)).await?;
-    Ok(appended(self_id, kernel, rows).await)
+    Ok(appended(self_id, kernel, rows))
 }
 
 /// The rows of an append as the store takes them: an id minted where none is given,
@@ -589,7 +589,7 @@ pub(crate) fn append_payload(rows: &[Map<String, Value>]) -> Value {
 
 /// The store TOOK `rows`: each enters the head cache (once) and is announced to the
 /// agent's watchers. Their ids.
-pub(crate) async fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<String, Value>>) -> Vec<i64> {
+pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<String, Value>>) -> Vec<i64> {
     let ids: Vec<i64> = rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
@@ -615,7 +615,7 @@ pub(crate) async fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<
             }
         }
         if !kind_of(&stored).is_some_and(|k| BOOKKEEPING.contains(&k)) {
-            announce_row(self_id, kernel, &stored).await;
+            announce_row(self_id, kernel, &stored);
         }
     }
     ids
@@ -834,7 +834,7 @@ pub fn remove_watcher(self_id: &AgentId, kernel: &Kernel, watcher: &str) {
 
 /// Put the row event in every watcher's inbox: a content-free digest, plus the
 /// content for a `body:true` watcher. Python `_announce_row`.
-pub async fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
+pub fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
     let m = mem(kernel);
     let list = match m
         .watchers
@@ -868,7 +868,7 @@ pub async fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) 
         ev.insert("type".to_string(), Value::from("row"));
         ev.insert("source".to_string(), Value::from(self_id.0.clone()));
         ev.insert("row".to_string(), digest);
-        q.send(fantastic_kernel::inbox::InboxItem::text(Value::Object(ev))).await;
+        q.send(fantastic_kernel::inbox::InboxItem::text(Value::Object(ev)));
     }
     if !gone.is_empty() {
         let mut ws = m.watchers.lock().expect("watchers poisoned");

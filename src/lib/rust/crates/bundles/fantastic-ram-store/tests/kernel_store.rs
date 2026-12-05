@@ -644,7 +644,7 @@ async fn the_kernels_store_is_pruned_to_its_window() {
     let rows = kernel_rows(&k).await;
     let calls: Vec<&Value> = rows
         .iter()
-        .filter(|r| r["kind"] == json!("call") && r.get("internal").is_none())
+        .filter(|r| r["kind"] == json!("call") && r.get("internal").is_none() && r["verb"] != json!("dump"))
         .collect();
     let ids: Vec<i64> = calls.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(

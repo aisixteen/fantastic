@@ -522,8 +522,6 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
-    // a tiny inbox: the live view's watch holds the stream back under a slow reader
-    k.inbox_bound = 4;
     k.bundles.register("many.tools", Many);
     let k = Arc::new(k);
     let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);

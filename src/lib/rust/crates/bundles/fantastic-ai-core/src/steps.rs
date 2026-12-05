@@ -125,11 +125,7 @@ where
     let payload = crate::memory::append_payload(&rows);
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
     store(self_id, kernel, payload, None, rec, move |rec, r| async move {
-        let r = match r {
-            Ok(_) => Ok(crate::memory::appended(&me, &k, rows).await),
-            Err(e) => Err(e),
-        };
-        next(rec, r).await;
+        next(rec, r.map(|_| crate::memory::appended(&me, &k, rows))).await;
     })
     .await;
 }

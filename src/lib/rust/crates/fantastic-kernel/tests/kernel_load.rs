@@ -37,9 +37,9 @@
 //!
 //! NOTHING IS DROPPED, AND NOTHING GROWS WITH LENGTH. Every reader's inbox is
 //! counted on its own: each path must hand EXACTLY its share to every reader
-//! (a full inbox makes the sender wait, it never evicts). `call_reply` and
+//! (an inbox never makes the sender wait, and never evicts). `call_reply` and
 //! `watch_fanout` run again four times longer: their peak live heap must stay
-//! flat (the kernel holds a bounded window of rows and payloads, never the run).
+//! flat (the kernel holds the in-flight window of rows and payloads, never the run).
 //!
 //! It FAILS on a BUDGET: CPU per
 //! message, a rate, rows per message, a small ABSOLUTE total of heap kept per
@@ -47,8 +47,7 @@
 //! its inboxes drained; each path is warmed first at its in-flight window, so
 //! the maps it fills have their size), and the peak RSS growth over every path.
 //! The budgets are REGRESSION GUARDS set from the measure of the redesigned
-//! kernel (#851: compiled grants, ledger off the hot path, shared payloads,
-//! backpressure): about 1.5x its CPU per message and half its rate on the rig,
+//! kernel (#851: compiled grants, ledger off the hot path, shared payloads): about 1.5x its CPU per message and half its rate on the rig,
 //! which is shared and varies run to run. A needless loop, a repeated scan of
 //! agents or grants, an extra clone of a payload, lock contention or a timer
 //! shows up red.
@@ -101,19 +100,22 @@ const FLAT_SLACK: i64 = 4 * 1024 * 1024;
 /// 52 bytes per call on a 1x call path (20 000 calls). A smaller per-call leak
 /// passes this guard; the length runs' flat-peak check (a peak that grows with
 /// the run) is the other half. A path's readers may add their queues' capacity
-/// on top (bounded by the inbox bound, see [`queue_room`]).
+/// on top (see [`queue_room`]).
 const MEM_KEPT: i64 = 1024 * 1024;
 
-/// What the queues of `readers` inboxes may keep once grown to their bound: a
-/// full inbox holds its sender, so a reader that fell behind has a queue at the
-/// bound, and its capacity stays. Bounded per reader, whatever the run length.
+/// Items per reader that a queue's grown capacity may keep (the allowance the
+/// budget always had; the queue itself is unbounded).
+const QUEUE_ROOM_ITEMS: usize = 256;
+
+/// What the queues of `readers` inboxes may keep once grown: a reader that fell
+/// behind has a grown queue, and its capacity stays.
 fn queue_room(readers: usize) -> i64 {
-    (readers * fantastic_kernel::DEFAULT_INBOX_BOUND * std::mem::size_of::<fantastic_kernel::inbox::InboxItem>()) as i64
+    (readers * QUEUE_ROOM_ITEMS * std::mem::size_of::<fantastic_kernel::inbox::InboxItem>()) as i64
 }
 
 /// Peak RSS growth over every path, in all: the in-flight windows (a few
 /// thousand calls, their payloads and futures, 500 agents' calls at once) and
-/// the bounded window of unflushed rows. Set from the measure of the
+/// the window of unflushed rows. Set from the measure of the
 /// redesigned kernel (#851: 106–120 MiB, the allocator's arenas included) as a
 /// guard: a backlog that grows with the run (hundreds of MiB) is far over it.
 const PEAK_GROWTH: i64 = 192 * 1024 * 1024;
@@ -1112,7 +1114,7 @@ fn kernel_message_io_stays_within_budget() {
                 out.push(finish($name, &f.k, p, msgs, r.delivered, r.expected, (warm.delivered, warm.expected), r.owed.len(), wrong, $budget));
             }};
         }
-        // at least past the window of unflushed rows the kernel holds (8192 rows, 3
+        // at least past the window of unflushed rows the kernel holds (the rows of a flush window, 3
         // per call), so a debug build's 1x run fills it as its length run does and
         // the two peaks compare like with like
         let n_call = f.n(20_000).max(4_000);

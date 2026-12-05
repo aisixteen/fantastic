@@ -435,7 +435,7 @@ impl PeerLink {
     /// its agent `src` that this host watches — into the host's watchers of
     /// `<guid>|<src>`. A page's events, or one before hello, are dropped. The
     /// body (a binary frame) rides at its path inside `payload`.
-    pub(super) async fn event(
+    pub(super) fn event(
         &self,
         kernel: &Kernel,
         frame: &Value,
@@ -453,7 +453,7 @@ impl PeerLink {
             if let Some(m) = p.get("secret") {
                 reply["secret"] = m.clone();
             }
-            self.answer(kernel, &reply, body).await;
+            self.answer(kernel, &reply, body);
             return;
         }
         let Some((guid, _)) = &self.pinned else {
@@ -473,16 +473,14 @@ impl PeerLink {
             Some(b) => fantastic_kernel::inbox::InboxItem::binary(payload.clone(), b),
             None => fantastic_kernel::inbox::InboxItem::text(payload.clone()),
         };
-        // the leg's own read loop: its own inbox (it may watch) never makes it wait
-        let leg = self.leg.as_deref().map(AgentId::from);
-        kernel.peer_event(guid, src, &item, leg.as_ref()).await;
+        kernel.peer_event(guid, src, &item);
     }
 
     /// An inbound `{type:"error", src, …refusal}` from a kernel's leg: it refused
     /// the host's `watch` of its agent `src` (a call's answer carries an `id` and
     /// no `src`). The refusal reaches the host's watchers of `<guid>|<src>` as the
     /// frame's own keys, and the watch is forgotten.
-    async fn refused_watch(&self, kernel: &Kernel, frame: &Value) -> bool {
+    fn refused_watch(&self, kernel: &Kernel, frame: &Value) -> bool {
         if self.leg.is_none() || frame.get("type").and_then(Value::as_str) != Some("error") {
             return false;
         }
@@ -500,14 +498,11 @@ impl PeerLink {
         if let Some(m) = refusal.as_object_mut() {
             m.remove("id");
         }
-        let leg = self.leg.as_deref().map(AgentId::from);
         kernel.peer_watch_refused(
             guid,
             src,
             &fantastic_kernel::inbox::InboxItem::text(refusal),
-            leg.as_ref(),
-        )
-        .await;
+        );
         true
     }
 
@@ -519,13 +514,13 @@ impl PeerLink {
     /// `body` is the frame's raw body at its envelope path (`["data", …]`): the
     /// reply holds it at the rest of that path — under `result` when `data` was
     /// not an object and got wrapped, as python's dict holds it.
-    pub(super) async fn answer(
+    pub(super) fn answer(
         &self,
         kernel: &Kernel,
         frame: &Value,
         body: Option<fantastic_kernel::Blob>,
     ) {
-        if self.refused_watch(kernel, frame).await {
+        if self.refused_watch(kernel, frame) {
             return;
         }
         let Some(fid) = frame.get("id").and_then(Value::as_str) else {

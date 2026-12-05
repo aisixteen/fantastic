@@ -461,7 +461,7 @@ fn rewatch(
                 if crate::exposed(&allow, &rel) {
                     k.emit(&me, json!({"type": "changed", "path": rel, "kind": kind}))
                         .await;
-                    relay_to_views(&k, &me, &holders, &rel, kind).await;
+                    relay_to_views(&k, &me, &holders, &rel, kind);
                 }
             }
             if closed {
@@ -475,7 +475,7 @@ fn rewatch(
 /// python `tools._relay_to_views`: push one change to each VIEW caller whose watch
 /// covers it, and only where its scope on this bridge admits it (its own `path`). The kernel's own watch would mirror every change to a watcher, so a view is
 /// never a kernel watcher of its bridge.
-pub(crate) async fn relay_to_views(
+pub(crate) fn relay_to_views(
     kernel: &Arc<Kernel>,
     bridge: &AgentId,
     holders: &BTreeMap<String, BTreeSet<String>>,
@@ -491,7 +491,7 @@ pub(crate) async fn relay_to_views(
             let caller = AgentId::from(caller.as_str());
             if let Some((scope_kind, own)) = views::caller_scope(kernel, &bridge.0, Some(&caller)) {
                 if views::inside(&scope_kind, &own, rel) {
-                    views::deliver(kernel, &caller.0, ev.clone()).await;
+                    views::deliver(kernel, &caller.0, ev.clone());
                 }
             }
         }

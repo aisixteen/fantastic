@@ -367,6 +367,10 @@ pub(crate) fn make_client_id() -> String {
     format!("_ws_{hex}")
 }
 
+/// Frames the outbound queue of one socket holds before its writers wait for the
+/// socket (the wire's own flow control, not a delivery path of the kernel).
+const OUT_QUEUE: usize = 256;
+
 /// WebSocket proxy loop.
 ///
 /// `host_agent_id` is the URL the browser connected to
@@ -384,10 +388,9 @@ pub(crate) async fn ws_loop(
 
     let (mut sink, mut stream) = socket.split();
 
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Out>(state.kernel.inbox_bound);
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Out>(OUT_QUEUE);
     // Hook the synthetic client inbox into the kernel. THE READER REGISTERS
-    // FIRST, and the queue drops the OLDEST at the bound — a browser that
-    // stalls catches up on the freshest frames rather than freezing on stale.
+    // FIRST; its queue is unbounded, so a delivery never waits for the browser.
     //
     // ONE OUTBOUND ORDER, PYTHON'S. Both python and rust fan a payload into this
     // client's queue BEFORE the target's handler runs, so at the moment a reply
@@ -637,10 +640,10 @@ pub(crate) async fn ws_loop(
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
             // An answer to one of the host's calls INTO the page — never gated:
             // it only settles a call this leg itself sent.
-            "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body).await,
+            "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
             // An event a kernel's leg streams for an agent the host watches —
             // never gated: it only answers a watch this leg itself sent.
-            "event" => peer.event(&kernel, &frame, inbound.body).await,
+            "event" => peer.event(&kernel, &frame, inbound.body),
             "emit" => {
                 if !matches!(gate_leg(&kernel, &leg, "emit", &env), Decision::Allow) {
                     continue;

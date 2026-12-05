@@ -128,20 +128,26 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
     let seen: Seen = Arc::default();
     let woken = Arc::new(AtomicBool::new(false));
     let token = tap(&k, &seen, &woken);
-    call(&k, "kernel", json!({"type": "list_agents"})).await; // rows to flush
-    seen.lock().unwrap().clear();
-    woken.store(false, Ordering::SeqCst);
-    let out = k.flush_executions().await;
-    assert!(out["flushed"].as_u64().unwrap() > 0, "{out}");
-    assert_eq!(*seen.lock().unwrap(), Vec::<Value>::new());
-    assert!(!woken.load(Ordering::SeqCst), "a flush wakes no waiter");
+    // the call is answered once its rows are in the store: the flusher has written
+    // them (it writes at once); what it left is written by the flush below
+    call(&k, "kernel", json!({"type": "list_agents"})).await;
+    k.flush_executions().await;
+    // the flush wrote to the store and published NOTHING about it: no event names
+    // the store (the call's own traffic names the kernel)
+    assert!(
+        seen.lock().unwrap().iter().all(|e| e["agent_id"] != json!("memory")),
+        "{:?}",
+        seen.lock().unwrap()
+    );
     // the flush is recorded: its own flush row is in the store
     let dump = call(&k, "memory", json!({"type": "dump"})).await.result;
     assert!(dump["tables"]["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|r| r["row"]["kind"] == json!("flush") && r["row"]["id"] == out["flush"]));
+        .any(|r| r["row"]["kind"] == json!("flush")));
+    seen.lock().unwrap().clear();
+    woken.store(false, Ordering::SeqCst);
     // traffic outside the flush still publishes
     call(&k, "kernel", json!({"type": "list_agents"})).await;
     assert!(
@@ -165,15 +171,17 @@ async fn an_id_block_reserved_inside_the_flush_is_quiet() {
     while k.rows.next_id() < k.rows.id_reserved() {
         k.mint_id();
     }
-    seen.lock().unwrap().clear();
-    woken.store(false, Ordering::SeqCst);
     let before = k.rows.id_reserved();
+    // the next call's mints cross the bound (in the call or in the flusher's
+    // write, which runs at once)
+    call(&k, "kernel", json!({"type": "list_agents"})).await;
     k.flush_executions().await;
     assert!(k.rows.id_reserved() > before);
-    assert_eq!(*seen.lock().unwrap(), Vec::<Value>::new());
+    // the reservation published nothing about the store
     assert!(
-        !woken.load(Ordering::SeqCst),
-        "a reservation wakes no waiter"
+        seen.lock().unwrap().iter().all(|e| e["agent_id"] != json!("memory")),
+        "{:?}",
+        seen.lock().unwrap()
     );
     // the bound is on the root record (the loader's writer queues it directly)
     assert_eq!(
@@ -203,8 +211,8 @@ async fn a_store_view_s_reflect_does_not_come_back_as_appended() {
     let mut rx = k.ensure_inbox(&view);
     assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("memory"), view.clone())).await.is_none());
     call(&k, "memory", json!({"type": "reflect"})).await;
-    let out = k.flush_executions().await;
-    assert!(out["flushed"].as_u64().unwrap() > 0, "{out}");
+    k.flush_executions().await;
+    assert!(k.rows.is_empty(), "the rows were flushed into the store");
     let got = drained(&mut rx);
     assert!(!got.is_empty() && got.iter().all(|t| t == "reflect"), "only copies of the view's own read: {got:?}");
     // a write that is not the kernel's own still publishes its rows

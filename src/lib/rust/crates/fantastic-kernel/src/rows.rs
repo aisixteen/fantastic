@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::agent::AgentId;
 
@@ -258,8 +258,6 @@ pub(crate) struct Release {
     pub(crate) exec: i64,
     /// Told when the store accepted the rows.
     pub(crate) done: oneshot::Sender<()>,
-    /// When the settle began to wait — the commit window counts from the oldest.
-    pub(crate) since: tokio::time::Instant,
 }
 
 struct Inner {
@@ -282,8 +280,6 @@ struct Inner {
 /// atomic step — python gets that from the GIL.
 pub struct RowStore {
     inner: Mutex<Inner>,
-    /// Rows left RAM: producers waiting for room ([`Self::room`]) look again.
-    freed: Notify,
 }
 
 impl Default for RowStore {
@@ -305,7 +301,6 @@ impl RowStore {
                 stopped: false,
                 tails: Vec::new(),
             }),
-            freed: Notify::new(),
         }
     }
 
@@ -356,16 +351,14 @@ impl RowStore {
     /// Append one execution row; `id` is a pre-minted id for a typed row (an open
     /// row carries its own in its map). `release`: the settle that waits for this
     /// row to be accepted by the store, registered under the same lock, so no
-    /// flush can take the row without it. Returns `(id, new_bound, held, first)`:
-    /// `held` is how many rows RAM holds now, `first` that `release` is the only
-    /// settle waiting (a commit window starts).
+    /// flush can take the row without it. Returns `(id, new_bound)`.
     pub(crate) fn put_exec(
         &self,
         agent: &AgentId,
         id: Option<i64>,
         row: ExecRow,
         release: Option<Release>,
-    ) -> Result<(i64, Option<i64>, usize, bool), String> {
+    ) -> Result<(i64, Option<i64>), String> {
         let given = id.map(Value::from).or_else(|| row.given_id());
         let held = Held {
             row,
@@ -400,14 +393,12 @@ impl RowStore {
             inner.tails.retain(|tx| tx.send((rid, rendered.clone())).is_ok());
         }
         inner.rows.insert(rid, held);
-        let mut first = false;
         // after the stop a release is dropped here, under the lock the stop
         // drains `waiting` under: its settle is abandoned like the ones drained
         if let Some(r) = release.filter(|_| !inner.stopped) {
             inner.waiting.insert(rid, r);
-            first = inner.waiting.len() == 1;
         }
-        Ok((rid, bound, inner.rows.len(), first))
+        Ok((rid, bound))
     }
 
     /// One row by id.
@@ -449,7 +440,7 @@ impl RowStore {
     }
 
     /// Drop the rows of `ids` (ascending; the store accepted them), under one
-    /// lock, and wake the producers waiting for room. Hands back the settles that
+    /// lock. Hands back the settles that
     /// waited for these rows, in settle-row id order.
     pub(crate) fn remove_many(&self, ids: &[i64]) -> Vec<Release> {
         let mut released = Vec::new();
@@ -462,41 +453,13 @@ impl RowStore {
                 }
             }
         }
-        self.freed.notify_waiters();
         released
-    }
-
-    /// When the oldest settle still waiting for the store began to wait.
-    pub(crate) fn oldest_wait(&self) -> Option<tokio::time::Instant> {
-        // settle rows are minted as they are put: the first waits longest
-        self.lock().waiting.values().next().map(|r| r.since)
     }
 
     /// How many settles wait for the store.
     #[must_use]
     pub fn waiting(&self) -> usize {
         self.lock().waiting.len()
-    }
-
-    /// Wait until RAM holds fewer than `cap` rows, while `flushing` says a
-    /// flusher runs to make room. `full` is told each time the wait finds the
-    /// table full (the flusher's cue to write now).
-    pub(crate) async fn room(&self, cap: usize, full: &Notify, flushing: impl Fn() -> bool) {
-        loop {
-            let freed = self.freed.notified();
-            tokio::pin!(freed);
-            freed.as_mut().enable();
-            if self.len() < cap || !flushing() {
-                return;
-            }
-            full.notify_one();
-            freed.await;
-        }
-    }
-
-    /// Wake every producer waiting for room, to look again (the flusher stopped).
-    pub(crate) fn release_waiters(&self) {
-        self.freed.notify_waiters();
     }
 
     /// THE FLUSHER STOPPED FOR GOOD: every settle still waiting for the store is

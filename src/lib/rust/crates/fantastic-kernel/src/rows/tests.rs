@@ -266,21 +266,6 @@ fn an_open_row_renders_as_put_made_it() {
     assert_eq!(dumps(&s.get_one(pre).unwrap()), dumps(&want));
 }
 
-#[tokio::test]
-async fn a_producer_waits_for_room_until_rows_leave() {
-    let s = std::sync::Arc::new(RowStore::new());
-    let full = std::sync::Arc::new(Notify::new());
-    let a = s.put(&aid("ai"), row("call")).unwrap().0;
-    s.put(&aid("ai"), row("call")).unwrap();
-    let (s2, f2) = (std::sync::Arc::clone(&s), std::sync::Arc::clone(&full));
-    let waiting = tokio::spawn(async move { s2.room(2, &f2, || true).await });
-    // the wait tells the flusher the table is full
-    tokio::time::timeout(std::time::Duration::from_secs(5), full.notified()).await.expect("told");
-    assert!(!waiting.is_finished());
-    s.remove_many(&[a]);
-    tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("room").unwrap();
-}
-
 /// #851: a settle waiting for the store is handed back by the flush that wrote
 /// its row — in settle-row id order — and only by it.
 #[test]
@@ -290,17 +275,14 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     let mut ids = Vec::new();
     for exec in [7, 3, 9] {
         let (done, stored) = tokio::sync::oneshot::channel();
-        let since = tokio::time::Instant::now();
-        let (id, _, _, first) = s
-            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, done, since }))
+        let (id, _) = s
+            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, done }))
             .unwrap();
-        assert_eq!(first, ids.is_empty(), "only the first waiter starts a window");
         ids.push(id);
         rx.push(stored);
     }
     let other = s.put(&aid("t"), row("call")).unwrap().0;
     assert_eq!(s.waiting(), 3);
-    assert!(s.oldest_wait().is_some());
     // a flush of rows that hold no waiter releases nothing
     assert!(s.remove_many(&[other]).is_empty());
     let released = s.remove_many(&[ids[0], ids[2]]);
@@ -309,5 +291,4 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     let released = s.remove_many(&[ids[1]]);
     assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![3]);
     assert_eq!(s.waiting(), 0);
-    assert!(s.oldest_wait().is_none());
 }

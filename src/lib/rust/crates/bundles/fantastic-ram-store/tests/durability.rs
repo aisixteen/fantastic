@@ -233,6 +233,16 @@ async fn until(ev: &Notify, what: &str, cond: impl Fn() -> bool) {
     }
 }
 
+/// [`until`] for a state that has no event of its own: yields to the other tasks
+/// between looks, ended by the guard.
+async fn until_polled(what: &str, cond: impl Fn() -> bool) {
+    let guard = Instant::now() + GUARD;
+    while !cond() {
+        assert!(Instant::now() < guard, "timed out waiting for: {what}");
+        tokio::task::yield_now().await;
+    }
+}
+
 struct World {
     k: Arc<Kernel>,
     gate: Arc<Gate>,
@@ -370,6 +380,9 @@ async fn a_crash_before_the_store_took_the_settle_told_nobody_and_cuts_the_call(
     assert_eq!(w.k.rows.waiting(), 1, "the settle waits for the store");
 
     let w2 = restart(&w, tmp.path()).await;
+    // the cut call's settle is sealed until the store took it: the flush (behind
+    // any write in flight) is the point where it is seen
+    w2.k.flush_executions().await;
     let ledger = op(&w2.k, "kernel", json!({"type": "ledger", "limit": 1000})).await.result;
     let cut = ledger["executions"]
         .as_array()
@@ -415,8 +428,9 @@ async fn a_named_resend_of_a_sealed_execution_joins_and_is_told_at_the_release()
     let w = world(tmp.path(), true).await;
     w.gate.hold.store(true, Ordering::SeqCst);
     let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")]).await[0];
-    until(&w.gate.ev, "the settle row offered to the store", || offered_settle(&w.gate, pid)).await;
-    assert!(w.k.ledger.is_done(pid), "sealed");
+    // the first batch (the call row) is parked in the store; the settle follows in
+    // the next, and the execution is sealed: it has its outcome, not yet seen
+    until_polled("the execution sealed", || w.k.ledger.is_done(pid)).await;
     let joined = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")]).await;
     assert_eq!(joined, vec![pid], "the re-send joins the sealed execution");
     assert_eq!(replies(&w), vec![], "nothing is told before the store took the rows");
@@ -454,13 +468,14 @@ async fn a_refused_write_keeps_the_settle_waiting_until_the_store_accepts() {
     assert_eq!(w.k.rows.waiting(), 0);
 }
 
-/// U11: the commit window GROUPS settles (many calls, few writes) and bounds a
-/// lone call's latency well under the idle debounce. The ORDER of what reaches
+/// U11: ONE write is in flight and what arrives meanwhile goes in the next, so a
+/// burst is GROUPED (fewer writes than calls) and a lone call waits for no timer.
+/// The ORDER of what reaches
 /// the store holds too: within a write, ids ascend; a call row is written in the
 /// same or an earlier write than its settle row, and a settle row in the same or
 /// an earlier write than its `delivered` row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_commit_window_groups_settles_and_keeps_the_row_order() {
+async fn the_flusher_groups_what_arrives_during_a_write_and_keeps_the_row_order() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
     w.k.flush_executions().await;
@@ -469,15 +484,15 @@ async fn the_commit_window_groups_settles_and_keeps_the_row_order() {
     let pids = send_as_a(&w.k, (0..n).map(|_| Item::new("b", json!({"type": "ping"}))).collect()).await;
     until(&w.agents.ev, "every reply", || replies(&w).len() == n).await;
     let writes = w.gate.accepted().len() - before;
-    assert!(writes <= n / 50, "{n} calls took {writes} writes");
+    assert!(writes < n / 4, "{n} calls took {writes} writes");
     assert!(replies(&w).iter().all(|(_, stored)| *stored));
 
-    // a lone call: released within the window plus one write
+    // a lone call: released after one write
     let t = Instant::now();
     send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"}))]).await;
     until(&w.agents.ev, "the lone reply", || replies(&w).len() == n + 1).await;
     let took = t.elapsed();
-    assert!(took < Duration::from_millis(100), "a lone call waited {took:?} (the idle debounce is 150 ms)");
+    assert!(took < Duration::from_millis(100), "a lone call waited {took:?} (no timer is on its way)");
 
     w.k.flush_executions().await;
     let batches = w.gate.accepted();

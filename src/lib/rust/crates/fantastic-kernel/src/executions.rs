@@ -26,27 +26,12 @@ use crate::outcome::{Item, Outcome, Status};
 use crate::rows::{ExecRow, Row};
 use crate::tasks::TaskId;
 
-/// Seconds of quiet before a batch is written — python `FLUSH_DEBOUNCE`.
-const FLUSH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
-
-/// THE COMMIT WINDOW: a settle waiting for the store ([`crate::rows::Release`])
-/// is written at most this long after the oldest one began to wait. One flush
-/// takes every settle of the window (group commit): its rows, one `append`.
-pub(crate) const COMMIT_WINDOW: std::time::Duration = std::time::Duration::from_millis(5);
+/// How long a REFUSED batch waits before the flusher tries it again: a retry
+/// backoff on a failing store, never a delay of a write that would succeed.
+const RETRY_AFTER_REFUSAL: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Rows one flush writes at most: a batch is bounded, whatever is held.
 pub(crate) const COMMIT_ROWS: usize = 4096;
-
-/// Rows RAM may hold before a new call WAITS for the flusher to make room
-/// (backpressure): what the kernel holds stays bounded however long the load
-/// lasts, and no row is ever dropped.
-///
-/// A SOFT BOUND: a batch checks for room once, before it launches, and takes
-/// none in advance, so batches starting together all pass and then put their
-/// rows (call, settle, delivered: about 3 per item). RAM may hold up to about
-/// `HELD_ROWS + 3 × concurrent starters × batch size` — bounded by the
-/// concurrency, never by how long the load runs.
-pub(crate) const HELD_ROWS: usize = 2 * COMMIT_ROWS;
 
 /// Rows per store page when the kernel reads its own key back.
 const READ_PAGE: i64 = 1000;
@@ -112,10 +97,6 @@ pub struct ExecState {
     inner: std::sync::Mutex<Inner>,
     /// A row was put.
     wake: tokio::sync::Notify,
-    /// A full batch is held, or a producer waits for room: flush now.
-    full: tokio::sync::Notify,
-    /// A settle began to wait for the store: the commit window starts.
-    commit: tokio::sync::Notify,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -124,8 +105,6 @@ impl Default for ExecState {
         Self {
             inner: std::sync::Mutex::new(Inner::default()),
             wake: tokio::sync::Notify::new(),
-            full: tokio::sync::Notify::new(),
-            commit: tokio::sync::Notify::new(),
             lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -195,8 +174,7 @@ impl Kernel {
     }
 
     /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits:
-    /// the producers that wait for room are new calls ([`Self::rows_room`]), so a
-    /// call already running always settles. `release`: the settle waiting for
+    /// the queue is unbounded. `release`: the settle waiting for
     /// this row to reach the store (its commit window starts now).
     pub(crate) fn rows_put_exec(
         &self,
@@ -207,15 +185,9 @@ impl Kernel {
     ) -> Result<i64, String> {
         // the row event is built only when a tap would read it
         let digest = self.state_wanted().then(|| row.digest());
-        let (rid, bound, held, first) = self.rows.put_exec(agent, id, row, release)?;
+        let (rid, bound) = self.rows.put_exec(agent, id, row, release)?;
         self.persist_bound(bound);
         self.exec.wake.notify_one();
-        if first {
-            self.exec.commit.notify_one();
-        }
-        if held >= COMMIT_ROWS {
-            self.exec.full.notify_one();
-        }
         if let Some(mut digest) = digest {
             digest.insert("id".into(), Value::from(rid));
             let mut ev = Map::new();
@@ -235,18 +207,6 @@ impl Kernel {
                 j(Outcome::clone(&out));
             }
         }
-    }
-
-    /// BACKPRESSURE ON NEW WORK: while RAM holds [`HELD_ROWS`] unflushed rows, a
-    /// new call waits here until the flusher has made room. Only while the
-    /// flusher runs, and never inside the kernel's own flush (its store write).
-    pub(crate) async fn rows_room(&self) {
-        if crate::send::flush_write() {
-            return;
-        }
-        self.rows
-            .room(HELD_ROWS, &self.exec.full, || self.flushing())
-            .await;
     }
 
     /// Does the flusher run — started, and not yet stopped? Only then can a
@@ -448,34 +408,33 @@ impl Kernel {
         json!({"started": true, "store": store.id.0, "booted": booted})
     }
 
-    /// The flush loop: wake on a new row, let a burst settle — cut short when a
-    /// full batch is held or a call waits for room, and to the COMMIT WINDOW when
-    /// a settle waits for the store — then write what is held, in bounded
-    /// batches. A refused write is retried after the debounce while rows are
-    /// held: they never leave RAM unwritten, and the settles waiting for them
-    /// keep waiting.
+    /// The flush loop: wake on a new row and write what is held, at once, in
+    /// bounded batches. ONE write is in flight; rows put meanwhile (their wake is
+    /// kept) go in the next batch, which starts the moment this one ends. No timer
+    /// is on the way of a write that succeeds, and no producer ever waits: the
+    /// queue is unbounded. A refused write is retried after
+    /// [`RETRY_AFTER_REFUSAL`] while rows are held: they never leave RAM unwritten,
+    /// and the settles waiting for them keep waiting.
     ///
     /// A REFUSAL STALLS, said once per episode: the first refused write is
-    /// logged as a stall (the settles waiting for its rows, and through
-    /// [`HELD_ROWS`] every new call, wait), the retries are silent, and the write
-    /// that lands again says how long the stall lasted.
+    /// logged as a stall (the settles waiting for its rows wait; no producer
+    /// does), the retries are silent, and the write that lands again says how
+    /// long the stall lasted.
     async fn flusher(self: Arc<Self>) {
         let mut stalled: Option<(tokio::time::Instant, u64)> = None;
         loop {
             self.exec.wake.notified().await;
             loop {
                 if stalled.is_some() {
-                    tokio::time::sleep(FLUSH_DEBOUNCE).await;
-                } else {
-                    self.gather().await;
+                    tokio::time::sleep(RETRY_AFTER_REFUSAL).await;
                 }
                 let out = self.flush_held().await;
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         eprintln!(
-                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them and new calls wait, retried every {} ms",
+                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them wait, retried every {} ms",
                             self.store_id().map_or_else(String::new, |s| py_repr(&s.0)),
-                            FLUSH_DEBOUNCE.as_millis(),
+                            RETRY_AFTER_REFUSAL.as_millis(),
                         );
                         stalled = Some((tokio::time::Instant::now(), 1));
                     }
@@ -493,35 +452,6 @@ impl Kernel {
                 if stalled.is_none() || self.rows.is_empty() {
                     break;
                 }
-            }
-        }
-    }
-
-    /// Wait until what is held is due: [`FLUSH_DEBOUNCE`] after the wake, or
-    /// [`COMMIT_WINDOW`] after the oldest settle waiting for the store began to
-    /// wait, or at once when a full batch is held or a call waits for room.
-    async fn gather(&self) {
-        let debounce = tokio::time::Instant::now() + FLUSH_DEBOUNCE;
-        loop {
-            if self.rows.len() >= COMMIT_ROWS {
-                return;
-            }
-            // registered before the waiting set is read: a settle that begins to
-            // wait after the read wakes this
-            let commit = self.exec.commit.notified();
-            tokio::pin!(commit);
-            commit.as_mut().enable();
-            let due = self
-                .rows
-                .oldest_wait()
-                .map_or(debounce, |t| (t + COMMIT_WINDOW).min(debounce));
-            if due <= tokio::time::Instant::now() {
-                return;
-            }
-            tokio::select! {
-                () = tokio::time::sleep_until(due) => return,
-                () = self.exec.full.notified() => return,
-                () = &mut commit => {}
             }
         }
     }
@@ -1231,8 +1161,6 @@ impl Kernel {
                 "  [kernel] {gone} settle(s) never reached the store before the stop: abandoned (a restart cuts them)"
             );
         }
-        // a call waiting for room waits no longer: nothing will make it
-        self.rows.release_waiters();
     }
 }
 
