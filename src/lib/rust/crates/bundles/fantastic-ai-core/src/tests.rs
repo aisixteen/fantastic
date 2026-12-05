@@ -4321,7 +4321,7 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_cli_caller_round_trips_through_the_cli_agent() {
     /// Stands in for the real `cli` bundle: records what it was handed.
-    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>);
+    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>, Arc<tokio::sync::Notify>);
     /// The one verb the cli sink answers: a streamed token, with where it came from.
     #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     struct Token {
@@ -4363,6 +4363,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
                     .lock()
                     .expect("sink poisoned")
                     .push(serde_json::to_value(&t).expect("a token"));
+                self.1.notify_waiters();
             }
             Ok(None)
         }
@@ -4370,7 +4371,8 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
 
     let tmp = TempDir::new().unwrap();
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = CliSink(Arc::clone(&seen));
+    let sink_noted = Arc::new(tokio::sync::Notify::new());
+    let sink = CliSink(Arc::clone(&seen), Arc::clone(&sink_noted));
     let kernel = base_kernel(&tmp, move |k| k.bundles.register("cli.sink", sink)).await;
     let backend_id = id_for(&tmp, "evt_cli");
     let file_id = format!("ff_{backend_id}");
@@ -4397,12 +4399,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
     )
     .await;
     // the event is a call to the `cli` agent (#795): it lands once that call ran
-    for _ in 0..250 {
-        if !seen.lock().expect("sink poisoned").is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the event", &sink_noted, || !seen.lock().expect("sink poisoned").is_empty()).await;
     let handed = seen.lock().expect("sink poisoned").clone();
     assert_eq!(handed.len(), 1, "the cli handler must run: {handed:?}");
     assert_eq!(handed[0]["client_id"], json!("cli"));
@@ -4438,12 +4435,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
         seen.lock().expect("sink poisoned").len() < 6,
         "the run waited for the terminal to print"
     );
-    for _ in 0..250 {
-        if seen.lock().expect("sink poisoned").len() == 6 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the run", &sink_noted, || seen.lock().expect("sink poisoned").len() == 6).await;
     let order: Vec<Value> = seen.lock().expect("sink poisoned")[1..].iter().map(|t| t["n"].clone()).collect();
     assert_eq!(order, (0..5u64).map(|n| json!(n)).collect::<Vec<_>>(), "the terminal's feed is out of order");
 }
