@@ -31,7 +31,7 @@ by default, open consciously (the denial is the locked door, not a bug).
 
 ### 2.1 The `io_bridge` base — a pure shared library (NOT an agent)
 
-`python/bundled_agents/io/io_bridge/` — `fantastic-io-bridge`, deps `[]`, **no entry
+`bundled_agents/io/io_bridge/` — `fantastic-io-bridge`, deps `[]`, **no entry
 point, never instantiated**. The merge of the former `io_core` (channel model + rule
 registries) and `bridge_core` (transport-agnostic engine) into ONE shared library
 that every derivation IMPORTS. (An earlier iteration registered it as a reflectable
@@ -169,7 +169,7 @@ denial's `hint` carries the inline open recipe.
 
 ### 2.7 main.py — the `_build_kernel` seam
 
-`python/main.py` stays single-kernel. The structural change is a carved seam:
+`main.py` stays single-kernel. The structural change is a carved seam:
 `_build_kernel(root_dir=Path('.fantastic')) -> Kernel` constructs + hydrates ONE
 kernel. `main_dispatch` calls it once today; a future kernel-LIST launcher would call
 it per root and bridge the kernels IN-PROCESS via io_bridge's now-first-class memory
@@ -202,16 +202,16 @@ two-tree federation, and the plain WS bridge matrix):
 - **The 6 verbs**: `reflect`, `boot` (idempotent), `reconnect`, `forward`,
   `watch_remote`, `unwatch_remote` — same signatures across all runtimes.
 - **Auth-denial wire shape**: `{error, reason:"unauthorized"}` (+ optional
-  `hint`/`see`). The only intra-Python change is the `see` value `io_core` →
+  `hint`/`see`). The only intra-kernel change is the `see` value `io_core` →
   `io_bridge` (rust mirrors on port; the cross-runtime matrix asserts only
   `reason:"unauthorized"`).
-- **Record field rename — `file_agent_id` → `file_bridge_id`** (python + ts done
+- **Record field rename — `file_agent_id` → `file_bridge_id`** (ts done
   2026-06-11; **the rust port must mirror**, #524/#525). The meta field a bundle
   (yaml_state / scheduler / ai backends) persists THROUGH — renamed after the
   `file` → `file_bridge` bundle rename. Same with the persistence-sidecar PATHS: now
   **store-relative** (`agents/<id>/…`, not `.fantastic/agents/<id>/…`), so wired to the
   one `.fantastic` store the sidecar lands next to its `agent.json` (no `.fantastic/.fantastic/…`).
-- **Reflect self-describes the IO landscape** (python done; ports mirror): each distilled
+- **Reflect self-describes the IO landscape** (done; ports mirror): each distilled
   **tree node** carries its wiring/posture meta (`ingress_rule`/`egress_rule`/`auth` —
   absent on an io leg ⇒ sealed-by-default; `root`; `file_bridge_id`); the **root** reflect
   adds `persistence: {provider:<id>|null}` (which file_bridge the loader persists through),
@@ -261,10 +261,10 @@ this doc's current-state critical path.
 
 ## 5. Key paths
 
-- Base: `python/bundled_agents/io/io_bridge/src/io_bridge/`
+- Base: `bundled_agents/io/io_bridge/src/io_bridge/`
   (`tools.py`, `_engine.py`, `_transport.py`, `_memory.py`, `channel.py`, `_base.py`,
   `ingress_rules/`, `egress_rules/`, `readme.md`).
-- Derivations: `python/bundled_agents/io/{ws_bridge,relay_connector}/`,
-  `python/bundled_agents/web/{web_ws,web_rest}/`.
-- Render-only host (unchanged): `python/bundled_agents/web/host/`.
-- Boot seam: `python/main.py` (`_build_kernel`).
+- Derivations: `bundled_agents/io/{ws_bridge,relay_connector}/`,
+  `bundled_agents/web/{web_ws,web_rest}/`.
+- Render-only host (unchanged): `bundled_agents/web/host/`.
+- Boot seam: `main.py` (`_build_kernel`).

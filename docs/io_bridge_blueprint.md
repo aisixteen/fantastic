@@ -10,11 +10,11 @@ This document is the build blueprint for collapsing the Fantastic kernel IO laye
 
 ## 1. CURRENT MAP — the IO surface today
 
-The IO layer is four cooperating Python packages plus the boot path. Three of the four are *almost* the target already; the collapse is mostly formalization plus one real refactor (the credential extractor) plus one real fix (keystone reachability).
+The IO layer is four cooperating packages plus the boot path. Three of the four are *almost* the target already; the collapse is mostly formalization plus one real refactor (the credential extractor) plus one real fix (keystone reachability).
 
 ### 1.1 io_core — the auth/channel library (entry-point-LESS)
 
-`python/bundled_agents/io_core/` — `fantastic-io-core`, **zero runtime deps, NO `[project.entry-points."fantastic.bundles"]`** (verified). The shared substrate both the bridge family and the web faces lean on.
+`bundled_agents/io_core/` — `fantastic-io-core`, **zero runtime deps, NO `[project.entry-points."fantastic.bundles"]`** (verified). The shared substrate both the bridge family and the web faces lean on.
 
 - `src/io_core/_base.py` — the decision surface. `Action(kind, target, verb, payload, token)` (kind ∈ `call`(gated)/`watch`/`state_subscribe`/`emit`/`open`); `Decision(allowed, reason, hint, see)`; `ALLOW = Decision(True)`; `IngressRule.authorize(action)->Decision` (inbound FILTER) + `EgressRule.credential()->str|None` (outbound DECORATOR) ABCs; `parse_spec`/`construct`/`rule_name`; `describe(record)->{ingress, egress, sealed, io_core}` (line 99; `sealed = ingress != "allow_all"`).
 - `src/io_core/channel.py` — the channel model. `Direction = ingress|egress|duplex`, `Modality = message|stream`, `Transport = ws|http|cloud|memory|cli` (line 32-34); `CredentialExtractor` ABC + `EnvelopeExtractor` (reads `carrier["auth_token"]` when dict + str else None, line 47-57); frozen `Channel(direction, modality, transport, rule, extractor)` (line 59).
@@ -24,7 +24,7 @@ The IO layer is four cooperating Python packages plus the boot path. Three of th
 
 ### 1.2 bridge_core — the transport-agnostic engine (entry-point-LESS)
 
-`python/bundled_agents/bridge/bridge_core/` — `fantastic-bridge-core`, depends on `fantastic-io-core`, no entry point, **no readme of its own** (its `core.py` module docstring is its de-facto self-description).
+`bundled_agents/bridge/bridge_core/` — `fantastic-bridge-core`, depends on `fantastic-io-core`, no entry point, **no readme of its own** (its `core.py` module docstring is its de-facto self-description).
 
 - `src/bridge_core/core.py` — `_BridgeState` (transport, transport_kind, read_task, `pending:{corr_id:Future}`, corr_counter, cleanup, extra, ingress, egress); module dicts `_bridges` (shared across ALL bridge bundles, keyed by agent id, line 92) and `_test_transport_inject` (test-only, line 96); `_read_loop` (single inbound consumer + the **ingress choke point** at line 146-156, building `Action('call', target, payload['type'], payload, token=frame.get("auth_token"))`); `boot` (line 229, idempotent, `kind=='memory'` pops from `_test_transport_inject` at 247-249, else `build_transport`; then `resolve_ingress/egress` at 267-268); `_forward` (line ~297, **egress stamp** `frame["auth_token"]=st.egress.credential()` at 301-303); `_teardown`/`on_delete`; the 6 transport-agnostic verbs; `make_verbs(*, build_transport, sentence, reflect_fields, default_kind='ws')` (line 352) + `dispatch` (line 414).
 - `src/bridge_core/_transport.py` — `_BaseTransport` contract (`send/recv/close/closed`) + `ConnectionClosed` + the in-process `MemoryTransport.pair()` (the test backbone + canonical loopback).
@@ -42,12 +42,12 @@ The IO layer is four cooperating Python packages plus the boot path. Three of th
 
 ### 1.5 Boot path
 
-`python/main.py` `main_dispatch()` = `_load_dotenv()` → `Kernel()` (ONE instance, line 52) → `_bootstrap(kernel)` (`read_tree('.fantastic')` → `kernel.load(records)` → compose `Cli` if tty) → `atexit` → `asyncio.run(dispatch_argv(kernel, argv))`. `kernel/modes/longrun.py` `_default` blocks if a web agent is persisted or tty; `_boot_all_agents` sends `{type:'boot'}` per agent. `kernel/_lock.py` = ONE PID lock per *process* (not per kernel). No transport, no bridge, no auth is constructed in main.py — a single in-process kernel is one open trust domain.
+`main.py` `main_dispatch()` = `_load_dotenv()` → `Kernel()` (ONE instance, line 52) → `_bootstrap(kernel)` (`read_tree('.fantastic')` → `kernel.load(records)` → compose `Cli` if tty) → `atexit` → `asyncio.run(dispatch_argv(kernel, argv))`. `kernel/modes/longrun.py` `_default` blocks if a web agent is persisted or tty; `_boot_all_agents` sends `{type:'boot'}` per agent. `kernel/_lock.py` = ONE PID lock per *process* (not per kernel). No transport, no bridge, no auth is constructed in main.py — a single in-process kernel is one open trust domain.
 
 ### 1.6 Constraints that frame everything
 
 - **Reserved verbs** (`kernel/_agent.py:62` `_SYSTEM_VERBS`): `create_agent, delete_agent, update_agent, list_agents, shutdown_kernel`; plus `get` is reserved (returns the agent record), and `reflect`/`boot`/`shutdown` are native. A read verb must be `read`, never `get`.
-- **Root-id asymmetry** (BY DESIGN): python root id = `fs_loader`; rust = `core`; ts its own. The `kernel` alias resolves to root for dispatch (`call`/`forward`); `watch`/`emit` need the literal id.
+- **Root-id asymmetry** (BY DESIGN): root ids differ by runtime: rust = `core`, ts its own. The `kernel` alias resolves to root for dispatch (`call`/`forward`); `watch`/`emit` need the literal id.
 - **Readme reachability mechanism** (verified): `fs_loader._seed_readme` copies `importlib.resources.files(handler_module.split('.')[0]) / "readme.md"` into the agent dir on first persist; `Agent._read_readme` returns `<self._root_path>/readme.md` on `reflect readme=true`. **An entry-point-LESS library is never any record's `handler_module` top package → its readme is never seeded → never wire-reachable.** This is why `see:'io_core'` dangles today.
 
 ---
@@ -63,7 +63,7 @@ The IO layer is four cooperating Python packages plus the boot path. Three of th
 One new package, three recast bundles, one stable host.
 
 ```
-python/bundled_agents/io/
+bundled_agents/io/
   io_bridge/                         # NEW — the BASE bundle (entry point: io_bridge = io_bridge.tools)
     pyproject.toml                   # fantastic-io-bridge; deps = []  (NO websockets/fastapi — base stays dependency-free)
     src/io_bridge/
@@ -97,7 +97,7 @@ python/bundled_agents/io/
                                       #   ^ EXPLICIT io dep now (fixes the transitive-only fragility)
     src/cloud_bridge/                # CloudBridgeTransport, _tls.py, _token.py, TokenSource seam, _derive_role, reflect_fields
 
-python/bundled_agents/web/
+bundled_agents/web/
   host/                              # UNCHANGED in role — render-only uvicorn host; keeps get_routes mount seam
   web_ws/  -> recast as the WS INBOUND derivation (1:N listener leg)   (§2.8)
   web_rest/-> recast as the HTTP INBOUND derivation (1:N listener leg) (§2.8)
@@ -260,7 +260,7 @@ Ordered, minimal-churn, cross-kernel wire shape kept byte-stable throughout. Eac
 
 **Step 2 — unify the choke point via shared helpers (the one real refactor).** Add `gate_inbound`/`stamp_egress` to `_engine.py`; route `_read_loop` through `gate_inbound` with an `EnvelopeExtractor`-bound ingress Channel (replaces the inline `frame.get("auth_token")` at line 152). **Wire output byte-identical.** **Tests green:** `bridge_core` engine tests (denial reply shape, egress stamp), `io_core` channel/rules tests.
 
-**Step 3 🔴 — make `io_bridge` reachable + fix the keystone pointer.** Relocate the keystone readme into the package; rename the `see`/descriptor field from `io_core` to `io_bridge` in `deny_inbound.py` and `describe()`. **Tests:** `web_ws/tests/test_gate.py` asserts `see=='io_core'` literally → update to `io_bridge`; same for any rule test asserting `see`. **Risk:** this is a wire-shape change to the denial envelope's `see`/descriptor value. It is intra-Python-only (the cross-runtime tests assert `reason:'unauthorized'`, not `see`), but rust must mirror the rename when they port (§ parity). Verify the seed→reflect loop end-to-end with a throwaway `io_bridge` agent.
+**Step 3 🔴 — make `io_bridge` reachable + fix the keystone pointer.** Relocate the keystone readme into the package; rename the `see`/descriptor field from `io_core` to `io_bridge` in `deny_inbound.py` and `describe()`. **Tests:** `web_ws/tests/test_gate.py` asserts `see=='io_core'` literally → update to `io_bridge`; same for any rule test asserting `see`. **Risk:** this is a wire-shape change to the denial envelope's `see`/descriptor value. It is intra-kernel-only (the cross-runtime tests assert `reason:'unauthorized'`, not `see`), but rust must mirror the rename when they port (§ parity). Verify the seed→reflect loop end-to-end with a throwaway `io_bridge` agent.
 
 **Step 4 🔴 — extend gate coverage to watch/emit/state_subscribe on inbound legs.** Route those kinds through `gate_inbound` in `_engine.py` (matching web_ws). **Behavior change** for memory/relay inbound legs: a `deny_inbound` leg now refuses inbound watch/event, not just call. **Tests:** `bridge_core`/`kernel_bridge` watch/event framing tests must be re-baselined for sealed legs; `web_ws` already gates these. **Risk:** this is the seal-completeness fix; it changes what a sealed memory/relay leg processes. Land it behind the base so all derivations inherit it uniformly, then re-baseline the affected assertions.
 
@@ -274,7 +274,7 @@ Ordered, minimal-churn, cross-kernel wire shape kept byte-stable throughout. Eac
 
 **Step 9 — introduce `http_bridge` (outbound HTTP derivation) + fold the `/file/` octet route.** NEW bundle; thin. **Lowest priority** of the derivations; can land after the renames settle. **Tests:** new `http_bridge` round-trip over memory + the `web/host/tests/test_app.py` file-proxy tests stay green (the `/file/` route keeps its open default until a stream rule is set).
 
-**Step 10 — main.py seam (§2.10) + docs.** Carve `_build_kernel`; do NOT build the list. Rewrite `docs/io_core_spec.md` (rename to `io_bridge_spec.md`) from "plan" to "state + remaining work"; reconcile the reflect-field naming drift (spec §6.1 `{direction,sealed,channels,io_core_readme}` vs shipped `{ingress,egress,sealed,io_bridge}` — pick the shipped names, update the conformance fixture); add the channel vocabulary to `python/CLAUDE.md`. **Tests:** the reflect identity and order do not change; add a kernel-list-over-memory integration test (two `Kernel`, one process, bridged via the now-first-class memory transport) as the *only* exercise of the future upgrade.
+**Step 10 — main.py seam (§2.10) + docs.** Carve `_build_kernel`; do NOT build the list. Rewrite `docs/io_core_spec.md` (rename to `io_bridge_spec.md`) from "plan" to "state + remaining work"; reconcile the reflect-field naming drift (spec §6.1 `{direction,sealed,channels,io_core_readme}` vs shipped `{ingress,egress,sealed,io_bridge}` — pick the shipped names, update the conformance fixture); add the channel vocabulary to `CLAUDE.md`. **Tests:** the reflect identity and order do not change; add a kernel-list-over-memory integration test (two `Kernel`, one process, bridged via the now-first-class memory transport) as the *only* exercise of the future upgrade.
 
 **Riskiest steps, ranked:** Step 6 (wire/record-visible rename, cross-runtime) > Step 4 (seal-completeness behavior change) > Step 8 (adds a gate to a currently-open surface) > Step 3 (denial `see` pointer rename).
 
@@ -282,7 +282,7 @@ Ordered, minimal-churn, cross-kernel wire shape kept byte-stable throughout. Eac
 
 ## 4. WIRE-SHAPE CONTRACTS TO PRESERVE
 
-Invariants the collapse must NOT break. Gated by `relay_e2e` (any-to-any python/rust), the two-tree federation, the plain WS bridge matrix.
+Invariants the collapse must NOT break. Gated by `relay_e2e` (any-to-any runtime pair), the two-tree federation, the plain WS bridge matrix.
 
 **Bridge frame envelope (transport-agnostic):**
 - call = `{type:'call', id:<corr>, target, payload, auth_token?}`
@@ -296,7 +296,7 @@ Invariants the collapse must NOT break. Gated by `relay_e2e` (any-to-any python/
 
 **Verb signatures (all 6, all runtimes):** `reflect`; `boot` (idempotent, `{already:true}` if connected); `reconnect` (teardown+boot, no auto-reconnect); `forward(target, payload, timeout=30)` → unwrapped reply `data`; `watch_remote(target)` → `{ok:true, watching:<target>}`; `unwatch_remote(target)` → `{ok:true, unwatched:<target>}`.
 
-**Auth-denial wire shape (cross-runtime invariant):** a refused inbound call returns `{error:<reason>, reason:'unauthorized'}` (+ optional `hint`/`see` for discovery). Byte-identical for `deny_inbound`, password-mismatch, and ingress-deny across every py/rust pair. The `see` value changes `io_core`→`io_bridge` (intra-Python wire change; rust mirrors on port).
+**Auth-denial wire shape (cross-runtime invariant):** a refused inbound call returns `{error:<reason>, reason:'unauthorized'}` (+ optional `hint`/`see` for discovery). Byte-identical for `deny_inbound`, password-mismatch, and ingress-deny across every runtime pair. The `see` value changes `io_core`→`io_bridge` (intra-kernel wire change; rust mirrors on port).
 
 **Reflect output:** identity = `{id, sentence, parent_id, handler_module, display_name, description?, ...flat meta}`; flags append `tree`/`bundles`/`readme`. **Root-only** `{runtime, env, version}` in that exact key order. Bridge reflect adds `{transport, connected, pending_count, ingress, egress, auth(=ingress name), ...reflect_fields, verbs, emits}`. cloud_bridge adds `{relay_url, tenant_id, peer_id, rendezvous, partner_peer_id, verified_partner}`. **No secrets ever surfaced** (env var names, id_key, token, password). Leg descriptor `describe()` = `{ingress, egress, sealed, io_bridge}` (field renamed from `io_core`).
 
@@ -329,7 +329,7 @@ Invariants the collapse must NOT break. Gated by `relay_e2e` (any-to-any python/
 
 ## 6. OPEN QUESTIONS (lead with recommendation)
 
-1. **Rename the denial/descriptor pointer `io_core` → `io_bridge`?** **Recommend YES.** The keystone now ships in the `io_bridge` bundle and the loop must resolve to a reachable agent. It is an intra-Python wire change (`deny_inbound.see`, `describe()` field) that rust mirrors on port; the cross-runtime matrix only asserts `reason:'unauthorized'`, so the matrix is unaffected. Confirm before Step 3.
+1. **Rename the denial/descriptor pointer `io_core` → `io_bridge`?** **Recommend YES.** The keystone now ships in the `io_bridge` bundle and the loop must resolve to a reachable agent. It is an intra-kernel wire change (`deny_inbound.see`, `describe()` field) that rust mirrors on port; the cross-runtime matrix only asserts `reason:'unauthorized'`, so the matrix is unaffected. Confirm before Step 3.
 
 2. **`kernel_bridge` → `ws_bridge`: alias for one release, or atomic migration?** **Recommend ALIAS** (`kernel_bridge.tools` → `ws_bridge.tools` at the bundle resolver) for one release, then drop. This decouples the code rename from migrating every persisted `.fantastic` record + the cross-runtime `_HANDLER_MODULE` maps, and lets Step 6 land without a flag-day across three runtimes + TS fixtures. Ratify the alias-vs-atomic call.
 

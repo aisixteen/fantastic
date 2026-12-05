@@ -4,7 +4,7 @@ LIVE TEST 3 — plan, change, report.
 
     cargo run --manifest-path e2e/Cargo.toml --locked -- --id plan
 
-Harder than a one-verb change in a different direction: there is no single right
+Harder than the compose test in a different direction: there is no single right
 action, there is a right SET of actions, and which ones they are has to be worked
 out from what each agent says about itself.
 

@@ -19,8 +19,8 @@ refuses `forward` `not_connected`; killing the peer flips `connected:false` and 
 `forward` is refused promptly; the peer back on the same port stays unconnected (the
 readme: no auto-reconnect) until `reconnect`, after which `forward` reaches it.
 
-`relay_connector`: both kernels' connectors dial a stub relay (the
-relay's `send`→`event` routing, text and binary frames kept) with the password read
+`relay_connector`: both kernels' connectors dial a stub relay
+(it routes the relay's `send`→`event`, text and binary frames kept) with the password read
 from their `creds` store (`X-Fantastic-Auth`) and the `fantastic.relay.v1`
 subprotocol; `forward` runs both ways; a `read_stream` chunk crosses as a binary relay
 frame; sealing the serving connector (`ingress_rule: deny_ingress`) refuses the

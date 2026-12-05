@@ -3,8 +3,8 @@
 `build` (E20), `graph_shape` (E32), `plan` (E21) and `docs_mechanics` (E22) are each a fixture, a
 drive and a scorer (`e2e/src/agentic/{build,plan,docs}.rs`). Here a scripted OpenAI-compatible
 server plays the model of an AI chat on the PACKAGED rust host and the same `play` a real model
-runs through is scored. It shows the fixture is passable by a perfect
-actor and that the canary fires, and is the model-less proof of the other three.
+runs through is scored. It replaces E20's former selftest (the fixture is passable by a perfect
+actor; the canary fires) and is the model-less proof of the other three.
 
 | case | what it proves |
 |---|---|
