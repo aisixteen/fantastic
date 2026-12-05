@@ -156,6 +156,30 @@ mod tests {
         assert_eq!(r["sentence"], MAN);
     }
 
+    /// A route that carries nothing: only its presence in the kernel's route table matters.
+    fn route(via: &str) -> Arc<fantastic_kernel::PeerRoute> {
+        fantastic_kernel::PeerRoute::new(
+            via,
+            |_, _, _, _| Box::pin(async {}),
+            |_, _, _| Box::pin(async {}),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_kernel_is_listed_while_the_kernel_holds_a_live_route_to_it_and_not_before_or_after() {
+        let (kernel, _host) = world();
+        let guids = |kernel: &Arc<Kernel>| -> Vec<String> {
+            rows(kernel).as_array().unwrap().iter().map(|r| r["guid"].as_str().unwrap().to_string()).collect()
+        };
+        // a kernel that is known but has no route: not listed
+        assert_eq!(guids(&kernel), ["g-here"]);
+        let r = route("web");
+        kernel.register_peer("g-peer", &r);
+        assert_eq!(guids(&kernel), ["g-here", "g-peer"], "a live route lists it");
+        kernel.unregister_peer("g-peer", &r);
+        assert_eq!(guids(&kernel), ["g-here"], "the route dropped: gone again");
+    }
+
     #[tokio::test]
     async fn the_kernel_list_answers_its_verbs_and_refuses_the_rest_by_declaration() {
         let (kernel, _host) = world();
