@@ -29,6 +29,8 @@ const CFG: BackendConfig = BackendConfig {
 #[derive(Default)]
 struct Served {
     requests: Mutex<Vec<Vec<Value>>>,
+    /// fired (one permit) per request, so a waiter wakes on the event
+    arrived: tokio::sync::Notify,
 }
 
 static SERVED: OnceLock<Mutex<HashMap<String, Arc<Served>>>> = OnceLock::new();
@@ -55,6 +57,7 @@ impl Provider for Mock {
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         self.served.requests.lock().unwrap().push(messages.to_vec());
+        self.served.arrived.notify_one();
         let ev: Vec<Result<ProviderEvent, ProviderError>> =
             vec![Ok(ProviderEvent::Token("answer {\"name\":\"done\",\"arguments\":{}}".to_string()))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
@@ -214,20 +217,24 @@ async fn send(kernel: &Arc<Kernel>, to: &AgentId, payload: Value) -> Value {
 /// Poll until a served request contains `needle`; return that request rendered.
 /// Failing after the poll budget beats waiting out the send ceiling.
 async fn await_request(served: &Arc<Served>, needle: &str) -> Option<String> {
-    for _ in 0..250 {
-        let found = served
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|r| Value::Array(r.clone()).to_string())
-            .find(|s| s.contains(needle));
-        if found.is_some() {
-            return found;
+    // woken by each served request; the timeout is only the failure bound
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let found = served
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| Value::Array(r.clone()).to_string())
+                .find(|s| s.contains(needle));
+            if found.is_some() {
+                return found;
+            }
+            served.arrived.notified().await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    None
+    })
+    .await
+    .unwrap_or(None)
 }
 
 #[tokio::test]
@@ -239,6 +246,8 @@ async fn pause_stops_the_generation_and_holds_a_send() {
     assert_eq!(p["paused"], true);
     let r = send(&kernel, &id, json!({"type": "send", "text": "held-probe"})).await;
     assert_eq!(r["held"], 1, "{r}");
+    // a paused agent holds the message unread, so it never goes quiet: `settle` cannot
+    // end this window, and "no pass ran" has no event, so a short wait is all there is
     tokio::time::sleep(Duration::from_millis(200)).await;
     let ran = served
         .requests
@@ -412,13 +421,21 @@ async fn a_resume_with_held_messages_moves_through_their_call_not_idle() {
         .await
         .expect("the held call never reached the model");
     let mut seen = Vec::new();
-    for _ in 0..250 {
-        seen.extend(phases(&mut rx));
-        if seen.iter().any(|p| p == "done") {
-            break;
+    // woken by each event; the timeout is only the failure bound
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
+            let p = v.into_payload();
+            if p.get("type").and_then(Value::as_str) == Some("status") {
+                if let Some(ph) = p.get("phase").and_then(Value::as_str) {
+                    seen.push(ph.to_string());
+                    if ph == "done" {
+                        return;
+                    }
+                }
+            }
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    })
+    .await;
     assert!(seen.iter().any(|p| p == "thinking"), "{seen:?}");
     assert!(seen.iter().any(|p| p == "done"), "{seen:?}");
     assert!(

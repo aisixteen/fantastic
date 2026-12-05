@@ -69,7 +69,7 @@ async fn thinking_folds_to_its_anchor_from_the_next_request() {
     );
     say(&kernel, &agent, "go").await;
     assert!(until_passes(&s, 1).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "again").await;
     assert!(until_passes(&s, 2).await);
     let seen = s.request(1);
@@ -102,7 +102,7 @@ async fn a_large_reply_is_folded_with_its_summary_from_its_first_send() {
     let first = s.request(1);
     assert!(!first.contains(&"x".repeat(1000)), "folded on its first send");
     assert!(first.contains("SUMMARY-OF-THE-BODY"), "the fold carries its summary: {}", &first[first.len().saturating_sub(900)..]);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 3).await);
     let kept = rows(&kernel, &agent).await;
@@ -178,7 +178,7 @@ async fn a_recall_reply_stays_whole_after_the_next_answer() {
     let at = s.request_messages(3);
     let last = at.last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(last.contains(&"x".repeat(1000)), "the recalled row is whole the pass it arrives");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 5).await);
     let next = s.request_messages(4);
@@ -205,7 +205,7 @@ async fn a_reflect_reply_never_folds() {
     say(&kernel, &agent, &text).await;
     assert!(until_passes(&s, 1).await);
     assert!(s.request(0).contains(&"x".repeat(1000)), "whole on arrival");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 2).await);
     let seen = s.request(1);

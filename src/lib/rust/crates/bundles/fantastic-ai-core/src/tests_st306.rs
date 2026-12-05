@@ -30,6 +30,8 @@ const CFG: BackendConfig = BackendConfig {
 #[derive(Default)]
 struct Served {
     requests: Mutex<Vec<Vec<Value>>>,
+    /// fired (one permit) per request, so a waiter wakes on the event
+    arrived: tokio::sync::Notify,
 }
 
 static SERVED: OnceLock<Mutex<HashMap<String, Arc<Served>>>> = OnceLock::new();
@@ -103,6 +105,7 @@ impl Provider for Mock {
             reqs.push(messages.to_vec());
             text
         };
+        self.served.arrived.notify_one();
         let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(text))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
@@ -330,27 +333,35 @@ async fn poll_events(
     seen: &mut Vec<Value>,
     ok: impl Fn(&[Value]) -> bool,
 ) -> bool {
-    for _ in 0..250 {
-        while let Some(v) = rx.try_recv() {
-            seen.push(v.into_payload());
+    // woken by each event; the timeout is only the failure bound
+    let reached = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            while let Some(v) = rx.try_recv() {
+                seen.push(v.into_payload());
+            }
+            if ok(seen) {
+                return;
+            }
+            rx.ready().await;
         }
-        if ok(seen) {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    false
+    })
+    .await;
+    reached.is_ok()
 }
 
 /// The first served request containing `needle`, rendered (about 5 seconds).
 async fn await_request(served: &Arc<Served>, needle: &str) -> Option<String> {
-    for _ in 0..250 {
-        if let Some(found) = last_request_with(served, needle) {
-            return Some(found);
+    // woken by each served request; the timeout is only the failure bound
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(found) = last_request_with(served, needle) {
+                return Some(found);
+            }
+            served.arrived.notified().await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    None
+    })
+    .await
+    .unwrap_or(None)
 }
 
 /// The last served request containing `needle`, rendered.

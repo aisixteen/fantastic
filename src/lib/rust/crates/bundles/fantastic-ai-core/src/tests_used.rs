@@ -311,14 +311,19 @@ async fn watch(kernel: &Arc<Kernel>, agent: &AgentId) -> fantastic_kernel::inbox
 
 /// The detail of the first `done` status on `rx`, waited for at most 5 s.
 async fn done_status(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Value {
-    for _ in 0..200 {
-        while let Some(v) = rx.try_recv() {
+    // woken by each event; the timeout is only the failure bound
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
             if v.payload["type"] == json!("status") && v.payload["phase"] == json!("done") {
                 // the status's keys are its `detail`
-                return v.payload["detail"].clone();
+                return Some(v.payload["detail"].clone());
             }
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        None
+    })
+    .await;
+    if let Ok(Some(detail)) = found {
+        return detail;
     }
     panic!("no done status");
 }
@@ -539,6 +544,8 @@ async fn running_survives_restart() {
 /// over the rows is still the running sum.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pending_lands_on_next_row() {
+    // a pass that hangs must run under the default ceiling, not one a ceiling test sets
+    let _guard = SEND_TIMEOUT_ENV_LOCK.shared().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_pending").await;
     let p = Metered::new(vec![

@@ -65,7 +65,7 @@ async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: b
     assert!(seen.contains("Four lamps."), "{seen}");
     assert!(!seen.contains("PEER-SECRET-PLAN"), "{seen}");
     assert!(!seen.contains(crate::think::THINK_OPEN), "{seen}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let rows = stored(&kernel, &asker).await;
     assert!(rows.contains("Four lamps."), "{rows}");
     assert!(!rows.contains("PEER-SECRET-PLAN"), "{rows}");
@@ -129,7 +129,7 @@ async fn a_peers_recalled_row_holds_no_thinking() {
     assert!(seen.contains("the peer answer"), "{seen}");
     assert!(!seen.contains("PEER-ROW-THOUGHT"), "{seen}");
     assert!(!seen.contains("thinking_cut"), "{seen}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let rows = stored(&kernel, &asker).await;
     assert!(rows.contains("the peer answer"), "{rows}");
     assert!(!rows.contains("PEER-ROW-THOUGHT"), "{rows}");
