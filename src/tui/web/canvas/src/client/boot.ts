@@ -5,13 +5,13 @@ import { bootSkin, installSkin } from "../bundles/skin/apply.ts";
 import { tok } from "../bundles/skin/css.ts";
 
 // THE CANVAS PAGE'S BOOT: the page at `/<canvas id>/` opens ONE
-// canvas (at `/`: `canvas_root`). One socket to it, its `state`, its DOM;
+// canvas. One socket to it, its `state`, its DOM;
 // then its own events keep the page. No picker, no list, no Home.
 
-/** The canvas a page URL's path opens: `/<id>/`, else `canvas_root`. */
+/** The canvas a page URL's path opens: `/<id>/`. */
 export function canvasFromPath(pathname: string): string {
   const id = decodeURIComponent(pathname.split("/").find((s) => s.trim() !== "") ?? "").trim();
-  return id !== "" ? id : "canvas_root";
+  return id;
 }
 
 /** The canvas refused or could not be read: said in place of the canvas. */

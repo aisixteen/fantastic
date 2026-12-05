@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: skins
 group: canvas
-title: "skins: the canvas is drawn from design tokens, the skin fixed by the backdrop; the skin agent is read only (get, schema; list, use, add, delete are unknown verbs) and keeps no skin choice; the backgrounds panel has no Skins section; under an emulated native shell glass makes the page transparent and hides the background without touching its record"
+title: "skins: the canvas is drawn from design tokens, the skin fixed by the backdrop; the canvas state answers its skin (list, use, add are unknown verbs, delete is the canvas's system verb) and keeps no skin choice; the backgrounds panel has no Skins section; under an emulated native shell glass makes the page transparent and hides the background without touching its record"
 runner: probe.rs
 costs: free
 limits:

@@ -42,7 +42,7 @@ use crate::kern::host::Host;
 pub const WEB_ID: &str = "web";
 pub const CANVAS_PAGE_ID: &str = "canvas_page";
 pub const CANVAS_WS_ID: &str = "canvas_ws";
-/// The main canvas, under `user`: the one the page opens at `/`.
+/// The main canvas, under `user`: the one the page at `/canvas_root/` opens.
 pub const CANVAS_NODE_ID: &str = "canvas_root";
 /// The canvas's one file view, under `files`: every view's cells load
 /// `GET /static_files/file/<path>` from it.
