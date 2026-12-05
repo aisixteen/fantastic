@@ -229,7 +229,8 @@ async fn a_refused_send_in_a_batch_wakes() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ids) = peers(&tmp, "refused", 2).await;
     let a = &ids[0];
-    // `stranger` is an agent `a` holds no line on
+    // `stranger` is an agent `a` holds no line on; a sibling under a parent `a` holds a
+    // line on, so the refusal is named (`not_allowed`)
     let stranger = add_backend(&kernel, &format!("{}_stranger", id_for(&tmp, "refused")), "nobody").await;
     let sa = script(
         a,
@@ -239,7 +240,7 @@ async fn a_refused_send_in_a_batch_wakes() {
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "go"}))])).await;
     assert_eq!(sa.passes_served(), 2, "the refusal woke the sender");
     let read = Value::Array(sa.request_messages(1)).to_string();
-    assert!(read.contains(&format!("{stranger} send")) && read.contains("unknown_agent"), "{read}");
+    assert!(read.contains(&format!("{stranger} send")) && read.contains("not_allowed"), "{read}");
 }
 
 /// A chat on the echo provider agent: its id.
