@@ -92,6 +92,15 @@ pub struct ReloadBundle {
     pub name: String,
 }
 
+/// The folder bundles under this loader's root AS TEXT — {bundles:[{name, folder, text?, error?}]}, each `bundles/<name>/bundle.yaml` raw (`error` when it has none). For a kernel that loads its own folders through this loader (a page kernel's proxy_loader); this loader parses nothing.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadBundles {
+    /// One folder only (letters, digits, `_` and `-`, starting with a letter or `_`); absent, all of them.
+    #[schemars(regex(pattern = r"^[A-Za-z_][A-Za-z0-9_-]*$"))]
+    pub name: Option<String>,
+}
+
 /// Write an agent and everything under it as a blueprint folder: outside references become ports; no keys, no absolute paths, no rows. Reply {exported, path, ports, files}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -113,5 +122,6 @@ fantastic_kernel::verbs! {
     "persist_blob" => PersistBlob,
     "load_blob" => LoadBlob,
     "reload_bundle" => ReloadBundle,
+    "read_bundles" => ReadBundles,
     "export_subtree" => ExportSubtree,
 }

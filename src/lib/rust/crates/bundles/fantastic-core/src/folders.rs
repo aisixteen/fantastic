@@ -19,7 +19,7 @@ pub const BUNDLE_FILE: &str = "bundle.yaml";
 
 /// The declared shape of a folder name (the handler_module of its instances): letters,
 /// digits, `_`, `-`, starting with a letter or `_`. The same pattern the loader's
-/// `reload_bundle` declares for its `name`.
+/// `reload_bundle` and `read_bundles` declare for their `name`.
 const FOLDER_NAME: &str = "^[A-Za-z_][A-Za-z0-9_-]*$";
 
 /// Check a name read from disk (not from a call) against the declared folder-name
