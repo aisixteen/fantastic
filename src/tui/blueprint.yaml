@@ -91,8 +91,7 @@ agents:
     can:
       credentials: {call: [get]}
       # the cap of mcp's reach to the root (`web/mcp` calls the root's export_subtree)
-      # and of the main canvas's (`spawn` of a starter loads its bundle)
-      "@root": {call: [export_subtree, reload_bundle]}
+      "@root": {call: [export_subtree]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -234,9 +233,6 @@ agents:
           user: {call: [export_subtree, import_subtree, inquiry, inquiries, answer_inquiry, send]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
-          # the canvas `spawn` of a starter loads its new bundle (rule 12: as the asker,
-          # here the canvas its page asked)
-          "@root": {call: [reload_bundle]}
           # the project's files: the line its file views (a file tree, a previewer, a
           # dropped file) get from it, their trees and previewers sent on through them
           files: {call: [list, read, read_stream, watch_path, unwatch_path, write, edit, undo, watch]}

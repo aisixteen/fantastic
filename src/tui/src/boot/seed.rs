@@ -329,7 +329,7 @@ mod tests {
             ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
             ("kernels", Some("sidebar"), none.clone()),
             ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -371,7 +371,6 @@ mod tests {
                     "credentials": {"call": ["get"]},
                     "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
                     "home": {"call": ["load_tree"]},
-                    ROOT_ID: {"call": ["reload_bundle"]},
                     "files": {"call": ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"]},
                 }),
             ),
@@ -464,9 +463,8 @@ mod tests {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        // the key line, and the cap of mcp's reach to the root's export_subtree and of the
-        // main canvas's to its reload_bundle
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}}));
+        // the key line, and the cap of mcp's reach to the root's export_subtree
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
