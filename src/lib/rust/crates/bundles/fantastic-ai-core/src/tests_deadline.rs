@@ -21,6 +21,7 @@ struct EnvGuard(Option<String>);
 
 impl EnvGuard {
     fn set(v: Option<&str>) -> Self {
+        shell_send_timeout();
         let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
         match v {
             Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),

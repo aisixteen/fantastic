@@ -73,11 +73,25 @@ async fn next_changed(
     }
 }
 
-/// Write `file` until a `modified` for `path` arrives (at most `secs`). A write
-/// made the instant the watch was armed can be lost by the OS watcher (FSEvents
+/// Write `file` and wait for its `modified` for `path` (at most `secs`). On Linux
+/// one write must be seen: `watch.rs` re-arms before it reports `added`, and
+/// inotify is armed at once, so a lost write is a bug.
+#[cfg(not(target_os = "macos"))]
+async fn write_until_modified(
+    rx: &mut fantastic_kernel::inbox::InboxReceiver,
+    file: &std::path::Path,
+    path: &str,
+    secs: u64,
+) -> bool {
+    std::fs::write(file, "write 0").unwrap();
+    next_changed(rx, path, "modified", secs).await.is_some()
+}
+
+/// On macOS a write made the instant the watch was armed can be lost (FSEvents
 /// starts delivering a moment after its stream is created; a coalesced burst can
 /// also read as one event), so the write is repeated with new content, each one a
 /// real change, and the wait is on the event, not on a delay.
+#[cfg(target_os = "macos")]
 async fn write_until_modified(
     rx: &mut fantastic_kernel::inbox::InboxReceiver,
     file: &std::path::Path,
