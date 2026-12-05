@@ -18,7 +18,7 @@
 //! A canvas's CHILDREN are its cells, the canvases it spawned among them: deleting a
 //! canvas deletes its whole subtree. Each canvas keeps its own state (places, flags,
 //! order, background) in the memory store (`kern/backend/state`). The page opens ONE
-//! canvas: `/canvas_page/file/index.html?canvas=<id>`, and its socket
+//! canvas: `/<id>/`, and its socket
 //! (`/<canvas id>/ws`) runs as the page's leg, `canvas_ws`.
 //!
 //! THE PAGE'S LEG HOLDS ONE LINE: `web_call`, `reflect` and `watch` on the `canvas_root`
@@ -42,7 +42,7 @@ use crate::kern::host::Host;
 pub const WEB_ID: &str = "web";
 pub const CANVAS_PAGE_ID: &str = "canvas_page";
 pub const CANVAS_WS_ID: &str = "canvas_ws";
-/// The main canvas, under `user`: the one the page opens with no `?canvas`.
+/// The main canvas, under `user`: the one the page opens at `/`.
 pub const CANVAS_NODE_ID: &str = "canvas_root";
 /// The canvas's one file view, under `files`: every view's cells load
 /// `GET /static_files/file/<path>` from it.
@@ -158,10 +158,10 @@ pub(crate) fn free_port() -> Result<u16, String> {
         .map_err(|e| format!("no free port to pick: {e}"))
 }
 
-/// The page of canvas `canvas` at `authority`: one canvas per tab, by `?canvas`.
+/// The page of canvas `canvas` at `authority`: one canvas per tab, at `/<id>/`.
 #[must_use]
 pub fn page_url(authority: &str, canvas: &str) -> String {
-    format!("http://{authority}/{CANVAS_PAGE_ID}/file/index.html?canvas={canvas}")
+    format!("http://{authority}/{canvas}/")
 }
 
 /// What `ensure` serves: the canvas's page, on its port.
@@ -251,14 +251,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_url_opens_one_canvas_by_its_query() {
+    fn the_page_url_opens_one_canvas_by_its_path() {
         assert_eq!(
             page_url("127.0.0.1:8123", CANVAS_NODE_ID),
-            "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root"
+            "http://127.0.0.1:8123/canvas_root/"
         );
         assert_eq!(
             page_url("localhost:8088", "canvas_garage"),
-            "http://localhost:8088/canvas_page/file/index.html?canvas=canvas_garage"
+            "http://localhost:8088/canvas_garage/"
         );
     }
 

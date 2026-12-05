@@ -137,7 +137,7 @@ fn score(info: &Map<String, Value>, r: &mut Checks) {
     );
     let refused = g(info, "3_refused").as_object().cloned().unwrap_or_default();
     r.set(
-        "3 get and schema answer; list, use and add are unknown verbs, delete is the canvas's system verb (bad_arg); nothing changes",
+        "3 the canvas state answers its skin; list, use and add are unknown verbs, delete is the canvas's system verb (bad_arg); nothing changes",
         g(info, "3_get").get("skin").is_some()
             && refused.len() == 4
             && refused.iter().all(|(k, v)| if k == "delete" { v == "bad_arg" } else { v == "unhandled" })
