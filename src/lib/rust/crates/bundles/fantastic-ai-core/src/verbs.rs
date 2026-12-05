@@ -763,7 +763,19 @@ pub(crate) async fn context_status(
     let state = state_for(agent_id);
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     crate::projection::derive_reaction(agent_id, &state, kernel, settle, move |settle, r| async move {
-        settle.with(r.map(|reaction| status_of_context(&me, &k, model_window, reaction)));
+        let reaction = match r {
+            Ok(reaction) => reaction,
+            Err(e) => return settle.with(Err::<Value, _>(e)),
+        };
+        // the `cache` part reads the stored rows, a step; a failed read leaves the part
+        // `null` and never fails the budget status
+        let (me2, k2) = (me.clone(), Arc::clone(&k));
+        crate::steps::rows(&me, &k, json!({"type": "read"}), settle, move |settle, rows| async move {
+            let mut status = status_of_context(&me2, &k2, model_window, reaction);
+            status["cache"] = rows.map_or(Value::Null, |rows| crate::cache_usage::cache_of(&rows));
+            settle.reply(status);
+        })
+        .await;
     })
     .await;
 }
@@ -1263,6 +1275,10 @@ where
         Call::Status(a) => status(agent_id, &a),
         Call::ContextStatus(_) => {
             context_status(agent_id, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
+            Value::Null
+        }
+        Call::CacheUsage(_) => {
+            crate::cache_usage::cache_usage(kernel, crate::steps::deferred(kernel)).await;
             Value::Null
         }
         Call::Recall(a) => {

@@ -5217,6 +5217,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "unembed",
             "status",
             "context_status",
+            "cache_usage",
             "recall",
             "grep",
             "context_recall",
@@ -6826,6 +6827,9 @@ mod restart;
 /// Inline agent views in a chat (#339).
 #[path = "tests_embed.rs"]
 mod tests_embed;
+/// Cache use from stored rows (#781).
+#[path = "tests_cache_usage.rs"]
+mod tests_cache_usage;
 /// fork, mark, fork_points (#425).
 #[path = "tests_fork.rs"]
 mod tests_fork;

@@ -78,6 +78,7 @@
 
 pub mod agent_loop;
 pub mod assembly;
+pub mod cache_usage;
 pub mod caching;
 pub mod chat_bundle;
 pub mod declared;
