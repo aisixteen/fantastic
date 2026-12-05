@@ -1,6 +1,7 @@
 # io_core — Sealed Edges & the Channel Model
 
 > Historical: the Swift kernel is retired; its parts below are kept for the record.
+
 **Spec / implementation plan for commit #4+ on branch `kernel_auth`.**
 Greenfield ("aloha software", no back-compat; the only user is the author). Three auth commits already shipped on `kernel_auth`: (1) the pluggable per-leg authorization seam + `deny_inbound`, (2) the password kernel-group policy, (3) symmetric `ingress_rule`/`egress_rule` + folder rule registries. This refactor is commit **#4 and onward**.
 
@@ -68,7 +69,7 @@ The `/` index page renders `kernel reflect` and the favicon is public. The index
 
 ## 2. io_core — the channel interface
 
-`io_core` is the lift of the SHIPPED `bridge_core` authorizer subtree into a standalone, dependency-light, **entry-point-less** library. It owns ONLY: types, the rule/grant registries, `authorize()`, the extractor/transport ABCs, the `Channel` descriptor, and the discovery readme. It owns NO transport implementation and NO FastAPI/websockets/NIO deps.
+`io_core` is the lift of the SHIPPED `bridge_core` authorizer subtree into a standalone, dependency-light, **entry-point-less** library. It owns ONLY: types, the rule/grant registries, `authorize()`, the extractor/transport interfaces, the `Channel` descriptor, and the discovery readme. It owns NO transport implementation and NO FastAPI/websockets/NIO deps.
 
 ### 2.1 The CHANNEL tuple
 
@@ -89,7 +90,7 @@ extractor : CredentialExtractor                            — pulls the credent
 
 | Moves VERBATIM from `bridge_core` | Net-new in `io_core` |
 |---|---|
-| `Action` / `Decision` / `IngressRule` / `EgressRule` — **and `Action` already carries `verb = payload["type"]`**, so verb-level authz is a rule-logic change, **not** a plumbing change | `CredentialExtractor` ABC — externalizes the hardcoded `frame.get("auth_token")` so http/header and cli/local extractors slot in |
+| `Action` / `Decision` / `IngressRule` / `EgressRule` — **and `Action` already carries `verb = payload["type"]`**, so verb-level authz is a rule-logic change, **not** a plumbing change | `CredentialExtractor` interface — externalizes the hardcoded `frame.get("auth_token")` so http/header and cli/local extractors slot in |
 | `parse_spec` / `construct` | `StreamGrant` (gate-at-OPEN for octet) + `verify()` for caps |
 | `ingress_rules` / `egress_rules` folder registries (`AllowAll`, `Password`, `DenyInbound`, `Silent`, …) | `Channel` descriptor (the tuple above) |
 | `MemoryTransport` | `trusted_local` cli rule (returns ALLOW iff the action arrived on the cli/tty transport, never reachable from a network leg — see §5.2) |
