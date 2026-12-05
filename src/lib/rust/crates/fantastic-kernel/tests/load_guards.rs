@@ -66,7 +66,10 @@ fn a_reachable_tree_loads() {
         ])))
         .expect("a reachable tree must load");
     for id in ["root", "a", "b"] {
-        assert!(kernel.exists(id), "{id} missing");
+        assert!(
+            kernel.exists(id),
+            "{id} missing"
+        );
     }
 }
 

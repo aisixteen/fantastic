@@ -212,16 +212,13 @@ async fn tree_ids_is_paged_and_the_cursor_walks_the_whole_tree() {
     }
 
     // Default is UNCHANGED — everything, no cursor.
-    let all = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let all = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type":"reflect","tree":"ids"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(all["tree"].as_array().unwrap().len(), 6); // self + 5
                                                           // No further page ⇒ no cursor key at all (python inserts `next` only
                                                           // when one exists; there is no `tree_next`).
@@ -229,16 +226,13 @@ async fn tree_ids_is_paged_and_the_cursor_walks_the_whole_tree() {
     assert!(all.get("tree_next").is_none(), "{all}");
 
     // Bounded, and the cursor names the last id handed over.
-    let p1 = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let p1 = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type":"reflect","tree":"ids","limit":2}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(p1["tree"].as_array().unwrap().len(), 2);
     let cursor = p1["next"].as_str().expect("a further page exists");
     assert_eq!(cursor, p1["tree"][1].as_str().unwrap());
@@ -252,16 +246,13 @@ async fn tree_ids_is_paged_and_the_cursor_walks_the_whole_tree() {
         .collect();
     let mut cur = cursor.to_string();
     loop {
-        let p = crate::test_support::send_settled(
-            &kernel,
-            vec![Item::new(
+        let p = crate::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("kernel"),
                 json!({"type":"reflect","tree":"ids","limit":2,"after":cur}),
-            )],
-        )
-        .await
-        .remove(0)
-        .result;
+            )])
+            .await
+            .remove(0)
+            .result;
         for v in p["tree"].as_array().unwrap() {
             seen.push(v.as_str().unwrap().to_string());
         }
@@ -294,28 +285,22 @@ async fn an_agent_can_read_its_own_authority() {
     kernel.register(Arc::clone(&a));
     root.add_child(Arc::clone(&a));
 
-    let own = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(a.id.clone(), json!({"type": "reflect"}))],
-    )
-    .await
-    .remove(0)
-    .result;
+    let own = crate::test_support::send_settled(&kernel, vec![Item::new(a.id.clone(), json!({"type": "reflect"}))])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(own["can"], json!({"store": {"call": ["read"]}}));
 
     // ...and the same `can` key rides every WIRING tree node (`detail:full`), so
     // the whole authorization landscape is readable from ONE root reflect. The
     // distilled roster carries purpose, not posture (python `_PURPOSE_KEYS`).
-    let tree = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let tree = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect", "detail": "full"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     let node = tree["tree"]["children"]
         .as_array()
         .and_then(|c| c.iter().find(|n| n["id"] == "worker"))
@@ -491,13 +476,13 @@ async fn reflect_carries_the_agents_view() {
         let kernel = Arc::clone(&kernel);
         let id = id.to_string();
         async move {
-            crate::test_support::send_settled(
-                &kernel,
-                vec![Item::new(AgentId::from(id), json!({"type": "reflect"}))],
-            )
-            .await
-            .remove(0)
-            .result
+            crate::test_support::send_settled(&kernel, vec![Item::new(
+                    AgentId::from(id),
+                    json!({"type": "reflect"}),
+                )])
+                .await
+                .remove(0)
+                .result
         }
     };
     assert_eq!(ask("drawn").await["view"], view);
@@ -536,16 +521,13 @@ async fn reflect_carries_the_declared_verbs_and_no_other_docs() {
     let r = kernel_reflect(&kernel, json!({"type": "reflect"}))
         .await
         .result;
-    let c = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let c = crate::test_support::send_settled(&kernel, vec![Item::new(
             child.id.clone(),
             json!({"type": "reflect", "tree": "none"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     for reply in [&r, &c] {
         for key in ["more", "kernel_verbs", "emits", "cancel"] {
             assert!(reply.get(key).is_none(), "{key}: {reply}");
@@ -926,16 +908,13 @@ async fn a_bad_handler_modules_is_refused_bad_arg() {
 #[tokio::test]
 async fn handler_modules_on_a_non_root_target() {
     let (kernel, _root) = handler_tree();
-    let r = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let r = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("b"),
             json!({"type": "reflect", "tree": "ids", "handler_modules": ["roster_probe.tools"]}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(tree_ids(&r), ["c"]);
 }
 
@@ -1093,13 +1072,10 @@ async fn a_probe_registered_bundle_is_absent_from_the_catalog() {
         true,
     );
     kernel.register(Arc::clone(&fixture));
-    let r = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(fixture.id.clone(), json!({"type": "ping"}))],
-    )
-    .await
-    .remove(0)
-    .result;
+    let r = crate::test_support::send_settled(&kernel, vec![Item::new(fixture.id.clone(), json!({"type": "ping"}))])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r, json!({"ok": true}));
 }
 
@@ -1138,16 +1114,13 @@ async fn root_with_handler_reflects_identity() {
     );
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    let v = crate::test_support::send_settled(
-        &kernel,
-        vec![crate::Item::new(
+    let v = crate::test_support::send_settled(&kernel, vec![crate::Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect", "tree": "none"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(v["id"], json!("kernel_state"));
     assert_eq!(v["handler_module"], json!("kernel_state.tools"));
     assert_eq!(
@@ -1161,16 +1134,13 @@ async fn root_with_handler_reflects_identity() {
             json!({"type":"create_agent","parent_id":"kernel","handler_module":"kernel_state.tools","id":"session"}),
         )])
         .await;
-    let v = crate::test_support::send_settled(
-        &kernel,
-        vec![crate::Item::new(
+    let v = crate::test_support::send_settled(&kernel, vec![crate::Item::new(
             AgentId::from("session"),
             json!({"type": "reflect"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_ne!(
         v["sentence"],
         json!("Fantastic kernel. Everything is reachable by sending messages to agents.")

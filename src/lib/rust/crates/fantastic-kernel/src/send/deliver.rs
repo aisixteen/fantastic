@@ -183,9 +183,7 @@ impl Kernel {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let (slot, held) = once(then);
-        let ack = self
-            .call_for(asker, item, move |out| run_once(held, out))
-            .await;
+        let ack = self.call_for(asker, item, move |out| run_once(held, out)).await;
         if ack.status != Status::Accepted {
             run_once(slot, ack).await;
         }
@@ -291,8 +289,7 @@ impl Kernel {
             run_then(then, out.clone(), caller).await;
         } else if let Some(o) = &owed {
             if let Some(r) = &o.recipient {
-                self.deliver_reply(r, Some(o.pid), &o.target, &o.verb, out)
-                    .await;
+                self.deliver_reply(r, Some(o.pid), &o.target, &o.verb, out).await;
             }
         }
         if let Some(o) = owed {
@@ -365,12 +362,7 @@ impl Kernel {
     /// the joiner gets `timed_out` and the execution KEEPS RUNNING, because a
     /// joiner does not own it and killing another caller's work would be a
     /// surprise.
-    pub(super) fn join(
-        self: &Arc<Self>,
-        j: super::Joiner,
-        then: Option<Then>,
-        caller: Option<AgentId>,
-    ) {
+    pub(super) fn join(self: &Arc<Self>, j: super::Joiner, then: Option<Then>, caller: Option<AgentId>) {
         let super::Joiner {
             timeout,
             execution_id,
@@ -381,20 +373,10 @@ impl Kernel {
         let kernel = Arc::clone(self);
         let inherited = crate::tasks::Inherited::capture();
         let deliver: crate::ledger::Joined = Box::new(move |out: Outcome| {
-            let Ok(rt) = tokio::runtime::Handle::try_current() else {
-                return;
-            };
+            let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
             rt.spawn(inherited.scope(async move {
                 kernel
-                    .deliver_to(
-                        then,
-                        recipient,
-                        Some(execution_id),
-                        &target,
-                        &verb,
-                        out,
-                        caller,
-                    )
+                    .deliver_to(then, recipient, Some(execution_id), &target, &verb, out, caller)
                     .await;
             }));
         });
@@ -462,10 +444,7 @@ impl Kernel {
             }
         }
         rows.extend(self.rows.all().into_iter().filter(|r| {
-            matches!(
-                r.get("kind").and_then(Value::as_str),
-                Some("settle" | "delivered")
-            )
+            matches!(r.get("kind").and_then(Value::as_str), Some("settle" | "delivered"))
         }));
         let kind = |r: &Row| r.get("kind").and_then(Value::as_str).map(str::to_string);
         let done: std::collections::HashSet<i64> = rows
@@ -497,11 +476,7 @@ impl Kernel {
                 calls.insert(*p, c);
             }
         }
-        let missing: Vec<i64> = parents
-            .iter()
-            .copied()
-            .filter(|p| !calls.contains_key(p))
-            .collect();
+        let missing: Vec<i64> = parents.iter().copied().filter(|p| !calls.contains_key(p)).collect();
         if !missing.is_empty() && self.store_id().is_some() {
             let mut q = Map::new();
             q.insert("kinds".to_string(), json!(["call"]));
@@ -521,9 +496,7 @@ impl Kernel {
             ) else {
                 continue;
             };
-            let Some(call) = calls.get(&pid) else {
-                continue;
-            };
+            let Some(call) = calls.get(&pid) else { continue };
             let Some(recipient) = call
                 .get("reply_to")
                 .and_then(Value::as_str)
@@ -538,14 +511,9 @@ impl Kernel {
                     .or_else(|| call.get("agent").and_then(Value::as_str))
                     .unwrap_or(""),
             );
-            let verb = call
-                .get("verb")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let verb = call.get("verb").and_then(Value::as_str).unwrap_or("").to_string();
             let out = recorded_outcome(pid, &row);
-            self.deliver_reply(&recipient, Some(pid), &target, &verb, &out)
-                .await;
+            self.deliver_reply(&recipient, Some(pid), &target, &verb, &out).await;
             self.append_delivered(pid, sid);
         }
     }

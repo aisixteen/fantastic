@@ -149,13 +149,7 @@ impl PeerRoute {
     }
 
     /// Hand one call to this route; `answer` takes the peer's reply when it comes.
-    pub fn call(
-        &self,
-        agent_id: String,
-        payload: Value,
-        body: Option<Blob>,
-        answer: PeerAnswer,
-    ) -> PeerEmitFuture {
+    pub fn call(&self, agent_id: String, payload: Value, body: Option<Blob>, answer: PeerAnswer) -> PeerEmitFuture {
         (self.call)(agent_id, payload, body, answer)
     }
 }
@@ -422,12 +416,7 @@ impl Kernel {
 /// reply verbatim (`errored` when refusal-shaped, as a handler's reply), with the
 /// reply's own secret marks; a later answer is late. A dispatch that cannot defer (a
 /// bookkeeping run) answers the refusal now. Python `RemoteTarget._dispatch_task`.
-pub(crate) async fn call_peer(
-    kernel: &Arc<Kernel>,
-    remote: &RemoteRef,
-    payload: Value,
-    body: Option<Blob>,
-) -> PeerReply {
+pub(crate) async fn call_peer(kernel: &Arc<Kernel>, remote: &RemoteRef, payload: Value, body: Option<Blob>) -> PeerReply {
     let d = match kernel.defer() {
         Ok(d) => d,
         Err(refused) => return (refused, None),
@@ -448,13 +437,8 @@ pub(crate) async fn call_peer(
         k.settle_deferred(d.pid(), out);
     });
     for r in &remote.routes {
-        r.call(
-            remote.agent_id.clone(),
-            payload.clone(),
-            body.clone(),
-            answer.clone(),
-        )
-        .await;
+        r.call(remote.agent_id.clone(), payload.clone(), body.clone(), answer.clone())
+            .await;
     }
     (Value::Null, None)
 }
@@ -473,8 +457,7 @@ where
     };
     let answer = PeerAnswer::new(move |(reply, _), _| once.give(reply));
     for r in &remote.routes {
-        r.call(remote.agent_id.clone(), ask.clone(), None, answer.clone())
-            .await;
+        r.call(remote.agent_id.clone(), ask.clone(), None, answer.clone()).await;
     }
 }
 
@@ -539,3 +522,4 @@ pub(crate) async fn emit_peer(
 pub(crate) fn remote_meta() -> Map<String, Value> {
     Map::new()
 }
+

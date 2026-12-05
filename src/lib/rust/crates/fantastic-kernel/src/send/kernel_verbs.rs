@@ -10,9 +10,7 @@ use crate::declared::IdOrName;
 
 /// Is `verb` one the kernel answers itself (the declared kernel verbs).
 pub(super) fn is_kernel_verb(verb: &str) -> bool {
-    crate::declared::kernel::VERBS
-        .iter()
-        .any(|v| v.name == verb)
+    crate::declared::kernel::VERBS.iter().any(|v| v.name == verb)
 }
 
 /// `Err` is a python RAISE the verb emulates (a store read that failed, an
@@ -178,11 +176,7 @@ fn visible_tasks(kernel: &Arc<Kernel>, viewer: Option<&AgentId>) -> Vec<Value> {
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
         .collect();
     rows.into_iter()
-        .filter(|r| {
-            r.get("id")
-                .and_then(Value::as_i64)
-                .is_some_and(|n| ids.contains(&n))
-        })
+        .filter(|r| r.get("id").and_then(Value::as_i64).is_some_and(|n| ids.contains(&n)))
         .map(|mut r| {
             let hidden = r
                 .get("parent")
@@ -255,11 +249,7 @@ fn refused_key(
         let by_line = if own {
             !NEVER_OWN.contains(&k.as_str())
         } else {
-            kernel.allowed(
-                caller,
-                &crate::authz::solver::Act::Update(k.clone()),
-                target,
-            )
+            kernel.allowed(caller, &crate::authz::solver::Act::Update(k.clone()), target)
         };
         if !by_line {
             Some((k, Why::Line))
@@ -272,37 +262,35 @@ fn refused_key(
     let key = fantastic_bundle::py_repr(k);
     let t = fantastic_bundle::py_repr(target.id.as_str());
     let seen = || kernel.held(caller, &target.id) != crate::send::gate::Held::Nothing;
-    Some(
-        if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
-            crate::refusal::not_allowed(
-                k,
-                format!("update_agent: {key} can never be updated"),
-                "id, parent and handler_module are set once, by create_agent",
-            )
-        } else if matches!(why, Why::Forced) && seen() {
-            crate::refusal::not_allowed(
-                k,
-                format!("update_agent: {key} on {t} is forced by a create line"),
-                "only the operator changes a forced field",
-            )
-        } else if own && k == "can" {
-            crate::refusal::not_allowed(
-                k,
-                "update_agent: an agent never writes its own can",
-                "ask an agent that holds update can on you",
-            )
-        } else if own {
-            crate::refusal::not_allowed(
-                k,
-                format!("update_agent: an agent never writes its own {key}"),
-                "it is set once, by create_agent",
-            )
-        } else {
-            kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
-                format!("holds no update {key} on")
-            })
-        },
-    )
+    Some(if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
+        crate::refusal::not_allowed(
+            k,
+            format!("update_agent: {key} can never be updated"),
+            "id, parent and handler_module are set once, by create_agent",
+        )
+    } else if matches!(why, Why::Forced) && seen() {
+        crate::refusal::not_allowed(
+            k,
+            format!("update_agent: {key} on {t} is forced by a create line"),
+            "only the operator changes a forced field",
+        )
+    } else if own && k == "can" {
+        crate::refusal::not_allowed(
+            k,
+            "update_agent: an agent never writes its own can",
+            "ask an agent that holds update can on you",
+        )
+    } else if own {
+        crate::refusal::not_allowed(
+            k,
+            format!("update_agent: an agent never writes its own {key}"),
+            "it is set once, by create_agent",
+        )
+    } else {
+        kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
+            format!("holds no update {key} on")
+        })
+    })
 }
 
 /// Why a key of an `update_agent` patch is refused.
@@ -343,9 +331,7 @@ async fn update_agent(
         // A caller that holds nothing on the target gets the unknown answer before
         // any key is looked at: an empty patch included, so it never tells an
         // existing agent from a missing one.
-        if *caller != target.id
-            && kernel.held(caller, &target.id) == crate::send::gate::Held::Nothing
-        {
+        if *caller != target.id && kernel.held(caller, &target.id) == crate::send::gate::Held::Nothing {
             return crate::refusal::unknown_agent(id.as_str());
         }
         if let Some(refused) = refused_key(kernel, caller, &target, &patch) {

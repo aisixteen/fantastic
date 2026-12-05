@@ -350,10 +350,7 @@ mod tests {
         assert_eq!(read(&shell, "true"), Ok(json!(true)));
         assert_eq!(read(&shell, "login"), Ok(json!("login")));
         assert!(read(&shell, "other").is_err());
-        assert_eq!(
-            read(&json!({"type": "string"}), "false"),
-            Ok(json!("false"))
-        );
+        assert_eq!(read(&json!({"type": "string"}), "false"), Ok(json!("false")));
     }
 
     #[test]

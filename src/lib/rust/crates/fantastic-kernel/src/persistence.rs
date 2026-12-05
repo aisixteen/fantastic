@@ -104,7 +104,10 @@ pub(crate) async fn store_write(
 /// provider no longer in the tree answers the unknown-agent refusal.
 async fn store_send(kernel: &Arc<Kernel>, item: Item) -> (Value, Option<Vec<u8>>) {
     let Some(store) = kernel.agents.get(&item.target).map(|e| Arc::clone(&e)) else {
-        return (crate::refusal::unknown_agent(item.target.as_str()), None);
+        return (
+            crate::refusal::unknown_agent(item.target.as_str()),
+            None,
+        );
     };
     let out = Box::pin(kernel.bookkeeping(&store, item.payload, item.binary)).await;
     // a store's chunk is the reply's `bytes` — one anywhere else is not a chunk
@@ -546,7 +549,11 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
     )
     .await
     .0;
-    if out.as_object().is_some() && crate::refusal::is_refused(&out) {
+    if out
+        .as_object()
+        .is_some()
+        && crate::refusal::is_refused(&out)
+    {
         persist_failed(kernel, &loader.id, &store_id, &reldir, &out);
     }
 }

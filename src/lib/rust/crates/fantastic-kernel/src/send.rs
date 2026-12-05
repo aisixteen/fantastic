@@ -391,14 +391,13 @@ impl Kernel {
     /// `Agent._is_control`.
     fn is_control(&self, target: &str, payload: &Value) -> bool {
         let carried;
-        let (target, payload) =
-            match serde_json::from_value::<crate::declared::HandIn>(payload.clone()) {
-                Ok(crate::declared::HandIn::InboundCall { item }) => {
-                    carried = item;
-                    (carried.target.as_str(), &carried.payload)
-                }
-                Ok(crate::declared::HandIn::Other) | Err(_) => (target, payload),
-            };
+        let (target, payload) = match serde_json::from_value::<crate::declared::HandIn>(payload.clone()) {
+            Ok(crate::declared::HandIn::InboundCall { item }) => {
+                carried = item;
+                (carried.target.as_str(), &carried.payload)
+            }
+            Ok(crate::declared::HandIn::Other) | Err(_) => (target, payload),
+        };
         let verb = verb_of(payload);
         let to_root = target == "kernel" || self.root().is_some_and(|r| r.id.as_str() == target);
         to_root && (is_kernel_verb(verb) || verb == "reflect")
@@ -500,10 +499,7 @@ impl Kernel {
     /// (what a FRESH open binds); `caller_id` is the id as JSON
     /// (`Value::Null` when the item carried none), kept for the ledger's
     /// rebind text.
-    fn resolve_execution_id(
-        &self,
-        item: &Item,
-    ) -> Result<(Option<i64>, Option<String>, Value), Value> {
+    fn resolve_execution_id(&self, item: &Item) -> Result<(Option<i64>, Option<String>, Value), Value> {
         use crate::declared::IdOrName;
         let Some(id) = &item.id else {
             return Ok((None, None, Value::Null));
@@ -740,11 +736,7 @@ impl Kernel {
             } else if verb == "reflect" {
                 (self.held(orig, &target.id) == gate::Held::Nothing)
                     .then(|| crate::refusal::unknown_agent(item.target.as_str()))
-            } else if self.allowed(
-                orig,
-                &crate::authz::solver::Act::Call(verb.clone()),
-                &target,
-            ) {
+            } else if self.allowed(orig, &crate::authz::solver::Act::Call(verb.clone()), &target) {
                 None
             } else {
                 Some(self.call_denial(orig, &verb, &target, item.target.as_str()))
@@ -939,23 +931,9 @@ impl Kernel {
                 let ack = Outcome::accepted(Some(TaskId(j.execution_id)));
                 let kernel = Arc::clone(self);
                 tokio::spawn(Inherited::capture().scope(async move {
-                    let Joiner {
-                        execution_id,
-                        target,
-                        verb,
-                        recipient,
-                        ..
-                    } = *j;
+                    let Joiner { execution_id, target, verb, recipient, .. } = *j;
                     kernel
-                        .deliver_to(
-                            then,
-                            recipient,
-                            Some(execution_id),
-                            &target,
-                            &verb,
-                            o,
-                            caller,
-                        )
+                        .deliver_to(then, recipient, Some(execution_id), &target, &verb, o, caller)
                         .await;
                 }));
                 return ack;
@@ -964,9 +942,7 @@ impl Kernel {
         };
         let (pid, fast) = match &launched {
             Launched::Dispatched(d) => (Some(d.task_id), None),
-            Launched::KernelReflectFast(fr) => {
-                (None, Some((fr.target.id.clone(), fr.recipient.clone())))
-            }
+            Launched::KernelReflectFast(fr) => (None, Some((fr.target.id.clone(), fr.recipient.clone()))),
             Launched::Settled(_) | Launched::Joining(_) | Launched::Recorded(..) => {
                 unreachable!("answered above")
             }
@@ -1789,11 +1765,7 @@ impl Kernel {
 
     /// [`Self::emit_quiet`] for a payload that may carry raw bytes: a wire leg's
     /// `settle` for its watchers (a reply body included), kept off the state stream.
-    pub async fn emit_item_quiet(
-        self: &Arc<Self>,
-        target_id: &AgentId,
-        item: crate::inbox::InboxItem,
-    ) {
+    pub async fn emit_item_quiet(self: &Arc<Self>, target_id: &AgentId, item: crate::inbox::InboxItem) {
         self.emit_item_with(target_id, item, false).await;
     }
 
@@ -1959,9 +1931,9 @@ impl Kernel {
         self.state_snapshot()
             .into_iter()
             .filter(|e| {
-                e.get("agent_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| self.state_watch_covers(watcher, node, &AgentId::from(id)))
+                e.get("agent_id").and_then(Value::as_str).is_some_and(|id| {
+                    self.state_watch_covers(watcher, node, &AgentId::from(id))
+                })
             })
             .collect()
     }
@@ -2044,11 +2016,7 @@ impl Kernel {
                 continue;
             };
             let wa = self.agents.get(&w).map(|e| Arc::clone(&e));
-            let mine = if wa.is_some() {
-                item_for(Some(&w))
-            } else {
-                public.clone()
-            };
+            let mine = if wa.is_some() { item_for(Some(&w)) } else { public.clone() };
             if let Some(item) = mine {
                 tx.send(item);
             }
@@ -2412,8 +2380,8 @@ enum Ran {
 }
 
 pub(crate) mod deliver;
-pub(crate) use deliver::DeferTable;
 pub use deliver::{Asker, Deferred};
+pub(crate) use deliver::DeferTable;
 pub(crate) mod gate;
 mod kernel_verbs;
 use kernel_verbs::{handle_kernel_verb, is_kernel_verb};

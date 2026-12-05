@@ -509,10 +509,7 @@ pub async fn boot_root(kernel: &Arc<Kernel>) {
     let Some(root) = kernel.root() else { return };
     let _ = send_settled(
         kernel,
-        vec![crate::outcome::Item::new(
-            root.id.clone(),
-            json!({"type": "boot"}),
-        )],
+        vec![crate::outcome::Item::new(root.id.clone(), json!({"type": "boot"}))],
     )
     .await;
 }
@@ -653,23 +650,16 @@ pub async fn as_agent<F: std::future::Future>(agent: impl Into<AgentId>, work: F
 /// settles are handed back in item order. A launch refusal comes back as the ack
 /// that carried it. A test driver, never a product path: product code gets acks
 /// and later messages.
-pub async fn send_settled(
-    kernel: &Arc<Kernel>,
-    items: Vec<crate::outcome::Item>,
-) -> Vec<crate::outcome::Outcome> {
+pub async fn send_settled(kernel: &Arc<Kernel>, items: Vec<crate::outcome::Item>) -> Vec<crate::outcome::Outcome> {
     crate::send::as_operator(settled(kernel, items)).await
 }
 
 /// [`send_settled`] in the scope it runs in, not the operator's: inside a test
 /// stand-in's dispatch (or [`as_agent`]) the items are that agent's calls. With no
 /// origin scope at all every item gets the unknown answer, as from any send.
-pub async fn settled(
-    kernel: &Arc<Kernel>,
-    items: Vec<crate::outcome::Item>,
-) -> Vec<crate::outcome::Outcome> {
+pub async fn settled(kernel: &Arc<Kernel>, items: Vec<crate::outcome::Item>) -> Vec<crate::outcome::Outcome> {
     let mut waits = Vec::with_capacity(items.len());
-    let mut batch: Vec<(crate::outcome::Item, Option<crate::send::deliver::Then>)> =
-        Vec::with_capacity(items.len());
+    let mut batch: Vec<(crate::outcome::Item, Option<crate::send::deliver::Then>)> = Vec::with_capacity(items.len());
     for item in items {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let then: crate::send::deliver::Then = Box::new(move |o| {
@@ -688,9 +678,7 @@ pub async fn settled(
             continue;
         }
         out.push(rx.await.unwrap_or_else(|_| {
-            crate::outcome::Outcome::refused(
-                json!({"error": "send_settled: the settle was never delivered"}),
-            )
+            crate::outcome::Outcome::refused(json!({"error": "send_settled: the settle was never delivered"}))
         }));
     }
     out
@@ -700,18 +688,12 @@ pub async fn settled(
 /// `current_origin()` (the operator when that is `None`), as [`Kernel::call_for`]
 /// sends: a test stand-in that acts for whoever asked it. With no origin scope at
 /// all every item gets the unknown answer.
-pub async fn settled_for_asker(
-    kernel: &Arc<Kernel>,
-    items: Vec<crate::outcome::Item>,
-) -> Vec<crate::outcome::Outcome> {
+pub async fn settled_for_asker(kernel: &Arc<Kernel>, items: Vec<crate::outcome::Item>) -> Vec<crate::outcome::Outcome> {
     let Some(asker) = crate::send::origin_scope() else {
         return settled(kernel, items).await;
     };
     crate::send::CURRENT_ORIGIN
-        .scope(
-            asker.clone(),
-            crate::send::CURRENT_SENDER.scope(asker, settled(kernel, items)),
-        )
+        .scope(asker.clone(), crate::send::CURRENT_SENDER.scope(asker, settled(kernel, items)))
         .await
 }
 

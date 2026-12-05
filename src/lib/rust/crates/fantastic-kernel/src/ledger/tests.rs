@@ -107,29 +107,16 @@ fn a_second_caller_joins_instead_of_running_twice() {
     let got: Arc<std::sync::Mutex<Option<Outcome>>> = Arc::default();
     let slot = Arc::clone(&got);
     let token = l
-        .join(
-            id_of(&l, "job-2"),
-            Box::new(move |o| *slot.lock().unwrap() = Some(o)),
-        )
+        .join(id_of(&l, "job-2"), Box::new(move |o| *slot.lock().unwrap() = Some(o)))
         .unwrap_or_else(|_| panic!("in flight: the joiner is registered"));
     assert!(got.lock().unwrap().is_none(), "not settled yet");
     let (_, joiners) = l.settle(id_of(&l, "job-2"), done("owner"));
-    assert_eq!(
-        joiners.len(),
-        1,
-        "the settle hands the joiner back to its settler"
-    );
+    assert_eq!(joiners.len(), 1, "the settle hands the joiner back to its settler");
     for j in joiners {
         j(done("owner"));
     }
-    assert_eq!(
-        got.lock().unwrap().clone().expect("delivered").result["v"],
-        "owner"
-    );
-    assert!(
-        l.unjoin(id_of(&l, "job-2"), token).is_none(),
-        "delivered once, then gone"
-    );
+    assert_eq!(got.lock().unwrap().clone().expect("delivered").result["v"], "owner");
+    assert!(l.unjoin(id_of(&l, "job-2"), token).is_none(), "delivered once, then gone");
     // joining a settled execution hands the recorded outcome back
     let Err((_, Some(o))) = l.join(id_of(&l, "job-2"), Box::new(|_| {})) else {
         panic!("a settled execution is not joined");

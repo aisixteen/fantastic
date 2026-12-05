@@ -118,8 +118,7 @@ pub fn mint_guid() -> String {
 /// The `can` lines of a record, judged at WRITE time against the legal shape
 /// ([`crate::authz::parse_can`]). An absent `can` holds no line.
 pub fn bad_can(meta: &Map<String, Value>) -> Option<String> {
-    meta.get("can")
-        .and_then(|v| crate::authz::parse_can(v).err())
+    meta.get("can").and_then(|v| crate::authz::parse_can(v).err())
 }
 
 /// Does `id` match one of the `who` patterns (each with at most one trailing `*`;
@@ -386,10 +385,7 @@ impl Kernel {
             .to_string();
         let Some(asker) = asker else {
             let id = supplied.unwrap_or_else(|| mint_id(&bundle));
-            return Ok(AskerCreate {
-                id,
-                forced: Map::new(),
-            });
+            return Ok(AskerCreate { id, forced: Map::new() });
         };
         let id = supplied.unwrap_or_else(|| mint_for(self, &asker, &p.id, &bundle));
         let act = crate::authz::solver::Act::Create {
@@ -397,14 +393,7 @@ impl Kernel {
             new_id: id.clone(),
         };
         if bundle.is_empty() || !self.allowed(&asker, &act, &p) {
-            return Err(create_denial(
-                self,
-                &asker,
-                &p,
-                parent.as_str(),
-                &bundle,
-                &id,
-            ));
+            return Err(create_denial(self, &asker, &p, parent.as_str(), &bundle, &id));
         }
         // the running agent's forced values: the line's, never the asker's to name
         let line_forced = match crate::send::current_sender() {
@@ -683,7 +672,11 @@ pub(crate) async fn create_agent(
     // with the result's `str()`. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
-        println!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
+        println!(
+            "  [create_agent] {} boot failed: {}",
+            new_id.0,
+            boot.result
+        );
     }
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
@@ -794,9 +787,7 @@ pub(crate) async fn delete_agent(
                     "nothing deletes itself or an ancestor; ask whoever created it",
                 )
             } else {
-                kernel.lacks(c, &target.id, id_str, "delete", || {
-                    "holds no delete of".to_string()
-                })
+                kernel.lacks(c, &target.id, id_str, "delete", || "holds no delete of".to_string())
             };
             crate::refusal::with(&mut r, "deleted", json!(false));
             return r;

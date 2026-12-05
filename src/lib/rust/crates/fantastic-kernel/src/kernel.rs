@@ -283,9 +283,7 @@ impl Kernel {
             extensions: DashMap::new(),
             peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             peer_watches: std::sync::Mutex::new(std::collections::BTreeMap::new()),
-            children_dir: RwLock::new(crate::declared::record::children_dir(
-                &serde_json::Map::new(),
-            )),
+            children_dir: RwLock::new(crate::declared::record::children_dir(&serde_json::Map::new())),
             authz: std::sync::RwLock::new(crate::authz::solver::Index::new()),
         }
     }
@@ -596,12 +594,8 @@ impl Kernel {
     /// ordinary fields only, exactly as an `update_agent` call it makes). The write
     /// is a CALL (#795): `then` gets its reply, a refusal included (the launch's at
     /// once), as a message to the writer; nothing waits for it.
-    pub async fn write_own<F, Fut>(
-        self: &Arc<Self>,
-        id: &AgentId,
-        patch: Map<String, Value>,
-        then: F,
-    ) where
+    pub async fn write_own<F, Fut>(self: &Arc<Self>, id: &AgentId, patch: Map<String, Value>, then: F)
+    where
         F: FnOnce(Value) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -628,10 +622,7 @@ impl Kernel {
         agent: &Arc<Agent>,
         payload: Value,
     ) -> Option<crate::outcome::Outcome> {
-        let verb = payload
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let verb = payload.get("type").and_then(Value::as_str).unwrap_or_default();
         if !LIFECYCLE_VERBS.contains(&verb) {
             return None;
         }
@@ -1338,17 +1329,13 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut roots: Vec<String> = Vec::new();
     for r in records {
-        let Some(rid) = r
-            .get("id")
-            .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-        else {
+        let Some(rid) = r.get("id").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) else {
             return bad("snapshot record missing id".to_string());
         };
         // THE SAME ID RULE AS A CREATE: a record edited on disk to carry the
         // reserved `kernel`, a foreign `guid|agent`, or a path-walking id is
         // refused here, before the live tree is torn down.
-        if let Err(refused) = crate::verbs::check_agent_id("load", "id", rid.as_str().unwrap_or(""))
-        {
+        if let Err(refused) = crate::verbs::check_agent_id("load", "id", rid.as_str().unwrap_or("")) {
             return bad(format!(
                 "record {}: {}",
                 py_repr_value(rid),
@@ -1358,10 +1345,7 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
                     .unwrap_or_default()
             ));
         }
-        let rid = rid
-            .as_str()
-            .expect("the id pattern passed a str")
-            .to_string();
+        let rid = rid.as_str().expect("the id pattern passed a str").to_string();
         if rid == crate::refusal::RESERVED_ID {
             return bad(format!(
                 "record {}: load: id must be a name other than the reserved {}",

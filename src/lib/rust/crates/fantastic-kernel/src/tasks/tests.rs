@@ -166,13 +166,10 @@ impl Handler for SlowBundle {
             // A nested send — the callee's dispatch becomes a CHILD task of this one.
             "chain" => {
                 let next = AgentId::from(payload.get("next").and_then(Value::as_str).unwrap_or(""));
-                crate::test_support::send_settled(
-                    kernel,
-                    vec![Item::new(next, json!({"type": "slow"}))],
-                )
-                .await
-                .remove(0)
-                .result
+                crate::test_support::send_settled(kernel, vec![Item::new(next, json!({"type": "slow"}))])
+                    .await
+                    .remove(0)
+                    .result
             }
             // Work that OUTLIVES this dispatch: registered in the table, so `ps`
             // sees it and `cancel` can still reach it once the dispatch is gone.
@@ -190,13 +187,10 @@ impl Handler for SlowBundle {
             // outlives the `fork` dispatch and is re-parented to THIS task.
             "chain_fork" => {
                 let next = AgentId::from(payload.get("next").and_then(Value::as_str).unwrap_or(""));
-                let r = crate::test_support::send_settled(
-                    kernel,
-                    vec![Item::new(next, json!({"type": "fork"}))],
-                )
-                .await
-                .remove(0)
-                .result;
+                let r = crate::test_support::send_settled(kernel, vec![Item::new(next, json!({"type": "fork"}))])
+                    .await
+                    .remove(0)
+                    .result;
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 r
             }
@@ -204,13 +198,13 @@ impl Handler for SlowBundle {
             // `cancel`. Plain verbs — no bundle coupling.
             "kill" => {
                 let victim = payload.get("victim").and_then(Value::as_str).unwrap_or("");
-                let table = crate::test_support::send_settled(
-                    kernel,
-                    vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
-                )
-                .await
-                .remove(0)
-                .result;
+                let table = crate::test_support::send_settled(kernel, vec![Item::new(
+                        AgentId::from("kernel"),
+                        json!({"type": "ps"}),
+                    )])
+                    .await
+                    .remove(0)
+                    .result;
                 let found = table["tasks"]
                     .as_array()
                     .and_then(|rows| {
@@ -222,16 +216,13 @@ impl Handler for SlowBundle {
                 match found {
                     None => json!({"error": "no victim task"}),
                     Some(task_id) => {
-                        crate::test_support::send_settled(
-                            kernel,
-                            vec![Item::new(
+                        crate::test_support::send_settled(kernel, vec![Item::new(
                                 AgentId::from("kernel"),
                                 json!({"type": "cancel", "task_id": task_id}),
-                            )],
-                        )
-                        .await
-                        .remove(0)
-                        .result
+                            )])
+                            .await
+                            .remove(0)
+                            .result
                     }
                 }
             }
@@ -303,26 +294,23 @@ pub(crate) async fn mk_agent_grant(kernel: &Arc<Kernel>, id: &str, can: Value) -
     if !can.is_null() {
         payload["can"] = can;
     }
-    let r = crate::test_support::send_settled(
-        kernel,
-        vec![Item::new(AgentId::from("kernel_state"), payload)],
-    )
-    .await
-    .remove(0)
-    .result;
+    let r = crate::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r["id"], json!(id), "create_agent failed: {r}");
     AgentId::from(id)
 }
 
 /// The `ps` reply rows — through the VERB, like any caller.
 async fn rows(kernel: &Arc<Kernel>) -> Vec<Value> {
-    let r = crate::test_support::send_settled(
-        kernel,
-        vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
-    )
-    .await
-    .remove(0)
-    .result;
+    let r = crate::test_support::send_settled(kernel, vec![Item::new(
+            AgentId::from("kernel"),
+            json!({"type": "ps"}),
+        )])
+        .await
+        .remove(0)
+        .result;
     r["tasks"].as_array().cloned().unwrap_or_default()
 }
 
@@ -334,16 +322,13 @@ async fn row_for(kernel: &Arc<Kernel>, agent: &AgentId, verb: &str) -> Option<Va
 }
 
 async fn cancel(kernel: &Arc<Kernel>, task_id: i64) -> Value {
-    crate::test_support::send_settled(
-        kernel,
-        vec![Item::new(
+    crate::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "cancel", "task_id": task_id}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result
+        )])
+        .await
+        .remove(0)
+        .result
 }
 
 /// Poll until `f` holds (the handler is in flight), or fail the test.
@@ -383,10 +368,10 @@ async fn ps_shows_the_tree_of_a_nested_send() {
         let k = Arc::clone(&kernel);
         let a = a.clone();
         async move {
-            crate::test_support::send_settled(
-                &k,
-                vec![Item::new(a, json!({"type": "chain", "next": "slow_b"}))],
-            )
+            crate::test_support::send_settled(&k, vec![Item::new(
+                a,
+                json!({"type": "chain", "next": "slow_b"}),
+            )])
             .await
             .remove(0)
             .result
@@ -441,10 +426,10 @@ async fn cancel_kills_the_whole_subtree() {
         let k = Arc::clone(&kernel);
         let a = a.clone();
         async move {
-            crate::test_support::send_settled(
-                &k,
-                vec![Item::new(a, json!({"type": "chain", "next": "slow_b"}))],
-            )
+            crate::test_support::send_settled(&k, vec![Item::new(
+                a,
+                json!({"type": "chain", "next": "slow_b"}),
+            )])
             .await
             .remove(0)
             .result
@@ -527,32 +512,26 @@ async fn cancel_unknown_or_finished_task_is_honest() {
     assert_eq!(again, json!({"cancelled": false, "killed": []}));
 
     // A malformed call fails LOUD; it does not report a phantom success.
-    let bad = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let bad = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "cancel"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert!(bad["error"].is_string(), "expected an error: {bad}");
     assert!(bad.get("cancelled").is_none());
 
     // a float is neither an int nor a string: refused by the declaration (bad_arg,
     // naming the argument), never an honest {cancelled:false}.
     for f in [json!(3.5), json!(3.0)] {
-        let r = crate::test_support::send_settled(
-            &kernel,
-            vec![Item::new(
+        let r = crate::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("kernel"),
                 json!({"type": "cancel", "task_id": f}),
-            )],
-        )
-        .await
-        .remove(0)
-        .result;
+            )])
+            .await
+            .remove(0)
+            .result;
         assert_eq!(r["reason"], "bad_arg", "task_id={f}: {r}");
         assert_eq!(r["arg"], "task_id");
     }
@@ -562,17 +541,14 @@ async fn cancel_unknown_or_finished_task_is_honest() {
 
 /// A slow agent created by the operator under `parent`.
 async fn mk_child(kernel: &Arc<Kernel>, id: &str, parent: &str) -> AgentId {
-    let r = crate::test_support::send_settled(
-        kernel,
-        vec![Item::new(
+    let r = crate::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": parent,
                    "handler_module": "slow.tools", "id": id}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r["id"], json!(id), "create_agent failed: {r}");
     AgentId::from(id)
 }
@@ -590,10 +566,7 @@ async fn kernel_as(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Val
 }
 
 /// Start a `slow` dispatch on `agent` as the operator, and wait for its task.
-async fn start_slow(
-    kernel: &Arc<Kernel>,
-    agent: &AgentId,
-) -> (tokio::task::JoinHandle<Value>, i64) {
+async fn start_slow(kernel: &Arc<Kernel>, agent: &AgentId) -> (tokio::task::JoinHandle<Value>, i64) {
     let caller = tokio::spawn({
         let k = Arc::clone(kernel);
         let v = agent.clone();
@@ -618,16 +591,13 @@ async fn ps_and_cancel_reach_own_tasks_and_those_below() {
     let victim = mk_child(&kernel, "slow_victim", "slow_killer").await;
     let (caller, victim_task) = start_slow(&kernel, &victim).await;
 
-    let r = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let r = crate::test_support::send_settled(&kernel, vec![Item::new(
             killer,
             json!({"type": "kill", "victim": victim.0}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r["cancelled"], json!(true), "{r}");
     assert_eq!(r["killed"], json!([victim_task]));
 
@@ -679,21 +649,15 @@ async fn ps_nulls_a_parent_task_of_a_hidden_agent() {
         let k = Arc::clone(&kernel);
         let a = a.clone();
         async move {
-            crate::test_support::send_settled(
-                &k,
-                vec![Item::new(a, json!({"type": "chain", "next": "slow_b"}))],
-            )
-            .await
-            .remove(0)
-            .result
+            crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "chain", "next": "slow_b"}))])
+                .await
+                .remove(0)
+                .result
         }
     });
     wait_for_task(&kernel, &b, "slow").await;
     let operator_row = row_for(&kernel, &b, "slow").await.expect("b's slow row");
-    assert!(
-        operator_row["parent"].is_i64(),
-        "the operator sees the parent"
-    );
+    assert!(operator_row["parent"].is_i64(), "the operator sees the parent");
     let table = kernel_as(&kernel, &viewer, json!({"type": "ps"})).await;
     let seen = table["tasks"].as_array().cloned().expect("ps answers");
     let row = seen
@@ -725,12 +689,7 @@ async fn service_tasks_show_to_the_operator_only() {
             .all(|t| t["id"] != json!(live.0)),
         "{table}"
     );
-    let r = kernel_as(
-        &kernel,
-        &agent,
-        json!({"type": "cancel", "task_id": live.0}),
-    )
-    .await;
+    let r = kernel_as(&kernel, &agent, json!({"type": "cancel", "task_id": live.0})).await;
     assert_eq!(r, json!({"cancelled": false, "killed": []}));
     assert!(kernel.tasks.contains(&live));
 }
@@ -749,33 +708,20 @@ async fn cancel_by_name_resolves_only_names_the_caller_started() {
         let t = target.clone();
         async move {
             crate::test_support::as_agent(other, async move {
-                crate::test_support::send_settled(
-                    &k,
-                    vec![Item::new(t, json!({"type": "slow"})).with_id("job-x")],
-                )
-                .await
-                .remove(0)
-                .result
+                crate::test_support::send_settled(&k, vec![Item::new(t, json!({"type": "slow"})).with_id("job-x")])
+                    .await
+                    .remove(0)
+                    .result
             })
             .await
         }
     });
     wait_for_task(&kernel, &target, "slow").await;
     // the owner (who did not start it) names it: unresolved
-    let r = kernel_as(
-        &kernel,
-        &owner,
-        json!({"type": "cancel", "task_id": "job-x"}),
-    )
-    .await;
+    let r = kernel_as(&kernel, &owner, json!({"type": "cancel", "task_id": "job-x"})).await;
     assert_eq!(r, json!({"cancelled": false, "killed": []}));
     // its originator resolves it and cancels its own child's work
-    let r = kernel_as(
-        &kernel,
-        &other,
-        json!({"type": "cancel", "task_id": "job-x"}),
-    )
-    .await;
+    let r = kernel_as(&kernel, &other, json!({"type": "cancel", "task_id": "job-x"})).await;
     assert_eq!(r["cancelled"], json!(true), "{r}");
     let _ = tokio::time::timeout(Duration::from_secs(2), started).await;
 }
@@ -881,13 +827,10 @@ async fn forked_work_outlives_its_dispatch_and_is_adopted_by_its_grandparent() {
         let k = Arc::clone(&kernel);
         let a = a.clone();
         async move {
-            crate::test_support::send_settled(
-                &k,
-                vec![Item::new(
-                    a,
-                    json!({"type": "chain_fork", "next": "slow_b"}),
-                )],
-            )
+            crate::test_support::send_settled(&k, vec![Item::new(
+                a,
+                json!({"type": "chain_fork", "next": "slow_b"}),
+            )])
             .await
             .remove(0)
             .result
@@ -936,36 +879,24 @@ async fn kernel_verbs_are_the_roots_verb_docs_only() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "slow_a").await;
     for target in [AgentId::from("kernel"), a.clone()] {
-        let r = crate::test_support::send_settled(
-            &kernel,
-            vec![Item::new(target.clone(), json!({"type": "reflect"}))],
-        )
+        let r = crate::test_support::send_settled(&kernel, vec![Item::new(target.clone(), json!({"type": "reflect"}))])
+            .await
+            .remove(0)
+            .result;
+        assert!(r.get("kernel_verbs").is_none(), "{target}: {r}");
+    }
+    let below = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "reflect", "part": "docs"}))])
         .await
         .remove(0)
         .result;
-        assert!(r.get("kernel_verbs").is_none(), "{target}: {r}");
-    }
-    let below = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
-            a.clone(),
-            json!({"type": "reflect", "part": "docs"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
     assert!(below["verbs"].get("cancel").is_none(), "{below}");
-    let one = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let one = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect", "part": "docs"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(one["tier"], json!("oneliners"), "{one}");
     assert!(
         one["verbs"]["cancel"]
@@ -978,16 +909,13 @@ async fn kernel_verbs_are_the_roots_verb_docs_only() {
         one["verbs"].get("get").is_none(),
         "`get` is not a kernel verb"
     );
-    let detailed = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let detailed = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect", "verb": "cancel", "tier": "detailed"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(detailed["verbs"].as_object().unwrap().len(), 1);
     assert!(detailed["verbs"]["cancel"]
         .as_str()
@@ -1043,28 +971,22 @@ async fn the_shutdown_agents_verb_tells_a_grandchild() {
     // grandchild would be refused and never told.
     let kernel = mk_kernel(Arc::new(Shared::default()));
     let p = mk_agent(&kernel, "sd_parent").await;
-    let r = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let r = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": p.as_str(),
                    "handler_module": "slow.tools", "id": "sd_grandchild"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r["id"], "sd_grandchild", "{r}");
-    let out = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "shutdown_agents"}),
-        )],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await
+        .remove(0)
+        .result;
     let shut = out["shut"].as_array().expect("shut is a list");
     assert!(
         shut.iter().any(|s| s == "sd_grandchild"),
@@ -1094,24 +1016,21 @@ async fn operator_only_verbs_refuse_every_agent_caller() {
     // anything runs: they are the in-process operator's alone.
     let kernel = mk_kernel(Arc::new(Shared::default()));
     let child = AgentId::from("sd_child");
-    let _ = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(
+    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel_state",
                 "handler_module": "slow.tools", "id": child.as_str(),
             }),
-        )],
-    )
-    .await;
-    let out = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(child.clone(), json!({"type": "shutdown_agents"}))],
-    )
-    .await
-    .remove(0)
-    .result;
+        )])
+        .await;
+    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
+            child.clone(),
+            json!({"type": "shutdown_agents"}),
+        )])
+        .await
+        .remove(0)
+        .result;
     // THE ROUTER REFUSES IT FIRST: a coded `not_here` naming the verb and where
     // to send it.
     assert_eq!(
@@ -1123,10 +1042,7 @@ async fn operator_only_verbs_refuse_every_agent_caller() {
         let r = kernel_as(&kernel, &child, json!({"type": verb})).await;
         assert_eq!(
             r,
-            crate::refusal::refusal(
-                crate::refusal::NOT_ALLOWED,
-                format!("{verb}: operator only")
-            ),
+            crate::refusal::refusal(crate::refusal::NOT_ALLOWED, format!("{verb}: operator only")),
             "{verb}"
         );
     }
@@ -1225,12 +1141,9 @@ async fn the_quiet_phase_still_waits_for_a_real_in_flight_dispatch() {
     let a = mk_agent(&kernel, "sd_hold").await;
     let k = Arc::clone(&kernel);
     let running = tokio::spawn(async move {
-        crate::test_support::send_settled(
-            &k,
-            vec![Item::new(a, json!({"type": "slow", "hold_ms": 400}))],
-        )
-        .await
-        .remove(0)
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 400}))])
+            .await
+            .remove(0)
     });
     while kernel.tasks.pending_dispatches(&[]).is_empty() {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1262,12 +1175,9 @@ async fn spawn_task_writes_a_task_row() {
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "forker").await;
-    let r = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new(a.clone(), json!({"type": "fork"}))],
-    )
-    .await
-    .remove(0);
+    let r = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "fork"}))])
+        .await
+        .remove(0);
     let forked = r.result["task_id"].as_i64().expect("a forked task id");
     // THE TASK ID IS THE ROW ID: the fork took its number from the store by
     // writing the row, not from the counter behind the store's back.
@@ -1441,7 +1351,11 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(names, ["ping", "reflect", "own_a1"], "{a1}");
+    assert_eq!(
+        names,
+        ["ping", "reflect", "own_a1"],
+        "{a1}"
+    );
     assert_eq!(a1["verbs"]["ping"], "No args — Answer a ping", "{a1}");
     assert_eq!(
         a1["verbs"]["own_a1"], "args: x:int (req) — Only mine",
@@ -1449,10 +1363,7 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
     );
     // the ROOT answers the kernel's verbs too, as its reflect lists them
     let root_docs = docs("kernel_state", json!({"verb": "create_agent"})).await;
-    assert!(
-        root_docs["verbs"]["create_agent"].is_string(),
-        "{root_docs}"
-    );
+    assert!(root_docs["verbs"]["create_agent"].is_string(), "{root_docs}");
     // the detailed tier of one dynamic verb: the whole doc, then each argument
     let a2 = docs("a2", json!({"tier": "detailed", "verb": "own_a2"})).await;
     assert_eq!(

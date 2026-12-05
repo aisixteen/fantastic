@@ -69,10 +69,7 @@ pub fn current_secret() -> Vec<String> {
 /// # Errors
 /// The refusal.
 pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
-    if let Some(m) = marks
-        .iter()
-        .find(|m| m.is_empty() || m.split('.').any(str::is_empty))
-    {
+    if let Some(m) = marks.iter().find(|m| m.is_empty() || m.split('.').any(str::is_empty)) {
         return Err(crate::refusal::bad(
             "send",
             "secret",

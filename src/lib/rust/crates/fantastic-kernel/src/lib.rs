@@ -64,22 +64,20 @@ pub mod test_support;
 pub use agent::{Agent, AgentId, AgentRecord, RESERVED_RECORD_KEYS};
 pub use bundle::{Bundle, BundleError, BundleRegistry, Handler, Reply};
 pub use errors::{KernelError, KernelResult};
+pub use lifecycle::AskerCreate;
 pub use kernel::{
     Kernel, StateSubscriber, SubscriberToken, DEFAULT_INBOX_BOUND, SELF_PLACEHOLDER,
     STATE_PLACEHOLDER,
 };
-pub use lifecycle::AskerCreate;
 pub use outcome::{body_at, Blob, Item, Outcome, ReplyTo, Status, Step};
 pub use paging::page;
 pub use peers::{PeerAnswer, PeerEmitFuture, PeerReply, PeerRoute};
 pub use refusal::{error_text, is_refused, not_here, refusal, refusal_hint, unknown_agent};
 pub use rows::{Row, RowStore, RowTail};
 pub use secret::{current_secret, note_reply_secret};
-pub use send::gate::Held;
 pub use send::{current_origin, current_sender, Asker, Deferred};
+pub use send::gate::Held;
 pub use state::KernelState;
 pub use storage::StorageMode;
-pub use tasks::{
-    current_killed, current_task, spawn_inherit, Inherited, TaskId, TaskTable, CURRENT_TASK,
-};
+pub use tasks::{current_killed, current_task, spawn_inherit, Inherited, TaskId, TaskTable, CURRENT_TASK};
 pub use verbs::{DynRegistry, DynVerb, Parse, RecordDecl, Verb};
