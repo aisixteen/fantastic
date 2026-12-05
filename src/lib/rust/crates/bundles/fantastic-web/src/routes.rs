@@ -36,6 +36,8 @@ pub(crate) enum Handler {
     Favicon,
     /// `GET /{agent_id}/file/{path:path}` — the gated read_stream proxy.
     FileProxy,
+    /// `GET /{canvas_id}/` — the canvas page's `index.html`, through the same gated proxy.
+    Page,
     /// `POST /<rest_id>/{target_id}` — the REST verb channel.
     RestPost(AgentId),
     /// `GET /<rest_id>/_reflect`.
@@ -169,6 +171,7 @@ impl RouteTable {
                     "/{agent_id}/file/{path:path}",
                     Handler::FileProxy,
                 ),
+                Route::http(Method::GET, "/{canvas_id}/", Handler::Page),
             ],
             children: Vec::new(),
             live: Vec::new(),

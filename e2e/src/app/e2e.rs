@@ -378,11 +378,11 @@ mod tests {
 
     #[test]
     fn the_apps_two_stderr_lines_are_read() {
-        let t = "noise\nfantastic-app: the canvas: http://127.0.0.1:5000/canvas_page/file/index.html?canvas=canvas_root \nfantastic-app: the backdrop: mica\n";
+        let t = "noise\nfantastic-app: the canvas: http://127.0.0.1:5000/canvas_root/ \nfantastic-app: the backdrop: mica\n";
         let a = announcements(t);
         assert_eq!(
             (a["canvas"].as_str(), a["backdrop"].as_str()),
-            (Some("http://127.0.0.1:5000/canvas_page/file/index.html?canvas=canvas_root"), Some("mica"))
+            (Some("http://127.0.0.1:5000/canvas_root/"), Some("mica"))
         );
         assert_eq!(announcements("fantastic-app: the canvas: x").len(), 1);
     }

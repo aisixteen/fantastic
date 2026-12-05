@@ -319,7 +319,7 @@ content (`html`, `gl`).
   way out is the connector: `fantastic.send`, `emit`, `onMessage`, `watch`. An AI
   builds them with the view's verbs (`docs of=<view id>`).
 - **Canvases** are flat peers. A canvas node makes another (read its `docs`), and
-  `?canvas=<node id>` opens it. Its page is a thin client (no kernel of its own)
+  `/<node id>/` opens it. Its page is a thin client (no kernel of its own)
   and shows only its own subtree. A tab under 768px wide draws the cells as one column, any other
   as the free canvas; the layout moves cells, never the agents.
 - **Grants**: `user`, and every AI under a canvas, may call every host agent

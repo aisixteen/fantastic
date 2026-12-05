@@ -5,12 +5,13 @@
 //! duck-typed `get_routes` verb, and only then starts listening, so the port
 //! never serves a request before its full route table is in place.
 //!
-//! The baked routes are RENDERING ONLY, and they are exactly python's two:
+//! The baked routes are RENDERING ONLY:
 //!
 //! | route                           | what                                   |
 //! |---------------------------------|----------------------------------------|
 //! | `GET /_assets/favicon.png`      | the bundled favicon                    |
 //! | `GET /{agent_id}/file/{path}`   | pipe the agent's `read_stream` SOURCE  |
+//! | `GET /{canvas_id}/`             | the canvas page (`canvas_page`)        |
 //!
 //! Verb-invocation surfaces (WS, REST) are NOT baked in: they live in
 //! `fantastic-web-ws` / `fantastic-web-rest` child agents and mount through

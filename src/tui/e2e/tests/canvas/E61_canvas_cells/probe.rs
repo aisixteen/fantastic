@@ -10,7 +10,7 @@
 //!    gone from the menu for now, owner 2026-10-09); every agent is a folder in it,
 //!    revealed by clicking the folders open;
 //! e) `new_canvas` (the canvas's `web_call`) makes a canvas of its own, opened by its
-//!    URL (`?canvas=canvas_second`): its own record and state, empty, and its file
+//!    URL (`/canvas_second/`): its own record and state, empty, and its file
 //!    tree marks the first canvas's agents as on another canvas (`.elsewhere`);
 //! f) a py_agent bundle with a renderer runs an instance made on that canvas;
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
@@ -147,7 +147,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let made = rig.web_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     info.insert("new_canvas".into(), made.clone());
     pg.open(&rig.url_of(made["id"].as_str().unwrap_or(""))).await?;
-    r.insert("peer_opened".into(), json!(pg.until(&format!("location.search.includes('canvas={PEER}')"), secs).await?));
+    r.insert("peer_opened".into(), json!(pg.until(&format!("location.pathname.includes('/{PEER}/')"), secs).await?));
     pg.until("!!document.getElementById('canvas')", 20.0).await?;
     // no event says "nothing more will be drawn": the peer has had its turns when it has drawn six frames
     pg.frames(6).await?;

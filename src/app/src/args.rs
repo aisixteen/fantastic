@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_url_is_kept_as_it_is() {
-        let url = "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root";
+        let url = "http://127.0.0.1:8123/canvas_root/";
         let got = parse_words(&[url, "--fullscreen"], &root()).unwrap();
         assert_eq!(got.target, Some(Target::Url(url.into())));
         assert!(got.fullscreen);
