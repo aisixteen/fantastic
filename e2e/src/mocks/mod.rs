@@ -69,6 +69,9 @@ pub enum Provider {
 
 /// The summariser's system text opening (ai-core `strategies::summarize`).
 pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
+/// The fold ask (ai-core `strategies::fold`), which rides the same summariser block: a fold
+/// is a scenario's own scripted answer, never a pre-send summary task.
+pub const FOLD_ASK_HEAD: &str = "FOLD this finished piece of work";
 /// What the mock answers a summary task with.
 pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
 
@@ -689,8 +692,10 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
     // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
-    // answered here: it takes no scripted reply and is no pass of the scenario
-    let task = reqbody.to_string().contains(SUMMARY_TASK_HEAD);
+    // answered here: it takes no scripted reply and is no pass of the scenario. A fold's ask
+    // rides the same summariser block and stays the scenario's own pass.
+    let text_of_req = reqbody.to_string();
+    let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
     let script = i.state.lock().expect("mock state").script.clone();
     let (text, plan) = if task {
         (TASK_SUMMARY.to_string(), Plan::default())
