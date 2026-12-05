@@ -12,6 +12,5 @@ on disk and bump the version line in this document in the same commit.
 ## favicon.png
 
 The bundled favicon at `rust/crates/bundles/fantastic-web/src/favicon.png`
-is copied verbatim from the Python web bundle in this same repository
-(`python/bundled_agents/web/host/src/web/favicon.png`). Same project,
-same AGPL-3.0-or-later license; no third-party attribution needed.
+was copied verbatim from the former Python web bundle (removed in #822).
+Same project, same AGPL-3.0-or-later license; no third-party attribution needed.

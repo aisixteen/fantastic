@@ -225,7 +225,7 @@ sh container/test/build_smoke.sh    # builds + smoke-tests the image (podman/doc
 ```
 
 Separate from the main test suites — it validates the **build + run contract**
-(both runtimes boot + bind a **composed** web, `reflect.runtime` correct, `/` is
+(the kernel boots + binds a **composed** web, `reflect.runtime` correct, `/` is
 a 404 + the head page rides the gated `/head/file/index.html`
 route, **a blank workdir autocreates nothing**, embedded zip pullable,
 SIGTERM-clean, no JS engine / compilers in the final image), not kernel logic.

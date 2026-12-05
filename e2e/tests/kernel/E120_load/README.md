@@ -14,6 +14,6 @@ Every number is printed (`NUMBERS <runtime>: {...}`); the bounds in `probe.rs`
 (`BOUNDS`) are generous and only catch a gross regression.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id kernel_load --lanes 1
 ```

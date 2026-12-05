@@ -1,8 +1,8 @@
 # `autofold` (E141) — thoughts, large replies and recalls fold to markers (#556); a malformed answer is re-asked, never stored (#766)
 
 Free: no model. A scripted OpenAI-compatible server (the thought channel as in E119)
-plays the model for one AI agent on the PACKAGED host of `RUNTIME` (on both runtimes: an
-`ai_chat.tools` chat naming a `vllm_backend` provider),
+plays the model for one AI agent on the PACKAGED host of `RUNTIME`: an
+`ai_chat.tools` chat naming a `vllm_backend` provider,
 next to a `file_bridge` agent holding an 80 kB file. `context_window` is 262144, so a
 page of that size is delivered inline.
 
@@ -25,6 +25,6 @@ page of that size is delivered inline.
 - P5: the next send: no request holds the failed attempt, its thought or its report.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id autofold --lanes 2
 ```

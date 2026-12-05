@@ -1,7 +1,7 @@
 # `agentic_new_tool` (E263) — the agentic model tests, on scripted models
 
 Free: no model. The model-less proof of `new_tool` (E160) and `self_managed_groups`
-(E124), the replacement of the Python probes' own "a perfect actor passes, a wrong one
+(E124), the replacement of the former probes' own "a perfect actor passes, a wrong one
 fails" validation. Each case starts a vllm `Mock` (the model) and runs the SAME `play`
 function the real probe runs, on the packaged rust kernel, against it. The script is the
 call sequence a good model would issue; the waits and bounds a real run needs are

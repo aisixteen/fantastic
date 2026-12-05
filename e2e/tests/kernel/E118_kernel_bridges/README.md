@@ -1,7 +1,7 @@
 # `kernel_bridges` (E118) — two kernels, bridged
 
 Free: no model. Two PACKAGED kernels, both spawned and driven over `web_rest`: the
-host of `RUNTIME` and a peer (a second kernel of the same runtime; the Python peer left with the Python runtime, #779). Each holds a
+host of `RUNTIME` and a peer (a second kernel of the same runtime). Each holds a
 `ws_bridge` (`br`) dialing the other's `web_ws` leg (`/ws/ws`) and a `file_bridge`
 (`fb`, root `data/`), so both directions run — the runtime's bridge as the client
 and the runtime's `web_ws` as the server.
@@ -19,8 +19,8 @@ refuses `forward` `not_connected`; killing the peer flips `connected:false` and 
 `forward` is refused promptly; the peer back on the same port stays unconnected (the
 readme: no auto-reconnect) until `reconnect`, after which `forward` reaches it.
 
-`relay_connector`: both kernels' connectors dial a stub relay (`stub_relay.py` — the
-relay's `send`→`event` routing, text and binary frames kept) with the password read
+`relay_connector`: both kernels' connectors dial a stub relay
+(it routes the relay's `send`→`event`, text and binary frames kept) with the password read
 from their `creds` store (`X-Fantastic-Auth`) and the `fantastic.relay.v1`
 subprotocol; `forward` runs both ways; a `read_stream` chunk crosses as a binary relay
 frame; sealing the serving connector (`ingress_rule: deny_ingress`) refuses the
