@@ -331,8 +331,15 @@ async fn update_agent(
         // A caller that does not cover the target (`Kernel::covers`) gets the
         // unknown answer before any key is looked at: an empty patch included, so
         // it never tells an existing agent from a missing one.
-        if *caller != target.id && !kernel.covers(caller, &target.id) {
-            return crate::refusal::unknown_agent(id.as_str());
+        if *caller != target.id
+            && patch.is_empty()
+            && kernel.held(caller, &target.id) == crate::send::gate::Held::Nothing
+        {
+            // An empty patch has no key for `refused_key` to refuse: holding nothing
+            // refuses it here; `covers` only picks the wording (named or unknown).
+            return kernel.lacks(caller, &target.id, id.as_str(), "update", || {
+                "holds no update on".into()
+            });
         }
         if let Some(refused) = refused_key(kernel, caller, &target, &patch) {
             return refused;

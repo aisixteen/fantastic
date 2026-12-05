@@ -1203,6 +1203,10 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
         let r = as_agent(&k, who, "c", json!({"type": "ping"})).await.result;
         assert!(names(&r, "ping"), "{who}: {r}");
     }
+    // an empty patch from the `$parent` sibling is refused and named, never applied
+    let r = as_agent(&k, "sib", "kernel", json!({"type": "update_agent", "id": "c"})).await.result;
+    assert!(names(&r, "update"), "sib empty patch: {r}");
+    assert!(r.get("updated").is_none(), "sib empty patch: {r}");
     // the `$parent` line on the parent: reflect and delete on its sibling are named
     let r = as_agent(&k, "sib", "c", json!({"type": "reflect"})).await.result;
     assert!(names(&r, "reflect"), "sib reflect: {r}");
