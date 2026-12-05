@@ -206,6 +206,20 @@ impl Kernel {
         }
     }
 
+    /// A settle the stop cut before its rows were stored is never released as
+    /// the success it sealed: its caller, and every joiner, is ANSWERED with an
+    /// error saying so. Hands that error back for the caller to deliver.
+    pub(crate) fn abandon_settle(&self, exec: i64) -> Arc<Outcome> {
+        let out = Outcome::refused(crate::refusal::refusal(
+            crate::refusal::DRAINING,
+            "the kernel stopped before the row was stored",
+        ));
+        for j in self.ledger.take_joiners(exec) {
+            j(out.clone());
+        }
+        Arc::new(out)
+    }
+
     /// Does the flusher run — started, and not yet stopped? Only then can a
     /// row reach the store, and only then does a settle wait for it.
     pub(crate) fn flushing(&self) -> bool {
@@ -1106,7 +1120,8 @@ impl Kernel {
     /// Rows put since the final flush — a settle that began to wait just before
     /// the stop among them — get ONE more write, and what still waits after it (a
     /// refused write) is ABANDONED, never released without its rows: the settle
-    /// answers nobody, and a restart cuts it (D2). Nothing is left waiting on a
+    /// answers an error (the kernel stopped before the row was stored), and a
+    /// restart cuts it (D2). Nothing is left waiting on a
     /// flusher that is gone.
     pub(crate) async fn stop_flusher(self: &Arc<Self>) {
         let tid = {

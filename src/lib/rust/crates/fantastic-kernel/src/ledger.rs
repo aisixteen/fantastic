@@ -327,6 +327,17 @@ impl Ledger {
         Some((out, joiners))
     }
 
+    /// Take every joiner of `execution_id` WITHOUT releasing its outcome: the
+    /// settle is never released (its rows never reached the store), and each
+    /// joiner is answered by the caller with an error instead.
+    pub(crate) fn take_joiners(&self, execution_id: i64) -> Vec<Joined> {
+        let mut g = self.inner.lock().expect("ledger poisoned");
+        g.rows
+            .get_mut(&execution_id)
+            .map(|row| std::mem::take(&mut row.joiners).into_iter().map(|(_, j)| j).collect())
+            .unwrap_or_default()
+    }
+
     /// [`Self::seal`] and [`Self::release`] at once: the outcome and its joiners.
     #[cfg(test)]
     pub(crate) fn settle(&self, execution_id: i64, outcome: Outcome) -> (Arc<Outcome>, Vec<Joined>) {
