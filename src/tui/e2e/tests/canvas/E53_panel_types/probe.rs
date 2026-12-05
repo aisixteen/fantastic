@@ -59,9 +59,13 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
     spot(&rp, 1250.0, 450.0, "stream").await?;
     // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
     rp.settled().await?;
-    // NO EVENT: the loader flush is a kernel write the page never shows (it was a fixed 2 s before)
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     let before = rp.js(IDS).await?;
+    // the loader's flush: every cell on the page has its record in the host's files (the file system's own event)
+    let ids: Vec<String> = before.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+    let flushed = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || ids.iter().all(|i| rig.host_record(i).is_some()), seconds).await;
+    if !flushed {
+        return Err(format!("the loader never flushed every cell ({ids:?}) to its record in {seconds} s").into());
+    }
     let n_before = before.as_array().map_or(0, Vec::len);
     let mut seen = Vec::new();
     for _ in 0..2 {

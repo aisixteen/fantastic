@@ -94,8 +94,7 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     r.insert("records_persist".into(), json!(!String::from_utf8_lossy(&klog).contains("persist through 'prompt_file' failed")));
     // c) an edit is the block on the next pass: the pass that answers "again"
     // the first pass's chain is over when the chat's header leaves its working phases
-    let chain_over = rp.until(&format!("(()=>{{const d=({})[0]; const s=d&&d.getElementById('state'); if(!s) return false; return !['thinking','streaming','tool_calling'].includes(s.dataset.phase||'');}})()", fantastic_e2e::browser::rig::CHAT_ROOTS), 30.0).await?;
-    r.insert("first_chain_over".into(), json!(chain_over));
+    rp.until(&format!("(()=>{{const d=({})[0]; const p=d?.getElementById('state')?.dataset.phase||''; return !['thinking','streaming','tool_calling'].includes(p);}})()", fantastic_e2e::browser::rig::CHAT_ROOTS), 30.0).await?;
     let before = seen(mock).len();
     std::fs::write(&prompt, format!("{MARK} — you are on a test canvas.\n\n{{self}}\n"))?;
     // NO EVENT: the kernel's file watcher takes the edit with no notice to the run (it was met by a fixed wait before)

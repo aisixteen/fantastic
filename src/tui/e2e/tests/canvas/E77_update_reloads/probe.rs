@@ -5,7 +5,7 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "update_reloads", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -48,9 +48,8 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     r.push(("no page reload happened".into(), pg.js("window.__loads === 1").await? == json!(true)));
     let t0 = Instant::now();
     let held = |rig: &Rig| ["t1", "s1"].iter().all(|c| rig.host_record(c).is_some_and(|rec| rec["renderer"] == V2));
-    while t0.elapsed().as_secs_f64() < 10.0 && !held(rig) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // the record is saved when the file system reports the write under the project's .fantastic
+    fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || held(rig), 10.0).await;
     info.insert("saved_after_s".into(), json!((t0.elapsed().as_secs_f64() * 100.0).round() / 100.0));
     let records: Map<String, Value> = ["t1", "s1"].iter().map(|c| ((*c).to_string(), rig.host_record(c).map_or(Value::Null, |rec| rec["renderer"].clone()))).collect();
     r.push(("the record holds the new body".into(), held(rig)));
