@@ -47,14 +47,14 @@ Package contents:
   `_BridgeState`, `_read_loop`, `boot`, `_teardown`, `on_delete`, the 6 verbs,
   `make_verbs`, `dispatch`, the shared `_bridges` registry, AND the unified choke
   point (§2.3).
-- **Transport contract** — `_BaseTransport`, `ConnectionClosed`,
+- **Transport contract** — the transport base, `ConnectionClosed`,
   `MemoryTransport.pair()` (the in-process loopback / test backbone).
 - **Memory transport** — the `memory` transport's `build_transport` + `reflect_fields`
-  (memory is a first-class build kind, not the old `_test_transport_inject` bypass;
+  (memory is a first-class build kind, not the old test injection bypass;
   the injection slot is kept for tests that seat a specific pre-paired half).
 - **Channel model** — `Channel(direction, modality, transport, rule, extractor)`,
-  `CredentialExtractor` ABC, `EnvelopeExtractor` (message modality).
-- **Decision surface** — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` ABCs,
+  `CredentialExtractor` base type, `EnvelopeExtractor` (message modality).
+- **Decision surface** — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` base types,
   `parse_spec`/`construct`/`describe`.
 - **Ingress rules** — `allow_all`, `deny_inbound`, `password` + `resolve_ingress`
   (absent ⇒ `DenyInbound`; unknown ⇒ `ValueError`).

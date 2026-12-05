@@ -14,8 +14,8 @@ The IO layer is four cooperating packages plus the boot path. Three of the four 
 
 `io_core` — **zero runtime deps, no bundle entry point**. The shared substrate both the bridge family and the web faces lean on.
 
-- **Decision surface.** `Action(kind, target, verb, payload, token)` (kind ∈ `call`(gated)/`watch`/`state_subscribe`/`emit`/`open`); `Decision(allowed, reason, hint, see)`; `ALLOW = Decision(True)`; `IngressRule.authorize(action)->Decision` (inbound FILTER) + `EgressRule.credential()->str|None` (outbound DECORATOR) ABCs; `parse_spec`/`construct`/`rule_name`; `describe(record)->{ingress, egress, sealed, io_core}` (`sealed = ingress != "allow_all"`).
-- **Channel model.** `Direction = ingress|egress|duplex`, `Modality = message|stream`, `Transport = ws|http|cloud|memory|cli`; `CredentialExtractor` ABC + `EnvelopeExtractor` (reads `carrier["auth_token"]` when dict + str else None); frozen `Channel(direction, modality, transport, rule, extractor)`.
+- **Decision surface.** `Action(kind, target, verb, payload, token)` (kind ∈ `call`(gated)/`watch`/`state_subscribe`/`emit`/`open`); `Decision(allowed, reason, hint, see)`; `ALLOW = Decision(True)`; `IngressRule.authorize(action)->Decision` (inbound FILTER) + `EgressRule.credential()->str|None` (outbound DECORATOR) base types; `parse_spec`/`construct`/`rule_name`; `describe(record)->{ingress, egress, sealed, io_core}` (`sealed = ingress != "allow_all"`).
+- **Channel model.** `Direction = ingress|egress|duplex`, `Modality = message|stream`, `Transport = ws|http|cloud|memory|cli`; `CredentialExtractor` base type + `EnvelopeExtractor` (reads `carrier["auth_token"]` when dict + str else None); frozen `Channel(direction, modality, transport, rule, extractor)`.
 - **Ingress rules.** `REGISTRY {allow_all, deny_inbound, password}` + `resolve_ingress(record)` (absent→AllowAll, unknown→ValueError); `allow_all` (interior default), `deny_inbound` (THE SEAL — denies all kinds, `hint`+`see='io_core'`), `password` (envelope-token HMAC, fail-closed, non-`call` passes).
 - **Egress rules.** `REGISTRY {silent, allow_all→Silent, deny_inbound→Silent, password}` + `resolve_egress(record)` (absent→Silent); `silent` (presents None), `password` (presents env group token).
 - **The keystone discovery doc** (`readme.md`) (trust domain, G1/G2 gotchas, the five-fact channel, the rule table, the 5-step discovery-through-denial recipe). Lives *inside the package*, not at a bundle root.
@@ -24,7 +24,7 @@ The IO layer is four cooperating packages plus the boot path. Three of the four 
 
 `bridge_core` — depends on `io_core`, no bundle entry point, **no readme of its own**.
 
-- **Engine.** `_BridgeState` (transport, transport_kind, read_task, `pending:{corr_id:Future}`, corr_counter, cleanup, extra, ingress, egress); module dicts `_bridges` (shared across ALL bridge bundles, keyed by agent id) and `_test_transport_inject` (test-only); `_read_loop` (single inbound consumer + the **ingress choke point**, building `Action('call', target, payload['type'], payload, token=frame.get("auth_token"))`); `boot` (idempotent, `kind=='memory'` pops from `_test_transport_inject`, else `build_transport`; then `resolve_ingress/egress`); `_forward` (**egress stamp** `frame["auth_token"]=st.egress.credential()`); `_teardown`/`on_delete`; the 6 transport-agnostic verbs; `make_verbs(*, build_transport, sentence, reflect_fields, default_kind='ws')` + `dispatch`.
+- **Engine.** `_BridgeState` (transport, transport_kind, read_task, `pending:{corr_id:Future}`, corr_counter, cleanup, extra, ingress, egress); module dicts `_bridges` (shared across ALL bridge bundles, keyed by agent id) and the test injection slot (test-only); `_read_loop` (single inbound consumer + the **ingress choke point**, building `Action('call', target, payload['type'], payload, token=frame.get("auth_token"))`); `boot` (idempotent, `kind=='memory'` pops from the test injection slot, else `build_transport`; then `resolve_ingress/egress`); `_forward` (**egress stamp** `frame["auth_token"]=st.egress.credential()`); `_teardown`/`on_delete`; the 6 transport-agnostic verbs; `make_verbs(*, build_transport, sentence, reflect_fields, default_kind='ws')` + `dispatch`.
 - **Transport contract.** The base transport contract (`send/recv/close/closed`) + `ConnectionClosed` + the in-process `MemoryTransport.pair()` (the test backbone + canonical loopback).
 
 ### 1.3 Wire transports — derivations of bridge_core
@@ -69,11 +69,11 @@ io/
                  delegating to the engine), the transport-agnostic engine (was bridge_core's core:
                  _BridgeState, _read_loop, boot, _teardown, the 6 verbs, make_verbs, dispatch,
                  _bridges, the gate/forward HELPERS (§2.6)), the transport contract
-                 (_BaseTransport, ConnectionClosed, MemoryTransport.pair()), the memory transport's
+                 (transport base, ConnectionClosed, MemoryTransport.pair()), the memory transport's
                  build_transport + reflect_fields (§2.7: memory becomes a first-class build_transport
-                 kind, not the _test_transport_inject bypass), the channel model (Channel,
+                 kind, not test injection bypass), the channel model (Channel,
                  CredentialExtractor, EnvelopeExtractor), the decision surface (Action, Decision,
-                 rule ABCs, parse_spec/construct/describe), and the ingress / egress rule registries
+                 rule base types, parse_spec/construct/describe), and the ingress / egress rule registries
                  (allow_all, deny_inbound, password / silent, password + resolve_*).
 
   ws_bridge/     was kernel_bridge (RENAMED)
@@ -112,19 +112,19 @@ io_bridge (base bundle agent)
 │
 ├── Channel model                          [channel model]
 │     Channel(direction, modality, transport, rule, extractor)
-│     CredentialExtractor (ABC) ── EnvelopeExtractor (message)
+│     CredentialExtractor ── EnvelopeExtractor (message)
 │                                ── HttpHeaderExtractor (http inbound, §2.8) [NEW]
 │                                ── StreamGrantExtractor (stream, gate-at-open) [DEFERRED, §6]
 │
 ├── Decision surface                       [decision surface]
-│     Action · Decision · ALLOW · IngressRule(ABC) · EgressRule(ABC) · parse_spec · describe
+│     Action · Decision · ALLOW · IngressRule · EgressRule · parse_spec · describe
 │
 ├── Rule registries                        [ingress / egress rule registries]
 │     IngressRule: AllowAll · DenyInbound · Password
 │     EgressRule:  Silent · Password
 │
 └── Transport contract + reference impl    [transport contract · memory transport]
-      _BaseTransport(ABC) · ConnectionClosed · MemoryTransport.pair()
+      transport base · ConnectionClosed · MemoryTransport.pair()
 
 Derivations (each = TransportSeam + ExtractorBinding, REUSE the engine + rules):
   ws_bridge      : build_transport(ws|ssh+ws),  modality=message, extractor=EnvelopeExtractor   [OUTBOUND dial]
@@ -142,9 +142,9 @@ Derivations (each = TransportSeam + ExtractorBinding, REUSE the engine + rules):
 |---|---|---|
 | Engine (`_read_loop`, `boot`, `_teardown`, 6 verbs, `dispatch`, `_bridges`) | ✅ | — |
 | `make_verbs` factory + the build_transport seam | ✅ (factory) | supplies the seam fn |
-| Decision surface, rule ABCs, rule registries (`allow_all/deny_inbound/password/silent`) | ✅ | — (reused) |
+| Decision surface, rule base types, rule registries (`allow_all/deny_inbound/password/silent`) | ✅ | — (reused) |
 | Channel model + `EnvelopeExtractor` | ✅ | supplies which extractor it binds |
-| `MemoryTransport` + `_BaseTransport` contract | ✅ (canonical loopback) | implements the contract |
+| `MemoryTransport` + the transport base contract | ✅ (canonical loopback) | implements the contract |
 | Shared `gate_inbound`/`stamp_egress` helpers (§2.6) | ✅ | — (called) |
 | `WSTransport` + ssh tunnel | — | ws_bridge |
 | `CloudBridgeTransport` + `_tls` + `_token` + TokenSource | — | cloud_bridge |
@@ -202,7 +202,7 @@ The engine's `_read_loop` constructs an ingress `Channel{direction:ingress, moda
 
 ### 2.7 Memory transport: first-class, not test-injected
 
-Today `transport=='memory'` bypasses `build_transport` and pops from `_test_transport_inject`. The base makes memory a **first-class** `build_transport` kind via the memory transport, because the canonical fully-usable case (two Kernel in one process) needs a real, non-test construction path. The `_test_transport_inject` slot is **kept** for unit tests that need to seat a specific pre-paired half (the existing 20-test suite + cloud_bridge tests depend on it), but `boot` first checks the injection slot, then falls back to `build_transport(kind='memory')` which can mint a pair on demand from a base-owned registry. This is the one bridge_core gap the kernel-list upgrade needs closed (§2.10) and is closed now in the base.
+Today `transport=='memory'` bypasses `build_transport` and pops from the test injection slot. The base makes memory a **first-class** `build_transport` kind via the memory transport, because the canonical fully-usable case (two Kernel in one process) needs a real, non-test construction path. The test injection slot is **kept** for unit tests that need to seat a specific pre-paired half (the existing 20-test suite + cloud_bridge tests depend on it), but `boot` first checks the injection slot, then falls back to `build_transport(kind='memory')` which can mint a pair on demand from a base-owned registry. This is the one bridge_core gap the kernel-list upgrade needs closed (§2.10) and is closed now in the base.
 
 ### 2.8 How web_ws / web_rest fold in; what happens to get_routes
 
@@ -249,7 +249,7 @@ Ordered, minimal-churn, cross-kernel wire shape kept byte-stable throughout. Eac
 
 **Step 0 — branch hygiene.** Already on `kernel_auth`. Snapshot the green test baseline of the io_core, bridge_core, kernel_bridge, cloud_bridge, web_ws, web_rest and web host suites. These are the regression gate for every subsequent step.
 
-**Step 1 — create the `io_bridge` package skeleton (no behavior change).** Move the io_core contents (channel model, decision surface, ingress and egress rules, readme) and the bridge_core engine and transport contract into `io/io_bridge`. Declare the bundle (`io_bridge`, no deps, entry point `io_bridge`). Add the base agent shim + the memory transport (build_transport + reflect_fields). Keep the public API names identical (`Action`, `Decision`, `IngressRule`, `EgressRule`, `resolve_ingress`, `resolve_egress`, `Channel`, `CredentialExtractor`, `EnvelopeExtractor`, `parse_spec`, `describe`, `make_verbs`, `dispatch`, `MemoryTransport`, `_bridges`, `_test_transport_inject`). **Tests:** the moved io_core and bridge_core suites run against the new import path; rewrite their imports only.
+**Step 1 — create the `io_bridge` package skeleton (no behavior change).** Move the io_core contents (channel model, decision surface, ingress and egress rules, readme) and the bridge_core engine and transport contract into `io/io_bridge`. Declare the bundle (`io_bridge`, no deps, entry point `io_bridge`). Add the base agent shim + the memory transport (build_transport + reflect_fields). Keep the public API names identical (`Action`, `Decision`, `IngressRule`, `EgressRule`, `resolve_ingress`, `resolve_egress`, `Channel`, `CredentialExtractor`, `EnvelopeExtractor`, `parse_spec`, `describe`, `make_verbs`, `dispatch`, `MemoryTransport`, `_bridges`, the test injection slot). **Tests:** the moved io_core and bridge_core suites run against the new import path; rewrite their imports only.
 
 **Step 2 — unify the choke point via shared helpers (the one real refactor).** Add `gate_inbound`/`stamp_egress` to the engine; route `_read_loop` through `gate_inbound` with an `EnvelopeExtractor`-bound ingress Channel (replaces the inline `frame.get("auth_token")`). **Wire output byte-identical.** **Tests green:** `bridge_core` engine tests (denial reply shape, egress stamp), `io_core` channel/rules tests.
 
@@ -267,7 +267,7 @@ Ordered, minimal-churn, cross-kernel wire shape kept byte-stable throughout. Eac
 
 **Step 9 — introduce `http_bridge` (outbound HTTP derivation) + fold the `/file/` octet route.** NEW bundle; thin. **Lowest priority** of the derivations; can land after the renames settle. **Tests:** new `http_bridge` round-trip over memory + the web host file-proxy tests stay green (the `/file/` route keeps its open default until a stream rule is set).
 
-**Step 10 — boot seam (§2.10) + docs.** Carve `_build_kernel`; do NOT build the list. Rewrite `docs/io_core_spec.md` (rename to `io_bridge_spec.md`) from "plan" to "state + remaining work"; reconcile the reflect-field naming drift (spec §6.1 `{direction,sealed,channels,io_core_readme}` vs shipped `{ingress,egress,sealed,io_bridge}` — pick the shipped names, update the conformance fixture); add the channel vocabulary to `CLAUDE.md`. **Tests:** the reflect identity and order do not change; add a kernel-list-over-memory integration test (two `Kernel`, one process, bridged via the now-first-class memory transport) as the *only* exercise of the future upgrade.
+**Step 10 — boot seam (§2.10) + docs.** Carve the kernel build seam; do NOT build the list. Rewrite `docs/io_core_spec.md` (rename to `io_bridge_spec.md`) from "plan" to "state + remaining work"; reconcile the reflect-field naming drift (spec §6.1 `{direction,sealed,channels,io_core_readme}` vs shipped `{ingress,egress,sealed,io_bridge}` — pick the shipped names, update the conformance fixture); add the channel vocabulary to `CLAUDE.md`. **Tests:** the reflect identity and order do not change; add a kernel-list-over-memory integration test (two `Kernel`, one process, bridged via the now-first-class memory transport) as the *only* exercise of the future upgrade.
 
 **Riskiest steps, ranked:** Step 6 (wire/record-visible rename, cross-runtime) > Step 4 (seal-completeness behavior change) > Step 8 (adds a gate to a currently-open surface) > Step 3 (denial `see` pointer rename).
 
@@ -328,7 +328,7 @@ Invariants the collapse must NOT break. Gated by `relay_e2e` (any-to-any runtime
 
 3. **Record `transport` value for cloud: keep `"cloud_bridge"` or reconcile to the channel literal `"cloud"`?** **Recommend KEEP `"cloud_bridge"`** in the persisted record (cross-runtime-safe; `_cb_meta` + rust reads it) and treat the short `channel.Transport="cloud"` literal as an internal derived view. Reconciling the record value is wire-visible churn for no functional gain.
 
-4. **Memory transport: first-class `build_transport` kind AND keep `_test_transport_inject`?** **Recommend BOTH** (§2.7): make memory first-class so the canonical two-kernels-in-one-process case has a real construction path, but keep the injection slot for unit tests that seat a specific pre-paired half (20-test suite + cloud_bridge tests depend on it). Confirm the dual path is acceptable rather than forcing all tests onto the new kind.
+4. **Memory transport: first-class `build_transport` kind AND keep the test injection slot?** **Recommend BOTH** (§2.7): make memory first-class so the canonical two-kernels-in-one-process case has a real construction path, but keep the injection slot for unit tests that seat a specific pre-paired half (20-test suite + cloud_bridge tests depend on it). Confirm the dual path is acceptable rather than forcing all tests onto the new kind.
 
 5. **HTTP inbound credential placement (web_rest / http_bridge `HttpHeaderExtractor`).** **Recommend a header** — `X-Fantastic-Auth` (or `Authorization: Bearer`) — over a query param (query strings leak into logs/referers). This convention is net-new and undefined today; it must be ratified before Step 8 and documented in the keystone so the message-modality story is uniform (envelope for frames, header for HTTP).
 
