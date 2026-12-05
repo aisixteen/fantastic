@@ -704,3 +704,46 @@ async fn ledger_and_ack_deadletter_need_no_line_and_see_own_only() {
     let r = ask(mine, json!({"type": "ack_deadletter", "id": "boom-1"})).await;
     assert_eq!(r["acked"], true, "{r}");
 }
+
+/// A settle cut by the stop before its rows were stored is answered with an
+/// error — to its caller and to every joiner — and is never released as the
+/// success it sealed.
+#[tokio::test]
+async fn a_settle_cut_by_the_stop_answers_an_error_not_silence() {
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
+    let id = 4242;
+    let opened = kernel.ledger.open(
+        id,
+        &json!("cut-1"),
+        &AgentId::from("t"),
+        &Arc::new(json!({"type": "probe"})),
+        0,
+        Some("cut-1"),
+        None,
+    );
+    assert!(matches!(opened, crate::ledger::Opened::Fresh));
+    kernel.ledger.attempt(id);
+    kernel.ledger.seal(
+        id,
+        crate::outcome::Outcome::new(None, Status::Completed, json!({"v": "sealed"})),
+    );
+    let slot: Arc<std::sync::Mutex<Option<crate::outcome::Outcome>>> = Arc::default();
+    let s = Arc::clone(&slot);
+    assert!(kernel
+        .ledger
+        .join(id, Box::new(move |o| *s.lock().unwrap() = Some(o)))
+        .is_ok());
+
+    let answer = kernel.abandon_settle(id);
+
+    assert_eq!(answer.result["reason"], json!(crate::refusal::DRAINING));
+    assert!(answer.result["error"]
+        .as_str()
+        .is_some_and(|e| e.contains("stopped before the row was stored")));
+    let joined = slot.lock().unwrap().clone().expect("the joiner is answered");
+    assert_eq!(joined.result, answer.result);
+    assert_ne!(joined.result["v"], json!("sealed"), "never the sealed success");
+    // not released: a later join still finds it in flight, not settled
+    assert!(kernel.ledger.join(id, Box::new(|_| {})).is_ok());
+}

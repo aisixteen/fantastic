@@ -463,9 +463,11 @@ impl RowStore {
 
     /// THE FLUSHER STOPPED FOR GOOD: every settle still waiting for the store is
     /// ABANDONED — its `done` sender is dropped, so the settle's wait ends with an
-    /// error and it is never released (its rows never reached the store, so
-    /// nobody may observe it: D1), and a settle that would begin to wait from now
-    /// on is abandoned the same way. A restart cuts them (D2). Answers how many.
+    /// error: it is never released as the success it sealed (its rows never
+    /// reached the store: D1) and its caller is answered an error instead
+    /// ([`crate::kernel::Kernel::abandon_settle`]). A settle that would begin to
+    /// wait from now on is abandoned the same way. A restart cuts them (D2).
+    /// Answers how many.
     pub(crate) fn abandon_waiting(&self) -> usize {
         let gone = {
             let mut inner = self.lock();
