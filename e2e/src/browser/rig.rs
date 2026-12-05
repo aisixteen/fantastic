@@ -681,23 +681,15 @@ impl Rig {
     /// renderer `renderer.js`, its program `agent.py`, its `verbs` from `verbs_yaml`, the
     /// helper `fantastic_agent.py`), then an instance `id` of it placed on the main canvas at
     /// `rect` (`[x, y, w, h]`), its display name `name`, with `web` merged into its record
-    /// (the lines its web handlers call with). The bundle watcher loads a new folder a moment
-    /// after it lands: the load is asked for (`reload_bundle`) and its answer is awaited before the create.
+    /// (the lines its web handlers call with). The instance is created with `create_agent`,
+    /// which loads the new folder itself.
     ///
     /// # Errors
-    /// A file cannot be written, the load was refused, or the create was refused after it.
+    /// A file cannot be written or the create was refused.
     #[allow(clippy::too_many_arguments)]
     pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
         self.panel_bundle(name, renderer_js, verbs_yaml, program_py)?;
         let rec = with(json!({"id": id, "handler_module": name, "display_name": name}), web.clone());
-        // The bundle watcher loads a new folder on the disk's own event, and the load is
-        // seen from outside only as the create no longer being refused. The load is asked
-        // for here instead (`reload_bundle`, the verb the watcher itself sends): its answer
-        // is the moment the bundle is known, and the create follows it.
-        let loaded = self.op("kernel", json!({"type": "reload_bundle", "name": name})).await;
-        if loaded.get("error").is_some() {
-            return Err(format!("kernel reload_bundle {name}: {loaded}").into());
-        }
         self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await
     }
 
