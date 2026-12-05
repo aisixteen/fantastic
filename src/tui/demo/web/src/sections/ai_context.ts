@@ -3,7 +3,7 @@ import type { Section } from "../model.ts";
 export const aiContext: Section = {
   id: "ai",
   title: "How an AI agent's context works",
-  blurb: "Assembled each pass, acted on with call tags",
+  blurb: "Assembled each pass, acted on with JSON calls",
   scenes: [
     {
       id: "pass",
@@ -43,11 +43,11 @@ export const aiContext: Section = {
           ],
         },
         {
-          caption: "The provider only streams raw text. To act, the model writes call tags such as <call name=\"send\">; there is no provider tool API.",
+          caption: "The provider only streams raw text. To act, the model writes JSON calls such as {\"name\":\"send\",…}; there is no provider tool API.",
           show: ["model", "e_model"],
           flow: [
             { edge: "e_model", label: "prompt" },
-            { edge: "e_model", label: "text + <call> tags", back: true },
+            { edge: "e_model", label: "text + call JSON", back: true },
           ],
         },
         {

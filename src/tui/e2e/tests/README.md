@@ -13,10 +13,10 @@ ARTIFACTS: `src/tui/e2e/runs/<CANVAS_E2E_STAMP or time>/<id>/` — host.log, the
 project dir, the page's final DOM, page errors, summary.json. Gitignored; wipe
 with `src/tui/e2e/wipe.sh`.
 
-    cd src/lib/python && export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
+    export VLLM_API_KEY=… && CANVAS_E2E_STAMP=run1 \
       BACKEND=vllm VLLM_ENDPOINT=… FANTASTIC_AI_MODEL=… VLLM_KV_SLOTS=… VLLM_KV_OVERFLOW=… \
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --lanes 2        # live (+ --free for all)
-      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --only-free --lanes 2   # scripted only
+      cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --no-model --lanes 2   # scripted only
 
 | id | capability | inferred from | kind |
 |---|---|---|---|
@@ -52,7 +52,7 @@ with `src/tui/e2e/wipe.sh`.
 | E154 `headless_port` | scripted: `--headless --port N --host 127.0.0.1` moves the recorded `web` onto N and serves its page, a restart with no flags reuses N; a `web` with no port picks a free one once, records it and reuses it | #580: embedders boot through the lib | scripted |
 | E155 `store_view` | scripted, browser: a `ram_store.tools` created under the canvas with `meta` shows, in its renderer, its rows counted from `tables.rows`, and a real `append` shows in the view with no click (the `appended` event) | #505, #508: the store view | scripted |
 | E156 `scheduler_view` | scripted, browser: a real `scheduler.tools` under the canvas (create, schedule, tick, unschedule) shows its job, its run and last result in its renderer | #507: the scheduler view | scripted |
-| E158 `sidebar_render` | scripted, browser: the tree cell (the sidebar agent under the canvas) draws the sidebar renderer as the one tree widget: kernel strip, header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
+| E158 `sidebar_render` | scripted, browser: the tree cell (the agent list under the canvas) draws the agent list's renderer as the one tree widget: header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
 
 The `home` group keeps the import twins (E130–E132); the Home page and its host are
 gone (canvas spec §6), and the Home twins E83–E86 with them. The canvas twins below

@@ -1005,10 +1005,10 @@ fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kerne
             jobs::send_exit(agent_id, job_id, mail);
         }
     }
-    // a job that ended before this ack says so: its status, not `running`
+    // a job that ended before this ack says so: its status (`ended` if the table lost it), not `running`
     let status = jobs::jobs()
         .get(&(agent_id.clone(), job_id))
-        .map_or_else(|| "running".to_string(), |j| j.status.clone());
+        .map_or_else(|| "ended".to_string(), |j| j.status.clone());
     json!({"job_id": job_id.get(), "status": status, "pty": is_pty})
 }
 

@@ -2,11 +2,11 @@
 
 use serde_json::{Map, Value};
 
-/// One tool call a model named in text: `{id, name, arguments}`.
+/// One tool call a model wrote: `{id, name, arguments}`.
 ///
-/// `arguments` is an OBJECT by construction — the grammar can only produce child
-/// elements, and every consumer indexes it, so the type carries that invariant
-/// instead of each read site re-checking it.
+/// `arguments` is an OBJECT by construction — [`super::from_call`] refuses any other
+/// shape, and every consumer indexes it, so the type carries that invariant instead of
+/// each read site re-checking it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     /// Opaque id, minted per parsed call (python `_mint_id`).
@@ -18,10 +18,6 @@ pub struct ToolCall {
     /// The call's arguments: top-level routing (`target_id`, `reply_to`) plus
     /// the `payload` that rides to the target.
     pub arguments: Map<String, Value>,
-    /// The stream part this call was previewed as (python `call["stream_id"]`) —
-    /// stamped by routing ([`crate::route`]) when the call's exact body matches a
-    /// closed call part; the parser never sets it.
-    pub stream_id: Option<String>,
 }
 
 impl ToolCall {
@@ -31,7 +27,6 @@ impl ToolCall {
             id: mint_call_id(),
             name: name.into(),
             arguments,
-            stream_id: None,
         }
     }
 

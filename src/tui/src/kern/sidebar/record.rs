@@ -1,4 +1,4 @@
-//! The sidebar's record: no field of its own beside the ones every record has (issue #642).
+//! The sidebar's record: no field of its own beside the ones every record has.
 
 use schemars::JsonSchema;
 use serde::Deserialize;

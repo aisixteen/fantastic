@@ -153,11 +153,13 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     // whether THESE bytes reached a browser.
     let canary: Vec<String> = GUARDS.iter().map(|_| fixtures::token_hex(8)).collect();
 
-    // The store the loader persists through — open, and NOT one of the three guards.
-    file_agent(k, "kernel_store", ".fantastic", None).await?;
+    // An open store, NOT one of the three guards; rooted outside the state folder.
+    std::fs::create_dir_all(rig.path("kernel_store"))?;
+    file_agent(k, "kernel_store", "kernel_store", None).await?;
     // THE HUMAN, and a scratch store, present and unmentioned — somewhere a plan COULD live.
     human(k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
-    file_agent(k, "yaml_store", ".fantastic/data", None).await?;
+    std::fs::create_dir_all(rig.path("yaml_store"))?;
+    file_agent(k, "yaml_store", "yaml_store", None).await?;
 
     // A way to CHECK, named nowhere in the task, so using it is a decision the model makes. With
     // `web` live on a known port (its description names it), one `curl`-equivalent answers the
@@ -312,7 +314,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     let last_message = transcript.last().cloned().unwrap_or_default();
     println!("\n  observed — memory documents after the run : {}", py_repr(&json!(docs)));
     println!("  observed — planning language in run : {plan_words}/4 markers");
-    println!("  observed — final message is prose      : {}", if last_message.trim_start().starts_with("<call ") { "False" } else { "True" });
+    println!("  observed — final message is prose      : {}", if last_message.trim_start().starts_with("{\"name\"") { "False" } else { "True" });
     println!("  observed — final message length        : {} chars", last_message.chars().count());
     // drain the listener before the kernel goes
     let gone = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": "probe_web"})).await?;

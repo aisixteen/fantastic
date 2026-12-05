@@ -53,7 +53,7 @@ fn large_reply() -> String {
     )
 }
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thinking_folds_to_its_anchor_from_the_next_request() {
@@ -85,40 +85,34 @@ async fn thinking_folds_to_its_anchor_from_the_next_request() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_large_reply_is_whole_the_pass_it_arrives_and_an_anchor_from_the_next() {
+async fn a_large_reply_is_folded_with_its_summary_from_its_first_send() {
+    // FOLDED BEFORE SEND (#868): the large reply is summarised first (a task request), then
+    // every request shows the same fold, with that summary, never the body
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "af_large").await;
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![pass(format!("Noted.\n{DONE}")), pass(DONE)],
+        vec![pass("SUMMARY-OF-THE-BODY"), pass(format!("Noted.\n{DONE}")), pass(DONE)],
         Duration::ZERO,
     );
     let text = large_reply();
     say(&kernel, &agent, &text).await;
-    assert!(until_passes(&s, 1).await);
-    assert!(s.request(0).contains(&"x".repeat(1000)), "whole on arrival");
+    assert!(until_passes(&s, 2).await);
+    let first = s.request(1);
+    assert!(!first.contains(&"x".repeat(1000)), "folded on its first send");
+    assert!(first.contains("SUMMARY-OF-THE-BODY"), "the fold carries its summary: {}", &first[first.len().saturating_sub(900)..]);
     tokio::time::sleep(Duration::from_millis(300)).await;
     say(&kernel, &agent, "next").await;
-    assert!(until_passes(&s, 2).await);
+    assert!(until_passes(&s, 3).await);
     let kept = rows(&kernel, &agent).await;
-    let stored = kept
-        .iter()
-        .find(|r| r["content"].as_str() == Some(text.as_str()))
-        .expect("the store row is whole");
-    let seen = s.request(1);
-    let marker = format!(
-        "[reply to 9 · notes read]\n<folded id=\"{id}\" verb=\"read\" from=\"notes\" \
-         tokens=\"16004\" head=\"head line\"/> {}",
-        default_unfold(agent.as_str(), stored["id"].clone()),
-        id = stored["id"]
-    );
-    assert!(
-        seen.contains(&json_text(&marker)),
-        "{}",
-        &seen[seen.len().saturating_sub(900)..]
-    );
-    assert!(!seen.contains(&"x".repeat(1000)));
+    assert!(kept.iter().any(|r| r["content"].as_str() == Some(text.as_str())), "the store row is whole");
+    let msgs = |n: usize| s.request_messages(n);
+    let (a, b) = (msgs(1), msgs(2));
+    let bare = |v: &[Value]| -> Vec<Value> {
+        v.iter().map(|m| { let mut m = m.clone(); if let Some(o) = m.as_object_mut() { o.remove("cache_mark"); } m }).collect()
+    };
+    assert_eq!(bare(&b[..a.len()]), bare(&a[..]), "the next request extends the first byte for byte");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -149,7 +143,8 @@ async fn recall_by_id_returns_the_row_whole_with_its_thinking() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_recall_reply_refolds_after_the_next_answer() {
+async fn a_recall_reply_stays_whole_after_the_next_answer() {
+    // a recall reply is sent whole and never refolded (#868): the next request extends it
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "af_refold").await;
     widen(&kernel, &agent).await;
@@ -169,7 +164,8 @@ async fn a_recall_reply_refolds_after_the_next_answer() {
     let s = script(
         &agent,
         vec![
-            // the owed recall of a store written by hand is a pass of its own
+            // the large row's summary and the owed recall of a store written by hand: task passes
+            pass("SUMMARY"),
             pass("ok"),
             pass(recall),
             pass(format!("Noted.\n{DONE}")),
@@ -178,29 +174,18 @@ async fn a_recall_reply_refolds_after_the_next_answer() {
         Duration::ZERO,
     );
     say(&kernel, &agent, "go").await;
-    assert!(until_passes(&s, 3).await);
-    let last = s.request_messages(2).pop().unwrap();
-    assert!(
-        last["content"]
-            .as_str()
-            .unwrap()
-            .contains(&"x".repeat(1000)),
-        "the recalled row is whole the pass it arrives: {}",
-        &last["content"].as_str().unwrap()[..400]
-    );
+    assert!(until_passes(&s, 4).await);
+    let at = s.request_messages(3);
+    let last = at.last().unwrap()["content"].as_str().unwrap().to_string();
+    assert!(last.contains(&"x".repeat(1000)), "the recalled row is whole the pass it arrives");
     tokio::time::sleep(Duration::from_millis(300)).await;
     say(&kernel, &agent, "next").await;
-    assert!(until_passes(&s, 4).await);
-    let seen = s.request(3);
-    assert!(
-        seen.contains(&json_text(&format!(
-            "verb=\"recall\" from=\"{}\" recalled=\"id {b}\"",
-            agent.as_str()
-        ))),
-        "{}",
-        &seen[seen.len().saturating_sub(900)..]
-    );
-    assert!(!seen.contains(&"x".repeat(1000)));
+    assert!(until_passes(&s, 5).await);
+    let next = s.request_messages(4);
+    let bare = |v: &[Value]| -> Vec<Value> {
+        v.iter().map(|m| { let mut m = m.clone(); if let Some(o) = m.as_object_mut() { o.remove("cache_mark"); } m }).collect()
+    };
+    assert_eq!(bare(&next[..at.len()]), bare(&at[..]), "the recall reply is not refolded: the next request extends it");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

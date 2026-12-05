@@ -21,6 +21,7 @@
 //! folder. B's pass re-runs ONCE over the message it never answered (stored and acked before
 //! the kill: nothing acked is lost), and its answer is stored once.
 
+use fantastic_e2e::ai::toolparse::send_routed;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable};
 use fantastic_e2e::kernel_fx::until;
@@ -46,8 +47,11 @@ const PEERS: [&str; 3] = ["ring_a", "ring_b", "ring_c"];
 const RECALL_MARK: &str = "rebuilding your own working context";
 
 fn send_call(target: &str, text: &str, re_: Option<&str>) -> String {
-    let routing = format!("<target_id>{target}</target_id>{}", re_.map(|r| format!("<re>{r}</re>")).unwrap_or_default());
-    format!("<call name=\"send\"><routing>{routing}</routing><payload><type>send</type><text>{text}</text></payload></call>")
+    let mut routing = json!({"target_id": target});
+    if let Some(r) = re_ {
+        routing["re"] = json!(r);
+    }
+    send_routed(&routing, &json!({"type": "send", "text": text}))
 }
 
 fn text_of(c: &Value) -> String {

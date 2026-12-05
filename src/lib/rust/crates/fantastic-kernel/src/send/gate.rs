@@ -269,6 +269,29 @@ impl Kernel {
         cands
     }
 
+    /// Is `caller` told that `target` exists when an act on it is refused (owner
+    /// decision on #783: the asker holds a line on it or on its parent)? It holds
+    /// anything on the target ([`Self::held`]), or the target is its sibling and
+    /// it holds anything on their parent (a `$parent` line names that one node).
+    /// Only the wording of a refusal reads it: never what a line allows, reflect,
+    /// ps or watch. A missing or remote target is never covered.
+    pub(crate) fn covers(&self, caller: &AgentId, target: &AgentId) -> bool {
+        if self.held(caller, target) != Held::Nothing {
+            return true;
+        }
+        let Some(t) = self.agents.get(target).map(|e| Arc::clone(&e)) else {
+            return false;
+        };
+        let Some(parent) = t.parent_id.as_ref().filter(|_| !t.is_remote()) else {
+            return false;
+        };
+        let sibling = self
+            .agents
+            .get(caller)
+            .is_some_and(|c| c.parent_id.as_ref() == Some(parent));
+        sibling && self.held(caller, parent) != Held::Nothing
+    }
+
     /// [`Self::held`] over a given candidate set.
     pub(crate) fn held_from(&self, caller: &AgentId, target: &AgentId, cands: &Candidates) -> Held {
         let Some(t) = self.agents.get(target).map(|e| Arc::clone(&e)) else {
@@ -359,9 +382,9 @@ impl Kernel {
     }
 
     /// THE ONE REFUSAL of an act `caller`'s lines do not hold on `target`
-    /// (`shown` is the address the caller used). A caller that holds nothing on
-    /// the target (a missing or remote one included) gets the unknown answer for
-    /// `shown`, byte-identical to a missing id. A caller that sees it gets
+    /// (`shown` is the address the caller used). A caller that does not cover
+    /// the target ([`Self::covers`]; a missing or remote one included) gets the
+    /// unknown answer for `shown`, byte-identical to a missing id. One that does gets
     /// `not_allowed` naming `arg` (the verb, the field, what a create lacked):
     /// `<caller> <what> <target>`, and whom to ask.
     pub(crate) fn lacks(
@@ -372,7 +395,7 @@ impl Kernel {
         arg: &str,
         what: impl FnOnce() -> String,
     ) -> Value {
-        if self.held(caller, target) == Held::Nothing {
+        if !self.covers(caller, target) {
             return crate::refusal::unknown_agent(shown);
         }
         let t = fantastic_bundle::py_repr(target.as_str());
@@ -384,7 +407,8 @@ impl Kernel {
     }
 
     /// The refusal of a CALL of `verb` the gate denied `caller` on `target`
-    /// (`shown` is the address used). Hidden: the unknown answer. Seen, and the
+    /// (`shown` is the address used). Not covered ([`Self::covers`]): the unknown
+    /// answer. Covered, and the
     /// target does not answer `verb` at all: the answer its dispatch gives (a
     /// kernel verb off the root `not_here`; an agent with no bundle here its
     /// handler refusal; else `unknown verb`, listing only the verbs the caller may
@@ -396,7 +420,7 @@ impl Kernel {
         target: &Arc<Agent>,
         shown: &str,
     ) -> Value {
-        if self.held(caller, &target.id) == Held::Nothing {
+        if !self.covers(caller, &target.id) {
             return crate::refusal::unknown_agent(shown);
         }
         let on_root = target.parent_id.is_none();

@@ -6,7 +6,7 @@
 //!   caller's `rid`; the reply carries the report (model, prompt / completion
 //!   tokens, stop reason). See [`complete`].
 //! - An AI CHAT (`ai_chat.tools`) holds the conversation: the pass loop, the
-//!   `<call>` parse and route, the memory, the folds. It knows its provider only
+//!   call parse and route, the memory, the folds. It knows its provider only
 //!   by id (`provider_id`, a local id or a peer's `<guid>|<id>`), through
 //!   [`RemoteProvider`]: it watches the provider, sends `complete`, and reads the
 //!   tokens tagged with its `rid`. Nothing in the chat names a provider's kind,

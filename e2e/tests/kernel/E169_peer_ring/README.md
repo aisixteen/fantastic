@@ -23,6 +23,6 @@ folder. B's pass re-runs ONCE over the message it never answered (nothing acked 
 lost), and nothing else of B runs.
 
 ```sh
-cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id peer_ring --lanes 3
+# from the repo root
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id peer_ring --lanes 3
 ```

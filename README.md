@@ -51,7 +51,7 @@ model to take it from there with `create_agent`, `send` and `docs`.
 - **AI agents** over vLLM, Ollama, the OpenAI Responses API and Anthropic's
   Messages API (plus Apple's on-device model on macOS, through a small
   Swift Foundation Models bridge the Rust kernel links). Tool calling is the
-  fantastic's own prompt-taught `<call>` grammar (in `ai_core`) — no provider tool API — so any
+  fantastic's own pure-JSON call (`{"name", "arguments": {"routing", "payload"}}`, in `ai_core`), written in each model's own call dialect — no provider tool API — so any
   capable model drives the same verbs.
 - **IO legs**: `file_bridge` (files, edits, streams, watches; clamped to the
   running dir, deny-all at the path level), `exec_bridge` (allow-listed commands
@@ -75,7 +75,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | Typical in other harnesses | Fantastic |
 |---|---|
 | **Agent loop**: a while-loop per agent (model → tools → repeat until a step cap), or a hand-built state graph | No loop object. A model pass is one message; a chain continues only when the model sends — to itself or to others. All calls of a pass dispatch at once as one kernel batch, and their replies come back later as one message: flat asynchronous flows between addressable agents, mailbox-style. A chain ends only by the model's own `done`; silent passes are capped and thought-only passes are rerolled |
-| **Tool calling**: the provider's native function-calling API with JSON schemas | One prompt-taught `<call>` tag grammar, no JSON on the model path, the same on every provider and local model. A malformed call gets a compiler-style report (line, caret, the form to write); a call written inside the model's thinking never runs |
+| **Tool calling**: the provider's native function-calling API with JSON schemas | One pure-JSON call (`name`, `arguments` with `routing` and `payload`), prompt-taught in each model's own call dialect and read from the finished answer only, the same on every provider and local model. A malformed call gets a compiler-style report (line, caret, the form to write); a call written inside the model's thinking never runs |
 | **Tool discovery**: a fixed tool list in the prompt; skill files for progressive disclosure | Every agent answers `reflect` (what it is) and `docs` (how to call it, one-liners or detailed). A model drills down on demand, and docs it already read shrink to stubs |
 | **Parallel tool calls** in one pass, when the provider supports them | Every send is a batch. One pass of 500 calls runs as one kernel batch on every runtime |
 | **Multi-agent**: handoffs, supervisor, swarm, agent-as-tool, sub-agents with their own context | Every AI is an agent with an id: AI-to-AI sends, fan-out to many recipients, inquiries between AIs. Models build their own durable teams — sub-AIs, workers, schedules — and tear them down. No prebuilt supervisor or handoff presets |

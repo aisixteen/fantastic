@@ -1348,7 +1348,8 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("brg_ident", &tmp);
     // A SIBLING of the leg: it is not in the leg's tree, so the only way the call
-    // lands is an explicit line — or a bypassed gate.
+    // lands is an explicit line — or a bypassed gate. The leg holds a line on the
+    // kernel (their shared parent), so it covers its sibling: the refusal is named.
     let target = id_for("ff_ident", &tmp);
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
@@ -1375,7 +1376,7 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
     let reply = answer(&*peer).await.expect("reply").into_value();
     assert_eq!(reply["id"], "i1");
     assert_eq!(
-        reply["data"]["reason"], "unknown_agent",
+        reply["data"]["reason"], "not_allowed",
         "an inbound frame ran ungated: {reply}"
     );
     assert!(

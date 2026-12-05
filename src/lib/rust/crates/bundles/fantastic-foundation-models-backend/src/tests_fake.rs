@@ -41,7 +41,7 @@ impl FakeEngine {
             availability: Mutex::new(FmAvailability::Available),
             context_size: 32768,
             script: Mutex::new(VecDeque::new()),
-            reply: vec![Step::Text("ok "), Step::Text("<call name=\"done\"></call>")],
+            reply: vec![Step::Text("ok "), Step::Text("{\"name\":\"done\",\"arguments\":{}}")],
             failure: None,
             hang: false,
             requests: Mutex::new(Vec::new()),

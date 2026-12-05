@@ -48,7 +48,7 @@ const BRIDGE: &str = "br";
 const MODEL_A: &str = "mock-a";
 const MODEL_B: &str = "mock-b";
 const MODEL_FAR: &str = "mock-far";
-const DONE: &str = "\n<call name=\"done\"></call>";
+const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
 const B60: Duration = Duration::from_secs(60);
 
 /// Part 4 is muted: a line naming a peer (`<guid>|<id>`) is refused by the `can` parser until the

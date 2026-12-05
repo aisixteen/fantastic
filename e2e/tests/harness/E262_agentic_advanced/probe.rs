@@ -25,7 +25,7 @@ use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::multisubai::{self, make_puzzle, Knobs, CREATOR, ORACLES, SOLVERS};
 use fantastic_e2e::agentic::{inquiry, self_complete};
 use fantastic_e2e::ai::backends::Backend;
-use fantastic_e2e::ai::toolparse::xml;
+use fantastic_e2e::ai::toolparse::{send_routed, send_text};
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::kernel_fx::content_text;
 use fantastic_e2e::mocks::{Mock, Opts, Provider, DONE};
@@ -43,8 +43,15 @@ const MODEL: &str = "mock-scripted";
 const PACE: Duration = Duration::from_millis(300);
 const SEED: u64 = 17;
 
-fn send_call(target: &str, payload: &str) -> String {
-    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{payload}</payload>\n</call>")
+fn send_call(target: &str, payload: Value) -> String {
+    send_text(target, &payload)
+}
+
+/// `head` (the first payload fields) with `rest` after them.
+fn joined(head: Value, rest: serde_json::Map<String, Value>) -> Value {
+    let mut p = head;
+    p.as_object_mut().expect("an object").extend(rest);
+    p
 }
 
 async fn model(f: impl Fn(&Value) -> Option<String> + Send + Sync + 'static) -> Result<Mock> {
@@ -78,7 +85,7 @@ fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'sta
     move |body| {
         let ms = messages(body);
         let last = last_user(&ms);
-        let write = |color: &str| send_call("prefs", &format!("<type>write</type><path>prefs.md</path><bytes>color: {color}</bytes>"));
+        let write = |color: &str| send_call("prefs", json!({"type": "write", "path": "prefs.md", "bytes": format!("color: {color}")}));
         Some(if !ask {
             if passes(&ms) == 0 { format!("{}\n{DONE}", write("crimson")) } else { DONE.to_string() }
         } else if last.contains("crimson") {
@@ -88,7 +95,7 @@ fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'sta
         } else if passes(&ms) == 0 {
             format!(
                 "{}\n{DONE}",
-                send_call("user", "<type>inquiry</type><kind>text</kind><text>What is your favorite color?</text>")
+                send_call("user", json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
             )
         } else {
             DONE.to_string()
@@ -114,12 +121,12 @@ async fn inquiry_cases(env: &Env, c: &mut Checks) -> Result<()> {
 fn completer(done: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
     move |body| {
         let n = passes(&messages(body));
-        let write = send_call("notes", "<type>write</type><path>status.md</path><bytes>status: done</bytes>");
+        let write = send_call("notes", json!({"type": "write", "path": "status.md", "bytes": "status: done"}));
         Some(match (n, done) {
             (0, true) => format!("{write}\n{DONE}"),
             (0, false) => write,
             (_, true) => DONE.to_string(),
-            (n, false) => send_call("notes", &format!("<type>read</type><path>f{n}.txt</path>")),
+            (n, false) => send_call("notes", json!({"type": "read", "path": format!("f{n}.txt")})),
         })
     }
 }
@@ -145,21 +152,21 @@ fn solver_of(ms: &[(String, String)]) -> Option<usize> {
 }
 
 fn text_send(to: &str, from: &str, text: &str) -> String {
-    send_call(to, &format!("<type>send</type><text>{text}</text><client_id>{from}</client_id>"))
+    send_call(to, json!({"type": "send", "text": text, "client_id": from}))
 }
 
 /// What solver `k` does on its first pass (every later pass is `done`): ask its own oracle,
 /// talk to its peers; solver 1 broadcasts the candidate and writes the code; solvers 2 and 3
 /// agree; with `report`, the writer tells the creator.
 fn solver_pass(k: usize, code: &str, written: &str, report: bool) -> String {
-    let ask = send_call(ORACLES[k], "<type>ask</type><question>clue</question>");
+    let ask = send_call(ORACLES[k], json!({"type": "ask", "question": "clue"}));
     let body = match k {
         0 => {
             let mut s = format!(
                 "{ask}\n{}\n{}\n{}",
                 text_send(SOLVERS[1], SOLVERS[0], &format!("CANDIDATE {code}")),
                 text_send(SOLVERS[2], SOLVERS[0], &format!("CANDIDATE {code}")),
-                send_call("notes", &format!("<type>write</type><path>answer.txt</path><bytes>{written}</bytes>")),
+                send_call("notes", json!({"type": "write", "path": "answer.txt", "bytes": written})),
             );
             if report {
                 s.push('\n');
@@ -223,11 +230,11 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
             if !validate {
                 return Some(DONE.to_string());
             }
-            let mut s = format!("VALIDATED {code}\n{}", send_call("notes", "<type>read</type><path>answer.txt</path>"));
+            let mut s = format!("VALIDATED {code}\n{}", send_call("notes", json!({"type": "read", "path": "answer.txt"})));
             for sid in SOLVERS {
                 for id in [sid.to_string(), format!("{sid}_prov")] {
                     s.push('\n');
-                    s.push_str(&send_call("kernel", &format!("<type>delete_agent</type><id>{id}</id>")));
+                    s.push_str(&send_call("kernel", json!({"type": "delete_agent", "id": id})));
                 }
             }
             s.push_str(&format!("\nThe six are gone.\n{DONE}"));
@@ -242,7 +249,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                     f.shift_remove("id");
                     f.insert("memory_store_id".into(), json!("memory"));
                     f.insert("can".into(), json!({"creds": {"call": ["get"]}}));
-                    send_call("kernel", &format!("<type>create_agent</type><parent_id>{sid}</parent_id><id>{sid}_prov</id>{}", xml(&Value::Object(f))))
+                    send_call("kernel", joined(json!({"type": "create_agent", "parent_id": sid, "id": format!("{sid}_prov")}), f))
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -269,7 +276,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                     can.insert(CREATOR.into(), json!({"call": ["send"]}));
                     f.insert("can".into(), Value::Object(can));
                     f.insert("description".into(), json!(format!("solver {} holds the ledger of {}", k + 1, ORACLES[k])));
-                    send_call("kernel", &format!("<type>update_agent</type><id>{sid}</id>{}", xml(&Value::Object(f))))
+                    send_call("kernel", joined(json!({"type": "update_agent", "id": sid}), f))
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -281,7 +288,7 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                         // the instructions, verbatim: only the kickoff's own text is the script's
                         let text = multisubai::solver_instructions(k).replace('&', "and").replace('<', "(").replace('>', ")");
                         // `reply_to` is a routing field of the call, not of the payload
-                        format!("<call name=\"send\">\n<routing><target_id>{sid}</target_id><reply_to>null</reply_to></routing>\n<payload><type>send</type><client_id>{sid}</client_id><text>{text}</text></payload>\n</call>")
+                        send_routed(&json!({"target_id": sid, "reply_to": null}), &json!({"type": "send", "client_id": sid, "text": text}))
                     })
                     .collect();
                 format!("{}\nI built three solvers and started them.\n{DONE}", kicks.join("\n"))

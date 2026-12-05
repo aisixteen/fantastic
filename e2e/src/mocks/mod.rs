@@ -38,21 +38,19 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The NEWEST message of a chat body as a scripted model reads it: the text with the
-/// local-time head (#653) cut off, or the message's JSON when it is not a string.
+/// The NEWEST message of a chat body as a scripted model reads it: the text as sent, or the
+/// message's JSON when it is not a string.
 #[must_use]
 pub fn newest_message(req: &Value) -> String {
-    static HEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let head = HEAD.get_or_init(|| regex::Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("a valid pattern"));
     let Some(last) = req["messages"].as_array().and_then(|m| m.last()) else { return String::new() };
     match &last["content"] {
-        Value::String(s) => head.replace(s, "").into_owned(),
+        Value::String(s) => s.clone(),
         other => other.to_string(),
     }
 }
 
 /// What a pass with nothing queued answers: a `done` call.
-pub const DONE: &str = r#"<call name="done"></call>"#;
+pub const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 
 /// The provider a mock plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +67,14 @@ pub enum Provider {
     Anthropic,
 }
 
+/// The summariser's system text opening (ai-core `strategies::summarize`).
+pub const SUMMARY_TASK_HEAD: &str = "Summarize the conversation excerpt below concisely";
+/// The fold ask (ai-core `strategies::fold`), which rides the same summariser block: a fold
+/// is a scenario's own scripted answer, never a pre-send summary task.
+pub const FOLD_ASK_HEAD: &str = "FOLD this finished piece of work";
+/// What the mock answers a summary task with.
+pub const TASK_SUMMARY: &str = "SUMMARY-BY-TASK";
+
 /// What a recorded request was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -76,6 +82,9 @@ pub enum Kind {
     Pass,
     /// A GET the backend makes to read the server.
     Probe,
+    /// A summary task the chat asks before it sends a large reply folded (ai-core #868):
+    /// answered with [`TASK_SUMMARY`] by the mock itself, outside the scripted replies.
+    Task,
     /// Refused for a missing or wrong key.
     Refused,
     /// Anything else (answered 404).
@@ -682,12 +691,21 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         return;
     }
     let reqbody = body.filter(Value::is_object).unwrap_or_else(|| json!({}));
+    // A SUMMARY TASK (ai-core #868: a large reply is summarised before its first send) is
+    // answered here: it takes no scripted reply and is no pass of the scenario. A fold's ask
+    // rides the same summariser block and stays the scenario's own pass.
+    let text_of_req = reqbody.to_string();
+    let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
     let script = i.state.lock().expect("mock state").script.clone();
-    let (text, plan) = match script {
-        Some(f) => f(&reqbody),
-        None => (next_text(i, &reqbody), Plan::default()),
+    let (text, plan) = if task {
+        (TASK_SUMMARY.to_string(), Plan::default())
+    } else {
+        match script {
+            Some(f) => f(&reqbody),
+            None => (next_text(i, &reqbody), Plan::default()),
+        }
     };
-    done(200, Kind::Pass);
+    done(200, if task { Kind::Task } else { Kind::Pass });
     if let Some(e) = i.state.lock().expect("mock state").requests.get_mut(idx) {
         e.reply = Some(text.clone());
     }
@@ -751,9 +769,9 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_message_loses_its_time_head() {
-        let req = json!({"messages": [{"content": "old"}, {"content": "[2026-11-11 10:20 +02:00]\nhello there"}]});
-        assert_eq!(newest_message(&req), "hello there");
+    fn the_newest_message_is_returned_whole() {
+        let req = json!({"messages": [{"content": "old"}, {"content": "[reply to 3]\nhello there"}]});
+        assert_eq!(newest_message(&req), "[reply to 3]\nhello there");
         assert_eq!(newest_message(&json!({})), "");
     }
 

@@ -51,7 +51,7 @@ Do NOT read filler_8 or beyond, do NOT write anything. After filler_7, {DONE}."
     let reads = file_reads(rig, &(0..8).map(|i| format!("filler_{i}.txt")).collect::<Vec<_>>())?;
     let mut rows = planted_reads(rig, &half, &reads, "notes", false);
     let last = rows.last().map_or(Value::Null, |r| r["id"].clone());
-    rows.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last, "content": "<call name=\"done\"></call>"}));
+    rows.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last, "content": "{\"name\":\"done\",\"arguments\":{}}"}));
     plant_store(rig, FB, &def, &mut rows, PlantOpts::default()).await?;
     let conn = connect_arm(rig, bk, FB, &def).await?;
     let before = store_rows(k, aid).await?;

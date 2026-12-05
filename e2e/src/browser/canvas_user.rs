@@ -272,7 +272,7 @@ mod tests {
         let base = d.join(FOLDER).join("agents");
         for (dir, rec) in [
             ("canvas_garage", "handler_module: canvas.tools\n"),
-            ("tree", "handler_module: sidebar.tools\n"),
+            ("tree", "handler_module: agents.tools\n"),
             ("c1", "handler_module: exec_bridge.tools\n"),
             ("canvas_garage/agents/g1", "handler_module: exec_bridge.tools\n"),
         ] {

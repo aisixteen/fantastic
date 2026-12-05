@@ -157,7 +157,7 @@ async fn mk_caching_kernel(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
 /// itself, as it received them (cache flags included). An owed recall is a provider
 /// pass of its own, served first, so the pass is the pass whose last message is the
 /// live text.
-async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) -> Vec<Value> {
+async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, starts: &str, text: &str) -> Vec<Value> {
     let s = script(
         agent,
         vec![pass("ok"), pass("ok"), pass("ok")],
@@ -181,9 +181,9 @@ async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) -> Vec
         .find(|msgs| {
             msgs.last()
                 .and_then(|m| m["content"].as_str())
-                .is_some_and(|c| c.starts_with(text))
+                .is_some_and(|c| c.starts_with(starts))
         })
-        .unwrap_or_else(|| panic!("no provider pass carried the pass {text:?}"))
+        .unwrap_or_else(|| panic!("no provider pass carried the pass {starts:?}"))
 }
 
 /// The contents of the messages that carry `key` set to true.
@@ -435,7 +435,7 @@ async fn a_provider_cache_pass_hands_the_provider_the_primer_and_the_last_fold_f
     fold(&kernel, &agent, u2, a2, "fold one").await;
     fold(&kernel, &agent, u3, a3, "fold two").await;
 
-    let msgs = pass_messages(&kernel, &agent, "live").await;
+    let msgs = pass_messages(&kernel, &agent, "live", "live").await;
     assert_eq!(msgs[0]["role"], json!("system"));
     assert_eq!(msgs[0]["cache_mark"], json!(true), "the system message");
     let marked: Vec<String> = flagged_contents(&msgs, "cache_mark").split_off(1);
@@ -467,7 +467,7 @@ async fn a_none_pass_hands_the_provider_no_flag_even_with_a_primer_and_folds() {
     fold(&kernel, &agent, u2, a2, "fold one").await;
     for mode in ["none"] {
         set(&kernel, &agent, json!({"caching": mode})).await;
-        let msgs = pass_messages(&kernel, &agent, "live").await;
+        let msgs = pass_messages(&kernel, &agent, "live", "live").await;
         assert!(
             msgs.iter().all(|m| m.get("cache_mark").is_none()),
             "{mode}: no mark reaches the provider: {msgs:?}"
@@ -519,7 +519,10 @@ async fn autofold_runs_in_provider_cache_and_none_stays_append_only() {
 }
 
 #[tokio::test]
-async fn a_provider_cache_pass_marks_before_the_large_body_and_the_next_pass_keeps_that_prefix() {
+async fn a_provider_cache_pass_with_a_large_body_marks_the_tail_and_the_next_pass_keeps_all() {
+    // the large body is folded (with its summary) before its first send (#868): nothing in the
+    // request is rewritten later, so the tail mark is the last message and the next pass
+    // extends the whole request
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_caching_kernel(&tmp, "cm_tail").await;
     set(&kernel, &agent, json!({"caching": "provider_cache"})).await;
@@ -530,28 +533,16 @@ async fn a_provider_cache_pass_marks_before_the_large_body_and_the_next_pass_kee
         "read",
         &"x".repeat(crate::constants::AUTOFOLD_AT * 4 + 40),
     );
-    let msgs1 = pass_messages(&kernel, &agent, &text).await;
+    let msgs1 = pass_messages(&kernel, &agent, "[reply to 5 · notes read]", &text).await;
     let len1 = msgs1.len();
-    assert!(msgs1[len1 - 1].get("cache_mark").is_none(), "{len1}");
-    let at: Vec<usize> = (0..len1)
-        .filter(|i| msgs1[*i].get("cache_mark") == Some(&json!(true)))
-        .collect();
-    assert_eq!(at, vec![0, len1 - 2], "the system message and the tail");
-    // let the first pass finish before the next send
+    assert!(msgs1[len1 - 1]["content"].as_str().unwrap().starts_with("[reply to 5 · notes read]\n<folded id="), "{}", msgs1[len1 - 1]);
+    assert_eq!(msgs1[len1 - 1]["cache_mark"], json!(true), "the tail is the last message");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let msgs2 = pass_messages(&kernel, &agent, "next").await;
+    let msgs2 = pass_messages(&kernel, &agent, "next", "next").await;
     let pair = |m: &Value| (m["role"].clone(), m["content"].clone());
-    let cached: Vec<_> = msgs1[..=len1 - 2].iter().map(pair).collect();
-    let again: Vec<_> = msgs2[..=len1 - 2].iter().map(pair).collect();
+    let cached: Vec<_> = msgs1.iter().map(pair).collect();
+    let again: Vec<_> = msgs2[..len1].iter().map(pair).collect();
     assert_eq!(cached, again, "the cached prefix bytes do not change");
-    assert!(
-        msgs2[len1 - 1]["content"]
-            .as_str()
-            .unwrap()
-            .starts_with("[reply to 5 · notes read]\n<folded id="),
-        "{}",
-        msgs2[len1 - 1]
-    );
     assert_eq!(msgs2.last().unwrap()["cache_mark"], json!(true));
 }
 

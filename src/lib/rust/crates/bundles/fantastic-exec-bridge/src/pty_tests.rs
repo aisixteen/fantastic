@@ -503,7 +503,7 @@ async fn stop_and_delete_kill_everything_a_job_launched() {
     }
 }
 
-/// A `<call>` strips a scalar like `data`, so a key ending in Enter rides
+/// A key ending in Enter rides
 /// `bytes`, written verbatim; exactly one of the two.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn write_bytes_is_verbatim_so_enter_reaches_the_program() {

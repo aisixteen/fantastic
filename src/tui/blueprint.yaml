@@ -18,6 +18,9 @@
 #
 #   <root>                       (the kernel's own)
 #   ├── kernel_memory              ram_store — the KERNEL'S store, RAM only
+#   ├── sidebar                    the left column: its children side by side
+#   │   ├── kernels                the kernel list
+#   │   └── agents                 the agent list
 #   └── user                       the person's agent
 #       ├── store                  file_bridge over @state — the kernel's provider
 #       │   └── prompt_file        file view: prompt.md (every AI's system block)
@@ -63,6 +66,24 @@ agents:
   - id: kernel_memory
     handler_module: ram_store.tools
     admins: [kernel]
+
+  # THE SIDEBAR (#871): the left column, a container of its children — the kernel list
+  # beside the agent list, each an agent with its own views (web: the html view its
+  # reflect returns; TUI: the renderer for its handler_module). Each list follows the
+  # kernel from its boot and publishes each change on its own inbox.
+  - id: sidebar
+    handler_module: sidebar.tools
+    # the cap for the agent list's line below: the files agent is outside this tree
+    can:
+      files: {call: [reflect]}
+    agents:
+      - id: kernels
+        handler_module: kernels.tools
+      - id: agents
+        handler_module: agents.tools
+        # the project's name: the files agent's root, from its reflect
+        can:
+          files: {call: [reflect]}
 
   - id: user
     handler_module: user.tools
@@ -202,7 +223,7 @@ agents:
           canvas_root: {create: {who: ["*"], what: "*"}}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state
-          memory: {call: [append, read, copy, put_bytes, get_bytes]}
+          memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
@@ -226,7 +247,7 @@ agents:
             main: false
             can:
               credentials: {call: [get]}
-              memory: {call: [append, read, copy, put_bytes, get_bytes]}
+              memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
               user: {call: [export_subtree, import_subtree]}
               canvas_garage:
                 create:

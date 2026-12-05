@@ -726,16 +726,16 @@ impl Kernel {
         //   when it passes, dispatch answers `not_here`;
         // - `reflect` passes when the caller holds anything on the target;
         // - every other verb takes the gate.
-        // A caller that holds nothing on the target gets the unknown answer,
-        // byte-identical to a missing id; one that sees it is told what its lines
-        // lack ([`Kernel::call_denial`]).
+        // A caller that does not cover the target ([`Kernel::covers`]) gets the
+        // unknown answer, byte-identical to a missing id; one that covers it is
+        // told what its lines lack ([`Kernel::call_denial`]).
         if let Some(orig) = caller.as_ref() {
             let on_root = self.root().is_some_and(|r| r.id == target.id);
             let denial = if is_kernel_verb(&verb) && on_root {
                 None
             } else if verb == "reflect" {
                 (self.held(orig, &target.id) == gate::Held::Nothing)
-                    .then(|| crate::refusal::unknown_agent(item.target.as_str()))
+                    .then(|| self.call_denial(orig, &verb, &target, item.target.as_str()))
             } else if self.allowed(orig, &crate::authz::solver::Act::Call(verb.clone()), &target) {
                 None
             } else {

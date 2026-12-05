@@ -1,0 +1,1 @@
+only {read} of {blocks} call blocks could be read (a block that is not valid JSON, or names no call, is not read)

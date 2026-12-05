@@ -5,7 +5,7 @@
 use super::*;
 use crate::constants::{AUTOFOLD_AT, KEEP_SUMMARY_MAX};
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
     let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
@@ -61,34 +61,33 @@ async fn row_id_of(kernel: &Arc<Kernel>, agent: &AgentId) -> i64 {
 }
 
 fn keep_call(id: i64, summary: &str) -> String {
-    format!("<call name=\"keep\"><of>{id}</of><summary>{summary}</summary></call>")
+    format!("{{\"name\":\"keep\",\"arguments\":{{\"of\":\"{id}\",\"summary\":\"{summary}\"}}}}")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_a_reply_that_will_fold_carries_the_keep_call_with_its_id() {
+async fn a_large_reply_is_summarised_and_kept_before_its_first_send() {
+    // #868: the summary task runs first, its answer is the reply's `keep`, and the first chat
+    // request already shows the fold with it; a small reply is never summarised
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_mark").await;
     widen(&kernel, &agent).await;
-    let s = script(&agent, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let s = script(&agent, vec![pass("THE-SUMMARY"), pass(DONE), pass(DONE)], Duration::ZERO);
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 1).await);
-    assert!(
-        last_message(&s, 0)
-            .ends_with("<call name=\"keep\"><of>9</of><summary>\u{2026}</summary></call>"),
-        "the call is on the block"
-    );
+    assert!(until_passes(&s, 2).await);
+    let first = s.request(1);
+    assert!(first.contains("THE-SUMMARY") && !first.contains(&"x".repeat(1000)), "{}", &first[first.len().saturating_sub(600)..]);
     tokio::time::sleep(Duration::from_millis(300)).await;
     say(&kernel, &agent, "[reply to 10 \u{b7} notes read]\nsmall").await;
-    assert!(until_passes(&s, 2).await);
-    assert!(!last_message(&s, 1).contains("<call name=\"keep\""));
-    // the stored row is the reply as it arrived
+    assert!(until_passes(&s, 3).await);
     let stored = fantastic_kernel::test_support::as_agent(
         agent.clone(),
         crate::memory::store_call(&agent, &kernel, json!({"type": "read"})),
     )
     .await
     .expect("read");
-    assert!(!stored["rows"].to_string().contains("keep"));
+    let keeps: Vec<&Value> = stored["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == json!("keep")).collect();
+    assert_eq!(keeps.len(), 1, "one summary, of the large reply only: {keeps:?}");
+    assert_eq!(keeps[0]["summary"], json!("THE-SUMMARY"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -98,15 +97,15 @@ async fn a_pass_of_keep_calls_alone_is_a_pass_with_no_call() {
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![pass(keep_call(9, "A NOTE")), pass(DONE)],
+        vec![pass("S"), pass(keep_call(9, "A NOTE")), pass(DONE)],
         Duration::ZERO,
     );
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 2).await);
+    assert!(until_passes(&s, 3).await);
     assert!(
-        last_message(&s, 1).contains("[no call was dispatched]"),
+        last_message(&s, 2).contains("[no call was dispatched]"),
         "{}",
-        last_message(&s, 1)
+        last_message(&s, 2)
     );
 }
 
@@ -117,47 +116,45 @@ async fn a_keep_beside_a_done_ends_the_chain() {
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![pass(format!("{}\n{DONE}", keep_call(9, "A NOTE")))],
+        vec![pass("S"), pass(format!("{}\n{DONE}", keep_call(9, "A NOTE")))],
         Duration::ZERO,
     );
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 1).await);
+    assert!(until_passes(&s, 2).await);
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(s.passes_served(), 1);
+    assert_eq!(s.passes_served(), 2, "the summary task, then the one chat pass");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn after_the_answer_the_summary_replaces_the_body_and_recall_returns_it_whole() {
+async fn the_summary_folds_the_body_from_the_first_send_and_recall_returns_it_whole() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "kp_fold").await;
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![
-            pass(format!("{}\n{DONE}", keep_call(9, "WHAT-IS-NEEDED"))),
-            pass(DONE),
-        ],
+        vec![pass("WHAT-IS-NEEDED"), pass(DONE), pass(DONE)],
         Duration::ZERO,
     );
     say(&kernel, &agent, &large_reply()).await;
-    assert!(until_passes(&s, 1).await);
+    assert!(until_passes(&s, 2).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
     say(&kernel, &agent, "again").await;
-    assert!(until_passes(&s, 2).await);
+    assert!(until_passes(&s, 3).await);
     let id = row_id_of(&kernel, &agent).await;
-    let seen = s.request(1);
     let marker = format!(
         "[reply to 9 · notes read]\n<folded id=\"{id}\" verb=\"read\" from=\"notes\" \
          tokens=\"16004\"/> {}\nWHAT-IS-NEEDED",
         default_unfold(agent.as_str(), id)
     );
-    assert!(
-        seen.contains(&json_text(&marker)),
-        "{}",
-        &seen[seen.len().saturating_sub(900)..]
-    );
-    assert!(!seen.contains("head line"));
-    assert!(!seen.contains(&"x".repeat(1000)));
+    for n in [1, 2] {
+        let seen = s.request(n);
+        assert!(
+            seen.contains(&json_text(&marker)),
+            "request {n}: {}",
+            &seen[seen.len().saturating_sub(900)..]
+        );
+        assert!(!seen.contains(&"x".repeat(1000)));
+    }
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             agent.clone(),
             json!({"type": "recall", "id": id}),

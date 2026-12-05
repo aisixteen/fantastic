@@ -24,7 +24,7 @@ laptop: no signing key is on GitHub (steps 6–9).
 
 All steps run from the repo root, on `main`, with a clean tree.
 
-1. **Gate.** Run the quality sweep: ruff check and format for Python; `cargo fmt
+1. **Gate.** Run the quality sweep: `cargo fmt
    --check` and `cargo clippy --workspace --all-targets -- -D warnings` for Rust.
    The runtime suites must be green.
 2. **Changelog.** In `CHANGELOG.md`, add a `## [X.Y.Z] - YYYY-MM-DD` heading under

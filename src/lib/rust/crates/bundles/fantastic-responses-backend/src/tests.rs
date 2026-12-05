@@ -360,7 +360,7 @@ fn response_failed_and_a_native_function_call_are_loud() {
     ]);
     let why = decode_all(&body, false).1.expect("error");
     assert!(
-        why.contains("native function_call") && why.contains("<call name="),
+        why.contains("native function_call") && why.contains("{json}"),
         "{why}"
     );
 }
@@ -527,7 +527,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
         json!({"type": "response.created", "response": {"status": "in_progress"}}),
         json!({"type": "response.reasoning_text.delta", "delta": "pondering"}),
         json!({"type": "response.output_text.delta", "delta": "hel"}),
-        json!({"type": "response.output_text.delta", "delta": "lo <call name=\"done\"></call>"}),
+        json!({"type": "response.output_text.delta", "delta": "lo {\"name\":\"done\",\"arguments\":{}}"}),
         done("completed", None, 12),
     ]);
     Mock::given(method("POST"))
@@ -573,14 +573,14 @@ async fn send_streams_tokens_raw_on_both_channels() {
     }
     let r = join.await.unwrap();
     assert_eq!(
-        tokens, "<think>pondering</think>hello <call name=\"done\"></call>",
+        tokens, "<think>pondering</think>hello {\"name\":\"done\",\"arguments\":{}}",
         "streamed raw, both channels"
     );
     // the reply is the answer: thinking never leaves the agent (ai-core's
     // business, not this provider's)
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert!(fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await);
-    assert_eq!(last_answer(&kernel, &id).await, "hello <call name=\"done\"></call>");
+    assert_eq!(last_answer(&kernel, &id).await, "hello {\"name\":\"done\",\"arguments\":{}}");
 }
 
 /// `endpoint` is REQUIRED on the record — refused AT THE WRITE (the kind's
@@ -796,7 +796,7 @@ async fn error_rows(kernel: &Arc<Kernel>, id: &AgentId) -> Vec<String> {
         .collect()
 }
 
-const DONE_OK: &str = "ok<call name=\"done\"></call>";
+const DONE_OK: &str = "ok{\"name\":\"done\",\"arguments\":{}}";
 
 fn ok_response(_: usize) -> (Vec<u8>, bool) {
     full_response("text/event-stream", &text(&[DONE_OK], "completed", None))

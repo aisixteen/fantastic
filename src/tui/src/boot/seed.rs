@@ -259,7 +259,7 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         lvl1.sort();
-        assert_eq!(lvl1, vec!["kernel_memory", USER]);
+        assert_eq!(lvl1, vec!["kernel_memory", "sidebar", USER]);
 
         // Under `user`: exactly these, NESTED under it, which is what makes them
         // its children — the kernel reads the parent off the directory.
@@ -326,6 +326,9 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
+            ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
+            ("kernels", Some("sidebar"), none.clone()),
+            ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
             (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
@@ -363,7 +366,7 @@ mod tests {
                 Some(USER),
                 json!({
                     "canvas_root": star.clone(),
-                    "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                    "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
                     "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
@@ -377,7 +380,7 @@ mod tests {
                 Some("canvas_root"),
                 json!({
                     "credentials": {"call": ["get"]},
-                    "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                    "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                     "user": {"call": ["export_subtree", "import_subtree"]},
                     "canvas_garage": {"create": {"who": ["*"], "what": {
                         "ai_chat.tools": {"model": "*"},
@@ -393,14 +396,6 @@ mod tests {
             .map(|(id, parent, can)| (id.to_string(), (parent.map(str::to_string), can)))
             .collect();
         assert_eq!(tree(&p), want);
-        let _ = std::fs::remove_dir_all(&p.work);
-    }
-
-    #[test]
-    fn the_sidebar_is_not_in_the_tree() {
-        let p = sandbox("sidebar");
-        write_all(&p).unwrap();
-        assert!(!tree(&p).contains_key("sidebar"), "its bundle stays; no agent of it is seeded");
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

@@ -14,8 +14,8 @@
 //! streams its deliberation as `reasoning_content`, some servers as
 //! `reasoning`); the deliberation is wrapped in `<think>…</think>` once per pass
 //! (`fantastic_ai_core::think`). RAW MODE: NO `tools` array is sent and NO
-//! `tool_calls` are read — ai-core parses the `<call name=…>` envelope from the
-//! content text.
+//! `tool_calls` are read — ai-core reads the calls from the finished
+//! content text through the dialect layer.
 
 #![deny(missing_docs)]
 
@@ -282,7 +282,7 @@ fn decode_chunk_into(
         }
         out.push_back(Ok(ProviderEvent::Token(think.to_string())));
     }
-    // RAW: text only. ai-core parses any `<call name=…>` envelope out of it.
+    // RAW: text only. ai-core reads any calls out of the finished text.
     let content = delta.get("content").and_then(Value::as_str).unwrap_or("");
     if !content.is_empty() {
         if let Some(m) = wrap.close_marker() {

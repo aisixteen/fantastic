@@ -160,10 +160,15 @@ pub struct Status {
     pub client_id: Option<String>,
 }
 
-/// The context-budget posture, the last overflow projection and the model's derived reaction to it.
+/// The context-budget posture, the last overflow projection and the model's derived reaction to it, and a `cache` part: the last pass's prompt tokens, cache_read and cache_write, the render cache's kept and kept_endpoint, counts of its misses, the thread's totals and its hit ratio.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ContextStatus {}
+
+/// The cache use of every chat your `can` lines let you call `context_status` on: each one's totals and hit ratio, and a grand total. A chat you may not read is not counted or named. Returns {chats, total}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CacheUsage {}
 
 /// Page messages back from the DURABLE store — the full conversation, anything compaction dropped is one call away. Read-only. Returns {messages, total, truncated, note?}.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -379,6 +384,7 @@ pub mod chat {
         "unembed" => Unembed,
         "status" => Status,
         "context_status" => ContextStatus,
+        "cache_usage" => CacheUsage,
         "recall" => Recall,
         "grep" => Grep,
         "context_recall" => ContextRecall,

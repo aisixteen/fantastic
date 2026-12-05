@@ -8,10 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::cache::RenderCache;
-use super::default::Tags;
-use super::native::QWEN;
-use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts};
-use super::Renderer;
+use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN};
 
 fn model(m: &str) -> Opts {
     Opts {
@@ -364,7 +361,7 @@ async fn reported_read_is_not_kept() {
         assert_eq!(measured[0]["cache_read"], json!(reported));
         assert_eq!(measured[0]["cache_write"], json!(0));
         assert_eq!(measured[0]["mode"], json!("pass"));
-        assert_eq!(measured[0]["type"], json!("qwen"));
+        assert_eq!(measured[0]["type"], json!("qwen3"));
         let render = rows
             .iter()
             .find(|r| r["event"] == json!("render_warm"))

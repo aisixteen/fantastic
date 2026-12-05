@@ -67,7 +67,7 @@ impl Provider for Reporting {
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         let ev = Ok(ProviderEvent::Token(
-            "ok <call name=\"done\"></call>".into(),
+            "ok {\"name\":\"done\",\"arguments\":{}}".into(),
         ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }
@@ -238,7 +238,7 @@ impl Provider for MidPassWriter {
         .await
         .map_err(|e| ProviderError::raised(e.0))?;
         let ev = Ok(ProviderEvent::Token(
-            "ok <call name=\"done\"></call>".into(),
+            "ok {\"name\":\"done\",\"arguments\":{}}".into(),
         ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }
@@ -247,10 +247,10 @@ impl Provider for MidPassWriter {
     }
 }
 
-/// A row saved MID-PASS must not end up behind the pass's own rows in id order:
-/// the store returns id order, the cache append order.
+/// A row from outside saved MID-PASS was in no request of the pass: the context is
+/// append-only, so it follows the pass's answer (the sent order), though its id is older.
 #[tokio::test]
-async fn a_pass_rows_are_minted_when_appended_so_id_order_is_append_order() {
+async fn a_row_saved_mid_pass_follows_the_pass_answer() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ai) = mk_kernel(&tmp, "midturn").await;
     let provider: Arc<dyn Provider> = Arc::new(MidPassWriter {
@@ -266,12 +266,11 @@ async fn a_pass_rows_are_minted_when_appended_so_id_order_is_append_order() {
     )
     .await
     .expect("store read");
-    let ids: Vec<i64> = hist.iter().filter_map(|r| r["id"].as_i64()).collect();
-    let mut sorted = ids.clone();
-    sorted.sort_unstable();
-    assert_eq!(ids, sorted, "append order diverged from id order");
-    // the message is stored when it arrives (#795), the mid-pass row after it
-    assert_eq!(contents(&hist)[..2], [json!("hello"), json!("mid")]);
+    // hello, then the pass's answer, then the row saved while it worked
+    let c = contents(&hist);
+    assert_eq!(c[0], json!("hello"), "{c:?}");
+    assert_eq!(hist[1]["role"], json!("assistant"), "{c:?}");
+    assert_eq!(c[2], json!("mid"), "{c:?}");
 }
 
 // ── the row event ──────────────────────────────────────────────────────
@@ -354,4 +353,29 @@ async fn an_agent_without_a_memory_store_fails_loud() {
         "{:?}",
         out.result
     );
+}
+
+/// THE SENT ORDER ([`crate::memory::sent_order`]): a row the pass's request held (id up to
+/// its `parent`) keeps its place; a row from outside that landed after the request was sent
+/// follows the pass's answer; a row the pass wrote itself (a `recall`) stays in the pass.
+#[test]
+fn sent_order_moves_only_what_the_request_did_not_hold() {
+    let u = |id: i64, c: &str| json!({"role": "user", "content": c, "id": id});
+    let order = |rows: Vec<Value>| -> Vec<i64> {
+        crate::memory::sent_order(rows).iter().filter_map(|r| r["id"].as_i64()).collect()
+    };
+    // a batch's three replies, all in the request: nothing moves
+    let read = vec![u(1, "r1"), u(2, "r2"), u(3, "r3"), json!({"role": "assistant", "content": "a", "id": 4, "parent": 3})];
+    assert_eq!(order(read), [1, 2, 3, 4]);
+    // a message that landed while the pass worked: after the answer
+    let mid = vec![u(1, "task"), u(2, "mid"), json!({"role": "assistant", "content": "a", "id": 3, "parent": 1})];
+    assert_eq!(order(mid), [1, 3, 2]);
+    // the pass's own recall row stays before its answer; the arrival follows
+    let own = vec![
+        u(1, "task"),
+        u(2, "mid"),
+        json!({"role": "user", "content": "[recall 9]", "kind": "recall", "id": 3}),
+        json!({"role": "assistant", "content": "a", "id": 4, "parent": 1}),
+    ];
+    assert_eq!(order(own), [1, 3, 4, 2]);
 }

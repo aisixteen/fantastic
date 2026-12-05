@@ -26,13 +26,14 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use super::native::BAD_CALL as H_BAD;
 use super::pass::Pass;
 use super::tests_cache::{cache, conv, open, refs, rows_n, run, Count, Opts};
 use super::trace;
 use crate::agent_loop::{run_generation, BackendConfig, GenFailure, Generation};
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream};
 use crate::tests::{base_kernel, mk_kernel};
+
+pub(super) use crate::tests::{H_BAD, H_DONE};
 
 pub(super) const CFG: BackendConfig = BackendConfig {
     name: "mock_backend",
@@ -41,9 +42,9 @@ pub(super) const CFG: BackendConfig = BackendConfig {
 /// A foreign call tag: the `default` reader fails the attempt at it.
 pub(super) const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The internal form, foreign to a `qwen` model.
-pub(super) const DONE: &str = r#"<call name="done"></call>"#;
+pub(super) const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
-const ANSWER: &str = r#"the answer <call name="done"></call>"#;
+const ANSWER: &str = r#"the answer {"name":"done","arguments":{}}"#;
 /// A model id of the `default` type.
 pub(super) const PLAIN: &str = "test-model";
 /// A model id of the `qwen` type.
@@ -186,8 +187,8 @@ impl Provider for Scripted {
         // under (the model before this step names another): `DONE` is a qwen chat's
         // own `done` (#795: an answer has a call). Text of no call form is unchanged.
         if !step.raw {
-            let kind = super::rules::type_of(super::rules::shipped(), &self.model.lock().unwrap());
-            step.text = super::of(kind).calls.render(&step.text);
+            let kind = super::tests_cache::type_of(&self.model.lock().unwrap());
+            step.text = super::of(kind).dialect.render_text(&step.text).expect("renders");
         }
         if !step.model.is_empty() {
             *self.model.lock().unwrap() = step.model.to_string();
@@ -575,7 +576,7 @@ fn kept_between(before: &[Value], now: &[Value]) -> usize {
 pub(super) fn stop_call(reason: &str) -> String {
     let mut args = Map::new();
     args.insert("reason".to_string(), json!(reason));
-    crate::tool_parse::render_call("stop", &args)
+    crate::tests::call_text("stop", &args)
 }
 
 // ─── E1-E20 ──────────────────────────────────────────────────────────────────
@@ -606,7 +607,7 @@ async fn each_event_has_ids() {
     for r in &rows {
         assert_eq!(r["kind"], json!("trace"), "{r}");
         assert_eq!(r["mode"], json!("pass"), "{r}");
-        assert_eq!(r["type"], json!("default"), "{r}");
+        assert_eq!(r["type"], json!("json"), "{r}");
         assert_eq!(r["row"], json!(mid), "{r}");
         assert_eq!(r["content"], json!(""), "{r}");
         assert!(r.get("role").is_none(), "{r}");
@@ -657,7 +658,7 @@ async fn traces_never_in_view() {
         let pass = Pass::typed_for_test(
             Arc::clone(&p) as Arc<dyn Provider>,
             Arc::clone(&state),
-            "qwen",
+            "qwen3",
             Some(QWEN),
         );
         let view = pass.view(msgs, &meta);
@@ -903,7 +904,7 @@ async fn traces_survive_restart() {
             &a,
             &kernel,
             json!({"type": "append", "rows": [
-                {"kind": "trace", "event": "planted", "mode": "pass", "type": "default", "content": ""}
+                {"kind": "trace", "event": "planted", "mode": "pass", "type": "json", "content": ""}
             ]}),
         ),
     )
@@ -1310,7 +1311,7 @@ async fn restart_without_trace() {
         answered(&kernel, &a, &p, "e15_b").await;
         let rows = traces_of(&kernel, &a, "e15_b").await;
         assert_eq!(names(&rows), ["render_cold"], "{tag}: {rows:?}");
-        assert_eq!(rows[0]["type"], json!("qwen"), "{tag}");
+        assert_eq!(rows[0]["type"], json!("qwen3"), "{tag}");
     }
 }
 
@@ -1516,7 +1517,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         .stats()
         .keys
         .into_iter()
-        .filter(|(t, _)| t == "qwen")
+        .filter(|(t, _)| t == "qwen3")
         .map(|(_, id)| id)
         .collect();
     assert!(!cached.is_empty());
@@ -1590,13 +1591,13 @@ async fn switch_seen_after_restart() {
     let p = Scripted::new(PLAIN, vec![Step::says(DONE).named_model(QWEN)]);
     answered(&kernel, &a, &p, "m19_a").await;
     let first = traces_of(&kernel, &a, "m19_a").await;
-    assert_eq!(first[0]["type"], json!("default"), "{first:?}");
+    assert_eq!(first[0]["type"], json!("json"), "{first:?}");
     restart(&kernel, &a);
     answered(&kernel, &a, &p, "m19_b").await;
     let rows = traces_of(&kernel, &a, "m19_b").await;
     assert_eq!(names(&rows), ["model_switched", "render_cold"], "{rows:?}");
-    assert_eq!(rows[0]["from"], json!("default"));
-    assert_eq!(rows[0]["to"], json!("qwen"));
+    assert_eq!(rows[0]["from"], json!("json"));
+    assert_eq!(rows[0]["to"], json!("qwen3"));
     assert_eq!(rows[0]["model"], json!(QWEN));
-    assert_eq!(rows[1]["type"], json!("qwen"));
+    assert_eq!(rows[1]["type"], json!("qwen3"));
 }

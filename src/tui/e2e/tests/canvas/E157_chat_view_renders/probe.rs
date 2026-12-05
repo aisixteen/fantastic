@@ -24,9 +24,8 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "chat_view_renders", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const LIST: &str = "<call name=\"send\"><routing><target_id>user</target_id></routing><payload><type>inquiries</type><asker>nobody</asker></payload></call>";
-const ASK: &str = "<call name=\"send\"><routing><target_id>user</target_id></routing><payload><type>inquiry</type>\
-<text>Which colour?</text><kind>single</kind><options><item>red</item><item>blue</item></options></payload></call>";
+const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiries","asker":"nobody"}}}"#;
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 
 /// The scripted model: the newest message picks the pass.
 fn responder(req: &Value) -> (String, Plan) {
@@ -187,7 +186,7 @@ mod tests {
     #[test]
     fn the_newest_message_picks_the_pass() {
         assert!(pick("hello there").starts_with("Listing with `ls` now.\n"));
-        assert_eq!(pick("hello").matches("<call name=\"send\">").count(), 2);
+        assert_eq!(pick("hello").matches(r#""name":"send""#).count(), 2);
         assert_eq!(pick("please ask me"), ASK);
         assert_eq!(pick("[reply to 3]\nx"), format!("Both calls are back. {DONE}"));
         assert_eq!(pick("[reply to 4 · user inquiry]\nred"), format!("Thanks, noted. {DONE}"));
@@ -195,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn the_time_head_is_read_past() {
-        assert!(pick("[2026-11-11 10:20 +02:00]\nhello").starts_with("Listing"));
+    fn a_message_is_picked_as_sent() {
+        assert!(pick("hello").starts_with("Listing"));
     }
 }

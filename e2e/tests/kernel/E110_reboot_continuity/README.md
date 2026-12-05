@@ -19,7 +19,7 @@ The live E75 failure ("0 rows, 0/16 files listed" on rust after its reboot) is
 checked at step 2 without a model.
 
 ```sh
-cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id reboot_continuity --lanes 3
+# from the repo root
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id reboot_continuity --lanes 3
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E110_reboot_continuity
 ```

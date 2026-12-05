@@ -79,9 +79,9 @@ impl Env<'_> {
     /// One `send`; the system block the model got for it.
     async fn one_pass(&self) -> Result<String> {
         let before = self.stub.passes().len();
-        self.hk.send("ai", json!({"type": "send", "text": "go"})).await?;
-        // the request's ARRIVAL at the stub is its event; 15 s is the guard
-        self.stub.until(|m| m.passes().len() > before, std::time::Duration::from_secs(15)).await;
+        // the pass is followed to its end (sends run in order, #865): a send made while the
+        // last pass still runs queues behind it, and its `done` would end the next follow
+        run_pass(self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
         let seen = self.stub.passes();
         if seen.len() <= before {
             return Ok("<no request>".into());

@@ -30,10 +30,9 @@ use std::sync::Arc;
 
 /// ONE reflect field as the model reads it — python `_render_reflect._one`.
 ///
-/// NO JSON ON THE MODEL PATH: a string goes through as-is, a list of scalars is
-/// comma-joined through `str()`, and anything nested is the REPLY NOTATION
-/// collapsed onto the line — never JSON: python's says `parent_id=`,
-/// `can=<memory><call>append,read</call></memory>` and `tree=kernel_state,web`.
+/// A string goes through as-is, a list of scalars is comma-joined through `str()`, and
+/// anything nested is the reply's JSON collapsed onto the line (`can={"memory":{"call":
+/// ["append","read"]}}`).
 fn reflect_field(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -242,7 +241,7 @@ fn render_prompt(
 pub(crate) async fn default_system_content(
     self_id: &AgentId,
     kernel: &Arc<Kernel>,
-    decl: &Decl<'_>,
+    decl: &Decl,
 ) -> Result<String, MemoryStoreError> {
     let env = load_history(self_id, kernel, false).await?.first().and_then(Env::of);
     let me = self_reflect(self_id, kernel).await;
@@ -338,7 +337,7 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
 pub(crate) fn system_content(
     self_id: &AgentId,
     kernel: &Arc<Kernel>,
-    decl: &Decl<'_>,
+    decl: &Decl,
     me: &Value,
     store: &[Value],
 ) -> Result<String, BlockFail> {
@@ -717,7 +716,7 @@ fn part_entry(part: &str, id: Option<i64>, form: Option<&str>, text: &str) -> Va
 /// and `sent`, the same messages as the pass's type wrote them (`decl`). The system
 /// block piece by piece, each history message as a `row` with the form it took (`anchor`
 /// when a strategy made it), the last message as the `new_input`.
-pub(crate) fn request_parts(decl: &Decl<'_>, messages: &[Value], sent: &[Value]) -> Vec<Value> {
+pub(crate) fn request_parts(decl: &Decl, messages: &[Value], sent: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     let last = sent.len().saturating_sub(1);
     for (i, (m, s)) in messages.iter().zip(sent).enumerate() {
@@ -867,14 +866,14 @@ fn rows_from(store: &[Value], from: usize) -> Vec<Rendered> {
 mod tests_worknote {
     #[test]
     fn the_context_howto_teaches_one_pass_thinking_and_anchors() {
-        let h = crate::model_format::default::HOWTO_CONTEXT;
+        let h = crate::model_format::texts::HOWTO_CONTEXT;
         assert!(h.contains("Your thinking lasts one pass"));
         assert!(h.contains("Do not repeat a call whose result you still have or noted"));
     }
 
     #[test]
     fn the_working_section_asks_to_keep_the_task_state_in_the_reply() {
-        let h = crate::model_format::default::HOWTO_WORKING
+        let h = crate::model_format::texts::HOWTO_WORKING
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -887,7 +886,7 @@ mod tests_worknote {
         assert!(h.contains("A step counts as done only once its result is among what you found"));
         assert!(h.contains("think only about the next step"));
         // the sections run in the agreed order
-        let s = crate::model_format::default::HOWTO_SEND;
+        let s = crate::model_format::texts::HOWTO_SEND;
         assert!(!s.contains("## Working"));
         let order = [
             "## Reaching",
@@ -906,8 +905,8 @@ mod tests_worknote {
         // (the text wraps lines; compare on single spaces)
         let h = format!(
             "{} {}",
-            crate::model_format::default::HOWTO_SEND,
-            crate::model_format::default::HOWTO_WORKING
+            crate::model_format::texts::HOWTO_SEND,
+            crate::model_format::texts::HOWTO_WORKING
         )
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -915,7 +914,7 @@ mod tests_worknote {
         let h = h.as_str();
         assert!(h.contains("Read only what the request names; no docs or reflect sweep before your first real call."));
         assert!(h.contains("an error reply names the missing argument"));
-        assert!(h.contains("One answer may hold many <call> elements; they run at once."));
+        assert!(h.contains("One answer may hold many calls; they run at once."));
         assert!(h.contains("a call that does goes in a later answer, after that reply arrives"));
         assert!(h.contains(
             "Before `done`: for each check that shows the task is done, the reply that proves it."

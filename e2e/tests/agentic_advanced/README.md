@@ -30,6 +30,6 @@ These are the most expensive tests in the suite: long idle windows, high pass
 caps, and several model-driven agents alive at once.
 
 E124 (self-managed groups) needs a model key and the polyglot clone. Without a
-ready backend or without the clone it prints `E2E-SKIP` and run.py reports SKIP.
+ready backend or without the clone it prints `E2E-SKIP` and the runner reports SKIP.
 A real run needs `MAX_GROUPS=1` and then `MAX_GROUPS=3`, and an operator runs it,
 not CI.

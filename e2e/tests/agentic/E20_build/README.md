@@ -4,7 +4,7 @@ LIVE TEST 4 — plan, BUILD a program, and have it actually run.
 
     cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 
-Harder than `live_plan.py` in the direction that matters: `live_plan` asked for a
+Harder than `plan` (E21) in the direction that matters: `plan` asked for a
 CHANGE (a record edit the model could make with one verb). This asks for an
 ARTIFACT — a durable program that totals a directory of readings and stores the
 total — and then refuses to believe it exists until it has been watched doing its
@@ -61,5 +61,5 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --id build
 The scripted validation costs no model passes:
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --only-free
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id agentic_build --no-model
 ```

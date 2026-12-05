@@ -31,14 +31,13 @@ const TREE_BODY: &str = "[...document.querySelectorAll('.agent-frame .frame-body
 // what the view's expressions see as `document`: the tree cell's shadow root R, its host B
 const SHIM: &str = "{getElementById:i=>R.getElementById(i), querySelector:q=>R.querySelector(q), querySelectorAll:q=>R.querySelectorAll(q), createElement:t=>window.document.createElement(t), body:R.querySelector('.view')||R, documentElement:B, get activeElement(){return R.activeElement}}";
 
-const ASK: &str = "<call name=\"send\"><routing><target_id>user</target_id></routing><payload><type>inquiry</type>\
-<text>Which colour?</text><kind>single</kind><options><item>red</item><item>blue</item></options></payload></call>";
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
 /// A hands B a slow message and ends its answer (#795: `done`, B's answer wakes it), B thinking
 fn handoff() -> String {
-    format!("<call name=\"send\"><routing><target_id>{B}</target_id></routing><payload><type>send</type><text>S_SLOWB</text></payload></call><call name=\"done\"></call>")
+    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"payload":{{"type":"send","text":"S_SLOWB"}}}}}}{{"name":"done","arguments":{{}}}}"#)
 }
 
 /// The scripted model: the newest message's marker picks the answer.
@@ -538,7 +537,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 }
 
 async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let a = pg.until(&format!("!!({TREE_BODY})"), 30.0).await? && until(pg, "!!document.querySelector('.rail .k')", 40.0).await?;
+    let a = pg.until(&format!("!!({TREE_BODY})"), 30.0).await? && until(pg, "!!document.querySelector('.head h1')", 40.0).await?;
     r.set("1a the tree cell is drawn on the fresh canvas and the view has drawn in it", a);
     let tree_cell = pg.js(TREE).await?;
     info.insert("tree_cell".into(), tree_cell.clone());
@@ -553,13 +552,13 @@ async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut 
     r.set("1a2 it is a cell like any other: at the canvas's left, not full screen", cell_ok);
     let parts = side(
         pg,
-        "({strip: !!document.querySelector('nav[aria-label=Kernels] .k.here'),head: !!document.querySelector('.head h1'),agents: !!document.querySelector('nav[aria-label=Agents] #tree[role=tree]'),filter: !!document.querySelector('input[aria-label=\"Filter agents and files\"]'),files_switch: document.querySelector('button[role=switch][aria-label=\"Show files in the tree\"]')?.getAttribute('aria-checked'),waiting_hidden: document.getElementById('wait').hidden === true})",
+        "({head: !!document.querySelector('.head h1'),agents: !!document.querySelector('nav[aria-label=Agents] #tree[role=tree]'),filter: !!document.querySelector('input[aria-label=\"Filter agents and files\"]'),files_switch: document.querySelector('button[role=switch][aria-label=\"Show files in the tree\"]')?.getAttribute('aria-checked'),waiting_hidden: document.getElementById('wait').hidden === true})",
     )
     .await?;
     info.insert("parts".into(), parts.clone());
     r.set(
-        "1b kernel strip, header, Agents nav, filter, Files switch (off)",
-        truthy(&parts) && truthy(&parts["strip"]) && truthy(&parts["head"]) && truthy(&parts["agents"]) && truthy(&parts["filter"]) && parts["files_switch"] == "false",
+        "1b header, Agents nav, filter, Files switch (off)",
+        truthy(&parts) && truthy(&parts["head"]) && truthy(&parts["agents"]) && truthy(&parts["filter"]) && parts["files_switch"] == "false",
     );
     r.set("1c the Waiting for you box is hidden while nothing asks", truthy(&parts) && truthy(&parts["waiting_hidden"]));
 
@@ -592,7 +591,7 @@ async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut 
     r.set("4c and the row is selected", until(pg, "document.querySelector('#tree [data-id=user]')?.classList.contains('sel')", 10.0).await?);
 
     pg.open(&rig.url).await?;
-    r.set("5a after a reload the view draws again", until(pg, "!!document.querySelector('.rail .k')", 40.0).await?);
+    r.set("5a after a reload the view draws again", until(pg, "!!document.querySelector('.head h1')", 40.0).await?);
     r.set("5b2 and the Full switch still on", until(pg, "document.querySelector('#full')?.getAttribute('aria-checked') === 'true'", 20.0).await?);
     r.set("5b with the Files switch still on", until(pg, "document.querySelector('#sw')?.getAttribute('aria-checked') === 'true'", 20.0).await?);
     r.set("5c and the folder still open", until(pg, "!!document.querySelector('#tree [data-path=\"docs/a.md\"]')", 30.0).await?);

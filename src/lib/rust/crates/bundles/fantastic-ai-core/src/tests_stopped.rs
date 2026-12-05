@@ -3,10 +3,8 @@
 //! the chain through the same give-up.
 
 use super::*;
-use crate::model_format::native::QWEN as QWEN_TYPE;
-use crate::model_format::Renderer;
 
-const DONE: &str = r#"<call name="done"></call>"#;
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
 const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
 /// The model id of a `qwen` chat.
@@ -17,7 +15,7 @@ fn harness_reason() -> (String, usize) {
     let n = 1 + crate::constants::CALL_RETRIES;
     (
         crate::model_format::fill(
-            crate::model_format::default::STOP_REASON,
+            crate::model_format::texts::STOP_REASON,
             &[("n", &n.to_string())],
         ),
         n,
@@ -28,7 +26,7 @@ fn harness_reason() -> (String, usize) {
 fn stop_call(reason: &str) -> String {
     let mut args = Map::new();
     args.insert("reason".to_string(), json!(reason));
-    crate::tool_parse::render_call("stop", &args)
+    crate::tests::call_text("stop", &args)
 }
 
 async fn set_model(kernel: &Arc<Kernel>, agent: &AgentId, model: &str) {
@@ -211,14 +209,18 @@ async fn stopped_row_is_a_stop_call() {
             json!({"type": "send", "text": "go", "client_id": "probe"}),
         )]))
         .await;
-    let rows = assistant_rows(&kernel, &a).await;
+    let all = assistant_rows(&kernel, &a).await;
+    // THE ATTEMPTS STAY on a harness stop (owner, 2026-12-03): the failed attempts were
+    // sent, so they are kept (`kind: attempt`) before the stop row
+    assert!(all.iter().any(|r| r["kind"] == json!("attempt")), "the attempts are kept: {all:#?}");
+    let rows: Vec<Value> = all.into_iter().filter(|r| r["kind"] != json!("attempt")).collect();
     let content = rows[0]["content"].as_str().expect("the stop row");
     assert_eq!(content, stop_call(&reason));
     assert!(
         !reason.contains("invoke") && !reason.contains("Sending"),
         "{reason}"
     );
-    let calls = crate::tool_parse::extract_tool_calls(content);
+    let calls = crate::tool_parse::calls_of(content);
     assert_eq!(calls.len(), 1, "{content}");
     assert_eq!(calls[0].name, "stop");
     assert_eq!(calls[0].arguments["reason"], json!(reason));
@@ -254,7 +256,7 @@ async fn stopped_row_is_a_stop_call() {
         .map(|c| c.to_string())
         .collect::<Vec<_>>();
     assert!(
-        shown.contains(&QWEN_TYPE.render(&stop_call(&reason))),
+        shown.contains(&crate::tests::qwen_text(&stop_call(&reason))),
         "{shown:?}"
     );
 }
@@ -271,7 +273,7 @@ async fn next_pass_after_stop() {
             pass(FOREIGN),
             pass(FOREIGN),
             pass(FOREIGN),
-            pass("All good.\n<call name=\"done\"></call>"),
+            pass("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -284,7 +286,7 @@ async fn next_pass_after_stop() {
         .result;
     assert!(json!(crate::tests::last_answer(&kernel, &a).await)
         .as_str()
-        .is_some_and(|r| r.starts_with("<call name=\"stop\">")));
+        .is_some_and(|r| r.starts_with("{\"name\":\"stop\"")));
     let mut rx = rebind_backend_inbox(&kernel, &a);
     let second = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             a.clone(),
@@ -295,7 +297,7 @@ async fn next_pass_after_stop() {
         .result;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &a).await),
-        json!("All good.\n<call name=\"done\"></call>"),
+        json!("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
         "{second}"
     );
     assert_eq!(s.passes_served(), 4);
@@ -362,10 +364,10 @@ async fn model_stop_fails_chain() {
     let out = run_chain(
         "st_t24h",
         Some(QWEN),
-        vec![pass(QWEN_TYPE.render(&stop_call(why))), pass(DONE)],
+        vec![pass(crate::tests::qwen_text(&stop_call(why))), pass(DONE)],
     )
     .await;
-    assert_eq!(out.passes, 1, "no retry, no nudge");
+    assert_eq!(out.passes, 1, "no retry, no nudge: {:?} row={:?}", out.status, out.row);
     assert_eq!(out.row, stop_call(why));
     let st = &out.status;
     assert_eq!(st["phase"], json!("failed"), "{st}");

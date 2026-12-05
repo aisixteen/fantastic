@@ -45,7 +45,7 @@ async fn the_record_prompt_is_the_system_block_of_a_main_and_a_reply_woken_pass(
                 json!({"type": "list_agents"}),
                 None,
             )),
-            pass(r#"done <call name="done"></call>"#),
+            pass(r#"done {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -83,10 +83,10 @@ async fn an_update_agent_lands_on_the_next_pass_and_null_restores_the_default() 
     let s = script(
         &backend,
         vec![
-            pass(r#"one <call name="done"></call>"#),
-            pass(r#"two <call name="done"></call>"#),
-            pass(r#"three <call name="done"></call>"#),
-            pass(r#"four <call name="done"></call>"#),
+            pass(r#"one {"name":"done","arguments":{}}"#),
+            pass(r#"two {"name":"done","arguments":{}}"#),
+            pass(r#"three {"name":"done","arguments":{}}"#),
+            pass(r#"four {"name":"done","arguments":{}}"#),
         ],
         Duration::ZERO,
     );
@@ -172,7 +172,7 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
-    let done = || pass(r#"ok <call name="done"></call>"#);
+    let done = || pass(r#"ok {"name":"done","arguments":{}}"#);
     let s = script(&backend, vec![done(), done(), done()], Duration::ZERO);
     say(&kernel, &backend, json!({"type": "send", "text": "go"})).await;
     assert!(until_passes(&s, 1).await);

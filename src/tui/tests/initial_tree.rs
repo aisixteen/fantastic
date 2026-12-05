@@ -25,6 +25,9 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let rows: Vec<(&str, Option<&str>, Value)> = vec![
         (DEFAULT_ROOT_ID, None, none.clone()),
         ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
+        ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
+        ("kernels", Some("sidebar"), none.clone()),
+        ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
         ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["export_subtree", "reload_bundle"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
@@ -62,7 +65,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("user"),
             json!({
                 "canvas_root": star.clone(),
-                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
                 "user": {"call": ["export_subtree", "import_subtree", "inquiry", "inquiries", "answer_inquiry", "send"]},
@@ -76,7 +79,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("canvas_root"),
             json!({
                 "credentials": {"call": ["get"]},
-                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+                "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                 "user": {"call": ["export_subtree", "import_subtree"]},
                 "canvas_garage": {"create": {"who": ["*"], "what": {
                     "ai_chat.tools": {"model": "*"},

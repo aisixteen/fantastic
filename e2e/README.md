@@ -2,7 +2,7 @@
 
 Tests that spend **real model passes**. Nothing that spends a pass runs
 automatically and nothing should: no `cargo test` collection, no `npm test`, and CI runs
-only the FREE tests (`costs: free`, no model — `--only-free`, on Linux,
+only the FREE tests (`costs: free`, no model — `--no-model`, on Linux,
 macOS and Windows; see `.github/workflows/build.yml`). The paid ones exist to answer
 one question a unit test cannot — *can a model, given only this substrate's own
 self-description, actually use it?*
@@ -37,7 +37,7 @@ There is ONE launcher, the Rust `fantastic-e2e` (#779, #822), and every test dec
 cargo run --manifest-path e2e/Cargo.toml --locked -- [flags]
 ```
 
-Flags: `--group`, `--id`, `--only-free`, `--lanes`, `--shard i/n`; the environment:
+Flags: `--group`, `--id`, `--no-model`, `--lanes`, `--shard i/n`; the environment:
 `BACKEND`, the plug variables below, `E2E_METER`. Each run writes `runs/<stamp>/`
 (verdict lines and `SUMMARY.txt`). Run one launcher at a time on a machine: it stops
 stray kernels it finds.
@@ -153,7 +153,7 @@ on the store, so an agent a MODEL creates reads its key the same way.
 | `--lanes N` | how many run at once |
 | `--group agentic` | one group |
 | `--id plan` | one test (repeatable) |
-| `--free` / `--only-free` | include / run only the self-tests, which cost no passes |
+| `--free` / `--no-model` | include / run only the self-tests, which cost no passes |
 | `--list` | show what would run, run nothing |
 
 **Lanes are somebody else's latency.** The GPU behind the endpoint holds a fixed
@@ -174,7 +174,7 @@ on exactly those:
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- build --out /tmp/e2e-art --profile release
-E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free
+E2E_ARTIFACTS=/tmp/e2e-art E2E_PROFILE=release cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model
 ```
 
 The kernels are staged under `e2e/dist/` with the `scenario-probes` feature (the

@@ -166,7 +166,7 @@ async fn answering_it_reaches_the_asker_under_its_pid() {
         "{m}"
     );
     assert!(
-        m.contains("<answer>ship it</answer>") && m.contains("<request_id>r1</request_id>"),
+        m.contains(r#""answer":"ship it""#) && m.contains(r#""request_id":"r1""#),
         "{m}"
     );
 
@@ -213,7 +213,7 @@ async fn an_unanswered_inquiry_survives_a_restart() {
         got["got"][0]
             .as_str()
             .unwrap()
-            .contains("<answer>yes</answer>"),
+            .contains(r#""answer":"yes""#),
         "{got}"
     );
 }

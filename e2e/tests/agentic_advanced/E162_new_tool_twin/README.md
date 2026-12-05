@@ -32,5 +32,5 @@ lines are exact (E160's `grant_faults`: the AI's `can` is unchanged, the new age
 run, so the model test's scoring is proven passable by a perfect actor.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id new_tool_twin
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id new_tool_twin
 ```

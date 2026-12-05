@@ -886,12 +886,13 @@ const EDIT_GRAMMAR: &str = "one or more blocks: `<<<<<<< SEARCH` / <old lines> /
      nothing. Text that holds conflict markers takes the 8-character fence instead: \
      `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).";
 
-/// How a document rides a call — python `_reflect`'s `compose`, verbatim.
+/// How a document rides a call: `compose`.
 const COMPOSE: &str = "every content-carrying verb (`write`, `edit`, `append`) takes its \
-     document in `bytes`, and `bytes` is VERBATIM: write the document between `<bytes>` and \
-     `</bytes>` exactly as it should land — real newlines, real quotes, nothing escaped, no \
-     fence — then close the call. The document ends at the first `</bytes>`. An edit names \
-     its files as tags: <edits><item><path>a.py</path><hunks>2</hunks></item></edits>";
+     document in `bytes`, one JSON string in the payload: the document exactly as it should \
+     land, with each newline written `\\n`, each quote `\\\"` and each backslash `\\\\` — the \
+     JSON escapes are undone before it is written, so nothing else is escaped and no fence \
+     is needed. An edit names its files as an array in the payload: \
+     `\"edits\": [{\"path\": \"a.py\", \"hunks\": 2}]`.";
 
 /// python's `_reflect`: identity + the resolved root + the readonly flag + the
 /// auth posture, in python's key order. It NEVER refuses — a root that escapes

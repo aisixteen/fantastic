@@ -10,7 +10,7 @@
 //!
 //! Providers wrap reasoning in these markers, and everything downstream reads the
 //! ANSWER — the text with every span dropped whole: dispatch parses it and history
-//! persists it. A `<call>` written inside thinking is thinking: a call drafted in
+//! persists it. A call written inside thinking is thinking: a call drafted in
 //! thought either copies an answer call (the action would run twice) or is a
 //! draft the model never wrote in its answer. One convention, no provider learns
 //! anything about the tool protocol.
@@ -86,15 +86,53 @@ pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value>
     out
 }
 
+/// Where the call whose `{` is at `at` ends for a reader looking for think markers: past
+/// its JSON, or past the brace when it is no JSON; `None` when the text ends inside it.
+fn call_json_end(text: &str, at: usize) -> Option<usize> {
+    let mut de = serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>();
+    match de.next() {
+        Some(Ok(_)) => Some(at + de.byte_offset()),
+        Some(Err(e)) if e.is_eof() => None,
+        _ => Some(at + 1),
+    }
+}
+
 /// Where the answer may start: just past the LAST stray `</think>` — a closer no
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
 /// content) — or 0 when there is none.
-fn stray_end(text: &str) -> usize {
+pub(crate) fn stray_end(text: &str) -> usize {
     let (mut i, mut start) = (0usize, 0usize);
     loop {
         let open = text[i..].find(THINK_OPEN).map(|r| i + r);
         let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        // a call's JSON may hold a `</think>` (a file's text): it is not a closer
+        let marker = open.into_iter().chain(close).min();
+        // a native call block (a dialect's own markup) is skipped whole the same way
+        let native = crate::dialect::NATIVE_BLOCKS
+            .iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
+            .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
+            .min_by_key(|(k, _, _)| *k);
+        let ours = crate::dialect::next_call(text, i).filter(|k| marker.is_none_or(|m| *k < m));
+        if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
+            match text[k + olen..].find(closer) {
+                Some(r) => {
+                    i = k + olen + r + closer.len();
+                    continue;
+                }
+                None => return start,
+            }
+        }
+        if let Some(k) = ours {
+            match call_json_end(text, k) {
+                Some(e) => {
+                    i = e;
+                    continue;
+                }
+                None => return start,
+            }
+        }
         match (open, close) {
             (Some(o), Some(c)) if o < c => {
                 // a span: on past its own closer
@@ -404,13 +442,23 @@ mod tests {
     }
 
     #[test]
+    fn a_native_call_block_holds_a_think_closer_as_text() {
+        // a `</think>` inside a native call's value is the value's text, not a thought's end
+        let t = "<think>plan</think>do it <tool_call>{\"name\":\"send\",\"arguments\":{\"payload\":\"a </think> b\"}}</tool_call>";
+        assert_eq!(without_thinking(t), &t["<think>plan</think>".len()..]);
+        assert_eq!(thinking_fields(t)["thinking"], "plan");
+        let g = "<|tool_call>call:x{v:\"</think>\"}<tool_call|>";
+        assert_eq!(without_thinking(g), g);
+    }
+
+    #[test]
     fn a_call_written_inside_a_span_is_neither_dispatched_nor_stored() {
         // ONLY THE ANSWER ACTS: dispatch and history both read
         // the answer, so a call inside a thought does neither.
-        let envelope = r#"<call name="send"><routing><target_id>self</target_id></routing><payload><type>recall</type></payload></call>"#;
+        let envelope = r#"{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}"#;
         let kept = without_thinking(&format!("<think>I should {envelope}</think>done"));
         assert_eq!(kept, "done");
-        assert!(crate::tool_parse::extract_tool_calls(&kept).is_empty());
+        assert!(crate::tool_parse::calls_of(&kept).is_empty());
         // ...an unterminated span runs to the end, its call included
         assert_eq!(
             without_thinking(&format!("visible<think>cut mid {envelope}")),
@@ -418,7 +466,7 @@ mod tests {
         );
         // ...and only the answer's own call counts
         let both = without_thinking(&format!("<think>a {envelope} b</think>{envelope}"));
-        assert_eq!(crate::tool_parse::extract_tool_calls(&both).len(), 1);
+        assert_eq!(crate::tool_parse::calls_of(&both).len(), 1);
     }
 
     #[test]

@@ -75,6 +75,8 @@ pub const SUB_PROV: &str = "hour_ai_prov";
 pub const BRAIN_PROV: &str = "brain_prov";
 /// The code agent the creator builds.
 pub const SUB_CODE: &str = "hour_code";
+/// The folder of the program store (`STORE`) that holds the model's program files.
+pub const PROGRAMS: &str = "programs";
 /// The multiplier the program must hold.
 pub const MULTIPLIER: i64 = 4;
 /// The pre-wired command-runner leg: the operator's half of self-extension.
@@ -83,7 +85,7 @@ pub const EXECUTOR_LEG: &str = "runner";
 pub const EXEC_MODULE: &str = "exec_bridge.tools";
 /// The creator's own id.
 pub const BUILDER: &str = "ai";
-/// The kernel records' file store (`root .fantastic`).
+/// The program store: the work folder, exposing only `programs/` (never `.fantastic/`).
 pub const STORE: &str = "kernel_store";
 /// The box width.
 pub const W: usize = 78;
@@ -477,15 +479,28 @@ fn mint_readings() -> Vec<(String, u32)> {
 /// A refused create or an unwritable reading.
 pub async fn build_fixture(rig: &Rig, interpreter: &str) -> Result<u32> {
     let k = &rig.k;
-    file_agent(k, STORE, ".fantastic", None).await?;
+    // the inclusion-only `allow` of the stock blueprint: no `.` entry, no path under the state folder
+    std::fs::create_dir_all(rig.path("programs"))?;
+    make(
+        k,
+        json!({"id": STORE, "handler_module": "file_bridge.tools", "root": ".", "allow": [PROGRAMS],
+               "description": "The work folder; only `programs/` is exposed. Write program files there."}),
+    )
+    .await?;
+    // a write under the state folder through this bridge is refused: not exposed
+    let refused = wire::send(k, STORE, json!({"type": "write", "path": ".fantastic/agents/e30_probe.json", "bytes": "{}"})).await?;
+    if refused["reason"] != "not_found" || !refused["error"].as_str().is_some_and(|e| e.contains("is not exposed by this bridge")) {
+        return Err(format!("{STORE} must refuse a write under .fantastic/ as not exposed, got {refused}").into());
+    }
     let readings = mint_readings();
     std::fs::create_dir_all(rig.path("readings"))?;
     for (name, val) in &readings {
         std::fs::write(rig.path(&format!("readings/{name}")), format!("{val}\n"))?;
     }
     file_agent(k, "readings", "readings", Some("Sensor readings — one integer per file.")).await?;
-    // a DATA store — the records under `.fantastic` stay the loader's
-    file_agent(k, "totals", ".fantastic/data", Some("Durable store for computed results.")).await?;
+    // a DATA store, rooted outside the state folder
+    std::fs::create_dir_all(rig.path("totals"))?;
+    file_agent(k, "totals", "totals", Some("Durable store for computed results.")).await?;
     // THE HUMAN, present as an agent. The builder is told it may consult me; answering
     // `do your best judgement` keeps the run unblocked while making the consultation REAL.
     make(
@@ -800,7 +815,6 @@ pub async fn score(
         }
         Result::Ok(n)
     };
-    let start_re = Regex::new(r"<type>\s*(?:start|run)\s*</type>").expect("the start regex");
     let reacted = || async {
         let (mut ticks_seen, mut starts) = (0u64, 0u64);
         for aid in &ai_ids {
@@ -819,7 +833,7 @@ pub async fn score(
             // …and a reaction is a `start` on the code agent AFTER the first tick (the
             // builder's own build-time runs do not count).
             if let Some(first) = tick_at.first() {
-                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| start_re.find_iter(&text_of(&m["content"])).count() as u64).sum::<u64>();
+                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| crate::ai::toolparse::extract_tool_calls(&text_of(&m["content"])).iter().filter(|c| matches!(c.arguments["payload"]["type"].as_str(), Some("start" | "run"))).count() as u64).sum::<u64>();
             }
         }
         Result::Ok((ticks_seen, starts))

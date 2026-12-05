@@ -14,7 +14,7 @@
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::subai::{self, chat_lines, Opts, Played};
 use fantastic_e2e::ai::backends::Backend;
-use fantastic_e2e::ai::toolparse::xml;
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::mocks::{Mock, Opts as MockOpts, Provider, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -49,7 +49,7 @@ enum Variant {
 
 /// One `send` call to `target` carrying `fields`.
 fn call(target: &str, fields: &Value) -> String {
-    format!("<call name=\"send\">\n<routing><target_id>{target}</target_id></routing>\n<payload>{}</payload>\n</call>", xml(fields))
+    send_text(target, fields)
 }
 
 /// The builder's calls, in order.
@@ -76,7 +76,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
         // 2 · its provider, under it, holding exactly the key line
         call("kernel", &provider_fields),
         // 3 · the program: a file
-        call(subai::STORE, &json!({"type": "write", "path": "hour.py", "bytes": program})),
+        call(subai::STORE, &json!({"type": "write", "path": "programs/hour.py", "bytes": program})),
         // 4 · the command runner under the chat, allowed to run that interpreter on a file
         call("kernel", &code_fields),
         // 5 · the clock at the AI
@@ -121,7 +121,7 @@ fn sub_ai_step(body: &Value, py: &str, number: &Regex) -> String {
         return call("totals", &json!({"type": "write", "path": "total.txt", "bytes": format!("{}\n", &m[1])}));
     }
     if news.contains("[from clock") {
-        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": [".fantastic/hour.py"]}));
+        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": ["programs/hour.py"]}));
     }
     DONE.to_string()
 }

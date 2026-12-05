@@ -109,7 +109,7 @@ pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value 
         let g = jobs();
         match jid.find(&g, owner) {
             Some(j) => (j.status.clone(), j.exit_code),
-            None => ("running".to_string(), None),
+            None => ("ended".to_string(), None),
         }
     };
     let mut reply = crate::tail::tail_reply(owner, &jid, tail, crate::verbs::Stream::Both);

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 /// How a probe tells the model to end: by calling `done`.
-pub const DONE: &str = "end your run by calling done — emit <call name=\"done\"></call>";
+pub const DONE: &str = "end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}";
 
 /// The window the probes hand the agent so folds, strips and recalls fire inside a run
 /// (`E2E_WINDOW`, default 32000). The model itself has 256k.
@@ -179,10 +179,10 @@ pub fn report(checks: &[(String, bool)]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::toolparse::envelope;
+    use crate::ai::toolparse::send_text;
 
     fn read(path: &str) -> String {
-        envelope("send", &format!("<routing><target_id>notes</target_id></routing><payload><type>read</type><path>{path}</path></payload>"))
+        send_text("notes", &json!({"type": "read", "path": path}))
     }
 
     #[test]

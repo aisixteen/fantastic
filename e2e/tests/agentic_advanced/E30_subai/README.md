@@ -61,5 +61,5 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --id subai --lanes 1
 The scripted twin costs no model passes:
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id agentic_subai
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id agentic_subai
 ```

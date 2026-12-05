@@ -21,7 +21,6 @@ use crate::lines;
 use crate::value::{cut, short};
 use crate::verdict::Checks;
 use crate::Result;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
@@ -50,10 +49,10 @@ pub const RESERVE: u64 = 500;
 /// A person's filler message length.
 pub const FILLER: usize = 1600;
 
-/// `<call name="line_summary"><text>…</text></call>`.
+/// `{"name":"line_summary","arguments":{"text":"…"}}`.
 #[must_use]
 pub fn line(text: &str) -> String {
-    format!(r#"<call name="line_summary"><text>{text}</text></call>"#)
+    crate::ai::grammar::render("line_summary", &serde_json::json!({"text": text}))
 }
 
 /// The chat messages of a request: a recorded pass body, or a body itself.
@@ -391,14 +390,15 @@ impl Rig {
     /// The latest line the stretch's answers write, by member id.
     #[must_use]
     pub fn last_line(members: &[Member]) -> Option<String> {
-        let re = Regex::new(r#"<call name="line_summary"><text>([^<]*)</text></call>"#).expect("a fixed pattern");
         let mut sorted: Vec<&Member> = members.iter().collect();
         sorted.sort_by_key(|m| m.id);
         let mut out = None;
         for m in sorted {
             if m.role.as_deref() == Some("assistant") {
-                if let Some(c) = re.captures_iter(&m.content).last() {
-                    out = Some(c[1].split_whitespace().collect::<Vec<_>>().join(" "));
+                let last = crate::ai::grammar::scan(&m.content).into_iter().filter(|f| f.closed).filter_map(|f| f.json.ok())
+                    .filter(|v| v["name"] == "line_summary").filter_map(|v| v["arguments"]["text"].as_str().map(str::to_string)).next_back();
+                if let Some(t) = last {
+                    out = Some(t.split_whitespace().collect::<Vec<_>>().join(" "));
                 }
             }
         }

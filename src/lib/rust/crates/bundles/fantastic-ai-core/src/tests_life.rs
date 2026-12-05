@@ -8,15 +8,18 @@
 
 use super::*;
 
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 /// A `send` of `text` to `target`, with `re` when it answers a message.
 fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
-    let re = re.map(|r| format!("<re>{r}</re>")).unwrap_or_default();
-    format!(
-        "<call name=\"send\"><routing><target_id>{target}</target_id>{re}</routing>\
-         <payload><type>send</type><text>{text}</text></payload></call>"
-    )
+    let mut routing = json!({"target_id": target});
+    if let Some(r) = re {
+        routing["re"] = json!(r.parse::<i64>().expect("a message id"));
+    }
+    crate::dialect::render_one(&crate::dialect::Call {
+        name: "send".into(),
+        arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+    })
 }
 
 /// `n` AI peers in one kernel, each with its own leg and a line on every other.
@@ -217,7 +220,7 @@ async fn an_ack_only_reply_is_stored_and_wakes_nothing() {
     assert_eq!(sa.passes_served(), 1, "an ack woke a pass");
     let replies = reply_rows(&kernel, a).await;
     assert_eq!(replies.len(), 1, "{replies:#?}");
-    assert!(replies[0].contains(&format!("{b} send")) && replies[0].contains("<accepted>true</accepted>"), "{}", replies[0]);
+    assert!(replies[0].contains(&format!("{b} send")) && crate::tests::has(&replies[0], "\"accepted\":true"), "{}", replies[0]);
 }
 
 /// A REFUSED send wakes the sender (Q2): a refusal is news the model must read.
@@ -226,7 +229,8 @@ async fn a_refused_send_in_a_batch_wakes() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ids) = peers(&tmp, "refused", 2).await;
     let a = &ids[0];
-    // `stranger` is an agent `a` holds no line on
+    // `stranger` is an agent `a` holds no line on; a sibling under a parent `a` holds a
+    // line on, so the refusal is named (`not_allowed`)
     let stranger = add_backend(&kernel, &format!("{}_stranger", id_for(&tmp, "refused")), "nobody").await;
     let sa = script(
         a,
@@ -236,7 +240,7 @@ async fn a_refused_send_in_a_batch_wakes() {
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "go"}))])).await;
     assert_eq!(sa.passes_served(), 2, "the refusal woke the sender");
     let read = Value::Array(sa.request_messages(1)).to_string();
-    assert!(read.contains(&format!("{stranger} send")) && read.contains("<error>"), "{read}");
+    assert!(read.contains(&format!("{stranger} send")) && read.contains("not_allowed"), "{read}");
 }
 
 /// A chat on the echo provider agent: its id.
@@ -323,7 +327,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert!(crate::state::is_generating(&chat), "the pass is in flight, as a record");
     echo_gate("m-gated-ends").notify_one();
     assert!(settle(&kernel).await);
-    assert_eq!(last_answer(&kernel, &chat).await, "released <call name=\"done\"></call>");
+    assert_eq!(last_answer(&kernel, &chat).await, "released {\"name\":\"done\",\"arguments\":{}}");
 }
 
 /// A CANCEL OF THE PASS'S `complete` ends the pass as stopped: no re-ask, a `stopped`
@@ -370,10 +374,10 @@ async fn a_reask_is_a_second_complete() {
         .await
         .expect("history")
         .iter()
-        .filter(|r| r["role"] == "assistant")
+        .filter(|r| r["role"] == "assistant" && r["kind"] != "attempt")
         .filter_map(|r| r["content"].as_str().map(str::to_string))
         .collect();
-    assert_eq!(answers, vec!["fixed <call name=\"done\"></call>".to_string()]);
+    assert_eq!(answers, vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]);
 }
 
 /// A MESSAGE STORED BEFORE A PASS READS ITS HISTORY IS THAT PASS'S (#795): it arrived

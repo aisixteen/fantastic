@@ -40,7 +40,7 @@ pub const XTERM_TEXT: &str = r#"((()=>{const t=[...document.querySelectorAll('.a
 pub const CANVAS: &str = "canvas_root";
 
 /// The tree agent's bundle: a frame showing it is the tree cell, not this scenario's subject.
-pub const TREE_MODULE: &str = "sidebar.tools";
+pub const TREE_MODULE: &str = "agents.tools";
 
 /// A canvas's own bundle: a nested canvas (the blueprint's garage) is no scenario cell.
 pub const CANVAS_MODULE: &str = "canvas.tools";
@@ -939,7 +939,7 @@ mod tests {
         let kids = d.join(FOLDER).join("agents");
         for (dir, rec) in [
             ("t1", "id: t1\nhandler_module: exec_bridge.tools\n"),
-            ("tree", "id: tree\nhandler_module: sidebar.tools\n"),
+            ("tree", "id: tree\nhandler_module: agents.tools\n"),
             ("canvas_garage", "id: canvas_garage\nhandler_module: canvas.tools\n"),
             ("p2", "handler_module: kick\n"),
         ] {

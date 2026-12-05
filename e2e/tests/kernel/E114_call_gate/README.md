@@ -19,5 +19,5 @@ takes the subtree). The kernel's `authz` unit tests cover the solver's table;
 this adds the wire.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id call_gate:rust --lanes 999
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id call_gate:rust --lanes 999
 ```

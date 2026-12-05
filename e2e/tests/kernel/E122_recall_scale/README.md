@@ -20,12 +20,12 @@ number of `call` rows the store holds.
    time; median and p95 ms of each.
 
 Checks: the stored count reached every checkpoint (the default `ledger_cap`,
-1 000 000 on python and rust, prunes nothing below it), and the BOUND
+1 000 000, prunes nothing below it), and the BOUND
 `fresh-name median at 100k ≤ 3 × unnamed median at 100k + 5 ms`. Every number is
 printed whether the bound holds or not.
 
 ```sh
-cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id recall_scale --lanes 1
+# from the repo root
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id recall_scale --lanes 1
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E122_recall_scale
 ```

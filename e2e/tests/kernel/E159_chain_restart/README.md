@@ -23,5 +23,5 @@ The lead's chain goes on: it resends the job and reads its reply. The checks are
 in `probe.rs`'s header.
 
 ```sh
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --exclude-runtime python --id chain_restart
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id chain_restart
 ```

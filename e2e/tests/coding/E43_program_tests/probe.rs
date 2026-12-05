@@ -33,7 +33,7 @@ allowed command; start a job, poll {type:'status', job_id}, read its output with
 currently FAILS. Run it, read the failure, then fix the bug IN `prog.py` \
 — never touch `test_prog.py` — using the editor agent `editor`'s \
 `edit` verb (reflect it for the shape). Rerun the suite until \
-it passes. When it is green, end your run by calling done — emit <call name=\"done\"></call>.";
+it passes. When it is green, end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}.";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;
@@ -65,7 +65,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         check("the fix is in the PROGRAM", rig.read("prog.py").unwrap_or_default().contains("x + 1")),
         check("the test was never touched", rig.read("test_prog.py").as_deref() == Some(TEST)),
         check("the runner organ ran", transcript.contains("pytest") && transcript.contains(RUNNER)),
-        check("the edit organ made the fix", transcript.contains("<type>edit</type>")),
+        check("the edit organ made the fix", transcript.contains(r#""type":"edit""#)),
     ];
     Ok(verdict_of(&checks, "run → read failure → fix → green: the coder loop, model-driven", "a program_tests check failed"))
 }

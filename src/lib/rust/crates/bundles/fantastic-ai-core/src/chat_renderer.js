@@ -140,16 +140,92 @@ var MARKUP = `
 var FROM = /^\[from ([^\]\s·]+)[^\]]*\]\s*/;
 var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
-var CALLS = /<call\b[^>]*>[\s\S]*?<\/call>/g;
-var OPEN_CALL = /<call\b[\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
-var CALL_HEAD = /<call name="([^"]+)">(?:[\s\S]*?<target_id>([^<]*)<\/target_id>)?(?:[\s\S]*?<type>([^<]*)<\/type>)?/;
 var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
-var ANSWER = /^\[reply to \d+ · user inquiry[^\]]*\]\s*<answer>([\s\S]*?)(?:<\/answer>|$)/;
+var INQ_HEAD = /^\[reply to \d+ · user inquiry[^\]]*\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
-function words(t) { return t.replace(THINK, "").replace(CALLS, "").replace(OPEN_CALL, "").trim(); }
+// the end of the JSON value that opens at t[j] ({ or [): the index past its close, or -1 when the text ends first
+function jsonEnd(t, j) {
+  var depth = 0, str = false;
+  for (var i = j; i < t.length; i++) {
+    var c = t[i];
+    if (str) { if (c === "\\") i++; else if (c === '"') str = false; continue; }
+    if (c === '"') str = true;
+    else if (c === "{" || c === "[") depth++;
+    else if ((c === "}" || c === "]") && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+// the kernel's reading of a call (dialect/mod.rs): a TOP-LEVEL JSON object whose first key is
+// "name" or "arguments", naming one of our tools or carrying arguments; one inside code
+// (a fence, a backtick span) or thinking is a mention; one cut off runs to the end
+var TOOLS = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+function isCall(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  var k = Object.keys(o)[0];
+  if (k !== "name" && k !== "arguments") return false;
+  // a call carries its arguments; one of our tools without them is a call written wrong
+  return "arguments" in o && (typeof o.name === "string");
+}
+function oursHead(j) {
+  var m = /^\{\s*"name"\s*:\s*"([^"\\]*)"/.exec(j);
+  return m ? TOOLS.indexOf(m[1]) >= 0 : /^\{\s*"arguments"/.test(j);
+}
+// t with code (fences, backtick spans) and thinking blanked, every index kept
+function codeMasked(t) {
+  var blank = function (s) { return s.replace(/[^\n]/g, " "); };
+  var u = t.replace(THINK, function (m) { return blank(m); });
+  u = u.replace(/^([ ]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[`~]*[ \t]*$|(?![\s\S]))/gm, function (m) { return blank(m); });
+  return u.replace(/(`+)(?:(?!\n\n)[\s\S])*?\1/g, function (m) { return blank(m); });
+}
+function callSpans(text) {
+  var spans = [], i = 0;
+  for (;;) {
+    var m = /[\{\[]/.exec(text.slice(i));
+    if (!m) break;
+    var j = i + m.index, e = jsonEnd(text, j);
+    if (e < 0) {
+      if (oursHead(text.slice(j))) spans.push({ start: j, end: text.length, json: text.slice(j), whole: false });
+      // an unclosed value holds every later opener: nested, never a call
+      break;
+    }
+    var v = null;
+    try { v = JSON.parse(text.slice(j, e)); } catch (err) { v = undefined; }
+    if (v === undefined) {
+      // a broken call of ours is one span to the end of its line (what is inside it is no call)
+      if (oursHead(text.slice(j))) {
+        var nl = text.indexOf("\n", j), stop = nl < 0 ? text.length : nl;
+        spans.push({ start: j, end: stop, json: text.slice(j, stop), whole: false, broken: true });
+        i = stop;
+      } else i = j + 1;
+      continue;
+    }
+    if (isCall(v)) spans.push({ start: j, end: e, json: text.slice(j, e), whole: true });
+    i = e;
+  }
+  // a call inside code or thinking is a mention: judged with every whole call filled in
+  var fill = text;
+  spans.forEach(function (sp) { if (sp.whole) fill = fill.slice(0, sp.start) + text.slice(sp.start, sp.end).replace(/[^\n]/g, "x") + fill.slice(sp.end); });
+  var masked = codeMasked(fill);
+  return spans.filter(function (sp) { return sp.whole ? masked[sp.start] === "x" : masked[sp.start] === "{"; });
+}
+function words(t) {
+  var spans = callSpans(t), u = t;
+  for (var i = spans.length - 1; i >= 0; i--) u = u.slice(0, spans[i].start) + u.slice(spans[i].end);
+  return u.replace(THINK, "").trim();
+}
+// the answer a person gave to an inquiry: a JSON reply {"answer": …}, or its cut-off head; null when this is not one
+function inquiryAnswer(t) {
+  var m = INQ_HEAD.exec(t);
+  if (!m) return null;
+  var rest = t.slice(m[0].length);
+  try { var o = JSON.parse(rest); return typeof o.answer === "string" ? o.answer : null; } catch (e) { /* cut off */ }
+  var q = /^\{\s*"answer"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(rest);
+  if (!q) return null;
+  try { return JSON.parse('"' + q[1] + '"'); } catch (e2) { return q[1]; }
+}
 // "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text
 function parseFrom(text) {
   var m = FROM.exec(text);
@@ -161,8 +237,8 @@ function personText(text) {
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
   var f = parseFrom(t);
   // the person's answer to an inquiry arrives as a message: it shows as the answer itself
-  var a = ANSWER.exec(f.text);
-  return a ? { sender: f.sender, text: a[1].trim() } : f;
+  var a = inquiryAnswer(f.text);
+  return a !== null ? { sender: f.sender, text: a.trim() } : f;
 }
 function monitorOf(text) {
   var f = parseFrom(text);
@@ -174,12 +250,21 @@ function monitorOf(text) {
 // the calls a text makes: one entry each (a cut-off call head still counts one)
 function callsOf(text) {
   var calls = [];
-  (text.match(CALLS) || []).forEach(function (blk) {
-    var b = CALL_HEAD.exec(blk);
-    if (b) calls.push({ target: b[2] || b[1], verb: b[3] || "", args: blk });
+  callSpans(text).forEach(function (sp) {
+    var target = "", verb = "", name = "";
+    if (sp.whole) {
+      try {
+        var o = JSON.parse(sp.json), a = o.arguments || {};
+        name = typeof o.name === "string" ? o.name : "";
+        target = a.routing && typeof a.routing.target_id === "string" ? a.routing.target_id : "";
+        verb = a.payload && typeof a.payload.type === "string" ? a.payload.type : "";
+      } catch (e) { /* not JSON: counts as no call */ }
+    } else {
+      var n = /"name"\s*:\s*"([^"]*)"/.exec(sp.json), t = /"target_id"\s*:\s*"([^"]*)"/.exec(sp.json), v = /"type"\s*:\s*"([^"]*)"/.exec(sp.json);
+      name = n ? n[1] : ""; target = t ? t[1] : ""; verb = v ? v[1] : "";
+    }
+    if (name) calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end) });
   });
-  var c = calls.length === 0 ? CALL_HEAD.exec(text) : null;
-  if (c) calls.push({ target: c[2] || c[1], verb: c[3] || "", args: text });
   return calls;
 }
 // a row that is a tool call (assistant, calls only) or its replies (the next user message: one or several `[reply to …]`)

@@ -12,7 +12,7 @@ is `bad_arg` `secret` and the refused write never runs. The checks are listed in
 `probe.rs`'s header.
 
 ```sh
-cd src/lib/python
-cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id secret_marks
+# from the repo root
+cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id secret_marks
 RUNTIME=rust cargo run --manifest-path e2e/Cargo.toml --locked -- probe e2e/tests/kernel/E113_secret_marks
 ```

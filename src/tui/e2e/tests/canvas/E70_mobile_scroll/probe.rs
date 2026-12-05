@@ -124,7 +124,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     info.insert("host_lines_per_s".into(), json!(calls));
     tokio::time::sleep(Duration::from_secs(2)).await;
     let l0 = lines_of(rig);
-    // the sidebar's own tick (`sidebar_view.html`, every 5 s) is a burst of host lines: a
+    // the agent list's own tick (`agents_renderer.js`, every 5 s) is a burst of host lines: a
     // window shorter than two ticks catches one or none (0 or ~5 lines/s), so the rest is
     // measured over 10 s
     tokio::time::sleep(Duration::from_secs(10)).await;

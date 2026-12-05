@@ -19,6 +19,7 @@
 //! (`[from w<n> · msg …]`); every lead pass after the kick reads a report for the
 //! first time; the lead ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{content_text, idle};
 use fantastic_e2e::lines::{all, call};
@@ -29,7 +30,6 @@ use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, ws, Result};
 use futures_util::future::join_all;
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -39,25 +39,19 @@ pub const PROBE: Probe = Probe { id: "reports_reach_lead", endpoints: &[], roste
 
 const LEAD: &str = "lead";
 const WORKERS: [&str; 3] = ["w1", "w2", "w3"];
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
-fn ts_head() -> Regex {
-    Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("regex")
-}
-
-/// Every user message of a chat request, as text past its time head.
+/// Every user message of a chat request, as text.
 fn users(req: &Value) -> Vec<String> {
-    let re = ts_head();
     req["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "user")
-        .map(|m| re.replace(&content_text(&m["content"]), "").to_string()).collect()
+        .map(|m| content_text(&m["content"])).collect()
 }
 
 /// The user messages after the request's last answer: what its pass reads anew.
 fn fresh(req: &Value) -> Vec<String> {
-    let re = ts_head();
     let msgs = req["messages"].as_array().cloned().unwrap_or_default();
     let at = msgs.iter().rposition(|m| m["role"] == "assistant").map_or(0, |i| i + 1);
-    msgs[at..].iter().filter(|m| m["role"] == "user").map(|m| re.replace(&content_text(&m["content"]), "").to_string()).collect()
+    msgs[at..].iter().filter(|m| m["role"] == "user").map(|m| content_text(&m["content"])).collect()
 }
 
 fn report(token: &str, w: &str) -> String {
@@ -128,10 +122,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
         work_m[i].set_responder(move |req| {
             let task = format!("TASK-{tok}");
             if users(req).iter().any(|u| u.contains(&task)) && !answered.swap(true, Ordering::SeqCst) {
-                return Some(format!(
-                    "<call name=\"send\"><routing><target_id>{LEAD}</target_id></routing><payload><type>send</type><text>{}</text></payload></call>{DONE}",
-                    report(&tok, &wname)
-                ));
+                return Some(format!("{}{DONE}", send_text(LEAD, &json!({"type": "send", "text": report(&tok, &wname)}))));
             }
             Some(DONE.to_string())
         });

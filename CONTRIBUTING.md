@@ -60,7 +60,7 @@ Container changes: `sh container/build.sh` then `sh container/test/build_smoke.s
 CI (`.github/workflows/ci.yml`) builds every runtime and runs its unit tests on
 Linux, macOS and Windows. `-f os=<all|linux|macos|windows>` picks the OS set of
 the whole run (default all; the Linux-only jobs skip on macos and windows). A full run adds every release
-binary and the model-free e2e (`fantastic-e2e --only-free`) on them. Every run is
+binary and the model-free e2e (`fantastic-e2e --no-model`) on them. Every run is
 started by hand, never on a push or a PR; ready branches are batched into one
 temporary `ci/batch-<n>` branch and run once. A bug fix gets the units
 (`gh workflow run ci.yml --ref <branch>`), a completed phase or a release the

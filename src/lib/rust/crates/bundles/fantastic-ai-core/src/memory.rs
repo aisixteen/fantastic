@@ -97,7 +97,7 @@ pub fn store_of(self_id: &AgentId, kernel: &Kernel) -> MemResult<AgentId> {
             "{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a \
              memory store and runs without none. Create one (e.g. a ram_store), set \
              memory_store_id on {self_id}, and give {self_id} a line on it \
-             (can: {{<store>: {{call: [append, read]}}}})"
+             (can: {{<store>: {{call: [append, read, search]}}}})"
         ))),
     }
 }
@@ -435,7 +435,59 @@ pub(crate) fn chat_rows(rows: Vec<Value>) -> Vec<Value> {
         })
         .collect();
     crate::history_view::attach_kept(&mut rows, &kept);
-    rows
+    sent_order(rows)
+}
+
+/// THE CONVERSATION IN THE ORDER IT WAS SENT (owner, 2026-12-03: strict order, so each
+/// request extends the cached one byte for byte). A pass's rows (its kept attempts and
+/// re-asks, its answer) carry `parent`: the last row its request read. The pass's span runs
+/// from that parent to its newest row; the rows the pass itself wrote in it (a `recall`, a
+/// `fold`, a `mark`… — a `kind` of its own) belong to it. A message from OUTSIDE that
+/// arrived in the span (no kind, or a `notice`, `reply`, `message`, `late`) was in no
+/// request of the pass: it follows the pass's rows. A pure function of the stored rows, so
+/// every later read gives the same order.
+pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
+    fn id(r: &Value) -> Option<i64> {
+        r.get("id").and_then(Value::as_i64)
+    }
+    fn of_pass(r: &Value) -> Option<i64> {
+        let pass = r.get("role").and_then(Value::as_str) == Some("assistant") || kind_of(r) == Some("attempt");
+        match (pass, id(r), r.get("parent").and_then(Value::as_i64)) {
+            (true, Some(me), Some(p)) if p < me => Some(p),
+            _ => None,
+        }
+    }
+    fn from_outside(r: &Value) -> bool {
+        kind_of(r).is_none_or(|k| ["notice", "reply", "message", "late"].contains(&k))
+    }
+    if rows.iter().any(|r| id(r).is_none()) {
+        return rows; // ids missing: the stored order stands
+    }
+    // each pass: (its parent, its newest row)
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    for r in &rows {
+        if let (Some(p), Some(me)) = (of_pass(r), id(r)) {
+            match spans.iter_mut().find(|s| s.0 == p) {
+                Some(s) => s.1 = s.1.max(me),
+                None => spans.push((p, me)),
+            }
+        }
+    }
+    let key = |r: &Value| -> (i64, u8, i64) {
+        let me = id(r).unwrap_or(0);
+        if let Some(p) = of_pass(r) {
+            return (p, 1, me);
+        }
+        if !from_outside(r) {
+            if let Some(s) = spans.iter().filter(|s| s.0 < me && me < s.1).max_by_key(|s| s.0) {
+                return (s.0, 1, me);
+            }
+        }
+        (me, 0, me)
+    };
+    let mut keyed: Vec<((i64, u8, i64), Value)> = rows.into_iter().map(|r| (key(&r), r)).collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.into_iter().map(|(_, r)| r).collect()
 }
 
 /// The model's `keep` (#641) checked: the reply block `of` (its pid) is in the conversation

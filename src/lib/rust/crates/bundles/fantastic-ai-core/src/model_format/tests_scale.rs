@@ -12,30 +12,41 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
+use std::sync::Arc;
+
 use super::cache::RenderCache;
-use super::default::Tags;
-use super::native::QWEN;
-use super::tests_cache::{run, Opts};
-use super::Renderer;
-use crate::tool_parse::render_call;
+use super::tests_cache::{run, Opts, Renderer, Tags, QWEN};
+use super::Decl;
+use crate::dialect::{render_one, Call, Dialect};
 
 /// About 1M tokens at four bytes a token.
 const TARGET_BYTES: usize = 4_000_000;
 
-/// An adapter that counts its renders and the time spent in them.
-struct Timed<'r> {
-    inner: &'r dyn Renderer,
-    calls: AtomicUsize,
-    nanos: AtomicU64,
+/// A dialect that counts its renders and the time spent in them, over `inner`'s.
+struct Timed {
+    decl: &'static Decl,
+    calls: Arc<AtomicUsize>,
+    nanos: Arc<AtomicU64>,
 }
 
-impl<'r> Timed<'r> {
-    fn new(inner: &'r dyn Renderer) -> Self {
-        Self {
-            inner,
-            calls: AtomicUsize::new(0),
-            nanos: AtomicU64::new(0),
-        }
+impl Timed {
+    fn new(inner: &'static Decl, id: &'static str) -> Self {
+        let (calls, nanos) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicU64::new(0)));
+        let (c, n) = (Arc::clone(&calls), Arc::clone(&nanos));
+        let dialect: &'static Dialect = Box::leak(Box::new(Dialect {
+            id,
+            render: Box::new(move |calls| {
+                let start = Instant::now();
+                let out = (inner.dialect.render)(calls);
+                n.fetch_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX), Ordering::SeqCst);
+                c.fetch_add(1, Ordering::SeqCst);
+                out
+            }),
+            parse: Box::new(|t| Ok((t.to_string(), vec![]))),
+            marker: Box::new(|_| false),
+            starts: Box::new(|_| vec![]),
+        }));
+        Self { decl: Box::leak(Box::new(Decl { dialect })), calls, nanos }
     }
 
     /// `(renders, seconds inside them)` since the last call, and reset.
@@ -46,37 +57,22 @@ impl<'r> Timed<'r> {
     }
 }
 
-impl Renderer for Timed<'_> {
-    fn name(&self) -> &'static str {
-        self.inner.name()
-    }
-    fn rev(&self) -> u32 {
-        self.inner.rev()
-    }
-    fn render(&self, text: &str) -> String {
-        let start = Instant::now();
-        let out = self.inner.render(text);
-        let spent = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        self.nanos.fetch_add(spent, Ordering::SeqCst);
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        out
+impl Renderer for Timed {
+    fn decl(&self) -> &'static Decl {
+        self.decl
     }
 }
 
 /// Row `i`: an assistant answer with two calls, or a reply batch of two blocks.
 fn row(i: i64) -> Value {
     if i % 2 == 0 {
-        let mut a = serde_json::Map::new();
-        a.insert("target_id".into(), json!("notes"));
-        a.insert(
-            "payload".into(),
-            json!({"type": "write", "path": format!("f{i}.rs"),
-                   "bytes": format!("fn f{i}() {{\n    let x = \"ї й {i}\";\n}}\n").repeat(12)}),
-        );
-        let send = render_call("send", &a);
-        let mut d = serde_json::Map::new();
-        d.insert("text".into(), json!(format!("крок {i}")));
-        let line = render_call("line_summary", &d);
+        let send = render_one(&Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "notes"},
+                "payload": {"type": "write", "path": format!("f{i}.rs"),
+                   "bytes": format!("fn f{i}() {{\n    let x = \"ї й {i}\";\n}}\n").repeat(12)}}),
+        });
+        let line = render_one(&Call { name: "line_summary".into(), arguments: json!({"text": format!("крок {i}")}) });
         json!({"id": i, "role": "assistant", "content": format!("Пишу файл {i}.\n{send}\n{line}")})
     } else {
         let body = format!("рядок {i}: готово, без помилок; ").repeat(20);
@@ -111,7 +107,7 @@ fn rows_for_target() -> i64 {
 fn cold_and_warm() {
     let n = rows_for_target();
     let c = <RenderCache>::new();
-    let (d, h) = (Timed::new(&Tags), Timed::new(&QWEN));
+    let (d, h) = (Timed::new(Tags.decl(), "json_timed"), Timed::new(QWEN.decl(), "qwen3_timed"));
     let source: usize = view(n)
         .iter()
         .filter_map(|m| m["content"].as_str())

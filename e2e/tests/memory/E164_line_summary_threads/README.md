@@ -15,4 +15,4 @@ chat with `line_summaries: true`, folding over a 6000 token window, completing t
 - V: the chat published every line of both threads once, in order; `reflect` returns the latest
   B line.
 
-Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --only-free --id line_summary_threads --lanes 999`.
+Run (when the owner runs e2e): `cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id line_summary_threads --lanes 999`.

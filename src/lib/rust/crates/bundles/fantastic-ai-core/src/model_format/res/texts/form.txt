@@ -1,0 +1,1 @@
+A call is {"name":"done","arguments":{}}: the tool's `name` and its `arguments`, written exactly so.

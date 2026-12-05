@@ -40,6 +40,7 @@
 //!      while the fold line stays, and the folded rows are still in the store (`recall`,
 //!      `history {fold}`).
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::pyexec::{allowed_dash_c, python};
 use fantastic_e2e::kernel_fx::{idle, passes_at_least};
@@ -101,7 +102,8 @@ fn blob(p: &Request) -> String {
 
 /// The default type's marker of a folded `verb` reply of `agent`, row `row` (map-once).
 fn fold_re(verb: &str, agent: &str, row: i64) -> Regex {
-    Regex::new(&format!(r#"<folded id={Q}{row}{Q} verb={Q}{verb}{Q} from={Q}{agent}{Q} tokens={Q}\d+{Q} head={Q}"#)).expect("regex")
+    // a fold carries its summary (#868), so the marker has no head preview
+    Regex::new(&format!(r#"<folded id={Q}{row}{Q} verb={Q}{verb}{Q} from={Q}{agent}{Q} tokens={Q}\d+{Q}/>"#)).expect("regex")
 }
 
 /// The default type's marker of a folded recall reply that recalled row `of`.
@@ -157,8 +159,15 @@ fn peek(what: &str, text: &str) {
     println!("     [{what}] {n} chars · head {head:?} · tail {tail:?}");
 }
 
-fn call(target: &str, payload: &str) -> String {
-    format!("<call name=\"send\"><routing><target_id>{target}</target_id></routing><payload>{payload}</payload></call>")
+fn call(target: &str, payload: Value) -> String {
+    send_text(target, &payload)
+}
+
+/// A `recall` of row `id`.
+fn recall(target: &str, id: &dyn std::fmt::Display) -> String {
+    let text = id.to_string();
+    let id = text.parse::<i64>().map_or_else(|_| json!(text), |n| json!(n));
+    call(target, json!({"type": "recall", "id": id}))
 }
 
 fn bytes_of(r: &Value) -> i64 {
@@ -262,7 +271,7 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     let root = hk.root_id.clone();
     let py = python()?;
     let done = DONE.to_string();
-    let read = call(FILES, "<type>read</type><path>big.txt</path>");
+    let read = call(FILES, json!({"type": "read", "path": "big.txt"}));
     let mut allt: Vec<Request> = Vec::new();
 
     // ── wiring ────────────────────────────────────────────────────────────
@@ -311,14 +320,15 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
              &[format!("<think>PLAN-{token}</think>Reading.\n{read}"), format!("<think>SEEN-{token}</think>Got it.\n{done}")])
         .await?;
     allt.extend(passes.iter().cloned());
-    c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "T1: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains("L100 "),
+           "T1: request 2 carries the read reply folded, with its summary (#868)");
     let mut thoughts: Vec<i64> = rig.history(AI_T).await?.iter().filter(|r| r["role"] == "assistant" && truthy(&r["has_thinking"])).filter_map(|r| r["id"].as_i64()).collect();
     thoughts.sort_unstable();
     c.need(thoughts.len() >= 2, format!("T1: two assistant rows hold a thought: {thoughts:?}"));
     let Some(&p) = thoughts.first() else { return Ok(Some("no thought row to recall".into())) };
 
     // T2 · the thought is an anchor; recall by id gives it whole
-    let passes = rig.run(c, AI_T, "T2", "next", 2, &[call(AI_T, &format!("<type>recall</type><id>{p}</id>")), format!("Noted.\n{done}")]).await?;
+    let passes = rig.run(c, AI_T, "T2", "next", 2, &[recall(AI_T, &p), format!("Noted.\n{done}")]).await?;
     allt.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
     let Some(bt) = rig.new_big(c, AI_T, &mut HashSet::new(), "T2").await? else { return Ok(Some("T2: no large row to fold".into())) };
@@ -330,12 +340,12 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     c.need(last.contains(&format!(" {AI_T} recall")) && last.contains(&format!("PLAN-{token}")),
            format!("T2: request 2 carries the recall reply with the thought whole: {:?}", cut(&last, 300)));
 
-    // T3 · the recall reply folds after the next answer; the thought is still stored
+    // T3 · the recall reply stays whole after the next answer (#868); the thought is stored
     let passes = rig.run(c, AI_T, "T3", "again", 1, std::slice::from_ref(&done)).await?;
     allt.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(recall_fold_re(AI_T, p).is_match(&seen), "T3: request 1 shows the recall reply as its marker");
-    c.need(!seen.contains(&format!("PLAN-{token}")), "T3: the thought text is nowhere in the request");
+    c.need(!recall_fold_re(AI_T, p).is_match(&seen), "T3: the recall reply is never refolded");
+    c.need(seen.contains(&format!("PLAN-{token}")), "T3: the recall reply still carries the thought whole");
     let got = hk.send(AI_T, json!({"type": "recall", "id": p})).await?;
     let rows = got["messages"].as_array().cloned().unwrap_or_default();
     c.need(rows.first().is_some_and(|r| r["thinking"].to_string().contains(&format!("PLAN-{token}"))),
@@ -357,19 +367,20 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
 
     // ══ V · provider_cache, the large replies of other verbs ═════════════════════
     let mut known: HashSet<i64> = HashSet::new();
-    let run_call = call(EXEC, &format!("<type>run</type><command>{py}</command><args><item>-c</item><item>{RUN_PROGRAM}</item></args><tail>500</tail>"));
+    let run_call = call(EXEC, json!({"type": "run", "command": py, "args": ["-c", RUN_PROGRAM], "tail": 500}));
     for (label, send_text, the_call, whole, verb, agent) in [
         ("V1", "run the program", run_call, LAST_LINE, "run", EXEC),
-        ("V2", "list the folder", call(FILES, &format!("<type>list</type><path>{MANY}</path>")), LAST_NAME, "list", FILES),
+        ("V2", "list the folder", call(FILES, json!({"type": "list", "path": MANY})), LAST_NAME, "list", FILES),
     ] {
         // whole, anchor, store, recall by id, refold: for the reply of `verb`.
         let passes = rig.run(c, AI_V, &format!("{label}a"), send_text, 2, &[the_call, format!("Noted.\n{done}")]).await?;
         if passes.len() > 1 && !last_user(&passes[1]).contains(whole) {
             peek(&format!("{label}a request 2 last user"), &last_user(&passes[1]));
         }
-        c.need(passes.len() > 1 && last_user(&passes[1]).contains(whole), format!("{label}a: request 2 carries the whole {verb} reply"));
+        c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains(whole),
+               format!("{label}a: request 2 carries the {verb} reply folded, with its summary (#868)"));
         let Some(b) = rig.new_big(c, AI_V, &mut known, &format!("{label}a")).await? else { return Ok(Some(format!("{label}a: no large row to fold"))) };
-        let passes = rig.run(c, AI_V, &format!("{label}b"), "next", 2, &[call(AI_V, &format!("<type>recall</type><id>{b}</id>")), format!("Noted.\n{done}")]).await?;
+        let passes = rig.run(c, AI_V, &format!("{label}b"), "next", 2, &[recall(AI_V, &b), format!("Noted.\n{done}")]).await?;
         let seen = passes.first().map(blob).unwrap_or_default();
         c.need(fold_re(verb, agent, b).is_match(&seen), format!("{label}b: request 1 shows the {verb} reply as its marker"));
         c.need(!seen.contains(whole), format!("{label}b: request 1 holds no {verb} body"));
@@ -377,8 +388,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
         c.need(last.contains(&format!(" {AI_V} recall")) && last.contains(whole), format!("{label}b: request 2 carries the recalled row whole"));
         let passes = rig.run(c, AI_V, &format!("{label}c"), "again", 1, std::slice::from_ref(&done)).await?;
         let seen = passes.first().map(blob).unwrap_or_default();
-        c.need(recall_fold_re(AI_V, b).is_match(&seen), format!("{label}c: request 1 shows the recall reply as its marker"));
-        c.need(!seen.contains(whole), format!("{label}c: the {verb} body is nowhere in the request"));
+        c.need(!recall_fold_re(AI_V, b).is_match(&seen), format!("{label}c: the recall reply is never refolded"));
+        c.need(seen.contains(whole), format!("{label}c: the recalled {verb} body is still whole in the request"));
         c.need(rig.recall_row_whole(AI_V, b).await?, format!("{label}c: the store row is still whole"));
         // the recall reply of this cycle is a large row too: not the next cycle's reply
         known.extend(rig.big_rows(AI_V).await?.iter().filter_map(|r| r["id"].as_i64()));
@@ -394,17 +405,17 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     allnone.extend(passes.iter().cloned());
     c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "N1: request 2 carries the whole read reply");
     let Some(b) = rig.new_big(c, AI_N, &mut known_n, "N1").await? else { return Ok(Some("N1: no large row to fold".into())) };
-    let passes = rig.run(c, AI_N, "N2", "next", 2, &[call(AI_N, &format!("<type>recall</type><id>{b}</id>")), format!("Noted.\n{done}")]).await?;
+    let passes = rig.run(c, AI_N, "N2", "next", 2, &[recall(AI_N, &b), format!("Noted.\n{done}")]).await?;
     allnone.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
     c.need(seen.contains("L100 ") && !seen.contains("<folded id="), "N2: request 1 holds the read reply whole, no fold marker");
-    c.need(!seen.contains("<thought id=") && !seen.contains("unfold: <call"), "N2: request 1 shows no thought marker and no unfold call");
+    c.need(!seen.contains("<thought id=") && !seen.contains("unfold: {"), "N2: request 1 shows no thought marker and no unfold call");
     let last = passes.get(1).map(last_user).unwrap_or_default();
     c.need(last.contains(&format!(" {AI_N} recall")) && last.contains("L100 "), "N2: request 2 carries the recalled row whole");
     let passes = rig.run(c, AI_N, "N3", "again", 1, std::slice::from_ref(&done)).await?;
     allnone.extend(passes.iter().cloned());
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(seen.matches("L100 ").count() >= 2 && !seen.contains("<folded id=") && !seen.contains("<thought id=") && !seen.contains("unfold: <call"),
+    c.need(seen.matches("L100 ").count() >= 2 && !seen.contains("<folded id=") && !seen.contains("<thought id=") && !seen.contains("unfold: {"),
            format!("N3: the read reply and the recall reply are both whole: {} bodies, no anchor", seen.matches("L100 ").count()));
     c.need(!allnone.iter().any(|t| msgs(t).iter().any(marked)), format!("N3: none of the {} requests carries a cache mark", allnone.len()));
     c.need(rig.recall_row_whole(AI_N, b).await?, "N3: the store row is whole");
@@ -431,7 +442,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
            format!("U: request 1 has the fold line in place of its rows: {:?}", cut(&seen, 300)));
     c.need(!seen.contains("task step 1") && !seen.contains("step 1 noted") && seen.contains("task step 0") && seen.contains("task step 2"),
            "U: request 1 holds the rows around the range and none of the folded ones");
-    c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "U: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains("L100 "),
+           "U: request 2 carries the read reply folded, with its summary (#868)");
     let Some(b) = rig.new_big(c, AI_U, &mut HashSet::new(), "U-read").await? else { return Ok(Some("U-read: no large row to fold".into())) };
     let passes = rig.run(c, AI_U, "U-next", "next", 1, std::slice::from_ref(&done)).await?;
     let seen = passes.first().map(blob).unwrap_or_default();

@@ -57,8 +57,8 @@ pub struct Args {
     pub excluded: Vec<String>,
     /// `--free`: include free tests.
     pub free: bool,
-    /// `--only-free`.
-    pub only_free: bool,
+    /// `--no-model`.
+    pub no_model: bool,
     /// `--shard i/n`.
     pub shard: Option<String>,
     /// `--list`.
@@ -71,7 +71,7 @@ pub struct Args {
 
 /// The flags.
 pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
-[--exclude-runtime R]… [--free] [--only-free] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
+[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
        fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
 
 /// Parse the launcher's flags.
@@ -91,7 +91,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args> {
             "--runtime" => a.runtimes.push(val()?),
             "--exclude-runtime" => a.excluded.push(val()?),
             "--free" => a.free = true,
-            "--only-free" => a.only_free = true,
+            "--no-model" => a.no_model = true,
             "--shard" => a.shard = Some(val()?),
             "--list" => a.list = true,
             "--dry-run" => a.dry_run = true,
@@ -124,11 +124,11 @@ pub struct Backend {
 ///
 /// # Errors
 /// A run that can select a paid test with no `BACKEND`.
-pub fn backend(only_free: bool) -> Result<Backend> {
+pub fn backend(no_model: bool) -> Result<Backend> {
     let name = std::env::var("BACKEND").ok().filter(|b| !b.is_empty());
     match name {
-        None if only_free => Ok(Backend { name: "none".into(), model: "-".into() }),
-        None => Err("BACKEND must be named (or run --only-free)".into()),
+        None if no_model => Ok(Backend { name: "none".into(), model: "-".into() }),
+        None => Err("BACKEND must be named (or run --no-model)".into()),
         Some(name) => Ok(Backend {
             name,
             model: std::env::var("FANTASTIC_AI_MODEL").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "-".into()),
@@ -461,7 +461,7 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             std::env::set_var(var, &p);
         }
     }
-    let bk = match backend(a.only_free) {
+    let bk = match backend(a.no_model) {
         Ok(b) => b,
         Err(e) => return Ok(refuse("no model plug:", &[e.to_string()])),
     };
@@ -480,13 +480,13 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     if !bad.is_empty() {
         return Ok(refuse("the probe registry and the suite disagree:", &bad));
     }
-    let base: Vec<TestCase> = if a.only_free { all.iter().filter(|t| t.free()).cloned().collect() } else { all.clone() };
+    let base: Vec<TestCase> = if a.no_model { all.iter().filter(|t| t.free()).cloned().collect() } else { all.clone() };
     let sel = Selection {
         groups: a.groups.clone(),
         ids: a.ids.clone(),
         runtimes: a.runtimes.clone(),
         excluded: a.excluded.clone(),
-        include_free: a.free || a.only_free,
+        include_free: a.free || a.no_model,
         backend: bk.name.clone(),
     };
     let mut picked = suite::select(&base, &sel);
@@ -711,8 +711,8 @@ mod tests {
     #[test]
     fn flags() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--only-free", "--order", "short"])).unwrap();
-        assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.only_free, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
+        let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--no-model", "--order", "short"])).unwrap();
+        assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.no_model, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert!(parse_args(&s(&["--lanes"])).is_err());
     }
@@ -855,10 +855,10 @@ mod tests {
         assert_eq!((all.len(), all[0].rel.as_str()), (1, "t/grp/X1_ext"));
         assert!(check_registry(&all, REG_EXT).is_empty());
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        assert_eq!(main(&h, &s(&["--only-free", "--list"]), REG_EXT).await, 0);
-        assert_eq!(main(&h, &s(&["--only-free", "--list"]), REG_OK).await, 1, "a registry that is not this tree's is refused");
+        assert_eq!(main(&h, &s(&["--no-model", "--list"]), REG_EXT).await, 0);
+        assert_eq!(main(&h, &s(&["--no-model", "--list"]), REG_OK).await, 1, "a registry that is not this tree's is refused");
         // a run: the muted test is skipped, nothing is built, the logs land under the harness's own dir
-        assert_eq!(main(&h, &s(&["--only-free", "--lanes", "999"]), REG_EXT).await, 0);
+        assert_eq!(main(&h, &s(&["--no-model", "--lanes", "999"]), REG_EXT).await, 0);
         assert!(!repo.join("out/k").exists(), "a muted-only run builds no kernel");
         let runs: Vec<PathBuf> = std::fs::read_dir(repo.join("e2e/runs")).unwrap().flatten().map(|e| e.path()).collect();
         assert_eq!(runs.len(), 1);

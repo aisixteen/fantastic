@@ -4,10 +4,10 @@
 //! caching.rs:85-88; Rust history_view.rs:522-603):
 //!
 //!   {tag line}
-//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" head="{line}"/> unfold: <call …recall {row id}…>
+//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" head="{line}"/> unfold: {…recall {row id}…}
 //!   <folded id="{row id}" verb="recall" from="{agent}" recalled="id {N}" tokens="{x}"/> unfold: …
 //!
-//! (the default type's markers, `res/default/marker_folded_*.txt`, map-once)
+//! (the default type's markers, `res/texts/marker_folded_*.txt`, map-once)
 //!
 //! over AUTOFOLD_AT = 16000 tokens (64,000 chars); only an ANSWERED row folds. `recall` by
 //! id: Rust verbs.rs:741. `grep` (query required, optional ids/limit/width): Rust
@@ -30,6 +30,7 @@
 //! The AIs reach `files`, `memory` and `bigdoc_1` by their own `can` lines; an AI with no
 //! line on `creds` gets the unknown answer from it.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{idle, passes_at_least};
 use fantastic_e2e::lines::{all, call as line_call};
@@ -144,8 +145,8 @@ async fn big_rows(hk: &HostKernel, aid: &str) -> Result<Vec<Value>> {
     Ok(history(hk, aid).await?.into_iter().filter(|r| r["role"] == "user" && bytes_of(r) > 64000.0).collect())
 }
 
-fn call(target: &str, payload: &str) -> String {
-    format!("<call name=\"send\"><routing><target_id>{target}</target_id></routing><payload>{payload}</payload></call>")
+fn call(target: &str, payload: Value) -> String {
+    send_text(target, &payload)
 }
 
 fn pys(v: &Value) -> String {
@@ -192,8 +193,8 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     let root = hk.root_id.clone();
     // the TEXT of the docs (`part` docs) of the bigdoc instance; the default `all` also
     // carries every verb's schema (#719)
-    let docs_detailed = call(BIGDOC, "<type>reflect</type><tier>detailed</tier><part>docs</part>");
-    let read = call(FILES, "<type>read</type><path>big.txt</path>");
+    let docs_detailed = call(BIGDOC, json!({"type": "reflect", "tier": "detailed", "part": "docs"}));
+    let read = call(FILES, json!({"type": "read", "path": "big.txt"}));
     let mut allb: Vec<Request> = Vec::new();
     let mut anchors: Vec<(String, String, usize)> = Vec::new(); // (label, anchor, index in allb of first sight)
 
@@ -236,13 +237,13 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     }
 
     // ══ A0 · a key read with no line on the store: the unknown answer ═══════
-    m_a.reply(&[&call("creds", "<type>get</type><ref>anthropic</ref>"), &format!("Noted.\n{DONE}")]);
+    m_a.reply(&[&call("creds", json!({"type": "get", "ref": "anthropic"})), &format!("Noted.\n{DONE}")]);
     let passes = run(hk, m_a, c, AI_A, "A0", "read the key", 2).await?;
     let reply = passes.get(1).map(last_user).unwrap_or_default();
-    // the reply as the model reads it: one tag per field (tool_parse/render.rs)
-    c.need(reply.contains(" creds get") && reply.contains("<error>no agent 'creds'</error>")
-               && reply.contains("<reason>unknown_agent</reason>")
-               && !["side", "hint", "ids"].iter().any(|k| reply.contains(&format!("<{k}>")))
+    // the reply as the model reads it: one JSON object, a key per field (tool_parse/render.rs)
+    c.need(reply.contains(" creds get") && reply.contains("\"error\":\"no agent 'creds'\"")
+               && reply.contains("\"reason\":\"unknown_agent\"")
+               && !["side", "hint", "ids"].iter().any(|k| reply.contains(&format!("\"{k}\":")))
                && !reply.contains(key),
            format!("A0: {AI_A} (no line on creds) gets the unknown answer, never the key: {:?}", reply.chars().take(300).collect::<String>()));
 
@@ -259,24 +260,24 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
         }
     };
 
-    // B1a · the read reply is whole the pass it arrives
+    // B1a · the read reply is folded, with its summary, from its first send (#868)
     m_b.reply(&[&read, &format!("Got it.\n{DONE}")]);
     let passes = run(hk, m_b, c, AI_B, "B1a", "read big.txt", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
-    c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 ") && last_user(&passes[1]).contains(needle),
-           "B1a: request 2 carries the whole read reply");
+    c.need(passes.len() > 1 && last_user(&passes[1]).contains("<folded id=") && last_user(&passes[1]).contains(fantastic_e2e::mocks::TASK_SUMMARY) && !last_user(&passes[1]).contains("L100 "),
+           "B1a: request 2 carries the read reply folded, with its summary, no body");
     let big = big_rows(hk, AI_B).await?;
     c.need(big.len() == 1, format!("B1a: one large user row: {:?}", history(hk, AI_B).await?.iter().map(|r| r["bytes"].to_string()).collect::<Vec<_>>()));
     if big.is_empty() {
         return Ok(Some("no large row to fold"));
     }
     let b = pys(&big[0]["id"]);
-    let mut whole_marks: Vec<(String, usize)> = Vec::new();
-    if passes.len() > 1 {
-        whole_marks.push(("B1a req2".into(), base + 1));
-    }
+    // nothing sent is rewritten (#868): every request marks its last message
     let mut plain_marks: Vec<(String, usize)> = vec![("B1a req1".into(), base)];
+    if passes.len() > 1 {
+        plain_marks.push(("B1a req2".into(), base + 1));
+    }
 
     // B1b · the read reply is its anchor; a large docs reply is whole in its pass
     m_b.clear();
@@ -284,10 +285,10 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     let passes = run(hk, m_b, c, AI_B, "B1b", "docs", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
-    let anchor_read = first_seen(c, "B1b", &format!(r#"<folded id="{b}" verb="read" from="files" tokens="\d+" head="[^"]*"/>[^\n]*"#), &passes, base, &mut anchors);
+    let anchor_read = first_seen(c, "B1b", &format!(r#"<folded id="{b}" verb="read" from="files" tokens="\d+"/>[^\n]*"#), &passes, base, &mut anchors);
     c.need(passes.first().is_some_and(|p| !full(p).contains("L100 ")), "B1b: the read reply is folded");
     let last = passes.get(1).map(last_user).unwrap_or_default();
-    c.need(last.contains(&format!(" {BIGDOC} reflect")) && last.contains("<tier>detailed</tier>") && last.contains("S090 "),
+    c.need(last.contains(&format!(" {BIGDOC} reflect")) && last.contains("\"tier\":\"detailed\"") && last.contains("S090 "),
            format!("B1b: request 2 carries the whole reflect part=docs reply of {BIGDOC}: {:?}", last.chars().take(200).collect::<String>()));
     let big: Vec<Value> = big_rows(hk, AI_B).await?.into_iter().filter(|r| pys(&r["id"]) != b).collect();
     c.need(big.len() == 1, format!("B1b: one new large user row: {:?}", history(hk, AI_B).await?.iter().map(|r| r["bytes"].to_string()).collect::<Vec<_>>()));
@@ -300,7 +301,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
 
     // B2 · recall by row id gives the docs body back
     m_b.clear();
-    m_b.reply(&[&call(AI_B, &format!("<type>recall</type><id>{d}</id>")), &format!("Noted.\n{DONE}")]);
+    m_b.reply(&[&call(AI_B, json!({"type": "recall", "id": d.parse::<i64>().unwrap_or(0)})), &format!("Noted.\n{DONE}")]);
     let passes = run(hk, m_b, c, AI_B, "B2", "recall", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
@@ -309,21 +310,21 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     let last = passes.get(1).map(last_user).unwrap_or_default();
     c.need(last.contains(&format!(" {AI_B} recall")) && last.contains("S090 "),
            format!("B2: request 2 carries the recalled row whole: {:?}", last.chars().take(200).collect::<String>()));
-    whole_marks.push(("B2 req2".into(), base + 1));
+    plain_marks.push(("B2 req2".into(), base + 1));
 
-    // B3 · grep finds a word inside a folded body; the body stays folded
+    // B3 · grep finds a word inside a folded body; the read body stays folded, the recall
+    // reply stays whole (#868)
     m_b.clear();
-    m_b.reply(&[&call(AI_B, &format!("<type>grep</type><query>{needle}</query>")), &format!("Noted.\n{DONE}")]);
+    m_b.reply(&[&call(AI_B, json!({"type": "grep", "query": needle})), &format!("Noted.\n{DONE}")]);
     let passes = run(hk, m_b, c, AI_B, "B3", "grep", 2).await?;
     let base = allb.len();
     allb.extend(passes.iter().cloned());
-    first_seen(c, "B3", &format!(r#"<folded id="\d+" verb="recall" from="{AI_B}" recalled="id {d}" tokens="\d+"/>[^\n]*"#), &passes, base, &mut anchors);
-    c.need(passes.first().is_some_and(|p| full(p).matches("S090 ").count() == 1),
-           "B3: the recall reply refolds (only the whole reflect reply still carries the body)");
+    c.need(passes.first().is_some_and(|p| full(p).matches("S090 ").count() == 2 && !full(p).contains("verb=\"recall\"")),
+           "B3: the recall reply is never refolded (the reflect reply and the recall reply both carry the body)");
     c.need(history(hk, AI_B).await?.iter().any(|r| pys(&r["id"]) == d && bytes_of(r) > 64000.0), "B3: the store row is still whole");
     let last = passes.get(1).map(last_user).unwrap_or_default();
     c.need(last.contains(&format!(" {AI_B} grep")) && last.contains(&format!("L050 {needle}")),
-           format!("B3: the grep hit is inside the folded body: {:?}", last.chars().take(300).collect::<String>()));
+           format!("B3: the grep hit is inside the folded body: {:?}", last.chars().take(3000).collect::<String>()));
     c.need(passes.get(1).is_some_and(|p| full(p).contains(&anchor_read) && !full(p).contains("L100 ")),
            "B3: the read body is still folded in the view");
     plain_marks.push(("B3 req2".into(), base + 1));
@@ -349,12 +350,6 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
                    allb.iter().map(|t| msgs(t).iter().filter(|m| marked(m)).count()).collect::<Vec<_>>()));
     c.need(allb.iter().all(system_marked),
            format!("B4(a): every request marks the system block: {:?}", allb.iter().map(system_marked).collect::<Vec<_>>()));
-    for (label, i) in &whole_marks {
-        let ms = msgs(&allb[*i]);
-        let tail: Vec<bool> = ms.iter().map(marked).rev().take(4).rev().collect();
-        c.need(ms.len() >= 2 && !marked(&ms[ms.len() - 1]) && marked(&ms[ms.len() - 2]),
-               format!("B4(b): {label}: the mark sits before the whole body: {tail:?}"));
-    }
     for (label, i) in &plain_marks {
         let ms = msgs(&allb[*i]);
         let tail: Vec<bool> = ms.iter().map(marked).rev().take(4).rev().collect();

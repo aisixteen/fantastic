@@ -29,6 +29,7 @@ use fantastic_e2e::ai::connect::{connect, human, human_line, ConnectOpts, HumanO
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::memstore;
 use fantastic_e2e::ai::proxy::Limits;
+use fantastic_e2e::ai::toolparse::{extract_tool_calls, Call};
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::ai::wire::{self, HOME};
 use fantastic_e2e::host::{ensure_runtime, runtime, Faces, HostKernel};
@@ -50,11 +51,11 @@ const LINE: usize = 795;
 const LINES: usize = 100;
 const KEY_AT: usize = 80;
 
-/// What an answer of the model's own must never open with: a time head, the old thought
+/// What an answer of the model's own must never open with: the old thought
 /// anchor, or a marker of either type (map-once).
 fn copied() -> Regex {
     Regex::new(
-        r#"^\s*(\[\d{4}-\d\d-\d\d|\[thought|<folded|<thought|<stripped|<image |<tool_response>|\{"folded"|\{"thought"|\{"stripped"|\{"image")"#,
+        r#"^\s*(\[thought|<folded|<thought|<stripped|<image |<tool_response>|\{"folded"|\{"thought"|\{"stripped"|\{"image")"#,
     )
     .expect("the copied-answer regex")
 }
@@ -142,14 +143,20 @@ fn text(r: &Value) -> String {
     r["content"].as_str().map_or_else(|| if r["content"].is_null() { "None".into() } else { r["content"].to_string() }, str::to_string)
 }
 
-fn call_re() -> Regex {
-    Regex::new(r#"(?s)<call\s+name="send">.*?</call>"#).expect("the send-call regex")
+/// The `send` calls of a stored answer, whole.
+fn sends(content: &str) -> Vec<Call> {
+    extract_tool_calls(content).into_iter().filter(|c| c.name == "send").collect()
 }
 
-/// The `<call name="send">…</call>` envelopes of a stored answer whose verb is `verb`.
-fn calls(content: &str, verb: &str) -> Vec<String> {
-    let ty = Regex::new(&format!(r"<type>\s*{verb}\s*</type>")).expect("the verb regex");
-    call_re().find_iter(content).map(|m| m.as_str().to_string()).filter(|c| ty.is_match(c)).collect()
+/// The `send` calls of a stored answer whose verb is `verb`.
+fn calls(content: &str, verb: &str) -> Vec<Call> {
+    sends(content).into_iter().filter(|c| c.arguments["payload"]["type"] == verb).collect()
+}
+
+/// Does the call name row `id` in its payload?
+fn names_id(c: &Call, id: &Value) -> bool {
+    let shown = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    shown(&c.arguments["payload"]["id"]) == shown(id)
 }
 
 /// The index of the user row that delivered `text` (a sender line may open it).
@@ -229,24 +236,21 @@ async fn steps(k: &HostKernel, bk: &fantastic_e2e::ai::backends::Backend, work: 
     let req = requests(&rows);
     let first3: Option<&Vec<Value>> = after3.first().and_then(|r| req.get(&r["id"].as_i64().unwrap_or(-1)));
     let held: Vec<&Value> = first3.map(|l| l.iter().filter(|p| read_id.as_ref().is_some_and(|id| p["ref"] == *id) || (read_id.is_none() && p["ref"].is_null())).collect()).unwrap_or_default();
-    let recalls: Vec<String> = after3.iter().flat_map(|r| calls(&text(r), "recall")).collect();
+    let recalls: Vec<Call> = after3.iter().flat_map(|r| calls(&text(r), "recall")).collect();
     // after message 1 the file agent is reached by no call at all: no read, grep, list
-    let to_files_re = Regex::new(&format!(r"<target_id>\s*{FILES}\s*</target_id>"))?;
-    let to_files: Vec<String> = rows[i2..]
+    let to_files: Vec<Call> = rows[i2..]
         .iter()
         .filter(|r| r["role"] == "assistant")
-        .flat_map(|r| call_re().find_iter(&text(r)).map(|m| m.as_str().to_string()).collect::<Vec<_>>())
-        .filter(|c| to_files_re.is_match(c))
+        .flat_map(|r| sends(&text(r)))
+        .filter(|c| c.arguments["target_id"] == FILES)
         .collect();
     // THE TOKEN CAME BY THE RECALL: the answer that recalls the read row by its id, then
     // the reply to that recall holds the token, then the next answer does
-    let id_re = |id: &Value| Regex::new(&format!(r"<id>\s*{}\s*</id>", id.to_string().trim_matches('"')));
     let mut unfolded = false;
     let tail = &rows[i3 + 1..];
     for (j, r) in tail.iter().enumerate() {
         let Some(rid) = read_id.as_ref().filter(|_| r["role"] == "assistant") else { continue };
-        let re = id_re(rid)?;
-        if !calls(&text(r), "recall").iter().any(|c| re.is_match(c)) {
+        if !calls(&text(r), "recall").iter().any(|c| names_id(c, rid)) {
             continue;
         }
         let reply = tail[j + 1..].iter().find(|x| x["role"] == "user");
@@ -265,7 +269,7 @@ async fn steps(k: &HostKernel, bk: &fantastic_e2e::ai::backends::Backend, work: 
         to_files.len()
     );
 
-    let recalled = read_id.as_ref().is_some_and(|id| id_re(id).is_ok_and(|re| recalls.iter().any(|c| re.is_match(c))));
+    let recalled = read_id.as_ref().is_some_and(|id| recalls.iter().any(|c| names_id(c, id)));
     let checks: Vec<(String, bool)> = vec![
         ("message 1's read reply is stored whole".into(), read_id.is_some()),
         (
@@ -354,7 +358,7 @@ mod tests {
         for good in ["ok", "The token is zk_1", "[x] fine"] {
             assert!(!re.is_match(good), "{good}");
         }
-        let c = r#"I will recall. <call name="send"><routing><target_id>ai</target_id></routing><payload><type>recall</type><id>42</id></payload></call>"#;
+        let c = r#"I will recall. {"name":"send","arguments":{"routing":{"target_id":"ai"},"payload":{"type":"recall","id":42}}}"#;
         assert_eq!(calls(c, "recall").len(), 1);
         assert!(calls(c, "read").is_empty());
     }

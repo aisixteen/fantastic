@@ -65,7 +65,7 @@ cancellable in-flight dispatch.
 
 Two phases run per scenario:
 
-- **CORE** (`_core.py`, PC-1…PC-5) — the price of being a config at all: the
+- **CORE** (PC-1…PC-5) — the price of being a config at all: the
   hydration verdict on the loud channel, the running tree against the declared
   shape *both directions*, a reach to walk, the roster closed after boot, and a
   reboot that rehydrates identically. A spec never lists these.

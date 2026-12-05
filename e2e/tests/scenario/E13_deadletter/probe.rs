@@ -17,7 +17,7 @@
 //!   4. the lead calls `slow sleep` (longer than the deadline): at 3 s the call goes to the
 //!      dead letter and the lead is told `hit its 3.0s deadline → dead letter <pid>; resend
 //!      or drop`;
-//!   5. the lead resends (`<timeout>30</timeout>`) and drops the dead letter
+//!   5. the lead resends (`timeout` 30) and drops the dead letter
 //!      (`ack_deadletter`); the resend is answered inside it, its reply reaching the lead once.
 //!
 //! A second part (#568): the kernel's ledger store becomes a `sqlite_store`
@@ -29,6 +29,7 @@
 //!      with the same id, and resends the call: its reply reaches the lead once. The lead's
 //!      `ack_deadletter` after the restart is printed, not required.
 
+use fantastic_e2e::ai::toolparse::{send_routed, send_text};
 use fantastic_e2e::fixtures::{provider, token_hex};
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
 use fantastic_e2e::kernel_fx::{content_text, idle, last_user, passes_at_least, until};
@@ -55,7 +56,7 @@ const DB: &str = "stores/memory.db";
 const SLOW: f64 = 8.0;
 /// The slow call's length: past the 3 s deadline, well inside the resend's 30 s.
 const NAP: u64 = 5;
-const DONE: &str = "<call name=\"done\"></call>";
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 /// The last user message of a request body, as text.
 fn last_user_of(req: &Value) -> String {
@@ -63,16 +64,19 @@ fn last_user_of(req: &Value) -> String {
 }
 
 fn send_call(text: &str) -> String {
-    format!("<call name=\"send\">\n<routing><target_id>{WORKER}</target_id></routing>\n<payload><type>send</type><text>{text}</text></payload>\n</call>")
+    send_text(WORKER, &json!({"type": "send", "text": text}))
 }
 
 fn sleep_call(timeout: &str) -> String {
-    let t = if timeout.is_empty() { String::new() } else { format!("<timeout>{timeout}</timeout>") };
-    format!("<call name=\"send\">\n<routing><target_id>{SLOWP}</target_id>{t}</routing>\n<payload><type>sleep</type><seconds>{NAP}</seconds></payload>\n</call>")
+    let mut routing = json!({"target_id": SLOWP});
+    if !timeout.is_empty() {
+        routing["timeout"] = serde_json::from_str(timeout).unwrap_or_else(|_| json!(timeout));
+    }
+    send_routed(&routing, &json!({"type": "sleep", "seconds": NAP}))
 }
 
 fn ack_call(root: &str, pid: &str) -> String {
-    format!("\n<call name=\"send\">\n<routing><target_id>{root}</target_id></routing>\n<payload><type>ack_deadletter</type><id>{pid}</id></payload>\n</call>")
+    format!("\n{}", send_text(root, &json!({"type": "ack_deadletter", "id": pid})))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -219,7 +223,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     let took = t_ping.elapsed().as_secs_f64();
     let told = if have { ack_row(hk).await? } else { String::new() };
     c.need(
-        told.contains("<accepted>true</accepted>") && !told.contains("dead letter") && took < 3.0,
+        told.contains("\"accepted\":true") && !told.contains("dead letter") && took < 3.0,
         format!("the lead holds the ack of its message to the busy worker, inside the deadline ({took:.2}s): {:?}", told.chars().take(300).collect::<String>()),
     );
     settle(hk, c, 60, "the passes settle (no AI task left in `ps`)").await?;
@@ -243,12 +247,12 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     settle(hk, c, NAP + 30, "the passes settle (no AI task left in `ps`)").await?;
     tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
     let after: Vec<String> = lead_m.passes().iter().skip(seen_l).map(last_user).collect();
-    let back = after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>") && !u.contains("<error>")).count();
+    let back = after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"") && !u.contains("\"error\"")).count();
     c.need(
         back == 1,
         format!("the resend, inside its 30 s deadline, is answered and its reply reaches the lead once: {:?}", after.iter().map(|u| u.chars().take(200).collect::<String>()).collect::<Vec<_>>()),
     );
-    c.need(after.iter().any(|u| u.contains("<acked>true</acked>")), "the dead letter was dropped (ack_deadletter)");
+    c.need(after.iter().any(|u| u.contains("\"acked\":true")), "the dead letter was dropped (ack_deadletter)");
 
     // ── part 2: the dead letter survives a restart on a sqlite ledger (#568) ──
     hk.close().await;
@@ -277,7 +281,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
             return Some(sleep_call(""));
         }
         if u.contains("Check the ledger") {
-            return Some(format!("<call name=\"send\">\n<routing><target_id>{root_r}</target_id></routing>\n<payload><type>ledger</type></payload>\n</call>"));
+            return Some(send_text(&root_r, &json!({"type": "ledger"})));
         }
         let mut s = cell.lock().expect("state");
         if let Some(pid) = s.0.clone() {
@@ -317,7 +321,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     until(Duration::from_secs(NAP + 30), || async {
         Ok(lead_m.passes().iter().skip(seen_l).any(|t| {
             let u = last_user(t);
-            u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>")
+            u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"")
         }))
     })
     .await?;
@@ -329,8 +333,8 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
         seen,
         format!("after the restart the lead's ledger still holds dead letter {pid2} as timed_out: {:?}", l_after.iter().map(|u| u.chars().take(200).collect::<String>()).collect::<Vec<_>>()),
     );
-    let back = l_after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("<slept>") && !u.contains("<error>")).count();
+    let back = l_after.iter().filter(|u| u.contains(&format!("· {SLOWP} sleep")) && u.contains("\"slept\"") && !u.contains("\"error\"")).count();
     c.need(back == 1, format!("the resent call's reply reaches the lead once: {back}"));
-    println!("  info: ack_deadletter after the restart: {}", if l_after.iter().any(|u| u.contains("<acked>true</acked>")) { "acked" } else { "not acked" });
+    println!("  info: ack_deadletter after the restart: {}", if l_after.iter().any(|u| u.contains("\"acked\":true")) { "acked" } else { "not acked" });
     Ok(())
 }

@@ -1,12 +1,11 @@
 # E158 `sidebar_render` — the sidebar view as drawn in the canvas's tree cell (#608, #698, #714)
 
-A fresh canvas places the host agent `sidebar` (a child of the canvas) at its left, a cell like
+A fresh canvas places the agent list (`agents.tools`, a child of the canvas) at its left, a cell like
 any other: its renderer draws in the frame body's shadow root, and the probe runs the view's
 own expressions there with `document` bound to that root. Seeded: the project's
 `notes.txt` and `docs/a.md`. No other cell; part 8 adds two chats on a scripted model.
 
-1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the Kernels strip with this
-   kernel highlighted, the header, the Agents nav with the tree, the
+1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the header, the Agents nav with the tree, the
    filter field and the Files switch (off); the "Waiting for you" box is hidden (nothing asks);
 2. agent rows are drawn: the root (depth 0), `user` and `files`; no file row yet;
 3. the Files switch on: the project's `docs`, `notes.txt` (and the other root entries) are rows

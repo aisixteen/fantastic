@@ -1,28 +1,23 @@
-//! PER MODEL TYPE CALL FORMATS (#766), chat-side.
+//! THE MODEL-FACING TEXT OF A PASS (#766, #854), chat-side.
 //!
 //! The provider stays a pure raw-text streamer ([`crate::provider`]). The chat owns the
-//! model TYPE of a pass (chosen from the model id by the bundled rule list, [`rules`]),
-//! and each type is declared once, as a [`Decl`]: a [`Renderer`] (inbound: the chat's
-//! internal call text into the type's own call text), a [`Reader`] (outbound: the type's
-//! raw answer back into internal call text, as it streams), its marker templates and its
-//! system sections, every one a resource file (`res/<type>/`, `res/shared/`). The map
-//! ([`map`]) writes every model-visible text from it, and nothing else does.
+//! DIALECT of a pass ([`crate::dialect`]: chosen from the model id by the declarations
+//! there), and one set of texts ([`texts`], `res/texts/`, `res/shared/`). The map
+//! ([`map`]) writes every model-visible text from them, and nothing else does: a stored
+//! text, a marker or a section that shows a call is written with the dialect's `render`,
+//! so each model reads its OWN call form. The model's answer is read once, whole
+//! ([`read`]), with the dialect's `parse`.
 //!
-//! A model the `tool-parser` crate has a parser for is of the type named as that parser
-//! ([`native`]): the crate's own model mapping picks it ([`rules::type_of`]), its raw
-//! answer is read by the crate and mapped to the internal form. Every other model stays
-//! `default`, the tag grammar.
-//!
-//! The internal form is today's tag grammar ([`crate::tool_parse`]): stored rows, the
-//! router and every reader of stored call text keep it.
+//! The internal form is OUR call, pure JSON ([`crate::dialect::Call`]; stored as
+//! `{json}`): stored rows, the router and every reader of stored call text
+//! keep it ([`crate::tool_parse`]).
 
 pub(crate) mod cache;
-pub(crate) mod default;
-pub(crate) mod internal;
 pub(crate) mod map;
-pub(crate) mod native;
+pub(crate) mod model_id;
 pub(crate) mod pass;
-pub(crate) mod rules;
+pub(crate) mod read;
+pub(crate) mod texts;
 pub(crate) mod trace;
 
 #[cfg(test)]
@@ -32,15 +27,15 @@ mod tests_chain;
 #[cfg(test)]
 mod tests_default;
 #[cfg(test)]
+mod tests_texts;
+#[cfg(test)]
 mod tests_determinism;
 #[cfg(test)]
 mod tests_map;
 #[cfg(test)]
-mod tests_native;
-#[cfg(test)]
 mod tests_restart;
 #[cfg(test)]
-mod tests_rules;
+mod tests_model_id;
 #[cfg(test)]
 mod tests_scale;
 #[cfg(test)]
@@ -48,63 +43,13 @@ mod tests_switch;
 #[cfg(test)]
 mod tests_trace;
 
-/// The type of a model no rule names: today's tag grammar, a type like the others.
-pub(crate) const DEFAULT: &str = "default";
+/// The id of the dialect of a model no declaration names: our own form.
+pub(crate) const DEFAULT: &str = crate::dialect::DEFAULT_ID;
 
-/// One piece of a type's answer as its [`Outbound`] reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Out {
-    /// Text to forward now: prose, reasoning, or bytes that are not (yet) a call.
-    Text(String),
-    /// A call that parsed, as internal call text.
-    Call {
-        /// The call in the internal form (`<call name="…">…</call>`).
-        text: String,
-    },
-    /// A malformed or foreign call: the attempt failed. The report is worded for the
-    /// type, for the re-ask.
-    Bad {
-        /// What was wrong, in the type's own words.
-        report: String,
-    },
-    /// The stream ended inside a call: the parts of its head that were complete.
-    Open {
-        /// The call's name, when it was written whole.
-        name: Option<String>,
-        /// Its target, when it was written whole.
-        target: Option<String>,
-    },
-}
-
-/// The inbound half of a type: internal text in, the type's text out.
-pub(crate) trait Renderer: Send + Sync {
-    /// The adapter type: a cache key part and a trace value.
-    fn name(&self) -> &'static str;
-    /// Raised whenever `render`'s output bytes change: part of the cache epoch.
-    fn rev(&self) -> u32;
-    /// Every parseable internal envelope replaced by the type's call text, reply blocks
-    /// in the type's reply form, the placeholder form swapped; everything else byte for
-    /// byte. Pure: no clock, no environment, no random value, no unordered map.
-    fn render(&self, text: &str) -> String;
-}
-
-/// The streaming state of one answer, made by [`Reader::outbound`].
-pub(crate) trait Outbound: Send {
-    /// One delta of the model's raw text in; what can be told of it now out.
-    fn feed(&mut self, delta: &str) -> Vec<Out>;
-    /// The stream ended: whatever was held.
-    fn finish(&mut self) -> Vec<Out>;
-}
-
-/// The outbound half of a type: reads the model's raw answer.
-pub(crate) trait Reader: Send + Sync {
-    /// A new streaming state for one answer.
-    fn outbound(&self) -> Box<dyn Outbound>;
-}
-
-/// A section of the system block, or a text the harness writes in the type's words: what
-/// [`Decl::texts`] answers for. A section with no call form in it is one shared text
-/// (`res/shared/`); one that shows a call form is a text per type (`res/<type>/`).
+/// A section of the system block, or a text the harness writes: what
+/// [`texts::texts`] answers for. A section with no call form in it is one shared text
+/// (`res/shared/`); one that shows a call form is one text too (`res/texts/`, in OUR
+/// form), written per model by the dialect when the map renders it.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -151,7 +96,7 @@ impl Section {
     ];
 }
 
-/// The marker templates of a type (`res/<type>/marker_*.txt`): one per kind of piece that
+/// The marker templates (`res/texts/marker_*.txt`): one per kind of piece that
 /// stands for something the view does not show whole ([`map::Piece`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Markers {
@@ -172,7 +117,6 @@ pub(crate) struct Markers {
     /// An image the model cannot be shown.
     pub(crate) image_alt: &'static str,
     /// The `keep` call template after a reply block that will fold.
-    pub(crate) keep_cue: &'static str,
     /// The context notice's first line (`{strategy}`, `{dropped}`).
     pub(crate) notice_head: &'static str,
     /// Its summary of the dropped span (`{summary}`).
@@ -181,13 +125,13 @@ pub(crate) struct Markers {
     pub(crate) notice_omitted: &'static str,
     /// Its line on stripped bodies (`{stripped}`, `{bytes}`).
     pub(crate) notice_stripped: &'static str,
-    /// Its last line: how to page messages back, in the type's call form.
+    /// Its last line: how to page messages back.
     pub(crate) notice_tail: &'static str,
 }
 
 impl Markers {
     /// Every template, with its kind's name.
-    pub(crate) fn all(&self) -> [(&'static str, &'static str); 14] {
+    pub(crate) fn all(&self) -> [(&'static str, &'static str); 13] {
         [
             ("folded_reply", self.folded_reply),
             ("folded_reply_kept", self.folded_reply_kept),
@@ -197,7 +141,6 @@ impl Markers {
             ("stub", self.stub),
             ("image_anchor", self.image_anchor),
             ("image_alt", self.image_alt),
-            ("keep_cue", self.keep_cue),
             ("notice_head", self.notice_head),
             ("notice_summary", self.notice_summary),
             ("notice_omitted", self.notice_omitted),
@@ -207,26 +150,19 @@ impl Markers {
     }
 }
 
-/// ONE TYPE, DECLARED ONCE: everything a model of this type is shown that the harness
-/// writes, and how its answers are read. [`map`] writes every model-visible text from it,
-/// and nothing else does.
+/// ONE DIALECT, AS THE MAP USES IT: how a model's calls are written and read. [`map`]
+/// writes every model-visible text from it, and nothing else does.
 #[derive(Clone, Copy)]
-pub(crate) struct Decl<'a> {
-    /// The type's name, as the rule list writes it: a cache key part and a trace value.
-    pub(crate) name: &'static str,
-    /// Raised whenever the map of this type writes other bytes for the same pieces: part
-    /// of the cache epoch (each resource text is hashed into it too).
-    pub(crate) rev: u32,
-    /// Inbound: stored call text into the type's call text.
-    pub(crate) calls: &'a dyn Renderer,
-    /// Outbound: the type's raw answer into internal call text.
-    pub(crate) reader: &'a dyn Reader,
-    /// One template per marker kind.
-    pub(crate) markers: Markers,
-    /// Every system section, and the `stop` reason.
-    pub(crate) texts: fn(Section) -> &'static str,
-    /// A text as one quoted value of the type's marker notation (`{key_q}` in a template).
-    pub(crate) quote: fn(&str) -> String,
+pub(crate) struct Decl {
+    /// The dialect ([`crate::dialect::for_model`]).
+    pub(crate) dialect: &'static crate::dialect::Dialect,
+}
+
+impl Decl {
+    /// The dialect's id: a cache key part and a trace value.
+    pub(crate) fn name(&self) -> &'static str {
+        self.dialect.id
+    }
 }
 
 /// The environment section: the date the thread began, and where the time now comes from.
@@ -236,7 +172,7 @@ pub(crate) const MEMORY: &str = include_str!("res/shared/howto_memory.txt");
 /// The one line on the `line_summary` call.
 pub(crate) const LINE_SUMMARY: &str = include_str!("res/shared/howto_line_summary.txt");
 
-/// The context notice's lines that show no call form: one text for every type.
+/// The context notice's lines that show no call form.
 pub(crate) const NOTICE_HEAD: &str = include_str!("res/shared/notice_head.txt");
 /// See [`NOTICE_HEAD`].
 pub(crate) const NOTICE_SUMMARY: &str = include_str!("res/shared/notice_summary.txt");
@@ -249,7 +185,7 @@ pub(crate) const NOTICE_THINKING_CUT: &str = include_str!("res/shared/notice_thi
 /// The harness's `stop` reason after a second thinking cut in one pass (`{budget}`, #782).
 pub(crate) const STOP_REASON_THINKING: &str = include_str!("res/shared/stop_reason_thinking.txt");
 
-/// A shared section's text, `None` for one that is the type's own.
+/// A shared section's text, `None` for one that shows a call (its text is in [`texts`]).
 pub(crate) fn shared_text(s: Section) -> Option<&'static str> {
     match s {
         Section::Env => Some(ENV),
@@ -259,66 +195,19 @@ pub(crate) fn shared_text(s: Section) -> Option<&'static str> {
     }
 }
 
-/// A type read by the `tool-parser` crate (#854): the tag grammar's texts and markers, the
-/// crate's parser for the answer ([`native`]).
-macro_rules! native {
-    ($name:literal) => {
-        Decl {
-            name: $name,
-            rev: 1,
-            calls: &native::Native { parser: $name },
-            reader: &native::Native { parser: $name },
-            markers: default::MARKERS,
-            texts: default::texts,
-            quote: default::quote,
-        }
-    };
-}
-
-/// Every adapter type, in a fixed order. A rule naming a type not here is a load error.
-pub(crate) const REGISTRY: &[Decl<'static>] = &[
-    Decl {
-        name: DEFAULT,
-        rev: 1,
-        calls: &default::Tags,
-        reader: &default::Tags,
-        markers: default::MARKERS,
-        texts: default::texts,
-        quote: default::quote,
-    },
-    native!("qwen"),
-    native!("inkling"),
-    native!("gemma4"),
-    native!("qwen_xml"),
-    native!("mistral"),
-    native!("llama"),
-    native!("pythonic"),
-    native!("deepseek"),
-    native!("deepseek31"),
-    native!("deepseek32"),
-    native!("deepseek_v4"),
-    native!("deepseek_v41"),
-    native!("glm45_moe"),
-    native!("glm47_moe"),
-    native!("step3"),
-    native!("sarashina"),
-    native!("kimik2"),
-    native!("kimi_k3"),
-    native!("minimax_m2"),
-    native!("minimax_m3"),
-    native!("hy_v4"),
-    native!("cohere"),
-];
-
-/// The registry's declaration named `name`.
-pub(crate) fn declared(name: &str) -> Option<&'static Decl<'static>> {
-    REGISTRY.iter().find(|e| e.name == name)
-}
-
-/// The registry's declaration of a type the rule list gave ([`rules::type_of`]): every
-/// type a loaded rule names is registered ([`rules::load`]), and so is [`DEFAULT`].
-pub(crate) fn of(kind: &str) -> &'static Decl<'static> {
-    declared(kind).unwrap_or_else(|| panic!("model type `{kind}` is not registered"))
+/// The declaration of the dialect `id` (a pass's kind), built once per id.
+pub(crate) fn of(id: &str) -> &'static Decl {
+    static ALL: std::sync::OnceLock<Vec<(&'static str, Decl)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        crate::dialect::ids()
+            .into_iter()
+            .map(|id| (id, Decl { dialect: crate::dialect::by_id(id) }))
+            .collect()
+    })
+    .iter()
+    .find(|(i, _)| *i == id)
+    .map(|(_, d)| d)
+    .unwrap_or_else(|| panic!("dialect `{id}` is not declared"))
 }
 
 /// A resource text with each `{key}` replaced by its value, in one pass: a value is never

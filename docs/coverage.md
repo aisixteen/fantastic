@@ -143,7 +143,7 @@ Copied from #351. Ticked only where the missing test was verified on `main`; #11
 
 ## Unit coverage per crate and package
 
-Not yet measured. No `cargo llvm-cov` or `pytest --cov` run has been recorded; the numbers will be added when measured, and never estimated.
+Not yet measured. No `cargo llvm-cov` run has been recorded; the numbers will be added when measured, and never estimated.
 
 | unit | line coverage | branch coverage |
 |---|---|---|

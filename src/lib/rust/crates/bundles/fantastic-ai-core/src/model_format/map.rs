@@ -7,12 +7,12 @@
 //! text and the tag lines, no marker), what a strategy reads of it; a message with no
 //! `pieces` shows its `content` whole.
 //!
-//! MAP writes a message for one model type ([`Decl`]): a stored text through the type's
-//! call renderer, every other piece through the type's marker template, the system block
-//! from the type's section texts. It is a pure function of (pieces, decl, the chat's own
+//! MAP writes a message for one dialect ([`Decl`]): a stored text through the dialect's
+//! `render` (our calls written as the model's own), every other piece through the marker
+//! template, the system block from the section texts. It is a pure function of (pieces, decl, the chat's own
 //! id): no clock, no process time zone, no unordered map, so a restart maps the same bytes.
 //!
-//! The rules, the same for every type:
+//! The rules, the same for every dialect:
 //! - An assistant message is the model's own stored text and nothing else.
 //! - A marker sits in a user-side message, in the type's reply form, and names the row's
 //!   id, its size and the call that unfolds it: the existing `recall` with that `id`.
@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{fill, Decl, Section};
+use super::{fill, texts, Decl, Section};
 
 /// What a folded reply block was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,11 +94,6 @@ pub(crate) enum Piece {
         /// The stored row that holds the body.
         id: i64,
     },
-    /// The `keep` call template after a reply block that will fold (#641).
-    KeepCue {
-        /// The block's pid.
-        pid: i64,
-    },
     /// THE CONTEXT NOTICE a projection prepends (`[context-notice] …`): what it did, and
     /// how to page messages back, in the type's call form.
     Notice {
@@ -152,8 +147,81 @@ impl Piece {
     /// Whether it sits on the line right after the piece before it (a cue, an image),
     /// not after a blank line.
     fn joins_closely(&self) -> bool {
-        matches!(self, Self::KeepCue { .. } | Self::Image { .. })
+        matches!(self, Self::Image { .. })
     }
+}
+
+/// Why a pass fails before anything is sent (owner, 2026-12-03: no fallback, one form).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PassFault {
+    /// The model's template refused a call set, or a stored row could not be read.
+    Render(String),
+    /// The context would mix call forms.
+    Mixed(String),
+}
+
+thread_local! {
+    /// A render the model's template refused while mapping on this thread. Mapping is
+    /// synchronous: [`capture`] scopes it, so a fault never outlives the work that made it.
+    static RENDER_FAULT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The refused render recorded since the last take, taken.
+pub(crate) fn take_render_fault() -> Option<String> {
+    RENDER_FAULT.with(|f| f.borrow_mut().take())
+}
+
+/// `f` run with a clean fault slot: its result and the render fault it recorded, if any.
+pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Option<String>) {
+    let _ = take_render_fault();
+    let out = f();
+    (out, take_render_fault())
+}
+
+/// `text` with every TOP-LEVEL call of our form neutralised (its opening brace swapped for
+/// `｛`): readable, but no call form. A call inside a tag or a native marker (the model's
+/// own form, as a marker writes it) is left alone (owner, 2026-12-03).
+pub(crate) fn neutralized(text: &str) -> String {
+    let mut out = text.to_string();
+    for s in crate::tool_parse::markup::scan(text).iter().rev() {
+        if s.wrapper.is_none() {
+            out.replace_range(s.found.start..s.found.start + 1, "\u{FF5B}");
+        }
+    }
+    out
+}
+
+/// Records `fault` as this mapping's render fault (the first one wins).
+pub(crate) fn record_fault(fault: String) {
+    RENDER_FAULT.with(|f| {
+        f.borrow_mut().get_or_insert(fault);
+    });
+}
+
+/// Whether a refused render is recorded (the cache does not keep what was mapped then).
+pub(crate) fn render_fault_pending() -> bool {
+    RENDER_FAULT.with(|f| f.borrow().is_some())
+}
+
+/// `text` in `decl`'s dialect. A call set the template refuses FAILS THE PASS (owner,
+/// 2026-12-03): the fault is recorded, the pass takes it before anything is sent, and
+/// the text returned here never reaches the model.
+fn shown_as(decl: &Decl, text: &str) -> String {
+    decl.dialect.render_text(text).unwrap_or_else(|e| {
+        RENDER_FAULT.with(|f| {
+            f.borrow_mut().get_or_insert_with(|| format!("{}: {e}", decl.name()));
+        });
+        text.to_string()
+    })
+}
+
+/// A text WE write that shows a call (a report's form, its hint), in the dialect `d`. A
+/// refusal is recorded as the pass's fault, as for any render (no fallback).
+pub(crate) fn in_dialect(d: &crate::dialect::Dialect, text: &str) -> String {
+    d.render_text(text).unwrap_or_else(|e| {
+        record_fault(format!("{}: {e}", d.id));
+        text.to_string()
+    })
 }
 
 /// The pieces' skeleton: their stored texts and tag lines, a blank line between.
@@ -171,9 +239,13 @@ pub(crate) fn skeleton(pieces: &[Piece]) -> String {
 pub(crate) fn pieces_of(message: &Value) -> Vec<Piece> {
     if let Some(p) = message
         .get("pieces")
-        .and_then(|v| serde_json::from_value::<Vec<Piece>>(v.clone()).ok())
+        .map(|v| serde_json::from_value::<Vec<Piece>>(v.clone()))
     {
-        return p;
+        match p {
+            Ok(p) => return p,
+            // a stored row that cannot be read fails the pass (owner, 2026-12-03)
+            Err(e) => record_fault(texts::FAULT_CORRUPT_ROW.replace("{detail}", &e.to_string())),
+        }
     }
     match message.get("content").and_then(Value::as_str) {
         Some(c) if !c.is_empty() => vec![Piece::text(c)],
@@ -267,8 +339,8 @@ fn reflect_detail() -> String {
 }
 
 /// One section in the type's words.
-fn section(decl: &Decl<'_>, s: Section, h: &Howto) -> String {
-    let text = (decl.texts)(s);
+fn section(s: Section, h: &Howto) -> String {
+    let text = texts::texts(s);
     match s {
         Section::Env => {
             let (date, offset) = h
@@ -285,24 +357,24 @@ fn section(decl: &Decl<'_>, s: Section, h: &Howto) -> String {
 
 /// The how-to as `decl` writes it: its sections, a blank line between. An environment
 /// section with no row to read is left out.
-fn howto_text(decl: &Decl<'_>, h: &Howto) -> String {
+fn howto_text(h: &Howto) -> String {
     h.sections
         .iter()
         .filter(|s| **s != Section::Env || h.env.is_some())
-        .map(|s| section(decl, *s, h))
+        .map(|s| section(*s, h))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
 
 /// The system block as `decl` writes it, piece by piece: `(part, text)`.
 #[must_use]
-pub(crate) fn system_parts(decl: &Decl<'_>, pieces: &[SysPiece]) -> Vec<(String, String)> {
+pub(crate) fn system_parts(decl: &Decl, pieces: &[SysPiece]) -> Vec<(String, String)> {
     pieces
         .iter()
         .map(|p| {
             let text = match &p.body {
-                SysBody::Text(t) => decl.calls.render(t),
-                SysBody::Howto(h) => decl.calls.render(&howto_text(decl, h)),
+                SysBody::Text(t) => shown_as(decl, t),
+                SysBody::Howto(h) => shown_as(decl, &howto_text(h)),
             };
             (p.part.clone(), text)
         })
@@ -311,7 +383,7 @@ pub(crate) fn system_parts(decl: &Decl<'_>, pieces: &[SysPiece]) -> Vec<(String,
 
 /// The system block as `decl` writes it: the pieces' texts end to end.
 #[must_use]
-pub(crate) fn system(decl: &Decl<'_>, pieces: &[SysPiece]) -> String {
+pub(crate) fn system(decl: &Decl, pieces: &[SysPiece]) -> String {
     system_parts(decl, pieces)
         .into_iter()
         .map(|(_, t)| t)
@@ -348,16 +420,20 @@ pub(crate) struct Shown {
     pub(crate) images: Option<Vec<Value>>,
     /// The agent's cache mark.
     pub(crate) cache_mark: Option<Value>,
+    /// A failed attempt of a pass and its re-ask (`kind: attempt`): sent byte for byte as
+    /// it was the first time, never rendered nor neutralised, and its calls never ran.
+    pub(crate) attempt: bool,
 }
 
 impl Shown {
     /// What a message in flight shows.
     #[must_use]
     pub(crate) fn of(m: &Value) -> Self {
-        let body = if let Some(sys) = m
-            .get("sys")
-            .and_then(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()).ok())
-        {
+        let sys = m.get("sys").map(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()));
+        if let Some(Err(e)) = &sys {
+            record_fault(texts::FAULT_CORRUPT_ROW.replace("{detail}", &e.to_string()));
+        }
+        let body = if let Some(Ok(sys)) = sys {
             Body::System(sys)
         } else {
             match m.get("content") {
@@ -366,6 +442,7 @@ impl Shown {
             }
         };
         Self {
+            attempt: m.get("kind").and_then(Value::as_str) == Some("attempt"),
             id: m.get("id").and_then(Value::as_i64),
             role: m.get("role").cloned().unwrap_or(Value::Null),
             form: m.get("form").and_then(Value::as_str).map(str::to_string),
@@ -391,18 +468,19 @@ pub(crate) fn canonical(shown: &Shown) -> Vec<u8> {
 }
 
 /// A template filled: its trailing newline dropped; `{self}` the chat's own id; every
-/// value given as `{key}` and, quoted for the type, as `{key_q}`.
-fn marker(decl: &Decl<'_>, template: &str, own: &str, vals: &[(&str, String)]) -> String {
+/// value given as `{key}` and, quoted for the reply notation, as `{key_q}`. The call it
+/// shows is OURS, written in the model's dialect.
+fn marker(decl: &Decl, template: &str, own: &str, vals: &[(&str, String)]) -> String {
     let mut all: Vec<(String, String)> = vec![
-        ("self_q".to_string(), (decl.quote)(own)),
+        ("self_q".to_string(), texts::quote(own)),
         ("self".to_string(), own.to_string()),
     ];
     for (k, v) in vals {
-        all.push((format!("{k}_q"), (decl.quote)(v)));
+        all.push((format!("{k}_q"), texts::quote(v)));
         all.push(((*k).to_string(), v.clone()));
     }
     let pairs: Vec<(&str, &str)> = all.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    fill(template.strip_suffix('\n').unwrap_or(template), &pairs)
+    shown_as(decl, &fill(template.strip_suffix('\n').unwrap_or(template), &pairs))
 }
 
 /// An optional id as a template writes it: the number, or `null`.
@@ -411,10 +489,10 @@ fn id_text(id: Option<i64>) -> String {
 }
 
 /// One piece that is not text, as `decl` writes it.
-fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
-    let m = &decl.markers;
+fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
+    let m = texts::MARKERS;
     match p {
-        Piece::Text { text } => decl.calls.render(text),
+        Piece::Text { text } => shown_as(decl, text),
         Piece::Folded {
             kind,
             agent,
@@ -468,7 +546,6 @@ fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
                 ("bytes", bytes.to_string()),
             ],
         ),
-        Piece::KeepCue { pid } => marker(decl, m.keep_cue, own, &[("pid", pid.to_string())]),
         Piece::Notice {
             strategy,
             dropped,
@@ -497,7 +574,7 @@ fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
             }
             lines.push(m.notice_tail.to_string());
             // the summary is model text: its calls in the type's form, as any stored text
-            decl.calls.render(&lines.join("\n"))
+            shown_as(decl, &lines.join("\n"))
         }
         Piece::Image {
             form,
@@ -532,7 +609,16 @@ fn marker_of(decl: &Decl<'_>, own: &str, p: &Piece) -> String {
 /// marker template filled; a blank line between pieces, a line break before a cue or an
 /// image line.
 #[must_use]
-pub(crate) fn row(decl: &Decl<'_>, own: &str, pieces: &[Piece]) -> String {
+pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
+    row_as(decl, own, pieces, true)
+}
+
+/// [`row`] for a row of any role: only an ASSISTANT row's stored text goes through the
+/// call renderer (owner, 2026-12-03) — a user or reply row stays byte for byte; markers are
+/// filled either way.
+#[must_use]
+pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) -> String {
+    let text_of = |t: &str| if assistant { shown_as(decl, t) } else { t.to_string() };
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -549,22 +635,37 @@ pub(crate) fn row(decl: &Decl<'_>, own: &str, pieces: &[Piece]) -> String {
             continue;
         }
         if !run.is_empty() {
-            push(&mut out, &decl.calls.render(&run.join("\n\n")), false);
+            push(&mut out, &text_of(&run.join("\n\n")), false);
             run.clear();
         }
         push(&mut out, &marker_of(decl, own, p), p.joins_closely());
     }
     if !run.is_empty() {
-        push(&mut out, &decl.calls.render(&run.join("\n\n")), false);
+        push(&mut out, &text_of(&run.join("\n\n")), false);
     }
     out
 }
 
 /// The content `shown` maps to under `decl`.
 #[must_use]
-pub(crate) fn content(decl: &Decl<'_>, own: &str, shown: &Shown) -> Value {
+pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        Body::Pieces(p) => Value::String(row(decl, own, p)),
+        // assistant and system rows go through the call renderer; a user (or reply) row
+        // stays as written, a call-shaped object in it neutralised for a mapped model; any
+        // other role is a fault (owner, 2026-12-03)
+        // a kept attempt goes out exactly as it went the first time (the cache holds it)
+        Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
+        Body::Pieces(p) => match shown.role.as_str() {
+            Some("assistant" | "system") => Value::String(row_as(decl, own, p, true)),
+            Some("user") => {
+                let text = row_as(decl, own, p, false);
+                Value::String(if decl.dialect.id == crate::dialect::DEFAULT_ID { text } else { neutralized(&text) })
+            }
+            other => {
+                record_fault(texts::FAULT_UNKNOWN_ROLE.replace("{role}", &format!("{other:?}")));
+                Value::String(row_as(decl, own, p, false))
+            }
+        },
         Body::System(p) => Value::String(system(decl, p)),
         Body::Raw(v) => v.clone(),
     }
@@ -586,13 +687,13 @@ pub(crate) fn message_with(shown: &Shown, content: Value) -> Value {
 
 /// The message a request carries for `shown` under `decl`, uncached.
 #[must_use]
-pub(crate) fn message(decl: &Decl<'_>, own: &str, shown: &Shown) -> Value {
+pub(crate) fn message(decl: &Decl, own: &str, shown: &Shown) -> Value {
     message_with(shown, content(decl, own, shown))
 }
 
 /// `messages` in flight as `decl` writes them for the chat `own`, uncached.
 #[must_use]
-pub(crate) fn messages(decl: &Decl<'_>, own: &str, messages: &[Value]) -> Vec<Value> {
+pub(crate) fn messages(decl: &Decl, own: &str, messages: &[Value]) -> Vec<Value> {
     messages
         .iter()
         .map(|m| message(decl, own, &Shown::of(m)))

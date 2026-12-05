@@ -145,21 +145,10 @@ pub fn mark(messages: &mut [Value], primer: Option<i64>) {
         .iter()
         .rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
         .map_or(0, |l| l + 1);
-    let pending = messages
-        .iter()
-        .enumerate()
-        .skip(from)
-        .find(|(_, m)| {
-            m.get("role").and_then(Value::as_str) == Some("user")
-                && crate::history_view::will_fold(
-                    m.get("content").and_then(Value::as_str).unwrap_or(""),
-                )
-        })
-        .map(|(i, _)| i);
-    let tail = match pending {
-        Some(i) => i.checked_sub(1),
-        None => messages.len().checked_sub(1),
-    };
+    // NOTHING SENT IS REWRITTEN (#868: a row's fold is decided before its first send), so the
+    // tail mark goes on the last message
+    let _ = from;
+    let tail = messages.len().checked_sub(1);
     let tail = tail.filter(|&i| messages[i].get("role").and_then(Value::as_str) != Some("system"));
     for i in [system_at, primer_at, fold_at, tail].into_iter().flatten() {
         messages[i][CACHE_MARK] = json!(true);
@@ -299,42 +288,29 @@ mod tests {
     }
 
     #[test]
-    fn mark_puts_the_tail_mark_before_the_first_row_that_will_fold() {
-        let mut msgs = vec![
-            json!({"role": "system", "content": "s"}),
-            json!({"role": "user", "content": "a"}),
-            json!({"role": "assistant", "content": "b"}),
-            json!({"role": "user", "content": big_reply()}),
-        ];
-        mark(&mut msgs, None);
-        assert_eq!(marked(&msgs), vec![0, 2]);
-        assert!(msgs[3].get(CACHE_MARK).is_none());
-        // a recall reply does the same
-        msgs[3]["content"] = json!("[reply to 3 · ai recall]\nx");
-        for m in msgs.iter_mut() {
-            m.as_object_mut().unwrap().remove(CACHE_MARK);
+    fn mark_puts_the_tail_mark_on_the_last_message_whatever_it_holds() {
+        // a large reply or a recall reply last: it is marked like any other (#868)
+        for last in [big_reply(), "[reply to 3 · ai recall]\nx".to_string()] {
+            let mut msgs = vec![
+                json!({"role": "system", "content": "s"}),
+                json!({"role": "user", "content": "a"}),
+                json!({"role": "assistant", "content": "b"}),
+                json!({"role": "user", "content": last}),
+            ];
+            mark(&mut msgs, None);
+            assert_eq!(marked(&msgs), vec![0, 3]);
         }
-        mark(&mut msgs, None);
-        assert_eq!(marked(&msgs), vec![0, 2]);
-        // a will-fold row BEFORE the last assistant row is already answered: ignored
-        let mut older = vec![
-            json!({"role": "system", "content": "s"}),
-            json!({"role": "user", "content": big_reply()}),
-            json!({"role": "assistant", "content": "b"}),
-            json!({"role": "user", "content": "live"}),
-        ];
-        mark(&mut older, None);
-        assert_eq!(marked(&older), vec![0, 3]);
     }
 
     #[test]
-    fn a_system_message_followed_by_a_row_that_will_fold_is_the_only_mark() {
+    fn a_system_message_and_a_large_reply_mark_both_ends() {
+        // nothing sent is rewritten (#868): the tail mark is the last message, whatever it holds
         let mut msgs = vec![
             json!({"role": "system", "content": "s"}),
             json!({"role": "user", "content": big_reply()}),
         ];
         mark(&mut msgs, None);
-        assert_eq!(marked(&msgs), vec![0]);
+        assert_eq!(marked(&msgs), vec![0, 1]);
     }
 
     #[test]

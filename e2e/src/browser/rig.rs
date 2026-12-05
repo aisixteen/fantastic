@@ -43,9 +43,11 @@ pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses",
 /// (`{x, y, w, h}`, pixels); the canvas keeps them in its state, never on the record.
 pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
 
-/// The tree cell [`Rig::init`] places when asked for one: the sidebar agent as a cell of the
-/// main canvas, at its left edge, (x, y, w, h).
-pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("sidebar", (0, 0, 360, 860));
+/// The tree cell [`Rig::init`] places when asked for one: the agent list (`agents.tools`) as a
+/// cell of the main canvas, at its left edge, (x, y, w, h). The stock `sidebar` (with its `kernels`
+/// and `agents`) sits under the kernel's root, out of the canvas's sight: a test's tree cell is the
+/// canvas's own agent list.
+pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("tree", (0, 0, 360, 860));
 /// The main canvas's folder on the host (`canvas_root`, under `user`), under `.fantastic`: its children live in `agents/`.
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
 /// The blueprint's garage: a nested canvas on the main canvas.
@@ -797,7 +799,7 @@ impl Rig {
             .collect()
     }
 
-    /// The main canvas's children that show the tree (the `sidebar` bundle's agents).
+    /// The main canvas's children that show the tree (the `agents` bundle's agents).
     #[must_use]
     pub fn tree_cells(&self) -> Vec<String> {
         self.children(CANVAS).into_iter().filter(|r| r["handler_module"] == TREE_MODULE).filter_map(|r| r["id"].as_str().map(str::to_string)).collect()
@@ -1350,7 +1352,7 @@ mod tests {
         let mut rig = Rig::new(&d, false).unwrap();
         rig.proj = d.join("proj");
         let kids = rig.state().join(FOLDER).join("agents");
-        for (dir, rec) in [("t1", "id: t1\nhandler_module: exec_bridge.tools\n"), ("tree", "handler_module: sidebar.tools\n")] {
+        for (dir, rec) in [("t1", "id: t1\nhandler_module: exec_bridge.tools\n"), ("tree", "handler_module: agents.tools\n")] {
             std::fs::create_dir_all(kids.join(dir)).unwrap();
             std::fs::write(kids.join(dir).join("agent.yaml"), rec).unwrap();
         }

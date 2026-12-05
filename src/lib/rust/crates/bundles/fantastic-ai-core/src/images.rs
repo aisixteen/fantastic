@@ -193,7 +193,7 @@ async fn took_capabilities(
         .and_then(|r| r.get("model"))
         .and_then(Value::as_str)
     {
-        crate::model_format::rules::note_seen(state, m);
+        crate::model_format::model_id::note_seen(state, m);
     }
     let capabilities = match answered {
         Some(r) => model_entry(r, model),
