@@ -1203,6 +1203,12 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
         let r = as_agent(&k, who, "c", json!({"type": "ping"})).await.result;
         assert!(names(&r, "ping"), "{who}: {r}");
     }
+    // the `$parent` line on the parent: reflect and delete on its sibling are named
+    let r = as_agent(&k, "sib", "c", json!({"type": "reflect"})).await.result;
+    assert!(names(&r, "reflect"), "sib reflect: {r}");
+    let r = as_agent(&k, "sib", "kernel", json!({"type": "delete_agent", "id": "c"})).await.result;
+    assert!(names(&r, "delete"), "sib delete: {r}");
+    assert_eq!(r["deleted"], false, "sib delete: {r}");
     assert!(reached(&as_agent(&k, "on_c", "c", json!({"type": "ping"})).await, "c"));
     // the `$parent` line names its own node only: it still reaches nothing on `c`
     assert!(!k.may_call(&AgentId::from("sib"), "reflect", &AgentId::from("c")));
@@ -1220,9 +1226,25 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
         let missing = as_agent(&k, who, "kernel", json!({"type": "update_agent", "id": "nope"})).await.result;
         assert_eq!(seen, unknown("c"), "{who} empty patch: {seen}");
         assert_eq!(missing, unknown("nope"), "{who} empty patch: {missing}");
-        let r = as_agent(&k, who, "c", json!({"type": "ping"})).await.result;
-        assert_eq!(r, unknown("c"), "{who}: {r}");
+        for verb in ["ping", "reflect"] {
+            let seen = as_agent(&k, who, "c", json!({"type": verb})).await.result;
+            let missing = as_agent(&k, who, "nope", json!({"type": verb})).await.result;
+            assert_eq!(seen, unknown("c"), "{who} {verb}: {seen}");
+            assert_eq!(missing, unknown("nope"), "{who} {verb}: {missing}");
+        }
     }
+    // a sibling with no line: a delete of `c` is the unknown answer, as for a
+    // missing id
+    let del = |id: &str| json!({"type": "delete_agent", "id": id});
+    let seen = as_agent(&k, "sib_bare", "kernel", del("c")).await.result;
+    let missing = as_agent(&k, "sib_bare", "kernel", del("nope")).await.result;
+    let want = |id: &str| {
+        let mut v = unknown(id);
+        v["deleted"] = json!(false);
+        v
+    };
+    assert_eq!(seen, want("c"), "sib_bare delete: {seen}");
+    assert_eq!(missing, want("nope"), "sib_bare delete missing: {missing}");
     // the operator is unaffected: its ordinary write lands
     let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;
     assert_eq!(r["updated"], true, "{r}");
