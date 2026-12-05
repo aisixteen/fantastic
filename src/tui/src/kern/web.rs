@@ -25,7 +25,7 @@
 //! subtree (no canvas isolation: any page may `web_call` any agent in any canvas, the
 //! user's responsibility). `web`, its parent, holds the same reach (its cap). No code
 //! writes a line: the blueprint seeds them, and a canvas [`new_canvas`] makes holds its
-//! parent's own ([`child_canvas_lines`]).
+//! parent's create line, on itself ([`child_canvas_lines`]), and nothing else.
 //!
 //! `port`: the first boot picks a free port, or takes `--port N`, and records it on
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
@@ -63,15 +63,14 @@ async fn create(h: &Host, spec: Value, done: Done<Result<(), String>>) {
     .await;
 }
 
-/// THE LINES A CHILD CANVAS `node` OF `parent` HOLDS: the parent's own lines (its
-/// `can`, as the blueprint or its own parent gave them), its line on itself re-keyed
-/// to `node`. Never more than the parent holds (hierarchical, non-elevating), and no
-/// line is written in code: each is the parent's.
+/// THE LINES A CHILD CANVAS `node` OF `parent` HOLDS, written by its creator in the create
+/// spec: the parent's own CREATE line, keyed to `node` (its own subtree), and nothing
+/// else. No other line of the parent is copied.
 #[must_use]
 pub fn child_canvas_lines(parent_can: &Value, parent: &str, node: &str) -> Value {
     let mut out = Map::new();
-    for (k, v) in parent_can.as_object().cloned().unwrap_or_default() {
-        out.insert(if k == parent { node.to_string() } else { k }, v);
+    if let Some(create) = parent_can.get(parent).and_then(|l| l.get("create")) {
+        out.insert(node.to_string(), json!({"create": create}));
     }
     Value::Object(out)
 }
@@ -114,15 +113,13 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     if h.kernel.exists(&node) {
         return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
+    // a line on the new canvas itself names an id that is not there yet, so no writer holds
+    // it at the create (non-elevating: the writer must hold every line it hands out): the
+    // create is made bare, and its one line is written when the parent's create line
+    // selects the new canvas.
     let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
-    // TWO STEPS: a line on the new canvas itself names an id that is not there yet, so
-    // no writer holds it at the create (non-elevating: the writer must hold every line
-    // it hands out). The create carries the other lines; the update then adds the
-    // whole set, once the parent's create line selects the new canvas.
-    let mut first = can.as_object().cloned().unwrap_or_default();
-    first.remove(&node);
     let spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
-        "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false, "can": first});
+        "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false});
     let (h2, by2) = (h.clone(), by.clone());
     by.own(h, "kernel", spec, move |out| async move {
         if let Some(e) = fantastic_kernel::refusal::error_text(&out.result) {
@@ -134,9 +131,9 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
             let Some(e) = fantastic_kernel::refusal::error_text(&out.result) else {
                 return done(Ok(node)).await;
             };
-            // ALL OR NOTHING: a canvas without its lines is not left standing (a retry
+            // ALL OR NOTHING: a canvas without its line is not left standing (a retry
             // would hit "already exists"); the parent made it, the parent deletes it
-            let refused = format!("could not give `{node}` its lines: {e}");
+            let refused = format!("could not give `{node}` its line: {e}");
             let gone = json!({"type": "delete_agent", "id": node});
             by3.own(&h3, "kernel", gone, move |out| async move {
                 done(Err(match fantastic_kernel::refusal::error_text(&out.result) {
@@ -401,15 +398,8 @@ pub(crate) mod canvas_tree_tests {
         assert_eq!(parent_of(&h, &node).as_deref(), Some(CANVAS_NODE_ID), "a CHILD of the calling canvas");
         let rec = h.kernel.resolve_target(node.as_str()).unwrap().record();
         assert_eq!(rec.handler_module.as_deref(), Some(crate::kern::backend::HANDLER_MODULE));
-        // its PARENT's lines, its line on itself re-keyed: never more than the parent holds
-        assert_eq!(
-            rec.meta["can"],
-            json!({
-                "canvas_research": {"create": {"who": ["*"], "what": "*"}},
-                "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
-                "user": {"call": ["export_subtree", "import_subtree"]},
-            })
-        );
+        // its PARENT's create line, keyed to itself, and nothing else
+        assert_eq!(rec.meta["can"], json!({"canvas_research": {"create": {"who": ["*"], "what": "*"}}}));
         let deeper_lines = child_canvas_lines(&rec.meta["can"], "canvas_research", "canvas_deeper");
         assert_eq!(deeper_lines["canvas_deeper"], json!({"create": {"who": ["*"], "what": "*"}}));
         // a canvas made by that child nests one level deeper
@@ -604,29 +594,39 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_loads_a_starter_bundle_it_spawned() {
+    fn the_main_canvas_holds_nothing_on_the_root() {
         let k = blueprint_kernel();
-        assert!(may(&k, "canvas_root", "reload_bundle", ROOT));
-        assert!(!may(&k, "canvas_root", "kernel_stop", ROOT), "only reload_bundle on the root");
+        assert!(!may(&k, "canvas_root", "reload_bundle", ROOT));
+        assert!(!may(&k, "canvas_root", "kernel_stop", ROOT));
     }
 
     #[test]
     fn the_main_canvas_reaches_the_project_files_for_its_file_views() {
         let k = blueprint_kernel();
-        for verb in ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo"] {
+        for verb in ["list", "read", "watch_path", "unwatch_path", "watch"] {
             assert!(may(&k, "canvas_root", verb, "files"), "{verb}");
         }
-        assert!(!may(&k, "canvas_root", "delete", "files"), "no delete");
+        for verb in ["read_stream", "write", "edit", "undo", "delete"] {
+            assert!(!may(&k, "canvas_root", verb, "files"), "no {verb}");
+        }
     }
 
     #[test]
     fn the_main_canvas_hands_its_chats_the_persons_questions() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "answer_inquiry", "export_subtree", "import_subtree", "send"] {
+        for verb in ["inquiry", "inquiries", "answer_inquiry"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
-        // what it hands its chats as their `$parent` line: `send` on itself
-        assert!(may(&k, "canvas_root", "send", "canvas_root"));
+        for verb in ["send", "export_subtree", "import_subtree"] {
+            assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
+        }
+    }
+
+    #[test]
+    fn the_pages_leg_exports_and_imports_through_user() {
+        let k = blueprint_kernel();
+        assert!(may(&k, "canvas_ws", "export_subtree", "user"));
+        assert!(may(&k, "canvas_ws", "import_subtree", "user"));
     }
 
     #[test]
