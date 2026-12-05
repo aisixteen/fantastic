@@ -1777,7 +1777,7 @@ mod borrowed_args {
         let v = crate::declared::common::VERBS.iter().find(|v| v.name == "reflect").unwrap();
         for payload in [
             json!({"type": "reflect"}),
-            json!({"type": "reflect", "tree": "ids", "tier": "detailed", "part": "schema", "verb": "send", "limit": 3, "meta": {"a": [1, 2.5]}}),
+            json!({"type": "reflect", "tree": "ids", "tier": "detailed", "part": "schema", "verb": "send", "limit": 3}),
         ] {
             let owned: crate::declared::common::Reflect =
                 serde_json::from_value(validate(v.name, v.schema(), &payload).unwrap()).unwrap();

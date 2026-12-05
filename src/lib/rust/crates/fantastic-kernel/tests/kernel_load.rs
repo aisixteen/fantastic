@@ -25,7 +25,8 @@
 //! - `stream_quiet`: quiet `part_delta` emits to a reader and 4 watchers;
 //! - `many_agents`: 500 agents calling at once;
 //! - `parent_crud`: `create_agent`/`update_agent`/`delete_agent`, each
-//!   delivering its parent event.
+//!   delivering its lifecycle event (the parent's inbox for a create, the root's
+//!   for an update and a delete).
 //!
 //! It MEASURES, per path: messages per second, process CPU per message
 //! (`getrusage`, every thread), the heap memory still held after the path (the
@@ -210,7 +211,7 @@ struct Seen {
     state: Count,
     /// Continuations run.
     thens: Count,
-    /// Parent events (`agent_created`/`agent_updated`/`agent_deleted`) read.
+    /// Lifecycle events (`agent_created`/`agent_updated`/`agent_deleted`) read.
     parent: Count,
     /// Reply bodies that came back whole.
     bodies: Count,
@@ -658,19 +659,24 @@ async fn fixture(scale: f64) -> Fixture {
         drain(&k, &format!("w{i}"), |s, _| s.inbox.bump(), &seen);
     }
     drain(&k, "src", |s, _| s.inbox.bump(), &seen);
-    drain(
-        &k,
-        "crud_parent",
-        |s, p| {
-            if matches!(
-                p.get("type").and_then(Value::as_str),
-                Some("agent_created" | "agent_updated" | "agent_deleted")
-            ) {
-                s.parent.bump();
-            }
-        },
-        &seen,
-    );
+    // a created agent is told to its PARENT's inbox; an update and a delete go to
+    // the root's (each fanned out to the watchers it holds)
+    let parent_events = |s: &Seen, p: &Value| {
+        if matches!(
+            p.get("type").and_then(Value::as_str),
+            Some("agent_created" | "agent_updated" | "agent_deleted")
+        ) {
+            s.parent.bump();
+        }
+    };
+    drain(&k, "crud_parent", parent_events, &seen);
+    let mut root_rx = k.ensure_inbox(&AgentId::from(root.as_str()));
+    let on_root = Arc::clone(&seen);
+    tokio::spawn(async move {
+        while let Some(item) = root_rx.recv().await {
+            parent_events(&on_root, &item.payload);
+        }
+    });
     Fixture { k, seen, scale }
 }
 
