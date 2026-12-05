@@ -349,7 +349,7 @@ mod tests {
                 }),
             ),
             // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}, "user": {"call": ["export_subtree", "import_subtree"]}})),
+            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
             (
                 "mcp",

@@ -623,13 +623,6 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_pages_leg_exports_and_imports_through_user() {
-        let k = blueprint_kernel();
-        assert!(may(&k, "canvas_ws", "export_subtree", "user"));
-        assert!(may(&k, "canvas_ws", "import_subtree", "user"));
-    }
-
-    #[test]
     fn the_coding_cli_exports_through_user_and_the_root() {
         let k = blueprint_kernel();
         assert!(may(&k, "mcp", "export_subtree", "user"));

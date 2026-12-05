@@ -185,8 +185,6 @@ agents:
             ingress_rule: allow_all_ingress
             can:
               canvas_root: {call: [web_call, reflect, watch]}
-              # the person's export and import of a cell's subtree, through the page
-              user: {call: [export_subtree, import_subtree]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page

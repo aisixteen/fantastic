@@ -1,7 +1,7 @@
 // The home's renderer (`user_store.tools`, `export function mount(ctx)`): this
 // fantastic's folder switch and name, the stored locations, the keys (refs and hosts,
 // never values) and the saved set-ups. Everything goes through its own `web_call`:
-// `list`, `register_home_folder`, `name_home_folder`, `unstore`, `unstore_others`.
+// `list` only (the page holds no writer).
 const CSS = `
   .view { padding: 14px 16px; font: 13px/1.45 var(--fc-font-family-sans); color: var(--fc-color-text-primary); box-sizing: border-box; height: 100%; overflow: auto; }
   h2 { margin: 14px 0 6px; font: 600 11px var(--fc-font-family-mono); letter-spacing: .6px; text-transform: uppercase; color: var(--fc-color-text-muted); }
@@ -25,11 +25,10 @@ const CSS = `
 const BODY = `
 <h2>This fantastic</h2>
 <div id="here" class="row"></div>
-<div class="row"><input id="name" class="name" spellcheck="false"><button id="rename">name folder</button></div>
+<div id="name" class="dim"></div>
 <div id="folder" class="dim"></div>
 <h2>Stored locations</h2>
 <div id="locs"></div>
-<div style="margin-top:8px"><button id="others">unstore all others</button></div>
 <h2>Keys</h2>
 <div id="keys"></div>
 <h2>AI set-ups</h2>
@@ -65,44 +64,25 @@ export function mount(ctx) {
     if (gone || !r || r.error) return;
     $("here").innerHTML =
       `<span class="grow"><code>${esc(r.here.path)}</code></span>` +
-      `<label class="sw" title="a folder in the home's fantastics, written again on every start"><input type="checkbox" id="reg"${r.here.register_home_folder ? " checked" : ""}>register in home</label>`;
-    $("reg").onchange = async (e) => {
-      await call("register_home_folder", { value: e.target.checked });
-      render();
-    };
-    $("name").value = r.here.name || "";
-    $("name").placeholder = r.here.guid || "";
+      `<span class="dim">${r.here.register_home_folder ? "registered in home" : "not registered in home"}</span>`;
+    $("name").textContent = r.here.name || r.here.guid || "";
     $("folder").textContent = r.here.stored ? `folder: fantastics/${r.here.folder}` : "not registered";
     $("locs").innerHTML =
       r.locations.length === 0
         ? `<div class="empty">none stored</div>`
         : r.locations
             .map(
-              (l, i) =>
+              (l) =>
                 `<div class="row"><span class="grow"><b>${esc(l.folder)}</b> ${l.here ? '<span class="here">· this one</span>' : ""}<br><code class="dim">${esc(l.path)}</code>${l.exists ? "" : ' <span class="err">· gone</span>'}` +
                 `${l.canvas ? `<br><a href="${esc(l.canvas)}" target="_blank" rel="noopener">canvas</a>` : ""}</span>` +
-                `<span class="dim">${esc(ago(l.last_seen))}</span>${l.here ? "" : `<button class="x" data-i="${i}" title="unstore">×</button>`}</div>`,
+                `<span class="dim">${esc(ago(l.last_seen))}</span></div>`,
             )
             .join("");
-    for (const x of $("locs").querySelectorAll("button[data-i]"))
-      x.onclick = async () => {
-        await call("unstore", { guid: r.locations[+x.dataset.i].guid });
-        render();
-      };
-    $("others").disabled = !r.locations.some((l) => !l.here);
     $("keys").innerHTML =
       r.keys.length === 0 ? `<div class="empty">none stored</div>` : r.keys.map((k) => `<div class="row"><code class="grow">${esc(k.ref)}</code><span class="dim">${esc(k.host)}</span></div>`).join("");
     $("tpls").innerHTML = r.saved.length === 0 ? `<div class="empty">none saved</div>` : r.saved.map((t) => `<div class="row"><code class="grow">${esc(t)}</code></div>`).join("");
     $("home").textContent = `kept in ${r.home}`;
   }
-  $("others").onclick = async () => {
-    await call("unstore_others");
-    render();
-  };
-  $("rename").onclick = async () => {
-    await call("name_home_folder", { name: $("name").value.trim() || null });
-    render();
-  };
   render();
   return () => {
     gone = true;

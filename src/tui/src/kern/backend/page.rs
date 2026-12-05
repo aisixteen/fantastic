@@ -245,7 +245,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
                 return done(refusal(NOT_FOUND, format!("web_call export: no agent {:?} under `{}`", a.id, me.0))).await;
             }
             let p = json!({"type": "export_subtree", "agent_id": a.id, "path": a.path});
-            by.page_asker(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
+            by.own(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
         }
         "import" => {
             let a = take!(Import);
@@ -262,7 +262,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
                     p[k] = json!(v);
                 }
             }
-            by.page_asker(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
+            by.own(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
         }
         t if VERB_TYPES.contains(&t) => {
             let mut p = rest;

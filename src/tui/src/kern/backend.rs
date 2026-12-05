@@ -128,9 +128,7 @@ pub(crate) enum By {
     /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
     /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
     /// the work under its own `can` lines (spec §5).
-    /// `asker` is the page's leg itself, for the few calls the person's own lines judge
-    /// ([`By::page_asker`]).
-    Own { agent: fantastic_kernel::Inherited, asker: Option<fantastic_kernel::Asker> },
+    Own { agent: fantastic_kernel::Inherited },
 }
 
 impl By {
@@ -150,7 +148,7 @@ impl By {
     pub(crate) fn for_page(&self) -> Self {
         match self {
             By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
-                By::Own { agent: agent.clone(), asker: Some(a.clone()) }
+                By::Own { agent: agent.clone() }
             }
             other => other.clone(),
         }
@@ -160,7 +158,7 @@ impl By {
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
         }
     }
 
@@ -173,7 +171,7 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 
@@ -186,7 +184,7 @@ impl By {
     {
         match self {
             By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } | By::Own { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -199,21 +197,7 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
-            By::Own { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
-        }
-    }
-
-    /// THE PAGE LEG'S OWN CALL, for the calls the person's lines judge (`export`, `import`):
-    /// as the asker of the page's `web_call` (`canvas_ws`), under its lines, never the
-    /// canvas's. Any other `By` is [`By::asker`].
-    pub(crate) async fn page_asker<F, Fut>(&self, host: &Host, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match self {
-            By::Own { asker, .. } => host.asker_then(asker, target, payload, then).await,
-            other => other.asker(host, target, payload, then).await,
+            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 }
