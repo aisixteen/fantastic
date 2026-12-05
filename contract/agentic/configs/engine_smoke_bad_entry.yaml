@@ -10,15 +10,12 @@ loaders:
         - id: good
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
-        # A BARE stem. Rule names are manifold-scoped now; the child bundle
-        # refuses this at its own write time, and `_boot` returns on the first
-        # failed create.
+        # A value of the wrong type. The child bundle refuses it at its own
+        # write time, and `_boot` returns on the first failed create.
         - id: bogus
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all
+          readonly: sometimes
         - id: never
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress

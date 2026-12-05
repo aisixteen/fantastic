@@ -42,7 +42,7 @@ exists to catch.
 name: roster_shape                 # defaults to the file stem
 description: >                     # what this scenario is for
   ...
-requirements: [C20, C23]           # ids from _engine.REQUIREMENTS; a typo raises at load
+requirements: [C20, TSG-1]           # ids from _engine.REQUIREMENTS; a typo raises at load
                                    # SCENARIO ids only — PC-1…PC-5 run on every
                                    # config and naming one raises (see below)
 
@@ -55,7 +55,6 @@ loaders:                           # one or more static_loader agents
         - id: memory
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           callable_by: {worker: [write, read]}
     # manifest_text: "agents: [ this is : not : valid"   # verbatim bytes (malformed-yaml cases)
     # missing_manifest: true                             # nothing written — the path is not there
@@ -102,7 +101,7 @@ property the moment a second gate exists. On `static_loader`'s own
 fixture: the manifest granted `worker.can_call = {memory: [set, read]}`, the
 field was set, and the send came back `{"reason": "unauthorized", "side":
 "ingress"}` — the callee never named the caller back. The reverse case is just
-as real: an agent carrying `ingress_rule=allow_all_ingress` is still unreachable
+as real: an agent whose own record is open is still unreachable
 with no `callable_by`.
 
 So an edge is an ATTEMPT. The runner sends `send:` from `from:` to `to:` through
@@ -110,7 +109,7 @@ So an edge is an ATTEMPT. The runner sends `send:` from `from:` to `to:` through
 passes ungated, proving nothing) and asserts what the caller actually got:
 
 - `allow: true` → `reason != "unauthorized"`. Asserted as a NEGATIVE: a pass
-  returns the handler's own reply, which may itself carry an `error` (a sealed
+  returns the handler's own reply, which may itself carry an `error` (a readonly
   leg, a missing store). That is a different animal from a refusal.
 - `allow: false` → `reason == "unauthorized"`, a non-empty `hint`, and — when
   declared — `side` must match. `side` is the evidence the gate is two-sided at
@@ -195,7 +194,6 @@ against its spec in `../specs/`.
 | config | pins |
 |---|---|
 | `two_sided_gate.yaml` | TSG-1…TSG-6 — an edge is the intersection of both halves, and a denial names the half that refused |
-| `sealed_by_default.yaml` | C23, C20 — an undeclared capability errors; the io seal is not the call gate |
 | `owned_subtree_delete.yaml` | C17, C18 — a delete consumes one loader's roster and spares its neighbour; a refused one mutates nothing |
 | `lifecycle.yaml` | C14…C16 — cancel stops the work, terminal states absorb, four failure classes stay four shapes |
 | `namespacing.yaml` | C20 — a child's state belongs to its POSITION in the tree |

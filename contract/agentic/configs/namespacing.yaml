@@ -17,7 +17,6 @@ loaders:
           callable_by: {$parent: "*"}
           allow: ['.']
           root: .fantastic
-          ingress_rule: allow_all_ingress
         # Memory is plain FILES on the wing's own notes store.
         #
         # The one grant in this roster, and it is here to be INSUFFICIENT.
@@ -32,7 +31,6 @@ loaders:
           callable_by: {$parent: "*"}
           allow: ['.']
           root: notes/a
-          ingress_rule: allow_all_ingress
           can_call:
             $root: [persist_blob]
         - id: space_a
@@ -40,7 +38,6 @@ loaders:
           callable_by: {$parent: "*"}
           allow: ['.']
           root: rooms/a
-          ingress_rule: allow_all_ingress
 
   # The mirror image of wing_a, one directory over. Nothing wires the two: no
   # `can_call` names anything across the wings, so every cross-wing probe below
@@ -56,10 +53,8 @@ loaders:
           callable_by: {$parent: "*"}
           allow: ['.']
           root: notes/b
-          ingress_rule: allow_all_ingress
         - id: space_b
           handler_module: file_bridge.tools
           callable_by: {$parent: "*"}
           allow: ['.']
           root: rooms/b
-          ingress_rule: allow_all_ingress

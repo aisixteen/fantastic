@@ -11,7 +11,6 @@ loaders:
         - id: a_head
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           can_call:
             a_notes: [write, read]
             a_leaf: [list]
@@ -20,13 +19,11 @@ loaders:
           handler_module: file_bridge.tools
           allow: ['.']
           root: a_notes
-          ingress_rule: allow_all_ingress
           callable_by:
             a_head: [write, read]
         - id: a_leaf
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           callable_by:
             a_head: [list]
 
@@ -42,17 +39,14 @@ loaders:
           handler_module: file_bridge.tools
           allow: ['.']
           root: .fantastic
-          ingress_rule: allow_all_ingress
         - id: b_head
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           can_call:
             b_leaf: [list]
         - id: b_leaf
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           callable_by:
             b_head: [list]
         # The lock lives on the NEIGHBOUR so one config can hold both halves:
@@ -60,5 +54,4 @@ loaders:
         - id: b_vault
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           delete_lock: true

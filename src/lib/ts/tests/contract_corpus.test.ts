@@ -30,13 +30,13 @@
 // thin EFFECT RECORDERS shaped like the real replies (a root-keyed in-memory
 // file space; a text editor that writes THROUGH its `target_id` leg with a real,
 // gated nested send; a `slow` verb that stays in flight). They carry no policy:
-// the io seal, `readonly` and rule validation are NOT implemented, so no step
+// `readonly` and rule validation are NOT implemented, so no step
 // that asserts one runs here.
 //
 // SKIPPED BY NAME, never silently (the README's per-runtime exemption rule):
 //   (a) TREE CRUD — `create_agent` / `update_agent` / `delete_agent` belong to
 //       the host root; this kernel answers none (the C21 driver skips the same).
-//   (b) HOST IO BUNDLE POLICY — the io_bridge seal, `readonly`, what a leg's
+//   (b) HOST IO BUNDLE POLICY — `readonly`, what a leg's
 //       `root` serves: properties of bundles this kernel does not ship; a
 //       stand-in answering them would be measuring itself.
 //   (c) static_loader — the hydration verdict channels and the manifest
@@ -556,9 +556,7 @@ function match(s: Step, exp: Obj, reply: Obj, outcome: Outcome | null): void {
   }
   if ("side" in exp) {
     const got = sideOf(reply);
-    if (exp["side"] === null) {
-      if (got !== null) fail(`expected NO side (an io seal), got ${String(got)}`);
-    } else if (got !== exp["side"]) fail(`expected the ${String(exp["side"])} half to refuse, got ${String(got)}`);
+    if (got !== exp["side"]) fail(`expected the ${String(exp["side"])} half to refuse, got ${String(got)}`);
   }
   if ("reason" in exp && reply["reason"] !== exp["reason"]) fail(`expected reason ${String(exp["reason"])}, got ${String(reply["reason"])}`);
   if ("error_contains" in exp && !String(reply["error"] ?? "").includes(String(exp["error_contains"]))) {
@@ -588,7 +586,7 @@ function match(s: Step, exp: Obj, reply: Obj, outcome: Outcome | null): void {
 // ─── the exemptions — BY NAME, with the reason ─────────────────────────────
 
 const CRUD = "(a) tree CRUD is the host root's — this kernel answers no create_agent / update_agent / delete_agent (the C21 driver skips the same cases)";
-const IO = "(b) host io-bundle policy — the io_bridge seal, `readonly`, what a leg's `root` serves — this kernel ships no io legs, and a stand-in answering it would be measuring itself";
+const IO = "(b) host io-bundle policy — `readonly`, what a leg's `root` serves — this kernel ships no io legs, and a stand-in answering it would be measuring itself";
 const LOADER = "(c) static_loader — the manifest loader is a host bundle; this kernel has none, its records persist through the host loader as written";
 const dep = (n: number): string => `(d) its premise is step #${n}, which is skipped`;
 
@@ -629,27 +627,6 @@ const SKIP_STEPS: { [spec: string]: { [n: number]: { name: string; why: string }
     17: { name: "", why: dep(15) },
     18: { name: "clearing the lock the refusal named lets the same cascade through", why: CRUD },
     19: { name: "", why: CRUD },
-  },
-  sealed_by_default: {
-    2: { name: "a sealed leg refuses the same caller the same directory", why: IO },
-    3: { name: "an explicit deny_ingress refuses exactly like an absent rule", why: IO },
-    4: { name: "the process edge of the io family seals by the same default", why: IO },
-    7: { name: "the seal refuses the OPERATOR, because it gates the edge not the caller", why: IO },
-    8: { name: "and a write over the same sealed edge is refused the same way", why: IO },
-    9: { name: "the refusal was not a quiet no-op — the byte never reached the disk", why: dep(8) },
-    10: { name: "an explicit deny_ingress is the SAME seal, said out loud", why: IO },
-    11: { name: "an OPEN leg answers that same operator — the seal is the only difference", why: IO },
-    12: { name: "a readonly leg READS", why: IO },
-    13: { name: "and refuses to write, without the call gate being involved at all", why: IO },
-    14: { name: "which the disk confirms", why: dep(13) },
-    15: { name: "a file written through one leg is invisible to a leg rooted elsewhere", why: IO },
-    16: { name: "the vault leg sees its own file", why: IO },
-    17: { name: "and the data leg cannot — different roots, no shared view", why: IO },
-    18: { name: "a sealed leg still DESCRIBES itself — reflect is how you learn to open it", why: IO },
-    19: { name: "opening the seal takes an OPERATOR write, and the same call then lands", why: CRUD },
-    20: { name: "", why: dep(19) },
-    21: { name: "a near-miss rule name is refused AT THE WRITE, leaving the leg as it was", why: CRUD },
-    22: { name: "so the leg it named is still sealed", why: IO },
   },
 };
 
@@ -962,7 +939,7 @@ const EXPECTED = {
   // C18: only its PRECONDITIONS run here (the roster is live, the neighbour's
   // edge works) — the cascade itself is `delete_agent`, which this kernel lacks.
   partial: ["PC-4", "C15", "C18", "C20", "TSG-6"],
-  notApplicable: ["PC-5", "C17", "C23", "EXS-1", "EXS-2", "EXS-3", "EXS-4", "EXS-5", "CRED-1", "CRED-2", "CRED-3", "CRED-4", "CRED-5"],
+  notApplicable: ["PC-5", "C17", "EXS-1", "EXS-2", "EXS-3", "EXS-4", "EXS-5", "CRED-1", "CRED-2", "CRED-3", "CRED-4", "CRED-5"],
   // Registry rows whose evidence is NOT in the data corpus: the registry itself
   // points at host test files (C1, C12, C24) or at conformance/cases.json (C21, which
   // `c21_conformance.test.ts` replays against this kernel).
