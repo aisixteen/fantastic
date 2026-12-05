@@ -33,6 +33,8 @@ use crate::ui::tree::{self, TreeRow};
 /// Where keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
+    /// The kernel list beside the agent list (`ui/kernels.rs`).
+    Kernels,
     Tree,
     Panel,
     Composer,
@@ -82,6 +84,8 @@ pub struct App {
     pub collapsed: HashSet<AgentId>,
     pub trows: Vec<TreeRow>,
     pub sel: usize,
+    /// The kernel list's highlighted row.
+    pub ksel: usize,
     pub filter: Option<String>,
     pub filtering: bool,
 
@@ -169,6 +173,7 @@ impl App {
             collapsed: HashSet::new(),
             trows: Vec::new(),
             sel: 0,
+            ksel: 0,
             filter: None,
             filtering: false,
             store: Store::default(),
@@ -263,6 +268,15 @@ impl App {
     /// Select agent `agent` (a filter that hides it is dropped, a collapsed
     /// ancestor opened) with its composer focused — a just-made AI agent.
     fn goto(&mut self, agent: AgentId) {
+        if self.reveal(&agent) {
+            self.focus = Focus::Composer;
+        }
+    }
+
+    /// Select agent `agent` in the tree: a filter that hides it is dropped, a collapsed
+    /// ancestor opened. False (and said) when it is not in the tree.
+    fn reveal(&mut self, agent: &AgentId) -> bool {
+        let agent = agent.clone();
         if !self.trows.iter().any(|r| r.id == agent) {
             self.filter = None;
             self.filtering = false;
@@ -275,13 +289,13 @@ impl App {
         }
         let Some(i) = self.trows.iter().position(|r| r.id == agent) else {
             self.note(format!("{agent} is not in the tree yet."));
-            return;
+            return false;
         };
         self.sel = i;
         let kind = self.trows[i].kind;
         self.select(agent, kind);
-        self.focus = Focus::Composer;
         self.dirty = true;
+        true
     }
 
     /// Open the screen on a recipe. `web`: the `web` host. `ai`: the first ai
@@ -326,12 +340,45 @@ impl App {
             .collect()
     }
 
-    /// The sidebar's width for its current view.
+    /// The left pane: the tree's sidebar agent's children it draws (`ui/sidebar.rs`), in order.
+    pub fn side_parts(&self) -> Vec<crate::ui::sidebar::Part> {
+        crate::ui::sidebar::parts(self.tree.as_ref())
+    }
+
+    /// The width of one part of the left pane: the kernel list's column, or the agent list in
+    /// its current view.
+    pub fn part_w(&self, p: &crate::ui::sidebar::Part) -> u16 {
+        match p {
+            crate::ui::sidebar::Part::Kernels(_) => crate::ui::kernels::KERNELS_W,
+            crate::ui::sidebar::Part::Agents(_) if self.side == crate::ui::side::SideView::Rail => crate::ui::side::RAIL_W,
+            crate::ui::sidebar::Part::Agents(_) => TREE_W,
+        }
+    }
+
+    /// The left pane's width: its parts side by side (none: no pane).
     pub fn side_w(&self) -> u16 {
-        if self.side == crate::ui::side::SideView::Rail {
-            crate::ui::side::RAIL_W
-        } else {
-            TREE_W
+        self.side_parts().iter().map(|p| self.part_w(p)).sum()
+    }
+
+    /// The kernel list the left pane draws, if it draws one.
+    pub fn kernels_id(&self) -> Option<AgentId> {
+        self.side_parts().into_iter().find_map(|p| match p {
+            crate::ui::sidebar::Part::Kernels(id) => Some(id),
+            crate::ui::sidebar::Part::Agents(_) => None,
+        })
+    }
+
+    /// The kernel list's rows: its agent's last `reflect` (none read yet: none).
+    pub fn kernel_rows(&self) -> Vec<crate::ui::kernels::KernelRow> {
+        crate::ui::kernels::rows(self.kernels_id().and_then(|id| self.reflects.get(&id)))
+    }
+
+    /// Enter on a kernel: the kernel list agent's own panel opens on the right — the list with
+    /// each kernel's guid and how it is connected. Switching to a kernel waits for #763.
+    pub fn open_kernels(&mut self) {
+        let Some(id) = self.kernels_id() else { return };
+        if self.reveal(&id) {
+            self.focus = Focus::Panel;
         }
     }
 
@@ -706,6 +753,11 @@ impl App {
                 self.last_rows.remove(&agent);
                 self.last_ps = None;
             }
+            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+                && self.kernels_id().as_ref() == Some(&agent) =>
+            {
+                self.reflect_asked.remove(&agent);
+            }
             LinkEv::AgentEvent { agent, payload } => {
                 // STREAMING IS FOR THE HUMAN (owner, 2026-10-04): an AI's parts are
                 // drawn only when they answer THIS client; a message between
@@ -1037,6 +1089,14 @@ impl App {
             if !self.reflect_asked.contains(&a) {
                 self.reflect_asked.insert(a.clone());
                 cmds.push(Cmd::Reflect { agent: a.clone() });
+            }
+        }
+
+        // the kernel list the left pane draws: read once, and again when it says a kernel came
+        // or went (`on_link`)
+        if let Some(k) = self.kernels_id() {
+            if self.reflect_asked.insert(k.clone()) {
+                cmds.push(Cmd::Reflect { agent: k });
             }
         }
 

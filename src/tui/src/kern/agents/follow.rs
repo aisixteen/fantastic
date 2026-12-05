@@ -3,15 +3,14 @@
 //! its tree shows changed on ITS OWN inbox. Its view watches only it: one publisher, many
 //! view-models.
 //!
-//! What it publishes (each `{type, …}` on the sidebar's id):
-//! - `tree_changed {}` — an agent was created, deleted or updated (`update_agent`), or a
-//!   kernel connected or left (a leg's `peer_connected` / `socket_closed`, a bridge's
-//!   `bridge_up` / `bridge_down`);
+//! What it publishes (each `{type, …}` on the agent list's id):
+//! - `tree_changed {}` — an agent was created, deleted or updated (`update_agent`) (a
+//!   kernel that connected or left is the `kernels` agent's, `kern/kernels`);
 //! - `status_changed {agent, phase}` — a chat's call moved (its own `status` event). The
-//!   sidebar keeps each chat's LAST phase — a call's end (`done`, `failed`, `stalled`,
+//!   agent list keeps each chat's LAST phase — a call's end (`done`, `failed`, `stalled`,
 //!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it;
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
-//!   it does now (its own `line_summary_changed {text, ts}`, #709). The sidebar keeps each
+//!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
 //!   chat's latest line;
 //! - `inquiries_changed {open}` — a question to the person (`user`) opened or closed;
 //!   `open` is how many are open now;
@@ -20,7 +19,7 @@
 //!   the process's own log in the files root is written on every call.
 //!
 //! The tap reads only events the kernel publishes: a copy of a call made to an agent is a
-//! `send`, never an `emit`, so none of the sidebar's (or its view's) own reads come back.
+//! `send`, never an `emit`, so none of the agent list's (or its view's) own reads come back.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -28,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use fantastic_kernel::{AgentId, Kernel, SubscriberToken};
 use serde_json::{json, Value};
 
-/// The event types the sidebar publishes on its own inbox.
+/// The event types the agent list publishes on its own inbox.
 pub const TREE_CHANGED: &str = "tree_changed";
 pub const STATUS_CHANGED: &str = "status_changed";
 pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai_core::line_summary::EVENT;
@@ -50,9 +49,8 @@ pub enum Change {
     File { path: String, change: &'static str },
 }
 
-/// The events of other agents that change the tree: a record edited through `update_agent`,
-/// a kernel that connected or left.
-const TREE_EMITS: [&str; 5] = ["agent_updated", "peer_connected", "socket_closed", "bridge_up", "bridge_down"];
+/// The event of another agent that changes the tree: a record edited through `update_agent`.
+const TREE_EMITS: [&str; 1] = ["agent_updated"];
 
 /// One state-stream event → the change it is to the tree. An `emit` mirrored to a watcher is
 /// published again under the WATCHER's id: each rule names whose event it takes (a chat's own
@@ -97,7 +95,7 @@ pub fn change_of(ev: &Value) -> Option<Change> {
     }
 }
 
-/// Each sidebar's tap on this kernel, the last phase of each chat it has seen moving
+/// Each agent list's tap on this kernel, the last phase of each chat it has seen moving
 /// (a chat that never moved, or went `idle`, has none), and each chat's latest line.
 #[derive(Default)]
 pub struct Follow {
@@ -107,10 +105,10 @@ pub struct Follow {
 }
 
 fn follow(kernel: &Kernel) -> Arc<Follow> {
-    kernel.extension::<Follow>("sidebar.follow")
+    kernel.extension::<Follow>("agents.follow")
 }
 
-/// The phases sidebar `me` holds now: `{chat: phase}`, each chat's last phase.
+/// The phases agent list `me` holds now: `{chat: phase}`, each chat's last phase.
 #[must_use]
 pub fn phases(kernel: &Kernel, me: &AgentId) -> Value {
     let f = follow(kernel);
@@ -118,7 +116,7 @@ pub fn phases(kernel: &Kernel, me: &AgentId) -> Value {
     json!(all.get(me.as_str()).cloned().unwrap_or_default())
 }
 
-/// The lines sidebar `me` holds now: `{chat: {text, ts}}`, each chat's latest.
+/// The lines agent list `me` holds now: `{chat: {text, ts}}`, each chat's latest.
 #[must_use]
 pub fn lines(kernel: &Kernel, me: &AgentId) -> Value {
     let f = follow(kernel);
@@ -147,7 +145,7 @@ pub fn open_questions(kernel: &Arc<Kernel>) -> u64 {
         .unwrap_or(0)
 }
 
-/// Start following the kernel for sidebar `me`; a second call is a no-op.
+/// Start following the kernel for agent list `me`; a second call is a no-op.
 pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
     let f = follow(kernel);
     let mut taps = f.taps.lock().expect("taps poisoned");
@@ -187,7 +185,7 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
     taps.insert(me_key, token);
 }
 
-/// Stop following (the sidebar is deleted, or the kernel stops).
+/// Stop following (the agent list is deleted, or the kernel stops).
 pub fn stop(kernel: &Arc<Kernel>, me: &AgentId) {
     let f = follow(kernel);
     if let Some(token) = f.taps.lock().expect("taps poisoned").remove(me.as_str()) {
@@ -211,9 +209,9 @@ mod tests {
         assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "removed"})), Some(Change::Tree));
         assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "updated", "changed": ["next_id"]})), None, "a record write by the kernel is no tree change");
         assert_eq!(change_of(&emit("kernel", json!({"type": "agent_updated", "id": "c1"}))), Some(Change::Tree));
-        assert_eq!(change_of(&emit("web", json!({"type": "peer_connected", "guid": "g"}))), Some(Change::Tree));
-        assert_eq!(change_of(&emit("web", json!({"type": "socket_closed", "client_id": "x"}))), Some(Change::Tree));
-        assert_eq!(change_of(&emit("b", json!({"type": "bridge_down"}))), Some(Change::Tree));
+        for ty in crate::kern::kernels::follow::KERNEL_EMITS {
+            assert_eq!(change_of(&emit("web", json!({"type": ty, "guid": "g"}))), None, "{ty}: the kernels agent's");
+        }
         assert_eq!(
             change_of(&emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"}))),
             Some(Change::Status { agent: "c1".into(), phase: "thinking".into() })
@@ -278,9 +276,9 @@ mod tests {
         // the log the process writes on every call, in place
         assert_eq!(change_of(&emit("files", json!({"type": "changed", "path": "team.log", "kind": "modified"}))), None);
         assert_eq!(change_of(&emit("w", json!({"type": "changed", "path": "a", "kind": "added"}))), None, "another bridge's");
-        // the sidebar's own publications
+        // the agent list's own publications
         for t in [TREE_CHANGED, STATUS_CHANGED, INQUIRIES_CHANGED, FILES_CHANGED, LINE_SUMMARY_CHANGED] {
-            assert_eq!(change_of(&emit("sidebar", json!({"type": t, "agent": "c1", "phase": "x", "text": "x", "ts": 1.0}))), None, "{t}");
+            assert_eq!(change_of(&emit("agents", json!({"type": t, "agent": "c1", "phase": "x", "text": "x", "ts": 1.0}))), None, "{t}");
         }
     }
 }

@@ -259,7 +259,7 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         lvl1.sort();
-        assert_eq!(lvl1, vec!["kernel_memory", USER]);
+        assert_eq!(lvl1, vec!["kernel_memory", "sidebar", USER]);
 
         // Under `user`: exactly these, NESTED under it, which is what makes them
         // its children — the kernel reads the parent off the directory.
@@ -326,6 +326,9 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
+            ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
+            ("kernels", Some("sidebar"), none.clone()),
+            ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
             (USER, None, json!({"credentials": {"call": ["get"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
@@ -385,14 +388,6 @@ mod tests {
             .map(|(id, parent, can)| (id.to_string(), (parent.map(str::to_string), can)))
             .collect();
         assert_eq!(tree(&p), want);
-        let _ = std::fs::remove_dir_all(&p.work);
-    }
-
-    #[test]
-    fn the_sidebar_is_not_in_the_tree() {
-        let p = sandbox("sidebar");
-        write_all(&p).unwrap();
-        assert!(!tree(&p).contains_key("sidebar"), "its bundle stays; no agent of it is seeded");
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

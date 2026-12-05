@@ -1,4 +1,5 @@
-//! THE FRAME. The tree takes the left column, full height; the right column is
+//! THE FRAME. The sidebar takes the left column, full height — its parts side by side, the
+//! kernel list and the agent tree (`ui/sidebar.rs`); the right column is
 //! the selected agent's own UI, the in-app terminal under it when open, and the
 //! composer at its bottom. One statusline across the whole width under both.
 //!
@@ -37,6 +38,10 @@ fn term_h(body: u16) -> u16 {
 /// so moving the focus never reflows content. The fields are the CONTENT rects,
 /// inside the borders; `*_box` are the borders.
 pub struct Areas {
+    /// The kernel list's column; empty when the sidebar draws none.
+    pub kernels_box: Rect,
+    pub kernels: Rect,
+    /// The agent list; empty when the sidebar draws none.
     pub tree_box: Rect,
     pub tree: Rect,
     pub page_box: Rect,
@@ -69,16 +74,24 @@ pub fn areas(app: &App, area: Rect) -> Areas {
             Constraint::Length(STATUS_H),
         ])
         .split(area);
-    // THE TREE TAKES THE LEFT COLUMN, full height; the right column stacks the
-    // page, the in-app terminal and the composer — a coding-CLI layout.
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(app.side_w()), Constraint::Min(20)])
-        .split(rows[1]);
+    // THE SIDEBAR TAKES THE LEFT COLUMN, full height, its parts side by side in its
+    // children's order; the right column stacks the page, the in-app terminal and the
+    // composer — a coding-CLI layout.
+    let parts = app.side_parts();
+    let mut cols: Vec<Constraint> = parts.iter().map(|p| Constraint::Length(app.part_w(p))).collect();
+    cols.push(Constraint::Min(20));
+    let body = Layout::default().direction(Direction::Horizontal).constraints(cols).split(rows[1]);
+    let (mut kernels_box, mut tree_box) = (Rect::default(), Rect::default());
+    for (p, r) in parts.iter().zip(body.iter()) {
+        match p {
+            crate::ui::sidebar::Part::Kernels(_) => kernels_box = *r,
+            crate::ui::sidebar::Part::Agents(_) => tree_box = *r,
+        }
+    }
     let right = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(COMPOSER_H + 2)])
-        .split(body[1]);
+        .split(body[parts.len()]);
     let mut page_box = right[0];
     let mut term = None;
     let below = app.term_open() && app.selected().map(String::as_str) != Some(TERM_ID);
@@ -89,8 +102,10 @@ pub fn areas(app: &App, area: Rect) -> Areas {
         term = Some((tbox, inner(tbox)));
     }
     Areas {
-        tree_box: body[0],
-        tree: inner(body[0]),
+        kernels_box,
+        kernels: inner(kernels_box),
+        tree_box,
+        tree: inner(tree_box),
         page_box,
         page: inner(page_box),
         term,
@@ -103,6 +118,7 @@ pub fn areas(app: &App, area: Rect) -> Areas {
 /// Which region a screen cell falls in, for a mouse click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
+    Kernels,
     Tree,
     Page,
     Term,
@@ -112,7 +128,9 @@ pub enum Hit {
 
 pub fn hit(a: &Areas, x: u16, y: u16) -> Hit {
     let inside = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
-    if inside(a.tree_box) {
+    if inside(a.kernels_box) {
+        Hit::Kernels
+    } else if inside(a.tree_box) {
         Hit::Tree
     } else if a.term.is_some_and(|(b, _)| inside(b)) {
         Hit::Term
@@ -200,7 +218,15 @@ pub fn draw(f: &mut Frame, app: &App) {
 
     let a = areas(app, area);
     let page_is_term = app.selected().map(String::as_str) == Some(TERM_ID);
-    frame_box(f, a.tree_box, app.focus == Focus::Tree, None);
+    if a.kernels_box.width > 0 {
+        frame_box(f, a.kernels_box, app.focus == Focus::Kernels, None);
+        let rows = app.kernel_rows();
+        let sel = app.ksel.min(rows.len().saturating_sub(1));
+        crate::ui::kernels::render(f.buffer_mut(), a.kernels, &rows, sel, app.focus == Focus::Kernels);
+    }
+    if a.tree_box.width > 0 {
+        frame_box(f, a.tree_box, app.focus == Focus::Tree, None);
+    }
     frame_box(
         f,
         a.page_box,
@@ -209,6 +235,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     );
     frame_box(f, a.composer_box, app.focus == Focus::Composer, None);
 
+    if a.tree_box.width > 0 {
     crate::ui::tree::render(
         f,
         a.tree,
@@ -223,6 +250,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         app.side,
         app.system_folded,
     );
+    }
 
     // The right pane IS the selected agent's UI. Taken out of the map so the
     // panel can borrow the app for its context.
@@ -478,13 +506,57 @@ fn help(f: &mut Frame, area: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::kern::model::TreeNode;
+
+    fn node(id: &str, hm: Option<&str>, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode { id: id.into(), parent_id: None, handler_module: hm.map(str::to_string), display_name: None, description: None, children }
+    }
+
+    /// The stock tree's shape for the left pane: the root, its sidebar with the kernel list
+    /// and the agent list, and a user agent beside it.
+    pub(crate) fn seeded() -> TreeNode {
+        node("kernel", Some("kernel_state.tools"), vec![
+            node("sidebar", Some(crate::kern::sidebar::HANDLER_MODULE), vec![
+                node("kernels", Some(crate::kern::kernels::HANDLER_MODULE), vec![]),
+                node("agents", Some(crate::kern::agents::HANDLER_MODULE), vec![]),
+            ]),
+            node("user", Some("user.tools"), vec![]),
+        ])
+    }
+
+    /// An app whose tree is [`seeded`].
+    pub(crate) fn app() -> App {
+        let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        app.tree = Some(seeded());
+        app
+    }
+
+    #[test]
+    fn the_sidebar_draws_its_kernel_list_beside_its_agent_list_and_no_sidebar_draws_no_pane() {
+        let mut app = app();
+        let a = areas(&app, Rect::new(0, 0, 120, 40));
+        assert_eq!((a.kernels_box.x, a.kernels_box.width), (0, crate::ui::kernels::KERNELS_W));
+        assert_eq!((a.tree_box.x, a.tree_box.width), (crate::ui::kernels::KERNELS_W, crate::ui::layout::TREE_W), "the agent list beside it");
+        assert_eq!(a.page_box.x, crate::ui::kernels::KERNELS_W + crate::ui::layout::TREE_W);
+        assert_eq!(hit(&a, a.kernels_box.x + 2, a.kernels_box.y + 2), Hit::Kernels);
+        // the agent list alone
+        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(crate::kern::sidebar::HANDLER_MODULE), vec![node("agents", Some(crate::kern::agents::HANDLER_MODULE), vec![])])]));
+        let a = areas(&app, Rect::new(0, 0, 120, 40));
+        assert_eq!((a.kernels_box.width, a.tree_box.x), (0, 0), "no kernel list: the agent list takes its place");
+        // no sidebar
+        app.tree = Some(node("kernel", None, vec![node("user", Some("user.tools"), vec![])]));
+        let a = areas(&app, Rect::new(0, 0, 120, 40));
+        assert_eq!((a.kernels_box.width, a.tree_box.width, a.page_box.x), (0, 0, 0), "no left pane");
+        assert_eq!(hit(&a, 1, 3), Hit::Page);
+    }
 
     #[test]
     fn every_panel_is_boxed_and_a_click_names_the_panel_under_it() {
-        let app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        let app = app();
         let a = areas(&app, Rect::new(0, 0, 120, 40));
+        assert_eq!(a.kernels, inner(a.kernels_box), "content sits inside its border");
         assert_eq!(a.tree, inner(a.tree_box), "content sits inside its border");
         assert_eq!(a.page, inner(a.page_box));
         assert_eq!(a.composer, inner(a.composer_box));
@@ -497,16 +569,16 @@ mod tests {
     #[test]
     fn the_focused_panels_border_wears_the_accent_and_the_rest_do_not() {
         use ratatui::backend::TestBackend;
-        let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        let mut app = app();
         let area = Rect::new(0, 0, 100, 30);
         let mut t = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
-        for (focus, want) in [(Focus::Tree, 0), (Focus::Panel, 1), (Focus::Composer, 2)] {
+        for (focus, want) in [(Focus::Kernels, 0), (Focus::Tree, 1), (Focus::Panel, 2), (Focus::Composer, 3)] {
             app.focus = focus;
             layout(&mut app, area, true);
             let buf = t.draw(|f| draw(f, &app)).unwrap().buffer.clone();
             let a = areas(&app, area);
             let corner = |r: Rect| buf.cell((r.x, r.y)).unwrap().fg;
-            let boxes = [a.tree_box, a.page_box, a.composer_box];
+            let boxes = [a.kernels_box, a.tree_box, a.page_box, a.composer_box];
             for (i, b) in boxes.iter().enumerate() {
                 let fg = corner(*b);
                 if i == want {

@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-// THE SIDEBAR VIEW'S PURE DATA SHAPING (reflect tree -> rows, the chat set, state, waiting rows,
-// file rows). The view (`src/tui/src/kern/sidebar_view.html`) keeps it in one `// pure` script
+// THE AGENT LIST VIEW'S PURE DATA SHAPING (reflect tree -> rows, the chat set, state, waiting rows,
+// file rows). The view (`src/tui/src/kern/agents_view.html`) keeps it in one `// pure` script
 // block: it is read here and run in a bare vm context, no DOM.
 
-const HTML = fileURLToPath(new URL("../../../src/kern/sidebar_view.html", import.meta.url));
+const HTML = fileURLToPath(new URL("../../../src/kern/agents_view.html", import.meta.url));
 const src = readFileSync(HTML, "utf8");
 const from = src.indexOf("// pure\n");
 const to = src.indexOf("// end pure");
@@ -16,7 +16,6 @@ assert.ok(from >= 0 && to > from, "the view marks its pure block");
 
 type Obj = Record<string, unknown>;
 interface Pure {
-  kernelStrip(root: Obj, peers: Obj[], waiting?: number): Obj[];
   askAges(inq: Obj[], now: number): Record<string, string>;
   toolRows(root: Obj, chats: Record<string, boolean>): Obj[];
   pinRows(root: Obj, chats: Record<string, boolean>, folded: Record<string, boolean>, status: Record<string, string>, asks: Record<string, boolean>, files: Obj, project: string, opts?: Obj): Obj[];
@@ -38,7 +37,7 @@ interface Pure {
   fileRows(lists: Record<string, Obj[]>, open: Record<string, boolean>, path: string, depth: number): Obj[];
 }
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { askAges, toolRows, pinRows, projectName, kernelStrip, chatSet, stateOf, outlineOf, treeRows, filterRows, keptState, restoredState, wantedWatches, changedDirs, heardOf, withPhase, askers, waitingRows, sortedListing, fileRows };`, ctx);
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { askAges, toolRows, pinRows, projectName, chatSet, stateOf, outlineOf, treeRows, filterRows, keptState, restoredState, wantedWatches, changedDirs, heardOf, withPhase, askers, waitingRows, sortedListing, fileRows };`, ctx);
 const raw = (ctx as unknown as { api: Pure }).api;
 // the vm's objects are of another realm: compare them as plain JSON
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -53,20 +52,6 @@ const tree = {
     { id: "chat1", display_name: "chat1", handler_module: "ai_chat.tools", children: [] },
   ],
 };
-
-test("the kernel strip: this kernel first and highlighted, then each peer by short guid", () => {
-  const rows = plain(raw.kernelStrip({ id: "kernel_state", display_name: "demo", guid: "abcdef123456" }, [{ guid: "99aabbccdd", via: "ws" }, { guid: "" }, {} as Obj]));
-  assert.equal(rows.length, 2);
-  assert.deepEqual([rows[0]!["here"], rows[0]!["mark"], rows[0]!["name"]], [true, "de", "demo"]);
-  assert.deepEqual([rows[1]!["here"], rows[1]!["mark"], rows[1]!["name"], rows[1]!["guid"]], [false, "99", "99aabb", "99aabbccdd"]);
-  assert.equal(plain(raw.kernelStrip({ id: "k", display_name: "launch-week", guid: "ab" }, []))[0]!["mark"], "lw", "a name of several words: its initials");
-  assert.equal(rows[0]!["waiting"], 0, "no badge without a question");
-});
-
-test("the current kernel carries the number of questions waiting in it", () => {
-  const rows = plain(raw.kernelStrip({ id: "k", display_name: "demo", guid: "abcdef" }, [{ guid: "99aabbccdd" }], 3));
-  assert.deepEqual(rows.map((r) => r["waiting"]), [3, undefined], "a peer has no source for it, so no badge");
-});
 
 test("a folded branch counts the questions below it; an asking row carries its age", () => {
   const t = { id: "r", display_name: "r", children: [{ id: "a", display_name: "a", children: [{ id: "b", display_name: "b", children: [] }, { id: "c", display_name: "c", children: [] }] }] };

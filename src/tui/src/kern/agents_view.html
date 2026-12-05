@@ -11,13 +11,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 :root[data-host-head] .head{display:none}
 :root[data-host-head] .split{border-top:0}
 .split{flex:1 1 0;min-height:0;display:flex;border-top:1px solid var(--fc-color-line-button)}
-.rail{flex:0 0 64px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 0;border-right:1px solid var(--fc-color-line-button);overflow-y:auto;scrollbar-width:none}
-.k{display:flex;flex-direction:column;align-items:center;gap:4px;width:58px;padding:6px 0 5px;border-radius:var(--fc-radius-card)}
-.k .mark{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:var(--fc-radius-card);font:600 11px/1 var(--fc-font-family-mono);text-transform:uppercase;background:var(--fc-color-surface-well);color:var(--fc-color-text-muted)}
-.k .kb{position:absolute;top:-5px;right:-5px;display:grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:var(--fc-radius-pill);font:700 10px/1 var(--fc-font-family-sans);background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on);box-shadow:0 0 0 2px var(--fc-color-surface-raised)}
-.k.here .mark{background:var(--fc-color-accent-base);color:var(--fc-color-accent-on)}
-.k .nm{max-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--fc-color-text-muted)}
-.k.here .nm{color:var(--fc-color-text-primary);font-weight:600}
 .agents{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:12px 8px 8px;gap:14px}
 .wait{flex:none;display:flex;flex-direction:column;gap:2px;padding:8px 4px 4px;border-radius:var(--fc-radius-panel);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .wait[hidden]{display:none}
@@ -117,10 +110,6 @@ body{position:relative}
 .head{height:56px;padding:0 128px 0 16px}
 .head h1{font:600 18px/1.3 var(--fc-font-family-sans);letter-spacing:-.01em;text-transform:none}
 .split{flex-direction:column}
-.rail{position:absolute;top:6px;right:12px;max-width:110px;flex-direction:row;justify-content:flex-end;gap:6px;padding:0;border-right:0;overflow-x:auto;overflow-y:hidden}
-.k{flex:none;width:auto;min-height:44px;padding:4px;border-radius:var(--fc-radius-panel);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
-.k .nm{display:none}
-.k .mark{width:30px;height:30px}
 .agents{padding:12px 12px 0;gap:12px}
 .wait{border-radius:12px}
 .w{min-height:46px;gap:10px}
@@ -143,7 +132,6 @@ body{position:relative}
 </style>
 <header class="head"><h1 id="ttl">Agents</h1></header>
 <div class="split">
-<nav class="rail" id="strip" aria-label="Kernels"></nav>
 <nav class="agents" aria-label="Agents">
 <section class="wait" id="wait" aria-label="Waiting for you" hidden></section>
 <div class="tools">
@@ -162,25 +150,7 @@ var FILES_ID = "files";
 var ROOT = ".";
 var IGNORED = [".git", "node_modules", "target", "dist", "__pycache__"];
 function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
-function shortGuid(g) { return String(g == null ? "" : g).slice(0, 6); }
-function markOf(name) {
-  var words = String(name == null ? "" : name).split(/[^A-Za-z0-9]+/).filter(function (w) { return w !== ""; });
-  if (words.length > 1) return words[0].charAt(0) + words[1].charAt(0);
-  return (words[0] || "").slice(0, 2) || "?";
-}
 function parentOf(p) { var i = String(p).lastIndexOf("/"); return i < 0 ? ROOT : String(p).slice(0, i); }
-// the kernel strip: this kernel first (highlighted), then each connected peer row {guid, via}
-function kernelStrip(root, peers, waiting) {
-  var here = { key: "here", guid: String(root && root.guid || ""), name: String(root && (root.display_name || root.id) || "this kernel"), here: true, waiting: waiting > 0 ? waiting : 0 };
-  here.mark = markOf(here.name);
-  var rows = [here];
-  (Array.isArray(peers) ? peers : []).forEach(function (p) {
-    if (!p || typeof p.guid !== "string" || p.guid === "") return;
-    var n = shortGuid(p.guid);
-    rows.push({ key: p.guid, guid: p.guid, name: n, mark: markOf(n), here: false });
-  });
-  return rows;
-}
 // the ids a handler_modules reply lists (tree: "ids" is a flat list of ids)
 function chatSet(reply) {
   var out = {};
@@ -479,18 +449,6 @@ function keep() { post({ type: "state", state: keptState(st) }); }
 function select(id) { if (id) { st.selected = id; st.selPath = ""; post({ type: "select", id: id }); paint(); } }
 function selectPath(path) { st.selPath = path; st.selected = ""; post({ type: "select_file", path: path }); paint(); }
 
-function paintStrip() {
-  var host = $("strip"); host.textContent = "";
-  kernelStrip(st.root, st.root && st.root.peers, st.inq.length).forEach(function (k) {
-    var b = el("button", "k hov" + (k.here ? " here" : ""));
-    b.type = "button"; b.setAttribute("aria-label", k.here ? k.name + (k.waiting ? ", " + k.waiting + " waiting for you" : "") : "Kernel " + k.name);
-    var mk = el("span", "mark", k.mark);
-    if (k.waiting) mk.appendChild(el("span", "kb", String(k.waiting)));
-    b.appendChild(mk); b.appendChild(el("span", "nm", k.name));
-    if (!k.here) b.addEventListener("click", function () { post({ type: "select_kernel", guid: k.guid }); });
-    host.appendChild(b);
-  });
-}
 function nameMap(n, out) { if (n && typeof n.id === "string") { out[n.id] = String(n.display_name || n.id); (n.children || []).forEach(function (k) { nameMap(k, out); }); } return out; }
 function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
 function paintHead() {
@@ -696,12 +654,11 @@ function heard(ev) {
 function readDue() {
   reading = true;
   var d = due; due = { tree: false, inquiries: false, dirs: {} };
-  Promise.all([d.tree ? refreshTree() : null, d.inquiries ? readInquiries() : null].concat(Object.keys(d.dirs).map(readDir))).then(paintAll, paintAll).then(function () {
+  Promise.all([d.tree ? refreshTree() : null, d.inquiries ? readInquiries() : null].concat(Object.keys(d.dirs).map(readDir))).then(paint, paint).then(function () {
     reading = false;
     if (due.tree || due.inquiries || Object.keys(due.dirs).length) readDue();
   });
 }
-function paintAll() { paintStrip(); paint(); }
 // THE CLOCK: the ages ("12m") and which lines are still recent, drawn again from what the view
 // holds; it reads nothing
 function clock() { paintWait(); paintTree(); paintPins(); }
@@ -718,6 +675,6 @@ $("filter").addEventListener("input", function () { st.filter = $("filter").valu
 post({ type: "ready" });
 paint();
 fantastic.watch(ME, heard);
-Promise.all([refreshTree(), readPhases(), readInquiries()]).then(paintAll, paintAll);
+Promise.all([refreshTree(), readPhases(), readInquiries()]).then(paint, paint);
 setInterval(clock, 60000);
 </script>

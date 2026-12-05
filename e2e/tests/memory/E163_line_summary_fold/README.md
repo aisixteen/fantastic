@@ -5,9 +5,9 @@ Free, Rust lane: no model. A scripted vLLM mock (`e2e/src/fixtures/mocks.rs`) pl
 (`context_strategy: fold`) over a 6000 token window; it completes through a `vllm_backend`
 provider on the mock, which reports a prompt size near the chat's own estimate so the window
 calibrates as on a real server. The chat's events are watched over the ws face. The rig is
-`e2e/src/fixtures/line_fold.rs`, shared with E164. (The sidebar agent that passes the line on with
+`e2e/src/fixtures/line_fold.rs`, shared with E164. (The agent list (`agents`) that passes the line on with
 the tree state is in the `fantastic` product, not the packaged kernel host: its units cover it,
-`src/tui/src/kern/sidebar.rs`.)
+`src/tui/src/kern/agents.rs`.)
 
 - L1: each answer writes `{"name":"line_summary","arguments":{"text":"LINE-…-k"}}`: the chat
   publishes `line_summary_changed {text, ts}` once per line, in order; its `reflect` returns the

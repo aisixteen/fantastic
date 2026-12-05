@@ -25,6 +25,9 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let rows: Vec<(&str, Option<&str>, Value)> = vec![
         (DEFAULT_ROOT_ID, None, none.clone()),
         ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
+        ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
+        ("kernels", Some("sidebar"), none.clone()),
+        ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
         ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),

@@ -1,0 +1,206 @@
+//! THE KERNEL LIST's agent (`kernels`, #871): this kernel first, then each kernel connected to it
+//! (the kernel's peers, `<guid>|<agent>` addressable) — one of the sidebar's two children
+//! (`kernels` | `agents`), drawn on the web by the html view its `reflect` returns (compiled in,
+//! no record field) and in the TUI by the renderer for its `handler_module` (`ui/kernels.rs`).
+//! THE AGENT IS THE MODEL: its `reflect` carries the list; from its `boot` it publishes
+//! `tree_changed` on its own inbox when a kernel came or went ([`follow`]), and its views read
+//! the list again on it. Seeded under `sidebar` by `blueprint.yaml`.
+//!
+//! A page tab says `hello` with its identity's guid like a kernel does (its in-tab kernel answers
+//! `<guid>|kernel`), so it is listed as one until the page stops being a kernel (#842). Selecting
+//! a kernel to switch to it waits for the peer lines (#763).
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
+use fantastic_kernel::{AgentId, Kernel};
+use serde_json::{json, Value};
+
+/// The `handler_module` this bundle answers to.
+pub const HANDLER_MODULE: &str = "kernels.tools";
+
+pub mod follow;
+pub mod record;
+pub mod verbs;
+
+/// What the bundle is for: its one short man text; how to call it is rendered from its
+/// declared verbs (`docs`, `reflect`).
+const MAN: &str = "The kernel list: this kernel first, then each kernel connected to it ({guid, via}), as `kernels` in its reflect and the html view its `reflect` returns. It follows the kernel and publishes tree_changed on its own inbox when a kernel came or went.";
+
+const VIEW: &str = include_str!("kernels_view.html");
+
+/// What the view calls: its OWN agent, its `reflect` (the list) and its events (`watch`).
+fn calls(id: &str) -> Value {
+    json!({ id: ["reflect", "watch"] })
+}
+
+/// The list: this kernel `{guid, name, here: true}` (its root's guid and name), then each
+/// connected kernel `{guid, via}` — one row per live route, as the root reflect's `peers`.
+#[must_use]
+pub fn rows(kernel: &Kernel) -> Value {
+    let here = kernel.root().map(|r| {
+        let guid = r.record().meta.get("guid").and_then(Value::as_str).unwrap_or_default().to_string();
+        json!({"guid": guid, "name": r.name_or_id(), "here": true})
+    });
+    let peers = kernel.peer_rows();
+    Value::Array(here.into_iter().chain(peers.as_array().cloned().unwrap_or_default()).collect())
+}
+
+/// The bundle.
+pub struct KernelsBundle;
+
+#[async_trait]
+impl Handler for KernelsBundle {
+    type Call = verbs::Call;
+
+    fn name(&self) -> &str {
+        HANDLER_MODULE
+    }
+
+    fn man(&self) -> &'static str {
+        MAN
+    }
+
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        verbs::VERBS
+    }
+
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+        verbs::dynamic_verbs(agent)
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &record::RECORD
+    }
+
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        match call {
+            verbs::Call::Boot(_) => {
+                follow::start(kernel, agent_id);
+                Ok(Some(json!({"following": true})))
+            }
+            verbs::Call::Reflect(_) => {
+                let id = agent_id.as_str();
+                Ok(Some(json!({
+                    "id": id,
+                    "handler_module": HANDLER_MODULE,
+                    "sentence": MAN,
+                    "kernels": rows(kernel),
+                    "view": {"kind": "html", "bytes": VIEW.replace("{{agent}}", id), "calls": calls(id)},
+                })))
+            }
+        }
+    }
+
+    /// Deleted: it follows the kernel no more.
+    async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        follow::stop(kernel, agent_id);
+        Ok(())
+    }
+
+    /// The kernel stops: so does the tap.
+    async fn on_shutdown(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        follow::stop(kernel, agent_id);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kern::host::Host;
+
+    /// A kernel with its root (guid `g-here`, named `demo`) and the agent `kernels` under it.
+    fn world() -> (Arc<Kernel>, Host) {
+        let mut kernel = Kernel::new();
+        kernel.bundles.register(HANDLER_MODULE, KernelsBundle);
+        let kernel = Arc::new(kernel);
+        let meta = json!({"guid": "g-here", "display_name": "demo"}).as_object().cloned().unwrap();
+        let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, meta, std::path::PathBuf::new(), false);
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
+            AgentId::from("kernels"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(AgentId::from("root")),
+            Default::default(),
+            std::path::PathBuf::new(),
+            false,
+        ));
+        let host = Host { kernel: Arc::clone(&kernel), cfg: crate::env::ClientCfg::here(), root: "root".to_string() };
+        (kernel, host)
+    }
+
+    async fn ask(kernel: &Arc<Kernel>, payload: Value) -> Value {
+        fantastic_kernel::Bundle::handle_binary(&KernelsBundle, &AgentId::from("kernels"), payload, None, kernel)
+            .await
+            .unwrap()
+            .0
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn reflect_lists_this_kernel_first_and_carries_its_view_and_exactly_its_calls() {
+        let (_kernel, host) = world();
+        let r = crate::kern::cps::op(&host, "kernels", json!({"type": "reflect"})).await.result;
+        assert_eq!(r["kernels"], json!([{"guid": "g-here", "name": "demo", "here": true}]), "{r}");
+        assert_eq!(r["view"]["kind"], "html");
+        assert!(r["view"]["bytes"].as_str().is_some_and(|b| b.contains("fantastic.watch") && !b.contains("{{agent}}")), "the body is there");
+        assert_eq!(r["view"]["calls"], json!({"kernels": ["reflect", "watch"]}));
+        assert_eq!(r["sentence"], MAN);
+    }
+
+    #[tokio::test]
+    async fn the_kernel_list_answers_its_verbs_and_refuses_the_rest_by_declaration() {
+        let (kernel, _host) = world();
+        let r = ask(&kernel, json!({"type": "launch"})).await;
+        assert_eq!(r["reason"], "unhandled", "{r}");
+        for v in ["reflect", "boot"] {
+            let r = ask(&kernel, json!({"type": v, "zzz_unknown": 1})).await;
+            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
+        }
+    }
+
+    #[tokio::test]
+    async fn from_its_boot_it_publishes_each_kernel_that_came_or_went_and_nothing_else() {
+        let (kernel, _host) = world();
+        for id in ["web", "c1"] {
+            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(AgentId::from(id), None, Some(AgentId::from("root")), Default::default(), std::path::PathBuf::new(), false));
+        }
+        let me = AgentId::from("kernels");
+        let mut rx = kernel.ensure_inbox(&me);
+        assert_eq!(ask(&kernel, json!({"type": "boot"})).await, json!({"following": true}));
+        assert_eq!(ask(&kernel, json!({"type": "boot"})).await, json!({"following": true}), "a second boot: still one tap");
+        let emit = |at: &str, p: Value| {
+            let kernel = Arc::clone(&kernel);
+            let at = AgentId::from(at);
+            async move { fantastic_kernel::send::as_operator(kernel.emit(&at, p)).await }
+        };
+        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
+            let got = rx.try_recv().map(|m| m.payload);
+            got
+        };
+        // an agent that came, a chat that moved: the agent list's, not this one's
+        kernel.publish_state(&json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
+        emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
+        for ty in follow::KERNEL_EMITS {
+            emit("web", json!({"type": ty, "guid": "g2"})).await;
+            let got = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.expect("published").expect("open");
+            assert_eq!(got.payload, json!({"type": "tree_changed"}), "{ty}");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(next(&mut rx).is_none(), "nothing else was published");
+
+        // deleted: it follows no more
+        fantastic_kernel::Bundle::on_delete(&KernelsBundle, &me, &kernel).await.unwrap();
+        emit("web", json!({"type": "peer_connected", "guid": "g3"})).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(next(&mut rx).is_none(), "a deleted kernel list publishes nothing");
+    }
+}
