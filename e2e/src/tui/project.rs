@@ -168,10 +168,11 @@ fn cargo(repo: &Path, args: &[&str]) -> crate::Result<()> {
     Err(format!("building the screenshot harness failed:\n{}", tail(&String::from_utf8_lossy(&out.stderr), 2000)).into())
 }
 
-/// The tree pane's rows, top to bottom (the first column of the frame, after the border).
+/// The tree pane's rows, top to bottom: the agent list's column, after its border and
+/// after the 9-column kernel list when the sidebar draws one first (#871).
 #[must_use]
 pub fn left_rows(frame: &str) -> Vec<String> {
-    let re = Regex::new(r"^│(.{26})│").expect("a fixed pattern");
+    let re = Regex::new(r"^(?:│.{7}│)?│(.{26})│").expect("a fixed pattern");
     let mut rows = Vec::new();
     for ln in frame.lines().skip(2) {
         match re.captures(ln) {
@@ -195,6 +196,14 @@ mod tests {
         let rows = left_rows(&frame);
         assert_eq!(rows.len(), 2);
         assert!(rows[1].contains("lead"));
+        // the kernel list drawn first: the agent list is the column after it
+        let frame = format!(
+            "top\n╭─╮\n│{:<7}││{:<26}│ right\n│{:<7}││{:<26}│ right\nnot a pane row",
+            " ▄▄▄▄▄", " ▾ user", "◆ KS", "   lead  ●"
+        );
+        let rows = left_rows(&frame);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].contains("user") && rows[1].contains("lead"), "{rows:?}");
     }
 
     #[test]

@@ -98,6 +98,9 @@ runs:
       key down
       wait 200
       key down
+      key down
+      key down
+      key down
       wait 300
       key enter
       wait 1200
@@ -107,7 +110,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # Activity, `kernel_memory` (the kernel's RAM store) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: nineteen down (pinned against the frame, 2026-11-24)
+      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-two down (pinned against the frame, 2026-12-05)
       live: {contains: [exec, files, user, "✉ Activity"], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
@@ -230,12 +233,13 @@ runs:
       lock_released: true
 
   # ── 7 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, nineteen rows below the kernel's,
-  #       is screen row 20 — pinned against the frame, 2026-11-24)
+  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's,
+  #       is screen row 23; the agent list starts after the 9-column kernel list,
+  #       #871 — pinned against the frame, 2026-12-05)
   - name: mouse
     script: |
       wait 2500
-      click 8 20
+      click 17 23
       wait 800
       shot clicked
       key ctrl-c

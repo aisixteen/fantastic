@@ -1,10 +1,12 @@
 //! THE SIDEBAR's agent (`sidebar`, #871): the left column as a CONTAINER of its children — the
 //! kernel list (`kernels`) beside the agent list (`agents`), each an agent of its own type with
-//! its own views. It holds its children BY THE TREE (they sit under it; their order is the
-//! order they were made in, `blueprint.yaml` seeds them), so it names no type and no id.
+//! its own views. It holds its children BY THE TREE (they sit under it, `blueprint.yaml` seeds
+//! them), so it names no id. Left to right: the kernel list, then the agent list, then any other
+//! child in the kernel's child order ([`rank`]); the kernel's child order alone is not the layout,
+//! since a restart rebuilds it from the disk walk (alphabetical).
 //!
 //! On the web its `reflect` returns ONE html view: each child's own html view, side by side in
-//! the children's order, asked of the child by its own `reflect` ([`compose`]); the calls are the children's
+//! that order, asked of the child by its own `reflect` ([`compose`]); the calls are the children's
 //! calls together. In the TUI the left pane draws it: each child by the renderer for its
 //! `handler_module` (`ui/frame.rs`).
 
@@ -17,6 +19,17 @@ use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "sidebar.tools";
+
+/// A child's place, left to right: the kernel list, then the agent list, then the rest
+/// (kernels | agents | content, #871). Sort by it with a stable sort.
+#[must_use]
+pub fn rank(handler_module: Option<&str>) -> u8 {
+    match handler_module {
+        Some(crate::kern::kernels::HANDLER_MODULE) => 0,
+        Some(crate::kern::agents::HANDLER_MODULE) => 1,
+        _ => 2,
+    }
+}
 
 pub mod record;
 pub mod verbs;
@@ -133,7 +146,8 @@ impl Handler for SidebarBundle {
             }
             r
         };
-        let children = kernel.resolve_target(agent_id.as_str()).map(|a| a.child_ids()).unwrap_or_default();
+        let mut children = kernel.resolve_target(agent_id.as_str()).map(|a| a.child_ids()).unwrap_or_default();
+        children.sort_by_key(|c| rank(kernel.resolve_target(c.as_str()).and_then(|a| a.handler_module.clone()).as_deref()));
         let (k, a2) = (Arc::clone(kernel), answer.clone());
         let reply = crate::kern::cps::reply_later(kernel, move |done| async move {
             ask_parts(k, children.into_iter(), Vec::new(), crate::kern::cps::done(move |parts: Vec<Part>| async move {
@@ -186,7 +200,8 @@ mod tests {
         );
     }
 
-    /// A root, `sidebar` under it, and its children `kernels` then `agents` (as seeded).
+    /// A root, `sidebar` under it, and its children `agents` then `kernels` (the disk walk's
+    /// alphabetical order): the view still draws the kernel list first.
     fn world() -> (Arc<Kernel>, Host) {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
@@ -198,8 +213,8 @@ mod tests {
         kernel.set_root(root);
         for (id, hm, parent) in [
             ("sidebar", HANDLER_MODULE, "root"),
-            ("kernels", crate::kern::kernels::HANDLER_MODULE, "sidebar"),
             ("agents", crate::kern::agents::HANDLER_MODULE, "sidebar"),
+            ("kernels", crate::kern::kernels::HANDLER_MODULE, "sidebar"),
         ] {
             fantastic_kernel::test_support::adopt(&kernel, fantastic_kernel::Agent::new(
                 AgentId::from(id),
