@@ -340,9 +340,11 @@ fn asked_by_itself(agent_id: &AgentId) -> bool {
 }
 
 /// `rows` — a VIEW of this agent's conversation exactly as the agent HOLDS it in
-/// memory — its loaded head, in the order it lived it; no store read, no transform,
-/// so what a UI draws is what the agent has. Before the agent has loaded its head (a
-/// fresh boot, before its first pass) it holds nothing: `{rows:[], loaded:false}`.
+/// memory — its loaded head, in the order it lived it; no store read, no transform for
+/// a person or another agent, so what a UI draws is what the agent has. The chat's own
+/// model (#652) gets each row with only its visible attributes. Before the agent has
+/// loaded its head (a fresh boot, before its first pass) it holds nothing:
+/// `{rows:[], loaded:false}`.
 /// Returns `{rows, next, total, loaded}`.
 ///
 /// THE HEAD IS THIS KERNEL'S CACHE (`Mem::heads`), never a store mirror (a mirror

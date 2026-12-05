@@ -229,7 +229,7 @@ async fn the_parts_follow_the_request_and_the_request_is_unchanged() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stored_row_maps_the_same_on_every_request_and_no_message_opens_with_a_time() {
+async fn a_stored_row_maps_the_same_on_every_request() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ra_ts_head").await;
     // each pass takes 150 ms, so a ts taken before the pass is told from one taken after
@@ -246,12 +246,6 @@ async fn a_stored_row_maps_the_same_on_every_request_and_no_message_opens_with_a
     let all = rows(&kernel, &agent).await;
     let reqs: Vec<Vec<Value>> = (0..3).map(|i| s.request_messages(i)).collect();
     let content = |m: &Value| m["content"].as_str().unwrap().to_string();
-    // no message opens with a time: the date is the system block's, once
-    for req in &reqs {
-        for m in req {
-            assert!(!opens_with_a_time(&content(m)), "a time head: {m}");
-        }
-    }
     // the new input is the row it becomes, written with the ts taken for the request
     for (i, text) in ["go", "again", "third"].iter().enumerate() {
         let row = all

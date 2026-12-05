@@ -6,10 +6,13 @@
 //! asked, from what the rows hold.
 //! - the thread's totals: the newest assistant row's `used.running.total`;
 //! - the last pass's request: the newest assistant row's `window`
-//!   (`{prompt, cache_read, cache_write}`);
+//!   (`{prompt, cache_read, cache_write}`); a part the endpoint did not report is
+//!   absent from the window and `null` here (unknown, not zero);
 //! - the render cache: the newest `pass`-mode `render_cold`/`render_warm` trace row's
 //!   `kept` and `kept_endpoint`, and COUNTS of the misses (`render_cold` rows, and the
-//!   `cache_dropped` rows, each a row rendered again). A miss is counted, never explained.
+//!   `cache_dropped` rows, each a row rendered again), over the trace rows kept (at most
+//!   [`crate::constants::TRACE_CAP`]); a chat's first pass renders cold, so it counts as
+//!   a miss. A miss is counted, never explained.
 //!
 //! Hit ratio = `cache_read / (prompt + cache_read + cache_write)` over the totals, the
 //! three being disjoint ([`crate::used::Counts`]); `null` when no prompt was counted.
@@ -68,10 +71,14 @@ pub(crate) fn cache_of(rows: &[Value]) -> Value {
         .rev()
         .find(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))
         .and_then(|r| r.get("attributes")?.get("window"));
+    // a part the endpoint did not report is absent from the window: null (unknown), not 0
     let last_pass = window.map_or(Value::Null, |w| {
-        let (prompt, read, write) = (int(w, "prompt"), int(w, "cache_read"), int(w, "cache_write"));
+        let part = |key: &str| w.get(key).and_then(Value::as_i64);
+        let (read, write) = (part("cache_read"), part("cache_write"));
         json!({
-            "prompt_tokens": prompt.saturating_add(read).saturating_add(write),
+            "prompt_tokens": int(w, "prompt")
+                .saturating_add(read.unwrap_or(0))
+                .saturating_add(write.unwrap_or(0)),
             "cache_read": read,
             "cache_write": write,
         })
