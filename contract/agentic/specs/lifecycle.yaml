@@ -34,7 +34,7 @@ expect:
     - name: the doomed agent is reachable while it exists
       reach: {from: warden, to: doomed, send: {type: list, path: ""}}
       expect: {allow: true}
-    - name: an ingress-open agent nobody was granted is still unreachable
+    - name: an agent nobody was granted is unreachable
       reach: {from: warden, to: stranger, send: {type: list, path: ""}}
       expect: {allow: false, side: egress}
     - name: being cancellable BY warden confers no reach back onto warden

@@ -253,7 +253,7 @@ enum Step {
 /// ONE file-proxy chunk, THROUGH THE BATCH (C37/C40): python `_fetch` hands
 /// `fetch_file` to the web host — this route is the transport, so the hand-in
 /// is the operator's — and the host's handler sends `read_stream` as itself, so
-/// `web`'s own lines AND the served agent's io leg judge it. The chunk comes
+/// `web`'s own lines judge it. The chunk comes
 /// back raw.
 async fn read_chunk(
     kernel: &Arc<fantastic_kernel::Kernel>,

@@ -240,10 +240,10 @@ The following is decided-later and is **not** built; do not treat it as present:
 - **The `/file/` octet concern (mostly SHIPPED — only the capability-URL tier is
   deferred).** The `web` host's octet route `/{agent_id}/file/{path}`
   is **`read_stream`-only and GATED by the
-  served agent's own seal**: it pipes the file chunk-by-chunk over the served agent's
-  `read_stream` (the SOURCE verb), so a **sealed `file_bridge` denies → 404** — the
-  allowance IS that agent's existing ingress gate (reused, no new mechanism), path
-  clamped to its root. There is NO anonymous/ungated read channel. What remains
+  web host's `can` line on the `file_bridge`**: it pipes the file chunk-by-chunk over
+  the served agent's `read_stream` (the SOURCE verb), sent as the web host, so a
+  `file_bridge` the web host holds no line on denies → 404 — the allowance IS that
+  existing `can` line (reused, no new mechanism), path clamped to its root. There is NO anonymous/ungated read channel. What remains
   DEFERRED is the **minted-alias capability URL tier** — an opaque single-use token
   for one file (gate-at-open via a `StreamGrantExtractor` + a signed capability,
   distinct non-exported signing key). The channel model reserves the

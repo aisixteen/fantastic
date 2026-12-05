@@ -574,8 +574,8 @@ async fn stop_reply(agent_id: &AgentId) -> Value {
 }
 
 /// python `_fetch_file` — one `read_stream` chunk of `path` on `agent_id`, sent
-/// from this host's own dispatch, so the read is THE HOST's: the served agent's
-/// `web`'s own lines and the served agent's io leg judge it. The reply comes back whole, its raw
+/// from this host's own dispatch, so the read is THE HOST's:
+/// `web`'s own lines judge it. The reply comes back whole, its raw
 /// chunk at its slot. ASYNC (#795): the host's call defers its settle and the read
 /// goes out through [`Kernel::call`]; the read's settle settles it. `None`: deferred.
 async fn fetch_file_reply(
