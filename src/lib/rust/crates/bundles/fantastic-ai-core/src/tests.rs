@@ -1233,6 +1233,34 @@ async fn send_reply_carries_the_stored_row() {
     assert_eq!(assistant["content"], json!("ack {\"name\":\"done\",\"arguments\":{}}"));
 }
 
+/// The test's own watch on a file view: an inbox that hears the same events the
+/// agent's loader hears (a `changed` per edit), so a test waits on that event, not on a clock.
+async fn watch_view(kernel: &Arc<Kernel>, view: &str, tag: &str) -> fantastic_kernel::inbox::InboxReceiver {
+    let inbox = AgentId::from(format!("{tag}/test_watch"));
+    let rx = kernel.ensure_inbox(&inbox);
+    let denied = fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(view), inbox)).await;
+    assert!(denied.is_none(), "{denied:?}");
+    rx
+}
+
+/// The next `changed` event for `path` on a [`watch_view`] inbox. The bound is a failure
+/// guard around the event wait, not a pause.
+async fn next_change(rx: &mut fantastic_kernel::inbox::InboxReceiver, path: &str) {
+    let seen = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(item) = rx.recv().await {
+            let p = &item.payload;
+            if p.get("type").and_then(Value::as_str) == Some("changed")
+                && p.get("path").and_then(Value::as_str) == Some(path)
+            {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(seen, Ok(true), "no `changed` for {path}");
+}
+
 /// Sets the root record's `send_timeout`: the kernel's own send ceiling and route deadline.
 fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
     let root = kernel.root().unwrap().id.clone();
