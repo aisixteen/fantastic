@@ -56,10 +56,12 @@ pub const SOLVERS: [&str; N] = ["solver_1", "solver_2", "solver_3"];
 pub const LEDGER_NAMES: [&str; N] = ["PEOPLE", "ROOMS", "OWNERSHIP"];
 /// The file agent the answer is written through, and the file.
 pub const NOTES: &str = "notes";
-/// Where `notes` is rooted: a DATA store — the records under `.fantastic` stay the loader's.
-pub const NOTES_ROOT: &str = ".fantastic/data";
+/// Where `notes` is rooted: a DATA store in the work folder, outside the state folder.
+pub const NOTES_ROOT: &str = "notes";
 /// The answer file, relative to the kernel's tree.
-pub const ANSWER: &str = ".fantastic/data/answer.txt";
+pub const ANSWER: &str = "notes/answer.txt";
+/// Where `kernel_store` is rooted: a work folder of its own, outside the state folder.
+pub const STORE_ROOT: &str = "kernel_store";
 /// The creator of the build test.
 pub const CREATOR: &str = "ai";
 
@@ -299,16 +301,25 @@ async fn oracle_agents(k: &HostKernel, p: &Puzzle) -> Result<()> {
     Ok(())
 }
 
-async fn notes_agent(k: &HostKernel) -> Result<()> {
-    file_agent(k, NOTES, NOTES_ROOT, Some("Shared text documents. The team's answer goes to `answer.txt`.")).await?;
+async fn notes_agent(rig: &Rig) -> Result<()> {
+    std::fs::create_dir_all(rig.path(NOTES_ROOT))?;
+    file_agent(&rig.k, NOTES, NOTES_ROOT, Some("Shared text documents. The team's answer goes to `answer.txt`.")).await?;
+    Ok(())
+}
+
+/// The open store, rooted outside the state folder: `.fantastic/` is never under it.
+async fn store_agent(rig: &Rig) -> Result<()> {
+    std::fs::create_dir_all(rig.path(STORE_ROOT))?;
+    file_agent(&rig.k, "kernel_store", STORE_ROOT, None).await?;
     Ok(())
 }
 
 /// E36's fixture: the store, `notes`, the oracles, three solvers each a chat on its own
 /// provider, and their lines on each other.
-async fn build(k: &HostKernel, bk: &Backend, p: &Puzzle, ctx: u64) -> Result<()> {
-    file_agent(k, "kernel_store", ".fantastic", None).await?;
-    notes_agent(k).await?;
+async fn build(rig: &Rig, bk: &Backend, p: &Puzzle, ctx: u64) -> Result<()> {
+    let k = &rig.k;
+    store_agent(rig).await?;
+    notes_agent(rig).await?;
     oracle_agents(k, p).await?;
     for (i, sid) in SOLVERS.iter().enumerate() {
         make_chat(k, bk, &solver_chat(sid, i, ctx), None, None).await?;
@@ -432,7 +443,7 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
     println!("{}", "=".repeat(W + 4));
     println!("  MULTISUBAI (solve) · {}/{} · seed={} code={}", bk.name, bk.model, puzzle.seed, puzzle.code);
     println!("{}", "=".repeat(W + 4));
-    build(k, bk, &puzzle, kn.ctx).await?;
+    build(rig, bk, &puzzle, kn.ctx).await?;
     // THE KICKOFF — all three at once, from the operator, replies discarded: the harness is
     // not a participant and must not be woken by their first passes.
     let t0 = Instant::now();
@@ -804,9 +815,10 @@ async fn wire_builder(k: &HostKernel, bk: &Backend, aid: &str, b: &mut Build) ->
 }
 
 /// E37's fixture: the store, `notes`, the human, the oracles.
-async fn fixture(k: &HostKernel, p: &Puzzle) -> Result<()> {
-    file_agent(k, "kernel_store", ".fantastic", None).await?;
-    notes_agent(k).await?;
+async fn fixture(rig: &Rig, p: &Puzzle) -> Result<()> {
+    let k = &rig.k;
+    store_agent(rig).await?;
+    notes_agent(rig).await?;
     make(k, json!({"id": "user", "handler_module": "user_probe.tools", "answer": "do your best judgement", "description": "The human this kernel belongs to."})).await?;
     oracle_agents(k, p).await
 }
@@ -892,7 +904,7 @@ pub async fn run_build(env: &Env, bk: &Backend) -> Result<Outcome> {
 async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Result<Outcome> {
     let k = &rig.k;
     let puzzle = make_puzzle(kn.seed);
-    fixture(k, &puzzle).await?;
+    fixture(rig, &puzzle).await?;
     let present: BTreeSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     // `brain`: one completion per send, no loop — the template the creator copies.
     let mut brain = Map::new();

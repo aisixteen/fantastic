@@ -12,20 +12,20 @@ Greenfield ("aloha software", no back-compat; the only user is the author). Thre
 1. **What this is.** Lift the shipped `bridge_core` authorizer subtree into a standalone, entry-point-less **`io_core`** library (the CHANNEL model: `direction · modality · transport · rule · extractor`), collapse the IO zoo into thin transport bridges named by transport (`ws_bridge`, `http_bridge`, `cloud_bridge`), make `file` transport-blind, make `/file/` proxy-by-id, and **seal the IO edges deny-all** — discoverable by a readme-only LLM through denial.
 2. **What is genuinely solid** (verified against the live tree, keep as-is): the `{reason:"unauthorized"}` choke point, the message-frame `auth_token`-on-the-envelope plumbing, the `Action` already carries `verb`, the four ungated web faces make permissive-first/flip-last real *for them*, and `relay_e2e` is a real cross-runtime reference.
 3. **What the adversarial review BROKE and this spec now fixes in-line** (all load-bearing): (Q2) token authz is **verb-blind** — a group-token holder can spawn a `terminal_backend` PTY shell that inherits secrets in `os.environ`; (Q3) the seal is **call-only** — `state_subscribe`/`watch`/`emit` and the **WS upgrade itself** are silent open edges; (Q4) the proposed octet capability URL is a **plain replayable bearer** signed with the **reused group secret**; (Q1) a tty-less image with no baked rule **bricks closed**.
-4. **What the review corrected in the migration budget** (now folded in): `relay_e2e` is **NOT** "no change" (it breaks at the cloud carve and at the flip); `core.py` `resolve_ingress` is a **single shared engine call site** for `cloud_bridge` + ws-outbound — and **per author directive (§2.5) the engine default flips to deny-all there too**, so "every leg denies" is literally true and `relay_e2e` + the two `absent==AllowAll` unit tests re-baseline to declare openings; the `/file/` decouple is **net-new bytes-carrier work in rust**, not deletion; reflect Tier-2 fields hit an **exact `deepEqual` conformance fixture** (largest parity blast radius, not smallest); the `__cloud-cert` CLI subcommand and the **rust bundle-registration tables** must re-point at the carve/rename or the binaries fail to build. **Migration of existing projects is DEFERRED (§9.2) — not in this build.**
+4. **What the review corrected in the migration budget** (now folded in): `relay_e2e` is **NOT** "no change" (it breaks at the cloud carve and at the flip); the engine's `resolve_ingress` is a **single shared engine call site** for `cloud_bridge` + ws-outbound — and **per author directive (§2.5) the engine default flips to deny-all there too**, so "every leg denies" is literally true and `relay_e2e` + the two `absent==AllowAll` unit tests re-baseline to declare openings; the `/file/` decouple is **net-new bytes-carrier work in rust**, not deletion; reflect Tier-2 fields hit an **exact `deepEqual` conformance fixture** (largest parity blast radius, not smallest); the `__cloud-cert` CLI subcommand and the **rust bundle-registration tables** must re-point at the carve/rename or the binaries fail to build. **Migration of existing projects is DEFERRED (§9.2) — not in this build.**
 5. **What the review corrected in the emergent-proof framing** (now honest): the denial→readme→open loop is **plausible but unproven** (Opus skipped `reflect readme=true` in the one existing run; `bridge_core` ships no readme yet); `denial_verify.ts` **cannot** mechanically prove "readme fetched between denial and open" without a net-new persisted audit log; it is the **north-star check, NOT** the end-to-end gate; the "counterfactual rig" does not exist (only a manual loop).
 6. **Net difficulty verdict below.**
 
 ### Difficulty verdict
 
-**The refactor's STRUCTURE is sound and feasible across all 4 runtimes; the SECURITY MODEL as originally drafted ships a seal with named holes. This spec closes them.** Concretely:
+**The refactor's STRUCTURE is sound and feasible across every runtime; the SECURITY MODEL as originally drafted ships a seal with named holes. This spec closes them.** Concretely:
 
 - **Rename/collapse: MEDIUM, mechanical, fully grounded.** Every hard structural claim (rust web_ws/web_rest are declaration-only shells; the frame loop lives in parent `fantastic-web`; `fantastic-web` depends on neither bridge nor authorizer today; ts has zero runtime deps) is TRUE. The only traps are wiring tables the original plan omitted (now listed).
 - **Seal correctness: HARD, and the original draft was incomplete.** Verb-blind authz, the non-`call` frame classes, the ungated upgrade, and the octet bearer URL are four real breaks. They are all fixable without changing the structure, but they MUST land in the same commit that flips deny-all or the flip is cosmetic.
 - **Emergent proof: the MECHANISM is right, the ACCEPTANCE FRAMING was overstated.** Corrected here to an honest north-star check plus a real per-commit validation story.
 - **Smallest first slice (#4) is fully de-risked** (a pure lift + one unused dep + the readme), modulo a known `cargo-machete` soft warning.
 
-> **Anchor note.** Line numbers in this checkout drift from the review's (different layout: the python tree is `python/bundled_agents/bridge/bridge_core/src/bridge_core/…`, `python/bundled_agents/web/…`, integration tests at repo-root `integration_tests/`). The spec cites files + the stable nearby symbol, not brittle line numbers. Every structural anchor below was re-verified live on `kernel_auth`.
+> **Anchor note.** Line numbers in this checkout drift from the review's (different layout). The spec cites the stable nearby symbol, not brittle line numbers. Every structural anchor below was re-verified live on `kernel_auth`.
 
 ---
 
@@ -47,20 +47,20 @@ Greenfield ("aloha software", no back-compat; the only user is the author). Thre
 
 The original draft implicitly equated "sealed" with "deny inbound `call`." **That is the Q3 break.** The verified reality on the live tree:
 
-- `password.authorize` returns `ALLOW` immediately when `action.kind != "call"` (`bridge_core/ingress_rules/password.py:24`).
-- `deny_inbound.authorize` returns `Decision(False,…)` only for `kind == "call"`, else `ALLOW` (`deny_inbound.py:16-18`).
-- The web_ws proxy handles **three** inbound frame classes: `call` → `_on_call` → `kernel.send` (`web_ws/_proxy.py:188`), `watch` → `_on_watch`, and `state_subscribe` → `_on_state_subscribe`, the last of which streams `kernel.state_snapshot()` **plus every live `state_event`** (`_proxy.py:225-246`) — full-tree sender/receiver/summary telemetry — over a leg the operator believes is sealed.
-- `websocket.accept()` (`web_ws/tools.py:32`) runs **before any rule**, and the proxy auto-`kernel.watch(host_agent_id, client_id)` on connect (`_proxy.py:135`) — an unauthenticated peer attaches and starts watching before a single frame is gated.
+- `password.authorize` returns `ALLOW` immediately when `action.kind != "call"`.
+- `deny_inbound.authorize` returns `Decision(False,…)` only for `kind == "call"`, else `ALLOW`.
+- The web_ws proxy handles **three** inbound frame classes: `call` → `_on_call` → `kernel.send`, `watch` → `_on_watch`, and `state_subscribe` → `_on_state_subscribe`, the last of which streams `kernel.state_snapshot()` **plus every live `state_event`** — full-tree sender/receiver/summary telemetry — over a leg the operator believes is sealed.
+- `websocket.accept()` runs **before any rule**, and the proxy auto-`kernel.watch(host_agent_id, client_id)` on connect — an unauthenticated peer attaches and starts watching before a single frame is gated.
 
 **Therefore "sealed" is defined for this spec as ALL of:**
 
 1. Inbound `call` frames are gated (already true via the choke point).
 2. **`watch` / `state_subscribe` / `emit` (every `kind != "call"`) are gated by the same rule.** `DenyInbound` must DENY these, not implicitly ALLOW them. The rule's `authorize` stops returning `ALLOW` on the `kind != "call"` early-out; instead it routes non-`call` kinds through the rule's own decision (deny-all denies; `password` may allow `watch`/`state_subscribe` *after* token match, since a member legitimately wants telemetry — see §2.4).
-3. **The WS upgrade is gated before `accept()` for a sealed leg**, OR `accept()` is allowed but the auto-watch and all post-accept frames are gated and nothing streams until the first authorized frame. **Decision: gate at the upgrade.** `web_ws/tools.py` reads the leg's rule and, if the rule denies an "open" probe (a synthetic `Action(kind="open")`), rejects the upgrade with close code `4401` instead of `accept()`. This avoids resource-attach + auto-watch by an unauthenticated peer. The per-frame gate stays as defense-in-depth.
+3. **The WS upgrade is gated before `accept()` for a sealed leg**, OR `accept()` is allowed but the auto-watch and all post-accept frames are gated and nothing streams until the first authorized frame. **Decision: gate at the upgrade.** The web_ws face reads the leg's rule and, if the rule denies an "open" probe (a synthetic `Action(kind="open")`), rejects the upgrade with close code `4401` instead of `accept()`. This avoids resource-attach + auto-watch by an unauthenticated peer. The per-frame gate stays as defense-in-depth.
 
 ### 1.2 — Discovery surfaces are an EXPLICIT seal exception (corrected)
 
-The `/` index page renders `kernel reflect` and the favicon is public (`web/host/src/web/app.py:65-87`). The index **leaks the entire agent tree (ids + handler_modules) to any anonymous GET.** The original draft kept render/discovery open without flagging this. **This spec makes it an explicit, named exception, not an oversight:**
+The `/` index page renders `kernel reflect` and the favicon is public. The index **leaks the entire agent tree (ids + handler_modules) to any anonymous GET.** The original draft kept render/discovery open without flagging this. **This spec makes it an explicit, named exception, not an oversight:**
 
 - The unauthenticated `/` index ships **only the io_core discovery preamble** (the two gotchas + the "try a verb, read the denial" recipe + a pointer to `reflect readme=true`), **not** the live tree dump. The full tree is available only *after* an authorized frame over a leg, or from the tty. This keeps discovery-through-denial intact (the door is described) without handing an anonymous GET the whole map.
 - Favicon stays public (a single static PNG, no information).
@@ -69,7 +69,7 @@ The `/` index page renders `kernel reflect` and the favicon is public (`web/host
 
 ## 2. io_core — the channel interface
 
-`io_core` is the lift of the SHIPPED `bridge_core` authorizer subtree into a standalone, dependency-light, **entry-point-less** library. It owns ONLY: types, the rule/grant registries, `authorize()`, the extractor/transport ABCs, the `Channel` descriptor, and the discovery readme. It owns NO transport implementation and NO FastAPI/websockets/NIO deps.
+`io_core` is the lift of the SHIPPED `bridge_core` authorizer subtree into a standalone, dependency-light, **entry-point-less** library. It owns ONLY: types, the rule/grant registries, `authorize()`, the extractor/transport interfaces, the `Channel` descriptor, and the discovery readme. It owns NO transport implementation and no transport deps.
 
 ### 2.1 The CHANNEL tuple
 
@@ -90,11 +90,11 @@ extractor : CredentialExtractor                            — pulls the credent
 
 | Moves VERBATIM from `bridge_core` | Net-new in `io_core` |
 |---|---|
-| `Action` / `Decision` / `IngressRule` / `EgressRule` (`_authorizer.py`) — **and `Action` already carries `verb = payload["type"]`** (`_authorizer.py:46`), so verb-level authz is a rule-logic change, **not** a plumbing change | `CredentialExtractor` ABC — externalizes the hardcoded `frame.get("auth_token")` so http/header and cli/local extractors slot in |
+| `Action` / `Decision` / `IngressRule` / `EgressRule` — **and `Action` already carries `verb = payload["type"]`**, so verb-level authz is a rule-logic change, **not** a plumbing change | `CredentialExtractor` interface — externalizes the hardcoded `frame.get("auth_token")` so http/header and cli/local extractors slot in |
 | `parse_spec` / `construct` | `StreamGrant` (gate-at-OPEN for octet) + `verify()` for caps |
 | `ingress_rules` / `egress_rules` folder registries (`AllowAll`, `Password`, `DenyInbound`, `Silent`, …) | `Channel` descriptor (the tuple above) |
 | `MemoryTransport` | `trusted_local` cli rule (returns ALLOW iff the action arrived on the cli/tty transport, never reachable from a network leg — see §5.2) |
-| The choke-point pattern (`core.py:139-157`) + the `{reason:"unauthorized"}` wire-shape | `deny_inbound` **upgraded to deny non-`call` kinds too** (§1.1) + a **privileged-verb policy** (§2.3) |
+| The choke-point pattern + the `{reason:"unauthorized"}` wire-shape | `deny_inbound` **upgraded to deny non-`call` kinds too** (§1.1) + a **privileged-verb policy** (§2.3) |
 | | `io_core/readme.md` (the discovery artifact — see §6) |
 
 The deny-all flip lives in ONE place via `edge_default` (§5), **never** the engine `resolve_ingress` default — but see §2.5 and §5.4 for the unavoidable consequence that this leaves `cloud_bridge` + ws-outbound on `AllowAll`, which this spec accepts and states plainly.
@@ -107,13 +107,13 @@ The deny-all flip lives in ONE place via `edge_default` (§5), **never** the eng
 call kernel create_agent handler_module=terminal_backend.tools command=/bin/sh
 ```
 
-`create_agent` is an ordinary verb routed through the kernel; `terminal_backend._spawn` then `pty.fork()`s the command with `env = os.environ.copy()` (`terminal/src/terminal_backend/tools.py:239`) — which carries `FANTASTIC_GROUP_TOKEN` **and** the proposed content-signing key. The remote gets a shell **plus** the keys to forge content caps host-wide. "Remote auths across a sealed bridge but only the local tty is trusted" is **false** without this fix.
+`create_agent` is an ordinary verb routed through the kernel; `terminal_backend._spawn` then `pty.fork()`s the command with `env = os.environ.copy()` — which carries `FANTASTIC_GROUP_TOKEN` **and** the proposed content-signing key. The remote gets a shell **plus** the keys to forge content caps host-wide. "Remote auths across a sealed bridge but only the local tty is trusted" is **false** without this fix.
 
 **The fix — TWO layers, both required:**
 
 1. **Privileged-verb policy in the ingress rule.** `io_core` defines a default **privileged-verb denylist**: `{create_agent, update_agent, delete_agent, boot, reboot}` (the agent-lifecycle + leg-reconfig verbs). A token-gated leg (e.g. `password`) authorizes ordinary verbs on token match but **denies privileged verbs unless the leg carries an explicit `elevated=true` grant.** The decision uses `action.verb` (already available). The denial reason is `"verb requires elevation"` so a discovering LLM learns the door, not a silent wall. The tty/`trusted_local` rule grants all verbs (it IS the elevated root).
    - Rationale for an allowlist-of-elevation rather than a blanket deny: an LLM composing agents over a bridge is a real use case the operator may *want* — but it must be a conscious, separate grant (G2), not a side effect of presenting the group token.
-2. **Scrub secrets from the `terminal_backend` child env (defense-in-depth).** `_spawn` must build the child env by **copying `os.environ` minus the sensitive keys** (`FANTASTIC_GROUP_TOKEN`, `FANTASTIC_CAP_KEY`, and any `FANTASTIC_*_TOKEN`/`*_KEY`), so even a legitimately-elevated PTY does not hand its child the host's signing material. This is a small, isolated edit to `terminal/tools.py` and is independently valuable.
+2. **Scrub secrets from the `terminal_backend` child env (defense-in-depth).** The spawn must build the child env by **copying `os.environ` minus the sensitive keys** (`FANTASTIC_GROUP_TOKEN`, `FANTASTIC_CAP_KEY`, and any `FANTASTIC_*_TOKEN`/`*_KEY`), so even a legitimately-elevated PTY does not hand its child the host's signing material. This is a small, isolated edit and is independently valuable.
 
 Both land in the **same commit as the flip** (#9). Layer 1 is the policy; layer 2 is the blast-radius cap if the policy is ever misconfigured.
 
@@ -131,14 +131,14 @@ This requires the web_ws proxy to route `watch` / `state_subscribe` / `emit` fra
 
 > **AUTHOR DIRECTIVE (overrides the swarm's concession).** deny_all is the default on **ws and everything else — including `cloud_bridge` and ws-outbound.** Take the full north-star seal. The tests re-baseline to declare their openings; the **builder LLM opens edges consciously** (a capability the human operator keeps in mind). No asterisk.
 
-`core.py` `st.ingress = resolve_ingress(rec)` is the **single shared call site** for both `kernel_bridge`/ws-outbound and `cloud_bridge`/duplex. The swarm proposed keeping the engine default `AllowAll` to avoid re-baselining tests — **that concession is rejected.**
+The engine's `st.ingress = resolve_ingress(rec)` is the **single shared call site** for both `kernel_bridge`/ws-outbound and `cloud_bridge`/duplex. The swarm proposed keeping the engine default `AllowAll` to avoid re-baselining tests — **that concession is rejected.**
 
 **Decision (final): the engine `resolve_ingress` default flips to DENY-ALL** (a fresh leg's `st.ingress` defaults to `DenyInbound`, which under §2.4 denies *all* inbound kinds, not just `call`). Egress default stays `Silent`. **The interior is untouched** — `kernel.send` between in-process agents still never consults a rule (§1); deny-all governs *bridge-leg ingress*, i.e. the edges, not the interior. So "interior open, every edge sealed" is now **literally true**, cloud and outbound included.
 
 **Consequences (accepted, not hidden) — these tests/sites re-baseline to OPEN explicitly:**
 
-- `test_bridge_core.py::test_resolve_ingress_absent_is_allow_all` → inverts to **`absent == DenyInbound`**.
-- `test_kernel_bridge.py::test_allow_all_default_dispatches_inbound_call` → either asserts the **denial**, or the leg declares `ingress_rule=allow_all_ingress` to keep dispatching.
+- the bridge-core test that an absent rule resolves to allow-all → inverts to **`absent == DenyInbound`**.
+- the kernel_bridge test that the allow-all default dispatches an inbound call → either asserts the **denial**, or the leg declares `ingress_rule=allow_all_ingress` to keep dispatching.
 - `relay_e2e` round-trip legs (the default `meta_b`/`meta_a` that relied on absent==AllowAll) → declare an explicit opening (`ingress_rule=allow_all_ingress` or `password`). The cross-runtime matrix now exercises **opened** legs, which is the realistic posture anyway.
 - ws-outbound dialer: `st.ingress` becomes `DenyInbound` but it is **inert** (a pure client never receives inbound `call`s), so no behavior change there — only the egress rule it *presents* matters outbound.
 
@@ -146,7 +146,7 @@ This is more test churn than the swarm budgeted (the relay matrix + the two unit
 
 ---
 
-## 3. Rename / collapse map (4 runtimes)
+## 3. Rename / collapse map (every runtime)
 
 `kernel_bridge` **DISSOLVES** — it was `io_core` (engine) + per-transport legs. The legs re-home as thin transport bridges:
 
@@ -158,7 +158,7 @@ This is more test churn than the swarm budgeted (the relay matrix + the two unit
 
 Every handler_module string AND every code-side registration table must move in lockstep. The full list:
 
-- **python:** `bridge_core/_HANDLER_MODULE` maps, `helpers/seeding.py`, selftests, the `_HANDLER_MODULE` in `integration_tests/relay_e2e/test_relay_matrix.py:39-42` (see §5.4 — this is **not** "no change").
+- **Former kernel (removed in #822):** the bridge_core handler_module maps, the seeding helpers, selftests, and the relay-matrix handler_module map (see §5.4 — this is **not** "no change").
 - **rust (omitted in the original draft — load-bearing):** `register_default_bundles` in `crates/fantastic-cli/src/main.rs` (the `web_ws.tools` / `web_rest.tools` / `kernel_bridge.tools` → bundle-struct table), the workspace `Cargo.toml` members, and the struct/crate names. **If this table is not edited in lockstep with the handler_module flip, boot cannot resolve the renamed bundles.**
 - **ts:** `_host.ts` seed strings.
 
@@ -176,7 +176,7 @@ Carving cloud into `fantastic-cloud-bridge` / `FantasticCloudBridge` **moves the
 
 - rust `crates/fantastic-cli/src/main.rs` calls `fantastic_kernel_bridge::cloud_cert_pem_b64url` for the `__cloud-cert <id_key>` subcommand → must re-import from the new crate.
 
-`integration_tests/relay_e2e/relay_harness.py` **shells `__cloud-cert <id_key>` to mint rust device certs.** If the CLI wiring is not re-pointed in the **same commit as the carve**, the rust kernel binaries **fail to build** and `relay_e2e` cannot generate certs. The cloud-carve commit MUST include this re-point. (This is why §5.4 lists `relay_e2e` as a changed suite, not an untouched one.)
+The relay harness **shells `__cloud-cert <id_key>` to mint rust device certs.** If the CLI wiring is not re-pointed in the **same commit as the carve**, the rust kernel binaries **fail to build** and `relay_e2e` cannot generate certs. The cloud-carve commit MUST include this re-point. (This is why §5.4 lists `relay_e2e` as a changed suite, not an untouched one.)
 
 ---
 
@@ -185,20 +185,20 @@ Carving cloud into `fantastic-cloud-bridge` / `FantasticCloudBridge` **moves the
 ### 4.1 The principle
 
 - **`file` is an ALLOWANCE**: pure local bytes, with root + path-safety as a confinement sandbox so a capable wiring-LLM can hand a dumber agent a read capability that physically cannot reach the wrong files. `file` must be **transport-blind** — today it leaks (mime/base64/the `/file/`+WS comments).
-- **`bridge` is RESTREAM**: moves bytes across the boundary. Content is **proxied by ID** (`kernel.send` / `bridge.forward`), **never** resolved by a local path — because the file may live on ANOTHER machine. This is the root of the "file bug": `/file/` does a LOCAL read (verified: `web/host/src/web/app.py:97` `kernel.send(agent_id,{read,path})` runs in-process), silently working only when the file is local.
+- **`bridge` is RESTREAM**: moves bytes across the boundary. Content is **proxied by ID** (`kernel.send` / `bridge.forward`), **never** resolved by a local path — because the file may live on ANOTHER machine. This is the root of the "file bug": `/file/` does a LOCAL read (verified: the host's `kernel.send(agent_id,{read,path})` runs in-process), silently working only when the file is local.
 
 ### 4.2 Transport-blind `read` (corrected — NET-NEW in rust, not deletion)
 
 The target shape is one transport-blind `read` result: `{path, bytes, mime?}` — no `image_base64`, no transport comments.
 
-- **python only** already has the raw `{bytes}` + `_binary_path` path; there it is close to deletion of the base64 double-work.
+- The rust kernel must gain the raw `{bytes}` + `_binary_path` path.
 - **rust** `fantastic-file/src/lib.rs` returns `image_base64` for **all** binary (images AND pdf/video/fonts) and has **NO raw-bytes path**; `serve_file_proxy` reads only `image_base64` in-process. `serde_json` has no native bytes value.
 
 **So #7 is net-new in the rust host runtime:** the rust file bundle must **start producing a raw-bytes carrier** (a sidecar `_binary_path`/octet handle the local proxy reads, since JSON can't carry raw bytes), and their `/file/` proxies must read that new shape. The "pure double-work / just delete `read_binary`" framing is wrong for rust; budget #7 accordingly.
 
 ### 4.3 No HTML consumer breaks (verified TRUE)
 
-No repo HTML hard-codes `<img src="/file/">`; the convention (`<img src="/<file_agent>/file/x.png">`) is runtime-derived. The only `image_base64` consumers are the three host `/file/` routes (rewritten anyway), the file selftest, and `test_file.py` — all retargeted. The ts image-paste flow (`terminal_view.ts` `paste_image`) sends a binary frame browser→backend and does **not** consume `image_base64` — unaffected.
+No repo HTML hard-codes `<img src="/file/">`; the convention (`<img src="/<file_agent>/file/x.png">`) is runtime-derived. The only `image_base64` consumers are the three host `/file/` routes (rewritten anyway), the file selftest and the file tests — all retargeted. The ts image-paste flow (`terminal_view.ts` `paste_image`) sends a binary frame browser→backend and does **not** consume `image_base64` — unaffected.
 
 ### 4.4 `/file/` becomes proxy-by-id, gated at the OPEN (corrected — Q4 fixes)
 
@@ -218,11 +218,11 @@ Because an `<img>`-style GET can't carry a header or PoP, the octet endpoint is 
 
 All four call `kernel.send` with **zero** gate today, so inserting an `AllowAll`-defaulted gate is behaviorally inert until the flip:
 
-- python `web_ws/_proxy.py` `_on_call` (`:188`) → `kernel.send` no gate; **plus** `_on_watch` / `_on_state_subscribe` (`:203` / `:225`) which §2.4 now also gate.
-- python `web_rest` `_rest_call` → `kernel.send` no gate; GET `/_reflect` ungated.
+- the web_ws proxy's `_on_call` → `kernel.send` no gate; **plus** `_on_watch` / `_on_state_subscribe` which §2.4 now also gate.
+- `web_rest` `_rest_call` → `kernel.send` no gate; GET `/_reflect` ungated.
 - rust `ws_loop` `call` arm → dispatch with no `auth_token` extraction (the WS wire has **no `auth_token` field today** — confirmed; the field is a real prerequisite the rename adds to the frame parse).
 
-The **upgrade gate** (§1.1 item 3) is a fifth insert point at `web_ws/tools.py` `accept()` and its rust twin.
+The **upgrade gate** (§1.1 item 3) is a fifth insert point at the web_ws `accept()` and its rust twin.
 
 ### 5.2 The tty / `trusted_local` anchor (corrected — Q2: locality must be STRUCTURAL, not token)
 
@@ -233,7 +233,7 @@ The original model said "a local LLM in a PTY = trusted by physical locality." *
 
 ### 5.3 Booting sealed-but-bound (Q1 — bootstrap holds; tty-less brick now ENFORCED)
 
-Verified: the daemon boots web + binds uvicorn whenever a `web` agent is persisted, independent of `isatty()` (the tty only adds the REPL loop). web_ws mounts `/{host_id}/ws` and `accept()`s regardless of tty. So "port open, door sealed" is structurally real: the surface binds, the gate denies.
+Verified: the daemon boots web + binds its HTTP server whenever a `web` agent is persisted, independent of `isatty()` (the tty only adds the REPL loop). web_ws mounts `/{host_id}/ws` and `accept()`s regardless of tty. So "port open, door sealed" is structurally real: the surface binds, the gate denies.
 
 - **tty path:** the operator opens a leg from the REPL: `@<ws_bridge_id> update_agent ingress_rule=password_ingress` (and `elevated=true` if remote composition is wanted), then mints remote credentials.
 - **container / tty-less path:** the image **bakes** an `ingress_rule` (and `FANTASTIC_GROUP_TOKEN` / `FANTASTIC_CAP_KEY` from env). **Corrected — this is now a HARD build-time check, not operator discipline:** the container build **FAILS** if a web surface ships with `edge_default = deny` AND no baked rule AND no tty path. Rationale: post-flip, web_rest/web_ws are themselves sealed, so a tty-less image with no baked rule has **no in-band opener** and bricks into an un-openable state. The build gate (a small check in the image build script asserting `baked_rule OR has_tty`) makes the brick impossible to ship.
@@ -242,12 +242,12 @@ Verified: the daemon boots web + binds uvicorn whenever a `web` agent is persist
 
 | Suite / site | Change | Why |
 |---|---|---|
-| `bridge_core/tests/test_bridge_core.py::test_resolve_ingress_absent_is_allow_all` | **RE-BASELINE → `absent == DenyInbound`** (§2.5 directive) | the engine default flips to deny-all everywhere |
+| bridge_core test: absent ingress rule resolves to allow-all | **RE-BASELINE → `absent == DenyInbound`** (§2.5 directive) | the engine default flips to deny-all everywhere |
 | `kernel_bridge` allow-all-default dispatch test | **RE-BASELINE** — assert the denial, or declare `ingress_rule=allow_all_ingress` on the leg | engine default is deny; an opened leg dispatches |
-| `helpers/seeding.py`, `helpers/ws.py`, `_host.ts` | add `ingress_rule=` openings | tests open legs explicitly so traffic flows post-flip (deny-all-as-documentation) |
+| test seeding helpers, `_host.ts` | add `ingress_rule=` openings | tests open legs explicitly so traffic flows post-flip (deny-all-as-documentation) |
 | web_ws / web_rest / rust-ws face tests | add an `auth_token` to frames + open the leg | the four net-new faces flip at #9 |
-| **`integration_tests/relay_e2e/test_relay_matrix.py`** | **CHANGES (two reasons now):** (a) at the **cloud carve**, `_HANDLER_MODULE` rust `kernel_bridge.tools` → `cloud_bridge.tools`; (b) **the default round-trip legs declare an explicit opening** (`ingress_rule=allow_all_ingress`/`password`) because cloud now denies by default too (§2.5 directive) | the map hard-codes the old handler_module; and the engine flip seals cloud |
-| reflect conformance fixtures (`reflect_conformance.json` + 4 runtimes) | update in the reflect commit (#8) | exact `deepEqual` (§6.1) |
+| **relay-matrix test** | **CHANGES (two reasons now):** (a) at the **cloud carve**, `_HANDLER_MODULE` rust `kernel_bridge.tools` → `cloud_bridge.tools`; (b) **the default round-trip legs declare an explicit opening** (`ingress_rule=allow_all_ingress`/`password`) because cloud now denies by default too (§2.5 directive) | the map hard-codes the old handler_module; and the engine flip seals cloud |
+| reflect conformance fixtures (`reflect_conformance.json` + every runtime) | update in the reflect commit (#8) | exact `deepEqual` (§6.1) |
 
 **The one load-bearing ordering constraint:** the readmes + the reflect descriptor (#8) land **before** the flip (#9), or discovery-through-denial has no readme to discover.
 
@@ -259,7 +259,7 @@ Verified: the daemon boots web + binds uvicorn whenever a `web` agent is persist
 
 `ts/tests/reflect.test.ts` uses `assert.deepEqual(got, expect)` against the shared cross-language `reflect_conformance.json` — an **exact** match. The original draft chose the "Tier-2 always-on `_node_summary` fields" (`direction`+`sealed`) **because it claimed minimal blast radius — backwards.** `_node_summary` runs for **every** node in `_tree()`, so always-on fields land on **every** node (term1, fs_loader, …) across all 4 runtime fixtures — the **most** byte-compared output.
 
-**Corrected decision: scope the new reflect fields to LEG nodes only.** A node exposes `direction` / `sealed` / `channels` / `io_core_readme` **only if it is a bridge leg** (has a channel). Non-leg nodes are unchanged, so the conformance fixture churns only at the handful of leg nodes, in lockstep across the 4 runtimes — the genuinely minimal blast radius. The heavier substrate-injection (`_apply_reflect_flags`) stays deferred.
+**Corrected decision: scope the new reflect fields to LEG nodes only.** A node exposes `direction` / `sealed` / `channels` / `io_core_readme` **only if it is a bridge leg** (has a channel). Non-leg nodes are unchanged, so the conformance fixture churns only at the handful of leg nodes, in lockstep across every runtime — the genuinely minimal blast radius. The heavier substrate-injection (`_apply_reflect_flags`) stays deferred.
 
 ### 6.2 readme rewrites
 
@@ -268,7 +268,7 @@ Verified: the daemon boots web + binds uvicorn whenever a `web` agent is persist
 
 ### 6.3 The emergent acceptance test — HONEST scope (corrected on all four review points)
 
-`e2e/denial_verify.ts` (net-new): a spawned readme-only Claude Code sub-agent drives curl/CLI against a **sealed** host and must wire a connected button→python→2-panel demo from zero. **Its honest, mechanically-checkable assertions (end-state only):**
+`e2e/denial_verify.ts` (net-new): a spawned readme-only Claude Code sub-agent drives curl/CLI against a **sealed** host and must wire a connected button→agent→2-panel demo from zero. **Its honest, mechanically-checkable assertions (end-state only):**
 
 1. A denial occurred (the verifier itself probes a sealed leg and observes `{reason:"unauthorized"}`).
 2. The leg gained a non-deny rule (`channels[0].sealed == false` via reflect).
@@ -292,11 +292,11 @@ Verified: the daemon boots web + binds uvicorn whenever a `web` agent is persist
 
 Each commit is shippable + green, with units/integration/e2e/readmes per the author's rhythm (quality sweep — strict clippy/fmt + strict YAML lint; no auto-commit; the author audits via their own commits and Claude returns a fix plan). **Defaults are a behavioral no-op until #9 flips the web faces.** The engine default never flips (§2.5).
 
-- **#4 — Pure lift `bridge_core → io_core` (smallest slice, fully de-risked).** Move the authorizer subtree in all four runtimes as a pure relocation; add the **unused-but-prerequisite** `fantastic-io-core` dep to `fantastic-web/Cargo.toml` (§3.3, accept the machete warning); add `io_core/readme.md` (G1+G2 + the discovery recipe). Every suite incl. `relay_e2e` stays green. Closes the biggest discovery gap early.
-- **#5 — Rename/collapse + cloud carve.** `kernel_bridge` dissolves → `ws_bridge` (two faces) / `http_bridge` / `cloud_bridge` (own crate/target). Edit **all** registration tables (§3.1): python `_HANDLER_MODULE`/seeding/selftests, rust `register_default_bundles` + workspace members. Re-point the **`__cloud-cert` CLI subcommand** (§3.4) in the same commit. Update `relay_e2e` `_HANDLER_MODULE` rust → `cloud_bridge.tools` (§5.4). Green at the rename.
-- **#6 — Insert the gate at the 4 web faces + the upgrade gate, defaulted `AllowAll`.** Add `auth_token` to the rust WS wire; add the `CredentialExtractor` seam; wire the per-surface rule onto `AppState`/`RestOwner`/python proxy. Behaviorally inert (AllowAll). Add the upgrade-gate insertion (§1.1 item 3), also inert under AllowAll.
-- **#7 — Transport-blind `file` + proxy-by-id.** Python: collapse to `{path,bytes,mime?}`. **Rust: ADD the raw-bytes carrier** (`_binary_path`/octet handle) and teach the local `/file/` proxies the new shape (§4.2 — net-new, not deletion). Retarget the file selftests/`test_file.py`. `/file/` still local-read here (cap gate lands in #9).
-- **#8 — reflect leg descriptor + readme rewrites (LANDS BEFORE THE FLIP).** Add `direction`/`sealed`/`channels`/`io_core_readme` **to leg nodes only** (§6.1); update `reflect_conformance.json` + 4 runtimes in lockstep; rewrite bridge/file/web readmes with the channel vocabulary + two gotchas. Add the unauthenticated `/` **discovery preamble** (§1.2), replacing the full-tree dump.
+- **#4 — Pure lift `bridge_core → io_core` (smallest slice, fully de-risked).** Move the authorizer subtree in every runtime as a pure relocation; add the **unused-but-prerequisite** `fantastic-io-core` dep to `fantastic-web/Cargo.toml` (§3.3, accept the machete warning); add `io_core/readme.md` (G1+G2 + the discovery recipe). Every suite incl. `relay_e2e` stays green. Closes the biggest discovery gap early.
+- **#5 — Rename/collapse + cloud carve.** `kernel_bridge` dissolves → `ws_bridge` (two faces) / `http_bridge` / `cloud_bridge` (own crate/target). Edit **all** registration tables (§3.1): `_HANDLER_MODULE`/seeding/selftests, rust `register_default_bundles` + workspace members. Re-point the **`__cloud-cert` CLI subcommand** (§3.4) in the same commit. Update `relay_e2e` `_HANDLER_MODULE` rust → `cloud_bridge.tools` (§5.4). Green at the rename.
+- **#6 — Insert the gate at the 4 web faces + the upgrade gate, defaulted `AllowAll`.** Add `auth_token` to the rust WS wire; add the `CredentialExtractor` seam; wire the per-surface rule onto `AppState`/`RestOwner`/the ws proxy. Behaviorally inert (AllowAll). Add the upgrade-gate insertion (§1.1 item 3), also inert under AllowAll.
+- **#7 — Transport-blind `file` + proxy-by-id.** Collapse to `{path,bytes,mime?}`. **Rust: ADD the raw-bytes carrier** (`_binary_path`/octet handle) and teach the local `/file/` proxies the new shape (§4.2 — net-new, not deletion). Retarget the file selftests and file tests. `/file/` still local-read here (cap gate lands in #9).
+- **#8 — reflect leg descriptor + readme rewrites (LANDS BEFORE THE FLIP).** Add `direction`/`sealed`/`channels`/`io_core_readme` **to leg nodes only** (§6.1); update `reflect_conformance.json` + every runtime in lockstep; rewrite bridge/file/web readmes with the channel vocabulary + two gotchas. Add the unauthenticated `/` **discovery preamble** (§1.2), replacing the full-tree dump.
 - **#9 — THE FLIP (the security-load-bearing commit).** Set `edge_default = deny` at the four web faces + the upgrade gate. In the **same** commit: upgrade `DenyInbound`/`Password` to gate **non-`call`** kinds (§2.4); add the **privileged-verb elevation policy** (§2.3 layer 1); **scrub secrets from the `terminal_backend` child env** (§2.3 layer 2); add the **octet capability** mint+verify with a **distinct non-exported `FANTASTIC_CAP_KEY`**, nonce, single-use, 30s ttl, no-referrer/no-store, blob path for JS fetches (§4.4). Add the **build-time brick check** (§5.3). Open the test legs (permissive-first migration completes here). **This is the one commit where "sealed" becomes true in the full sense of §1.1; nothing about the seal may be deferred past it.**
 - **#10 — 2026 browser PoP for the MESSAGE channel.** Non-extractable `CryptoKey` (extractable:false) in IndexedDB + proof-of-possession (sign a nonce) for message frames; optional `*.ts` login view shown only on `reason:"unauthorized"`. Forward-looking, isolated to ts; the octet channel keeps the hardened bearer (§4.4) since an `<img>` GET cannot carry PoP.
 - **#11 — Emergent acceptance (north-star check, not the gate).** Ship `e2e/denial_verify.ts` with the **honest** assertions (§6.3): denial / `sealed==false` / live wire / token-on-envelope, plus the sub-agent-report trajectory line (not a harness causal proof). Re-run `llm_diag` against the sealed host as the readme-sufficiency evidence; iterate `io_core/readme.md` until the `deny → reflect → io_core_readme → open` hop lands. Keep the permissive `allow_all` boot path for the weak-model diagnostic.
@@ -313,7 +313,7 @@ Each commit is shippable + green, with units/integration/e2e/readmes per the aut
 2. **deny-all is the engine default EVERYWHERE, by author directive (§2.5).** `cloud_bridge` + ws-outbound seal too; the north-star "every leg denies" is now **literally true**. The cost is real test re-baseline: `relay_e2e` default legs + the two `absent==AllowAll` unit tests move from "NONE" to declaring openings. Accepted as the right churn (every test that wants traffic shows its opening). The builder LLM opens edges consciously; the operator keeps that capability in mind.
 3. **#7 is net-new bytes-carrier plumbing in rust**, not deletion. Budget it as such.
 4. **#5 has two wiring sites the original omitted** (the `__cloud-cert` re-point and the rust bundle-registration tables). Mechanical, but if missed the binaries fail to build and `relay_e2e` breaks.
-5. **#8's reflect fields must be leg-scoped** (§6.1) or they detonate the exact-match conformance fixture across 4 runtimes.
+5. **#8's reflect fields must be leg-scoped** (§6.1) or they detonate the exact-match conformance fixture across every runtime.
 6. **Emergent sufficiency is unproven.** The discovery loop is plausible but the one existing data point cuts against it. The teaching-denial (§9.3) biases it toward success; #11 still treats the readme as a tested artifact and re-runs `llm_diag` against a sealed host for real evidence — it does not assume the hop.
 
 **The smallest correct mental model to carry through all of #4–#11:** *interior open, EVERY edge deny-all after #9 (cloud + outbound included), trust is by transport-locality not by token, content is proxied-by-id with a short single-use cap signed by a key no child process can read, the builder LLM opens edges consciously, and the whole thing is discoverable through denial via a readme that must be tested — with the denial itself pointing at that readme.*
@@ -332,7 +332,7 @@ Greenfield / no-BC means renames are **total**: no dual-path "accept old + new",
 
 > **AUTHOR DIRECTIVE.** Do **not** touch the migration script during #4–#11. It is a **later** concern, sequenced after the core refactor lands.
 
-The handler_module renames (§3.1) + the channel/rule reshaping will break every persisted `.fantastic/agents/<id>/agent.json` in existing projects (the 4 `~/Projects/.fantastic-wired` apps). When the time comes, projects roll **forward via tooling**, never via engine BC: extend `~/Projects/migrate_fantastic.py` (the script that already did core→fs_loader / views→ts) to, per workdir — rewrite `handler_module` per the rename map, normalize any `auth`/policy → `ingress_rule`/`egress_rule`, inject the sealed-default openings the project relies on (so the flip doesn't brick a migrated project), write a `.fantastic.pre-migrate` backup, idempotent + `--dry-run`. **This is the engine's only "compat" story and it lives entirely in tooling — but it is OUT OF SCOPE for the #4–#11 build.** The author migrates existing projects intelligently as a separate pass; the refactor proceeds without waiting on it.
+The handler_module renames (§3.1) + the channel/rule reshaping will break every persisted `.fantastic/agents/<id>/agent.json` in existing projects (the 4 `~/Projects/.fantastic-wired` apps). When the time comes, projects roll **forward via tooling**, never via engine BC: extend the migration tooling (the script that already did core→fs_loader / views→ts) to, per workdir — rewrite `handler_module` per the rename map, normalize any `auth`/policy → `ingress_rule`/`egress_rule`, inject the sealed-default openings the project relies on (so the flip doesn't brick a migrated project), write a `.fantastic.pre-migrate` backup, idempotent + `--dry-run`. **This is the engine's only "compat" story and it lives entirely in tooling — but it is OUT OF SCOPE for the #4–#11 build.** The author migrates existing projects intelligently as a separate pass; the refactor proceeds without waiting on it.
 
 ### 9.3 — Teaching denials (the deny frame is a lesson) — biases the Gemma gate
 

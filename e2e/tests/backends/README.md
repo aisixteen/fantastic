@@ -23,8 +23,8 @@ cut ends `response.incomplete`, stateless, native tools refused).
 `transport_retries` and `provider_mocks` likewise (`--id transport_retries`, `--id provider_mocks`).
 
 ```sh
-cd src/lib/python
-set -a; . ../../../e2e/backends/connection.local.env; set +a
+# from the repo root
+set -a; . e2e/backends/connection.local.env; set +a
 
 # the Responses plug — its own URL and key names, nothing guessed
 BACKEND=responses RESPONSES_ENDPOINT=<…/v1/responses> OPENAI_API_KEY=<key> \

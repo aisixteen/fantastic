@@ -14,7 +14,6 @@ loaders:
         # The child's env carries SHELL and the record permits it, bare.
         - id: shell_term
           handler_module: exec_bridge.tools
-          ingress_rule: allow_all_ingress
           callable_by: {$parent: "*"}
           cwd: "."
           env: {SHELL: /bin/sh}
@@ -22,20 +21,17 @@ loaders:
         # The same shell, permitted only as a LOGIN shell (`$SHELL -l`).
         - id: login_term
           handler_module: exec_bridge.tools
-          ingress_rule: allow_all_ingress
           cwd: "."
           env: {SHELL: /bin/sh}
           shell: login
         # The permission is there, but nothing passes a SHELL down to the child.
         - id: bare_env_term
           handler_module: exec_bridge.tools
-          ingress_rule: allow_all_ingress
           cwd: "."
           shell: true
         # A SHELL but no `shell` permission: the resolved line meets `allowed`.
         - id: allow_term
           handler_module: exec_bridge.tools
-          ingress_rule: allow_all_ingress
           cwd: "."
           env: {SHELL: /bin/sh}
           allowed: ['/bin/echo .*']

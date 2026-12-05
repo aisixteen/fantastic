@@ -49,7 +49,6 @@ loaders:
         - id: open_fs
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           callable_by:
             warden: "*"
 
@@ -58,13 +57,11 @@ loaders:
         - id: doomed
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress
           callable_by:
             warden: [list]
 
-        # Open at its own ingress and still unreachable: warden's `can_call`
+        # An agent nobody was granted is unreachable: warden's `can_call`
         # never names it. The denial class of the taxonomy.
         - id: stranger
           handler_module: file_bridge.tools
           allow: ['.']
-          ingress_rule: allow_all_ingress

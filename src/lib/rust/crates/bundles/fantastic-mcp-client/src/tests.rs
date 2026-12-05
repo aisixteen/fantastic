@@ -457,11 +457,9 @@ async fn a_record_without_credentials_sends_no_key() {
         send(&k, "mcp", json!({"type": "boot"})).await.status,
         Status::Completed
     );
-    assert!(seen
-        .lock()
-        .unwrap()
-        .iter()
-        .all(|(h, _)| !h.contains_key("authorization")));
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty(), "boot sent at least one request");
+    assert!(seen.iter().all(|(h, _)| !h.contains_key("authorization")));
 }
 
 #[tokio::test]
@@ -656,11 +654,10 @@ async fn an_unsupported_version_error_names_the_servers_versions() {
 
 #[tokio::test]
 async fn an_unreachable_server_is_not_connected_and_calls_say_so() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Port 1 (tcpmux) is below the ephemeral range, so no parallel test's server is ever
+    // handed it, and nothing listens there: the connect is refused at once. (A host that
+    // does listen on 127.0.0.1:1 fails this test every time, not at random.)
+    let port = 1;
     let (k, _tmp) = rig_on(&format!("http://127.0.0.1:{port}/mcp"), None, KEY, true).await;
     let boot = send(&k, "mcp", json!({"type": "boot"})).await.result;
     assert_eq!(boot["reason"], "not_connected", "{boot}");

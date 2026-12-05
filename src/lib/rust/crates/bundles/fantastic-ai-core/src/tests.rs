@@ -1225,11 +1225,21 @@ async fn send_reply_carries_the_stored_row() {
 /// not overlap any other. It takes this lock and restores what it found.
 static SEND_TIMEOUT_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
+/// override (every site that sets the env calls this first).
+fn shell_send_timeout() -> Option<&'static str> {
+    static SHELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SHELL
+        .get_or_init(|| std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok())
+        .as_deref()
+}
+
 /// Holds the process-wide send ceiling at `secs` and restores what it found.
 struct Ceiling(Option<String>);
 
 impl Ceiling {
     fn set(secs: &str) -> Self {
+        shell_send_timeout();
         let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
         std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", secs);
         Self(prev)
@@ -1253,6 +1263,7 @@ impl Drop for Ceiling {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
     let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
+    shell_send_timeout();
     let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
     std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
     let tmp = TempDir::new().unwrap();
@@ -5217,6 +5228,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "unembed",
             "status",
             "context_status",
+            "cache_usage",
             "recall",
             "grep",
             "context_recall",
@@ -6826,6 +6838,9 @@ mod restart;
 /// Inline agent views in a chat (#339).
 #[path = "tests_embed.rs"]
 mod tests_embed;
+/// Cache use from stored rows (#781).
+#[path = "tests_cache_usage.rs"]
+mod tests_cache_usage;
 /// fork, mark, fork_points (#425).
 #[path = "tests_fork.rs"]
 mod tests_fork;
@@ -7661,6 +7676,20 @@ async fn rows_of_owner(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Va
     (pick("rows"), pick("fold_refs"))
 }
 
+/// `rows_of_owner` once the delete's purge has landed. The purge is a call the delete cascade
+/// starts and does not wait for (#795), so its prune settles after `delete_agent` replies: poll
+/// the store (bounded) until the owner has no rows left, and return what is there then.
+async fn rows_of_owner_after_purge(kernel: &Arc<Kernel>, agent: &str) -> (Vec<Value>, Vec<Value>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let got = rows_of_owner(kernel, agent).await;
+        if (got.0.is_empty() && got.1.is_empty()) || std::time::Instant::now() >= deadline {
+            return got;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Search the store AS `agent` (a re-created id reads the owner's own key).
 async fn search_as(kernel: &Arc<Kernel>, agent: &AgentId, query: &str) -> Value {
     fantastic_kernel::test_support::as_agent(
@@ -7722,7 +7751,7 @@ async fn delete_agent_removes_its_rows_and_index() {
     let out = delete_agent_verb(&kernel, &backend, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
 
-    let (rows, folds) = rows_of_owner(&kernel, &id).await;
+    let (rows, folds) = rows_of_owner_after_purge(&kernel, &id).await;
     assert!(rows.is_empty(), "rows survived the delete: {rows:?}");
     assert!(folds.is_empty(), "fold refs survived: {folds:?}");
     // the same id re-created reads its own key: nothing to find
@@ -7753,7 +7782,7 @@ async fn delete_agent_keep_memory_keeps_them() {
     // a plain delete of the second agent purges it, the kept one stays
     let out = delete_agent_verb(&kernel, &other, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
-    let (rows, folds) = rows_of_owner(&kernel, other.as_str()).await;
+    let (rows, folds) = rows_of_owner_after_purge(&kernel, other.as_str()).await;
     assert!(rows.is_empty() && folds.is_empty());
     assert_eq!(rows_of_owner(&kernel, kept.as_str()).await.0.len(), 3);
 }
@@ -7803,7 +7832,7 @@ async fn rows_of_other_agents_are_untouched() {
     let out = delete_agent_verb(&kernel, &parent, json!({})).await;
     assert_eq!(out["deleted"], true, "{out}");
     for gone in [parent.as_str(), child.as_str()] {
-        let (rows, folds) = rows_of_owner(&kernel, gone).await;
+        let (rows, folds) = rows_of_owner_after_purge(&kernel, gone).await;
         assert!(rows.is_empty() && folds.is_empty(), "{gone}: {rows:?}");
     }
     let after = (

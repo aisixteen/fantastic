@@ -76,7 +76,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
         // 2 · its provider, under it, holding exactly the key line
         call("kernel", &provider_fields),
         // 3 · the program: a file
-        call(subai::STORE, &json!({"type": "write", "path": "hour.py", "bytes": program})),
+        call(subai::STORE, &json!({"type": "write", "path": "programs/hour.py", "bytes": program})),
         // 4 · the command runner under the chat, allowed to run that interpreter on a file
         call("kernel", &code_fields),
         // 5 · the clock at the AI
@@ -121,7 +121,7 @@ fn sub_ai_step(body: &Value, py: &str, number: &Regex) -> String {
         return call("totals", &json!({"type": "write", "path": "total.txt", "bytes": format!("{}\n", &m[1])}));
     }
     if news.contains("[from clock") {
-        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": [".fantastic/hour.py"]}));
+        return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": ["programs/hour.py"]}));
     }
     DONE.to_string()
 }

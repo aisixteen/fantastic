@@ -2,8 +2,8 @@
 //! (v9, `can` lines).
 //!
 //! Reads `tests/agentic_corpus/{configs,specs}` beside this file. The shared
-//! `contract/agentic` corpus is python's (its two-sided gate, `callable_by` and
-//! sealed-by-default ingress are not this runtime's model) and stays as it is
+//! `contract/agentic` corpus is python's (its two-sided gate, `callable_by`
+//! and the ingress half are not this runtime's model) and stays as it is
 //! until python is updated or retired. A scenario is DATA; the runner is the only
 //! per-runtime part.
 //!

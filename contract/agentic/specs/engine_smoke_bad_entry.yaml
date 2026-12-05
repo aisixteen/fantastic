@@ -13,4 +13,4 @@ description: >
 
 expect:
   hydration: boot_error
-  error_contains: "is not a rule this bundle implements"
+  error_contains: "readonly"

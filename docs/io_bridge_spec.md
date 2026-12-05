@@ -29,7 +29,7 @@ by default, open consciously (the denial is the locked door, not a bug).
 
 ### 2.1 The `io_bridge` base — a pure shared library (NOT an agent)
 
-`python/bundled_agents/io/io_bridge/` — `fantastic-io-bridge`, deps `[]`, **no entry
+The `io_bridge` base — no deps, **no entry
 point, never instantiated**. The merge of the former `io_core` (channel model + rule
 registries) and `bridge_core` (transport-agnostic engine) into ONE shared library
 that every derivation IMPORTS. (An earlier iteration registered it as a reflectable
@@ -38,28 +38,27 @@ promoting a library to an agent just to serve a readme was a category error. Dis
 is now handled by each derivation's OWN short readme + the denial's inline `hint`; the
 `see` field is empty and the keystone-agent boot/seed machinery is gone.)
 
-Package layout (`src/io_bridge/`):
+Package contents:
 
-- `tools.py` — the base agent: `make_verbs(build_transport=_memory.build_transport,
-  sentence=SENTENCE, reflect_fields=_memory.reflect_fields, default_kind="memory")`
+- **Base agent:** `make_verbs(build_transport=memory, default_kind="memory")`
   + handler/on_delete delegating to the engine. The canonical fully-usable case is
   two `Kernel` instances in one process bridged over `memory`.
-- `_engine.py` — the transport-agnostic engine (was `bridge_core/core.py`):
+- **Engine** — the transport-agnostic engine (was bridge_core's core):
   `_BridgeState`, `_read_loop`, `boot`, `_teardown`, `on_delete`, the 6 verbs,
   `make_verbs`, `dispatch`, the shared `_bridges` registry, AND the unified choke
   point (§2.3).
-- `_transport.py` — `_BaseTransport` contract, `ConnectionClosed`,
+- **Transport contract** — the transport base, `ConnectionClosed`,
   `MemoryTransport.pair()` (the in-process loopback / test backbone).
-- `_memory.py` — the `memory` transport's `build_transport` + `reflect_fields`
-  (memory is a first-class build kind, not the old `_test_transport_inject` bypass;
+- **Memory transport** — the `memory` transport's `build_transport` + `reflect_fields`
+  (memory is a first-class build kind, not the old test injection bypass;
   the injection slot is kept for tests that seat a specific pre-paired half).
-- `channel.py` — `Channel(direction, modality, transport, rule, extractor)`,
-  `CredentialExtractor` ABC, `EnvelopeExtractor` (message modality).
-- `_base.py` — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` ABCs,
+- **Channel model** — `Channel(direction, modality, transport, rule, extractor)`,
+  `CredentialExtractor` base type, `EnvelopeExtractor` (message modality).
+- **Decision surface** — `Action`, `Decision`, `ALLOW`, `IngressRule`/`EgressRule` base types,
   `parse_spec`/`construct`/`describe`.
-- `ingress_rules/` — `allow_all`, `deny_inbound`, `password` + `resolve_ingress`
+- **Ingress rules** — `allow_all`, `deny_inbound`, `password` + `resolve_ingress`
   (absent ⇒ `DenyInbound`; unknown ⇒ `ValueError`).
-- `egress_rules/` — `silent`, `password` + `resolve_egress` (absent ⇒ `Silent`).
+- **Egress rules** — `silent`, `password` + `resolve_egress` (absent ⇒ `Silent`).
 - `readme.md` — **THE KEYSTONE**: the trust-domain model, G1/G2, the five-fact
   channel, the rule table, the discovery-through-denial recipe, and it names the
   shipped derivations.
@@ -87,12 +86,12 @@ the bridge frames to a `partner_guid` — no certs/TLS/token-issuer, the relay a
 the connection and routes by `target`. (It replaced the old `cloud_bridge` zero-trust
 relay; the cross-runtime any-to-any matrix moved to a live `relayd`.) The `web` host
 is **unchanged** and is **not** a derivation
-— it stays the render-only uvicorn host and keeps the duck-typed `get_routes` mount
+— it stays the render-only HTTP host and keeps the duck-typed `get_routes` mount
 seam that the inbound faces bind through.
 
 ### 2.3 The unified choke point — `gate_inbound` / `stamp_egress`
 
-`_engine.py` ships two shared helpers that BOTH the engine read-loop and the web
+The engine ships two shared helpers that BOTH the engine read-loop and the web
 inbound legs call, collapsing the two formerly near-identical gate implementations
 into one extract+authorize path:
 
@@ -129,7 +128,7 @@ The extractor varies by **modality**, not by transport:
 ### 2.5 Deny-all by default (the flip)
 
 `resolve_ingress(record)` returns `DenyInbound()` when the record carries no
-`ingress_rule`/`auth` (`io_bridge/ingress_rules/__init__.py`). Egress default stays
+`ingress_rule`/`auth`. Egress default stays
 `Silent`. So **securing a leg happens by NOT setting a rule** — the seal is the
 default; opening is the conscious, explicit step. The open interior is unaffected:
 `kernel.send` between in-process agents never resolves a rule. `DenyInbound` denies
@@ -165,11 +164,11 @@ The `see` field is **empty** (the keystone-agent boot/seed machinery was reverte
 promoting a library to an agent just to serve a readme was a category error); the
 denial's `hint` carries the inline open recipe.
 
-### 2.7 main.py — the `_build_kernel` seam
+### 2.7 Boot — the `build_kernel` seam
 
-`python/main.py` stays single-kernel. The structural change is a carved seam:
-`_build_kernel(root_dir=Path('.fantastic')) -> Kernel` constructs + hydrates ONE
-kernel. `main_dispatch` calls it once today; a future kernel-LIST launcher would call
+Boot stays single-kernel. The structural change is a carved seam:
+`build_kernel(root_dir=.fantastic) -> Kernel` constructs + hydrates ONE
+kernel. The boot entry calls it once today; a future kernel-LIST launcher would call
 it per root and bridge the kernels IN-PROCESS via io_bridge's now-first-class memory
 transport (each seats a `MemoryTransport.pair()` half on an io_bridge agent). The
 list is **not** built now; two-kernels-in-one-process is exercised in integration
@@ -200,16 +199,16 @@ two-tree federation, and the plain WS bridge matrix):
 - **The 6 verbs**: `reflect`, `boot` (idempotent), `reconnect`, `forward`,
   `watch_remote`, `unwatch_remote` — same signatures across all runtimes.
 - **Auth-denial wire shape**: `{error, reason:"unauthorized"}` (+ optional
-  `hint`/`see`). The only intra-Python change is the `see` value `io_core` →
+  `hint`/`see`). The only intra-kernel change is the `see` value `io_core` →
   `io_bridge` (rust mirrors on port; the cross-runtime matrix asserts only
   `reason:"unauthorized"`).
-- **Record field rename — `file_agent_id` → `file_bridge_id`** (python + ts done
+- **Record field rename — `file_agent_id` → `file_bridge_id`** (ts done
   2026-06-11; **the rust port must mirror**, #524/#525). The meta field a bundle
   (yaml_state / scheduler / ai backends) persists THROUGH — renamed after the
   `file` → `file_bridge` bundle rename. Same with the persistence-sidecar PATHS: now
   **store-relative** (`agents/<id>/…`, not `.fantastic/agents/<id>/…`), so wired to the
   one `.fantastic` store the sidecar lands next to its `agent.json` (no `.fantastic/.fantastic/…`).
-- **Reflect self-describes the IO landscape** (python done; ports mirror): each distilled
+- **Reflect self-describes the IO landscape** (done; ports mirror): each distilled
   **tree node** carries its wiring/posture meta (`ingress_rule`/`egress_rule`/`auth` —
   absent on an io leg ⇒ sealed-by-default; `root`; `file_bridge_id`); the **root** reflect
   adds `persistence: {provider:<id>|null}` (which file_bridge the loader persists through),
@@ -240,11 +239,11 @@ The following is decided-later and is **not** built; do not treat it as present:
   as *planned*.
 - **The `/file/` octet concern (mostly SHIPPED — only the capability-URL tier is
   deferred).** The `web` host's octet route `/{agent_id}/file/{path}`
-  (`bundled_agents/web/host/src/web/app.py`) is **`read_stream`-only and GATED by the
-  served agent's own seal**: it pipes the file chunk-by-chunk over the served agent's
-  `read_stream` (the SOURCE verb), so a **sealed `file_bridge` denies → 404** — the
-  allowance IS that agent's existing ingress gate (reused, no new mechanism), path
-  clamped to its root. There is NO anonymous/ungated read channel. What remains
+  is **`read_stream`-only and GATED by the
+  web host's `can` line on the `file_bridge`**: it pipes the file chunk-by-chunk over
+  the served agent's `read_stream` (the SOURCE verb), sent as the web host, so a
+  `file_bridge` the web host holds no line on denies → 404 — the allowance IS that
+  existing `can` line (reused, no new mechanism), path clamped to its root. There is NO anonymous/ungated read channel. What remains
   DEFERRED is the **minted-alias capability URL tier** — an opaque single-use token
   for one file (gate-at-open via a `StreamGrantExtractor` + a signed capability,
   distinct non-exported signing key). The channel model reserves the
@@ -254,15 +253,3 @@ These two are jointly "http_file," to be revisited as one later decision. Other
 out-of-scope-for-now items: verb-level elevation/privileged-verb policy, browser PoP for the message channel, and the
 existing-project migration script — all tracked in the historical blueprint, none on
 this doc's current-state critical path.
-
----
-
-## 5. Key paths
-
-- Base: `python/bundled_agents/io/io_bridge/src/io_bridge/`
-  (`tools.py`, `_engine.py`, `_transport.py`, `_memory.py`, `channel.py`, `_base.py`,
-  `ingress_rules/`, `egress_rules/`, `readme.md`).
-- Derivations: `python/bundled_agents/io/{ws_bridge,relay_connector}/`,
-  `python/bundled_agents/web/{web_ws,web_rest}/`.
-- Render-only host (unchanged): `python/bundled_agents/web/host/`.
-- Boot seam: `python/main.py` (`_build_kernel`).

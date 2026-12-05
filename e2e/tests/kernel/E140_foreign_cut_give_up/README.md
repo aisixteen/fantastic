@@ -1,7 +1,7 @@
 # `foreign_cut_give_up` (E140) — the stream checker, its retries inside the pass and the harness stop (#499, #766)
 
 Free: no model. Scripted OpenAI-compatible servers (the thought channel as in E119)
-play the model for two AI agents on the PACKAGED host of `RUNTIME`: on both runtimes two `ai_chat.tools` chats, each naming a `vllm_backend` provider (#521).
+play the model for two AI agents on the PACKAGED host of `RUNTIME`: two `ai_chat.tools` chats, each naming a `vllm_backend` provider (#521).
 
 A malformed attempt is re-asked inside its pass: the next request is the pass's first
 request unchanged plus one `{attempt as written, report}` pair per failed attempt. After
@@ -23,6 +23,6 @@ request unchanged plus one `{attempt as written, report}` pair per failed attemp
   nothing of the failed attempt is stored.
 
 ```sh
-cd src/lib/python
+# from the repo root
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id foreign_cut_give_up --lanes 2
 ```
