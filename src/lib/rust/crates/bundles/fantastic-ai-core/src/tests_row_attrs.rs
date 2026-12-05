@@ -1,8 +1,9 @@
 //! What a row carries about itself (#618, #619): its `attributes` map: `ts` and
-//! `source` on every row; `used`, `window` (#766), `parts` (a delta, a full list on a checkpoint),
-//! `totals`, `model`, `provider` and `cost` on the assistant row. Returned whole by
-//! `rows` and `history`, never part of a request, whatever keys it holds. The totals
-//! are validated against what the provider was sent and what it reported.
+//! `source` on every row; `used`, `window` (#766), `parts` (a delta, a full list on
+//! a checkpoint), `totals`, `model`, `provider` and `cost` on the assistant row.
+//! Returned whole by `rows` and `history` to people and tools (the chat's own model
+//! gets the visible set), never part of a request, whatever keys it holds. The
+//! totals are validated against what the provider was sent and what it reported.
 
 use super::*;
 use crate::provider::ProviderReport;
@@ -909,4 +910,44 @@ async fn a_restart_and_a_compaction_each_start_a_checkpoint_and_the_totals_go_on
     let fifth = last_answer(&kernel, &agent).await;
     assert!(full_of(&fifth), "{fifth}");
     assert_eq!(fifth["attributes"]["totals"]["requests"], 5);
+}
+
+/// The chat's OWN model asking `rows` or `history` on its own chat gets only the visible
+/// attributes (#652); a person and another agent get them whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chats_own_reads_carry_only_the_visible_attributes() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "ra_own_read").await;
+    script(&agent, passes(1), Duration::ZERO);
+    say(&kernel, &agent, "go").await;
+    let by = |who: AgentId, payload: Value| {
+        let (k, a) = (Arc::clone(&kernel), agent.clone());
+        async move {
+            crate::tests::settled(
+                &k,
+                fantastic_kernel::test_support::as_agent(
+                    who,
+                    fantastic_kernel::test_support::send_settled(&k, vec![Item::new(a, payload)]),
+                ),
+            )
+            .await
+            .remove(0)
+            .result
+        }
+    };
+    let other = AgentId::from("kernel_state");
+    for verb in ["rows", "history"] {
+        let own = by(agent.clone(), json!({"type": verb})).await;
+        let whole = by(other.clone(), json!({"type": verb})).await;
+        let person = ask(&kernel, &agent, json!({"type": verb})).await;
+        assert_eq!(whole, person, "{verb}: another agent reads what a person reads");
+        let (own, whole) = (own["rows"].as_array().unwrap(), whole["rows"].as_array().unwrap());
+        assert_eq!(own.len(), whole.len(), "{verb}");
+        for r in own {
+            let keys: Vec<&String> = r["attributes"].as_object().into_iter().flatten().map(|(k, _)| k).collect();
+            assert!(keys.iter().all(|k| crate::row_attrs::VISIBLE.contains(&k.as_str())), "{verb}: {r}");
+        }
+        assert!(own.iter().all(|r| r["attributes"]["ts"].is_number()), "{verb}: {own:?}");
+        assert!(whole.iter().any(|r| r["attributes"]["source"].is_string()), "{verb}: {whole:?}");
+    }
 }

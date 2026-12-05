@@ -30,7 +30,6 @@ use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, ws, Result};
 use futures_util::future::join_all;
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -42,23 +41,17 @@ const LEAD: &str = "lead";
 const WORKERS: [&str; 3] = ["w1", "w2", "w3"];
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
-fn ts_head() -> Regex {
-    Regex::new(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d\]\n").expect("regex")
-}
-
-/// Every user message of a chat request, as text past its time head.
+/// Every user message of a chat request, as text.
 fn users(req: &Value) -> Vec<String> {
-    let re = ts_head();
     req["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "user")
-        .map(|m| re.replace(&content_text(&m["content"]), "").to_string()).collect()
+        .map(|m| content_text(&m["content"])).collect()
 }
 
 /// The user messages after the request's last answer: what its pass reads anew.
 fn fresh(req: &Value) -> Vec<String> {
-    let re = ts_head();
     let msgs = req["messages"].as_array().cloned().unwrap_or_default();
     let at = msgs.iter().rposition(|m| m["role"] == "assistant").map_or(0, |i| i + 1);
-    msgs[at..].iter().filter(|m| m["role"] == "user").map(|m| re.replace(&content_text(&m["content"]), "").to_string()).collect()
+    msgs[at..].iter().filter(|m| m["role"] == "user").map(|m| content_text(&m["content"])).collect()
 }
 
 fn report(token: &str, w: &str) -> String {
