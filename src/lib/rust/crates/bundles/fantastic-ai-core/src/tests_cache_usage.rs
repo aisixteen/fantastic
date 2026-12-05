@@ -55,6 +55,19 @@ fn the_cache_part_matches_the_stored_attributes() {
 }
 
 #[test]
+fn a_cache_part_the_endpoint_did_not_report_is_null_not_zero() {
+    let rows = vec![json!({
+        "role": "assistant", "content": "ok",
+        "attributes": {"window": {"prompt": 80, "cache_read": 20}},
+    })];
+    let cache = crate::cache_usage::cache_of(&rows);
+    assert_eq!(
+        cache["last_pass"],
+        json!({"prompt_tokens": 100, "cache_read": 20, "cache_write": null})
+    );
+}
+
+#[test]
 fn a_chat_with_nothing_counted_has_no_ratio_and_no_pass() {
     let cache = crate::cache_usage::cache_of(&[json!({"role": "user", "content": "hi"})]);
     assert_eq!(cache["hit_ratio"], Value::Null);
