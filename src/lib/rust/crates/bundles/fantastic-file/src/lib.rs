@@ -107,8 +107,7 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
         Call::List(a) => Some(a.path.as_deref().unwrap_or_default()),
         Call::ReadStream(a) => Some(&a.path),
         Call::WatchPath(a) => Some(&a.path),
-        // `unwatch_path` only drops the CALLER's own hold, so it names any path: a view whose
-        // path was retargeted lets go of the one it held before
+        Call::UnwatchPath(a) => Some(&a.path),
         _ => None,
     }
 }
