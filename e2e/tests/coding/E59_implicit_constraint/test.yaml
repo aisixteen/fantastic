@@ -6,6 +6,8 @@ title: constraints in PROSE — one positive, one negative with the forbidden st
 runner: probe.rs
 runtimes: [rust]
 costs: passes
+# model passes can stay silent for minutes (think budget); the 120 s default would cut them
+no_progress_seconds: 600
 limits:
   idle_seconds: 60
   max_passes: 50

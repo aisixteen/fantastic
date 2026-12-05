@@ -6,6 +6,8 @@ title: "24 tiny root tasks — folds of folds appear and the final answer needs 
 runner: probe.rs
 runtimes: [rust]
 costs: passes
+# model passes can stay silent for minutes (think budget); the 120 s default would cut them
+no_progress_seconds: 600
 long: true  # > 8 min measured; at most 2 run at once (`runner::LONG_LANES`)
 limits:
   idle_seconds: 60

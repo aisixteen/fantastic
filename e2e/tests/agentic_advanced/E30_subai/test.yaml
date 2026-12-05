@@ -9,6 +9,8 @@ runner: probe.rs
 # REST. The Python product keeps the old grant model (#170).
 runtimes: [rust]
 costs: passes
+# model passes can stay silent for minutes (think budget); the 120 s default would cut them
+no_progress_seconds: 600
 # SINGLE LANE: the routine spawns live AI agents that share the proxy.
 long: true
 limits:
