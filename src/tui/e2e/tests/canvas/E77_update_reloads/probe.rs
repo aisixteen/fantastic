@@ -37,9 +37,8 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     pg.js("window.__loads = (window.__loads||0) + 1").await?;
     for cid in ["t1", "s1"] {
         std::fs::write(rig.proj.join(".fantastic/bundles").join(bundle(cid)).join(V2), renderer("MARK-v2"))?;
-        // the coding agent's call: the new renderer and a new line in the same update (a
-        // line the coding agent's leg holds itself: a writer hands out only what it holds)
-        let rep = rig.op("kernel", json!({"type": "update_agent", "id": cid, "renderer": V2, "can": {"user": {"call": ["export_subtree"]}}})).await;
+        // the coding agent's call: the new renderer
+        let rep = rig.op("kernel", json!({"type": "update_agent", "id": cid, "renderer": V2})).await;
         info.insert(format!("{cid}_reply"), rep);
     }
     for cid in ["t1", "s1"] {

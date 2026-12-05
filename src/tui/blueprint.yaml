@@ -90,8 +90,6 @@ agents:
     # the cap chain for `get`: `credentials` is in its own tree as well
     can:
       credentials: {call: [get]}
-      # the cap of mcp's reach to the root (`web/mcp` calls the root's export_subtree)
-      "@root": {call: [export_subtree]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -168,12 +166,9 @@ agents:
         can:
           canvas_root: {create: {who: ["*"], what: "*"}}
           static_files: {call: [read, list, read_stream]}
-          # the cap of its legs' lines on `user`'s tree: mcp's export and import, and
-          # canvas_ws's `web_call`, `reflect` and `watch` (a create line gives nothing
-          # on `canvas_root` itself)
-          user: {call: [export_subtree, import_subtree, web_call, reflect, watch]}
-          # the cap of mcp's reach to the root
-          "@root": {call: [export_subtree]}
+          # the cap of canvas_ws's `web_call`, `reflect` and `watch` on `user`'s tree (a
+          # create line gives nothing on `canvas_root` itself)
+          user: {call: [web_call, reflect, watch]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -200,9 +195,6 @@ agents:
             mcp_config_file: .mcp.json
             can:
               canvas_root: {create: {who: ["*"], what: "*"}}
-              user: {call: [export_subtree, import_subtree]}
-              # the root's own `export_subtree`
-              "@root": {call: [export_subtree]}
             agents:
               # THE PROJECT'S `.mcp.json`, in this bridge's own folder; the leg
               # reaches it by position.

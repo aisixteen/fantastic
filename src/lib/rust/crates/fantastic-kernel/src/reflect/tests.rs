@@ -1789,14 +1789,6 @@ async fn a_line_on_the_root_shows_its_fields_but_never_its_runtime_extras() {
     for k in ROOT_EXTRAS {
         assert!(r.get(k).is_none(), "{k} shown to a line holder: {r}");
     }
-    // the same cut on every path that carries a record: export, replies, events
-    let recs = kernel.records_for(
-        Some(&AgentId::from("github")),
-        &[AgentId::from("kernel_state")],
-    );
-    assert_eq!(recs.len(), 1);
-    assert!(recs[0].meta.get("guid").is_none(), "{:?}", recs[0].meta);
-    assert_eq!(recs[0].meta.get("tone"), Some(&json!("dry")));
     // the operator sees it
     let op = reflect_op(
         &kernel,

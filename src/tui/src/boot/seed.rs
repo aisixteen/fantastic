@@ -329,7 +329,7 @@ mod tests {
             ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
             ("kernels", Some("sidebar"), none.clone()),
             ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -344,8 +344,7 @@ mod tests {
                 json!({
                     "canvas_root": star.clone(),
                     "static_files": {"call": ["read", "list", "read_stream"]},
-                    "user": {"call": ["export_subtree", "import_subtree", "web_call", "reflect", "watch"]},
-                    ROOT_ID: {"call": ["export_subtree"]},
+                    "user": {"call": ["web_call", "reflect", "watch"]},
                 }),
             ),
             // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
@@ -356,8 +355,6 @@ mod tests {
                 Some("web"),
                 json!({
                     "canvas_root": star.clone(),
-                    "user": {"call": ["export_subtree", "import_subtree"]},
-                    ROOT_ID: {"call": ["export_subtree"]},
                 }),
             ),
             ("mcp_config", Some("mcp"), none.clone()),
@@ -462,8 +459,8 @@ mod tests {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        // the key line, and the cap of mcp's reach to the root's export_subtree
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["export_subtree"]}}));
+        // the key line
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

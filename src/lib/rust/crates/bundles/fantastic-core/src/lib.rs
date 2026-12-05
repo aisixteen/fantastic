@@ -34,7 +34,6 @@ use fantastic_kernel::agent::Agent;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{persistence, AgentId, Kernel};
 
-pub mod export;
 pub mod folders;
 pub mod record;
 pub mod verbs;
@@ -513,7 +512,6 @@ impl Handler for KernelStateBundle {
             }
             verbs::Call::ReloadBundle(args) => reload_bundle(&agent, args, kernel).await?,
             verbs::Call::ReadBundles(args) => read_bundles(&agent, args, kernel)?,
-            verbs::Call::ExportSubtree(args) => export_subtree_root(&agent, args, kernel).await,
         };
         if reply.is_null() {
             return Ok(None);
@@ -704,28 +702,6 @@ fn read_bundles(
         out.push(row);
     }
     Ok(json!({"bundles": out}))
-}
-
-/// `export_subtree {agent_id, path}` — the ROOT writes an agent and everything
-/// under it as a blueprint folder (`export.rs`; `user` answers the same verb).
-async fn export_subtree_root(
-    agent: &Arc<Agent>,
-    args: verbs::ExportSubtree,
-    kernel: &Arc<Kernel>,
-) -> Value {
-    if agent.parent_id.is_some() {
-        return fantastic_kernel::refusal::refusal(
-            fantastic_kernel::refusal::BAD_ARG,
-            "kernel_state.export_subtree: the ROOT answers it",
-        );
-    }
-    export::export_subtree(
-        kernel,
-        &args.agent_id,
-        &args.path,
-        "kernel_state.export_subtree",
-    )
-    .await
 }
 
 #[cfg(test)]

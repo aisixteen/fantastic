@@ -36,7 +36,6 @@ mod atomic;
 mod boot;
 mod env;
 mod ev;
-mod import;
 mod kern;
 mod keys;
 mod local;
@@ -151,7 +150,7 @@ pub fn state_dir_of(args: &[String]) -> Result<std::path::PathBuf, String> {
 
 /// THE LAUNCHER'S PREDICATE. True when `main_with(args, …)` would boot a kernel
 /// in the current directory: the UI (on a terminal), `--headless`, `canvas`, and
-/// an `mcp` with no flag but `--statedir` and `--workdir`. False for the one-shot commands (`send`, `import`,
+/// an `mcp` with no flag but `--statedir` and `--workdir`. False for the one-shot commands (`send`,
 /// `__ctrl_break`), for the readme printed when there is no
 /// terminal and no argument, and for a refused command line (a parse error,
 /// `mcp` with another argument, the UI with no terminal). A launcher calls it before
@@ -170,7 +169,7 @@ fn kernel_mode(args: &[String], stdout_is_terminal: bool, has_tty: &dyn Fn() -> 
     }
     match args.first().map(String::as_str) {
         Some("mcp") => return mcp::flags(&args[1..]).is_ok(),
-        Some("send" | "import" | "__ctrl_break") => return false,
+        Some("send" | "__ctrl_break") => return false,
         _ => {}
     }
     match recipe::parse(args) {
@@ -201,9 +200,6 @@ pub fn main_with(args: Vec<String>, extras: &[Extra], readme_sections: &[&str]) 
     }
     if args.first().map(String::as_str) == Some("send") {
         send::main(&args[1..])
-    }
-    if args.first().map(String::as_str) == Some("import") {
-        import::main(&args[1..])
     }
     // THE STOP HELPER (Windows): a hidden mode the home kernel runs to stop a
     // canvas in another console.

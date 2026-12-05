@@ -117,13 +117,6 @@ impl Sight {
         held != Held::Nothing
     }
 
-    /// Cut a RECORD of `a` to what the viewer holds there, as a tree node is cut:
-    /// `None` when the viewer holds nothing on it, else its record with only the
-    /// keys the viewer may see.
-    fn cut_record(&self, a: &Agent) -> Option<crate::agent::AgentRecord> {
-        self.cut(a, a.record())
-    }
-
     /// Cut `rec`, a record of `a`, to what the viewer holds on `a`: `None` when
     /// it holds nothing there.
     fn cut(&self, a: &Agent, mut rec: crate::agent::AgentRecord) -> Option<crate::agent::AgentRecord> {
@@ -304,25 +297,8 @@ fn sentence_for(target: &Arc<Agent>) -> &'static str {
 /// rosters); a bare node answers its identity directly.
 ///
 impl Kernel {
-    /// The records of `ids` cut to what `caller` holds on each, the way `reflect`
-    /// cuts the tree (rule 9): an agent the caller holds nothing on is left out
-    /// (a missing id too), every other record keeps only the keys the caller may
-    /// see. The operator (`None`) gets every record whole. For a verb that hands
-    /// its asker records (`export_subtree`, Q39).
-    pub fn records_for(
-        self: &Arc<Self>,
-        caller: Option<&AgentId>,
-        ids: &[AgentId],
-    ) -> Vec<crate::agent::AgentRecord> {
-        let sight = Sight::of(self, caller);
-        ids.iter()
-            .filter_map(|id| self.agents.get(id).map(|e| Arc::clone(&e)))
-            .filter_map(|a| sight.cut_record(&a))
-            .collect()
-    }
-
     /// `rec`, a record of `a`, cut to what `viewer` holds on `a` (rule 9, as
-    /// [`Self::records_for`] cuts): `None` when the viewer holds nothing there.
+    /// the tree is cut): `None` when the viewer holds nothing there.
     /// The operator (`None`) gets it whole. For a reply or an event that carries
     /// a record to someone other than the agent itself.
     pub(crate) fn record_cut_for(

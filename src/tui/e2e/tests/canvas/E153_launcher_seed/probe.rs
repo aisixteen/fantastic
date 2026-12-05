@@ -2,7 +2,7 @@
 //!
 //! a) each kernel-starting mode (`--headless`, `canvas`, `mcp`) started in a fresh folder: the stock tree
 //!    is there and the kernel holds the lock.
-//! b) a one-shot command (no argument and no terminal, `send`, `import`, a refused command line)
+//! b) a one-shot command (no argument and no terminal, `send`, a refused command line)
 //!    writes nothing: no `.fantastic` in the folder.
 //! c) the test-only embedder (`examples/embedder.rs`: the launcher plus ONE extra blueprint, public API
 //!    only), `--headless --statedir <far> --workdir <work>` run from another folder: the stock tree and the
@@ -117,7 +117,6 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let one_shots: Vec<(&str, Vec<String>, Option<i32>)> = vec![
         ("no argument and no terminal", vec![], Some(0)),
         ("send", vec!["send".into(), send], Some(1)),
-        ("import", vec!["import".into(), "p".into(), "--parent".into(), "user".into()], None),
         ("a refused mcp line", vec!["mcp".into(), "--can-call".into(), "files".into()], Some(2)),
         ("an unknown command", vec!["bogus".into()], Some(2)),
     ];

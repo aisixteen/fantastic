@@ -473,8 +473,8 @@ fn create_denial(
 }
 
 /// The `create_agent` body, for the kernel verb alone (crate-private): a bundle
-/// that makes a child for its asker (a file bridge's view, `fork`,
-/// `import_subtree`) calls the verb with [`Kernel::call_for`], which reads the
+/// that makes a child for its asker (a file bridge's view, `fork`)
+/// calls the verb with [`Kernel::call_for`], which reads the
 /// origin scope inside the kernel, so no bundle names the creator. `caller` is
 /// the creator: `None` for the operator, which no line limits. `args` are the declared, typed arguments of `create_agent`; any field
 /// beyond them is a field of the new agent's record, which its bundle's shared

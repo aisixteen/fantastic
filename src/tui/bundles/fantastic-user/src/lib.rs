@@ -6,11 +6,8 @@
 //! Its verbs are declared in [`verbs`] (`reflect` renders them), its record in
 //! [`record`]: `around` (the cells of a canvas near a point: its children, placed where
 //! the canvas's state says), `path` (the human's programs, scanned at boot),
-//! `export_subtree` / `import_subtree` (a subtree as a blueprint folder and back,
-//! `export.rs` / `import.rs`), and the person's inquiries (the kernel's `inquiry` module).
+//! and the person's inquiries (the kernel's `inquiry` module).
 
-pub mod export;
-pub mod import;
 pub mod path;
 pub mod record;
 mod sys;
@@ -184,20 +181,6 @@ impl Handler for UserBundle {
             verbs::Call::Reflect(_) => self.reflect(agent_id, kernel),
             verbs::Call::Path(a) => self.path(&a).await,
             verbs::Call::Around(a) => Self::around(agent_id, a, kernel).await,
-            // A SUBTREE AS A BLUEPRINT, outside references as ports (`export.rs`)
-            verbs::Call::ExportSubtree(a) => {
-                fantastic_core::export::export_subtree(
-                    kernel,
-                    &a.agent_id,
-                    &a.path,
-                    "user.export_subtree",
-                )
-                .await
-            }
-            // A BLUEPRINT AS A LIVE SUBTREE: fresh ids, ports bound, approved (`import.rs`)
-            verbs::Call::ImportSubtree(a) => {
-                import::import_subtree(kernel, a).await
-            }
             // THE PERSON'S INQUIRIES: held, listed, answered (the kernel's `inquiry` module)
             verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,
             verbs::Call::Inquiries(a) => fantastic_kernel::inquiry::list(agent_id, &a, kernel),

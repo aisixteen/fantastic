@@ -17,8 +17,6 @@
 //! | `skin` | `name` | the skin | `{skin}` |
 //! | `terminal_renderer` | `value` | `auto`, `webgl` or `dom` | `{terminal_renderer}` |
 //! | `delete` | `id` | `delete_agent {id}` | the delete's reply |
-//! | `export` | `id, path` | `user export_subtree` | its reply |
-//! | `import` | `import_subtree`'s args | `user import_subtree` | its reply |
 //! | the canvas's verbs | their args (+ `meta` on `create`, `spawn`, `reopen`) | the verb | its reply |
 
 use fantastic_kernel::declared::web::{unknown_web, WebPayload};
@@ -42,9 +40,9 @@ const VERB_TYPES: [&str; 10] = ["create", "spawn", "presets", "new_canvas", "add
 const PLACED: [&str; 3] = ["create", "spawn", "reopen"];
 
 /// Every payload type the canvas answers.
-pub const TYPES: [&str; 27] = [
+pub const TYPES: [&str; 25] = [
     "state", "renderer", "move", "lock", "hide", "show", "min", "max", "pin", "unpin", "order", "bg", "skin",
-    "terminal_renderer", "delete", "export", "import", "create", "spawn", "presets", "new_canvas", "add_mcp",
+    "terminal_renderer", "delete", "create", "spawn", "presets", "new_canvas", "add_mcp",
     "configure_mcp", "keep", "rename", "dialogs", "reopen",
 ];
 
@@ -95,28 +93,6 @@ struct Skin {
 #[serde(deny_unknown_fields)]
 struct TerminalRenderer {
     value: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Export {
-    id: String,
-    path: String,
-}
-
-/// `import`: `user`'s `import_subtree` arguments, judged here: the team goes on this
-/// canvas or under it, and every port binds an agent there (upward stays closed).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Import {
-    path: String,
-    parent_id: String,
-    #[serde(default)]
-    bind: std::collections::BTreeMap<String, String>,
-    #[serde(default)]
-    allow_code: Option<bool>,
-    #[serde(default)]
-    approve: Option<bool>,
 }
 
 /// The payload's own fields as `T`, or the refusal naming what is wrong.
@@ -238,31 +214,6 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
                 return done(r).await;
             }
             by.own(host, "kernel", json!({"type": "delete_agent", "id": a.id}), move |out| async move { done(out.result).await }).await;
-        }
-        "export" => {
-            let a = take!(Export);
-            if !BackendBundle::below(host, me, &a.id) {
-                return done(refusal(NOT_FOUND, format!("web_call export: no agent {:?} under `{}`", a.id, me.0))).await;
-            }
-            let p = json!({"type": "export_subtree", "agent_id": a.id, "path": a.path});
-            by.own(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
-        }
-        "import" => {
-            let a = take!(Import);
-            let here = |id: &str| id == me.0 || BackendBundle::below(host, me, id);
-            if !here(&a.parent_id) {
-                return done(refusal(NOT_FOUND, format!("web_call import: no agent {:?} on or under `{}`", a.parent_id, me.0))).await;
-            }
-            if let Some((port, id)) = a.bind.iter().find(|(_, id)| !here(id)) {
-                return done(refusal(NOT_FOUND, format!("web_call import: port {port:?} binds {id:?}, not on or under `{}`", me.0))).await;
-            }
-            let mut p = json!({"type": "import_subtree", "path": a.path, "parent_id": a.parent_id, "bind": a.bind});
-            for (k, v) in [("allow_code", a.allow_code), ("approve", a.approve)] {
-                if let Some(v) = v {
-                    p[k] = json!(v);
-                }
-            }
-            by.own(host, crate::env::HUMAN, p, move |out| async move { done(out.result).await }).await;
         }
         t if VERB_TYPES.contains(&t) => {
             let mut p = rest;
