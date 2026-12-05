@@ -17,13 +17,16 @@ use std::time::Duration;
 type K = Arc<crate::kernel::Kernel>;
 
 async fn ledger_rows(kernel: &K) -> Vec<serde_json::Value> {
-    crate::test_support::send_settled(kernel, vec![Item::new(
+    crate::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "ledger"}),
-        )])
-        .await
-        .remove(0)
-        .result["executions"]
+        )],
+    )
+    .await
+    .remove(0)
+    .result["executions"]
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -37,21 +40,23 @@ async fn a_named_id_runs_the_handler_exactly_once() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_once").await;
 
-    let first = crate::test_support::send_settled(&kernel, vec![
-            Item::new(a.clone(), json!({"type": "count"})).with_id("job-1")
-        ])
-        .await
-        .remove(0);
+    let first = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "count"})).with_id("job-1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(first.status, Status::Completed);
     assert_eq!(first.result["run"], 1);
     assert_eq!(sh.run_count(), 1);
 
     for _ in 0..4 {
-        let again = crate::test_support::send_settled(&kernel, vec![
-                Item::new(a.clone(), json!({"type": "count"})).with_id("job-1")
-            ])
-            .await
-            .remove(0);
+        let again = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(a.clone(), json!({"type": "count"})).with_id("job-1")],
+        )
+        .await
+        .remove(0);
         assert_eq!(again.result["run"], 1, "the recorded outcome must return");
         assert_eq!(again.attempts, 1);
     }
@@ -67,12 +72,14 @@ async fn concurrent_sends_of_one_id_join_and_run_the_body_once() {
     let a = mk_agent(&kernel, "l_conc").await;
 
     let (l, r) = tokio::join!(
-        crate::test_support::send_settled(&kernel, vec![
-            Item::new(a.clone(), json!({"type": "count"})).with_id("click-7")
-        ]),
-        crate::test_support::send_settled(&kernel, vec![
-            Item::new(a.clone(), json!({"type": "count"})).with_id("click-7")
-        ]),
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(a.clone(), json!({"type": "count"})).with_id("click-7")]
+        ),
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(a.clone(), json!({"type": "count"})).with_id("click-7")]
+        ),
     );
     assert_eq!(sh.run_count(), 1, "a race ran the body twice");
     assert_eq!(l[0].result, r[0].result, "both callers see one outcome");
@@ -86,9 +93,12 @@ async fn an_unnamed_execution_is_ledgered_under_its_pid() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_unnamed").await;
 
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "count"}))])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "count"}))],
+    )
+    .await
+    .remove(0);
     let pid = out.pid.expect("a dispatched item has a pid");
 
     let rows = ledger_rows(&kernel).await;
@@ -116,9 +126,12 @@ async fn ledger_row_key_order_matches_python() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_key_order").await;
 
-    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "count"}))])
-        .await
-        .remove(0);
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "count"}))],
+    )
+    .await
+    .remove(0);
     // `mk_agent` itself issues a `create_agent` (+ its `boot` side effect),
     // each its own ledger row — find OUR unnamed "count" dispatch by target
     // + status among them, not by position.
@@ -137,11 +150,12 @@ async fn ledger_row_key_order_matches_python() {
         "unnamed rows must OMIT `name`, not carry it as null: {unnamed}"
     );
 
-    let _ = crate::test_support::send_settled(&kernel, vec![
-            Item::new(a.clone(), json!({"type": "count"})).with_id("named-1")
-        ])
-        .await
-        .remove(0);
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "count"})).with_id("named-1")],
+    )
+    .await
+    .remove(0);
     let named = ledger_rows(&kernel)
         .await
         .into_iter()
@@ -163,14 +177,16 @@ async fn a_retry_budget_re_dispatches_under_the_same_id() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_retry").await;
 
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "flaky", "succeed_on": 3}),
-        )
-        .with_id("flaky-1")
-        .with_retries(5)])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(a.clone(), json!({"type": "flaky", "succeed_on": 3}))
+                .with_id("flaky-1")
+                .with_retries(5),
+        ],
+    )
+    .await
+    .remove(0);
 
     assert_eq!(out.status, Status::Completed, "{:?}", out.result);
     assert_eq!(out.result["made_it"], 3);
@@ -186,14 +202,16 @@ async fn a_spent_budget_parks_a_dead_letter_that_never_re_arms() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_dead").await;
 
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "flaky", "succeed_on": 99}),
-        )
-        .with_id("dead-1")
-        .with_retries(1)])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(a.clone(), json!({"type": "flaky", "succeed_on": 99}))
+                .with_id("dead-1")
+                .with_retries(1),
+        ],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status, Status::Failed);
     assert_eq!(out.attempts, 2, "one attempt plus one retry");
     assert_eq!(sh.run_count(), 2);
@@ -209,14 +227,16 @@ async fn a_spent_budget_parks_a_dead_letter_that_never_re_arms() {
 
     // Re-sending the same id — even with a bigger budget — returns the recorded
     // failure. Nothing is retried silently.
-    let again = crate::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "flaky", "succeed_on": 1}),
-        )
-        .with_id("dead-1")
-        .with_retries(9)])
-        .await
-        .remove(0);
+    let again = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(a.clone(), json!({"type": "flaky", "succeed_on": 1}))
+                .with_id("dead-1")
+                .with_retries(9),
+        ],
+    )
+    .await
+    .remove(0);
     assert_eq!(again.status, Status::Failed);
     assert_eq!(sh.run_count(), 2, "a parked dead letter re-armed");
 }
@@ -232,18 +252,22 @@ async fn a_joiner_timeout_bounds_only_its_own_wait() {
     let k = Arc::clone(&kernel);
     let peer = a.clone();
     let owner = tokio::spawn(async move {
-        crate::test_support::send_settled(&k, vec![
-            Item::new(peer, json!({"type": "slow"})).with_id("long-1")
-        ])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new(peer, json!({"type": "slow"})).with_id("long-1")],
+        )
         .await
     });
     tokio::time::sleep(Duration::from_millis(120)).await;
 
-    let joined = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "slow"}))
+    let joined = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "slow"}))
             .with_id("long-1")
-            .with_timeout(0.2)])
-        .await
-        .remove(0);
+            .with_timeout(0.2)],
+    )
+    .await
+    .remove(0);
     assert_eq!(joined.status, Status::TimedOut);
     // Python's prose, verbatim — the JOINED execution's id (bare
     // digits, not this joiner's own pid-less dispatch), plus `task_id`.
@@ -277,10 +301,11 @@ async fn the_ledger_verb_is_scoped_to_what_you_originated() {
     let a = crate::tasks::tests::mk_agent(&kernel, "l_scope").await;
 
     // An OPERATOR execution (no origin).
-    let _ = crate::test_support::send_settled(&kernel, vec![
-            Item::new(a.clone(), json!({"type": "count"})).with_id("operator-job")
-        ])
-        .await;
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "count"})).with_id("operator-job")],
+    )
+    .await;
 
     // The operator sees it. The row is found by the NAME it carries — the id is
     // the kernel's and the caller never learns it except through the outcome.
@@ -293,13 +318,16 @@ async fn the_ledger_verb_is_scoped_to_what_you_originated() {
 
     // An AGENT reading the ledger sees only its own origins — not this one.
     let seen = crate::test_support::as_agent(AgentId::from("l_scope"), async {
-        crate::test_support::send_settled(&kernel, vec![Item::new(
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel"),
                 json!({"type": "ledger"}),
-            )])
-            .await
-            .remove(0)
-            .result
+            )],
+        )
+        .await
+        .remove(0)
+        .result
     })
     .await;
     let agent_ids: Vec<i64> = seen["executions"]
@@ -320,18 +348,22 @@ async fn the_ledger_verb_is_paged_like_every_other_listing() {
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_page").await;
     for i in 0..4 {
-        let _ = crate::test_support::send_settled(&kernel, vec![
-                Item::new(a.clone(), json!({"type": "count"})).with_id(format!("p{i}"))
-            ])
-            .await;
+        let _ = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(a.clone(), json!({"type": "count"})).with_id(format!("p{i}"))],
+        )
+        .await;
     }
-    let page = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let page = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "ledger", "limit": 2}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(page["executions"].as_array().unwrap().len(), 2);
     assert!(page["next"].is_string(), "a further page must be named");
 }
@@ -347,22 +379,25 @@ async fn a_cancelled_execution_stays_cancelled() {
     let k = Arc::clone(&kernel);
     let peer = a.clone();
     let batch = tokio::spawn(async move {
-        crate::test_support::send_settled(&k, vec![Item::new(peer, json!({"type": "slow"}))
-            .with_id("kill-1")
-            .with_retries(5)])
-            .await
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new(peer, json!({"type": "slow"}))
+                .with_id("kill-1")
+                .with_retries(5)],
+        )
+        .await
     });
 
     let mut victim = None;
     for _ in 0..50 {
         tokio::time::sleep(Duration::from_millis(20)).await;
-        let ps = crate::test_support::send_settled(&kernel, vec![Item::new(
-                AgentId::from("kernel"),
-                json!({"type": "ps"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+        let ps = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
+        )
+        .await
+        .remove(0)
+        .result;
         if let Some(row) = ps["tasks"]
             .as_array()
             .unwrap()
@@ -374,11 +409,14 @@ async fn a_cancelled_execution_stays_cancelled() {
         }
     }
     let victim = victim.expect("the slow row never appeared");
-    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "cancel", "task_id": victim}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let out = batch.await.expect("send returns").remove(0);
     assert_eq!(out.status, Status::Cancelled, "a cancel was retried away");
@@ -394,37 +432,46 @@ async fn only_the_originator_joins_its_execution() {
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
     for (who, verb) in [("alice", "work"), ("bob", "ping")] {
-        let _ = crate::test_support::send_settled(&kernel, vec![Item::new(
+        let _ = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({
                     "type": "create_agent", "parent_id": "kernel",
                     "handler_module": "slow.tools", "id": who,
                     "can": {"vault": {"call": [verb]}},
                 }),
-            )])
-            .await;
+            )],
+        )
+        .await;
     }
-    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "slow.tools", "id": "vault",
             }),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let k = Arc::clone(&kernel);
     let a = as_agent(AgentId::from("alice"), async move {
-        crate::test_support::send_settled(&k, vec![Item {
-            target: AgentId::from("vault"),
-            payload: json!({"type": "work"}),
-            id: Some("job1".into()),
-            timeout: None,
-            retries: None,
-            binary: None,
-            secret: Vec::new(),
-            reply_to: crate::outcome::ReplyTo::Caller,
-        }])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item {
+                target: AgentId::from("vault"),
+                payload: json!({"type": "work"}),
+                id: Some("job1".into()),
+                timeout: None,
+                retries: None,
+                binary: None,
+                secret: Vec::new(),
+                reply_to: crate::outcome::ReplyTo::Caller,
+            }],
+        )
         .await
         .remove(0)
     })
@@ -436,16 +483,19 @@ async fn only_the_originator_joins_its_execution() {
 
     let k = Arc::clone(&kernel);
     let b = as_agent(AgentId::from("bob"), async move {
-        crate::test_support::send_settled(&k, vec![Item {
-            target: AgentId::from("vault"),
-            payload: json!({"type": "ping"}),
-            id: Some("job1".into()),
-            timeout: None,
-            retries: None,
-            binary: None,
-            secret: Vec::new(),
-            reply_to: crate::outcome::ReplyTo::Caller,
-        }])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item {
+                target: AgentId::from("vault"),
+                payload: json!({"type": "ping"}),
+                id: Some("job1".into()),
+                timeout: None,
+                retries: None,
+                binary: None,
+                secret: Vec::new(),
+                reply_to: crate::outcome::ReplyTo::Caller,
+            }],
+        )
         .await
         .remove(0)
     })
@@ -459,16 +509,19 @@ async fn only_the_originator_joins_its_execution() {
     // An AUTHORIZED re-sender still dedups — the fix must not cost ensure-semantics.
     let k = Arc::clone(&kernel);
     let again = as_agent(AgentId::from("alice"), async move {
-        crate::test_support::send_settled(&k, vec![Item {
-            target: AgentId::from("vault"),
-            payload: json!({"type": "work"}),
-            id: Some("job1".into()),
-            timeout: None,
-            retries: None,
-            binary: None,
-            secret: Vec::new(),
-            reply_to: crate::outcome::ReplyTo::Caller,
-        }])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item {
+                target: AgentId::from("vault"),
+                payload: json!({"type": "work"}),
+                id: Some("job1".into()),
+                timeout: None,
+                retries: None,
+                binary: None,
+                secret: Vec::new(),
+                reply_to: crate::outcome::ReplyTo::Caller,
+            }],
+        )
         .await
         .remove(0)
     })
@@ -488,9 +541,12 @@ async fn an_errored_execution_is_visible_in_the_ledger() {
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "l_err").await;
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "nope_unknown"}))])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "nope_unknown"}))],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status, Status::Errored, "{out:?}");
 
     // BY PID — the agent also has a child-boot row under the same target.
@@ -521,7 +577,11 @@ async fn a_send_issued_from_a_spawned_fork_is_in_the_operators_ledger() {
     let peer = b.clone();
     let tid = as_agent(a.clone(), async {
         kernel.spawn_task(&a, "route_reply", async move {
-            let _ = crate::test_support::send_settled(&k, vec![Item::new(peer, json!({"type": "fast"}))]).await;
+            let _ = crate::test_support::send_settled(
+                &k,
+                vec![Item::new(peer, json!({"type": "fast"}))],
+            )
+            .await;
         })
     })
     .await;
@@ -557,7 +617,9 @@ async fn the_ledger_view_is_caller_scoped() {
     let k = Arc::clone(&kernel);
     let peer = b.clone();
     as_agent(a.clone(), async move {
-        let _ = crate::test_support::send_settled(&k, vec![Item::new(peer, json!({"type": "fast"}))]).await;
+        let _ =
+            crate::test_support::send_settled(&k, vec![Item::new(peer, json!({"type": "fast"}))])
+                .await;
     })
     .await;
 
@@ -609,16 +671,19 @@ async fn a_joiner_other_than_the_originator_gets_the_unknown_answer() {
     let k = Arc::clone(&kernel);
     let p = payload.clone();
     let made = as_agent(AgentId::from("alice"), async move {
-        crate::test_support::send_settled(&k, vec![Item {
-            target: AgentId::from("kernel_state"),
-            payload: p,
-            id: Some("plant-1".into()),
-            timeout: None,
-            retries: None,
-            binary: None,
-            secret: Vec::new(),
-            reply_to: crate::outcome::ReplyTo::Caller,
-        }])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item {
+                target: AgentId::from("kernel_state"),
+                payload: p,
+                id: Some("plant-1".into()),
+                timeout: None,
+                retries: None,
+                binary: None,
+                secret: Vec::new(),
+                reply_to: crate::outcome::ReplyTo::Caller,
+            }],
+        )
         .await
         .remove(0)
     })
@@ -629,16 +694,19 @@ async fn a_joiner_other_than_the_originator_gets_the_unknown_answer() {
     // call he would be handed — alice's `create_agent` — and refuses.
     let k = Arc::clone(&kernel);
     let joined = as_agent(AgentId::from("bob"), async move {
-        crate::test_support::send_settled(&k, vec![Item {
-            target: AgentId::from("kernel_state"),
-            payload: json!({"type": "ps"}),
-            id: Some("plant-1".into()),
-            timeout: None,
-            retries: None,
-            binary: None,
-            secret: Vec::new(),
-            reply_to: crate::outcome::ReplyTo::Caller,
-        }])
+        crate::test_support::send_settled(
+            &k,
+            vec![Item {
+                target: AgentId::from("kernel_state"),
+                payload: json!({"type": "ps"}),
+                id: Some("plant-1".into()),
+                timeout: None,
+                retries: None,
+                binary: None,
+                secret: Vec::new(),
+                reply_to: crate::outcome::ReplyTo::Caller,
+            }],
+        )
         .await
         .remove(0)
     })
@@ -663,9 +731,12 @@ async fn ledger_and_ack_deadletter_need_no_line_and_see_own_only() {
     let k = Arc::clone(&kernel);
     let m = mine.clone();
     let failed = as_agent(mine.clone(), async move {
-        crate::test_support::send_settled(&k, vec![Item::new(m, json!({"type": "boom"})).with_id("boom-1")])
-            .await
-            .remove(0)
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new(m, json!({"type": "boom"})).with_id("boom-1")],
+        )
+        .await
+        .remove(0)
     })
     .await;
     assert_eq!(failed.status, Status::Failed, "{failed:?}");
@@ -673,10 +744,13 @@ async fn ledger_and_ack_deadletter_need_no_line_and_see_own_only() {
         let k = Arc::clone(&kernel);
         async move {
             as_agent(who, async move {
-                crate::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel"), payload)])
-                    .await
-                    .remove(0)
-                    .result
+                crate::test_support::send_settled(
+                    &k,
+                    vec![Item::new(AgentId::from("kernel"), payload)],
+                )
+                .await
+                .remove(0)
+                .result
             })
             .await
         }

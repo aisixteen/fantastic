@@ -15,11 +15,12 @@ async fn send_bin(
     payload: Value,
     blob: Vec<u8>,
 ) -> (Value, Option<Vec<u8>>) {
-    let out = crate::test_support::send_settled(kernel, vec![
-            Item::new(target.clone(), payload).with_binary_key("bytes", blob)
-        ])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        kernel,
+        vec![Item::new(target.clone(), payload).with_binary_key("bytes", blob)],
+    )
+    .await
+    .remove(0);
     (out.result, out.body.map(|b| b.bytes))
 }
 
@@ -73,13 +74,13 @@ async fn the_dispatch_identity_propagates_to_nested_async() {
 #[tokio::test]
 async fn send_to_missing_target_returns_error() {
     let kernel = Arc::new(Kernel::new());
-    let v = crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("nope"),
-            json!({"type": "ping"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let v = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("nope"), json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(v["error"].as_str().unwrap_or("").contains("no agent"));
 }
 
@@ -90,13 +91,16 @@ async fn send_kernel_alias_routes_to_root() {
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     // Root has no handler_module → reflect is answered natively.
-    let v = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let v = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // Reflect returns at least an id + a tree (full shape exercised
     // in reflect.rs tests + integration tests).
     assert!(v.is_object(), "reflect must return an object: {v:?}");
@@ -110,11 +114,8 @@ async fn watch_then_emit_fans_payload_to_watcher() {
     let watcher = make_agent("watcher");
     kernel.register(Arc::clone(&watcher));
     let mut rx_watcher = kernel.ensure_inbox(&watcher.id);
-    crate::send::as_operator(kernel
-        .watch(&AgentId::from("src"), AgentId::from("watcher")))
-        .await;
-    crate::send::as_operator(kernel
-        .emit(&AgentId::from("src"), json!({"type": "hello", "k": 1})))
+    crate::send::as_operator(kernel.watch(&AgentId::from("src"), AgentId::from("watcher"))).await;
+    crate::send::as_operator(kernel.emit(&AgentId::from("src"), json!({"type": "hello", "k": 1})))
         .await;
     // Watcher receives the RAW emit payload (python parity — see
     // `Kernel::fanout`). A state subscriber gets the `kind:"emit"` event;
@@ -135,14 +136,11 @@ async fn unwatch_stops_fanout() {
     let watcher = make_agent("watcher");
     kernel.register(Arc::clone(&watcher));
     let mut rx_w = kernel.ensure_inbox(&watcher.id);
-    crate::send::as_operator(kernel
-        .watch(&AgentId::from("src"), AgentId::from("watcher")))
-        .await;
+    crate::send::as_operator(kernel.watch(&AgentId::from("src"), AgentId::from("watcher"))).await;
     kernel
         .unwatch(&AgentId::from("src"), &AgentId::from("watcher"))
         .await;
-    crate::send::as_operator(kernel
-        .emit(&AgentId::from("src"), json!({"type": "after_unwatch"})))
+    crate::send::as_operator(kernel.emit(&AgentId::from("src"), json!({"type": "after_unwatch"})))
         .await;
     // Nothing queued.
     assert!(
@@ -421,13 +419,16 @@ async fn reflect_tree_ids_lists_every_agent_of_the_tree() {
     );
     kernel.register(Arc::clone(&b));
     a.add_child(b);
-    let v = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let v = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("a_1"),
             json!({"type": "reflect", "tree": "ids"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(v["tree"], json!(["a_1", "b_1"]), "{v}");
 }
 
@@ -450,13 +451,16 @@ async fn handler_module_not_installed_is_the_python_unhandled_shape() {
         true,
     );
     kernel.register(Arc::clone(&orphan));
-    let v = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let v = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("orphan"),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(v["reason"], "unhandled");
     assert_eq!(v["verb"], "reflect");
     assert_eq!(
@@ -545,10 +549,13 @@ async fn a_handler_reads_its_caller_not_itself() {
     kernel.register(Arc::clone(&caller));
 
     // OPERATOR send: there is no caller, so there is no origin.
-    let r = crate::test_support::send_settled(&kernel, vec![Item::new(spy.id.clone(), json!({"type": "poke"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(spy.id.clone(), json!({"type": "poke"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let (sender, origin) = SEEN
         .lock()
         .unwrap()
@@ -559,10 +566,13 @@ async fn a_handler_reads_its_caller_not_itself() {
 
     // AGENT send: origin names the CALLER; sender still names the callee.
     let _ = as_agent(AgentId::from("caller"), async {
-        crate::test_support::send_settled(&kernel, vec![Item::new(spy.id.clone(), json!({"type": "poke"}))])
-            .await
-            .remove(0)
-            .result
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(spy.id.clone(), json!({"type": "poke"}))],
+        )
+        .await
+        .remove(0)
+        .result
     })
     .await;
     let (sender, origin) = SEEN
@@ -626,10 +636,11 @@ async fn an_operator_watch_stays_ungated() {
     // being a registered READER.
     kernel.register(make_agent("cli"));
     let _rx = kernel.ensure_inbox(&AgentId::from("cli"));
-    assert!(crate::send::as_operator(kernel
-        .watch(&AgentId::from("src"), AgentId::from("cli")))
-        .await
-        .is_none());
+    assert!(
+        crate::send::as_operator(kernel.watch(&AgentId::from("src"), AgentId::from("cli")))
+            .await
+            .is_none()
+    );
     assert!(src.watcher_ids.read().await.contains(&AgentId::from("cli")));
 }
 
@@ -714,16 +725,26 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     .unwrap();
     assert_eq!(watched, Some(crate::refusal::unknown_agent("src")));
     assert!(!src.watcher_ids.read().await.contains(&AgentId::from("cli")));
-    assert!(rx.try_recv().is_none(), "an emit with no origin scope landed");
+    assert!(
+        rx.try_recv().is_none(),
+        "an emit with no origin scope landed"
+    );
     let k = Arc::clone(&kernel);
     tokio::spawn(crate::send::as_operator(async move {
-        assert!(k.watch(&AgentId::from("src"), AgentId::from("cli")).await.is_none());
-        k.emit(&AgentId::from("cli"), json!({"type": "shell"})).await;
+        assert!(k
+            .watch(&AgentId::from("src"), AgentId::from("cli"))
+            .await
+            .is_none());
+        k.emit(&AgentId::from("cli"), json!({"type": "shell"}))
+            .await;
     }))
     .await
     .unwrap();
     assert!(src.watcher_ids.read().await.contains(&AgentId::from("cli")));
-    assert_eq!(rx.try_recv().expect("the shell's emit").payload["type"], "shell");
+    assert_eq!(
+        rx.try_recv().expect("the shell's emit").payload["type"],
+        "shell"
+    );
 }
 
 #[test]
@@ -864,15 +885,22 @@ async fn a_denial_with_nothing_held_is_the_unknown_agent_answer() {
         .gate(&AgentId::from("totals"), "write_stream", &store)
         .expect("deny-all gate let an ungranted call through");
     // byte-identical to a send naming a missing id, with no `side`
-    let missing = crate::test_support::send_settled(&kernel, vec![Item::new("ghost", json!({"type": "ping"}))])
-        .await
-        .remove(0)
-        .result;
+    let missing = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("ghost", json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(d, crate::refusal::unknown_agent("kernel_store"));
     assert_eq!(missing, crate::refusal::unknown_agent("ghost"));
     assert!(d.get("side").is_none());
     // a line naming another verb on the same target: the same answer
-    let rest = granted("rest", Some("kernel_state"), json!({"kernel_store": {"call": ["read"]}}));
+    let rest = granted(
+        "rest",
+        Some("kernel_state"),
+        json!({"kernel_store": {"call": ["read"]}}),
+    );
     kernel.register(Arc::clone(&rest));
     let d = kernel
         .gate(&AgentId::from("rest"), "write_stream", &store)
@@ -954,11 +982,12 @@ fn c36_kernel() -> (Arc<Kernel>, Arc<Agent>) {
 #[tokio::test]
 async fn a_dispatch_writes_a_call_row_with_outcome() {
     let (kernel, worker) = c36_kernel();
-    let out = crate::test_support::send_settled(&kernel, vec![
-            Item::new(worker.id.clone(), json!({"type": "work"})).with_id("named-one")
-        ])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(worker.id.clone(), json!({"type": "work"})).with_id("named-one")],
+    )
+    .await
+    .remove(0);
     let rows = crate::test_support::rows_about(&kernel, &worker.id);
     assert_eq!(rows.len(), 1, "one call row on the TARGET: {rows:?}");
     let call = &rows[0];
@@ -1006,12 +1035,15 @@ async fn an_unnamed_kernel_reflect_writes_no_row() {
     // pure identity read with no ledger entry, no call row, no task-table
     // row, and the outcome's pid is None.
     let (kernel, _worker) = c36_kernel();
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert!(
         out.pid.is_none(),
         "the fast path never touches the task table: {out:?}"
@@ -1030,13 +1062,14 @@ async fn a_named_kernel_reflect_still_opens_the_ledger() {
     // Contrast: an `id` in the payload (named or joining) still opens the
     // ledger (`_agent.py:816`) — ONLY the unnamed path skips it.
     let (kernel, _worker) = c36_kernel();
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel"),
-            json!({"type": "reflect"}),
-        )
-        .with_id("named-reflect")])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(AgentId::from("kernel"), json!({"type": "reflect"})).with_id("named-reflect"),
+        ],
+    )
+    .await
+    .remove(0);
     assert!(
         out.pid.is_some(),
         "a named reflect still mints an id: {out:?}"
@@ -1056,8 +1089,11 @@ async fn a_named_kernel_reflect_still_opens_the_ledger() {
 #[tokio::test]
 async fn an_errored_call_row_stamps_the_python_error_and_reason() {
     let (kernel, worker) = c36_kernel();
-    crate::test_support::send_settled(&kernel, vec![Item::new(worker.id.clone(), json!({"type": "nope"}))])
-        .await;
+    crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(worker.id.clone(), json!({"type": "nope"}))],
+    )
+    .await;
     let call = crate::test_support::rows_about(&kernel, &worker.id).remove(0);
     let stamp = &call["outcome"];
     assert_eq!(stamp["status"], json!("errored"));
@@ -1076,25 +1112,39 @@ async fn only_a_null_or_empty_error_settles_completed() {
     // An `error` that is null or empty text is no refusal; any other value is one.
     let (kernel, worker) = c36_kernel();
     for none in [json!(""), Value::Null] {
-        let out = crate::test_support::send_settled(&kernel, vec![Item::new(
+        let out = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 worker.id.clone(),
                 json!({"type": "echo_error", "error": none}),
-            )])
-            .await
-            .remove(0);
+            )],
+        )
+        .await
+        .remove(0);
         assert_eq!(
             out.status,
             Status::Completed,
             "no error must settle completed: {none:?}"
         );
     }
-    for some in [json!(0), json!(false), json!([]), json!({}), json!(1), json!([1]), json!({"k": 1})] {
-        let out = crate::test_support::send_settled(&kernel, vec![Item::new(
+    for some in [
+        json!(0),
+        json!(false),
+        json!([]),
+        json!({}),
+        json!(1),
+        json!([1]),
+        json!({"k": 1}),
+    ] {
+        let out = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 worker.id.clone(),
                 json!({"type": "echo_error", "error": some}),
-            )])
-            .await
-            .remove(0);
+            )],
+        )
+        .await
+        .remove(0);
         assert_eq!(
             out.status,
             Status::Errored,
@@ -1109,8 +1159,11 @@ async fn only_a_null_or_empty_error_settles_completed() {
 #[tokio::test]
 async fn the_settle_row_keeps_what_stored_outcome_keeps() {
     let (kernel, worker) = c36_kernel();
-    crate::test_support::send_settled(&kernel, vec![Item::new(worker.id.clone(), json!({"type": "work"}))])
-        .await;
+    crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(worker.id.clone(), json!({"type": "work"}))],
+    )
+    .await;
     let settles: Vec<_> = crate::test_support::rows_about(&kernel, &AgentId::from("kernel_state"))
         .into_iter()
         .filter(|r| r.get("kind") == Some(&json!("settle")))
@@ -1145,11 +1198,11 @@ async fn a_refusal_that_opened_no_call_row_appends_no_settle() {
     // returns on the same test, so no ending is written for a beginning that
     // was never written down.
     let (kernel, _worker) = c36_kernel();
-    crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("ghost"),
-            json!({"type": "work"}),
-        )])
-        .await;
+    crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("ghost"), json!({"type": "work"}))],
+    )
+    .await;
     assert!(
         crate::test_support::rows_about(&kernel, &AgentId::from("kernel_state"))
             .iter()
@@ -1162,9 +1215,12 @@ async fn a_nested_send_names_its_caller_as_parent() {
     let (kernel, worker) = c36_kernel();
     let inner = kernel.clone();
     let wid = worker.id.clone();
-    let outer = crate::test_support::send_settled(&kernel, vec![Item::new(wid.clone(), json!({"type": "work"}))])
-        .await
-        .remove(0);
+    let outer = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(wid.clone(), json!({"type": "work"}))],
+    )
+    .await
+    .remove(0);
     // A send issued INSIDE that dispatch's task would carry its pid; here we
     // assert the top-level case reads null and the id space is one counter.
     assert!(outer.pid.is_some());
@@ -1182,10 +1238,10 @@ async fn a_registered_agent_without_a_reader_cannot_be_a_watcher() {
     let kernel = Arc::new(Kernel::new());
     kernel.register(make_agent("src"));
     kernel.register(make_agent("ghost"));
-    let denial = crate::send::as_operator(kernel
-        .watch(&AgentId::from("src"), AgentId::from("ghost")))
-        .await
-        .expect("a bare registered agent is not a reader");
+    let denial =
+        crate::send::as_operator(kernel.watch(&AgentId::from("src"), AgentId::from("ghost")))
+            .await
+            .expect("a bare registered agent is not a reader");
     assert_eq!(
         denial["error"],
         json!(
@@ -1274,12 +1330,12 @@ async fn send_fans_out_before_the_handler_runs() {
     // precedes every event the handler goes on to emit.
     let (kernel, agent) = peek_kernel();
     let _rx = kernel.ensure_inbox(&agent.id);
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            agent.id.clone(),
-            json!({"type": "work", "n": 7}),
-        )])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(agent.id.clone(), json!({"type": "work", "n": 7}))],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result["inbox_at_entry"],
         json!([{"type": "work", "n": 7}]),
@@ -1294,16 +1350,22 @@ async fn send_payload_reaches_the_targets_own_registered_inbox() {
     let (kernel, agent) = peek_kernel();
     let mut rx = kernel.ensure_inbox(&agent.id);
     // Drain what the handler's own `ensure_inbox` read is racing for.
-    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(agent.id.clone(), json!({"type": "work"}))])
-        .await;
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(agent.id.clone(), json!({"type": "work"}))],
+    )
+    .await;
     // The handler drained it; send again with no handler read in between by
     // pointing at a bare agent (no bundle, `unhandled` reply — the fanout still
     // runs, because it runs BEFORE verb resolution).
     let bare = make_agent("bare");
     kernel.register(Arc::clone(&bare));
     let mut bare_rx = kernel.ensure_inbox(&bare.id);
-    let _ = crate::test_support::send_settled(&kernel, vec![Item::new(bare.id.clone(), json!({"type": "nope"}))])
-        .await;
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(bare.id.clone(), json!({"type": "nope"}))],
+    )
+    .await;
     assert_eq!(
         bare_rx.try_recv().expect("the target's own inbox").payload,
         json!({"type": "nope"}),
@@ -1325,8 +1387,7 @@ async fn emit_to_a_non_agent_id_is_a_noop() {
     // A REGISTERED READER that is not an agent — the exact shape the WS proxy
     // holds for a browser tab.
     let mut rx = kernel.ensure_inbox(&AgentId::from("_ws_deadbeef"));
-    crate::send::as_operator(kernel
-        .emit(&AgentId::from("_ws_deadbeef"), json!({"type": "hi"})))
+    crate::send::as_operator(kernel.emit(&AgentId::from("_ws_deadbeef"), json!({"type": "hi"})))
         .await;
     assert!(rx.try_recv().is_none(), "an emit to a non-agent id landed");
     assert!(
@@ -1425,8 +1486,11 @@ async fn a_fork_is_rowed_before_the_dispatch_settles_and_its_body_runs_under_it(
             Path::new("/tmp/nowhere").join("f"),
             true,
         ));
-        crate::test_support::send_settled(&kernel, vec![Item::new(mine.clone(), json!({"type": "go"}))])
-            .await;
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(mine.clone(), json!({"type": "go"}))],
+        )
+        .await;
         tokio::time::timeout(std::time::Duration::from_secs(10), done.notified())
             .await
             .expect("the forked body ran");
@@ -1510,10 +1574,11 @@ async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
     kernel.register(Arc::clone(&store));
     kernel.register(make_agent("tap"));
     let mut rx = kernel.ensure_inbox(&AgentId::from("tap"));
-    assert!(crate::send::as_operator(kernel
-        .watch(&store.id, AgentId::from("tap")))
-        .await
-        .is_none());
+    assert!(
+        crate::send::as_operator(kernel.watch(&store.id, AgentId::from("tap")))
+            .await
+            .is_none()
+    );
 
     let (reply, _body) = send_bin(
         &kernel,
@@ -1602,16 +1667,23 @@ async fn a_binary_body_rides_at_its_payload_path() {
     kernel.register(Arc::clone(&echo));
     kernel.register(make_agent("tap"));
     let mut rx = kernel.ensure_inbox(&AgentId::from("tap"));
-    assert!(crate::send::as_operator(kernel.watch(&echo.id, AgentId::from("tap"))).await.is_none());
+    assert!(
+        crate::send::as_operator(kernel.watch(&echo.id, AgentId::from("tap")))
+            .await
+            .is_none()
+    );
 
     // the caller names the slot (`data: null`) to keep python's key order
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             echo.id.clone(),
             json!({"type": "paste_image", "job_id": 1, "data": null, "mime": "image/png"}),
         )
-        .with_binary_key("data", vec![9, 8, 7])])
-        .await
-        .remove(0);
+        .with_binary_key("data", vec![9, 8, 7])],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result,
         json!({"header": {"type": "paste_image", "job_id": 1, "mime": "image/png"},
@@ -1636,16 +1708,15 @@ async fn a_binary_body_rides_at_its_payload_path() {
     );
 
     // a NESTED path: the slot inside the payload, the leaf gone from the header
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            echo.id.clone(),
-            json!({"type": "take", "meta": {"k": 1}}),
-        )
-        .with_binary(
-            vec![Step::from("meta"), Step::from("blob")],
-            vec![1],
-        )])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(echo.id.clone(), json!({"type": "take", "meta": {"k": 1}}))
+                .with_binary(vec![Step::from("meta"), Step::from("blob")], vec![1]),
+        ],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result["header"],
         json!({"type": "take", "meta": {"k": 1}})
@@ -1662,13 +1733,13 @@ async fn a_binary_body_rides_at_its_payload_path() {
     );
 
     // a path that names no slot of the payload is refused, nothing runs
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(echo.id.clone(), json!({"type": "take"}))
-            .with_binary(
-                vec![Step::from("nope"), Step::from("deep")],
-                vec![1],
-            )])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(echo.id.clone(), json!({"type": "take"}))
+            .with_binary(vec![Step::from("nope"), Step::from("deep")], vec![1])],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.pid, None);
     assert_eq!(out.result["reason"], json!("bad_arg"), "{}", out.result);
     assert_eq!(out.result["arg"], json!("binary"));
@@ -1738,15 +1809,21 @@ async fn a_literal_key_body_is_one_top_level_key() {
     kernel.register(Arc::clone(&echo));
     kernel.register(make_agent("tap"));
     let mut rx = kernel.ensure_inbox(&AgentId::from("tap"));
-    assert!(crate::send::as_operator(kernel.watch(&echo.id, AgentId::from("tap"))).await.is_none());
+    assert!(
+        crate::send::as_operator(kernel.watch(&echo.id, AgentId::from("tap")))
+            .await
+            .is_none()
+    );
 
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new(
-            echo.id.clone(),
-            json!({"type": "take", "a": {"b": "kept"}}),
-        )
-        .with_binary_key("a.b", vec![1, 2])])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![
+            Item::new(echo.id.clone(), json!({"type": "take", "a": {"b": "kept"}}))
+                .with_binary_key("a.b", vec![1, 2]),
+        ],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result,
         json!({"header": {"type": "take", "a": {"b": "kept"}}, "a.b": 2})
@@ -1776,11 +1853,12 @@ async fn a_literal_key_body_is_one_top_level_key() {
     );
 
     // no `a` in the payload: the key is literal, so nothing is missing
-    let out = crate::test_support::send_settled(&kernel, vec![
-            Item::new(echo.id.clone(), json!({"type": "take"})).with_binary_key("a.b", vec![1])
-        ])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(echo.id.clone(), json!({"type": "take"})).with_binary_key("a.b", vec![1])],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status, Status::Completed, "{}", out.result);
     assert_eq!(out.result, json!({"header": {"type": "take"}, "a.b": 1}));
 }
@@ -1859,12 +1937,11 @@ async fn state_summary_is_python_json_dumps() {
     let _t = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
-    crate::send::as_operator(kernel
-        .emit(
-            &AgentId::from("tgt"),
-            json!({"type": "say", "text": "héllo"}),
-        ))
-        .await;
+    crate::send::as_operator(kernel.emit(
+        &AgentId::from("tgt"),
+        json!({"type": "say", "text": "héllo"}),
+    ))
+    .await;
     let events = seen.lock().expect("sink poisoned").clone();
     let emit = events
         .iter()
@@ -2082,7 +2159,10 @@ async fn reflect_of_the_root_serves_the_rendered_text_of_all_ten_kernel_verbs() 
     assert_eq!(none["reason"], "bad_arg", "{none}");
     assert_eq!(none["arg"], "verb", "{none}");
     let hint = none["hint"].as_str().expect("a hint");
-    assert!(hint.contains("create_agent") && hint.contains("reflect"), "{none}");
+    assert!(
+        hint.contains("create_agent") && hint.contains("reflect"),
+        "{none}"
+    );
 }
 
 /// The keys of a JSON object, in order.
@@ -2097,7 +2177,11 @@ fn keys_of_map(v: &Value) -> Vec<&str> {
 #[test]
 fn the_one_line_tier_is_the_first_sentence_of_the_doc() {
     let line = |doc: &str| {
-        let v = crate::DynVerb::new("v", doc, json!({"type": "object"}).as_object().expect("an object"));
+        let v = crate::DynVerb::new(
+            "v",
+            doc,
+            json!({"type": "object"}).as_object().expect("an object"),
+        );
         crate::verbs::line(&crate::verbs::Row {
             name: &v.name,
             schema: &v.schema,
@@ -2157,11 +2241,12 @@ async fn send_binary(
     payload: Value,
     blob: Vec<u8>,
 ) -> crate::outcome::Outcome {
-    crate::test_support::send_settled(kernel, vec![
-            Item::new(AgentId::from(target), payload).with_binary_key("bytes", blob)
-        ])
-        .await
-        .remove(0)
+    crate::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload).with_binary_key("bytes", blob)],
+    )
+    .await
+    .remove(0)
 }
 
 #[tokio::test]
@@ -2218,7 +2303,10 @@ async fn a_binary_reflect_on_a_bare_agent_answers_as_text_and_a_lifecycle_verb_i
     for verb in ["boot", "shutdown"] {
         let bin = send_binary(&kernel, "kid", json!({"type": verb}), vec![1]).await;
         let txt = send_text(&kernel, "kid", json!({"type": verb})).await;
-        assert_eq!(bin.result["reason"], "unhandled", "{verb}: a bare agent has no such verb");
+        assert_eq!(
+            bin.result["reason"], "unhandled",
+            "{verb}: a bare agent has no such verb"
+        );
         assert_eq!(bin.result, txt.result, "{verb}");
         assert_eq!(bin.body, None, "{verb}");
     }
@@ -2573,10 +2661,10 @@ async fn while_draining_shutdown_traffic_and_live_work_pass_and_new_roots_do_not
     assert!(kernel.draining());
     // a new root — operator or agent — is refused, coded, with python's text
     for sender in [None, Some("h_a")] {
-        let fut = crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("h_b"),
-            json!({"type": "hop"}),
-        )]);
+        let fut = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("h_b"), json!({"type": "hop"}))],
+        );
         let out = match sender {
             None => fut.await,
             Some(s) => as_agent(AgentId::from(s), fut).await,
@@ -2593,10 +2681,13 @@ async fn while_draining_shutdown_traffic_and_live_work_pass_and_new_roots_do_not
     assert!(log.0.lock().unwrap().is_empty(), "no handler ran");
     // the kernel's own shutdown traffic passes, AND a send from inside that
     // live work (h_a → h_b → h_c) passes too
-    let out = with_shutdown(crate::test_support::send_settled(&kernel, vec![Item::new(
-        AgentId::from("h_a"),
-        json!({"type": "hop", "next": ["h_b", "h_c"]}),
-    )]))
+    let out = with_shutdown(crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("h_a"),
+            json!({"type": "hop", "next": ["h_b", "h_c"]}),
+        )],
+    ))
     .await
     .remove(0);
     assert_eq!(
@@ -2646,22 +2737,20 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
         }
     };
     // a FAILED execution (a raise) and a COMPLETED one, both named
-    let failed = crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("nr"),
-            json!({"type": "raise"}),
-        )
-        .with_id("dl_job")])
-        .await
-        .remove(0);
+    let failed = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("nr"), json!({"type": "raise"})).with_id("dl_job")],
+    )
+    .await
+    .remove(0);
     assert_eq!(failed.status, crate::outcome::Status::Failed);
     let fid = failed.pid.expect("a failed execution has an id").0;
-    let done = crate::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("nr"),
-            json!({"type": "echo"}),
-        )
-        .with_id("ok_job")])
-        .await
-        .remove(0);
+    let done = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("nr"), json!({"type": "echo"})).with_id("ok_job")],
+    )
+    .await
+    .remove(0);
     let did = done.pid.expect("an id").0;
 
     let missing = r#"{"error":"ack_deadletter: argument 'id' must be int|string, got NoneType","reason":"bad_arg","hint":"ack_deadletter takes — args: id:int|string (req). id: An execution id, or its name.","arg":"id","verb":"ack_deadletter"}"#;
@@ -2758,11 +2847,12 @@ async fn a_marked_value_is_shown_never_kept() {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
     let payload = json!({"type": "set", "ref": "r", "fields": {"api_key": "sk-REAL"}});
-    let out = crate::test_support::send_settled(&kernel, vec![
-            Item::new("sp", payload).with_secret(["fields.api_key"])
-        ])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("sp", payload).with_secret(["fields.api_key"])],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result,
         json!({"got": "sk-REAL", "marks": ["fields.api_key"]})
@@ -2785,11 +2875,12 @@ async fn a_marked_value_is_shown_never_kept() {
     assert!(events.contains("[secret]"));
     // malformed marks are refused before anything runs
     for bad in [vec![""], vec!["a..b"], vec!["type"]] {
-        let out = crate::test_support::send_settled(&kernel, vec![
-                Item::new("sp", json!({"type": "set"})).with_secret(bad.clone())
-            ])
-            .await
-            .remove(0);
+        let out = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new("sp", json!({"type": "set"})).with_secret(bad.clone())],
+        )
+        .await
+        .remove(0);
         assert_eq!(out.result["arg"], json!("secret"), "{bad:?}");
     }
 }
@@ -2865,16 +2956,22 @@ async fn a_bundle_names_its_own_secret_paths() {
     let _t = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
-    let put = crate::test_support::send_settled(&kernel, vec![Item::new(
+    let put = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             "vp",
             json!({"type": "put", "fields": {"api_key": "sk-REAL"}}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(put.result, json!({"seen": "sk-REAL"}));
-    let take = crate::test_support::send_settled(&kernel, vec![Item::new("vp", json!({"type": "take"})).with_id("t1")])
-        .await
-        .remove(0);
+    let take = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("vp", json!({"type": "take"})).with_id("t1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(take.result["token"], json!("tk-REAL"));
     let rows = serde_json::to_string(&kernel.rows.all()).unwrap();
     assert!(
@@ -2882,9 +2979,12 @@ async fn a_bundle_names_its_own_secret_paths() {
         "a row kept a value"
     );
     assert!(rows.contains("[secret]"));
-    let ledger = crate::test_support::send_settled(&kernel, vec![Item::new("kernel", json!({"type": "ledger"}))])
-        .await
-        .remove(0);
+    let ledger = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("kernel", json!({"type": "ledger"}))],
+    )
+    .await
+    .remove(0);
     assert!(
         !ledger.result.to_string().contains("tk-REAL"),
         "the ledger kept the reply"
@@ -2892,9 +2992,12 @@ async fn a_bundle_names_its_own_secret_paths() {
     let events = format!("{:?}", seen.lock().expect("sink poisoned"));
     assert!(!events.contains("sk-REAL") && !events.contains("tk-REAL"));
     // a second take with the same id is answered from RAM, whole, to the caller
-    let again = crate::test_support::send_settled(&kernel, vec![Item::new("vp", json!({"type": "take"})).with_id("t1")])
-        .await
-        .remove(0);
+    let again = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("vp", json!({"type": "take"})).with_id("t1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(again.result["token"], json!("tk-REAL"));
 }
 
@@ -2952,9 +3055,12 @@ async fn a_call_error_echoing_a_secret_is_shown_in_the_row() {
         Path::new("/tmp/nowhere").join("ep"),
         true,
     ));
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new("ep", json!({"type": "fail"})).with_id("f1")])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("ep", json!({"type": "fail"})).with_id("f1")],
+    )
+    .await
+    .remove(0);
     assert!(
         out.result["error"]
             .as_str()
@@ -3028,9 +3134,12 @@ async fn a_handler_noting_reply_secret_marks_its_settle_row() {
     let _t = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
-    let out = crate::test_support::send_settled(&kernel, vec![Item::new("rp", json!({"type": "get"})).with_id("r1")])
-        .await
-        .remove(0);
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new("rp", json!({"type": "get"})).with_id("r1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result["fields"]["k"],
         json!("sk-RELAYED"),
@@ -3061,12 +3170,12 @@ async fn while_draining_a_fork_is_refused_and_a_keepalive_fork_is_not() {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let k = Arc::clone(&kernel);
         let work = async move {
-            let out = crate::test_support::send_settled(&k, vec![Item::new(
-                    AgentId::from("h_c"),
-                    json!({"type": "hop"}),
-                )])
-                .await
-                .remove(0);
+            let out = crate::test_support::send_settled(
+                &k,
+                vec![Item::new(AgentId::from("h_c"), json!({"type": "hop"}))],
+            )
+            .await
+            .remove(0);
             let _ = tx.send(out);
         };
         if keepalive {

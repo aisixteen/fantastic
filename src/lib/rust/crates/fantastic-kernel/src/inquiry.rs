@@ -142,9 +142,14 @@ fn open(kernel: &Arc<Kernel>, who: &AgentId) -> Result<Vec<Held>, Value> {
         .get(who)
         .map(|e| e.meta.read().expect("meta poisoned").clone())
         .and_then(|m| m.get(OPEN_FIELD).cloned());
-    let Some(v) = stored else { return Ok(Vec::new()) };
+    let Some(v) = stored else {
+        return Ok(Vec::new());
+    };
     serde_json::from_value(v).map_err(|e| {
-        let mut r = refusal(refusal::BAD_ARG, format!("{who}: the record's {OPEN_FIELD} is malformed: {e}"));
+        let mut r = refusal(
+            refusal::BAD_ARG,
+            format!("{who}: the record's {OPEN_FIELD} is malformed: {e}"),
+        );
         refusal::with(&mut r, "arg", json!(OPEN_FIELD));
         r
     })
@@ -171,19 +176,33 @@ pub fn open_count(kernel: &Arc<Kernel>, who: &AgentId) -> Value {
 async fn publish(kernel: &Arc<Kernel>, who: &AgentId, kind: &str, re: i64, asker: Option<&str>) {
     let ev = json!({"type": kind, "re": re, "asker": asker, "holder": who.as_str()});
     kernel.emit(who, ev.clone()).await;
-    let Some(asker) = asker.filter(|a| *a != who.as_str()) else { return };
-    let Some(target) = kernel.agents.get(&AgentId::from(asker)).map(|e| Arc::clone(&e)) else {
+    let Some(asker) = asker.filter(|a| *a != who.as_str()) else {
+        return;
+    };
+    let Some(target) = kernel
+        .agents
+        .get(&AgentId::from(asker))
+        .map(|e| Arc::clone(&e))
+    else {
         return;
     };
     kernel
-        .fanout(&target, "emit", &crate::inbox::InboxItem::text(ev), Some(who))
+        .fanout(
+            &target,
+            "emit",
+            &crate::inbox::InboxItem::text(ev),
+            Some(who),
+        )
         .await;
 }
 
 /// `inquiry`: held as open; the pid it runs under is its `re`.
 pub async fn ask(who: &AgentId, a: Inquiry, kernel: &Arc<Kernel>) -> Value {
     let Some(re) = crate::current_task().map(|t| t.0) else {
-        return refusal(refusal::NOT_CONNECTED, format!("{who}: inquiry outside a task — nothing to answer under"));
+        return refusal(
+            refusal::NOT_CONNECTED,
+            format!("{who}: inquiry outside a task — nothing to answer under"),
+        );
     };
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -223,7 +242,11 @@ pub fn list(who: &AgentId, a: &Inquiries, kernel: &Arc<Kernel>) -> Value {
     };
     let mine: Vec<Held> = held
         .into_iter()
-        .filter(|q| a.asker.as_deref().is_none_or(|w| q.asker.as_deref() == Some(w)))
+        .filter(|q| {
+            a.asker
+                .as_deref()
+                .is_none_or(|w| q.asker.as_deref() == Some(w))
+        })
         .collect();
     json!({"inquiries": mine})
 }
@@ -245,7 +268,10 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
             Err(e) => return e,
         };
         let Some(at) = list.iter().position(|q| q.re == re) else {
-            let mut r = refusal(refusal::NOT_FOUND, format!("{who}: answer_inquiry: no open inquiry {re}"));
+            let mut r = refusal(
+                refusal::NOT_FOUND,
+                format!("{who}: answer_inquiry: no open inquiry {re}"),
+            );
             refusal::with(&mut r, "arg", json!("re"));
             return r;
         };
@@ -254,7 +280,10 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         (at, q)
     };
     let Some(asker) = q.asker.clone() else {
-        return refusal(refusal::NOT_FOUND, format!("{who}: answer_inquiry: the inquiry has no asker to answer"));
+        return refusal(
+            refusal::NOT_FOUND,
+            format!("{who}: answer_inquiry: the inquiry has no asker to answer"),
+        );
     };
     let rid = q.request_id.as_deref().unwrap_or("");
     let body = format!(
@@ -276,14 +305,21 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
     let (k, me) = (Arc::clone(kernel), who.clone());
     let slot = Arc::new(std::sync::Mutex::new(Some((k, me, at, q))));
     let held = Arc::clone(&slot);
-    let settled = move |out: crate::outcome::Outcome, k: Arc<Kernel>, me: AgentId, at: usize, q: Held| async move {
+    let settled = move |out: crate::outcome::Outcome,
+                        k: Arc<Kernel>,
+                        me: AgentId,
+                        at: usize,
+                        q: Held| async move {
         let asker = q.asker.clone().unwrap_or_default();
         let reply = match out.result.get("error").and_then(Value::as_str) {
             // the answer did not reach the asker: the question stays open
             Some(e) => {
                 let e = e.to_string();
                 reopen(&k, &me, at, q);
-                refusal(refusal::TRANSPORT_ERROR, format!("{me}: answer_inquiry: the answer did not reach {asker}: {e}"))
+                refusal(
+                    refusal::TRANSPORT_ERROR,
+                    format!("{me}: answer_inquiry: the answer did not reach {asker}: {e}"),
+                )
             }
             None => {
                 publish(&k, &me, "inquiry_closed", re, Some(asker.as_str())).await;
@@ -295,7 +331,10 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         } else {
             crate::outcome::Status::Completed
         };
-        k.settle_deferred(d.pid(), crate::outcome::Outcome::new(Some(d.pid()), status, reply));
+        k.settle_deferred(
+            d.pid(),
+            crate::outcome::Outcome::new(Some(d.pid()), status, reply),
+        );
     };
     let ack = Arc::clone(kernel)
         .call(item, move |out| async move {

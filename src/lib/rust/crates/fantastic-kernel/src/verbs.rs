@@ -128,7 +128,11 @@ impl DynVerb {
     /// Declare a dynamic verb from a name, what it does and the JSON schema of its
     /// arguments (an MCP tool's `name`, `description`, `inputSchema`).
     #[must_use]
-    pub fn new(name: impl Into<String>, description: &str, input_schema: &Map<String, Value>) -> DynVerb {
+    pub fn new(
+        name: impl Into<String>,
+        description: &str,
+        input_schema: &Map<String, Value>,
+    ) -> DynVerb {
         let mut schema = input_schema.clone();
         schema.insert("type".to_string(), json!("object"));
         schema.insert("description".to_string(), json!(description));
@@ -186,12 +190,14 @@ impl DynRegistry {
                 "declare a list of {name, description, inputSchema}".to_string(),
             )
         };
-        let items: Vec<Declaration> = serde_json::from_value(declaration.clone())
-            .map_err(|e| bad(e.to_string()))?;
+        let items: Vec<Declaration> =
+            serde_json::from_value(declaration.clone()).map_err(|e| bad(e.to_string()))?;
         let mut out: Vec<DynVerb> = Vec::new();
         for item in items {
             if item.name.is_empty()
-                || reserved.iter().any(|l| l.iter().any(|v| v.name == item.name))
+                || reserved
+                    .iter()
+                    .any(|l| l.iter().any(|v| v.name == item.name))
                 || out.iter().any(|d| d.name == item.name)
             {
                 return Err(bad(format!(
@@ -199,7 +205,11 @@ impl DynRegistry {
                     fantastic_bundle::py_repr(&item.name)
                 )));
             }
-            out.push(DynVerb::new(item.name, &item.description, &item.input_schema));
+            out.push(DynVerb::new(
+                item.name,
+                &item.description,
+                &item.input_schema,
+            ));
         }
         self.lock().insert(agent.to_string(), out);
         Ok(())
@@ -477,7 +487,10 @@ pub fn call(verb: &str, args: Value) -> Value {
     let Value::Object(args) = args else {
         panic!("call {verb}: the arguments are an object");
     };
-    assert!(!args.contains_key("type"), "call {verb}: an argument named `type` would override the verb");
+    assert!(
+        !args.contains_key("type"),
+        "call {verb}: an argument named `type` would override the verb"
+    );
     let mut out = Map::new();
     out.insert("type".to_string(), Value::String(verb.to_string()));
     out.extend(args);
@@ -1080,7 +1093,11 @@ fn check_alternatives(
                 let gives = alt
                     .get("required")
                     .and_then(Value::as_array)
-                    .is_some_and(|r| r.iter().filter_map(Value::as_str).all(|f| inner.contains_key(f)));
+                    .is_some_and(|r| {
+                        r.iter()
+                            .filter_map(Value::as_str)
+                            .all(|f| inner.contains_key(f))
+                    });
                 if gives && meant.is_none() {
                     meant = Some(e);
                 } else if first.is_none() {
@@ -1144,7 +1161,13 @@ fn array_schema(schema: &Value) -> Option<&Value> {
 }
 
 /// The items of an array value, each checked at `path[i]`.
-fn check_items(name: &str, path: &str, schema: &Value, v: &Value, top: &Value) -> Result<(), Value> {
+fn check_items(
+    name: &str,
+    path: &str,
+    schema: &Value,
+    v: &Value,
+    top: &Value,
+) -> Result<(), Value> {
     if let (Some(items), Value::Array(list)) =
         (array_schema(schema).and_then(|a| a.get("items")), v)
     {

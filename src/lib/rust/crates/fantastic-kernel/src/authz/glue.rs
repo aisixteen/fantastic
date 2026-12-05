@@ -115,7 +115,11 @@ fn may_write_can(kernel: &Kernel, writer: &AgentId, r: &AgentId) -> Result<(), V
         return Ok(());
     }
     Err(refuse(kernel, writer, r, || {
-        format!("{} holds no update of can on {}", repr(writer.as_str()), repr(r.as_str()))
+        format!(
+            "{} holds no update of can on {}",
+            repr(writer.as_str()),
+            repr(r.as_str())
+        )
     }))
 }
 
@@ -375,12 +379,12 @@ fn what_within(n: &What, o: &What) -> bool {
                 }
             }
         }
-        names.iter().all(|f| {
-            match (field_rule(n, b, f), field_rule(o, b, f)) {
+        names
+            .iter()
+            .all(|f| match (field_rule(n, b, f), field_rule(o, b, f)) {
                 (_, FieldRule::Free) | (FieldRule::Unnamed, FieldRule::Unnamed) => true,
                 (FieldRule::Forced(a), FieldRule::Forced(c)) => a == c,
                 _ => false,
-            }
-        })
+            })
     })
 }

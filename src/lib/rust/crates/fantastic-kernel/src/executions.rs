@@ -490,7 +490,10 @@ impl Kernel {
         };
         let calls: Vec<&Row> = rows
             .iter()
-            .filter(|r| kind_of(r) == Some("call") && r.get("internal").and_then(Value::as_bool) != Some(true))
+            .filter(|r| {
+                kind_of(r) == Some("call")
+                    && r.get("internal").and_then(Value::as_bool) != Some(true)
+            })
             .collect();
         let mut settles: HashMap<i64, &Row> = HashMap::new();
         let mut acked: HashSet<i64> = HashSet::new();
@@ -536,7 +539,9 @@ impl Kernel {
                 if doomed_calls.len() >= over {
                     break;
                 }
-                if (c.get("named").and_then(Value::as_bool) == Some(true)) == named_pass && prunable(c) {
+                if (c.get("named").and_then(Value::as_bool) == Some(true)) == named_pass
+                    && prunable(c)
+                {
                     if let Some(id) = c.get("id").and_then(Value::as_i64) {
                         doomed_calls.push(id);
                     }
@@ -593,9 +598,7 @@ impl Kernel {
                 }
                 // the task a call still in flight was made in stays with it: a
                 // restart's `settle_cut` reads it to tell the call's caller
-                Some("task")
-                    if floor.is_some_and(|f| rid < f) && !in_flight_in.contains(&rid) =>
-                {
+                Some("task") if floor.is_some_and(|f| rid < f) && !in_flight_in.contains(&rid) => {
                     doomed.insert(rid);
                 }
                 _ => {}
@@ -700,7 +703,9 @@ impl Kernel {
             }
         }
         for r in &rows {
-            if kind_of(r) != Some("call") || r.get("internal").and_then(Value::as_bool) == Some(true) {
+            if kind_of(r) != Some("call")
+                || r.get("internal").and_then(Value::as_bool) == Some(true)
+            {
                 continue;
             }
             let Some(eid) = r.get("id").and_then(Value::as_i64) else {
@@ -727,7 +732,10 @@ impl Kernel {
                 "_caller".to_string(),
                 r.get("caller").cloned().unwrap_or(Value::Null),
             );
-            if let Some(n) = r.get("name").filter(|n| n.as_str().is_some_and(|s| !s.is_empty())) {
+            if let Some(n) = r
+                .get("name")
+                .filter(|n| n.as_str().is_some_and(|s| !s.is_empty()))
+            {
                 e.insert("name".to_string(), n.clone());
             }
             match settles.get(&eid) {

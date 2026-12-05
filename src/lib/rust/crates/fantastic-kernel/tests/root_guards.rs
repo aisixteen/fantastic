@@ -68,10 +68,13 @@ fn mk() -> (TempDir, Arc<Kernel>) {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -193,7 +196,11 @@ async fn a_grandchilds_line_on_the_root_is_capped_by_its_parent() {
     // A direct child with no line, then a grandchild under it holding the line.
     for (id, parent, can) in [
         ("mid", "kernel", Value::Null),
-        ("leaf", "mid", json!({"kernel_state": {"call": ["persist_blob"]}})),
+        (
+            "leaf",
+            "mid",
+            json!({"kernel_state": {"call": ["persist_blob"]}}),
+        ),
     ] {
         let mut p = json!({
             "type": "create_agent", "parent_id": parent,
@@ -202,8 +209,11 @@ async fn a_grandchilds_line_on_the_root_is_capped_by_its_parent() {
         if !can.is_null() {
             p["can"] = can;
         }
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), p)])
-            .await;
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), p)],
+        )
+        .await;
     }
     let denial = fantastic_kernel::test_support::as_agent(AgentId::from("leaf"), async {
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -215,5 +225,9 @@ async fn a_grandchilds_line_on_the_root_is_capped_by_its_parent() {
             .result
     })
     .await;
-    assert_eq!(denial, fantastic_kernel::unknown_agent("kernel"), "{denial}");
+    assert_eq!(
+        denial,
+        fantastic_kernel::unknown_agent("kernel"),
+        "{denial}"
+    );
 }

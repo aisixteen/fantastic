@@ -365,7 +365,10 @@ fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
         };
         let err = kernel.load(state).expect_err("{key} must be refused");
         assert!(format!("{err}").contains("kernel_state"), "{key}: {err}");
-        assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
+        assert!(
+            kernel.exists("kernel_state"),
+            "a refused load tore the tree down"
+        );
     }
     // a record in the one-field shape loads
     let mut meta = Map::new();
@@ -438,11 +441,14 @@ async fn state_events_are_python_shape() {
     let _t = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
-    let _ = crate::test_support::send_settled(&kernel, vec![crate::outcome::Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![crate::outcome::Item::new(
             a.id.clone(),
             json!({"type": "nope"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let events = seen.lock().expect("sink poisoned").clone();
     let kinds: Vec<&str> = events
@@ -838,12 +844,15 @@ async fn declaring_tree(shutdown: bool, calls: &Arc<AtomicUsize>) -> Arc<Kernel>
     );
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    let _ = crate::test_support::send_settled(&kernel, vec![crate::Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![crate::Item::new(
             AgentId::from("kernel"),
             json!({"type":"create_agent","parent_id":"kernel",
                    "handler_module":"declares.tools","id":"node"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel
 }
 

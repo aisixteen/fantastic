@@ -20,17 +20,20 @@ async fn a_relative_state_folder_finds_its_store_and_persists() {
         bootstrap::bootstrap(reg, BootstrapOptions::daemon(".fantastic", ".")).expect("boot");
     let kernel = booted.kernel;
     test_support::boot_root(&kernel).await;
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "file_bridge.tools", "allow": ["."],
                 "id": "store", "root": "@state",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], "store", "{made}");
     assert_eq!(
         fantastic_kernel::persistence::find_store(&kernel),

@@ -224,7 +224,9 @@ fn kernel_at(store_root: &Path) -> Arc<Kernel> {
 /// `store_root`, THROUGH the real `create_agent` verb (so `children` is
 /// populated for `find_store` exactly as in production).
 async fn wire_store(kernel: &Arc<Kernel>, store_root: &Path) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -232,10 +234,11 @@ async fn wire_store(kernel: &Arc<Kernel>, store_root: &Path) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test]
@@ -250,7 +253,9 @@ async fn persist_through_provider_writes_record() {
 
     // Create a child of root through the real lifecycle — its record persists
     // THROUGH the discovered provider (no direct fs::write in the substrate).
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -259,10 +264,11 @@ async fn persist_through_provider_writes_record() {
                 "display_name": "Testy",
                 "port": 18181,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     // The flush barrier: every write dirty at call time has landed.
     kernel.flush_records().await;
@@ -285,17 +291,20 @@ async fn persist_with_no_provider_is_ram_noop() {
     let store_root = tmp.path();
     let kernel = kernel_at(store_root); // NO store wired ⇒ find_store → None.
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "noop.tools",
                 "id": "test_1",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     kernel.flush_records().await;
     // No provider ⇒ nothing written (RAM). NO FALLBACK to direct fs.
@@ -320,13 +329,16 @@ async fn delete_removes_record_through_provider() {
         .await.remove(0).result;
     kernel.flush_records().await;
     assert!(store_root.join("agents/doomed/agent.yaml").exists());
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": "doomed"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     kernel.flush_records().await;
     // The provider's recursive delete removed the dir.
     assert!(
@@ -466,17 +478,20 @@ async fn persisted_record_bytes_are_python_yaml_dump() {
     fantastic_kernel::test_support::boot_root(&kernel).await;
     wire_store(&kernel, store_root).await;
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "noop.tools", "id": "readings",
                 "note": "Sensor readings \u{2014} one integer per file. \u{1F600}",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     kernel.flush_records().await;
 
     let bytes = std::fs::read(store_root.join("agents/readings/agent.yaml")).expect("on disk");
@@ -503,16 +518,19 @@ async fn a_record_commits_via_tmp_and_rename() {
     fantastic_kernel::test_support::boot_root(&kernel).await;
     wire_store(&kernel, store_root).await;
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "noop.tools", "id": "committed",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     kernel.flush_records().await;
 
     let dir = store_root.join("agents/committed");
@@ -688,17 +706,20 @@ async fn store_sink_merge_keeps_unknown_keys_past_one_chunk() {
     )
     .unwrap();
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "noop.tools", "id": "big",
                 "display_name": "Big",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     kernel.flush_records().await; // a barrier: every dirty write has landed
 
     let text = std::fs::read_to_string(dir.join("agent.yaml")).expect("on disk");
@@ -782,8 +803,11 @@ async fn a_record_write_lands_the_record() {
         }),
         json!({"type": "update_agent", "id": "documented", "display_name": "Documented"}),
     ] {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
-            .await;
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), payload)],
+        )
+        .await;
         kernel.flush_records().await;
         let dir = store_root.join("agents/documented");
         assert!(dir.join("agent.yaml").exists());
@@ -817,12 +841,15 @@ async fn store_calls_have_python_shape() {
     fantastic_kernel::test_support::boot_root(&kernel).await;
     wire_store(&kernel, store_root).await;
     let seen = store_payloads(&kernel);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "noop.tools", "id": "shaped"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel.flush_records().await; // a barrier: every dirty write has landed
     let store_calls: Vec<Value> = seen.lock().unwrap().clone();
     let keys = |p: &Value| -> Vec<String> { p.as_object().unwrap().keys().cloned().collect() };
@@ -908,12 +935,15 @@ async fn a_refused_record_write_was_attempted() {
     fantastic_kernel::test_support::boot_root(&kernel).await;
     wire_store(&kernel, store_root).await;
     let seen = store_payloads(&kernel);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "readme_bundle.tools", "id": "doc"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel.flush_records().await;
     let paths: Vec<String> = seen
         .lock()
@@ -948,24 +978,30 @@ async fn persist_kid_with_store_root(state: &Path, work: &Path, store_root: &str
     .expect("boot");
     let kernel = booted.kernel;
     fantastic_kernel::test_support::boot_root(&kernel).await;
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "file_bridge.tools", "allow": ["."],
                 "id": "store", "root": store_root,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], "store", "{made}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "noop.tools", "id": "kid"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel.flush_records().await;
     fantastic_kernel::bootstrap::shutdown(state).unwrap();
 }
