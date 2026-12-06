@@ -18,6 +18,16 @@ async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
         .result
 }
 
+/// A verb sent while a staged pass (`MidPass`) holds the agent: its outcome alone. The
+/// agent is never quiet during a staged pass, so a settle could only run out its guard;
+/// the outcome arrives the moment the verb answers.
+async fn verb_mid_pass(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
+    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)])
+        .await
+        .remove(0)
+        .result
+}
+
 /// Every row `agent` holds in its store (read AS the agent), bookkeeping included.
 async fn store(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     let res = as_agent(
@@ -237,7 +247,7 @@ async fn fork_refuses_while_the_parent_is_mid_pass() {
     let (kernel, parent) = mk_kernel(&tmp, "fk_busy").await;
     let all = three_exchanges(&kernel, &parent).await;
     let _mid = crate::tests::MidPass::new(&parent);
-    let out = verb(
+    let out = verb_mid_pass(
         &kernel,
         &parent,
         json!({"type": "fork", "at": all[1], "id": "fk_busy_new"}),
@@ -469,7 +479,7 @@ async fn mark_lands_on_an_exchange_boundary_outside_a_fold() {
     // mid-pass: refused
     {
         let _mid = crate::tests::MidPass::new(&parent);
-        let out = verb(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
+        let out = verb_mid_pass(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
         assert_eq!(out["reason"], "locked", "{out}");
     }
     // a label is required
@@ -751,7 +761,7 @@ async fn fork_and_mark_refusals_put_sentence_in_error_code_in_reason() {
     assert!(out["hint"].is_string(), "{out}");
     assert!(out.get("at").is_some(), "{out}");
     let _mid = crate::tests::MidPass::new(&parent);
-    let out = verb(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
+    let out = verb_mid_pass(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
     assert_eq!(out["reason"], "locked", "{out}");
     assert_ne!(out["error"], out["reason"], "{out}");
 }

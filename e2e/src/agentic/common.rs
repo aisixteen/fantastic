@@ -48,6 +48,16 @@ impl Env {
     /// A tree that cannot be made or a kernel that does not serve.
     pub async fn rig(&self, prefix: &str, faces: Faces) -> Result<Rig> {
         let work = oslayer::mkdtemp(&format!("{}_{prefix}", self.rt))?;
+        // THE KERNEL'S SEND CEILING (`SEND_TIMEOUT`, seconds, from the test's env): the root
+        // record's `send_timeout` field, written before boot (`rest` holds no `update` there)
+        if let Ok(v) = std::env::var("SEND_TIMEOUT") {
+            let secs: f64 = v.trim().parse().map_err(|e| format!("SEND_TIMEOUT is not a number: {e}"))?;
+            std::fs::create_dir_all(work.join(".fantastic"))?;
+            std::fs::write(
+                work.join(".fantastic/agent.yaml"),
+                serde_yaml::to_string(&json!({"id": self.spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": secs}))?,
+            )?;
+        }
         match HostKernel::boot_with(&self.spec, &work, faces.clone()).await {
             Ok(k) => Ok(Rig { k, work, spec: self.spec.clone(), faces, placeholder: std::sync::atomic::AtomicI64::new(PLACEHOLDER_BASE) }),
             Err(e) => {

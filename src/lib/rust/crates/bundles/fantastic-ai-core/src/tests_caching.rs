@@ -537,7 +537,7 @@ async fn a_provider_cache_pass_with_a_large_body_marks_the_tail_and_the_next_pas
     let len1 = msgs1.len();
     assert!(msgs1[len1 - 1]["content"].as_str().unwrap().starts_with("[reply to 5 · notes read]\n<folded id="), "{}", msgs1[len1 - 1]);
     assert_eq!(msgs1[len1 - 1]["cache_mark"], json!(true), "the tail is the last message");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let msgs2 = pass_messages(&kernel, &agent, "next", "next").await;
     let pair = |m: &Value| (m["role"].clone(), m["content"].clone());
     let cached: Vec<_> = msgs1.iter().map(pair).collect();

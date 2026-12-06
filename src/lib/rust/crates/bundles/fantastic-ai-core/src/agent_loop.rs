@@ -350,6 +350,7 @@ impl Begin {
             request: 0,
         });
         let provider = (machine.provider)(&client_id);
+        let deadline = ceiling_from_now(&kernel);
         let run = Run {
             kernel,
             self_id,
@@ -361,7 +362,7 @@ impl Begin {
             client_id,
             parent: last.row_id,
             retried: 0,
-            deadline: ceiling_from_now(),
+            deadline,
             history: Ok(Vec::new()),
             me: Value::Null,
             observe,
@@ -406,8 +407,8 @@ fn gather(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
 }
 
 /// The pass's ceiling (`send_timeout`), from now.
-fn ceiling_from_now() -> std::time::Instant {
-    std::time::Instant::now() + std::time::Duration::from_secs_f64(crate::constants::send_timeout_secs())
+fn ceiling_from_now(kernel: &Kernel) -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs_f64(crate::constants::send_timeout_secs(kernel))
 }
 
 /// Assemble the pass and send its first request, or fail it: the provider's readiness
@@ -809,7 +810,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             .deadline
             .saturating_duration_since(std::time::Instant::now())
             .max(std::time::Duration::from_millis(1));
-        let deadline = (within, crate::constants::send_timeout_secs());
+        let deadline = (within, crate::constants::send_timeout_secs(&kernel));
         let done: crate::provider::Done =
             Box::new(move |r| Box::pin(async move { settled(rec, r).await }));
         // ITS EXECUTION, once it exists (after the request's images, steps): kept for
@@ -1433,7 +1434,7 @@ async fn retry_after(mut run: Run, retries: u32, message: String) {
     if !crate::life::is_current(&run.self_id, run.epoch) {
         return;
     }
-    run.deadline = ceiling_from_now();
+    run.deadline = ceiling_from_now(&run.kernel);
     gather(run).await;
 }
 

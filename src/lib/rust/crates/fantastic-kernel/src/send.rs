@@ -961,9 +961,7 @@ impl Kernel {
                 Some(p) => CURRENT_TASK.scope(p, run).await,
                 None => run.await,
             };
-            // never released (the kernel is gone before the store took the
-            // rows): nobody is told
-            let Some((out, owed)) = settled else { return };
+            let (out, owed) = settled;
             match (owed, fast) {
                 (None, Some((target, recipient))) => {
                     let out = Arc::unwrap_or_clone(out);
@@ -984,24 +982,24 @@ impl Kernel {
     ///
     /// RELEASED AFTER COMMIT: on a started kernel the outcome is answered only
     /// once the store accepted the batch holding its call and settle rows
-    /// ([`Self::stamp_call_rows`]); a refused batch keeps it waiting. `None`: it
-    /// was never released (the kernel went away first), and nobody may see it.
+    /// ([`Self::stamp_call_rows`]); a refused batch keeps it waiting. When the
+    /// kernel stops first, the answer is an error, never the sealed outcome.
     async fn settle_core(
         self: &Arc<Self>,
         launched: Launched,
         has_then: bool,
-    ) -> Option<(Arc<Outcome>, Option<deliver::Owed>)> {
+    ) -> (Arc<Outcome>, Option<deliver::Owed>) {
         let d = match launched {
             // a refusal, a join and a recorded outcome are answered by `start`
-            Launched::Settled(o) | Launched::Recorded(o, _) => return Some((Arc::new(o), None)),
+            Launched::Settled(o) | Launched::Recorded(o, _) => return (Arc::new(o), None),
             Launched::Joining(j) => {
-                return Some((
+                return (
                     Arc::new(Outcome::refused(crate::refusal::refusal(
                         crate::refusal::BAD_ARG,
                         format!("send: execution {} is joined, not run", j.execution_id),
                     ))),
                     None,
-                ))
+                );
             }
             Launched::KernelReflectFast(fr) => {
                 let FastReflect {
@@ -1050,7 +1048,7 @@ impl Kernel {
                         }
                     }
                 };
-                return Some((Arc::new(Outcome::new(None, status, reply)), None));
+                return (Arc::new(Outcome::new(None, status, reply)), None);
             }
             Launched::Dispatched(d) => *d,
         };
@@ -1224,8 +1222,22 @@ impl Kernel {
         let (dead, settle_row, wait) = self.stamp_call_rows(execution_id, pid, &out, &target.id);
         // RELEASED once its rows are in the store: the flusher hands the joiners
         // the outcome then; a settle that waits for nothing was released already
-        if let Some(stored) = wait {
-            stored.await.ok()?;
+        // CUT BY THE STOP: the kernel stopped before the row was stored — the
+        // caller is answered an error, never the sealed success
+        let cut = match wait {
+            Some(stored) => stored.await.is_err(),
+            None => false,
+        };
+        if cut {
+            let out = self.abandon_settle(execution_id);
+            let owed = deliver::Owed {
+                pid: execution_id,
+                target: target.id.clone(),
+                verb,
+                recipient: reply_verb.then_some(recipient).flatten(),
+                settle_row: None,
+            };
+            return (out, Some(owed));
         }
         // A dead ending is ANNOUNCED — `on_deadletter` — because nothing retries
         // it on its own: someone has to look.
@@ -1239,7 +1251,7 @@ impl Kernel {
             recipient: reply_verb.then_some(recipient).flatten(),
             settle_row: settle_row.filter(|_| owes),
         };
-        Some((out, Some(owed)))
+        (out, Some(owed))
     }
 
     /// The kernel's OWN dispatch of one payload — python `_run_dispatch`, kept
@@ -2305,6 +2317,9 @@ impl Drop for SettleOnDrop {
             rt.spawn(async move {
                 if let Some(stored) = wait {
                     if stored.await.is_err() {
+                        let out = kernel.abandon_settle(owed.pid);
+                        let owed = deliver::Owed { settle_row: None, ..owed };
+                        kernel.finish(Some(owed), out, None, None).await;
                         return;
                     }
                 }

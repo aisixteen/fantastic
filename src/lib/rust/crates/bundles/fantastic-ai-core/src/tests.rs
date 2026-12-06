@@ -338,6 +338,22 @@ pub(crate) async fn until_passes(script: &Arc<MockScript>, n: usize) -> bool {
         .unwrap_or(false)
 }
 
+/// Wait until a request of `script` satisfies `pred`, woken by each served request (the
+/// timeout is only the failure bound). `true` when one did.
+pub(crate) async fn until_request(script: &Arc<MockScript>, pred: impl Fn(&[Value]) -> bool) -> bool {
+    let served = async {
+        loop {
+            if script.requests.lock().unwrap().iter().any(|m| pred(m)) {
+                return true;
+            }
+            script.served.notified().await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), served)
+        .await
+        .unwrap_or(false)
+}
+
 /// A call exactly as the `default` `send` how-to (`res/default/howto_send.txt`) teaches it, BUILT BY
 /// THE RENDERER so a fixture cannot drift from the grammar the parser accepts.
 /// `reply_to`: `Some(v)` writes the key (`"self"`, another id, `"null"`),
@@ -781,15 +797,7 @@ async fn add_backend_on(kernel: &Arc<Kernel>, id: &str, file_id: &str, module: &
     // its boot reads are steps (#795): a message sent while they run is stored and read
     // back by them, so a test's first send waits for THIS agent's boot to end
     let me = AgentId::from(id);
-    let mut booted = false;
-    for _ in 0..2000 {
-        if !crate::state::state_for(&me).life.lock().unwrap().booting {
-            booted = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert!(booted, "{id} never finished booting");
+    until_life(&format!("{id} to finish booting"), &me, |l| !l.booting).await;
     me
 }
 
@@ -806,23 +814,24 @@ fn rebind_backend_inbox(
 
 async fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
     let mut out = Vec::new();
-    for _ in 0..40 {
-        while let Some(v) = rx.try_recv() {
-            out.push(v.into_payload());
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        // a status that ENDS the call: done, failed or stalled
-        if out.iter().any(|v| {
-            v.get("type").and_then(Value::as_str) == Some("status")
-                && v.get("phase")
+    // woken by each event; the timeout is only the failure bound (no ending status)
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
+            let p = v.into_payload();
+            // a status that ENDS the call: done, failed or stalled
+            let ends = p.get("type").and_then(Value::as_str) == Some("status")
+                && p.get("phase")
                     .and_then(Value::as_str)
-                    .is_some_and(|p| ["done", "failed", "stalled"].contains(&p))
-        }) {
-            while let Some(v) = rx.try_recv() {
-                out.push(v.into_payload());
+                    .is_some_and(|ph| ["done", "failed", "stalled"].contains(&ph));
+            out.push(p);
+            if ends {
+                break;
             }
-            break;
         }
+    })
+    .await;
+    while let Some(v) = rx.try_recv() {
+        out.push(v.into_payload());
     }
     out
 }
@@ -970,7 +979,7 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     assert_eq!(crate::think::without_thinking(&streamed), answer);
 
     // …and the mid-thought call NEVER RAN: it was thinking.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert!(
         !probe.exists(),
         "a call written inside thinking was dispatched"
@@ -1037,7 +1046,7 @@ async fn a_thinking_only_pass_is_discarded_and_rerolled() {
         "the re-ask says why: {}",
         s.request(1)
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "history"}))])
         .await
         .remove(0)
@@ -1095,7 +1104,9 @@ impl Provider for SummaryProvider {
 async fn status_current_shape_matches_python() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_status").await;
-    let _s = script(&backend, vec![pass("ack")], Duration::from_millis(400));
+    let _s = script(&backend, vec![pass("ack")], Duration::ZERO);
+    // the pass is held at its request while status is read
+    let release = _s.hold_next();
     let send_kernel = Arc::clone(&kernel);
     let backend_for_task = backend.clone();
     let join = tokio::spawn(async move {
@@ -1184,6 +1195,7 @@ async fn status_current_shape_matches_python() {
         assert_eq!(bare["current"]["is_mine"], json!(false));
         assert!(bare["current"]["queued_at"].as_f64().unwrap_or(0.0) > 0.0);
     }
+    release.notify_one();
     let _ = join.await.unwrap();
 }
 
@@ -1221,53 +1233,54 @@ async fn send_reply_carries_the_stored_row() {
     assert_eq!(assistant["content"], json!("ack {\"name\":\"done\",\"arguments\":{}}"));
 }
 
-/// The env is process-global, so the test that overrides the send ceiling must
-/// not overlap any other. It takes this lock and restores what it found.
-static SEND_TIMEOUT_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// `FANTASTIC_AI_SEND_TIMEOUT` as the shell set it: read once, before the first
-/// override (every site that sets the env calls this first).
-fn shell_send_timeout() -> Option<&'static str> {
-    static SHELL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SHELL
-        .get_or_init(|| std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok())
-        .as_deref()
+/// The test's own watch on a file view: an inbox that hears the same events the
+/// agent's loader hears (a `changed` per edit), so a test waits on that event, not on a clock.
+async fn watch_view(kernel: &Arc<Kernel>, view: &str, tag: &str) -> fantastic_kernel::inbox::InboxReceiver {
+    let inbox = AgentId::from(format!("{tag}/test_watch"));
+    let rx = kernel.ensure_inbox(&inbox);
+    let denied = fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(view), inbox)).await;
+    assert!(denied.is_none(), "{denied:?}");
+    rx
 }
 
-/// Holds the process-wide send ceiling at `secs` and restores what it found.
-struct Ceiling(Option<String>);
-
-impl Ceiling {
-    fn set(secs: &str) -> Self {
-        shell_send_timeout();
-        let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-        std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", secs);
-        Self(prev)
-    }
-}
-
-impl Drop for Ceiling {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-            None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
+/// The next `changed` event for `path` on a [`watch_view`] inbox. The bound is a failure
+/// guard around the event wait, not a pause.
+async fn next_change(rx: &mut fantastic_kernel::inbox::InboxReceiver, path: &str) {
+    let seen = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(item) = rx.recv().await {
+            let p = &item.payload;
+            if p.get("type").and_then(Value::as_str) == Some("changed")
+                && p.get("path").and_then(Value::as_str) == Some(path)
+            {
+                return true;
+            }
         }
-    }
+        false
+    })
+    .await;
+    assert_eq!(seen, Ok(true), "no `changed` for {path}");
 }
 
-/// The ceiling is a python FLOAT: `FANTASTIC_AI_SEND_TIMEOUT=0.05` is a
+/// Sets the root record's `send_timeout`: the kernel's own send ceiling and route deadline.
+fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
+    let root = kernel.root().unwrap().id.clone();
+    fantastic_kernel::test_support::update(
+        kernel,
+        &root,
+        serde_json::Map::from_iter([("send_timeout".to_string(), v)]),
+    );
+}
+
+/// The ceiling is a python FLOAT: root `send_timeout: 0.05` is a
 /// 50ms ceiling on a pass (rust parsed `u64`, failed, and silently used 180), its
 /// error row spells the value with python's `repr`, and the `status(failed)` detail carries
 /// `reason` plus the auto-fills and nothing else (rust added
 /// `partial_chars`/`partial_head`/`partial_tail`, a shape python never emits).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
-    shell_send_timeout();
-    let prev = std::env::var("FANTASTIC_AI_SEND_TIMEOUT").ok();
-    std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", "0.05");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to").await;
+    set_root_timeout(&kernel, json!(0.05));
     let _s = script(
         &backend,
         vec![pass("never arrives")],
@@ -1283,10 +1296,6 @@ async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
         .remove(0)
         .result;
     let elapsed = started.elapsed();
-    match prev {
-        Some(v) => std::env::set_var("FANTASTIC_AI_SEND_TIMEOUT", v),
-        None => std::env::remove_var("FANTASTIC_AI_SEND_TIMEOUT"),
-    }
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = error_rows(&kernel, &backend).await;
     assert!(
@@ -1686,7 +1695,7 @@ async fn chat_persists_with_no_loader_provider_wired() {
 async fn kernel_cancel_kills_an_in_flight_send() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "intr").await;
-    script(&backend, vec![pass("slow")], Duration::from_secs(2));
+    let st = script(&backend, vec![pass("slow")], Duration::from_secs(2));
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let client_id = "browser_intr";
     let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1697,7 +1706,7 @@ async fn kernel_cancel_kills_an_in_flight_send() {
         .remove(0)
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(until_passes(&st, 1).await, "the pass never started");
 
     // Discover the pass's request in the live task table…
     let table = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1751,7 +1760,9 @@ async fn kernel_cancel_kills_an_in_flight_send() {
 async fn status_during_in_flight_shows_phase() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "stat").await;
-    let st = script(&backend, vec![pass("x")], Duration::from_millis(500));
+    let st = script(&backend, vec![pass("x")], Duration::ZERO);
+    // the pass is held at its request while status is read
+    let release = st.hold_next();
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let client_id = "browser_stat";
     let k = Arc::clone(&kernel);
@@ -1786,6 +1797,7 @@ async fn status_during_in_flight_shows_phase() {
         ["thinking", "streaming", "tool_calling"].contains(&phase),
         "unexpected phase {phase:?}: {snap:#?}",
     );
+    release.notify_one();
     let _ = send_join.await.expect("send join");
 }
 
@@ -1826,7 +1838,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
         until_passes(&s, 2).await,
         "the call's reply never came back"
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         2,
@@ -1882,7 +1894,7 @@ async fn a_self_chain_does_not_deadlock() {
     })
     .await
     .expect("a self-addressed chain must not deadlock");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 3, "expected 3 passes");
 }
 
@@ -2034,7 +2046,7 @@ async fn discarding_a_reply_must_be_said_explicitly() {
         until_passes(&fo, 1).await,
         "the send itself must still happen"
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         1,
@@ -2241,7 +2253,7 @@ async fn an_error_reply_does_not_route() {
     assert_eq!(r["accepted"], json!(true), "{r:#?}");
     let errors = error_rows(&kernel, &backend).await;
     assert!(errors.iter().any(|e| e.contains("exploded")), "{errors:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a failed pass is not re-run");
 }
 
@@ -2608,7 +2620,7 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
             n + 1
         );
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 4, "done ended it; nothing asks after");
 }
 
@@ -2702,7 +2714,7 @@ async fn a_call_less_answer_is_reasked_inside_the_pass_then_the_harness_stops_it
         .remove(0)
         .result;
     assert!(until_passes(&s, n).await, "the pass stalled before its last attempt");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), n, "nothing is asked after the harness stop");
     // every re-ask carries the answer and the type's no-call report
     let report = crate::model_format::texts::REPORT_NO_CALL;
@@ -2771,7 +2783,7 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "done must end the chain silently");
 }
 
@@ -2797,7 +2809,7 @@ async fn a_first_pass_with_no_call_is_nudged_too() {
         .await
         .remove(0)
         .result;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         2,
@@ -2966,7 +2978,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
         pass_req.contains("reply_to='1001' names no agent, so nothing was dispatched"),
         "{pass_req}"
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(sb.passes_served(), 0, "the call must not have run");
 }
 
@@ -3009,7 +3021,7 @@ async fn all_fire_and_forget_calls_are_not_a_silent_pass() {
         .await
         .remove(0)
         .result;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         sa.passes_served(),
         1,
@@ -3617,7 +3629,7 @@ async fn done_leaves_the_agent_idle_and_the_next_message_wakes_it() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 1).await, "the first pass never ran");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "done left the agent idle");
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
@@ -3642,8 +3654,10 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
             pass(r#"nothing more now {"name":"done","arguments":{}}"#),
             pass(r#"{"name":"done","arguments":{}}"#),
         ],
-        Duration::from_millis(300),
+        Duration::ZERO,
     );
+    // the first pass is held at its request until the second message is stored
+    let release = s.hold_next();
     let k = Arc::clone(&kernel);
     let b = backend.clone();
     let first = tokio::spawn(async move {
@@ -3652,16 +3666,17 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
             .remove(0)
             .result
     });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
             json!({"type": "send", "text": "two"}),
-        )]))
+        )])
         .await
         .remove(0)
         .result;
+    release.notify_one();
     let _ = first.await.expect("first send");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the queued message is the next pass");
     assert!(s.request(1).contains("two"), "{}", s.request(1));
 }
@@ -3799,7 +3814,7 @@ async fn stop_ends_the_pass_and_wakes_nothing() {
     assert_eq!(stopped["stopped"], json!(true), "{stopped}");
     gate.notify_one();
     assert!(settle(&kernel).await, "the agent never went quiet");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "stop woke the unread message");
 }
 
@@ -3868,25 +3883,52 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     assert!(until_passes(&s, 2).await, "the next message ran no pass");
 }
 
-/// Poll `cond` until it holds, with a deadline — a wait on the CONDITION, never a
-/// fixed sleep. Names `what` when the deadline passes.
-pub(crate) async fn until_true(what: &str, cond: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for: {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+/// Wait until `cond` holds, woken by `changed`: the Notify a test mock fires whenever the
+/// counter `cond` reads moves (never a poll). The timeout is only the failure bound.
+pub(crate) async fn until_noted(what: &str, changed: &tokio::sync::Notify, cond: impl Fn() -> bool) {
+    let wait = async {
+        loop {
+            let moved = changed.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            if cond() {
+                return;
+            }
+            moved.await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for: {what}"));
+}
+
+/// Wait until `cond` holds of `agent`'s life, woken by the life's own change event
+/// (never a poll). The timeout is only the failure bound.
+pub(crate) async fn until_life(
+    what: &str,
+    agent: &AgentId,
+    cond: impl Fn(&crate::state::Life) -> bool,
+) {
+    let st = crate::state::state_for(agent);
+    let wait = async {
+        loop {
+            let changed = st.life_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if cond(&st.life.lock().unwrap()) {
+                return;
+            }
+            changed.await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for: {what}"));
 }
 
 /// Wait until `n` messages are stored and not read yet: the next pass reads them.
 async fn until_unread(backend: &AgentId, n: usize) {
-    until_true("a message to wait unread", || {
-        crate::state::state_for(backend).life.lock().unwrap().unread.len() >= n
-    })
-    .await;
+    until_life("a message to wait unread", backend, |l| l.unread.len() >= n).await;
 }
 
 /// Whether the agent's store holds a `late` row (a reply recorded, not acted on).
@@ -3952,7 +3994,7 @@ async fn a_context_clear_leaves_the_unread_to_the_old_thread() {
         .await;
     gate.notify_one();
     assert!(settle(&kernel).await, "the agent never went quiet");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "the cleared message woke a pass");
 }
 
@@ -3960,10 +4002,10 @@ async fn a_context_clear_leaves_the_unread_to_the_old_thread() {
 /// that settles later acts on nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shutdown_runs_nothing_after() {
-    let (_tmp, _kernel, backend, s, gate) = unread_behind_a_pass("shutchain").await;
+    let (_tmp, kernel, backend, s, gate) = unread_behind_a_pass("shutchain").await;
     crate::state::drop_state(&backend);
     gate.notify_one();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a pass ran after the shutdown");
 }
 
@@ -4279,7 +4321,7 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_cli_caller_round_trips_through_the_cli_agent() {
     /// Stands in for the real `cli` bundle: records what it was handed.
-    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>);
+    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>, Arc<tokio::sync::Notify>);
     /// The one verb the cli sink answers: a streamed token, with where it came from.
     #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     struct Token {
@@ -4321,6 +4363,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
                     .lock()
                     .expect("sink poisoned")
                     .push(serde_json::to_value(&t).expect("a token"));
+                self.1.notify_waiters();
             }
             Ok(None)
         }
@@ -4328,7 +4371,8 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
 
     let tmp = TempDir::new().unwrap();
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = CliSink(Arc::clone(&seen));
+    let sink_noted = Arc::new(tokio::sync::Notify::new());
+    let sink = CliSink(Arc::clone(&seen), Arc::clone(&sink_noted));
     let kernel = base_kernel(&tmp, move |k| k.bundles.register("cli.sink", sink)).await;
     let backend_id = id_for(&tmp, "evt_cli");
     let file_id = format!("ff_{backend_id}");
@@ -4355,12 +4399,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
     )
     .await;
     // the event is a call to the `cli` agent (#795): it lands once that call ran
-    for _ in 0..250 {
-        if !seen.lock().expect("sink poisoned").is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the event", &sink_noted, || !seen.lock().expect("sink poisoned").is_empty()).await;
     let handed = seen.lock().expect("sink poisoned").clone();
     assert_eq!(handed.len(), 1, "the cli handler must run: {handed:?}");
     assert_eq!(handed[0]["client_id"], json!("cli"));
@@ -4396,12 +4435,7 @@ async fn the_cli_caller_round_trips_through_the_cli_agent() {
         seen.lock().expect("sink poisoned").len() < 6,
         "the run waited for the terminal to print"
     );
-    for _ in 0..250 {
-        if seen.lock().expect("sink poisoned").len() == 6 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until_noted("the cli sink was handed the run", &sink_noted, || seen.lock().expect("sink poisoned").len() == 6).await;
     let order: Vec<Value> = seen.lock().expect("sink poisoned")[1..].iter().map(|t| t["n"].clone()).collect();
     assert_eq!(order, (0..5u64).map(|n| json!(n)).collect::<Vec<_>>(), "the terminal's feed is out of order");
 }
@@ -5583,7 +5617,7 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
         .result;
     assert!(until_passes(&r, 1).await, "the peer was never asked");
     assert!(until_passes(&a, 2).await, "the accepted reply never reached the asker");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(a.passes_served(), 2, "the peer's `done` closed the inquiry");
     // still open: the peer's next pass on that thread answers it
     let client = crate::route::open_inquiries()
@@ -7123,7 +7157,7 @@ async fn broken_only_passes_count_toward_giving_up() {
         until_passes(&s, cap).await,
         "the chain stalled before the cap"
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(
         s.passes_served(),
         cap,
@@ -7164,7 +7198,7 @@ async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let all = user_rows(&kernel, &backend).await;
     let users: Vec<&Value> = all.iter().filter(|r| r["kind"] != json!("attempt")).collect();
     assert_eq!(users.len(), 1, "{all:#?}");
@@ -7191,7 +7225,7 @@ async fn a_batch_with_a_reply_is_not_a_notice() {
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let users = user_rows(&kernel, &backend).await;
     assert!(users[1]["content"]
         .as_str()
@@ -7242,7 +7276,7 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
     })
     .await;
     assert!(until_passes(&s, 1).await, "{:?}", out[0].result);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let users = user_rows(&kernel, &backend).await;
     assert!(
         users[0]["content"]
@@ -7459,7 +7493,7 @@ async fn two_empty_answers_are_reasked_and_the_third_attempt_runs() {
     for n in [1, 2] {
         assert_eq!(last_content(&s, n), crate::model_format::texts::REPORT_NO_CALL);
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 3, "the third attempt ended it");
 }
 
@@ -7864,11 +7898,21 @@ pub(crate) fn echo_gate(model: &str) -> Arc<tokio::sync::Notify> {
     Arc::clone(gates.entry(model.to_string()).or_default())
 }
 
+/// Told when an `m-gated…` request (one per model name) has entered the provider's `complete`,
+/// before it waits on its gate: a test waits on it for the request to be in flight.
+pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
+    static ENTERED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    let mut entered = ENTERED.get_or_init(Default::default).lock().unwrap();
+    Arc::clone(entered.entry(model.to_string()).or_default())
+}
+
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
         // `m-gated`: the pass waits on `echo_gate` before it answers `done`
         if self.0.starts_with("m-gated") {
+            echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),
@@ -8174,21 +8218,15 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
             json!({"type": "send", "text": "go"}),
         )]))
         .await;
-    let mut text = String::new();
-    for _ in 0..50 {
-        let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    let text = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("chat_grants"),
                 json!({"type": "rows"}),
             )])
             .await
             .remove(0)
-            .result;
-        text = rows.to_string();
-        if text.contains("· vault reflect") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+            .result
+        .to_string();
     assert!(
         text.contains("· vault reflect"),
         "the call's reply is in the chat: {text}"
@@ -8251,21 +8289,15 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
         woke.get("reason").is_none(),
         "boss may wake the chat: {woke}"
     );
-    let mut text = String::new();
-    for _ in 0..50 {
-        let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    let text = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("chat2"),
                 json!({"type": "rows"}),
             )])
             .await
             .remove(0)
-            .result;
-        text = rows.to_string();
-        if text.contains("· vault reflect") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+            .result
+        .to_string();
     assert!(
         text.contains("· vault reflect"),
         "the call's reply is in the chat: {text}"

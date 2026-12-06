@@ -30,6 +30,8 @@ const CFG: BackendConfig = BackendConfig {
 #[derive(Default)]
 struct Served {
     requests: Mutex<Vec<Vec<Value>>>,
+    /// fired (one permit) per request, so a waiter wakes on the event
+    arrived: tokio::sync::Notify,
 }
 
 static SERVED: OnceLock<Mutex<HashMap<String, Arc<Served>>>> = OnceLock::new();
@@ -103,6 +105,7 @@ impl Provider for Mock {
             reqs.push(messages.to_vec());
             text
         };
+        self.served.arrived.notify_one();
         let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(text))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
@@ -330,27 +333,35 @@ async fn poll_events(
     seen: &mut Vec<Value>,
     ok: impl Fn(&[Value]) -> bool,
 ) -> bool {
-    for _ in 0..250 {
-        while let Some(v) = rx.try_recv() {
-            seen.push(v.into_payload());
+    // woken by each event; the timeout is only the failure bound
+    let reached = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            while let Some(v) = rx.try_recv() {
+                seen.push(v.into_payload());
+            }
+            if ok(seen) {
+                return;
+            }
+            rx.ready().await;
         }
-        if ok(seen) {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    false
+    })
+    .await;
+    reached.is_ok()
 }
 
 /// The first served request containing `needle`, rendered (about 5 seconds).
 async fn await_request(served: &Arc<Served>, needle: &str) -> Option<String> {
-    for _ in 0..250 {
-        if let Some(found) = last_request_with(served, needle) {
-            return Some(found);
+    // woken by each served request; the timeout is only the failure bound
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(found) = last_request_with(served, needle) {
+                return Some(found);
+            }
+            served.arrived.notified().await;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    None
+    })
+    .await
+    .unwrap_or(None)
 }
 
 /// The last served request containing `needle`, rendered.
@@ -423,6 +434,7 @@ async fn done_with_a_running_job_ends_and_its_run_stays_open() {
         "the pass did not end with the run open: owed={} events={seen:?}",
         owes(owner)
     );
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         last_request_with(&served, WAKE).is_none(),
@@ -458,6 +470,7 @@ async fn a_finished_job_wakes_its_owner_once() {
     );
     // the job printed 39 lines, of which the tail shows the last
     assert!(woken.contains("printed") && woken.contains("39"), "no line total in the wake: {woken}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert!(!owes(owner), "a finished job's run is still owed");
@@ -487,6 +500,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     release(exec);
     let woken = await_request(&served, WAKE).await.expect("the job's end never woke its owner");
     assert!(woken.contains("hello from the job"), "no tail in the wake: {woken}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert_eq!(served.requests.lock().unwrap().len(), 2, "one pass per job end");
@@ -510,6 +524,7 @@ async fn done_with_no_job_ends_visibly_and_nothing_wakes_it() {
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
     assert!(ended, "a bare done did not end visibly: {seen:?}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         served.requests.lock().unwrap().len(),
@@ -545,6 +560,7 @@ async fn a_job_started_by_another_agent_does_not_wake_this_one() {
     .await;
     let ended = poll_events(&mut rx, &mut seen, ended_done).await;
     assert!(ended, "the bystander's done did not end visibly: {seen:?}");
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         wakes(&served_for(other)),
@@ -581,6 +597,7 @@ async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
     )
     .await;
     release(exec);
+    // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 0, "a deleted owner was woken by its job's end");
     assert_eq!(served.requests.lock().unwrap().len(), 1, "a deleted owner ran a pass");

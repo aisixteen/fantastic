@@ -174,16 +174,19 @@ async fn the_file_is_the_block_and_an_edit_is_live_next_pass() {
     assert!(crate::prompt_file::error_of(&backend).is_none());
     assert!(kernel.inboxes.contains_key(&watch_inbox(&backend)));
     assert_eq!(view_watching(&kernel, &view).await, json!(true));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // the view's own `changed` event shows the edit was taken (the disk watch is armed
+    // once `watch` returned)
+    let mut changes = watch_view(&kernel, &view, "pf_file").await;
     std::fs::write(prompt_path(&tmp), "EDITED {self}\n").unwrap();
-    // the watcher marks it stale; the next pass after that reads it again
+    next_change(&mut changes, "prompt.md").await;
+    // the loader marks it stale on that same event; the next pass after that reads it
+    // again (a pass that beat the loader's own drain retries at once: each pass is the event)
     let mut got = String::new();
     for n in 2..=10 {
         got = run_pass(&kernel, &backend, &s, n, json!({})).await;
         if got.starts_with("EDITED") {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(
         got.starts_with(&format!("EDITED You are `{}`.", backend.as_str())),
@@ -219,7 +222,7 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "pf_miss").await;
     prompt_path(&tmp);
-    name_file(&kernel, &backend).await;
+    let view = name_file(&kernel, &backend).await;
     let s = script(&backend, passes(12), Duration::ZERO);
     let r = failed_pass(&kernel, &backend, &s).await;
     assert!(
@@ -231,12 +234,12 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
     );
     let why = crate::prompt_file::error_of(&backend).unwrap_or_default();
     assert!(why.contains("prompt.md"), "{why}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut changes = watch_view(&kernel, &view, "pf_miss").await;
     std::fs::write(prompt_path(&tmp), "NOW\n").unwrap();
+    next_change(&mut changes, "prompt.md").await;
     let mut got = String::new();
-    // a pass before the watcher reported it still fails; one after reads it
+    // a pass before the loader took the event still fails; one after reads it
     for _ in 1..=10 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
         let before = s.passes_served();
         let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 backend.clone(),

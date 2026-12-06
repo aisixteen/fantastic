@@ -132,6 +132,8 @@ pub(super) struct Scripted {
     /// Fired each time a request comes to rest: a test waits on this event, never on a
     /// clock.
     rested: Arc<tokio::sync::Notify>,
+    /// Fired each time the endpoint is asked: `until_asked` waits on it.
+    noted: tokio::sync::Notify,
 }
 
 impl Scripted {
@@ -143,6 +145,7 @@ impl Scripted {
             report: Arc::new(Mutex::new(ProviderReport::default())),
             at_rest: Arc::default(),
             rested: Arc::default(),
+            noted: tokio::sync::Notify::new(),
         })
     }
 
@@ -177,6 +180,7 @@ impl Provider for Scripted {
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         self.asked.lock().unwrap().push(messages.to_vec());
+        self.noted.notify_waiters();
         let mut step = self
             .steps
             .lock()
@@ -447,15 +451,18 @@ fn spawn_generate(
     })
 }
 
-/// Wait (at most 5 s) until `provider` was asked `n` times.
+/// Wait until `provider` was asked `n` times, woken by the ask itself.
 pub(super) async fn until_asked(provider: &Scripted, n: usize) {
-    for _ in 0..200 {
-        if provider.asked.lock().unwrap().len() >= n {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the endpoint was never asked {n} times");
+    crate::tests::until_noted("the endpoint asked n times", &provider.noted, || {
+        provider.asked.lock().unwrap().len() >= n
+    })
+    .await;
+}
+
+/// Wait until `provider` has `n` requests at rest (answered and read, or held), woken by
+/// the endpoint's own rest event.
+pub(super) async fn until_at_rest(provider: &Scripted, n: usize) {
+    crate::tests::until_noted("the endpoint at rest n times", &provider.rested, || provider.at_rest() >= n).await;
 }
 
 /// Every row the chat's store holds, read as the chat, in id order.
@@ -1048,13 +1055,14 @@ async fn cancelled_pass_writes_no_rows() {
     let p = Scripted::new(PLAIN, vec![Step::says(DONE)]);
     answered(&kernel, &a, &p, "e11_a").await;
     let before = traces(&kernel, &a).await;
+    let rest0 = p.at_rest();
     p.push(vec![
         Step::says(FOREIGN).reports(rep(10, 1, None, None)),
         Step::hangs("thinking it over"),
     ]);
     let h = spawn_generate(&kernel, &a, &p, "e11_b");
     until_asked(&p, 3).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_at_rest(&p, rest0 + 2).await;
     // the pass ends mid-way: a stop (#795: a pass is no task to drop)
     let _ = as_agent(a.clone(), crate::verbs::stopped(&a, None, &kernel)).await;
     let _ = h.await;
@@ -1466,11 +1474,12 @@ async fn crashed_pass_writes_no_rows() {
     for (point, steps) in points {
         let n = steps.len();
         let asked = p.asked().len();
+        let rest0 = p.at_rest();
         p.push(steps);
         let client = format!("e19_{point}");
         let h = spawn_generate(&kernel, &a, &p, &client);
         until_asked(&p, asked + n).await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until_at_rest(&p, rest0 + n).await;
         // the pass ends mid-way: a stop (#795: a pass is no task to drop)
         let _ = as_agent(a.clone(), crate::verbs::stopped(&a, None, &kernel)).await;
         let _ = h.await;

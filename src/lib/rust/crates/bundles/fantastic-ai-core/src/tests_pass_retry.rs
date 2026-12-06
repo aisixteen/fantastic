@@ -261,16 +261,17 @@ async fn events_until(
     end: impl Fn(&Value) -> bool,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    for _ in 0..200 {
-        while let Some(v) = rx.try_recv() {
+    // woken by each event; the timeout is only the failure bound
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(v) = rx.recv().await {
             let stop = end(&v.payload);
             out.push(v.into_payload());
             if stop {
-                return out;
+                return;
             }
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    })
+    .await;
     out
 }
 
@@ -295,6 +296,8 @@ struct Steps {
     /// What the endpoint reported of the last attempt: its stop reason.
     stop: std::sync::Mutex<Option<String>>,
     dropped: Arc<std::sync::atomic::AtomicUsize>,
+    /// Told whenever a stream of it is dropped.
+    drop_noted: Arc<tokio::sync::Notify>,
 }
 
 /// One scripted attempt.
@@ -328,11 +331,12 @@ impl Step {
 }
 
 /// Counts a drop.
-struct DropFlag(Arc<std::sync::atomic::AtomicUsize>);
+struct DropFlag(Arc<std::sync::atomic::AtomicUsize>, Arc<tokio::sync::Notify>);
 
 impl Drop for DropFlag {
     fn drop(&mut self) {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.1.notify_one();
     }
 }
 
@@ -344,6 +348,7 @@ impl Steps {
             model: std::sync::Mutex::new(String::new()),
             stop: std::sync::Mutex::new(None),
             dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            drop_noted: Arc::new(tokio::sync::Notify::new()),
         })
     }
 
@@ -386,7 +391,7 @@ impl Provider for Steps {
         if !step.pending {
             return Ok(Box::pin(head));
         }
-        let flag = DropFlag(Arc::clone(&self.dropped));
+        let flag = DropFlag(Arc::clone(&self.dropped), Arc::clone(&self.drop_noted));
         let tail = futures_util::stream::pending().map(move |e| {
             let _ = &flag;
             e
@@ -409,7 +414,7 @@ impl Provider for Steps {
 async fn stop_pass(kernel: &Arc<Kernel>, agent: &AgentId) {
     let _ = fantastic_kernel::test_support::as_agent(agent.clone(), crate::verbs::stopped(agent, None, kernel)).await;
     let st = crate::state::state_for(agent);
-    until_true("the stopped pass to drop its view", || st.render_cache.stats().pins == 0).await;
+    until_noted("the stopped pass to drop its view", &st.render_cache.released, || st.render_cache.stats().pins == 0).await;
     assert!(crate::tests::settle(kernel).await);
 }
 
@@ -460,7 +465,7 @@ async fn retry_leaves_no_trace() {
             until_passes(&s, 3).await,
             "{kind}: the reply never came back"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         let rows = answers(&kernel, &backend).await;
         assert_eq!(rows[0], reflect(), "{kind}: {rows:?}");
         // the failed attempt and its report are kept as attempt rows (the cache holds them);
@@ -560,7 +565,7 @@ async fn malformed_then_reask_completes() {
                 .any(|v| is_status(v, "failed") || is_cancelled(v)),
             "{kind}: {evs:#?}"
         );
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         assert_eq!(s.passes_served(), 2, "{kind}");
         let view = s.request_messages(0);
         let n = view.len();
@@ -618,7 +623,7 @@ async fn all_malformed_gives_up() {
         assert_eq!(st["detail"]["reason"], json!("gave_up"), "{kind}: {st}");
         assert_eq!(st["detail"]["error"], json!(reason), "{kind}: {st}");
         assert!(!evs.iter().any(is_cancelled), "{kind}: {evs:#?}");
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
         assert_eq!(s.passes_served(), n, "{kind}");
         let mut args = Map::new();
         args.insert("reason".to_string(), json!(reason));
@@ -648,7 +653,7 @@ async fn reask_shape() {
     );
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 3).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let view = s.request_messages(0);
     let n = view.len();
     let r1 = default_report(&first).expect("attempt 1 is bad");
@@ -703,7 +708,7 @@ async fn retry_thinking() {
     );
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 2).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let reask = s.request_messages(1);
     let n = reask.len();
     assert_eq!(reask[n - 2]["role"], json!("assistant"));
@@ -740,7 +745,7 @@ async fn failed_attempt_dispatches_nothing() {
     );
     send_go(&kernel, &a).await;
     assert!(until_passes(&s, 3).await, "the replies never came back");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(fb.passes_served(), 1, "the peer ran once: attempt 2's call");
     let replies = crate::tests::reply_rows(&kernel, &a).await;
     assert_eq!(
@@ -759,7 +764,7 @@ async fn stop_after_n() {
     let (kernel, backend) = mk_kernel(&tmp, "tr_t4").await;
     let s = script_as(&backend, PLAIN, (0..8).map(|_| pass(FOREIGN)).collect());
     let reply = send_go(&kernel, &backend).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let n = 1 + crate::constants::CALL_RETRIES;
     assert_eq!(s.passes_served(), n);
     assert!(reply["re"].as_i64().is_some(), "{reply}");
@@ -925,18 +930,6 @@ async fn callless_reask_is_accepted() {
 /// assistant row comes from it, no pin is left.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_during_reask() {
-    // The send ceiling is a process-global env that other tests shorten; a ceiling
-    // firing between `ps` and `cancel` ends the task first (`cancelled: false`).
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
-    // Skipped when the shell set `FANTASTIC_AI_SEND_TIMEOUT` before the run: the
-    // ceiling is then the shell's, not a leak from another test.
-    if shell_send_timeout().is_none() {
-        assert_eq!(
-            crate::constants::send_timeout_secs(),
-            crate::constants::SEND_TIMEOUT_SECS,
-            "a leaked send-ceiling override"
-        );
-    }
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_t8").await;
     let s = script_as(
@@ -1001,10 +994,9 @@ async fn cancel_during_reask() {
 /// today's timeout reply.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retries_share_the_ceiling() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
-    let _ceiling = Ceiling::set("0.4");
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_t12").await;
+    set_root_timeout(&kernel, json!(0.4));
     let s = script_as(
         &backend,
         PLAIN,
@@ -1144,7 +1136,7 @@ async fn no_cut_streak() {
     let mut rx = rebind_backend_inbox(&kernel, &a);
     send_go(&kernel, &a).await;
     assert!(until_passes(&s, total).await, "the chain stalled");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), total);
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
@@ -1224,7 +1216,7 @@ async fn rerun_restarts_attempts() {
     let s = script_as(&backend, QWEN, vec![pass(DONE)]);
     send_go(&kernel, &backend).await;
     assert!(until_passes(&s, 1).await);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let s = script_as(
         &backend,
         QWEN,
@@ -1280,7 +1272,7 @@ async fn request_count_is_bounded() {
     passes.extend((0..20).map(|_| pass(FOREIGN)));
     let s = script_as(&backend, PLAIN, passes);
     send_go(&kernel, &backend).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let bound = (1 + retries) * 2 * (1 + crate::constants::CALL_RETRIES);
     assert!(
         s.passes_served() <= bound,
@@ -1312,10 +1304,13 @@ async fn drop_cancels_complete() {
         },
     ]);
     let run = generate(&kernel, &backend, &steps);
+    // absence window: no event can show nothing happened
     let r = tokio::time::timeout(Duration::from_millis(500), run).await;
     assert!(r.is_err(), "the attempt never ends on its own");
     stop_pass(&kernel, &backend).await;
     assert_eq!(steps.asked().len(), 2, "the re-ask was streaming");
+    // the stream is dropped by the task that held it: wait for the drop, not a clock
+    until_noted("the stream to be dropped", &steps.drop_noted, || steps.dropped() >= 1).await;
     assert_eq!(steps.dropped(), 1, "its stream went with the generation");
     assert_eq!(
         crate::state::state_for(&backend).render_cache.stats().pins,
@@ -1555,7 +1550,6 @@ async fn pins_released_on_drop() {
 /// re-ask, and the pass ends in a blink.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_looping_foreign_tag_is_reasked() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_loop").await;
     let mut first = pass("I will send.\n<invoke name=\"send\">");
@@ -1654,7 +1648,7 @@ async fn a_harness_stop_is_told_to_the_asker() {
         )]))
         .await;
     assert!(until_passes(&fb, 3).await, "the asker never got the answer");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let n = 1 + crate::constants::CALL_RETRIES;
     assert_eq!(s.passes_served(), n);
     let reason = crate::model_format::fill(

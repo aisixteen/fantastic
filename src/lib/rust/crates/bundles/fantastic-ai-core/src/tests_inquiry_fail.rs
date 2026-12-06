@@ -43,7 +43,8 @@ async fn told(fb: &Arc<MockScript>, target: &AgentId, why: &str) {
 /// The asker is handed an error reply containing `error`, as the reply to its inquiry.
 async fn told_error(fb: &Arc<MockScript>, target: &AgentId, error: &str) {
     let head = format!(" · {} inquiry", target.as_str());
-    for _ in 0..400 {
+    let seen_with = |m: &[Value]| Value::Array(m.to_vec()).to_string().contains(error);
+    if crate::tests::until_request(fb, seen_with).await {
         let seen: Vec<String> = fb
             .requests
             .lock()
@@ -51,11 +52,9 @@ async fn told_error(fb: &Arc<MockScript>, target: &AgentId, error: &str) {
             .iter()
             .map(|m| Value::Array(m.clone()).to_string())
             .collect();
-        if let Some(s) = seen.iter().find(|s| s.contains(error)) {
-            assert!(s.contains("[reply to ") && s.contains(&head), "{s}");
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        let s = seen.iter().find(|s| s.contains(error)).expect("a request");
+        assert!(s.contains("[reply to ") && s.contains(&head), "{s}");
+        return;
     }
     panic!(
         "the asker was never told {error}: {:?}",
@@ -131,10 +130,9 @@ async fn a_refused_record_tells_the_asker() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_timed_out_pass_tells_the_asker() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "iq_timeout").await;
+    set_root_timeout(&kernel, json!(0.5));
     let fb = asker(&kernel, &tmp, &a).await;
     script(&a, vec![pass("never arrives")], Duration::from_secs(3));
     start(&kernel, &peer_of(&a)).await;
@@ -152,7 +150,7 @@ async fn a_provider_failure_that_gives_up_tells_the_asker() {
     let s = script(&a, vec![fail(), fail()], Duration::ZERO);
     start(&kernel, &peer_of(&a)).await;
     told(&fb, &a, "provider exploded").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a failed pass is not re-run");
 }
 
@@ -231,10 +229,9 @@ async fn a_fold_summary_that_never_fits_tells_the_asker() {
 /// the second inquiry is held behind the first — and each asker is told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_asker_of_a_solver_whose_passes_fail_is_told() {
-    let _guard = SEND_TIMEOUT_ENV_LOCK.lock().await;
-    let _ceiling = Ceiling::set("0.5");
     let tmp = TempDir::new().unwrap();
     let (kernel, solver) = mk_kernel(&tmp, "iq_multi").await;
+    set_root_timeout(&kernel, json!(0.5));
     let mut askers = Vec::new();
     for n in 1..=2 {
         let id = format!("{solver}_asker{n}");

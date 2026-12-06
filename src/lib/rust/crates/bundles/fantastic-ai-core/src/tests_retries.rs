@@ -65,7 +65,7 @@ async fn retries_run_out_and_the_pass_fails() {
     let errors = crate::tests::error_rows(&kernel, &agent).await;
     assert!(errors.iter().any(|e| e.contains("connect failed again")), "{errors:?}");
     assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the bounds stop it");
 }
 
@@ -86,7 +86,7 @@ async fn a_model_error_is_never_retried() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
     assert!(errors.iter().any(|e| e.contains("boom")), "{errors:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a model error is never retried");
 }
 
@@ -107,7 +107,7 @@ async fn retries_are_off_by_default() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
     assert!(errors.iter().any(|e| e.contains("connect failed")), "{errors:?}");
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "retries are off by default");
 }
 
@@ -140,7 +140,7 @@ async fn a_401_is_one_request_and_the_chain_gives_up() {
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let r = send_text(&kernel, &agent, "hello").await;
     assert!(until_passes(&s, 1).await);
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a 401 is asked once");
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
@@ -174,7 +174,7 @@ async fn a_404_is_one_request_and_the_chain_gives_up() {
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let _ = send_text(&kernel, &agent, "hello").await;
     assert!(until_passes(&s, 1).await);
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a 404 is asked once");
     let ends = ending_statuses(&mut rx);
     assert_eq!(
@@ -201,7 +201,7 @@ async fn a_503_is_retried_within_its_bounds() {
     // 1 + transport_retries
     assert!(until_passes(&s, 2).await, "passes: {}", s.passes_served());
     assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 2, "the bounds stop the loop");
     let ends = ending_statuses(&mut rx);
     let last = ends.last().expect("an ending status");

@@ -237,10 +237,7 @@ async fn a_stored_row_maps_the_same_on_every_request() {
     for text in ["go", "again", "third"] {
         // ONE CHAIN PER AGENT (#227): a send while the last chain is still alive is held
         // and answered by a wake pass; each pass here is its own chain
-        until_true("the chain to end", || {
-            crate::state::state_for(&agent).is_quiet()
-        })
-        .await;
+        assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
         say(&kernel, &agent, text).await;
     }
     let all = rows(&kernel, &agent).await;
@@ -294,10 +291,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
-    until_true("the chain to end", || {
-        crate::state::state_for(&agent).is_quiet()
-    })
-    .await;
+    assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
     let all = rows(&kernel, &agent).await;
     let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user" && r["kind"] != "attempt").collect();
     assert_eq!(users.len(), 1, "{all:#?}");
@@ -366,7 +360,8 @@ async fn a_changed_prompt_file_changes_only_the_prompt_file_part() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("prompt.md");
     std::fs::write(&path, "FILE-A {howto}").unwrap();
-    name_prompt_view(&kernel, &agent, "prompt.md").await;
+    let view = name_prompt_view(&kernel, &agent, "prompt.md").await;
+    let mut changes = watch_view(&kernel, &view, "ra_file").await;
     let _s = script(&agent, passes(12), Duration::ZERO);
     say(&kernel, &agent, "go").await;
     let before = replay(&rows(&kernel, &agent).await).pop().unwrap().1;
@@ -375,9 +370,10 @@ async fn a_changed_prompt_file_changes_only_the_prompt_file_part() {
         ["prompt_file", "verb_docs", "new_input"],
         "{before:?}"
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
     std::fs::write(&path, "FILE-B {howto}").unwrap();
-    // the watcher marks the file stale; a later pass reads it again
+    // the view's `changed` event shows the edit was taken; the loader marks the file stale
+    // on it and a later pass reads it again
+    next_change(&mut changes, "prompt.md").await;
     let mut after = before.clone();
     for _ in 0..10 {
         say(&kernel, &agent, "go").await;
@@ -385,7 +381,6 @@ async fn a_changed_prompt_file_changes_only_the_prompt_file_part() {
         if part(&after, "prompt_file")["hash"] != part(&before, "prompt_file")["hash"] {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_ne!(
         part(&after, "prompt_file")["hash"],

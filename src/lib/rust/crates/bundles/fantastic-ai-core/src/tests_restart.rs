@@ -103,18 +103,10 @@ fn last(msgs: &[Value]) -> String {
 
 /// The first request whose last message holds `needle`, waited for.
 async fn asked(s: &Arc<MockScript>, needle: &str) -> String {
-    for _ in 0..500 {
-        let hit = s
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|m| last(m))
-            .find(|t| t.contains(needle));
-        if let Some(t) = hit {
-            return t;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    let has = |m: &[Value]| last(m).contains(needle);
+    if crate::tests::until_request(s, has).await {
+        let reqs = s.requests.lock().unwrap();
+        return reqs.iter().map(|m| last(m)).find(|t| t.contains(needle)).expect("a request");
     }
     panic!(
         "no request carried {needle:?}: {:?}",
@@ -154,10 +146,7 @@ async fn first_life(tmp: &TempDir) -> (Value, i64) {
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "{r}");
-    until_true("the lead's call to be out", || {
-        crate::state::state_for(&ids.lead).life.lock().unwrap().open > 0
-    })
-    .await;
+    crate::tests::until_life("the lead's call to be out", &ids.lead, |l| l.open > 0).await;
     // the lead's next request is held: the asker's message wakes a pass that never ends
     let _held = sl.hold_next();
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -294,14 +283,10 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
             "{told}"
         );
         // THE ASKER's message is not lost: stored and acked, the boot's pass reads it
-        until_true("the lead to read the asker's message", || {
-            sl.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|m| Value::Array(m.clone()).to_string().contains("question"))
-        })
-        .await;
+        assert!(
+            crate::tests::until_request(&sl, |m| Value::Array(m.to_vec()).to_string().contains("question")).await,
+            "the lead never read the asker's message"
+        );
 
         // THE CHAIN GOES ON: the lead's resend is answered and reaches it
         let back = asked(&sl, "slept").await;
@@ -311,13 +296,12 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         assert_eq!(sa.passes_served(), 0, "the asker is told nothing");
 
         // TOLD ONCE: a reboot of the lead tells it nothing again
-        tokio::time::sleep(Duration::from_millis(300)).await;
         let before = sl.passes_served();
         let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ids.lead.clone(), json!({"type": "boot"}))])
             .await
             .remove(0);
         assert!(r.result.get("error").is_none(), "{}", r.result);
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(settle(&kernel).await, "the agents never went quiet");
         assert_eq!(sl.passes_served(), before, "no second notice");
     });
 }
