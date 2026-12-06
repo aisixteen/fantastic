@@ -6892,6 +6892,10 @@ mod row_attrs;
 #[path = "tests_images.rs"]
 mod images;
 
+/// The context state machine (#868): every request extends the last, byte for byte.
+#[path = "tests_machine.rs"]
+mod machine;
+
 // ─── ONLY THE ANSWER ACTS ───────────────────────────────────────────────
 // A call written inside `<think>…</think>` is thinking — not dispatched, not
 // stored. Python `test_answer_only_calls.py`, same five cases.
