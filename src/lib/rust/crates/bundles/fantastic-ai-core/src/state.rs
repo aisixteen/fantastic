@@ -110,6 +110,9 @@ pub struct BackendState {
     /// this incarnation: the provider is asked again at the first pass after a boot and
     /// whenever either changes (#622).
     pub caps_checked: Mutex<Option<(String, String)>>,
+    /// Arrivals take it one at a time, from minting their row id to the row landing in the
+    /// head (#868): the ids of the rows an agent receives are in the order they were stored.
+    pub(crate) arrivals: Arc<tokio::sync::Mutex<()>>,
     /// The system block this run built at its first request (#868): fixed for the run, so a
     /// record edit takes effect at the next restart, when this state is built again.
     pub(crate) system_block: Mutex<Option<Vec<crate::model_format::map::SysPiece>>>,
@@ -223,6 +226,7 @@ impl BackendState {
             reported: Mutex::new(None),
             last_send_secs: Mutex::new(None),
             caps_checked: Mutex::new(None),
+            arrivals: Arc::new(tokio::sync::Mutex::new(())),
             system_block: Mutex::new(None),
             line_summary: Mutex::new(None),
             model_seen: Mutex::new(None),

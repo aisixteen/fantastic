@@ -55,6 +55,13 @@ pub(crate) async fn arrive<R, F, Fut>(
     F: FnOnce(R, MemResult<i64>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    // ONE ARRIVAL AT A TIME from the id to the landed row (#868): two replies that arrive
+    // together are stored in the order of their ids, so a request built between them never
+    // lacks the lower one, and the sent order (a sort by id) cannot move a row a request
+    // already carried
+    // owed from here: the agent is not idle while its row waits for its turn
+    owe(self_id, 1);
+    let gate = Arc::clone(&state_for(self_id).arrivals).lock_owned().await;
     // THE ROW ID IS MINTED AT THE APPEND: stamped now (its `ts` and UTC offset), its
     // images and its sender on it
     let id = kernel.mint_id();
@@ -70,10 +77,10 @@ pub(crate) async fn arrive<R, F, Fut>(
     crate::row_attrs::Stamp::now().apply(&mut row);
     let row = crate::row_attrs::with_source(row, &m.origin);
     let (k, me) = (Arc::clone(kernel), self_id.clone());
-    // owed while its row is out: the agent is not idle with a message in flight
-    owe(self_id, 1);
     crate::steps::append(self_id, kernel, &[row], (rec, m), move |(rec, m), r| async move {
         let r = r.map(|_| id);
+        // landed in the head: the next arrival may mint its id
+        drop(gate);
         if r.is_ok() && wakes {
             let state = state_for(&me);
             state
