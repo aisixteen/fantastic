@@ -62,13 +62,16 @@ fn g<'a>(info: &'a Map<String, Value>, k: &str) -> &'a Value {
     info.get(k).unwrap_or(&Value::Null)
 }
 
-async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
         // the skin is the canvas's state now: its own web_call, as the page sends it
         let call = |payload: Value| rig.web_call(CANVAS, CANVAS, payload);
-        pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
-        pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+        // fit draws the first agent alone (the panel): the terminal's own colours are read on the free canvas only
+        pg.until(&format!("document.querySelectorAll('.agent-frame').length === {}", if fit { 1 } else { 2 }), 20.0).await?;
+        if !fit {
+            pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+        }
         // 1-2: dark, the web default
         info.insert("1_skin".into(), pg.js(SKIN).await?);
         info.insert("1_backdrop".into(), pg.js(BACKDROP).await?);
@@ -96,8 +99,10 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
         pg.open(&rig.url).await?;
         pg.until("!!document.getElementById('canvas')", 30.0).await?;
-        pg.until("document.querySelectorAll('.agent-frame').length >= 2", 20.0).await?;
-        pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+        pg.until(&format!("document.querySelectorAll('.agent-frame').length >= {}", if fit { 1 } else { 2 }), 20.0).await?;
+        if !fit {
+            pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+        }
         pg.until(&format!("{DRAWN} === 'none'"), 10.0).await?;
         info.insert("6_skin".into(), pg.js(SKIN).await?);
         info.insert("6_backdrop".into(), pg.js(BACKDROP).await?);
@@ -120,7 +125,9 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     res
 }
 
-fn score(info: &Map<String, Value>, r: &mut Checks) {
+fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool) {
+    // the terminal's colours are read on the free canvas only (fit shows the panel)
+    let term = |k: &str, want: &str| fit || g(info, k) == want;
     r.set("1 a plain tab is dark on the web backdrop", g(info, "1_skin") == "dark" && g(info, "1_backdrop") == "web");
     r.set(
         "2 dark's computed styles are the dark tokens'",
@@ -128,7 +135,7 @@ fn score(info: &Map<String, Value>, r: &mut Checks) {
             && g(info, "2_bezel") == "rgba(15, 15, 25, 0.88)"
             && g(info, "2_accent") == "rgb(183 140 255)"
             && g(info, "2_drawn") == "drawn"
-            && g(info, "2_term_fg") == "#e5e5e5",
+            && term("2_term_fg", "#e5e5e5"),
     );
     let refused = g(info, "3_refused").as_object().cloned().unwrap_or_default();
     r.set(
@@ -148,12 +155,19 @@ fn score(info: &Map<String, Value>, r: &mut Checks) {
             && alpha(g(info, "6_bezel")) < 0.6
             && g(info, "6_drawn") == "none"
             && g(info, "6_bg_record").as_i64().unwrap_or(0) > 0
-            && g(info, "6_term_fg") == "#ececec",
+            && term("6_term_fg", "#ececec"),
     );
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
+    // the free canvas, then the page's own default view (fit, #905)
+    let spatial = pass(&ctx, false).await?;
+    let fit = pass(&ctx, true).await?;
+    Ok(spatial.with_fit(fit))
+}
+
+async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
+    let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
@@ -165,13 +179,13 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         info.insert("start".into(), start);
         // the background's source is the canvas's state: check 6 reads it back
         info.insert("bg_set".into(), rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
-        run(&mut rig, &mut info).await
+        run(&mut rig, &mut info, fit).await
     }
     .await;
     rig.stop().await;
     res?;
     let mut r = Checks::new();
-    score(&info, &mut r);
+    score(&info, &mut r, fit);
     Ok(r.finish(&mut rig, info, 3000))
 }
 
@@ -205,12 +219,12 @@ mod tests {
     #[test]
     fn a_translucent_native_page_passes_check_six() {
         let mut r = Checks::new();
-        score(&dark_native(), &mut r);
+        score(&dark_native(), &mut r, false);
         assert!(!r.failed().contains(&"6 native: glass, a transparent page, translucent bezels, no background drawn, its record kept, the terminal's glass fg"));
         let mut opaque = dark_native();
         opaque.insert("6_bezel".into(), json!("rgba(15, 15, 25, 0.9)"));
         let mut r = Checks::new();
-        score(&opaque, &mut r);
+        score(&opaque, &mut r, false);
         assert!(r.failed().iter().any(|n| n.starts_with("6 native")));
     }
 

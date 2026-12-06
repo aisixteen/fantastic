@@ -9,6 +9,8 @@ import { COLUMN, layoutFor, ordered, reorder, stack } from "./layout.ts";
 import type { Layout, Rect } from "./layout.ts";
 import { CELL_MENU, closeIntent } from "./cell_menu.ts";
 import { frameControls, trackDrag } from "./frame_controls.ts";
+import { SIDEBAR_TOPIC, VIEW_MODES, cameraAfterCol, columnZoom, fitRect, fitSelect, fitTarget, guestKey, pickedAfterDelete, viewSwitch } from "./view_mode.ts";
+import type { ViewMode } from "./view_mode.ts";
 import type { Box } from "./frame_controls.ts";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
 import { renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
@@ -154,6 +156,7 @@ interface Frame {
   el: HTMLElement;
   body: HTMLElement;
   cell: Cell;
+  key: string; // what the renderer is mounted under: the agent's id, or `guest:<id>` for a guest
 }
 
 export async function mountCanvas(o: CanvasOptions): Promise<void> {
@@ -211,6 +214,21 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const send = (payload: Record<string, unknown>): void => void ask(payload);
   const controls = frameControls(send);
 
+  // ─── THE VIEW SWITCH `fit | col | spatial` (#905): the browser's choice, kept in localStorage ───
+  const store = ((): Storage | null => {
+    try {
+      return localStorage;
+    } catch {
+      return null;
+    }
+  })();
+  let fitPicked: string | null = null; // the agent the agents list selected (null: the first one shows)
+  const vs = viewSwitch(store, CANVAS, () => {
+    paintSwitch();
+    refit();
+    draw();
+  });
+
   // ─── DOM scaffold ───────────────────────────────────────────────
   const style = document.createElement("style");
   style.textContent = CANVAS_CSS;
@@ -224,6 +242,29 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const world = document.createElement("div");
   world.className = "canvas-world";
   canvas.appendChild(world);
+  // THE SWITCH, beside the sidebar's show/hide controls (the same strip): one button a mode
+  const switchEl = document.createElement("div");
+  switchEl.className = "view-switch";
+  switchEl.setAttribute("role", "group");
+  switchEl.setAttribute("aria-label", "view");
+  const switchBtns = new Map<ViewMode, HTMLButtonElement>();
+  for (const m of VIEW_MODES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset["mode"] = m;
+    b.textContent = m;
+    b.addEventListener("click", () => vs.set(m));
+    switchBtns.set(m, b);
+    switchEl.appendChild(b);
+  }
+  canvas.appendChild(switchEl);
+  const paintSwitch = (): void => {
+    for (const [m, b] of switchBtns) b.setAttribute("aria-pressed", String(m === vs.mode()));
+    // a tab under 768px is forced to the column: the choice is kept, and not offered
+    switchEl.hidden = layoutFor(innerWidth) === "column";
+    canvas.dataset["view"] = vs.shown(innerWidth);
+  };
+  paintSwitch();
   // THE PAGE: the sidebar (kernels | agents) beside the canvas, which takes what is left
   const page = document.createElement("div");
   page.id = "page";
@@ -256,7 +297,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     if (!canvas.classList.contains("column")) return;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
-    view.z = targetZ = (w - 2 * MOBILE_GUTTER) / COLUMN.width;
+    view.z = targetZ = columnZoom(w, COLUMN.width, MOBILE_GUTTER, layoutFor(innerWidth) !== "column");
     view.ox = w / 2 - (COLUMN.x + COLUMN.width / 2) * view.z;
     const pinH = pinnedId !== null ? Math.min(drawnRects[pinnedId]?.height ?? 320, h * 0.5) * view.z + 16 : 0;
     const low = Math.min(0, h - pinH - (columnBottom + COLUMN.gap) * view.z);
@@ -287,10 +328,13 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   };
   const refit = (): void => {
     showSide();
+    paintSwitch();
     glHost?.resize();
     applyView();
     // crossing 768px switches between the column and the free canvas
-    if (layoutShown !== null && layoutFor(innerWidth) !== layoutShown) draw();
+    if (modeShown !== null && vs.shown(innerWidth) !== modeShown) draw();
+    // fit: the agent takes the pane's new size
+    else if (fitFrame !== null) applyRect(fitFrame, fitRect(canvas.clientWidth, canvas.clientHeight));
   };
   window.addEventListener("resize", refit);
   // THE CANVAS TAKES THE WIDTH THE SIDEBAR FREES: its own box changing (a column shown or hidden) refits it
@@ -556,6 +600,33 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   };
 
   const titleOf = (c: Cell): string => (c.display_name !== "" ? c.display_name : c.id);
+  // an agent the list selected that is no cell of this canvas: drawn for fit only (its renderer is the canvas's `renderer`, #904)
+  const guestOf = (id: string): Cell => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false } });
+  // THE AGENTS LIST SELECTS (bus topic `sidebar`, `select {id}`): fit shows it
+  const selectFit = (id: string): void => {
+    if (fitPicked === id) return;
+    fitPicked = id;
+    if (vs.shown(innerWidth) === "fit") draw();
+  };
+  // the list's `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
+  bus.on(SIDEBAR_TOPIC, (m, from, remote) => {
+    const id = fitSelect(m, from, remote, [CANVAS, SIDEBAR]);
+    if (id !== null) selectFit(id);
+    // the list said `ready`: it is told the agent fit shows
+    else if (!remote && from !== null && (m as { type?: unknown } | null)?.type === "ready") told = "", tellList(from);
+  });
+  // THE LIST HIGHLIGHTS WHAT FIT SHOWS when it was not clicked (at start, after a stale pick): the list's own `restore`
+  let told = "";
+  let listId: string | null = null;
+  const tellList = (to: string | null = listId): void => {
+    if (to === null) return;
+    listId = to;
+    if (fitFrame === null || fitPicked !== null) return;
+    const id = fitFrame.dataset["id"] ?? "";
+    if (id === "" || id === told) return;
+    told = id;
+    bus.post(SIDEBAR_TOPIC, { type: "restore", to, state: { selected: id } });
+  };
   const drawHead = (el: HTMLElement, c: Cell): void => {
     const idEl = el.querySelector(".frame-head .id") as HTMLElement;
     const title = titleOf(c);
@@ -645,15 +716,17 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       openCellMenu(id, e.clientX, e.clientY);
     });
     const body = el.querySelector(".frame-body") as HTMLElement;
-    const f: Frame = { el, body, cell };
+    // a guest (no cell here) is mounted under its own key: the page may hold that agent already (the sidebar)
+    const key = cells.has(id) ? id : guestKey(id);
+    const f: Frame = { el, body, cell, key };
     frames.set(id, f);
-    void renderers.mount(id, body, { name: titleOf(cell), hasRenderer: cell.has_renderer });
+    void renderers.mount(id, body, { name: titleOf(cell), hasRenderer: cell.has_renderer }, key);
     return f;
   };
   const removeFrame = (id: string, gone = false): void => {
     const f = frames.get(id);
     if (f === undefined) return;
-    renderers.unmount(id, gone);
+    renderers.unmount(f.key, gone);
     f.el.remove();
     frames.delete(id);
   };
@@ -665,6 +738,11 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       return;
     }
     controls.delete(id);
+    // a deleted guest: fit falls back to the first cell
+    if (!cells.has(id) && pickedAfterDelete(fitPicked, id) === null && fitPicked !== null) {
+      fitPicked = null;
+      if (vs.shown(innerWidth) === "fit") draw();
+    }
   };
   // THE HEAD'S MENU (right-click, #133): one at a time, closed by a pick, a click outside it or Esc
   let cellMenuEl: HTMLElement | null = null;
@@ -704,6 +782,9 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
 
   // ─── DRAWING the state ───────────────────────────────────────────
   let layoutShown: Layout | null = null;
+  let modeShown: ViewMode | null = null;
+  let beforeCol: { z: number; ox: number; oy: number } | null = null; // the camera spatial held when col began
+  let fitFrame: HTMLElement | null = null; // the frame fit fills the pane with
   // the pinned cell stays in the world, placed against the camera: full width, on the
   // screen's bottom, at screen scale, half the screen at most
   function placePinned(): void {
@@ -745,16 +826,23 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   function draw(): void {
     const ids = ordered(order, cells.keys());
     const shown = ids.filter((id) => cells.get(id)!.place.hidden !== true);
+    const mode = vs.shown(innerWidth);
+    // FIT (#905): the agent the list selected (else the first) fills the pane. It is the full view below
+    // (one member, the page's camera off), sized to the pane; an agent that is no cell here is drawn as a guest.
+    const fitId = mode === "fit" ? fitTarget(fitPicked, shown) : null;
+    const known = new Map(cells);
+    if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
     // VIEWED FULL (owner 2026-10-11): one cell fills the page; Esc brings the canvas back
-    const fullId = shown.find((id) => cells.get(id)!.place.max) ?? null;
+    const fullId = fitId ?? (mode === "fit" ? null : (shown.find((id) => cells.get(id)!.place.max) ?? null));
     const members = fullId !== null ? [fullId] : shown;
-    const layout = layoutFor(innerWidth);
+    const layout: Layout = mode === "col" ? "column" : "free";
     const column = layout === "column" && fullId === null;
     const free: Record<string, Rect> = {};
     for (const id of ids) {
       const p = cells.get(id)!.place;
       free[id] = { x: p.x, y: p.y, width: p.w, height: p.h };
     }
+    if (fitId !== null) free[fitId] = fitRect(canvas.clientWidth, canvas.clientHeight);
     const mins = new Set(shown.filter((id) => cells.get(id)!.place.min));
     let rects = free;
     if (column) {
@@ -762,12 +850,20 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       columnBottom = Object.entries(rects).reduce((m, [id, r]) => Math.max(m, r.y + (mins.has(id) ? 0 : r.height)), 0);
     }
     drawnRects = rects;
+    modeShown = mode;
     if (layout !== layoutShown) {
+      // col takes the camera for its own; leaving it gives spatial back what it held before
+      if (layout === "column") beforeCol = { ...view };
+      else if (layoutShown === "column") {
+        Object.assign(view, cameraAfterCol(beforeCol));
+        targetZ = view.z;
+        beforeCol = null;
+      }
       layoutShown = layout;
       if (layout === "column") view.oy = 0;
     }
     for (const id of members) {
-      const c = cells.get(id)!;
+      const c = known.get(id)!;
       const f = frames.get(id);
       if (f === undefined) {
         makeShell(c, rects[id]!);
@@ -778,7 +874,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       if (!f.el.classList.contains("pinned")) applyRect(f.el, rects[id]);
       drawHead(f.el, c);
       // a renderer that came or went, or the name a name-only frame shows: drawn again
-      if (was.has_renderer !== c.has_renderer || (!c.has_renderer && titleOf(was) !== titleOf(c))) {
+      if (f.key !== (cells.has(id) ? id : guestKey(id)) || was.has_renderer !== c.has_renderer || (!c.has_renderer && titleOf(was) !== titleOf(c))) {
         removeFrame(id);
         makeShell(c, rects[id]!);
       }
@@ -801,16 +897,19 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       f.el.classList.toggle("pinned", on);
       f.el.querySelector(":scope > .frame-head .pin")?.classList.toggle("on", f.cell.place.pin);
       f.el.classList.toggle("minimized", fullId === null && mins.has(id));
-      f.el.classList.toggle("full", id === fullId);
+      f.el.classList.toggle("full", id === fullId && fitId === null);
       const max = f.el.querySelector(":scope > .frame-head .max");
       if (max) max.textContent = id === fullId ? "⤡" : "⤢";
     }
-    canvas.classList.toggle("full-view", fullId !== null);
-    // the address names the cell viewed full (`#<id>`), and nothing once it is back
-    const hash = fullId === null ? "" : `#${encodeURIComponent(fullId)}`;
+    canvas.classList.toggle("full-view", fullId !== null && fitId === null);
+    canvas.classList.toggle("fit", fitId !== null);
+    fitFrame = fitId !== null ? (frames.get(fitId)?.el ?? null) : null;
+    tellList();
+    // the address names the cell viewed full (`#<id>`), and nothing once it is back (fit keeps none)
+    const hash = fullId === null || fitId !== null ? "" : `#${encodeURIComponent(fullId)}`;
     if (typeof history !== "undefined" && location.hash !== hash) history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
-    fullHint.hidden = fullId === null;
-    if (fullId !== null) fullName.textContent = titleOf(cells.get(fullId)!);
+    fullHint.hidden = fullId === null || fitId !== null;
+    if (fullId !== null && fitId === null) fullName.textContent = titleOf(cells.get(fullId)!);
     applyView();
     drawBg();
     renderFileTrees();
@@ -832,6 +931,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       case "drop":
         if (typeof p["id"] !== "string") return;
         cells.delete(p["id"]);
+        if (fitPicked === p["id"]) fitPicked = null;
         order = order.filter((x) => x !== p["id"]);
         return draw();
       case "canvas":
@@ -848,6 +948,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
 
   // ─── CAMERA moves the tree asks for ──────────────────────────────
   const moveTo = (id: string): void => {
+    if (vs.shown(innerWidth) === "fit") return selectFit(id); // fit: the agent fills the pane
     const c = cells.get(id);
     if (c === undefined) return;
     if (c.place.hidden) controls.show(id);
@@ -872,13 +973,13 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     isHidden: (id) => cells.get(id)?.place.hidden === true,
     moveTo,
     view: (id, focus) => {
-      if (focus) return moveTo(id);
+      if (focus || vs.shown(innerWidth) === "fit") return moveTo(id);
       const c = cells.get(id);
       if (c === undefined) return;
       if (c.place.hidden) controls.show(id);
       if (!c.place.max) controls.max(id);
     },
-    viewed: () => [...cells.values()].find((c) => c.place.max && !c.place.hidden)?.id ?? CANVAS,
+    viewed: () => fitFrame?.dataset["id"] ?? [...cells.values()].find((c) => c.place.max && !c.place.hidden)?.id ?? CANVAS,
     mac: onMac(),
     open: (id) => toast(`${id} is not on this canvas`),
     fresh: () => false,
@@ -990,7 +1091,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       return;
     }
     const full = [...cells.values()].find((c) => c.place.max && !c.place.hidden);
-    if (e.key !== "Escape" || full === undefined || document.querySelector(".action-popup")) return;
+    if (e.key !== "Escape" || full === undefined || vs.shown(innerWidth) === "fit" || document.querySelector(".action-popup")) return;
     const t = (document.activeElement as HTMLElement | null)?.shadowRoot?.activeElement ?? document.activeElement;
     const el = t as HTMLElement | null;
     if (el && (el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.closest(".xterm"))) return;

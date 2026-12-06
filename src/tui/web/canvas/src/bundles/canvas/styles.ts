@@ -151,6 +151,18 @@ export const CANVAS_CSS = `
   #canvas.full-view .agent-frame.full { left: 12px !important; top: 44px !important;
     width: calc(100% - 24px) !important; height: calc(100vh - 56px) !important; }
   #canvas.full-view .agent-frame.full .resize-handle { display: none; }
+  /* FIT (#905): the selected agent fills the pane (the frame is sized by the page); no chrome, no camera */
+  #canvas.fit .canvas-world { transform: none !important; }
+  #canvas.fit .agent-frame::before, #canvas.fit .agent-frame::after,
+  #canvas.fit .agent-frame > .frame-head, #canvas.fit .agent-frame > .resize-handle { display: none; }
+  #canvas.fit .agent-frame > .frame-body { border-radius: 0; }
+  /* THE VIEW SWITCH: fit | col | spatial, in the strip the sidebar's show/hide controls are in */
+  .view-switch { position: absolute; top: 0; left: 0; z-index: 70; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+  .view-switch[hidden] { display: none; }
+  .view-switch button { height: 20px; padding: 0 8px; border-radius: ${tok("radius.chip")}; border: 1px solid ${tint("color.ink", 6)};
+    background: ${tint("color.ink", 5)}; color: ${tok("color.text.muted")}; font: 600 11px ${tok("font.family.mono")}; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
+  .view-switch button:hover { background: ${tint("color.ink", 12)}; }
+  .view-switch button[aria-pressed="true"] { background: ${tint("color.accent.base", 16)}; border-color: ${tint("color.accent.base", 40)}; color: ${tok("color.accent.text")}; }
   /* the viewed-full label: centred ON the frame's top border (top: 44px) */
   .full-hint { position: fixed; top: 44px; left: 50%; transform: translate(-50%, -50%); z-index: 60;
     max-width: calc(100vw - 48px); box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

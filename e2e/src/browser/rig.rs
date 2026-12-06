@@ -264,6 +264,10 @@ pub struct Rig {
     pub summary: Map<String, Value>,
     /// Every page wait that ran out, from the last closed page.
     pub misses: Vec<String>,
+    /// The canvas view the browser starts with (#905: the page's own default is `fit`). A probe
+    /// drawn for the free canvas keeps the stock `spatial`; the view probe sets `None` (the
+    /// page's default) and chooses by the switch.
+    pub view: Option<String>,
 }
 
 impl Rig {
@@ -272,10 +276,24 @@ impl Rig {
     /// # Errors
     /// The test.yaml is unreadable, or the artifacts dir cannot be made.
     pub fn new(test_dir: &Path, live: bool) -> crate::Result<Self> {
+        Self::made(test_dir, live, "")
+    }
+
+    /// [`Rig::new`] for the pass in the page's own default view, `fit` (#905): its artifacts beside the first's, as `<id>_fit`.
+    ///
+    /// # Errors
+    /// As [`Rig::new`].
+    pub fn new_fit(test_dir: &Path, live: bool) -> crate::Result<Self> {
+        let mut rig = Self::made(test_dir, live, "_fit")?;
+        rig.view = None;
+        Ok(rig)
+    }
+
+    fn made(test_dir: &Path, live: bool, suffix: &str) -> crate::Result<Self> {
         let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(test_dir.join("test.yaml"))?)?;
         let id = spec["id"].as_str().ok_or("test.yaml has no id")?.to_string();
         let stamp = env("CANVAS_E2E_STAMP").unwrap_or_else(oslayer::stamp);
-        let art = crate::repo_root().join("src").join("tui").join("e2e").join("runs").join(stamp).join(&id);
+        let art = crate::repo_root().join("src").join("tui").join("e2e").join("runs").join(stamp).join(format!("{id}{suffix}"));
         if art.exists() {
             std::fs::remove_dir_all(&art)?;
         }
@@ -302,6 +320,7 @@ impl Rig {
             port: free_port()?,
             summary: Map::from_iter([("id".to_string(), json!(id))]),
             misses: Vec::new(),
+            view: Some("spatial".to_string()),
         })
     }
 
@@ -977,6 +996,13 @@ impl Rig {
             )
             .await?;
         }
+        if let Some(view) = &self.view {
+            // the browser's own memory of the choice, set before the page's first script
+            // (and only when none is kept: a reload keeps what the switch chose)
+            let key = format!("fantastic:canvas:{CANVAS}:view");
+            let src = format!("try{{ if (localStorage.getItem({key:?}) === null) localStorage.setItem({key:?}, {view:?}) }}catch(e){{}}");
+            pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": src})).await?;
+        }
         pg.open(&self.url).await?;
         pg.until("!!document.getElementById('canvas')", 30.0).await?;
         // The first state frame is laid out when every cell the canvas holds as shown has its
@@ -989,7 +1015,10 @@ impl Rig {
             .map(|(k, _)| k)
             .collect();
         // (a canvas of many cells draws the ones in view: its first frame is the mark)
-        if shown.len() > 40 {
+        if self.view.is_none() && !shown.is_empty() {
+            // the page's own default (fit): the first agent alone is drawn
+            pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
+        } else if shown.len() > 40 {
             pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
         } else if !shown.is_empty() {
             pg.until(&format!("{}.every((id) => !!document.querySelector('.agent-frame[data-id=' + JSON.stringify(id) + ']'))", json!(shown)), 15.0).await?;

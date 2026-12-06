@@ -166,6 +166,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    // the page's own default view (fit), as a person gets it
+    rig.view = None;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;

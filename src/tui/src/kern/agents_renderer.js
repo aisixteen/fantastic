@@ -387,8 +387,9 @@ function keptState(st) {
   return { folded: st.folded, open: st.open, filesOn: !!st.filesOn, toolsOpen: !!st.toolsOpen, full: !!st.full };
 }
 function restoredState(saved) {
-  var out = { folded: {}, open: {}, filesOn: false, toolsOpen: false, full: false };
+  var out = { folded: {}, open: {}, filesOn: false, toolsOpen: false, full: false, selected: "" };
   if (!saved || typeof saved !== "object") return out;
+  if (typeof saved.selected === "string") out.selected = saved.selected;
   ["folded", "open"].forEach(function (k) {
     var m = saved[k];
     if (m && typeof m === "object") Object.keys(m).forEach(function (key) { if (m[key] === true) out[k][key] = true; });
@@ -699,7 +700,9 @@ export function mount(ctx) {
   var offBus = ctx.bus.on(TOPIC, function (m) {
     if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== ME)) return;
     var r = restoredState(m.state);
-    st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.toolsOpen = r.toolsOpen; st.full = r.full;
+    // the host names the agent it shows (fit): highlighted, nothing else of the kept state touched
+    if (r.selected) { st.selected = r.selected; st.selPath = ""; }
+    if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.toolsOpen = r.toolsOpen; st.full = r.full; }
     paint(); syncFiles();
   });
   $("sw").addEventListener("click", function () { setFiles(!st.filesOn); });

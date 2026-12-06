@@ -35,20 +35,25 @@ const GL_JS: &str = "export function mount(ctx) {
 
 const IDS: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id).sort()";
 
-async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)> {
+async fn drive(rig: &mut Rig, fit: bool) -> Result<(Value, Vec<Value>, Vec<String>, Value)> {
     let seconds = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let url = rig.url.clone();
     let rp = rig.page(1800, 1000, &[]).await?;
-    spot(&rp, 700.0, 450.0, "terminal").await?;
-    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm)", 20.0).await?;
-    // keys register only once the shell has loaded (owner 2026-10-13): its
-    // prompt drawn, not a guessed wait
-    rp.until(&format!("{TERM_TEXT}.trim().length > 0"), 30.0).await?;
-    rp.js(&format!("{TERM_INPUT}?.focus()")).await?;
-    rp.cdp("Input.insertText", json!({"text": "echo MARK-53"})).await?;
-    rp.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
-    // the shell echoed it (a reload before that has nothing to replay)
-    let echoed = rp.until(&format!("{TERM_TEXT}.includes('MARK-53')"), 20.0).await?;
+    // the terminal is made by a double click on the free canvas and read in a frame of its own: spatial only
+    // (fit draws the first agent alone, the html panel: its reload is what the fit pass reads)
+    let mut echoed = false;
+    if !fit {
+        spot(&rp, 700.0, 450.0, "terminal").await?;
+        rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm)", 20.0).await?;
+        // keys register only once the shell has loaded (owner 2026-10-13): its
+        // prompt drawn, not a guessed wait
+        rp.until(&format!("{TERM_TEXT}.trim().length > 0"), 30.0).await?;
+        rp.js(&format!("{TERM_INPUT}?.focus()")).await?;
+        rp.cdp("Input.insertText", json!({"text": "echo MARK-53"})).await?;
+        rp.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
+        // the shell echoed it (a reload before that has nothing to replay)
+        echoed = rp.until(&format!("{TERM_TEXT}.includes('MARK-53')"), 20.0).await?;
+    }
     // what the terminal showed before the reloads (a failure's evidence)
     let term_before = rp.js(TERM_TEXT).await?;
     let diag = json!({
@@ -70,7 +75,9 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
     for _ in 0..2 {
         rp.open(&url).await?;
         rp.until(&format!("document.querySelectorAll('.agent-frame').length >= {n_before}"), seconds).await?;
-        rp.until(&format!("String({TERM_TEXT}).trim().length > 0"), seconds).await?;
+        if !fit {
+            rp.until(&format!("String({TERM_TEXT}).trim().length > 0"), seconds).await?;
+        }
         rp.settled().await?;
         let term_text = rp.js(TERM_TEXT).await?;
         seen.push(json!({
@@ -87,13 +94,20 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
+    // the free canvas, then the page's own default view (fit, #905)
+    let spatial = pass(&ctx, false).await?;
+    let fit = pass(&ctx, true).await?;
+    Ok(spatial.with_fit(fit))
+}
+
+async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
+    let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;
     rig.panel("h1", "h1", [700, 60, 340, 240], HTML_JS, "", STILL_PY, &json!({"display_name": "Panel"})).await?;
     rig.panel("g1", "g1", [1100, 60, 280, 200], GL_JS, "", STILL_PY, &json!({"display_name": "Scene"})).await?;
-    let res = drive(&mut rig).await;
+    let res = drive(&mut rig, fit).await;
     rig.stop().await;
     let (before, seen, errors, diag) = res?;
     rig.summary.insert("before".into(), before.clone());
@@ -102,7 +116,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("terminal".into(), diag);
     let n = before.as_array().map_or(0, Vec::len);
     println!("frames {before} · after reloads {} · errors {:?}", Value::Array(seen.clone()), &errors[..errors.len().min(3)]);
-    let ok = seen.iter().all(|s| s["ids"] == before && fantastic_e2e::value::truthy(&s["term"]) && fantastic_e2e::value::truthy(&s["html"])) && errors.is_empty();
+    let ok = seen.iter().all(|s| s["ids"] == before && (fit || fantastic_e2e::value::truthy(&s["term"])) && fantastic_e2e::value::truthy(&s["html"])) && errors.is_empty();
     Ok(rig.finish(ok, &format!("{n} kinds of cell, same after 2 reloads, terminal replay + html intact: {}", if ok { "True" } else { "False" })))
 }
 
