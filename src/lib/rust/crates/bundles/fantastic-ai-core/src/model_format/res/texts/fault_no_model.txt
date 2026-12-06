@@ -1,0 +1,1 @@
+No model id for this chat, so its call form cannot be chosen; nothing was sent. Set `model` on the chat that completes through `{provider}`

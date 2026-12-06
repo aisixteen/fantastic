@@ -151,6 +151,8 @@ pub(crate) const REPORT_NOT_DISPATCHED: &str = include_str!("res/texts/report_no
 pub(crate) const FAULT_MIXED_FORMS: &str = include_str!("res/texts/fault_mixed_forms.txt");
 /// A pass that failed because its history could not be written in the model's call form: `{detail}`.
 pub(crate) const FAULT_RENDER_REFUSED: &str = include_str!("res/texts/fault_render_refused.txt");
+/// A pass whose model id is unknown: nothing is sent ([`super::map::PassFault::NoModel`]).
+pub(crate) const FAULT_NO_MODEL: &str = include_str!("res/texts/fault_no_model.txt");
 /// The head an inquiry carries on itself: `{asker}`, `{pid}`. It names the answer call
 /// without writing it: the call form a model sees is its own, in its instructions.
 pub(crate) const INQUIRY_HEAD: &str = include_str!("res/texts/inquiry_head.txt");

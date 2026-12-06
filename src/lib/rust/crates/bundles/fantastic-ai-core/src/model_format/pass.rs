@@ -127,8 +127,7 @@ struct Book {
 
 impl Pass {
     /// THE PASS OF `self_id`'S NEXT REQUEST, as a STEP (#795): its type from the model id
-    /// ([`super::model_id::model_of`], whose `models` ask is a call of its own;
-    /// [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
+    /// ([`super::model_id::model_of`], [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
     pub(crate) async fn begin<R, F, Fut>(
         provider: Arc<dyn Provider>,
         self_id: &AgentId,
@@ -143,12 +142,9 @@ impl Pass {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
-        let (st, me, m) = (Arc::clone(state), self_id.clone(), meta.clone());
-        super::model_id::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
-            let pass = Self::with_model(provider, &me, &st, &m, model);
-            next(rec, pass).await;
-        })
-        .await;
+        let model = super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
+        let pass = Self::with_model(provider, self_id, state, &meta, model);
+        next(rec, pass).await;
     }
 
     /// TESTS: [`Self::begin`] driven to its end over the chat's history.
@@ -301,10 +297,27 @@ impl Pass {
         };
         let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
         let attempts: Vec<bool> = shown.iter().map(|s| s.attempt).collect();
-        view.fault = refused
-            .map(super::map::PassFault::Render)
-            .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed));
+        // NO MODEL ID, NO DIALECT: the call form the model is taught follows its id, so a pass
+        // that cannot name its model sends nothing (a quiet JSON form would change the system
+        // block once the model is known, and with it the whole cached prefix). A chat with no
+        // provider is left to the provider's own refusal, which names the missing field.
+        view.fault = self.no_model().or_else(|| {
+            refused
+                .map(super::map::PassFault::Render)
+                .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed))
+        });
         view
+    }
+
+    /// A chat that completes through a provider and names no model: the pass does no work
+    /// at all (no request of its own, no helper's). A chat with no provider is left to the
+    /// provider's own refusal, which names the missing field.
+    pub(crate) fn no_model(&self) -> Option<super::map::PassFault> {
+        let known = self.model.as_deref().is_some_and(|m| !m.is_empty());
+        match (known, self.provider_id.as_ref()) {
+            (false, Some(p)) => Some(super::map::PassFault::NoModel(p.clone())),
+            _ => None,
+        }
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
@@ -380,6 +393,10 @@ impl Pass {
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<Option<Task>, Pending> {
+        // no model, no work: a helper of a pass with no model queues and sends nothing
+        if self.no_model().is_some() {
+            return Ok(None);
+        }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
         let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));

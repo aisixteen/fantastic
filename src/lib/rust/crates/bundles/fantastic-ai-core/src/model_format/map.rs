@@ -158,6 +158,9 @@ pub(crate) enum PassFault {
     Render(String),
     /// The context would mix call forms.
     Mixed(String),
+    /// No model id: the dialect cannot be chosen (owner: mapped → its own form, unmapped →
+    /// JSON, anything else is an error — never a quiet JSON default).
+    NoModel(String),
 }
 
 thread_local! {
