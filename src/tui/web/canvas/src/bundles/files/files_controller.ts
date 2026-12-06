@@ -1,6 +1,5 @@
 import { isRefusal, said } from "./file_bridge.ts";
 import type { Change, FileBridge, Refusal, WatchHub } from "./file_bridge.ts";
-import type { AgentIndex } from "./agent_index.ts";
 import type { Selection } from "./files_deps.ts";
 import { ancestors, inRoot, norm, parentOf, under, wire } from "./paths.ts";
 import { TreeModel } from "./tree_model.ts";
@@ -21,16 +20,11 @@ export interface FilesCtlOptions {
   selfId: string;
   /** keep the state on the cell's record (a reload restores the tree) */
   persist(s: FilesState): void;
-  index: AgentIndex;
-  /** the agent folders changed on disk: read them again */
-  walk(): void;
   /** the selection moved: the previews follow */
   publish(s: Selection): void;
   /** the folder the tree starts at ("" the project; a folder dropped on the canvas is its own tree (#135)) */
   root?: string;
 }
-
-const FANTASTIC_PREFIX = ".fantastic/";
 
 export class FilesController {
   readonly model: TreeModel;
@@ -74,7 +68,7 @@ export class FilesController {
     if (typeof saved.selected === "string" && inRoot(saved.selected) && under(saved.selected, this.root) && this.model.nodes.has(saved.selected)) {
       this.model.selected = saved.selected;
       this.model.cursor = saved.selected;
-      this.o.publish({ path: saved.selected, agent: this.o.index.agentAt(saved.selected)?.id ?? null });
+      this.o.publish({ path: saved.selected, agent: null });
     }
     this.restoring = false;
     this.persist();
@@ -143,7 +137,6 @@ export class FilesController {
 
   private onEvent(c: Change): void {
     if (this.disposed) return;
-    if ((c.path === ".fantastic" || c.path.startsWith(FANTASTIC_PREFIX)) && (c.kind === "added" || c.kind === "deleted")) this.o.walk();
     void this.run(this.model.changed(c)).then(() => {
       this.persist(); // a change can close a folder on its own
       this.changed();
@@ -189,11 +182,11 @@ export class FilesController {
     this.model.selected = p;
     this.model.cursor = p;
     this.persist();
-    this.o.publish({ path: p, agent: this.o.index.agentAt(p)?.id ?? null });
+    this.o.publish({ path: p, agent: null });
     this.changed();
   }
 
-  /** An agent with no folder on disk is selected by id alone. */
+  /** An agent is selected by id alone (it has no folder the tree shows). */
   selectAgent(id: string): void {
     this.model.selected = null;
     this.o.publish({ path: null, agent: id });

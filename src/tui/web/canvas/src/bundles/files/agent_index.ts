@@ -1,39 +1,15 @@
 import { under } from "./paths.ts";
 
-// WHICH FOLDERS ARE AGENTS. An agent lives on disk as a folder holding an
-// `agent.yaml`; its id is that file's top-level `id:` — NOT the folder's name
-// (layout v2 nests `canvas_root` at `.fantastic/web/agents/canvas/`). The index
-// maps folder ↔ id from what the tree read. Pure.
+// AGENT INFO and the folder ↔ id index of the previewer's lookups. The files agent
+// never lists `.fantastic`, so no folder is an agent: the index stays empty and the
+// agents come from the canvas's reflect (`agent_roster.ts`). Pure.
 
 export interface AgentInfo {
   id: string;
   handler: string;
   displayName: string;
-  /** the agent that owns it (the parent_id of its record), when the head names one */
+  /** the agent that owns it (the parent_id of its record), when it names one */
   parentId?: string;
-}
-
-const unquote = (v: string): string => v.trim().replace(/^(["'])(.*)\1$/, "$2");
-
-/** The identity fields from the head of an agent.yaml: top-level keys only (an
- *  indented `id:` belongs to a nested map). `id` null when the head names none. */
-export function agentIdOf(lines: string[]): { id: string | null; handler: string | null; displayName: string | null; parentId: string | null } {
-  const top = (key: string): string | null => {
-    for (const l of lines) {
-      const m = new RegExp(`^${key}:\\s*(\\S.*)?$`).exec(l);
-      if (m !== null) {
-        const v = unquote(m[1] ?? "");
-        return v === "" || v === "null" || v === "~" ? null : v;
-      }
-    }
-    return null;
-  };
-  return {
-    id: top("id"),
-    handler: top("handler_module"),
-    displayName: top("display_name"),
-    parentId: top("parent_id"),
-  };
 }
 
 export class AgentIndex {

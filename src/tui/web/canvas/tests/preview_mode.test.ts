@@ -1,17 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AgentIndex } from "../src/bundles/files/agent_index.ts";
-import { IMAGE_MAX, PDF_MAX, TEXT_MAX, agentTarget, editable, modeFor, refine, targetOf, why } from "../src/bundles/preview/preview_model.ts";
+import { TEXT_MAX, agentTarget, modeFor, refine, targetOf } from "../src/bundles/preview/preview_model.ts";
 
 const file = (name: string, size = 10) => ({ type: "file" as const, name, size });
 
-test("modeFor: a folder is dir; images and pdf by size; binaries by extension; text by size", () => {
+test("modeFor: a folder is dir; images, pdf and binaries are cards by extension; text by size", () => {
   assert.equal(modeFor({ type: "dir", name: "src" }), "dir");
-  assert.equal(modeFor(file("a.PNG")), "image");
-  assert.equal(modeFor(file("a.svg", IMAGE_MAX)), "image");
-  assert.equal(modeFor(file("a.png", IMAGE_MAX + 1)), "binary");
-  assert.equal(modeFor(file("a.pdf", PDF_MAX)), "pdf");
-  assert.equal(modeFor(file("a.pdf", PDF_MAX + 1)), "binary");
+  assert.equal(modeFor(file("a.PNG")), "binary");
+  assert.equal(modeFor(file("a.svg")), "binary");
+  assert.equal(modeFor(file("a.pdf")), "binary");
   for (const n of ["a.zip", "x.wasm", "lib.so", "f.woff2", "m.mp4", "db.sqlite"]) assert.equal(modeFor(file(n)), "binary", n);
   assert.equal(modeFor(file("a.rs", TEXT_MAX)), "text", "exactly 1 MiB is still text");
   assert.equal(modeFor(file("a.rs", TEXT_MAX + 1)), "large", "one byte over is paged");
@@ -28,18 +26,6 @@ test("refine: the bridge's bad_arg on path means binary; any other refusal is an
   assert.deepEqual(refine("markdown", { error: "x", reason: "bad_arg", arg: "path" }), { mode: "binary" });
   assert.deepEqual(refine("text", { error: "file 'a' not found", reason: "not_found" }), { mode: "error", error: "file 'a' not found" });
   assert.deepEqual(refine("text", { error: "denied", reason: "bad_arg", arg: "offset" }), { mode: "error", error: "denied" });
-});
-
-test("editable and why", () => {
-  assert.equal(editable("text"), true);
-  assert.equal(editable("markdown"), true);
-  for (const m of ["binary", "large", "image", "pdf", "dir", "error"] as const) {
-    assert.equal(editable(m), false, m);
-    assert.notEqual(why(m), "", m);
-  }
-  assert.equal(why("text"), "");
-  assert.match(why("large"), /1 MiB/);
-  assert.match(why("text", true), /agent/);
 });
 
 test("targetOf: follow takes the selection, pinned ignores it", () => {

@@ -3,7 +3,7 @@ import { WatchLedger } from "./watch_ledger.ts";
 import type { AgentApi } from "../../client/renderers.ts";
 
 // THE FILE TREE'S AND THE PREVIEWER'S CLIENT of a file agent (`file_bridge.tools`):
-// list, read, read_stream, write, undo and the live `watch_path`, in the bridge's
+// list, read and the live `watch_path`, in the bridge's
 // own protocol. On the canvas page it is the renderer's own agent: every call is
 // its `web_call` (`ctx.agent.call`), every `changed` its event (`ctx.agent.on`).
 
@@ -40,30 +40,10 @@ export const isRefusal = (r: unknown): r is Refusal =>
 /** A refusal's one line for the screen. */
 export const said = (r: Refusal): string => `${r.error}${typeof r["hint"] === "string" ? ` — ${r["hint"]}` : ""}`;
 
-/** Raw bytes from a `read_stream` chunk (a binary frame arrives as bytes). */
-export function bytesOf(raw: unknown): Uint8Array | null {
-  if (raw instanceof Uint8Array) return raw;
-  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
-  if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-  if (typeof raw === "string") return new TextEncoder().encode(raw);
-  return null;
-}
-
 export type Read = { ok: true; text: string; version: string } | { ok: false; refusal: Refusal };
 
 const PAGE_LINES = 2000;
 const TRIES = 3;
-
-/** Whether the file's last byte is a newline (`read` drops the phantom empty last line). */
-async function endsWithNewline(b: FileBridge, path: string): Promise<boolean | Refusal> {
-  const head = (await b.call({ type: "read_stream", path: wire(path), offset: 0, length: 1 })) as Record<string, unknown>;
-  if (isRefusal(head)) return head;
-  const size = Number(head["size"]);
-  if (!(size > 0)) return false;
-  const tail = (await b.call({ type: "read_stream", path: wire(path), offset: size - 1, length: 1 })) as Record<string, unknown>;
-  if (isRefusal(tail)) return tail;
-  return bytesOf(tail["bytes"])?.[0] === 10;
-}
 
 /** The whole text file, paged. The `version` must be one on every page: a file that
  *  changes mid-read is read again, up to `TRIES` times, then said so. */
@@ -72,6 +52,7 @@ export async function readAll(b: FileBridge, path: string): Promise<Read> {
     const lines: string[] = [];
     let version: string | null = null;
     let changed = false;
+    let newline = false;
     for (let offset = 0; ; ) {
       const r = (await b.call({ type: "read", path: wire(path), offset, limit: PAGE_LINES })) as Record<string, unknown>;
       if (isRefusal(r)) return { ok: false, refusal: r };
@@ -81,44 +62,16 @@ export async function readAll(b: FileBridge, path: string): Promise<Read> {
         break;
       }
       version = v;
+      newline = r["newline"] === true;
       const page = Array.isArray(r["lines"]) ? (r["lines"] as Array<{ text?: unknown }>) : [];
       for (const l of page) lines.push(String(l.text ?? ""));
       if (r["eof"] === true || page.length === 0) break;
       offset += page.length;
     }
     if (changed) continue;
-    const nl = lines.length > 0 ? await endsWithNewline(b, path) : false;
-    if (isRefusal(nl)) return { ok: false, refusal: nl };
-    return { ok: true, text: lines.join("\n") + (nl && lines.length > 0 ? "\n" : ""), version: version ?? "" };
+    return { ok: true, text: lines.join("\n") + (newline && lines.length > 0 ? "\n" : ""), version: version ?? "" };
   }
   return { ok: false, refusal: { error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" } };
-}
-
-export type Bytes = { ok: true; bytes: Uint8Array } | { ok: false; refusal: Refusal };
-
-/** A whole file's bytes through `read_stream`, up to `max` (a larger file is refused, said). */
-export async function readBytes(b: FileBridge, path: string, max: number): Promise<Bytes> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (let offset = 0; ; ) {
-    const r = (await b.call({ type: "read_stream", path: wire(path), offset, length: 1 << 20 })) as Record<string, unknown>;
-    if (isRefusal(r)) return { ok: false, refusal: r };
-    const size = Number(r["size"]);
-    if (size > max) return { ok: false, refusal: { error: `${path} is ${size} bytes; the previewer reads at most ${max}`, reason: "too_large" } };
-    const chunk = bytesOf(r["bytes"]);
-    if (chunk === null) return { ok: false, refusal: { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" } };
-    chunks.push(chunk);
-    total += chunk.length;
-    if (r["eof"] === true || chunk.length === 0) break;
-    offset = Number(r["next_offset"]);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.length;
-  }
-  return { ok: true, bytes: out };
 }
 
 // ─── WATCHES, ref-counted for the whole page ────────────────────────────────

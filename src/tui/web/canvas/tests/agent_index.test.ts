@@ -1,16 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AgentIndex, agentIdOf, badge } from "../src/bundles/files/agent_index.ts";
-
-test("agentIdOf reads the top-level id, never an indented one", () => {
-  const y = agentIdOf(["handler_module: file_bridge.tools", "id: files", "parent_id: user", "can_call:", "  id: nested", "display_name: 'The files'"]);
-  assert.equal(y.id, "files");
-  assert.equal(y.handler, "file_bridge.tools");
-  assert.equal(y.displayName, "The files");
-  assert.equal(y.parentId, "user");
-  assert.equal(agentIdOf(["can_call:", "  id: nested"]).id, null);
-  assert.equal(agentIdOf(["id: null"]).id, null);
-});
+import { AgentIndex, badge } from "../src/bundles/files/agent_index.ts";
 
 test("folderOf, agentAt and drop (a folder or everything below it)", () => {
   const ix = new AgentIndex();

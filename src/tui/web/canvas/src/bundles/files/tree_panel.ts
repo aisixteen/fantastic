@@ -2,7 +2,7 @@ import { badge } from "./agent_index.ts";
 import type { FileBridge, WatchHub } from "./file_bridge.ts";
 import { FilesController } from "./files_controller.ts";
 import type { FilesState } from "./files_controller.ts";
-import { agentIndex, allHidden, ensureWalker, filesDeps, getWalker, onRender, rootOf, select } from "./files_deps.ts";
+import { allHidden, ensureRoster, filesDeps, getRoster, onRender, rootOf, select } from "./files_deps.ts";
 import type { Rec } from "./files_deps.ts";
 import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
 import type { DragItem } from "./drag.ts";
@@ -45,7 +45,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const d = filesDeps("tree_panel");
   ensureFilesStyle(o.mount);
   const bridge = o.bridge;
-  ensureWalker(bridge);
+  ensureRoster();
   const root = o.root;
   const el = document.createElement("div");
   el.className = "side files-view";
@@ -66,8 +66,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     hub: o.hub,
     selfId: o.selfId,
     persist: (s) => o.persist(s),
-    index: agentIndex,
-    walk: () => void getWalker()?.request(),
     publish: (s) => select(s, o.selfId),
     root,
   });
@@ -95,19 +93,20 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     dn: string;
   }
   let hostRecs = new Map<string, Rec>();
-  const deco = (id: string, folder?: string): Deco => {
-    const info = folder !== undefined ? agentIndex.agentAt(folder) : undefined;
+  const deco = (id: string): Deco => {
+    const info = getRoster()?.byId.get(id);
     const rec = hostRecs.get(id);
     const handler = str(rec, "handler_module") ?? info?.handler ?? "";
-    const loaded = rec !== undefined;
+    // the canvas reflected it (or this page holds its cell): it is live here
+    const loaded = rec !== undefined || info !== undefined;
     const dn = str(rec, "display_name") ?? info?.displayName ?? "";
-    const cells = loaded ? d.cellsFor(id) : [];
+    const cells = d.cellsFor(id);
     return {
       id,
       glyph: badge(handler),
       handler,
       loaded,
-      elsewhere: !loaded && d.onHost(id) && !d.seenHere(id),
+      elsewhere: false,
       cells,
       hidden: allHidden(cells, d.isHidden),
       viewed: d.viewed() === id,
@@ -214,44 +213,36 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     return li;
   };
 
-  let lastViewed = "";
   const draw = (): void => {
     hostRecs = new Map(d.hostRecords().map((r) => [String(r["id"]), r]));
     const rows = ctl.model.rows(filter.value);
     const out: HTMLElement[] = [];
     for (const r of rows) {
       const node = ctl.model.nodes.get(r.path)!;
-      const folder = agentIndex.agentAt(r.path);
-      const a = folder !== undefined ? deco(folder.id, r.path) : null;
-      const cells = a !== null ? a.cells.length : 0;
-      const st =
-        a === null
-          ? node.status === "loading" && r.type === "dir" ? "…" : ""
-          : a.viewed ? "viewed" : cells > 0 ? `${cells} cell${cells > 1 ? "s" : ""}` : a.loaded ? "loaded" : a.elsewhere ? "elsewhere" : "not loaded";
-      const walkErr = getWalker()?.errors.get(r.path);
       out.push(
-        row(r.path, r.depth, a, {
+        row(r.path, r.depth, null, {
           type: r.type,
           open: r.open,
           name: r.path === "" ? "project" : r.name,
-          count: a !== null && a.fresh ? "new" : a !== null && cells > 1 ? String(cells) : "",
-          status: node.status === "error" ? "✕" : st,
-          ...(node.error !== undefined ? { err: node.error } : walkErr !== undefined ? { err: walkErr } : {}),
+          count: "",
+          status: node.status === "error" ? "✕" : node.status === "loading" && r.type === "dir" ? "…" : "",
+          ...(node.error !== undefined ? { err: node.error } : {}),
         }),
       );
     }
-    // agents of this canvas that have no folder on disk
-    if (root === "" && getWalker()?.done === true && filter.value.trim() === "") {
-      const onDisk = new Set(agentIndex.ids());
-      const loose = [...hostRecs.keys()].filter((id) => !onDisk.has(id));
-      if (loose.length > 0) {
+    // THE CANVAS'S AGENTS: what it reflects of itself, and the cells it holds
+    const roster = getRoster();
+    if (root === "" && roster?.done === true && filter.value.trim() === "") {
+      const ids = [...new Set([...roster.byId.keys(), ...hostRecs.keys()])].sort();
+      if (ids.length > 0 || roster.error !== null) {
         const g = document.createElement("li");
         g.className = "ft-group";
-        g.textContent = "◆ not on disk";
+        g.textContent = "◆ agents";
+        if (roster.error !== null) g.title = roster.error;
         out.push(g);
-        for (const id of [...new Set(loose)].sort()) {
+        for (const id of ids) {
           const a = deco(id);
-          out.push(row(null, 1, a, { type: "file", open: false, name: id, count: a.fresh ? "new" : a.cells.length > 1 ? String(a.cells.length) : "", status: a.viewed ? "viewed" : "not on disk" }));
+          out.push(row(null, 1, a, { type: "file", open: false, name: id, count: a.fresh ? "new" : a.cells.length > 1 ? String(a.cells.length) : "", status: a.viewed ? "viewed" : a.cells.length > 0 ? `${a.cells.length} cell${a.cells.length > 1 ? "s" : ""}` : "loaded" }));
         }
       }
     }
@@ -261,13 +252,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     const fresh = d.freshIds();
     newBadge.hidden = fresh.length === 0;
     newBadge.textContent = `${fresh.length} new`;
-    // the path to the VIEWED agent is unfolded once per change, so the person can still fold it
-    const w = getWalker();
-    if (w?.done === true && d.viewed() !== lastViewed) {
-      lastViewed = d.viewed();
-      const f = agentIndex.folderOf(lastViewed);
-      if (f !== undefined) void ctl.reveal(f);
-    }
     list.querySelector(".ft-row.cur")?.scrollIntoView?.({ block: "nearest" });
   };
   ctl.onChange(draw);
@@ -280,7 +264,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   };
   const decoOf = (r: { path: string | null; agent: string | undefined }): Deco | null => {
     if (r.agent === undefined) return null;
-    return deco(r.agent, r.path ?? undefined);
+    return deco(r.agent);
   };
   /** the rows as shown, by key (a Shift-click's range runs over them) */
   const visibleKeys = (): string[] => ctl.model.rows(filter.value).map((r) => r.path);
@@ -367,10 +351,8 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     else if (fx.kind === "collapse") void ctl.collapse(fx.path);
     else if (fx.kind === "select") ctl.select(fx.path);
     else {
-      // Shift+Enter: the old plain click on an agent
+      // Shift+Enter on a folder or file row: it is selected
       ctl.select(fx.path);
-      const ag = agentIndex.agentAt(fx.path);
-      if (ag !== undefined) activate(deco(ag.id, fx.path));
     }
   });
   // ↓ from the filter goes into the tree; Esc clears it
@@ -387,8 +369,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   filter.addEventListener("input", draw);
   newBadge.addEventListener("click", () => {
     const first = d.freshIds()[0];
-    const folder = first !== undefined ? agentIndex.folderOf(first) : undefined;
-    if (folder !== undefined) void ctl.reveal(folder).then(() => ctl.setCursor(folder));
+    if (first !== undefined) list.querySelector(`.ft-row[data-agent="${first}"]`)?.scrollIntoView?.({ block: "nearest" });
   });
 
   draw();

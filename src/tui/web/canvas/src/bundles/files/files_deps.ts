@@ -1,6 +1,5 @@
 import { AgentIndex } from "./agent_index.ts";
-import { AgentWalker } from "./agent_walk.ts";
-import type { FileBridge } from "./file_bridge.ts";
+import { AgentRoster } from "./agent_roster.ts";
 
 // WHAT THE FILE TREE AND THE PREVIEWER NEED FROM THE CANVAS (handed over at
 // mount by `canvas.ts`, like the canvas-list's deps), and what the cells share
@@ -18,10 +17,8 @@ export interface FilesDeps {
   hostAgents(): Promise<Rec[]>;
   /** the same, as the page has them now (no host round trip) */
   hostRecords(): Rec[];
-  /** host agent `id` is one of THIS canvas's */
-  seenHere(id: string): boolean;
-  /** host agent `id` exists on the host at all (another canvas's, perhaps) */
-  onHost(id: string): boolean;
+  /** the canvas's own `reflect` with the full tree: what a tree cell reads of ITS CANVAS (its `$parent`) */
+  reflectParent(): Promise<unknown>;
   /** the cells showing agent `id` (the cell itself, or cells fronting it) */
   cellsFor(id: string): string[];
   /** whether cell `id` is hidden from its view (#133: its agent runs on) */
@@ -62,28 +59,26 @@ export function filesDeps(who: string): FilesDeps {
   return deps;
 }
 
-/** What the tree shows of an agent: its folder on disk is the agent. The project's
- *  folder ↔ id map, read off every `agent.yaml` under `.fantastic`. */
+/** The folder ↔ id index of the previewer's lookups (empty: the files agent exposes no agent folder). */
 export const agentIndex = new AgentIndex();
 
-// ─── WALKING THE AGENT FOLDERS ──────────────────────────────────────────────
+// ─── THE CANVAS'S AGENTS ────────────────────────────────────────────────────
 
-let walker: AgentWalker | null = null;
-export const getWalker = (): AgentWalker | null => walker;
+let roster: AgentRoster | null = null;
+export const getRoster = (): AgentRoster | null => roster;
 
-/** The page's one agent walker, started by whichever cell mounts first (a tree, or a
- *  preview with no tree: its agent mode and ⇄ chip need the index too). */
-export function ensureWalker(bridge: FileBridge): AgentWalker {
-  if (walker === null) {
-    walker = new AgentWalker(bridge, agentIndex, drawAll);
-    void walker.request();
+/** The page's one roster of the canvas's agents, started by whichever cell mounts first. */
+export function ensureRoster(): AgentRoster {
+  if (roster === null) {
+    roster = new AgentRoster(() => filesDeps("roster").reflectParent(), drawAll);
+    void roster.request();
   }
-  return walker;
+  return roster;
 }
 
-/** Ask for the agent folders to be read again (coalesced; a no-op before any tree is up). */
-export function walkAgain(): void {
-  void walker?.request();
+/** Reflect the canvas again (coalesced; a no-op before any cell is up). */
+export function rosterAgain(): void {
+  void roster?.request();
 }
 
 // ─── THE SELECTION BUS ──────────────────────────────────────────────────────
@@ -133,13 +128,13 @@ export function drawAll(): void {
 }
 
 /** The canvas says something changed: draw every tree again (decorations only — no
- *  re-listing), and read the agent folders again when the set of agents changed. */
+ *  re-listing), and reflect the canvas again when the set of cells changed. */
 export function renderFileTrees(): void {
   if (deps !== null) {
     const ids = deps.hostRecords().map((r) => String(r["id"])).sort().join("\n");
     if (ids !== lastIds) {
       lastIds = ids;
-      walkAgain();
+      rosterAgain();
     }
   }
   drawAll();

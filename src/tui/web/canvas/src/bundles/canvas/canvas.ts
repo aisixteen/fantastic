@@ -11,7 +11,7 @@ import { CELL_MENU, closeIntent } from "./cell_menu.ts";
 import { frameControls, trackDrag } from "./frame_controls.ts";
 import type { Box } from "./frame_controls.ts";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
-import { agentIndex, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
+import { renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
 import { mountFiles } from "../files/files_view.ts";
 import { nameOf } from "../files/paths.ts";
 import { mountPreview } from "../preview/preview_view.ts";
@@ -118,7 +118,7 @@ export const bgSourceOf = (bg: { source: string | null }): string => (bg.source 
 export const TERMINAL_RECORD = { handler_module: "exec_bridge.tools", cwd: ".", inherit_env: ["*"], shell: "login" } as const;
 
 /** A file view's line on the project's `files` bridge: what its tree or previewer sends
- *  on through it (the canvas holds this line and hands it out). */
+ *  on through it (the canvas holds this line and hands it out; the canvas reads, it never writes). */
 export const FILE_LINE = { files: { call: ["list", "read", "watch_path", "unwatch_path", "watch"] } } as const;
 
 /** The file agent a dropped project file or folder becomes (`file_bridge.tools`, `view: file|folder`). */
@@ -128,6 +128,7 @@ export const fileRecord = (kind: "file" | "dir", path: string): Record<string, u
   path: path === "" ? "." : path,
   bridge: "files",
   display_name: path === "" ? "project" : nameOf(path),
+  // a tree's agent rows are the canvas's own reflect, read by the page: canvas_root holds no `reflect` on itself to hand a `$parent` line
   can: FILE_LINE,
 });
 
@@ -829,9 +830,8 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   setFilesDeps({
     hostAgents: async () => [...cells.values()].map(asRec),
     hostRecords: () => [...cells.values()].map(asRec),
-    seenHere: (id) => cells.has(id),
-    // the host holds it: a cell here, or an agent folder the file tree read on disk (another canvas's, perhaps)
-    onHost: (id) => cells.has(id) || agentIndex.folderOf(id) !== undefined,
+    // a tree cell reads ITS CANVAS through its `$parent`: the full tree below it
+    reflectParent: () => ws.reflect(CANVAS, { tree: "all", detail: "full" }),
     cellsFor: (id) => (cells.has(id) ? [id] : []),
     isHidden: (id) => cells.get(id)?.place.hidden === true,
     moveTo,

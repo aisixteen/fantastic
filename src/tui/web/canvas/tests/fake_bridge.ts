@@ -3,7 +3,7 @@ import type { FileBridge, Subscribe } from "../src/bundles/files/file_bridge.ts"
 import { norm, parentOf } from "../src/bundles/files/paths.ts";
 
 // AN IN-MEMORY FILE BRIDGE for the tree and previewer tests: the verbs the page
-// calls (list, read, read_stream, write with if_match, undo, watch_path,
+// calls (list, read, watch_path,
 // unwatch_path), answering as the real bridge does — refusals included. Holds
 // are ONE set, as the real bridge's are for the one caller (`user`): an
 // `unwatch_path` ends the hold whoever else wanted it, which is why the page
@@ -20,7 +20,6 @@ export class FakeBridge implements FileBridge {
   /** the paths held, as the bridge names them (`.` for the root) */
   readonly watched = new Set<string>();
   readonly calls: Dict[] = [];
-  private readonly slots = new Map<string, string | null>();
   private listener: ((ev: Dict) => void) | null = null;
 
   readonly subscribe: Subscribe = (fn) => {
@@ -98,39 +97,7 @@ export class FakeBridge implements FileBridge {
         const off = Number(p["offset"] ?? 0);
         const limit = Number(p["limit"] ?? 200);
         const page = all.slice(off, off + limit);
-        return { path, lines: page.map((t, i) => ({ n: off + i + 1, text: t })), total: all.length, eof: off + limit >= all.length, version: versionOf(text) };
-      }
-      case "read_stream": {
-        const text = this.files.get(path);
-        if (text === undefined) return refuse(`file '${path}' not found`, "not_found", { path });
-        const bytes = new TextEncoder().encode(text);
-        const off = Number(p["offset"] ?? 0);
-        const len = Number(p["length"] ?? 65536);
-        const chunk = bytes.slice(off, off + len);
-        return { path, offset: off, bytes: chunk, next_offset: off + chunk.length, eof: off + chunk.length >= bytes.length, size: bytes.length };
-      }
-      case "write": {
-        const have = this.files.get(path);
-        if (p["if_match"] !== undefined && p["if_match"] !== null) {
-          const actual = have === undefined ? null : versionOf(have);
-          if (actual !== p["if_match"]) return refuse("version mismatch — the document changed since you read it", "version_mismatch", { path, expected: p["if_match"], actual });
-        }
-        const text = typeof p["bytes"] === "string" ? p["bytes"] : new TextDecoder().decode(p["bytes"] as Uint8Array);
-        this.slots.set(path, have ?? null);
-        this.put(path, text);
-        return { path, size: new TextEncoder().encode(text).length, version: versionOf(text) };
-      }
-      case "undo": {
-        if (!this.slots.has(path)) return refuse(`undo: nothing to undo for '${path}'`, "not_found", { path });
-        const slot = this.slots.get(path)!;
-        const now = this.files.get(path) ?? null;
-        this.slots.set(path, now);
-        if (slot === null) {
-          this.remove(path);
-          return { undone: true, path, deleted: true };
-        }
-        this.put(path, slot);
-        return { undone: true, path, version: versionOf(slot) };
+        return { path, lines: page.map((t, i) => ({ n: off + i + 1, text: t })), total: all.length, eof: off + limit >= all.length, version: versionOf(text), newline: text.endsWith("\n") };
       }
       case "watch_path": {
         if (!this.dirs.has(path) && !this.dirs.has(parentOf(path))) return refuse(`watch_path: no directory '${parentOf(path)}' to watch '${path}' in`, "not_found", { path });

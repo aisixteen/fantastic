@@ -4,7 +4,7 @@ import { TreeModel } from "../src/bundles/files/tree_model.ts";
 import type { Entry, Row } from "../src/bundles/files/tree_model.ts";
 import { WatchLedger } from "../src/bundles/files/watch_ledger.ts";
 import { AgentIndex } from "../src/bundles/files/agent_index.ts";
-import { WatchHub, bytesOf, readAll, readBytes } from "../src/bundles/files/file_bridge.ts";
+import { WatchHub, readAll } from "../src/bundles/files/file_bridge.ts";
 import type { Change } from "../src/bundles/files/file_bridge.ts";
 import { IGNORED, FANTASTIC, ignored, isFantastic, join, nameOf, under, wire } from "../src/bundles/files/paths.ts";
 import { FakeBridge, settle } from "./fake_bridge.ts";
@@ -332,39 +332,6 @@ test("hub: the events source is subscribed on the first hold and let go with the
 
 // ─── the bridge's pure readers ─────────────────────────────────────────────
 
-test("bytesOf: bytes, an ArrayBuffer, a view and text are bytes; anything else is not", () => {
-  const u = new Uint8Array([1, 2]);
-  assert.equal(bytesOf(u), u);
-  assert.deepEqual([...bytesOf(new Uint8Array([9, 8]).buffer)!], [9, 8]);
-  assert.deepEqual([...bytesOf(new DataView(new Uint8Array([5, 6, 7]).buffer, 1, 2))!], [6, 7], "a view keeps its offset and length");
-  assert.deepEqual([...bytesOf("é")!], [0xc3, 0xa9]);
-  assert.equal(bytesOf(42), null);
-  assert.equal(bytesOf(undefined), null);
-});
-
-test("readBytes: a refusal is returned; a chunk that is not bytes is said; a file that grows past the cap while read is refused", async () => {
-  const b = new FakeBridge();
-  const none = await readBytes(b, "nope", 10);
-  assert.ok(!none.ok && none.refusal["reason"] === "not_found");
-
-  b.put("t.txt", "abc");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 3, bytes: 12, eof: true } : was(p));
-  const bad = await readBytes(b, "t.txt", 10);
-  assert.ok(!bad.ok && bad.refusal["reason"] === "bad_reply");
-
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 11, bytes: new Uint8Array(0), eof: true } : was(p));
-  const grew = await readBytes(b, "t.txt", 10);
-  assert.ok(!grew.ok && grew.refusal["reason"] === "too_large");
-});
-
-test("readBytes: a reply that ends with an empty chunk stops the read even without eof", async () => {
-  const b = new FakeBridge();
-  b.call = async () => ({ size: 5, bytes: new Uint8Array(0), next_offset: 0 });
-  const r = await readBytes(b, "x", 10);
-  assert.ok(r.ok && r.bytes.length === 0);
-});
-
 test("readAll: an empty page ends the file; a read refused in the middle is the refusal", async () => {
   const b = new FakeBridge();
   b.put("p.txt", "a\nb\n");
@@ -383,15 +350,6 @@ test("readAll: an empty page ends the file; a read refused in the middle is the 
   assert.ok(!mid.ok && mid.refusal["reason"] === "io");
 });
 
-test("readAll: the trailing newline check refused is the refusal", async () => {
-  const b = new FakeBridge();
-  b.put("n.txt", "a\n");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { error: "stream refused", reason: "denied" } : was(p));
-  const r = await readAll(b, "n.txt");
-  assert.ok(!r.ok && r.refusal["reason"] === "denied");
-});
-
 test("tree: children sort folders first, then by name, whatever order the listing came in", () => {
   const m = new TreeModel();
   m.expand("");
@@ -403,23 +361,6 @@ test("tree: left on a row whose folder is not among the rows stays where it is",
   const m = tree();
   const rows: Row[] = [{ path: "src/one.ts", depth: 2, type: "file", open: false, name: "one.ts" }];
   assert.deepEqual(m.key(rows, "src/one.ts", "ArrowLeft"), { cursor: "src/one.ts" });
-});
-
-test("file bridge: a file whose first byte cannot be read is not said to end in a newline; a tail refusal is the refusal", async () => {
-  const b = new FakeBridge();
-  b.put("t.txt", "a\n");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 0, bytes: new Uint8Array(0), eof: true } : was(p));
-  const zero = await readAll(b, "t.txt");
-  assert.ok(zero.ok && zero.text === "a", "a head that says the file is empty: no newline is added");
-
-  let streams = 0;
-  b.call = async (p) => {
-    if (p["type"] === "read_stream" && ++streams === 2) return { error: "tail: denied", reason: "denied" };
-    return was(p);
-  };
-  const tail = await readAll(b, "t.txt");
-  assert.ok(!tail.ok && tail.refusal["reason"] === "denied");
 });
 
 test("file bridge: a page with no version, no lines list, or a line with no text still reads (as empty text, no version)", async () => {
