@@ -57,7 +57,7 @@ const TREE_VERBS: [&str; 3] = ["create_agent", "update_agent", "delete_agent"];
 /// Kinds whose instance cannot be created under `rest`: kind → reason.
 const NO_INSTANCE: [(&str, &str); 2] = [
     ("kernel_state", "the root loader: one per kernel, never a child"),
-    ("py_agent", "a base, not an agent (kernel/E117)"),
+    ("py_agent", "a base, not an agent"),
 ];
 
 /// The shipped kinds the artifact is expected to describe, each with its docs verbs and its

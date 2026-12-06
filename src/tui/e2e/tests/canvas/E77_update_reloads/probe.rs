@@ -21,7 +21,7 @@ fn renderer(mark: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<p id=m>{mark}</p>\";\n  return () => {{}};\n}}\n")
 }
 
-/// Each panel's own bundle folder (`Rig::panel` seeds `.fantastic/bundles/<name>/`).
+/// Each panel's own program folder name (`Rig::panel` writes it under `Rig::panel_folder`).
 fn bundle(cid: &str) -> String {
     format!("e77_{cid}")
 }
@@ -36,7 +36,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     // no reload from here on: the page's own navigation count must stay 1
     pg.js("window.__loads = (window.__loads||0) + 1").await?;
     for cid in ["t1", "s1"] {
-        std::fs::write(rig.proj.join(".fantastic/bundles").join(bundle(cid)).join(V2), renderer("MARK-v2"))?;
+        std::fs::write(rig.panel_folder(&bundle(cid)).join(V2), renderer("MARK-v2"))?;
         // the coding agent's call: the new renderer
         let rep = rig.op("kernel", json!({"type": "update_agent", "id": cid, "renderer": V2})).await;
         info.insert(format!("{cid}_reply"), rep);

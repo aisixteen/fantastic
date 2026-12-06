@@ -149,8 +149,6 @@ pub struct HostKernel {
     pub workdir: PathBuf,
     /// Ids OUTSIDE `rest`'s tree that the legs call (lines seeded on the legs).
     pub reach: Vec<String>,
-    /// Root BUNDLE verbs `rest` calls on the root, beside `reflect`.
-    pub root_verbs: Vec<String>,
     /// `ws` and `web` also hold `watch` on the root.
     pub watch_root: bool,
     /// The REST port.
@@ -170,8 +168,6 @@ pub struct HostKernel {
 pub struct Faces {
     /// Ids outside `rest`'s tree the legs call.
     pub reach: Vec<String>,
-    /// Root bundle verbs `rest` calls on the root.
-    pub root_verbs: Vec<String>,
     /// `ws`/`web` hold `watch` on the root.
     pub watch_root: bool,
     /// Serve on THIS port (a kernel coming back where it was), not a free one.
@@ -200,7 +196,6 @@ impl HostKernel {
             env: spec.env.clone(),
             workdir: workdir.to_path_buf(),
             reach: faces.reach,
-            root_verbs: faces.root_verbs,
             watch_root: faces.watch_root,
             port: 0,
             fixed_port: faces.port,
@@ -321,8 +316,6 @@ impl HostKernel {
             v.extend_from_slice(extra);
             lines::call(&v)
         };
-        let root_verbs: Vec<&str> = self.root_verbs.iter().map(String::as_str).collect();
-        let web_verbs: Vec<&str> = root_verbs.iter().copied().chain(watch.iter().copied()).collect();
         let with = |base: &Map<String, Value>, extra: &[(&str, Value)]| -> Value {
             let mut m = base.clone();
             for (k, v) in extra {
@@ -334,7 +327,7 @@ impl HostKernel {
         std::fs::write(
             w.join("agents/web/agent.yaml"),
             dump_yaml(&json!({"id": "web", "handler_module": "web.tools", "parent_id": root, "port": port,
-                              "can": with(&reach, &[(root, verbs(&web_verbs))])}))?,
+                              "can": with(&reach, &[(root, verbs(&watch))])}))?,
         )?;
         std::fs::create_dir_all(w.join("agents/web/agents/ws"))?;
         std::fs::write(
@@ -347,7 +340,7 @@ impl HostKernel {
             rest_dir.join("agent.yaml"),
             dump_yaml(&json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
                               "ingress_rule": "allow_all_ingress",
-                              "can": with(&reach, &[(root, verbs(&root_verbs)), ("rest", lines::create_any())])}))?,
+                              "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}))?,
         )?;
         Ok(port)
     }
@@ -678,7 +671,6 @@ mod tests {
             env: vec![],
             workdir: wd.clone(),
             reach: vec!["outside".into(), lines::ROOT.into()],
-            root_verbs: vec![],
             watch_root: true,
             port: 0,
             fixed_port: None,
