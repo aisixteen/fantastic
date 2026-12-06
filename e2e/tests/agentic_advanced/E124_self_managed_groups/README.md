@@ -54,4 +54,5 @@ Without a key (or a ready backend) or without the polyglot clone, the probe prin
 with a ready backend still fails loud.
 
 The metered cost report is `agentic/pricing.rs` (`report_main`, for a `meter-report <run dir>`
-subcommand).
+subcommand). The scripted proof of the probe (a perfect master, and one that breaks its
+bound) is the free `agentic_new_tool` harness test.
