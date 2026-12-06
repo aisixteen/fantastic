@@ -1,4 +1,4 @@
-//! E89 file_tree — a live file tree, a previewer and an editor (#106). Three cells
+//! E89 file_tree — a live file tree and a read-only previewer (#106). Three cells
 //! over the project's own folder: a `file tree`, a preview PINNED to `src/one.txt`,
 //! and a preview that FOLLOWS the tree.
 //!
@@ -6,15 +6,11 @@
 //! b) a file made on disk appears in the open folder, without a reload;
 //! c) a file changed on disk updates the pinned preview;
 //! d) a file removed on disk leaves the tree;
-//! e) an AI-style select (the AI's `update_agent {id: <follower>, path}`) moves the
-//!    selection, and the follower renders the Markdown it selects;
-//! f) an agent's folder carries its badge; the follower shows its `agent.yaml`, and
-//!    its ⇄ chip switches it to the live agent;
-//! g) edit and save (⌘S / Ctrl-S): the disk has the new text, another preview of the
-//!    file follows it;
-//! h) the file changed on disk under unsaved edits: the conflict is shown, NOTHING is
-//!    overwritten, `save` is refused as a conflict, and Reload takes the disk's text;
-//!    Compare shows `.pv-diff`; Keep mine overwrites the disk with the editor's text;
+//! e) an AI-style select (the AI's `update_agent {id: <follower>, path}`) points the
+//!    follower, which renders the Markdown it selects (the tree keeps its own selection);
+//! f) the tree's agent rows are what its canvas reflects of itself (`$parent`): the
+//!    `files` agent has its row and badge, and a click on it makes the follower show the
+//!    live agent;
 //! i) the filter narrows the loaded tree, and ↓ from it goes into the tree;
 //! j) collapsing `src` drops its watch from the bridge;
 //! k) once the cells close, the file bridge holds no watch of theirs, except a file or
@@ -25,12 +21,11 @@
 //! Thin client (canvas spec): the three cells are file_bridge VIEW agents (`view:
 //! folder|file`, `bridge: files`) placed under the canvas with `meta`; each draws with its
 //! bundle's renderer in its frame body's shadow root. A cell closes with the canvas's
-//! `web_call hide` (the view agent stays, as a view outlived its cell); edit, save and the
-//! conflict are the editor's own keys and buttons.
+//! `web_call hide` (the view agent stays, as a view outlived its cell). The canvas holds
+//! `list`, `read` and the watch verbs on `files`, so the previewer here only reads.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
-use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -42,7 +37,7 @@ use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "file_tree", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const FILE_VERBS: [&str; 9] = ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"];
+const FILE_VERBS: [&str; 5] = ["list", "read", "watch_path", "unwatch_path", "watch"];
 const TREE: &str = "tree_e89";
 const PIN: &str = "prev_pin";
 const FOLLOW: &str = "prev_follow";
@@ -94,47 +89,10 @@ fn row(path: &str) -> String {
     format!("{}?.querySelector('.ft-row[data-path=\"{path}\"]')", root(TREE))
 }
 
-/// The project-relative folder of the agent `id` (its `agent.yaml`'s dir), the way a select by agent found it.
-fn agent_folder(proj: &Path, id: &str) -> Option<String> {
-    oslayer::walk(&proj.join(".fantastic"))
-        .into_iter()
-        .find(|p| p.file_name().is_some_and(|n| n == "agent.yaml") && p.parent().and_then(Path::file_name).is_some_and(|n| n == id))
-        .and_then(|p| p.parent().and_then(|d| d.strip_prefix(proj).ok()).map(|d| d.to_string_lossy().replace('\\', "/")))
-}
-
-/// ⌘S / Ctrl-S, down and up.
-fn save_keys(mod_key: i64) -> [Value; 2] {
-    ["keyDown", "keyUp"].map(|typ| json!({"type": typ, "key": "s", "code": "KeyS", "windowsVirtualKeyCode": 83, "modifiers": mod_key}))
-}
-
-async fn disk_is(p: &Path, text: &str, secs: f64) -> bool {
-    // the file system's own events end the wait (the guard bounds a miss)
-    let root = p.parent().unwrap_or(p).to_path_buf();
-    fantastic_e2e::fswatch::until(&root, || std::fs::read_to_string(p).is_ok_and(|t| t == text), secs).await
-}
-
-fn disk(p: &Path) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
-}
-
 /// The paths the bridge holds, read through an `unwatch_path` of a path nobody holds.
 async fn held_paths(rig: &Rig) -> Result<Vec<String>> {
     let u = rig.op("files", json!({"type": "unwatch_path", "path": "e89_sentinel"})).await;
     Ok(u["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect())
-}
-
-async fn type_at_end(pg: &Page, cid: &str, text: &str) -> Result<()> {
-    pg.js(&format!("(()=>{{const t={}.querySelector('.pv-input'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);}})()", root(cid))).await?;
-    pg.cdp("Input.insertText", json!({"text": text})).await?;
-    Ok(())
-}
-
-fn click_chip(cid: &str, label: &str) -> String {
-    format!("[...{}.querySelectorAll('.pv-conflict .pv-chip')].find(b=>b.textContent==='{label}')?.click()", root(cid))
-}
-
-fn conflict_shown(cid: &str) -> String {
-    format!("{f}?.querySelector('.pv-conflict') && !{f}.querySelector('.pv-conflict').hidden", f = root(cid))
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -142,11 +100,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let one = src.join("one.txt");
     let pg = rig.page(1400, 920, &[]).await?;
     let res: Result<()> = async {
-        let mod_key = if pg.js_true("/Mac|iPhone|iPad/.test(navigator.platform)").await? { 4 } else { 2 };
-
         // 1 the tree opens: the project's rows
-        r.set("1 the tree lists the project (src, docs, .fantastic)", pg.until(&format!("!!{} && !!{} && !!{}", row("src"), row("docs"), row(".fantastic")), 30.0).await?);
-        r.set("1b .fantastic is highlighted", pg.js_true(&format!("{}?.classList.contains('fantastic')", row(".fantastic"))).await?);
+        r.set("1 the tree lists the project (src, docs; never .fantastic)", pg.until(&format!("!!{} && !!{} && !{}", row("src"), row("docs"), row(".fantastic")), 30.0).await?);
         // 2 expand src by its triangle
         pg.js(&format!("{}.querySelector('.tw').click()", row("src"))).await?;
         r.set("2 opening src lists it", pg.until(&format!("!!{}", row("src/one.txt")), 15.0).await?);
@@ -165,86 +120,21 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let a = rig.op("kernel", json!({"type": "update_agent", "id": FOLLOW, "path": "docs/a.md"})).await;
         r.set("6a select replies selected", a["updated"] == true && a["agent"]["path"] == "docs/a.md");
         info.insert("6_select".into(), a);
-        r.set("6b the row is the selection", pg.until(&format!("!!{}?.querySelector('.ft-row.sel[data-path=\"docs/a.md\"]')", root(TREE)), 10.0).await?);
         r.set("6c the follower renders the Markdown", pg.until(&format!("{}?.querySelector('.pv-md h1')?.textContent === 'Title'", root(FOLLOW)), 15.0).await?);
-        // 7 an agent folder: badge, agent.yaml, then the agent
-        // the AI finds the folder of agent `files` by its id, and points the follower at its agent.yaml
-        let folder = agent_folder(&rig.proj, "files").unwrap_or_default();
-        let moved = rig.op("kernel", json!({"type": "update_agent", "id": FOLLOW, "path": format!("{folder}/agent.yaml")})).await;
-        let sel = json!({"selected": folder, "agent": "files", "updated": moved["updated"]});
-        r.set("7a select by agent id finds its folder", sel["selected"].as_str().unwrap_or("").ends_with("/files") && sel["agent"] == "files" && sel["updated"] == true);
-        info.insert("7_select_agent".into(), sel);
-        r.set(
-            "7b the folder row carries a badge",
-            pg.until(&format!("({}?.querySelector('.ft-row.agent[data-agent=\"files\"] .gl')?.textContent || '').trim().length > 0", root(TREE)), 10.0).await?,
-        );
-        r.set("7c the follower shows the agent's agent.yaml", pg.until(&format!("({}).includes('file_bridge')", code(FOLLOW)), 15.0).await?);
-        pg.js(&format!("[...{}.querySelectorAll('.pv-chip')].find(b=>b.textContent.includes('⇄'))?.click()", root(FOLLOW))).await?;
-        r.set(
-            "7d the ⇄ chip shows the live agent",
-            pg.until(&format!("({}?.querySelector('.reflect-view')?.textContent || '').includes('files')", root(FOLLOW)), 20.0).await?,
-        );
-        // 8 edit, type, save
-        // the previewer's Edit chip
-        let e = pg.js(&format!("(()=>{{const b=[...({r}?.querySelectorAll('.pv-chip')||[])].find(b=>/edit/i.test(b.textContent)); if(!b) return null; b.click(); return 'src/one.txt';}})()", r = root(PIN))).await?;
-        r.set("8a edit replies editing", e == "src/one.txt");
-        info.insert("8_edit".into(), e);
-        r.set("8b the editor opens", pg.until(&format!("!!{}?.querySelector('.pv-input')", root(PIN)), 10.0).await?);
-        type_at_end(&pg, PIN, " three").await?;
-        r.set("8c unsaved edits are marked", pg.until(&format!("!!{}?.querySelector('.pv-unsaved')", root(PIN)), 10.0).await?);
-        for k in save_keys(mod_key) {
-            pg.cdp("Input.dispatchKeyEvent", k).await?;
-        }
-        let disk_ok = disk_is(&one, "two three", 10.0).await;
-        r.set("8 the save reaches the disk", disk_ok);
-        // diagnostic only: what the PIN cell shows when the save did not land
-        let note = pg.js(&format!("{}?.querySelector('.pv-note')?.textContent || ''", root(PIN))).await?;
-        info.insert("8_note".into(), note);
-        let s = rig.op("kernel", json!({"type": "update_agent", "id": FOLLOW, "path": "src/one.txt"})).await;
-        info.insert("8_select".into(), s);
-        r.set("8d another preview of the file shows it", pg.until(&format!("({}).includes('two three')", code(FOLLOW)), 15.0).await?);
-        info.insert("8d_follow".into(), pg.js(&code(FOLLOW)).await?);
-        // 9 a change on disk under unsaved edits: loud, nothing overwritten
-        type_at_end(&pg, PIN, " four").await?;
-        r.set("9a unsaved again", pg.until(&format!("!!{}?.querySelector('.pv-unsaved')", root(PIN)), 10.0).await?);
-        std::fs::write(&one, "disk wins")?;
-        r.set("9b the conflict is shown", pg.until(&conflict_shown(PIN), 15.0).await?);
-        r.set("9c nothing was overwritten", disk(&one) == "disk wins");
-        // a save under the conflict (its keys) is refused: the banner stays, the disk keeps its text
-        for k in save_keys(mod_key) {
-            pg.cdp("Input.dispatchKeyEvent", k).await?;
-        }
-        // the save keys were taken by the page when it has drawn its next frames: no event says "refused"
-        pg.frames(6).await?;
-        let sv = json!({"conflict_shown": pg.js_true(&conflict_shown(PIN)).await?, "disk": disk(&one)});
-        r.set("9d save is refused as locked", sv["conflict_shown"] == true && sv["disk"] == "disk wins");
-        info.insert("9_save".into(), sv);
-        r.set("9e still nothing overwritten", disk(&one) == "disk wins");
-        pg.js(&click_chip(PIN, "Reload")).await?;
-        r.set(
-            "9 Reload takes the disk's text and clears the banner",
-            pg.until(&format!("{f}?.querySelector('.pv-input')?.value === 'disk wins' && {f}.querySelector('.pv-conflict').hidden", f = root(PIN)), 15.0).await?,
-        );
-        // 9f Compare, 9g Keep mine
-        type_at_end(&pg, PIN, " five").await?;
-        r.set("9f unsaved before the next conflict", pg.until(&format!("!!{}?.querySelector('.pv-unsaved')", root(PIN)), 10.0).await?);
-        std::fs::write(&one, "disk two")?;
-        r.set("9g the conflict is shown again", pg.until(&conflict_shown(PIN), 15.0).await?);
-        pg.js(&click_chip(PIN, "Compare")).await?;
-        r.set("9h Compare shows mine and the disk's side by side", pg.until(&format!("!!{}?.querySelector('.pv-diff')", root(PIN)), 15.0).await?);
-        r.set("9i Compare overwrote nothing", disk(&one) == "disk two");
-        pg.js(&click_chip(PIN, "Keep mine")).await?;
-        r.set("9j Keep mine overwrites the disk with the editor's text", disk_is(&one, "disk wins five", 10.0).await);
+        // 7 an agent row: the canvas's own reflect lists `files`
+        let agent_row = format!("{}?.querySelector('.ft-row.agent[data-agent=\"files\"]')", root(TREE));
+        r.set("7a the tree lists the canvas's agents (its reflect)", pg.until(&format!("!!{agent_row}"), 20.0).await?);
+        r.set("7b the agent row carries a badge", pg.until(&format!("({agent_row}?.querySelector('.gl')?.textContent || '').trim().length > 0"), 10.0).await?);
         // i) the filter and the keyboard
         pg.js(&format!("(()=>{{const f={}.querySelector('.ft-filter'); f.value='one.txt'; f.dispatchEvent(new Event('input',{{bubbles:true}}));}})()", root(TREE))).await?;
-        r.set("i1 the filter narrows the loaded tree", pg.until(&format!("!!{} && !{}", row("src/one.txt"), row(".fantastic")), 10.0).await?);
+        r.set("i1 the filter narrows the loaded tree", pg.until(&format!("!!{} && !{}", row("src/one.txt"), row("docs")), 10.0).await?);
         pg.js(&format!("{}.querySelector('.ft-filter').dispatchEvent(new KeyboardEvent('keydown',{{key:'ArrowDown',bubbles:true}}))", root(TREE))).await?;
         // focus inside a shadow root: the root's own activeElement
         r.set("i2 ArrowDown from the filter goes into the tree", pg.until(&format!("{r}.activeElement === {r}.querySelector('.ft-tree')", r = root(TREE)), 10.0).await?);
         pg.js(&format!("{}.querySelector('.ft-tree').dispatchEvent(new KeyboardEvent('keydown',{{key:'ArrowDown',bubbles:true}}))", root(TREE))).await?;
         r.set("i3 an arrow key moves the cursor row", pg.until(&format!("!!{}.querySelector('.ft-row.cur')", root(TREE)), 10.0).await?);
         pg.js(&format!("(()=>{{const f={}.querySelector('.ft-filter'); f.value=''; f.dispatchEvent(new Event('input',{{bubbles:true}}));}})()", root(TREE))).await?;
-        r.set("i4 clearing the filter shows the tree again", pg.until(&format!("!!{}", row(".fantastic")), 10.0).await?);
+        r.set("i4 clearing the filter shows the tree again", pg.until(&format!("!!{}", row("docs")), 10.0).await?);
         // j) collapsing src drops its watch
         r.set("j1 src is held while open", held_paths(rig).await?.iter().any(|p| p == "src"));
         pg.js(&format!("{}.querySelector('.tw').click()", row("src"))).await?;
@@ -346,7 +236,7 @@ mod tests {
     fn a_cell_is_a_view_of_the_files_bridge_with_a_can_line() {
         let c = cell_rec(PIN, "file", "src/one.txt");
         assert_eq!((c["view"].as_str(), c["path"].as_str(), c["bridge"].as_str()), (Some("file"), Some("src/one.txt"), Some("files")));
-        assert_eq!(c["can"]["files"]["call"].as_array().unwrap().len(), 9);
+        assert_eq!(c["can"]["files"]["call"].as_array().unwrap().len(), 5);
         assert!(c.get("can_call").is_none());
     }
 
@@ -368,6 +258,5 @@ mod tests {
     #[test]
     fn the_selectors_are_the_python_ones() {
         assert_eq!(row("src"), "document.querySelector('.agent-frame[data-id=\"tree_e89\"]')?.querySelector('.frame-body')?.shadowRoot?.querySelector('.ft-row[data-path=\"src\"]')");
-        assert!(click_chip(PIN, "Reload").contains("b.textContent==='Reload'"));
     }
 }

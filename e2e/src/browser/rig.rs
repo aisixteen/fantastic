@@ -1081,31 +1081,13 @@ pub fn in_cell(cell: &str, sel: &str) -> String {
     )
 }
 
-/// The folders, from the project's, a tree opens to show the main canvas's children.
-pub const CANVAS_FOLDERS: [&str; 6] = [
-    ".fantastic",
-    ".fantastic/agents",
-    ".fantastic/agents/user",
-    ".fantastic/agents/user/agents",
-    ".fantastic/agents/user/agents/canvas_root",
-    ".fantastic/agents/user/agents/canvas_root/agents",
-];
-
-/// Show agent `agent`'s row in the tree cell `cell` BY CLICK, as a person does: each
-/// folder of [`CANVAS_FOLDERS`] waited for (its listing is async) and opened by its ▸,
-/// then the agent's row waited for. Each step's outcome goes to `log`; at most `secs` per step.
+/// Wait for agent `agent`'s row in the tree cell `cell`: the tree's agent rows are what its
+/// canvas reflects of itself (`$parent`), listed under the `agents` group with no folder to open.
+/// The outcome goes to `log`; at most `secs`.
 ///
 /// # Errors
 /// As [`Page::js`].
 pub async fn reveal(pg: &Page, log: &mut Vec<Value>, cell: &str, agent: &str, secs: f64) -> crate::Result<bool> {
-    for dir in CANVAS_FOLDERS {
-        let row = in_cell(cell, &format!(".ft-row[data-path=\"{dir}\"]"));
-        if !pg.until(&format!("!!{row}"), secs).await? {
-            log.push(json!({"agent": agent, "missing": dir}));
-            return Ok(false);
-        }
-        pg.js(&format!("(()=>{{const tw={row}?.querySelector('.tw'); if(tw && tw.textContent==='▸') tw.click(); return true}})()")).await?;
-    }
     let row = in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"));
     let shown = pg.until(&format!("!!{row}"), secs).await?;
     log.push(json!({"agent": agent, "revealed": shown}));

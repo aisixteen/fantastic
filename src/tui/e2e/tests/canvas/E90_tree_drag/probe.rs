@@ -128,7 +128,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         // the tree cell is on screen before its first verb: a verb to a cell not yet mounted is refused
         // `not_mounted`, and `reveal` only asks again on `not_found`
         r.set("a0 the tree cell is on screen", pg.until(&format!("!!{}", frame(TREE)), 20.0).await?);
-        // the agent folders are collapsed until revealed: each is shown by clicking its folders open
+        // the agent rows are what the tree's canvas reflects of itself: listed under the agents group
         let revealed = reveal(&pg, reveal_log, TREE, CELL_A, 10.0).await? && reveal(&pg, reveal_log, TREE, CELL_B, 10.0).await?;
         r.set("a1 the tree lists both agents", revealed && pg.until(&format!("!!{} && !!{}", agent_row(CELL_A), agent_row(CELL_B)), 30.0).await?);
         r.set(

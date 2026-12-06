@@ -270,7 +270,6 @@ mod tests {
         let r = agent_row("t1", "x");
         assert!(r.contains(r#"querySelector(".files-view .ft-row.agent[data-agent=\"x\"]")"#), "{r}");
         assert!(r.ends_with(r#"(document.querySelector(".agent-frame[data-id=\"t1\"]"))"#), "{r}");
-        assert!(fantastic_e2e::browser::rig::CANVAS_FOLDERS.windows(2).all(|w| w[1].starts_with(w[0])));
     }
 
     #[test]
