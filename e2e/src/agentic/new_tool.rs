@@ -365,10 +365,19 @@ async fn k_send(k: &HostKernel, target: &str, payload: Value) -> Result<Value> {
 /// (`command`, `args`, `verbs`): those are read from the agent's own `agent.yaml` in the
 /// state tree: `command`, `args` and `verbs` replace the reflect's, the rest is added where the reflect has no such key.
 async fn agents(k: &HostKernel) -> Result<Map<String, Value>> {
-    let on_disk = records_on_disk(&k.workdir);
     let mut out = Map::new();
+    let mut live = Vec::new();
     for id in wire::agent_ids(k).await? {
-        let mut rec = wire::record(k, &id).await?;
+        let rec = wire::record(k, &id).await?;
+        live.push((id, rec));
+    }
+    // a py_agent's record is written by the kernel a moment after its create: the file
+    // system's own events end the wait (the guard bounds a miss)
+    let wanted: Vec<&str> = live.iter().filter(|(_, r)| r["handler_module"] == "py_agent.tools").map(|(i, _)| i.as_str()).collect();
+    let state = k.workdir.join(".fantastic");
+    crate::fswatch::until(&state, || wanted.iter().all(|i| records_on_disk(&k.workdir).contains_key(*i)), 10.0).await;
+    let on_disk = records_on_disk(&k.workdir);
+    for (id, mut rec) in live {
         if let (Some(m), Some(Value::Object(disk))) = (rec.as_object_mut(), on_disk.get(&id)) {
             for (key, v) in disk {
                 // a reflect lists a py_agent's verbs by name: the record's `verbs` are `{doc, schema}`
