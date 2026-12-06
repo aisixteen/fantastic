@@ -30,9 +30,9 @@ export async function rendererHost(calls: Calls, id: string): Promise<string> {
   if (refused(r)) throw new Error(`${id} cannot be read: ${isMap(r) && typeof r["error"] === "string" ? r["error"] : "no answer"}`);
   const hosts: string[] = [];
   for (let p = parentOf(r); p !== null && !hosts.includes(p) && p !== id; p = parentOf(r)) {
+    hosts.push(p);
     r = await calls.reflect(p);
     if (refused(r)) break;
-    hosts.push(p);
   }
   for (const host of [...hosts, id]) {
     const a = await calls.call(host, { type: "renderer", id });

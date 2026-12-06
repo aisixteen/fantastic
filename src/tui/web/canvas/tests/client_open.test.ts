@@ -117,7 +117,7 @@ test("the_host_is_the_nearest_ancestor_that_answers_else_the_agent_itself", asyn
   // chat_1 under canvas_root under user (the leg reaches canvas_root and below, not user)
   const t = tree({ chat_1: "canvas_root", canvas_root: "user" }, { canvas_root: ["chat_1"] });
   assert.equal(await rendererHost(t.calls, "chat_1"), "canvas_root");
-  assert.deepEqual(t.asked, ["canvas_root"], "user is out of reach: never asked");
+  assert.deepEqual(t.asked, ["canvas_root"], "the nearest host answers: nobody further up is asked");
   // a standalone host: nothing above answers, the agent gives its own
   const alone = tree({ team: "web" }, { team: ["team"] });
   assert.equal(await rendererHost(alone.calls, "team"), "team");
@@ -127,4 +127,18 @@ test("a_page_with_no_renderer_anywhere_says_so", async () => {
   const t = tree({ x: null }, {});
   await assert.rejects(() => rendererHost(t.calls, "x"), /no renderer to draw/);
   await assert.rejects(() => rendererHost(t.calls, "nope"), /cannot be read/);
+});
+
+test("a_parent_the_page_may_call_but_not_reflect_still_hosts_the_renderer", async () => {
+  const asked: string[] = [];
+  const calls: Calls = {
+    reflect: async (t) => (t === "x" ? { id: "x", parent_id: "p" } : { error: `no ${t}`, reason: "unauthorized" }),
+    call: async (t, p) => {
+      asked.push(t);
+      return t === "p" && p["id"] === "x" ? { id: "x", source: "s" } : { error: "no", reason: "unknown_web" };
+    },
+    watch: () => () => {},
+  };
+  assert.equal(await rendererHost(calls, "x"), "p");
+  assert.deepEqual(asked, ["p"]);
 });
