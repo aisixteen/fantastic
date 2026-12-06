@@ -82,8 +82,10 @@ const MAN: &str = include_str!("backend/docs.md");
 const CANVAS_RENDERER: &str = include_str!("backend/canvas_renderer.js");
 
 /// The renderer of agent `id` (its bundle's, for its record), `None` when its bundle
-/// has none or it is no agent here.
-pub(crate) fn renderer_of(kernel: &Kernel, id: &str) -> Option<String> {
+/// has none or it is no agent here. PUBLIC: a host (an embedder's page agent) finds a
+/// child's renderer with it, to answer the page's `web_call renderer {id}` for its
+/// children. A py_agent's renderer is a file: call it off the async runtime.
+pub fn renderer_of(kernel: &Kernel, id: &str) -> Option<String> {
     let rec = kernel.resolve_target(id)?.record();
     let hm = rec.handler_module.clone()?;
     kernel.bundles.get(&hm)?.renderer(&rec.meta)

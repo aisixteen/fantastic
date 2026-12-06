@@ -68,6 +68,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
                 "home": {"call": ["load_tree"]},
                 "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
+                DEFAULT_ROOT_ID: {"call": ["reflect"]},
             }),
         ),
         (

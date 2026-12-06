@@ -20,7 +20,7 @@ import { installSkin, skinNow } from "../skin/apply.ts";
 import { stockSkin } from "../skin/stock.ts";
 import { compileSkin } from "../skin/tokens.ts";
 import { Renderers } from "../../client/renderers.ts";
-import type { GlFn, PageServices, RendererCtx } from "../../client/renderers.ts";
+import type { GlFn, OpenFn, PageServices, RendererCtx } from "../../client/renderers.ts";
 import type { Ws } from "../../client/ws.ts";
 import type { Bus } from "../../client/bus.ts";
 
@@ -144,6 +144,8 @@ export interface CanvasOptions {
   mount: HTMLElement;
   /** its first `state` */
   state: CanvasState;
+  /** the page host's open (`ctx.page.open` with no mounter): an agent at its URL */
+  open?: OpenFn;
 }
 
 interface Frame {
@@ -440,7 +442,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const p = cells.get(id)?.place;
     return p === undefined ? null : { x: p.x, y: p.y };
   };
-  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf });
+  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
 
   // ─── frames ──────────────────────────────────────────────────────
   const frames = new Map<string, Frame>();

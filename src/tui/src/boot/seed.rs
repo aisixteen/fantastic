@@ -369,6 +369,7 @@ mod tests {
                     "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
                     "home": {"call": ["load_tree"]},
                     "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
+                    ROOT_ID: {"call": ["reflect"]},
                 }),
             ),
             (

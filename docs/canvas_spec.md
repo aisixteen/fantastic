@@ -73,6 +73,9 @@
 - **Renderer mount:** the renderer gets the frame body and its web methods, and has an unmount hook. It is swapped in place on `changed:["renderer"]`; the frame, its placement and the bus objects stay.
 - It replaces team's `page_shim.js` and `view_relay.js` (DRY: one base module).
 
+- **Any agent with a renderer is a page (#848 B1).** The page opened at `?canvas=<id>` draws that agent's renderer full page when `<id>` is not a canvas, over the socket `/<id>/ws`. The source comes from the nearest ancestor that answers `renderer {id}` (the canvas, for the agents under it; an embedder's page agent, for its children, through the public `renderer_of`), else from the agent itself.
+- **Opening.** `ctx.page.open(id | {path})` goes to the mounter that mounted the frame (`ctx.page.mount(id, el, {open})`); a mount with no `open` passes it to the next mounter up; past the last, to the page host, which opens an agent at its URL.
+
 ### 5. Canvas page
 
 - One canvas, one view, opened by URL.

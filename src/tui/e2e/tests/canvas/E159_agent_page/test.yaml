@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: agent_page
+group: canvas
+title: "an agent that is not a canvas, whose bundle declares a renderer, opens as a page at its URL and draws (#848 B1)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 120
+env: {}
