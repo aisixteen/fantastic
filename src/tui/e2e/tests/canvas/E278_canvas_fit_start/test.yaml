@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: canvas_fit_start
+group: canvas
+title: "a page whose canvas has no cell (#905): fit starts on the agents list's first agent, shown and highlighted"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 90
+env: {}
