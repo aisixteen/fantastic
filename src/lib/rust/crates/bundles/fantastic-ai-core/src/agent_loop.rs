@@ -774,6 +774,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             let text = match fault {
                 crate::model_format::map::PassFault::Mixed(d) => crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d),
                 crate::model_format::map::PassFault::Render(d) => crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &d),
+                crate::model_format::map::PassFault::NoModel(p) => crate::model_format::texts::FAULT_NO_MODEL.replace("{provider}", &p),
             };
             let e = ProviderError::permanent(text, "call_forms");
             let f = abort_parts(&rec.parts, e).await;

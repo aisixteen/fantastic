@@ -1,0 +1,1 @@
+no model id for this chat, so its call form cannot be chosen; nothing was sent. Its record names no `model`, its provider `{provider}` has named none yet, and the provider's `models` default could not be read. Set `model` on the chat, or give it a line to call `models` on its provider.

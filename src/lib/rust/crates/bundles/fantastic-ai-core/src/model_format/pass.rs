@@ -301,9 +301,17 @@ impl Pass {
         };
         let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
         let attempts: Vec<bool> = shown.iter().map(|s| s.attempt).collect();
-        view.fault = refused
-            .map(super::map::PassFault::Render)
-            .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed));
+        // NO MODEL ID, NO DIALECT: the call form the model is taught follows its id, so a pass
+        // that cannot name its model sends nothing (a quiet JSON form would change the system
+        // block once the model is known, and with it the whole cached prefix)
+        view.fault = match self.model.as_deref().filter(|m| !m.is_empty()) {
+            None => Some(super::map::PassFault::NoModel(
+                self.provider_id.clone().unwrap_or_else(|| "none".to_string()),
+            )),
+            Some(_) => refused
+                .map(super::map::PassFault::Render)
+                .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed)),
+        };
         view
     }
 
