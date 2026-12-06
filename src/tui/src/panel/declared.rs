@@ -1,5 +1,5 @@
 //! THE DECLARED PANEL: an agent whose record carries `view.tui` gets this one
-//! panel, drawn from DATA (the bundle's `bundle.yaml`, `record.view.tui`), with
+//! panel, drawn from DATA (the agent record's `view.tui`), with
 //! no Rust written for the agent. The declaration is a list of sections:
 //!
 //! ```yaml

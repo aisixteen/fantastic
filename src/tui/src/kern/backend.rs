@@ -352,7 +352,6 @@ impl BackendBundle {
                 done(match r {
                     Ok(sh) => json!({
                         "preferred": sh.preferred,
-                        "bundles": Self::project_bundles(&h),
                         "executables": executables,
                     }),
                     Err(e) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
@@ -361,38 +360,6 @@ impl BackendBundle {
             }),
         )
         .await;
-    }
-
-    /// THE PROJECT'S OWN BUNDLES (owner 2026-10-09: "bundle it, then place it from
-    /// the popup"): every `bundles/<name>/` of the state folder the kernel has loaded —
-    /// `{name, sentence}`, sorted — each placeable as a new instance
-    /// (`spawn {instance_of}`).
-    fn project_bundles(host: &Host) -> Vec<Value> {
-        let Ok(state) = host.kernel.state_dir() else {
-            return Vec::new();
-        };
-        let mut out: Vec<(String, String)> = std::fs::read_dir(state.join("bundles"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().join("bundle.yaml").is_file())
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|n| host.kernel.bundles.is_folder(n))
-            .filter_map(|n| {
-                let sentence =
-                    std::fs::read_to_string(state.join("bundles").join(&n).join("bundle.yaml"))
-                        .ok()
-                        .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
-                        .and_then(|d| {
-                            d.get("sentence")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        })?;
-                Some((n, sentence))
-            })
-            .collect();
-        out.sort();
-        out.into_iter().map(|(name, sentence)| json!({"name": name, "sentence": sentence})).collect()
     }
 
     /// `spawn`: `meta` places what it makes on this canvas (the AI's chat, the bundle's instance).
@@ -408,15 +375,10 @@ impl BackendBundle {
                     Ok(s) => s,
                     Err(e) => return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable")).await,
                 };
-                // a STARTER BUNDLE (the double-click's "python agent"): a new project
-                // bundle folder from the CLI's starter, loaded, and one instance of it
+                // a STARTER (the double-click's "python agent"): the starter's program
+                // folder, and one `py_agent.tools` agent holding its record
                 if let Some(kind) = a.bundle.as_deref() {
                     return Self::spawn_bundle(&host, &by, &me, kind, stamp, meta, done).await;
-                }
-                // ONE MORE INSTANCE of a bundle the project already holds (the popup's
-                // "host · bundles" group)
-                if let Some(name) = a.instance_of.as_deref() {
-                    return Self::spawn_instance(&host, &by, &me, name, stamp, meta, done).await;
                 }
                 let name = match a.saved {
                     Some(n) => n,
@@ -481,11 +443,10 @@ impl BackendBundle {
         .await;
     }
 
-    /// A starter bundle placed (owner's workflow b): its files copied into a NEW
-    /// state folder's `bundles/py_<hex>/` (the folder name IS the handler), the kernel
-    /// told to load it (`reload_bundle`), one instance made under `canvas_root`,
-    /// its view written from the bundle's view file. Editing the folder then takes
-    /// effect at once (the root loader's watch of `bundles/`).
+    /// A starter placed (owner's workflow b): its program files copied into a NEW
+    /// `programs/py_<hex>/` of the state folder, and ONE `py_agent.tools` agent made
+    /// under `canvas_root` whose own record holds the program (`command`, `verbs`,
+    /// `renderer`, `inherit_env`, `folder`).
     async fn spawn_bundle(
         host: &Host,
         by: &By,
@@ -495,88 +456,22 @@ impl BackendBundle {
         meta: Option<Map<String, Value>>,
         done: Done<Value>,
     ) {
-        // BUNDLES ARE MERGED BY THE OWNER (rule 12): the bundle is loaded by the asker's
-        // own `reload_bundle` on the root, so an asker that may not load one is refused
-        // before any file is written
-        if let Some(asker) = fantastic_kernel::current_origin() {
-            if !host.kernel.may_call(&asker, "reload_bundle", &AgentId::from(host.root.as_str())) {
-                return done(fantastic_kernel::unknown_agent(&host.root)).await;
-            }
-        }
         let state = match host.kernel.state_dir() {
             Ok(p) => p,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: the state folder: {e}"))).await,
         };
         let name = format!("py_{}", &hex8()[..6]);
-        let dir = match crate::kern::bundle_watch::scaffold(&state, kind, &name) {
-            Ok(d) => d,
+        let id = format!("{name}_1");
+        let fields = match crate::kern::starter::scaffold(&state, kind, &id) {
+            Ok(f) => f,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: {e}"))).await,
         };
-        let (h2, by3, me2, name3) = (host.clone(), by.clone(), me.clone(), name.clone());
-        to_kernel(host, by, json!({"type": "reload_bundle", "name": name}), move |r| async move {
-            if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: loading the bundle `{name3}`: {e}"))).await;
-            }
-            let id = format!("{name3}_1");
-            let mut spec = stamp;
-            for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me2.0)), ("id", json!(id)), ("handler_module", json!(name3))] {
-                spec.insert(k.into(), v);
-            }
-            let asked = spec.get("can").cloned();
-            spec.remove("meta");
-            if let Some(m) = meta {
-                spec.insert("meta".into(), Value::Object(m));
-            }
-            let (h3, name4, id2) = (h2.clone(), name3.clone(), id.clone());
-            create_child(&h2, &by3, spec, asked, move |r| async move {
-                if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name4}`: {e}"))).await;
-                }
-                let folder = dir.display().to_string();
-                let (name5, id3, dir2) = (name4.clone(), id2.clone(), dir.clone());
-                crate::kern::bundle_watch::refresh_views(
-                    &h3,
-                    &name4,
-                    &dir2,
-                    cps::done(move |r: Result<(), String>| async move {
-                        if let Err(e) = r {
-                            return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id3}`'s view: {e}"))).await;
-                        }
-                        done(json!({"id": id2, "root": id2, "bundle": name5, "folder": folder, "kind": "bundle"})).await;
-                    }),
-                )
-                .await;
-            })
-            .await;
-        })
-        .await;
-    }
-
-    /// An instance of project bundle `name` (the state folder's `bundles/<name>/`, loaded):
-    /// `<name>_<n>` (the next free n) under this canvas node, granted like any
-    /// cell's backend, its view written from the bundle's view file.
-    async fn spawn_instance(host: &Host, by: &By, me: &AgentId, name: &str, stamp: Map<String, Value>, meta: Option<Map<String, Value>>, done: Done<Value>) {
-        match host.kernel.state_dir() {
-            Ok(state) => Self::spawn_instance_in(host, by, me, name, stamp, meta, &state, done).await,
-            Err(e) => done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: the state folder: {e}"))).await,
-        }
-    }
-
-    /// [`Self::spawn_instance`] in the state folder `state`: the create, then — when it
-    /// settled — the view.
-    #[allow(clippy::too_many_arguments)]
-    async fn spawn_instance_in(host: &Host, by: &By, me: &AgentId, name: &str, stamp: Map<String, Value>, meta: Option<Map<String, Value>>, state: &std::path::Path, done: Done<Value>) {
-        let dir = state.join("bundles").join(name);
-        if !dir.join("bundle.yaml").is_file() || !host.kernel.bundles.is_folder(name) {
-            let have: Vec<String> = Self::project_bundles(host).iter().filter_map(|b| b["name"].as_str().map(str::to_string)).collect();
-            return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: no project bundle `{name}`"), format!("the project's bundles: {}", have.join(", ")))).await;
-        }
-        let id = (1..)
-            .map(|n| format!("{name}_{n}"))
-            .find(|c| !host.kernel.exists(c.as_str()))
-            .expect("an unused instance id");
+        let folder = fields.get("folder").and_then(Value::as_str).unwrap_or_default().to_string();
         let mut spec = stamp;
-        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(name))] {
+        for (k, v) in fields {
+            spec.insert(k, v);
+        }
+        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(fantastic_py_agent::HANDLER_MODULE))] {
             spec.insert(k.into(), v);
         }
         let asked = spec.get("can").cloned();
@@ -584,24 +479,11 @@ impl BackendBundle {
         if let Some(m) = meta {
             spec.insert("meta".into(), Value::Object(m));
         }
-        let (h, name) = (host.clone(), name.to_string());
         create_child(host, by, spec, asked, move |r| async move {
             if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name}`: {e}"))).await;
+                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: the python agent `{id}`: {e}"))).await;
             }
-            let (name2, id2) = (name.clone(), id.clone());
-            crate::kern::bundle_watch::refresh_views(
-                &h,
-                &name,
-                &dir,
-                cps::done(move |r: Result<(), String>| async move {
-                    if let Err(e) = r {
-                        return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id2}`'s view: {e}"))).await;
-                    }
-                    done(json!({"id": id, "root": id, "bundle": name2, "kind": "bundle"})).await;
-                }),
-            )
-            .await;
+            done(json!({"id": id, "root": id, "folder": folder, "kind": "bundle"})).await;
         })
         .await;
     }
@@ -1828,32 +1710,6 @@ pub(crate) mod create_tests {
 
     fn meta_has_no_saved(h: &Host, id: &str) -> bool {
         BackendBundle::meta_of(h, id).is_some_and(|m| !m.contains_key("saved"))
-    }
-
-    #[tokio::test]
-    async fn spawn_instance_refuses_a_bad_tui_with_reason_bad_arg() {
-        let (h, dir) = host("bad-tui").await;
-        h.kernel.bundles.register_folder("fakeb", Arc::new(FakeAi("vllm_backend.tools")), json!({}));
-        let bundle = dir.join(".fantastic").join("bundles").join("fakeb");
-        std::fs::create_dir_all(&bundle).unwrap();
-        let doc = |show: &str| {
-            fantastic_kernel::yaml_io::dump(&json!({"record": {"view": {"tui": [
-                {"title": "S", "call": {"verb": "v"}, "show": show}]}}}))
-        };
-        std::fs::write(bundle.join("bundle.yaml"), doc("grid")).unwrap();
-        let state = dir.join(".fantastic");
-        let me = AgentId::from("canvas_root");
-        let out = cps::run(|d| BackendBundle::spawn_instance_in(&h, &By::Operator, &me, "fakeb", Map::new(), None, &state, d)).await;
-        assert_eq!(out["reason"], "bad_arg", "{out}");
-        let e = out["error"].as_str().unwrap();
-        assert!(e.contains("view.tui[0]") && e.contains("show"), "{e}");
-        // a good declaration spawns, and the instance carries it
-        std::fs::write(bundle.join("bundle.yaml"), doc("kv")).unwrap();
-        let out = cps::run(|d| BackendBundle::spawn_instance_in(&h, &By::Operator, &me, "fakeb", Map::new(), None, &state, d)).await;
-        assert!(out.get("error").is_none(), "{out}");
-        let id = out["id"].as_str().unwrap().to_string();
-        assert_eq!(record_of(&h, &id)["view"]["tui"][0]["show"], "kv");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -138,7 +138,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             if !BackendBundle::below(host, me, &a.id) {
                 return done(refusal(NOT_FOUND, format!("web_call renderer: no agent {:?} under `{}`", a.id, me.0))).await;
             }
-            // a folder bundle's renderer is a file: read off the async runtime
+            // a py_agent's renderer is a file: read off the async runtime
             let (k, id) = (std::sync::Arc::clone(&host.kernel), a.id.clone());
             let source = tokio::task::spawn_blocking(move || super::renderer_of(&k, &id)).await.ok().flatten();
             done(json!({"id": a.id, "source": source})).await;

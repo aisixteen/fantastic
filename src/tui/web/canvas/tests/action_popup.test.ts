@@ -69,13 +69,3 @@ test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, r
   assert.ok(new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/b.c"));
   assert.ok(!new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/bxc"));
 });
-
-test("the project's own bundles: their own group after the coding agents, each placing one more instance", () => {
-  const t = tiles("", { ...P, bundles: [{ name: "project_dashboard", sentence: "a dashboard" }, { name: "py_61a709", sentence: "" }] });
-  const b = t.filter((x) => x.section === "bundles");
-  assert.deepEqual(b.map((x) => x.label), ["project_dashboard", "py_61a709"]);
-  assert.deepEqual(b[0]!.pick, { kind: "instance", bundle: "project_dashboard" });
-  assert.deepEqual(tiles("proj", { ...P, bundles: [{ name: "project_dashboard", sentence: "" }] }).filter((x) => x.section === "bundles").map((x) => x.label), ["project_dashboard"]);
-  // its exact name: that tile alone, so ⏎ places it
-  assert.deepEqual(tiles("project_dashboard", { ...P, bundles: [{ name: "project_dashboard", sentence: "" }] }).map((x) => x.pick), [{ kind: "instance", bundle: "project_dashboard" }]);
-});

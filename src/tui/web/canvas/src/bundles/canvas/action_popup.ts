@@ -5,7 +5,6 @@
 //
 //   host     terminal · python agent · mcp connector
 //   coding   the coding agents the canvas's `presets` names
-//   bundles  this project's own bundles — one more instance of each
 //
 // Typing FILTERS the tiles; a kind typed exactly offers only that kind.
 // ←↑↓→ move across the grid, ⏎ goes, esc / a click away closes; a pick replaces
@@ -18,14 +17,11 @@ export type Pick =
   | { kind: "mcp" }
   | { kind: "files" }
   | { kind: "bundle"; starter: string }
-  | { kind: "instance"; bundle: string }
   | { kind: "coding"; name: string; path: string };
 
 export interface Presets {
   /** the known coding agents found on the human's PATH (`user path`) */
   coding?: Array<{ name: string; path: string }>;
-  /** the project's own bundles (`.fantastic/bundles/`), each placeable again */
-  bundles?: Array<{ name: string; sentence: string }>;
 }
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile
@@ -54,7 +50,7 @@ export function exactLine(argv: string[]): string {
   return argv.map(quote).join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export type Section = "host" | "coding" | "bundles";
+export type Section = "host" | "coding";
 export type Icon = "ask" | "terminal" | "agent" | "bundle" | "chat" | "tree" | "preview" | "backgrounds" | "tips" | "claude" | "codex" | "aider" | "opencode" | "fantastic" | "mcp" | "store";
 
 export interface Tile {
@@ -70,8 +66,8 @@ export const COLS = 5;
 
 const KINDS: Array<[string, Pick, Icon, Section]> = [
   ["terminal", { kind: "terminal" }, "terminal", "host"],
-  // a NEW python agent: a project bundle folder from the CLI's starter, one
-  // instance placed — edit its folder, the change takes effect at once
+  // a NEW python agent: a program folder from the CLI's starter, and one
+  // py_agent agent holding its record
   ["python agent", { kind: "bundle", starter: "python_agent" }, "bundle", "host"],
   // ONE remote MCP server as a host agent: its tools are its verbs
   ["mcp connector", { kind: "mcp" }, "mcp", "host"],
@@ -79,7 +75,7 @@ const KINDS: Array<[string, Pick, Icon, Section]> = [
   ["file tree", { kind: "files" }, "tree", "host"],
 ];
 /** The groups in DRAWN order — the flat tile order follows it (arrow keys walk it). */
-const SECTIONS: Section[] = ["host", "coding", "bundles"];
+const SECTIONS: Section[] = ["host", "coding"];
 
 /** The tiles for what is typed, in order (sections in order). Pure. */
 export function tiles(typed: string, presets: Presets | null): Tile[] {
@@ -88,9 +84,6 @@ export function tiles(typed: string, presets: Presets | null): Tile[] {
   const out: Tile[] = [];
   const exact = KINDS.find(([k]) => k.toLowerCase() === low);
   if (exact) return [{ icon: exact[2], label: exact[0], hint: "", pick: exact[1], section: exact[3] }];
-  // a project bundle's name typed exactly: only that bundle (⏎ places it)
-  const exactBundle = (presets?.bundles ?? []).find((b) => b.name.toLowerCase() === low);
-  if (exactBundle) return [{ icon: "bundle", label: exactBundle.name, hint: "", pick: { kind: "instance", bundle: exactBundle.name }, section: "bundles" }];
   for (const [k, pick, icon, section] of KINDS) {
     if (!t || k.toLowerCase().startsWith(low)) out.push({ icon, label: k, hint: "", pick, section });
   }
@@ -99,12 +92,6 @@ export function tiles(typed: string, presets: Presets | null): Tile[] {
     const known = CODING_AGENTS.find((a) => a.name === c.name);
     // no path under the tile (owner 2026-10-09): the name is enough
     out.push({ icon: known?.icon ?? "terminal", label: c.name, hint: "", pick: { kind: "coding", name: c.name, path: c.path }, section: known?.section ?? "coding" });
-  }
-  // the project's own bundles: one more instance of each (owner 2026-10-09:
-  // "bundle it, then place it from the popup")
-  for (const b of presets?.bundles ?? []) {
-    if (t && !b.name.toLowerCase().startsWith(low)) continue;
-    out.push({ icon: "bundle", label: b.name, hint: "", pick: { kind: "instance", bundle: b.name }, section: "bundles" });
   }
   // stable by group
   return SECTIONS.flatMap((sec) => out.filter((x) => x.section === sec));
@@ -182,7 +169,7 @@ export function iconSvg(icon: Icon): string {
   return `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${PATH[icon]}</svg>`;
 }
 
-const SECTION_TITLE: Record<Section, string> = { host: "host", coding: "host · coding agents", bundles: "host · bundles" };
+const SECTION_TITLE: Record<Section, string> = { host: "host", coding: "host · coding agents" };
 
 const CSS = `
   .action-popup { position: fixed; z-index: 1000; width: 520px; max-width: calc(100vw - 32px);
