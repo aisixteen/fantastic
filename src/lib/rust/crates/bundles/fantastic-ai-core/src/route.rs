@@ -65,6 +65,9 @@ pub fn no_payload_error(target: &str) -> String {
     )
 }
 
+/// The key a `recall` of an image row carries its image parts under, beside its result.
+pub(crate) const RECALL_IMAGES_KEY: &str = "images_to_attach";
+
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
 /// itself, how often its work was stopped) when the routing decided it: a reply that
 /// crosses its next boot answers a call the previous incarnation made, and one that
@@ -85,6 +88,23 @@ pub(crate) async fn deliver(
     born: Born,
     notice: bool,
     wakes: bool,
+) {
+    deliver_with(kernel, self_id, dest, text, client_id, born, notice, wakes, None).await;
+}
+
+/// [`deliver`] with the images the row carries (a `recall` of an image row, #868): they
+/// ride on a message to the agent itself only.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn deliver_with(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    dest: &str,
+    text: &str,
+    client_id: &str,
+    born: Born,
+    notice: bool,
+    wakes: bool,
+    attached: Option<crate::images::Attached>,
 ) {
     let target_agent = AgentId::from(dest);
     let late = crate::state::incarnation(&target_agent) != born.0;
@@ -107,7 +127,7 @@ pub(crate) async fn deliver(
             client_id: client_id.to_string(),
             origin: self_id.as_str().to_string(),
             notice,
-            attached: None,
+            attached,
         };
         let me = self_id.clone();
         crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
@@ -1189,14 +1209,27 @@ impl Reply {
     /// THE CALL SETTLED: the reply is rendered and delivered to its `reply_to` as one
     /// message — an exec `start`'s when its job exited (#795). An ack of a message to an
     /// AI is stored without a wake (Q2). The call is no longer owed.
-    async fn take(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome) {
+    async fn take(&self, kernel: &Arc<Kernel>, mut out: fantastic_kernel::Outcome) {
         let me = &self.batch.self_id;
+        // THE IMAGES OF A RECALLED ROW ride beside the result: they are no text of the reply,
+        // they go on the reply row (#868)
+        let attached = out
+            .result
+            .as_object_mut()
+            .and_then(|m| m.remove(RECALL_IMAGES_KEY))
+            .filter(|_| self.owed.as_ref().is_some_and(|o| o.target == me.as_str()))
+            .and_then(|v| {
+                Some(crate::images::Attached {
+                    parts: v.get("parts")?.as_array()?.clone(),
+                    info: v.get("info").and_then(Value::as_array).cloned().unwrap_or_default(),
+                })
+            });
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
             let text = self.batch.block(&pid, &o.target, &o.verb, o.title.as_deref(), o.k, o.m, &body);
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
-            deliver(kernel, me, &o.dest, &text, &self.batch.client_id, self.born, false, !ack).await;
+            deliver_with(kernel, me, &o.dest, &text, &self.batch.client_id, self.born, false, !ack, attached).await;
         }
         crate::life::owe(me, -1);
     }

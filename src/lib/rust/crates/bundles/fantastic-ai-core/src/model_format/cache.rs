@@ -176,7 +176,7 @@ pub(crate) fn why(was: Option<&str>, now: Option<&str>) -> Why {
         Why::Recall
     } else if a == Rank::Reduced {
         Why::Fold
-    } else if matches!(now, Some("recalled" | "image_recalled")) {
+    } else if matches!(now, Some("recalled")) {
         Why::Recall
     } else {
         Why::Changed

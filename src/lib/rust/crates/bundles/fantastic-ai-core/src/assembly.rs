@@ -565,7 +565,7 @@ pub(crate) fn assemble_read(
     };
     *state.view_source.lock().expect("view_source poisoned") = Some(source.to_string());
     let rendered = render_history(&store, listed.as_deref());
-    let pics = Pictures::of(self_id, state, kernel, &store, &rendered);
+    let pics = Pictures::of(self_id, kernel, &store, &rendered);
     // the thought markers waiting for the next user-side message
     let mut thoughts: Vec<Piece> = Vec::new();
     for r in rendered {
@@ -582,12 +582,7 @@ pub(crate) fn assemble_read(
         // THE IMAGES OF THE ROW: whole, a line naming them, or alt text (#622)
         let (mut msg, form) = match crate::images::parts_of(&msg) {
             Some(parts) => {
-                let how = pics.form_of(
-                    r.idx,
-                    msg.get("id").and_then(Value::as_i64),
-                    parts,
-                    form == "whole",
-                );
+                let how = pics.form_of(r.idx, parts, form == "whole");
                 let info = store[r.idx]["attributes"]["image"]
                     .as_array()
                     .cloned()
@@ -621,62 +616,38 @@ fn on_top(message: Value, markers: Vec<Piece>) -> Value {
     crate::model_format::map::with_pieces(message, &pieces)
 }
 
-/// What decides how the image rows of a request show: what the chat's model can take, which
-/// rows the model has not answered yet, which a `recall` brought back, and how many images
-/// the model takes in one request (newest first).
+/// What decides how the image rows of a request show: what the chat's model can take, and
+/// how many images it takes in one request. An image row is whole in EVERY request, from its
+/// first send, until a compaction makes the row a placeholder (owner, 2026-12-07); the
+/// rows that fit the count are the OLDEST, so what a request carries never changes when a
+/// row is added after it.
 struct Pictures {
     sees: bool,
     limits: crate::images::Limits,
     /// Store indexes of the rows shown whole.
     whole: std::collections::HashSet<usize>,
-    /// The ids a `recall` brought back for this request.
-    recalled: Vec<i64>,
 }
 
 impl Pictures {
-    fn of(
-        self_id: &AgentId,
-        state: &Arc<BackendState>,
-        kernel: &Arc<Kernel>,
-        store: &[Value],
-        rendered: &[Rendered],
-    ) -> Self {
+    fn of(self_id: &AgentId, kernel: &Arc<Kernel>, store: &[Value], rendered: &[Rendered]) -> Self {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let sees = crate::images::can(&meta, crate::images::NEEDS);
         let limits = crate::images::limits(&meta);
-        let recalled =
-            std::mem::take(&mut *state.recalled_images.lock().expect("recalled poisoned"));
         let mut out = Self {
             sees,
             limits,
             whole: Default::default(),
-            recalled,
         };
         if !sees {
             return out;
         }
-        // THE MODEL ANSWERED: the rows its newest answer read are anchors from now on —
-        // up to that answer's parent; a message that arrived while it worked was not read
-        // (#795)
-        let answered = store.iter().rposition(|r| r["role"] == "assistant");
-        let read_upto = answered.and_then(|a| store[a].get("parent").and_then(Value::as_i64));
         let mut room = limits.max_images.map(|n| n.max(0));
-        for r in rendered.iter().rev() {
-            let row = &store[r.idx];
-            let Some(parts) = crate::images::parts_of(row) else {
+        for r in rendered {
+            let Some(parts) = crate::images::parts_of(&store[r.idx]) else {
                 continue;
             };
-            let unread = match (read_upto, row.get("id").and_then(Value::as_i64)) {
-                (Some(upto), Some(id)) => id > upto,
-                _ => answered.is_none_or(|a| r.idx > a),
-            };
-            let wanted = unread
-                || row
-                    .get("id")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|id| out.recalled.contains(&id));
             let n = parts.len() as i64;
-            if wanted && room.is_none_or(|left| n <= left) {
+            if room.is_none_or(|left| n <= left) {
                 room = room.map(|left| left - n);
                 out.whole.insert(r.idx);
             }
@@ -685,13 +656,7 @@ impl Pictures {
     }
 
     /// The form a stored row's images take; `text_whole`: its text is shown as it is stored.
-    fn form_of(
-        &self,
-        idx: usize,
-        id: Option<i64>,
-        parts: &[Value],
-        text_whole: bool,
-    ) -> crate::images::Form {
+    fn form_of(&self, idx: usize, parts: &[Value], text_whole: bool) -> crate::images::Form {
         use crate::images::Form;
         if !self.sees || !parts.iter().all(|p| crate::images::fits(p, self.limits)) {
             return Form::Alt;
@@ -699,11 +664,7 @@ impl Pictures {
         if !text_whole || !self.whole.contains(&idx) {
             return Form::Anchor;
         }
-        if id.is_some_and(|id| self.recalled.contains(&id)) {
-            Form::Recalled
-        } else {
-            Form::Image
-        }
+        Form::Image
     }
 }
 

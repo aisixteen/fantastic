@@ -110,8 +110,6 @@ pub struct BackendState {
     /// this incarnation: the provider is asked again at the first pass after a boot and
     /// whenever either changes (#622).
     pub caps_checked: Mutex<Option<(String, String)>>,
-    /// Image rows a `recall` brought back: shown whole in the next request, once.
-    pub recalled_images: Mutex<Vec<i64>>,
     /// The system block this run built at its first request (#868): fixed for the run, so a
     /// record edit takes effect at the next restart, when this state is built again.
     pub(crate) system_block: Mutex<Option<Vec<crate::model_format::map::SysPiece>>>,
@@ -225,7 +223,6 @@ impl BackendState {
             reported: Mutex::new(None),
             last_send_secs: Mutex::new(None),
             caps_checked: Mutex::new(None),
-            recalled_images: Mutex::new(Vec::new()),
             system_block: Mutex::new(None),
             line_summary: Mutex::new(None),
             model_seen: Mutex::new(None),

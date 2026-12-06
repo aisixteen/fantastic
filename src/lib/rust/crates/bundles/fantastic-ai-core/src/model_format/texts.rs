@@ -129,6 +129,10 @@ pub(crate) fn quote(s: &str) -> String {
     out
 }
 
+/// What a recall of an image row says of its images, in the reply row that carries them: `{n}`.
+pub(crate) const RECALL_IMAGES_HERE: &str = include_str!("res/texts/recall_images_here.txt");
+/// The same, for a model that is not shown images: `{n}`.
+pub(crate) const RECALL_IMAGES_HIDDEN: &str = include_str!("res/texts/recall_images_hidden.txt");
 /// Why a pass was cut, in the cut marker's head (`[model stopped generating]`).
 pub(crate) const CUT_WHY: &str = include_str!("res/texts/cut_why.txt");
 /// The line that names a call as not sent: `{name}`, `{to}`.

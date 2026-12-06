@@ -417,17 +417,18 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// A chat whose model sees images, with `pic.png` in its folder; it recalls the image of its
-/// request 2 (the one after the anchor stands), answers the rest.
+/// A chat whose model sees images, with `pic.png` in its folder; with `recall` it recalls
+/// the image row at its request 1, and answers the rest.
 async fn image_chat(tag: &str, recall: bool) -> Rig {
     let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
     let o2 = Arc::clone(&own);
-    let recalled = AtomicUsize::new(0);
+    let row = Arc::new(AtomicUsize::new(0));
+    let r2 = Arc::clone(&row);
     let rig = Rig::new(
         tag,
         None,
-        Box::new(move |n, msgs| match image_id(msgs) {
-            Some(id) if recall && recalled.fetch_add(1, Ordering::SeqCst) == 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id),
+        Box::new(move |n, _| match r2.load(Ordering::SeqCst) {
+            id if recall && n == 1 && id > 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64),
             _ => done(n),
         }),
     )
@@ -445,6 +446,8 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
     let r = rig.verb(json!({"type": "send", "text": "look", "images": [{"path": "pic.png"}], "client_id": "probe"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert!(crate::tests::settle(&rig.kernel).await);
+    let id = rig.rows().await.iter().find(|r| r["images"].is_array()).and_then(|r| r["id"].as_i64()).expect("the image row");
+    row.store(id as usize, Ordering::SeqCst);
     rig.say("and now").await;
     rig.say("and then").await;
     rig.say("last").await;
@@ -452,18 +455,20 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "#868: an image row is sent whole in request 0 (the `look` message carries an `images` part) and as text plus an `<image id=.. />` anchor from request 1: message 1 differs from byte 30 of its JSON; owner 2026-12-06: nothing already sent changes"]
 async fn s8_an_image_row_never_changes_once_the_request_that_sent_it_is_sent() {
     let rig = image_chat("mc_img", false).await;
     assert_append_only(&rig.s, 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "#868: the model's `recall` of an image puts the OLD row back whole in its place: request 2 message 1 (`look`) regains its `images` part and loses the anchor, request 3 anchors it again (RAM `recalled_images`); owner 2026-12-06: the image comes back in a NEW reply row at the end, nothing already sent changes"]
 async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
-    // from the request after the anchor stands: the recall's reply is a new row at the end
+    // the recall's reply is a new row at the end, carrying the image
     let rig = image_chat("mc_img_recall", true).await;
-    assert_append_only(&rig.s, 2);
+    let reqs = assert_append_only(&rig.s, 1);
+    let last = reqs.last().unwrap();
+    let carrying: Vec<&Value> = last.iter().filter(|m| m.get("images").is_some()).collect();
+    assert_eq!(carrying.len(), 2, "the image row and the recall's reply row: {carrying:?}");
+    assert!(text_of(carrying[1]).contains("[reply to "), "{}", text_of(carrying[1]));
 }
 
 // ─── planned transitions ────────────────────────────────────────────────────
