@@ -135,6 +135,8 @@ export const fileRecord = (kind: "file" | "dir", path: string): Record<string, u
 // THE SLOT a dropped item takes around the drop point (#134): the largest cell the tree opens
 const DROP_SLOT = { width: 520, height: 560 };
 const BG_PART = "canvas:bg";
+/** The agent whose renderer is the left column (kernels | agents), beside the canvas. */
+const SIDEBAR = "sidebar";
 
 export interface CanvasOptions {
   ws: Ws;
@@ -222,7 +224,14 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const world = document.createElement("div");
   world.className = "canvas-world";
   canvas.appendChild(world);
-  mount.appendChild(canvas);
+  // THE PAGE: the sidebar (kernels | agents) beside the canvas, which takes what is left
+  const page = document.createElement("div");
+  page.id = "page";
+  const side = document.createElement("div");
+  side.id = "side";
+  side.hidden = true;
+  page.append(side, canvas);
+  mount.appendChild(page);
   // the label of an agent viewed full: "<name> · press Esc to return to the canvas"
   const fullHint = document.createElement("div");
   fullHint.className = "full-hint";
@@ -271,12 +280,28 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     }).then((h) => (glHost = h));
     return glMaking;
   };
-  window.addEventListener("resize", () => {
+  // the sidebar is drawn once it is mounted, and not in the phone-wide column (a tab under 768px draws the canvas edge to edge)
+  let sideMounted = false;
+  const showSide = (): void => {
+    side.hidden = !sideMounted || layoutFor(innerWidth) === "column";
+  };
+  const refit = (): void => {
+    showSide();
     glHost?.resize();
     applyView();
     // crossing 768px switches between the column and the free canvas
     if (layoutShown !== null && layoutFor(innerWidth) !== layoutShown) draw();
-  });
+  };
+  window.addEventListener("resize", refit);
+  // THE CANVAS TAKES THE WIDTH THE SIDEBAR FREES: its own box changing (a column shown or hidden) refits it
+  if (typeof ResizeObserver !== "undefined") {
+    let width = -1;
+    new ResizeObserver(() => {
+      if (canvas.clientWidth === width) return;
+      width = canvas.clientWidth;
+      refit();
+    }).observe(canvas);
+  }
 
   // THE WORLD IS ITS OWN LAYER ONLY WHILE IT MOVES (owner 2026-10-09, the load test)
   let restTimer: ReturnType<typeof setTimeout> | undefined;
@@ -443,6 +468,15 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     return p === undefined ? null : { x: p.x, y: p.y };
   };
   const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
+
+  // ─── the sidebar: the sidebar agent's own renderer, when the page may draw it ───
+  void (async (): Promise<void> => {
+    const r = (await ws.call(CANVAS, { type: "renderer", id: SIDEBAR })) as Record<string, unknown> | null;
+    if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return;
+    sideMounted = true;
+    showSide();
+    await renderers.mount(SIDEBAR, side, { name: SIDEBAR, hasRenderer: true });
+  })().catch((e: unknown) => console.error("[canvas] the sidebar did not draw:", e));
 
   // ─── frames ──────────────────────────────────────────────────────
   const frames = new Map<string, Frame>();

@@ -6,4 +6,4 @@ runner: probe.rs
 costs: free
 limits: {seconds: 240}
 env: {}
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase; #904: the page now draws the sidebar as a column beside the canvas, and this probe still drives it as a cell (rows, the Full and Files switches, a row click opening its view, the kept open state: the host side of the lists' bus, which the page does not take)"

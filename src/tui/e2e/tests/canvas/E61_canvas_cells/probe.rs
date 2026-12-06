@@ -1,6 +1,7 @@
 //! E61 canvas_cells — the canvas with nothing floating (owner 2026-10-08):
 //!
-//! a) a fresh canvas is its background alone — no top bar, no sidebar, no cell;
+//! a) a fresh canvas is its background alone — no top bar, no floating bar, no cell (the sidebar
+//!    is the page's left column beside the canvas, #904: the double-clicks land on the canvas);
 //! b) the double-click's `host · coding agents` group lists a coding agent found on
 //!    PATH (`user path`), with its full path — a FAKE `claude` this probe puts
 //!    first on PATH (no real agent runs);
@@ -103,8 +104,8 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     r.insert("bare".into(), pg.js(&format!("!document.getElementById('toolbar') && !document.getElementById('chats') && {FRAMES}.length === 0")).await?);
     // b) the coding agents group, the fake first on PATH
     for c in [1, 2] {
-        pg.mouse("mousePressed", 300.0, 300.0, c, 0).await?;
-        pg.mouse("mouseReleased", 300.0, 300.0, c, 0).await?;
+        pg.mouse("mousePressed", 800.0, 300.0, c, 0).await?;
+        pg.mouse("mouseReleased", 800.0, 300.0, c, 0).await?;
     }
     pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
     pg.until(&format!("[...document.querySelectorAll('.action-popup .tile')].some(e=>(e.querySelector('.lb')||{{}}).textContent==='{FAKE}')"), 10.0).await?;
@@ -114,7 +115,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
     pg.until("!document.querySelector('.action-popup')", 5.0).await?;
     // c) its tile starts exactly that program, interactive
-    r.insert("coding_clicked".into(), json!(tile(pg, 300.0, 300.0, FAKE).await?));
+    r.insert("coding_clicked".into(), json!(tile(pg, 800.0, 300.0, FAKE).await?));
     r.insert("coding_runs".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.includes('{MARK}'))"), secs).await?));
     pg.js("[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-helper-textarea')).find(Boolean)?.focus()").await?;
     pg.cdp("Input.insertText", json!({"text": "ping-61"})).await?;
