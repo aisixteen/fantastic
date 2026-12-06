@@ -179,17 +179,6 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// The root loader's cold pass (see [`Handler::cold_boot`]).
     fn cold_boot(&self, kernel: &Kernel, fantastic_dir: &std::path::Path);
 
-    /// Can a folder bundle extend this bundle? (see [`Handler::folder_base`]).
-    fn folder_base(&self) -> bool;
-
-    /// Build the bundle a folder runs as (see [`Handler::folder_bundle`]).
-    fn folder_bundle(
-        &self,
-        name: &str,
-        folder: &std::path::Path,
-        spec: &Value,
-    ) -> Result<Arc<dyn Bundle>, String>;
-
     /// The root-reflect contribution (see [`Handler::reflect_root_extra`]).
     fn reflect_root_extra(
         &self,
@@ -285,17 +274,6 @@ impl<T: Handler> Bundle for T {
     }
     fn cold_boot(&self, kernel: &Kernel, fantastic_dir: &std::path::Path) {
         Handler::cold_boot(self, kernel, fantastic_dir);
-    }
-    fn folder_base(&self) -> bool {
-        Handler::folder_base(self)
-    }
-    fn folder_bundle(
-        &self,
-        name: &str,
-        folder: &std::path::Path,
-        spec: &Value,
-    ) -> Result<Arc<dyn Bundle>, String> {
-        Handler::folder_bundle(self, name, folder, spec)
     }
     fn reflect_root_extra(
         &self,
@@ -492,29 +470,9 @@ pub trait Handler: Send + Sync + 'static {
 
     /// THE ROOT LOADER'S COLD PASS, before the tree loads — python
     /// `main._bootstrap` → `kernel_state.load_bundles`: the root's bundle reads
-    /// what the kernel needs registered first (its folder bundles) from its own
+    /// what the kernel needs registered first (its meta bundles) from its own
     /// root, `fantastic_dir`. Default: nothing.
     fn cold_boot(&self, _kernel: &Kernel, _fantastic_dir: &std::path::Path) {}
-
-    /// Can a FOLDER BUNDLE (`<root>/bundles/<name>/bundle.yaml`, `base: <this
-    /// bundle's name>`) extend this bundle? Python: the module exposes
-    /// `folder_bundle`. Default: no.
-    fn folder_base(&self) -> bool {
-        false
-    }
-
-    /// Build the bundle a folder runs as — `name` its folder (the handler_module of
-    /// its instances), `folder` the folder's absolute path, `spec` its parsed
-    /// `bundle.yaml` — or the refusal text naming the field. Called only on a
-    /// [`Self::folder_base`].
-    fn folder_bundle(
-        &self,
-        _name: &str,
-        _folder: &std::path::Path,
-        _spec: &Value,
-    ) -> Result<Arc<dyn Bundle>, String> {
-        Err(format!("{} is not a base a folder can extend", self.name()))
-    }
 
     /// Duck-typed ROOT-reflect contribution, merged by the substrate on the
     /// ROOT only (python `_agent.py`: `importlib.import_module(handler_module)
@@ -556,12 +514,8 @@ pub trait Handler: Send + Sync + 'static {
 pub struct BundleRegistry {
     by_handler: HashMap<String, Arc<dyn Bundle>>,
     unlisted: HashSet<String>,
-    /// FOLDER BUNDLES of this kernel's root: name → the bundle
-    /// its base built. Loaded at boot and re-loaded by `reload_bundle`, hence the
-    /// lock — the installed map is fixed once the kernel exists.
-    folders: std::sync::RwLock<HashMap<String, Arc<dyn Bundle>>>,
-    /// What `reflect bundles=all` lists for each folder — a refused one too, with
-    /// its `error`.
+    /// What `reflect bundles=all` lists for each meta bundle folder — a refused one
+    /// too, with its `error`. Loaded at boot only, hence the lock.
     folder_rows: std::sync::RwLock<std::collections::BTreeMap<String, Value>>,
     /// EMBEDDED META BUNDLES: a product's own `bundle.yaml` texts, registered from
     /// its code ([`Self::register_meta_yaml`]) and held in RAM only — nothing is
@@ -611,13 +565,6 @@ impl BundleRegistry {
         self.by_handler
             .get(handler_module)
             .cloned()
-            .or_else(|| {
-                self.folders
-                    .read()
-                    .expect("folders poisoned")
-                    .get(handler_module)
-                    .cloned()
-            })
             // A bare bundle name (`ai_chat`) is accepted for its `.tools` module (owner).
             .or_else(|| {
                 (!handler_module.contains('.'))
@@ -630,32 +577,9 @@ impl BundleRegistry {
             })
     }
 
-    /// Load a folder bundle: `name` resolves to `bundle` (a reload replaces it).
-    pub fn register_folder(&self, name: &str, bundle: Arc<dyn Bundle>, row: Value) {
-        self.folders
-            .write()
-            .expect("folders poisoned")
-            .insert(name.to_string(), bundle);
-        self.folder_rows
-            .write()
-            .expect("folder rows poisoned")
-            .insert(name.to_string(), row);
-    }
-
     /// A folder that could not load: listed (with its `error`), never resolvable —
     /// unless an earlier load stands.
     pub fn refuse_folder(&self, name: &str, row: Value) {
-        // a failed RELOAD keeps an earlier load (module and row): its live
-        // instances keep running it; the error goes to the reload's caller
-        if self
-            .folders
-            .read()
-            .expect("folders poisoned")
-            .contains_key(name)
-            || self.folder_meta(name).is_some()
-        {
-            return;
-        }
         self.folder_rows
             .write()
             .expect("folder rows poisoned")
@@ -725,13 +649,10 @@ impl BundleRegistry {
             }
         };
         let Some(handler) = self.handler_of(base) else {
-            let bases = self.folder_bases().join(", ");
             return Err(format!(
                 "base: {} is no bundle of this kernel — a folder extends a registered \
-                 handler_module or another folder bundle (folder bases with a program — \
-                 known: {})",
+                 handler_module or another meta bundle",
                 fantastic_bundle::py_repr(base),
-                if bases.is_empty() { "none" } else { &bases }
             ));
         };
         // no cycle: following the bases from `base` never comes back to `name`
@@ -789,7 +710,6 @@ impl BundleRegistry {
     /// `base` and the `record` its instances inherit, is all there is of it: nothing
     /// is built or registered, and [`Self::get`] resolves `name` to the base.
     pub fn register_meta(&self, name: &str, row: Value) {
-        self.folders.write().expect("folders poisoned").remove(name);
         self.folder_rows
             .write()
             .expect("folder rows poisoned")
@@ -812,7 +732,7 @@ impl BundleRegistry {
         chain
     }
 
-    /// The compiled (or program folder) bundle a meta bundle runs on, at the end of its
+    /// The compiled bundle a meta bundle runs on, at the end of its
     /// chain; `name` itself when it is no meta bundle.
     #[must_use]
     pub fn base_of(&self, name: &str) -> String {
@@ -834,16 +754,8 @@ impl BundleRegistry {
     }
 
     /// The live row of the meta bundle `name`: a loaded folder meta bundle wins over
-    /// an embedded one. `None`: no meta bundle by that name (or a program folder).
+    /// an embedded one. `None`: no meta bundle by that name.
     fn meta_row_of(&self, name: &str) -> Option<Value> {
-        if self
-            .folders
-            .read()
-            .expect("folders poisoned")
-            .contains_key(name)
-        {
-            return None;
-        }
         self.folder_meta(name).or_else(|| {
             self.embedded
                 .read()
@@ -864,27 +776,15 @@ impl BundleRegistry {
     }
 
     /// The fields an instance of `handler_module` inherits, whatever its source: a
-    /// compiled bundle gives none; a folder bundle its `record`; a meta bundle its
+    /// compiled bundle gives none; a meta bundle its
     /// own and each bundle's on the way to the compiled base — the nearest winning.
     #[must_use]
     pub fn defaults(&self, handler_module: &str) -> serde_json::Map<String, Value> {
-        let mut chain = self.meta_chain(handler_module);
-        let last = chain.last().map_or(handler_module.to_string(), |m| {
-            self.meta_base(m).unwrap_or_default()
-        });
-        if self.is_folder(&last) {
-            chain.push(last);
-        }
+        let chain = self.meta_chain(handler_module);
         let mut out = serde_json::Map::new();
         for name in chain.iter().rev() {
-            // a meta bundle's live row (folder over embedded), or a program folder's own
-            let row = self.meta_row_of(name).or_else(|| {
-                self.folder_rows
-                    .read()
-                    .expect("folder rows poisoned")
-                    .get(name)
-                    .cloned()
-            });
+            // a meta bundle's live row (folder over embedded)
+            let row = self.meta_row_of(name);
             if let Some(Value::Object(rec)) = row.as_ref().and_then(|r| r.get("record")) {
                 for (k, v) in rec {
                     out.insert(k.clone(), v.clone());
@@ -908,15 +808,6 @@ impl BundleRegistry {
             .map(|(hm, _)| hm.clone())
     }
 
-    /// Is `handler_module` a loaded folder bundle?
-    #[must_use]
-    pub fn is_folder(&self, handler_module: &str) -> bool {
-        self.folders
-            .read()
-            .expect("folders poisoned")
-            .contains_key(handler_module)
-    }
-
     /// Is `name` a registered bundle's handler module, its package, or its name?
     /// A folder may not shadow one.
     #[must_use]
@@ -924,26 +815,6 @@ impl BundleRegistry {
         self.by_handler
             .iter()
             .any(|(hm, b)| hm == name || hm.split('.').next() == Some(name) || b.name() == name)
-    }
-
-    /// The installed bundles a folder can extend, by name, sorted.
-    #[must_use]
-    pub fn folder_bases(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .catalog()
-            .filter(|(_, b)| b.folder_base())
-            .map(|(_, b)| b.name().to_string())
-            .collect();
-        out.sort();
-        out
-    }
-
-    /// The installed bundle named `name` (its `name()`), if any.
-    #[must_use]
-    pub fn by_name(&self, name: &str) -> Option<Arc<dyn Bundle>> {
-        self.catalog()
-            .find(|(_, b)| b.name() == name)
-            .map(|(_, b)| Arc::clone(b))
     }
 
     /// The INSTALLED (handler_module, bundle) pairs — python's entry-point
