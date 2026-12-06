@@ -17,7 +17,6 @@ serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = "0.9"
-tokio = { workspace = true }
 
 [dev-dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
