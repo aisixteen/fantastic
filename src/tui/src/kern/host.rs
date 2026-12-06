@@ -257,7 +257,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     );
     // FOLDER BUNDLES' python base (`py_agent`): a `.fantastic/bundles/<name>/`
     // with `base: py_agent` runs its program as the agent's implementation
-    // (`kern/bundle_watch` reloads it when its folder changes).
+    // (the root loader's watch of `bundles/` reloads it when its folder changes).
     reg.register(fantastic_py_agent::HANDLER_MODULE, fantastic_py_agent::PyAgentBundle);
     reg.register(fantastic_mcp_client::HANDLER_MODULE, fantastic_mcp_client::McpClientBundle::default());
     // The AI agent apart from any provider (`ai_chat.tools`): it completes through

@@ -393,6 +393,9 @@ mod nested_records;
 #[path = "tests_meta_bundles.rs"]
 mod meta_bundles;
 
+#[path = "tests_dev_watch.rs"]
+mod dev_watch;
+
 // ─── loud persistence ──────────────────────────────────────────────────
 
 /// A kernel with the root loader AND the real file_bridge, NOT yet booted.

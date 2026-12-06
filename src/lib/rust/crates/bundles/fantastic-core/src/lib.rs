@@ -37,6 +37,7 @@ use fantastic_kernel::{persistence, AgentId, Kernel};
 pub mod folders;
 pub mod record;
 pub mod verbs;
+mod watch;
 
 /// The `handler_module` this bundle answers to — python's package path.
 pub const HANDLER_MODULE: &str = "kernel_state.tools";
@@ -262,6 +263,8 @@ impl KernelStateBundle {
             .entry(agent.id.0.clone())
             .or_default()
             .installed = Some(installed);
+        // the root's own watch of `bundles/` on its store: a change reloads
+        crate::watch::start(agent, kernel).await;
         Ok(Value::Null)
     }
 
