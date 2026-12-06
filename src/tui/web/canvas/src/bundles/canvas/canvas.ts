@@ -119,7 +119,7 @@ export const TERMINAL_RECORD = { handler_module: "exec_bridge.tools", cwd: ".", 
 
 /** A file view's line on the project's `files` bridge: what its tree or previewer sends
  *  on through it (the canvas holds this line and hands it out). */
-export const FILE_LINE = { files: { call: ["list", "read", "read_stream", "watch_path", "unwatch_path", "write", "edit", "undo", "watch"] } } as const;
+export const FILE_LINE = { files: { call: ["list", "read", "watch_path", "unwatch_path", "watch"] } } as const;
 
 /** The file agent a dropped project file or folder becomes (`file_bridge.tools`, `view: file|folder`). */
 export const fileRecord = (kind: "file" | "dir", path: string): Record<string, unknown> => ({
