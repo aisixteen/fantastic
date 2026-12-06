@@ -216,3 +216,34 @@ async fn a_keep_for_an_unknown_id_is_refused_with_an_error() {
         last_message(&s, 1)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_with_no_model_does_no_work_before_its_pass_not_even_a_summary() {
+    // no model, no work: the large reply is neither summarised nor sent, the pass fails
+    // with NoModel, and the provider gets no request at all
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "kp_nomodel").await;
+    widen(&kernel, &agent).await;
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": agent.as_str(), "model": "", "provider_id": "prov"}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    assert!(r.get("error").is_none(), "{r}");
+    let s = script(&agent, vec![pass("THE-SUMMARY"), pass(DONE)], Duration::ZERO);
+    say(&kernel, &agent, &large_reply()).await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 0, "no request of any kind reached the provider");
+    let stored = fantastic_kernel::test_support::as_agent(
+        agent.clone(),
+        crate::memory::store_call(&agent, &kernel, json!({"type": "read"})),
+    )
+    .await
+    .expect("read");
+    let rows = stored["rows"].as_array().unwrap();
+    let want = crate::model_format::texts::FAULT_NO_MODEL.replace("{provider}", "prov");
+    assert!(rows.iter().any(|r| r["content"].as_str().is_some_and(|c| c.contains(&want))), "{rows:?}");
+    assert!(!rows.iter().any(|r| r["kind"] == json!("keep")), "no summary was kept");
+}

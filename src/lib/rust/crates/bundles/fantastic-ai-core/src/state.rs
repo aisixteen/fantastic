@@ -119,8 +119,7 @@ pub struct BackendState {
     /// of a `capabilities` answer. RAM only; the second source of the model id a pass's
     /// call format is chosen by, cleared when the record's `(provider_id, model)` changes.
     pub(crate) model_seen: Mutex<Option<String>>,
-    /// The record's `(provider_id, model)` pair the model id was last resolved for, with
-    /// the provider's `models` default once asked for that pair (#766).
+    /// The record's `(provider_id, model)` pair the model id was last resolved for (#766).
     pub(crate) model_key: Mutex<Option<crate::model_format::model_id::ModelKey>>,
     /// The chat's own RENDER CACHE (#766): its rows rendered for the model type, RAM
     /// only, bounded by its record's `render_cache_bytes`. It goes with this state.

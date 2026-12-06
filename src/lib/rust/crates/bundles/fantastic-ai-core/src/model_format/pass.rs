@@ -301,14 +301,23 @@ impl Pass {
         // that cannot name its model sends nothing (a quiet JSON form would change the system
         // block once the model is known, and with it the whole cached prefix). A chat with no
         // provider is left to the provider's own refusal, which names the missing field.
-        let known = self.model.as_deref().is_some_and(|m| !m.is_empty());
-        view.fault = match (known, self.provider_id.as_ref()) {
-            (false, Some(p)) => Some(super::map::PassFault::NoModel(p.clone())),
-            _ => refused
+        view.fault = self.no_model().or_else(|| {
+            refused
                 .map(super::map::PassFault::Render)
-                .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed)),
-        };
+                .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed))
+        });
         view
+    }
+
+    /// A chat that completes through a provider and names no model: the pass does no work
+    /// at all (no request of its own, no helper's). A chat with no provider is left to the
+    /// provider's own refusal, which names the missing field.
+    pub(crate) fn no_model(&self) -> Option<super::map::PassFault> {
+        let known = self.model.as_deref().is_some_and(|m| !m.is_empty());
+        match (known, self.provider_id.as_ref()) {
+            (false, Some(p)) => Some(super::map::PassFault::NoModel(p.clone())),
+            _ => None,
+        }
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
@@ -384,6 +393,10 @@ impl Pass {
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<Option<Task>, Pending> {
+        // no model, no work: a helper of a pass with no model queues and sends nothing
+        if self.no_model().is_some() {
+            return Ok(None);
+        }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
         let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));

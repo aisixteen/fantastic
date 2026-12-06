@@ -357,7 +357,7 @@ pub struct Models {}
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {}
 
-/// Set this provider's default model (one of `models` when the list is known); a chat that names no model completes on it. Returns {default}.
+/// Set this provider's default model (one of `models` when the list is known); it serves a direct `complete` that names no model; a chat must have its own `model` set. Returns {default}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetDefaultModel {

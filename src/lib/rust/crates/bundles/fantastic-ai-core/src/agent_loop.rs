@@ -441,6 +441,11 @@ fn prepare_and_ask(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             if !crate::life::is_current(&run.self_id, run.epoch) {
                 return;
             }
+            // NO MODEL, NO WORK: before the recall, the assembly and the projection, whose
+            // helpers are requests of their own
+            if let Some(fault) = pass.no_model() {
+                return failed(run, GenFailure::Provider(fault_error(fault))).await;
+            }
             let (k, me, st) = (Arc::clone(&run.kernel), run.self_id.clone(), Arc::clone(&run.state));
             let prep = Prep { run, caching, pass };
             crate::model_format::trace::previous_type(&me, &k, &st, prep, |prep, from| prep.typed(from)).await;
@@ -763,6 +768,16 @@ fn prepared(
     }
 }
 
+/// The failure a pass fault is: nothing was sent, and no retry can mend it.
+fn fault_error(fault: crate::model_format::map::PassFault) -> ProviderError {
+    let text = match fault {
+        crate::model_format::map::PassFault::Mixed(d) => crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d),
+        crate::model_format::map::PassFault::Render(d) => crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &d),
+        crate::model_format::map::PassFault::NoModel(p) => crate::model_format::texts::FAULT_NO_MODEL.replace("{provider}", &p),
+    };
+    ProviderError::permanent(text, "call_forms")
+}
+
 /// SEND THE REQUEST of the attempt `rec.attempt`: its step ends here. The settle comes
 /// to [`settled`] as a message.
 fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
@@ -771,12 +786,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         // forms: the pass fails, nothing is sent
         let mut rec = rec;
         if let Some(fault) = rec.view.as_ref().and_then(|v| v.fault.clone()) {
-            let text = match fault {
-                crate::model_format::map::PassFault::Mixed(d) => crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d),
-                crate::model_format::map::PassFault::Render(d) => crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &d),
-                crate::model_format::map::PassFault::NoModel(p) => crate::model_format::texts::FAULT_NO_MODEL.replace("{provider}", &p),
-            };
-            let e = ProviderError::permanent(text, "call_forms");
+            let e = fault_error(fault);
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
