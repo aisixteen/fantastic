@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AgentIndex } from "../src/bundles/files/agent_index.ts";
-import { TEXT_MAX, agentTarget, modeFor, refine, targetOf } from "../src/bundles/preview/preview_model.ts";
+import { TEXT_MAX, modeFor, refine, targetOf } from "../src/bundles/preview/preview_model.ts";
 
 const file = (name: string, size = 10) => ({ type: "file" as const, name, size });
 
@@ -32,13 +31,4 @@ test("targetOf: follow takes the selection, pinned ignores it", () => {
   assert.equal(targetOf({ follow: true }, "a/b"), "a/b");
   assert.equal(targetOf({ follow: true }, null), null);
   assert.equal(targetOf({ pinned: "x" }, "a/b"), "x");
-});
-
-test("agentTarget: an agent folder shows its agent.yaml in file mode, the agent in agent mode", () => {
-  const ix = new AgentIndex();
-  ix.set(".fantastic/agents/user/agents/files", { id: "files", handler: "file_bridge.tools", displayName: "" });
-  const p = ".fantastic/agents/user/agents/files";
-  assert.deepEqual(agentTarget(p, "file", ix), { path: `${p}/agent.yaml`, agent: "files" });
-  assert.deepEqual(agentTarget(p, "agent", ix), { path: p, agent: "files" });
-  assert.deepEqual(agentTarget("src", "file", ix), { path: "src", agent: null });
 });

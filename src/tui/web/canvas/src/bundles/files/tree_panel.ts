@@ -1,4 +1,4 @@
-import { badge } from "./agent_index.ts";
+import { badge } from "./agent_roster.ts";
 import type { FileBridge, WatchHub } from "./file_bridge.ts";
 import { FilesController } from "./files_controller.ts";
 import type { FilesState } from "./files_controller.ts";
@@ -83,7 +83,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     glyph: string;
     handler: string;
     loaded: boolean;
-    elsewhere: boolean;
     cells: string[];
     /** every cell of it is off its view (#133) */
     hidden: boolean;
@@ -106,7 +105,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       glyph: badge(handler),
       handler,
       loaded,
-      elsewhere: false,
       cells,
       hidden: allHidden(cells, d.isHidden),
       viewed: d.viewed() === id,
@@ -118,7 +116,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
 
   /** What a plain click used to do: show an agent's cell, or open one. */
   const activate = (a: Deco): void => {
-    if (a.elsewhere || !a.loaded) return;
+    if (!a.loaded) return;
     const now = d.cellsFor(a.id);
     if (now.length > 0) d.view(now[0]!, false);
     else if (a.handler !== "") d.open(a.id);
@@ -141,7 +139,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     li.dataset["key"] = key;
     if (marks.includes(key)) li.classList.add("marked");
     if (a !== null) {
-      if (a.loaded && !a.elsewhere) {
+      if (a.loaded) {
         li.dataset["kind"] = "agent";
         li.draggable = true;
       }
@@ -170,7 +168,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       else if (a.cells.length > 0) li.classList.add("has-cell");
       if (a.viewed) li.classList.add("viewed");
       if (a.fresh) li.classList.add("fresh");
-      if (a.elsewhere) li.classList.add("elsewhere");
       if (!a.loaded) li.classList.add("unloaded");
       if (a.dn !== "") {
         nm.textContent = a.dn;
@@ -182,26 +179,24 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       const fkey = d.mac ? "⌘" : "Ctrl";
       title =
         `${a.id} · ${a.handler || "?"}` +
-        (a.elsewhere
-          ? " · on another canvas"
-          : !a.loaded
-            ? " · not loaded"
-            : a.hidden
-                ? " · hidden: double-click shows its cell and views it"
-                : a.cells.length > 0
-                  ? " · double-click: view its cell"
-                  : " · double-click: open it in a cell") +
+        (!a.loaded
+          ? " · not loaded"
+          : a.hidden
+            ? " · hidden: double-click shows its cell and views it"
+            : a.cells.length > 0
+              ? " · double-click: view its cell"
+              : " · double-click: open it in a cell") +
         (li.draggable ? ` · drag onto the canvas · ${fkey}-click: select more` : "") +
         (path !== null ? ` · ${path}` : "") +
         (o.err !== undefined ? ` — ${o.err}` : "");
-      if (!a.elsewhere && a.loaded) {
+      if (a.loaded) {
         const go = document.createElement("span");
         go.className = "go";
         go.textContent = "↗";
         go.title = a.cells.length > 0 ? `view the cell of ${a.id}` : `open ${a.id} in a cell`;
         li.appendChild(go);
       }
-      if (a.handler !== "" && !a.elsewhere && a.loaded) {
+      if (a.handler !== "" && a.loaded) {
         const del = document.createElement("span");
         del.className = "del";
         del.textContent = "⌫";

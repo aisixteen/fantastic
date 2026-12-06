@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, agentTarget, extOf, human, modeFor, refine, refused, targetOf } from "../src/bundles/preview/preview_model.ts";
+import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf } from "../src/bundles/preview/preview_model.ts";
 import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/preview/markdown.ts";
 import type { Block, RenderHooks } from "../src/bundles/preview/markdown.ts";
 import { langOf, tokens } from "../src/bundles/preview/highlight.ts";
-import type { AgentInfo } from "../src/bundles/files/agent_index.ts";
 
 // THE PREVIEWER'S PURE MODELS (read only): the mode of a path, the
 // markdown parser and renderer (through a tiny DOM that records what was made)
@@ -51,16 +50,6 @@ test("preview model: a binding is pinned to its path, or follows the selection",
   assert.equal(targetOf({ follow: true }, null), null);
   assert.equal(targetOf({ pinned: "docs/x.md" }, "src/a.ts"), "docs/x.md", "pinned ignores the selection");
 });
-
-test("preview model: an agent's folder shows its agent.yaml in file mode and the agent in agent mode; anything else is itself", () => {
-  const info: AgentInfo = { id: "agent_1", handler: "x.ts", displayName: "" };
-  const index = { agentAt: (p: string) => (p === ".fantastic/agents/a" ? info : undefined) };
-  assert.deepEqual(agentTarget(".fantastic/agents/a", "file", index), { path: ".fantastic/agents/a/agent.yaml", agent: "agent_1" });
-  assert.deepEqual(agentTarget(".fantastic/agents/a", "agent", index), { path: ".fantastic/agents/a", agent: "agent_1" });
-  assert.deepEqual(agentTarget("src", "agent", index), { path: "src", agent: null }, "a folder that is no agent");
-});
-
-
 test("preview model: sizes are said in bytes, KiB and MiB; an unknown size says so", () => {
   assert.equal(human(-1), "unknown size");
   assert.equal(human(0), "0 B");

@@ -1,6 +1,6 @@
-import { agentChain, kindOf, metaOf, noViewHandler, trail } from "./header_model.ts";
+import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.ts";
 import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.ts";
-import { agentIndex, ensureRoster, filesDeps, getRoster, onRender, onSelection, selection } from "../files/files_deps.ts";
+import { ensureRoster, filesDeps, getRoster, onRender, onSelection, selection } from "../files/files_deps.ts";
 import type { Mounted } from "../files/files_deps.ts";
 import type { RendererCtx, ServiceOptions, Unmount } from "../../client/renderers.ts";
 import { extOf, HIGHLIGHT_MAX, human, PAGE_LINES } from "./preview_model.ts";
@@ -58,7 +58,6 @@ export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount 
       bridge,
       hub: new WatchHub(bridge, agentChanges(ctx.agent)),
       selfId: ctx.id,
-      index: agentIndex,
       persist,
       selection,
     });
@@ -105,7 +104,7 @@ export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount 
     const drawBar = (): void => {
       const live = ctl.isLive() && !ctl.gone;
       const agentView = ctl.content.k === "agent";
-      const parts = agentView ? agentChain(ctl.agent ?? "", agentIndex) : trail(ctl.path, agentIndex);
+      const parts = agentView ? [ctl.agent ?? ""] : crumbs(ctl.path);
       title.textContent = parts.length === 0 ? "nothing selected" : parts.join(" / ");
       title.title = ctl.path ?? "";
       const kindName = kindOf(ctl.mode, agentView);

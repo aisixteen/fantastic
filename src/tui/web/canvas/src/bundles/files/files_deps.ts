@@ -1,4 +1,3 @@
-import { AgentIndex } from "./agent_index.ts";
 import { AgentRoster } from "./agent_roster.ts";
 
 // WHAT THE FILE TREE AND THE PREVIEWER NEED FROM THE CANVAS (handed over at
@@ -60,7 +59,6 @@ export function filesDeps(who: string): FilesDeps {
 }
 
 /** The folder ↔ id index of the previewer's lookups (empty: the files agent exposes no agent folder). */
-export const agentIndex = new AgentIndex();
 
 // ─── THE CANVAS'S AGENTS ────────────────────────────────────────────────────
 

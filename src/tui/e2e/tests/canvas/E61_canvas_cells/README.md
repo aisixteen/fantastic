@@ -13,5 +13,5 @@ real coding agent (it prints a marker, then echoes what is typed).
 | coding_cell · coding_exact | the terminal's exec agent runs the full path (its job); it allows exactly that line |
 | tree_cell · tree_lists_backend | a `file tree` cell from the double-click; the terminal's exec agent is a folder in it (its folders clicked open) |
 | canvases_cell | a `canvases` cell marks the open canvas |
-| peer_opened · peer_empty · peer_marks_elsewhere · peer_own_records | `new_canvas` makes `canvas_second`, opened at `?canvas=canvas_second`: empty, its file tree shows the whole project and marks the first canvas's agent `.elsewhere`, with no ↗ to open it; its own record and state |
+| peer_opened · peer_empty · peer_own_records | `new_canvas` makes `canvas_second`, opened at `?canvas=canvas_second`: empty; its own record and state |
 | bundle_runs | a py_agent bundle with a renderer runs the instance made on the peer |

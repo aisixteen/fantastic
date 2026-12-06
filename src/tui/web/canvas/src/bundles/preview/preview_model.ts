@@ -1,4 +1,3 @@
-import type { AgentInfo } from "../files/agent_index.ts";
 import { extOf, human } from "../../../../../../lib/rust/crates/bundles/fantastic-file/src/file_head.mjs";
 
 export { extOf, human };
@@ -53,11 +52,4 @@ export type Binding = { follow: true } | { pinned: string };
 
 export function targetOf(b: Binding, selection: string | null): string | null {
   return "pinned" in b ? b.pinned : selection;
-}
-
-/** What `path` shows in `mode`: an agent folder's file mode is its `agent.yaml`, its agent mode the agent. */
-export function agentTarget(path: string, mode: "file" | "agent", index: { agentAt(p: string): AgentInfo | undefined }): { path: string; agent: string | null } {
-  const a = index.agentAt(path);
-  if (a === undefined) return { path, agent: null };
-  return mode === "agent" ? { path, agent: a.id } : { path: `${path}/agent.yaml`, agent: a.id };
 }

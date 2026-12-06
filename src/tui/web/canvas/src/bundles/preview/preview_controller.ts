@@ -1,10 +1,9 @@
 import { isRefusal, readAll, said } from "../files/file_bridge.ts";
 import type { Change, FileBridge, Refusal, WatchHub } from "../files/file_bridge.ts";
-import type { AgentIndex } from "../files/agent_index.ts";
 import type { Selection } from "../files/files_deps.ts";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.ts";
 import type { Entry } from "../files/tree_model.ts";
-import { PAGE_LINES, agentTarget, modeFor, refine, targetOf } from "./preview_model.ts";
+import { PAGE_LINES, modeFor, refine, targetOf } from "./preview_model.ts";
 import type { Binding, Mode } from "./preview_model.ts";
 
 // THE PREVIEWER'S CONTROLLER — what the preview cell does that is not drawing:
@@ -33,7 +32,6 @@ export interface PreviewCtlOptions {
   bridge: FileBridge;
   hub: WatchHub;
   selfId: string;
-  index: AgentIndex;
   /** keep the binding on the cell's record */
   persist(m: PreviewMeta): void;
   /** the tree's selection now */
@@ -115,9 +113,7 @@ export class PreviewController {
       const only = "pinned" in this.binding ? null : (sel?.agent ?? null);
       return only !== null ? { path: null, agent: only, agentMode: true, isAgent: true } : { path: null, agent: null, agentMode: false, isAgent: false };
     }
-    const t = agentTarget(base, this.fileMode, this.o.index);
-    const isAgent = t.agent !== null;
-    return { path: t.path, agent: t.agent, agentMode: isAgent && this.fileMode === "agent", isAgent };
+    return { path: base, agent: null, agentMode: false, isAgent: false };
   }
 
   /** Bind to what the binding says now, and load it. */

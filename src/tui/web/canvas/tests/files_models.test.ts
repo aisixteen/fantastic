@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { TreeModel } from "../src/bundles/files/tree_model.ts";
 import type { Entry, Row } from "../src/bundles/files/tree_model.ts";
 import { WatchLedger } from "../src/bundles/files/watch_ledger.ts";
-import { AgentIndex } from "../src/bundles/files/agent_index.ts";
 import { WatchHub, readAll } from "../src/bundles/files/file_bridge.ts";
 import type { Change } from "../src/bundles/files/file_bridge.ts";
 import { IGNORED, FANTASTIC, ignored, isFantastic, join, nameOf, under, wire } from "../src/bundles/files/paths.ts";
@@ -198,28 +197,6 @@ test("ledger: owners and held paths are listed (held sorted); a release by one w
   assert.equal(l.release("a", "x"), null);
   assert.equal(l.release("a", "y"), "unwatch", "the last holder lets go");
   assert.deepEqual(l.releaseAll("nobody"), [], "a releaseAll for one who holds nothing ends nothing");
-});
-
-// ─── the agent index ───────────────────────────────────────────────────────
-
-test("agent index: folder and id both ways; a re-set id points at the new folder; drop only forgets what is still its own", () => {
-  const ix = new AgentIndex();
-  const info = (id: string) => ({ id, handler: "x.ts", displayName: "" });
-  ix.set(".fantastic/a", info("one"));
-  ix.set(".fantastic/b", info("one"));
-  assert.equal(ix.folderOf("one"), ".fantastic/b", "the id now names the later folder");
-  assert.equal(ix.agentAt(".fantastic/a")?.id, "one");
-  assert.equal(ix.agentAt("nowhere"), undefined);
-  ix.drop(".fantastic/a");
-  assert.equal(ix.agentAt(".fantastic/a"), undefined);
-  assert.equal(ix.folderOf("one"), ".fantastic/b", "dropping the old folder does not forget the id that moved");
-  ix.drop(".fantastic");
-  assert.deepEqual(ix.paths(), []);
-  assert.deepEqual(ix.ids(), []);
-  ix.set(".fantastic/c", info("two"));
-  ix.clear();
-  assert.deepEqual(ix.paths(), []);
-  assert.deepEqual(ix.ids(), []);
 });
 
 // ─── the paths ─────────────────────────────────────────────────────────────

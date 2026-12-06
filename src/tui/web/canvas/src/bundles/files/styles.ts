@@ -38,14 +38,12 @@ const CSS = `
   .files-view .ft-row .go { color: ${tok("color.accent.base")}; }
   .files-view .ft-row .del { color: ${tint("color.status.error", 80)}; }
   .files-view .ft-row:hover .go, .files-view .ft-row:hover .del { display: inline; }
-  .files-view .ft-row.elsewhere .go { display: none !important; }
   /* the project's own folder, in its accent */
   .files-view .ft-row.fantastic { background: ${tint("color.tree.fantastic", 10)}; }
   .files-view .ft-row.fantastic .nm, .files-view .ft-row.fantastic .gl { color: ${tok("color.tree.fantastic")}; }
   /* an agent folder: FE (page) and BE (host) in the frames' two colours */
   .files-view .ft-row.agent.host .nm { color: ${tok("color.side.host-text")}; }
   .files-view .ft-row.agent.unloaded { opacity: 0.7; }
-  .files-view .ft-row.agent.elsewhere { opacity: 0.45; }
   .files-view .ft-row.agent.has-cell .gl { color: ${tok("color.accent.base")}; }
   /* HIDDEN (#133): its agent runs, its cells are off their views — a pick shows it */
   .files-view .ft-row.agent.hidden .nm { font-style: italic; }

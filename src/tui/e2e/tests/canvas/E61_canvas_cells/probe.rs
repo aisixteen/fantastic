@@ -10,8 +10,7 @@
 //!    gone from the menu for now, owner 2026-10-09); every agent is a folder in it,
 //!    revealed by clicking the folders open;
 //! e) `new_canvas` (the canvas's `web_call`) makes a canvas of its own, opened by its
-//!    URL (`?canvas=canvas_second`): its own record and state, empty, and its file
-//!    tree marks the first canvas's agents as on another canvas (`.elsewhere`);
+//!    URL (`?canvas=canvas_second`): its own record and state, empty;
 //! f) a py_agent bundle with a renderer runs an instance made on that canvas;
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
 //!    directory untouched — no `.fantastic`.
@@ -152,18 +151,6 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // no event says "nothing more will be drawn": the peer has had its turns when it has drawn six frames
     pg.frames(6).await?;
     r.insert("peer_empty".into(), pg.js(&format!("{FRAMES}.length === 0")).await?);
-    let tree2 = open_tree(pg, 300.0, 200.0).await?;
-    let t2 = tree2.clone().unwrap_or_default();
-    // the whole project shows (a superset); the first canvas's agents are on another canvas
-    let shown = !t2.is_empty() && reveal(pg, reveal_log, &t2, &backend, 10.0).await? && reveal(pg, reveal_log, &t2, PEER, 10.0).await?;
-    let row = agent_row(&t2, &backend);
-    // marked as another canvas's, and not a live row: no ↗ to open it
-    let elsewhere = shown && pg.until(&format!("!!{row}?.classList.contains('elsewhere') && !{row}.querySelector('.go')"), 10.0).await?;
-    info.insert(
-        "peer_tree".into(),
-        pg.js("[...document.querySelectorAll('.agent-frame')].flatMap(f=>[...f.querySelectorAll('.files-view .ft-row.agent'), ...(f.querySelector('.frame-body')?.shadowRoot?.querySelectorAll('.files-view .ft-row.agent') || [])]).map(e=>e.dataset.agent+(e.classList.contains('elsewhere')?' (elsewhere)':''))").await?,
-    );
-    r.insert("peer_marks_elsewhere".into(), json!(elsewhere));
     rig.close_page(rp).await?;
     Ok(())
 }
