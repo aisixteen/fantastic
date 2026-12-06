@@ -549,3 +549,66 @@ async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_ea
     // the compacting request (3) is the planned break; the next one extends it
     assert_eq!(at, vec![3], "{:#?}", breaks(&reqs));
 }
+
+// ─── PR2: the owner's example, end to end ───────────────────────────────────
+
+/// THE OWNER'S EXAMPLE over three passes. A person asks the chat to read `big.txt` (over
+/// `AUTOFOLD_AT`); the model thinks and reads. The reply arrives and is folded from its first
+/// send, with its summary. The model thinks and `recall`s it: the body arrives as a NEW row,
+/// whole, never refolded. Each request extends the last; the thoughts stay markers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_thinking() {
+    let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
+    let o2 = Arc::clone(&own);
+    let rig = Rig::new(
+        "mc_owner",
+        Some(1_000_000),
+        Box::new(move |n, msgs| {
+            let me = o2.lock().unwrap().clone().unwrap();
+            match n {
+                0 => format!(
+                    "<think>PLAN-ONE</think>Reading it.\n{}",
+                    call_envelope(&format!("ff_{me}"), json!({"type": "read", "path": "big.txt"}), Some("self"))
+                ),
+                1 => format!("<think>PLAN-TWO</think>I need the body.\n{}", recall_of(&me, folded_id(msgs).unwrap_or_else(|| panic!("the fold: {}", text_of(msgs.last().unwrap()).chars().take(700).collect::<String>())))),
+                _ => format!("<think>PLAN-THREE</think>Done.\n{DONE}"),
+            }
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = Some(rig.agent.clone());
+    let root = rig._tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&root).unwrap();
+    let body: String = (0..9000).map(|i| format!("seg{i:05} ")).collect();
+    std::fs::write(root.join("big.txt"), &body).unwrap();
+    rig.say("read big.txt").await;
+
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 3, "three passes");
+    let (r1, r2, r3) = (&reqs[0], &reqs[1], &reqs[2]);
+    // the text of each request, past the system block
+    let flat = |r: &[Value]| serde_json::to_string(&r[1..]).unwrap();
+    let (t1, t2, t3) = (flat(r1), flat(r2), flat(r3));
+    assert!(!t1.contains("<folded"), "pass 1 holds no reply yet");
+
+    // pass 2: the large reply is folded from its first send, carrying its summary; no body
+    let fold_id = folded_id(r2).expect("pass 2 folds the large reply");
+    let leg = format!("ff_{}", rig.agent);
+    let fold = json_text(&format!("<folded id=\"{fold_id}\" verb=\"read\" from=\"{leg}\" tokens=\""));
+    assert!(t2.contains(&fold), "{t2}");
+    assert!(t2.contains(&format!("SUMMARY-1")), "the fold carries its summary: {t2}");
+    assert!(t2.contains(&json_text(&default_unfold(rig.agent.as_str(), fold_id))), "and the unfold call: {t2}");
+    assert!(!t2.contains("seg03500"), "the body was never sent in pass 2");
+
+    // pass 3: the recall arrives as a new row, whole; the fold row is as it was sent
+    assert!(t3.contains("seg00000") && t3.contains("seg08999"), "the recall reply carries the whole body");
+    assert_eq!(t3.matches("seg03500").count(), 1, "once: the body is in the recall row only");
+    assert_eq!(t3.matches(&fold).count(), 1, "the fold is still the one row, not refolded");
+    assert_eq!(folded_id(r3), Some(fold_id), "no second fold: the recall row is not folded");
+
+    // the thoughts are markers, the same bytes in both requests
+    assert!(!t2.contains("PLAN-") && !t3.contains("PLAN-"), "thinking never rides in the clear");
+    assert_eq!(t2.matches("<thought id=").count(), 1, "pass 2 holds the first thought");
+    assert_eq!(t3.matches("<thought id=").count(), 2, "pass 3 holds both");
+    assert_eq!(r2[..], r3[..r2.len()], "request 2 is a prefix of request 3, byte for byte");
+}
