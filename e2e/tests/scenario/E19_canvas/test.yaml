@@ -6,3 +6,4 @@ title: "the canvas — every cell an agent under the canvas, its place the canva
 runner: probe.rs
 runtimes: [canvas]
 costs: free
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

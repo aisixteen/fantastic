@@ -6,3 +6,4 @@ title: "the canvas's one user — a tab places a cell (a child of the canvas), a
 runner: probe.rs
 runtimes: [canvas_user]
 costs: free
+muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

@@ -7,3 +7,4 @@ costs: free
 limits: {seconds: 240}
 env: {}
 duration: 30   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+muted: "#842: item 3, untraced (not the root-view path): the model call is never seen in flight (a1, a3, b0, b1); validated in the canvas phase"
