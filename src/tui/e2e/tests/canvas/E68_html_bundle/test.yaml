@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: html_bundle
 group: canvas
-title: "an html cell placed from the popup, edited through the host (update_agent renderer), bundled as a folder (base py_agent): the bundle is a popup tile, placed again it shows the body, and the edited cell keeps its own body"
+title: "an html cell placed from the popup, edited through the host (update_agent renderer): the frame redraws with the new renderer and the canvas gives it back"
 runner: probe.rs
 costs: free
 limits:

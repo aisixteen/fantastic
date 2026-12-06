@@ -213,7 +213,7 @@ Full-tier-only bundles (subprocess; excluded from the embedded slice):
 | crate                          | role |
 |--------------------------------|------|
 | `fantastic-exec-bridge`        | the process edge — a general-purpose command runner, bound by a regex allowlist (the callers' `can` lines decide who calls it); a terminal is a PTY job (flow control, UTF-8 incremental decode, image-paste); any caller the gate admits drives a job |
-| `fantastic-py-agent`           | the base a folder bundle (`bundles/<name>/bundle.yaml`, `base: py_agent`) extends — runs the folder's program per instance and reaches it only through its declared verbs |
+| `fantastic-py-agent`           | `py_agent.tools` — an agent whose own record (command, args, verbs, renderer, folder) names a program; it runs that program and reaches it only through the declared verbs |
 
 Internal / test crates:
 

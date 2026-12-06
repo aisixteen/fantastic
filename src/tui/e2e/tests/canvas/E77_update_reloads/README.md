@@ -1,8 +1,8 @@
 # E77 `update_reloads` — a frame's new renderer shows at once
 
 Owner 2026-10-13: a coding agent changed a panel and it kept its old body until the
-page was reloaded. On the thin client (canvas spec §1.5) a panel is an agent whose
-bundle has a `renderer`; the change is `update_agent {id, renderer}` and the
+page was reloaded. On the thin client (canvas spec §1.5) a panel is a `py_agent.tools` agent whose
+record has a `renderer`; the change is `update_agent {id, renderer}` and the
 canvas tells the page to `redraw` that frame.
 
 1. two py_agent panels `t1` and `s1` (`Rig::panel`, each its own program folder), each

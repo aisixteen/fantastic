@@ -192,7 +192,7 @@ json!({"type":"cancel","task_id":"7"}),        // a digit-looking STRING must no
 json!({"type":"cancel","task_id":7}),
 json!({"type":"persist_blob","agent_id":"brain","name":"notes.md","content":MD_FILE}),
 json!({"type":"persist_record","record":{"id":"cell_2","parent_id":"canvas","title":"a \"cell\"","tags":[],"x":0.5,"y":-0.0,"meta":{"k":null,"nested":{"a":[[1,2],[3,[4,[5]]]]}},"note":"yaml-ish: a: b\n- c\n# d\n"}}),
-json!({"type":"reload_bundle","name":"sha"}),
+json!({"type":"reflect","name":"sha"}),
 
 // ---- ai chat verbs ----
 json!({"type":"send","text":"Look at:\n```rust\nlet s = \"</call>\"; // {\"name\":\"stop\"}\n```\nand `<tool_call>` plus <|tool_call>x<tool_call|> and </parameter>","client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]

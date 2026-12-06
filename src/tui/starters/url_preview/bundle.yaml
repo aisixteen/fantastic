@@ -1,9 +1,0 @@
-base: py_agent
-sentence: A URL preview — its renderer frames one page (a dev server, a PDF, a dashboard) in an iframe; `open {url}` points it elsewhere.
-command: [python3, agent.py]
-verbs:
-  open: {doc: "Show `url` (http, https or file) in the preview. Returns {url}; emits {type: url, url}.", schema: {type: object, properties: {url: {type: string}}, required: [url], additionalProperties: false}}
-  url: {doc: "The URL the preview shows now: {url} (empty before one is opened).", schema: {type: object, properties: {}, additionalProperties: false}}
-record:
-  inherit_env: [PATH]
-  renderer: renderer.js

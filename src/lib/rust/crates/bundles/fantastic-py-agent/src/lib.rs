@@ -154,15 +154,6 @@ impl Spec {
     }
 }
 
-/// The instance's program spec, from its live record.
-fn spec_of(kernel: &Arc<Kernel>, id: &AgentId) -> Result<Spec, String> {
-    let meta = kernel
-        .resolve_target(id.as_str())
-        .map(|a| a.record().meta)
-        .unwrap_or_default();
-    Spec::of(&meta)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
     Starting,
@@ -444,7 +435,7 @@ impl PyAgentBundle {
         Value::Null
     }
 
-    async fn call(&self, _kernel: &Arc<Kernel>, id: &AgentId, payload: &Value) -> Value {
+    async fn call(&self, id: &AgentId, payload: &Value) -> Value {
         let run = run_of(id);
         let Some(run) = run.filter(|r| *r.phase.borrow() != Phase::Stopped) else {
             let why = run_of(id)
@@ -598,7 +589,7 @@ impl Handler for PyAgentBundle {
             verbs::Call::Reflect(_) => self.instance_reflect(kernel, agent_id),
             verbs::Call::Boot(_) => self.start(agent_id, kernel).await,
             verbs::Call::Shutdown(a) => {
-                                let why = format!("{}: {}", agent_id.as_str(), a.reason);
+                let why = format!("{}: {}", agent_id.as_str(), a.reason);
                 stop_by_id(agent_id, why);
                 Value::Null
             }
@@ -607,7 +598,6 @@ impl Handler for PyAgentBundle {
                 let mut inner = w.payload.rest;
                 inner.insert("type".to_string(), json!(w.payload.r#type));
                 self.call(
-                    kernel,
                     agent_id,
                     &json!({"type": "web_call", "payload": Value::Object(inner)}),
                 )
@@ -620,7 +610,7 @@ impl Handler for PyAgentBundle {
                 if let Value::Object(args) = c.args {
                     payload.extend(args);
                 }
-                self.call(kernel, agent_id, &Value::Object(payload)).await
+                self.call(agent_id, &Value::Object(payload)).await
             }
         };
         if reply.is_null() {

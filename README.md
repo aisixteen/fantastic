@@ -58,8 +58,9 @@ model to take it from there with `create_agent`, `send` and `docs`.
   and PTY terminals as kernel tasks), `web_ws` / `web_rest` (the browser and HTTP
   faces), `ws_bridge` / `relay_connector` (kernel to kernel), `mcp_client` (a
   remote MCP server's tools as verbs).
-- **Folder bundles**: drop `bundles/<name>/bundle.yaml` plus a program into
-  `.fantastic/` and it becomes a new kind of agent, hot-reloadable.
+- **Meta bundles**: `bundles/<name>/bundle.yaml` (a `base` plus the fields its
+  instances inherit) in `.fantastic/` is a new kind of agent, loaded at boot only.
+  Python code is a `py_agent.tools` agent: its own record holds the program.
 - **Kernel services**: a scheduler, credentials by reference (keys bound to one
   host; a send can mark payload fields `secret`, so records and events show them
   as `[secret]`), a persistent tree on
@@ -93,7 +94,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust; a single static binary; the browser page is a thin client with no kernel of its own; a contract corpus pins identical behaviour across the transports |
 | **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API, Anthropic, and Apple's on-device model — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
-| **Extensibility**: plugins, skill files, tools written in code | Folder bundles — a `bundle.yaml` plus a program becomes a new kind of agent, hot-reloaded, self-describing like every other |
+| **Extensibility**: plugins, skill files, tools written in code | Meta yaml bundles (loaded at boot) and `py_agent.tools` agents, whose record holds the program (command, args, verbs, renderer, folder) — self-describing like every other |
 
 ## Security posture
 
@@ -330,11 +331,11 @@ content (`html`, `gl`).
 
 ### Agents, bundles and keys
 
-- **Folder bundles**: `.fantastic/bundles/<name>/` holds `bundle.yaml` (its
-  verbs), its program and the `renderer` its record names (the ES module the
-  canvas mounts in the cell). A save restarts every instance, and a renderer edit
-  redraws every cell in place. An AI writes a bundle only when you ask for one;
-  otherwise it makes agents with `create_agent` from the bundles `reflect` lists.
+- **Python agents**: `create_agent {handler_module: py_agent.tools}` with the
+  settings on its own record: `command` (+ `args`), `verbs` (verb to doc), the
+  `renderer` (the ES module the canvas mounts in the cell) and the program's
+  `folder`. A renderer edit redraws every cell in place. An AI makes agents with
+  `create_agent` from the bundles `reflect` lists.
 - **Keys** live in the `credentials` agent, under a ref `<provider>/<host>` that
   is bound to that host. Storage is the human's choice: plain (one 0600 file) or
   secure (the keychain). Your home is `FANTASTIC_HOME`, or

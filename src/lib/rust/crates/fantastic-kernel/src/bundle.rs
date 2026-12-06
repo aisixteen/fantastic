@@ -515,7 +515,7 @@ pub struct BundleRegistry {
     by_handler: HashMap<String, Arc<dyn Bundle>>,
     unlisted: HashSet<String>,
     /// What `reflect bundles=all` lists for each meta bundle folder — a refused one
-    /// too, with its `error`. Loaded at boot only, hence the lock.
+    /// too, with its `error`. Filled at boot only (interior mutability behind `&self`).
     folder_rows: std::sync::RwLock<std::collections::BTreeMap<String, Value>>,
     /// EMBEDDED META BUNDLES: a product's own `bundle.yaml` texts, registered from
     /// its code ([`Self::register_meta_yaml`]) and held in RAM only — nothing is
@@ -577,8 +577,7 @@ impl BundleRegistry {
             })
     }
 
-    /// A folder that could not load: listed (with its `error`), never resolvable —
-    /// unless an earlier load stands.
+    /// A meta bundle folder that could not load: listed with its `error`, never resolvable.
     pub fn refuse_folder(&self, name: &str, row: Value) {
         self.folder_rows
             .write()
