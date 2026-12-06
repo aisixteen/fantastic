@@ -8,7 +8,7 @@
 //! | type | args | does | reply |
 //! |---|---|---|---|
 //! | `state` | — | read | `{canvas, display_name, cells, order, bg, skin, terminal_renderer}` |
-//! | `renderer` | `id` | the renderer of an agent under the canvas | `{id, source}` (`null`: name only) |
+//! | `renderer` | `id` | the renderer of an agent under the canvas, or of any agent the asking leg may `reflect` | `{id, source}` (`null`: name only) |
 //! | `move` | `id, x, y, w, h` | `update_agent {id, meta:{x,y,w,h}}` | the update's reply |
 //! | `lock` | `id, on` | `update_agent {id, delete_lock}` | the update's reply |
 //! | `hide` `show` `min` `max` `pin` `unpin` | `id` | the cell's flags | `{id, place}` |
@@ -109,9 +109,18 @@ fn child(host: &Host, me: &AgentId, ty: &str, id: &str) -> Result<(), Value> {
     }
 }
 
+/// `{id, source}`: the renderer of agent `id` (a py_agent's is a file: read off the async runtime).
+async fn renderer_reply(host: &Host, id: String, done: Done<Value>) {
+    let k = std::sync::Arc::clone(&host.kernel);
+    let name = id.clone();
+    let source = tokio::task::spawn_blocking(move || super::renderer_of(&k, &name)).await.ok().flatten();
+    done(json!({"id": id, "source": source})).await;
+}
+
 /// ANSWER ONE `web_call` of the canvas `me`.
 pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, done: Done<Value>) {
     // what the page's leg asks is the canvas's own work; any other asker stays itself
+    let orig = by;
     let by = &by.for_page();
     let ty = payload.r#type;
     let rest = payload.rest;
@@ -135,13 +144,19 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             if a.id == me.0 {
                 return done(refusal(BAD_ARG, "web_call renderer: the page draws the canvas itself; ask for an agent on it")).await;
             }
-            if !BackendBundle::below(host, me, &a.id) {
-                return done(refusal(NOT_FOUND, format!("web_call renderer: no agent {:?} under `{}`", a.id, me.0))).await;
+            // below the canvas: its own cell. Elsewhere (the sidebar's lists): served when the
+            // asking leg may `reflect` it, as the kernel's own grant check judges (its refusal is the answer)
+            if BackendBundle::below(host, me, &a.id) {
+                return renderer_reply(host, a.id, done).await;
             }
-            // a py_agent's renderer is a file: read off the async runtime
-            let (k, id) = (std::sync::Arc::clone(&host.kernel), a.id.clone());
-            let source = tokio::task::spawn_blocking(move || super::renderer_of(&k, &id)).await.ok().flatten();
-            done(json!({"id": a.id, "source": source})).await;
+            let (h, id) = (host.clone(), a.id.clone());
+            orig.asker(host, &a.id, json!({"type": "reflect"}), move |out| async move {
+                if out.result.get("error").is_some() {
+                    return done(out.result).await;
+                }
+                renderer_reply(&h, id, done).await;
+            })
+            .await;
         }
         "move" => {
             let a = take!(Move);
