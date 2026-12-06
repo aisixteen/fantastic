@@ -17,7 +17,9 @@ export type { BusListener, ChannelFactory, ChannelLike, ScopedBus } from "./bus.
 export { Ws, socketUrl } from "./ws.ts";
 export type { SocketFactory, SocketLike } from "./ws.ts";
 export { Renderers, blobLoader, measure } from "./renderers.ts";
-export type { AgentApi, Calls, Fit, FitOptions, GlFn, Loader, MountFn, MountOptions, PageApi, PageServices, RendererCtx, ServiceOptions, Unmount } from "./renderers.ts";
+export type { AgentApi, Calls, EmbedOptions, Fit, FitOptions, GlFn, Loader, MountFn, MountOptions, OpenFn, OpenTarget, PageApi, PageServices, RendererCtx, ServiceOptions, Unmount } from "./renderers.ts";
+export { agentUrl, openAgentPage, rendererHost } from "./agent_page.ts";
+export type { AgentPageOptions } from "./agent_page.ts";
 export { decodeFrame, encodeFrame, FrameError } from "./frame.ts";
 
 export interface Connection {
@@ -41,6 +43,6 @@ export function connect(canvasId: string, o: ConnectOptions = {}): Connection {
 }
 
 /** A renderer host on a connection: mount agents' renderers into frame bodies. */
-export function mountRenderer(c: Connection, services: PageServices, load?: Loader, placeOf?: RenderersOptions["placeOf"]): Renderers {
-  return new Renderers({ calls: c.ws, bus: c.bus, canvas: c.canvas, services, ...(load !== undefined ? { load } : {}), ...(placeOf !== undefined ? { placeOf } : {}) });
+export function mountRenderer(c: Connection, services: PageServices, load?: Loader, placeOf?: RenderersOptions["placeOf"], open?: RenderersOptions["open"]): Renderers {
+  return new Renderers({ calls: c.ws, bus: c.bus, canvas: c.canvas, services, ...(load !== undefined ? { load } : {}), ...(placeOf !== undefined ? { placeOf } : {}), ...(open !== undefined ? { open } : {}) });
 }

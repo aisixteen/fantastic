@@ -23,7 +23,13 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.page.gl(ctx, part)      a part in the page's ONE shared GL scene: `part` is a gl
 //                               source (text) or fn(THREE, scene, t, onFrame, cleanup);
 //                               a GL cell is a py_agent whose renderer runs its gl here
-//   ctx.page.mount(id, el)      ANOTHER agent's renderer into el (chat embed cards)
+//   ctx.page.mount(id, el, o?)  ANOTHER agent's renderer into el (chat embed cards, a host's
+//                               panes). `o.open` makes this frame the MOUNTER of it: the
+//                               opens of that renderer (and of what it mounts, when those
+//                               mount with no `open`) come to `o.open(target)`
+//   ctx.page.open(target)       ask to OPEN an agent (`id`) or a path (`{path}`): it goes to
+//                               the mounter that mounted this frame; with none, to the next
+//                               mounter up; with none, to the page host (`RenderersOptions.open`)
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
 //   ctx.page.skin               the current skin token block (CSS text)
@@ -67,8 +73,21 @@ export interface PageServices {
 /** A GL renderer part: `fn(THREE, scene, t, onFrame, cleanup)`. */
 export type GlFn = (three: unknown, scene: unknown, t: unknown, onFrame: (cb: (time: number) => void, opt?: { hz?: number }) => void, cleanup: Array<() => void>) => void;
 
+/** What a renderer asks to open: an agent's id, or a path. */
+export type OpenTarget = string | { path: string };
+
+/** Takes an open: a mounter's (`ctx.page.mount(id, el, {open})`) or the page host's. */
+export type OpenFn = (target: OpenTarget) => void;
+
+/** What a mounter says of the renderer it mounts. */
+export interface EmbedOptions {
+  /** the mounter takes the opens of the mounted renderer */
+  open?: OpenFn;
+}
+
 export interface PageApi extends PageServices {
-  mount(id: string, el: HTMLElement): Unmount;
+  mount(id: string, el: HTMLElement, o?: EmbedOptions): Unmount;
+  open(target: OpenTarget): void;
 }
 
 /** What `ctx.fit` measured (and asked the canvas for). */
@@ -118,6 +137,8 @@ export interface RenderersOptions {
   canvas: string;
   services: PageServices;
   load?: Loader;
+  /** the page host: takes an open no mounter took (absent: such an open throws) */
+  open?: OpenFn;
   /** where the canvas holds frame `id` now (its x/y): `ctx.fit` keeps it there. None
    *  (a page with no placement): `ctx.fit` measures and asks nothing. */
   placeOf?: (id: string) => { x: number; y: number } | null;
@@ -172,6 +193,9 @@ interface Mounted {
   seq: number;
   /** the agent is gone: unmounted because the canvas dropped it */
   gone: boolean;
+  /** the mount that made this one (an embed), and the mounter's `open`; none for a frame
+   *  the page itself mounted */
+  from: { frame: Mounted; open?: OpenFn } | null;
 }
 
 const NAME_CSS = `.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
@@ -195,10 +219,10 @@ export class Renderers {
     await this.mountAs(id, id, host, o);
   }
 
-  private async mountAs(key: string, agent: string, host: HTMLElement, o: MountOptions): Promise<void> {
+  private async mountAs(key: string, agent: string, host: HTMLElement, o: MountOptions, from: Mounted["from"] = null): Promise<void> {
     this.unmount(key);
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const m: Mounted = { key, agent, host, root, o, off: null, ears: new Set(), seq: 0, gone: false };
+    const m: Mounted = { key, agent, host, root, o, off: null, ears: new Set(), seq: 0, gone: false, from };
     this.mounted.set(key, m);
     await this.draw(key, m);
   }
@@ -312,9 +336,10 @@ export class Renderers {
       get skin() {
         return services.skin;
       },
+      open: (target) => this.open(m, target),
       // an embed ends with the frame that made it, even when its renderer forgets to
-      mount: (id, el) => {
-        const off = this.embed(id, el);
+      mount: (id, el, eo) => {
+        const off = this.embed(id, el, { frame: m, ...(eo?.open !== undefined ? { open: eo.open } : {}) });
         const ear = (): void => {
           m.ears.delete(ear);
           off();
@@ -335,10 +360,24 @@ export class Renderers {
     return { id: m.agent, root: m.root, body, reflect, fit, agent, bus: bus.scoped(m.agent), page };
   }
 
-  /** ANOTHER agent's renderer into `el` (an embed card): its own key, its own shadow root. */
-  embed(id: string, el: HTMLElement): Unmount {
+  /** ANOTHER agent's renderer into `el` (an embed card): its own key, its own shadow root.
+   *  `from` is the mount that makes it, and the mounter's `open` if it takes the opens. */
+  embed(id: string, el: HTMLElement, from: Mounted["from"] = null): Unmount {
     const key = `${id}#embed${++this.embeds}`;
-    void this.mountAs(key, id, el, { name: id });
+    void this.mountAs(key, id, el, { name: id }, from);
     return () => this.unmount(key);
+  }
+
+  /** `ctx.page.open` of frame `m`: the mounter that mounted it takes it; a mount with no
+   *  `open` passes it to the mounter above; past the last mounter, the page host. */
+  private open(m: Mounted, target: OpenTarget): void {
+    const ok = typeof target === "string" ? target !== "" : target !== null && typeof target === "object" && typeof target.path === "string" && target.path !== "";
+    if (!ok) throw new TypeError("ctx.page.open: an agent id, or {path}");
+    for (let link = m.from; link !== null; link = link.frame.from) {
+      if (link.open !== undefined) return link.open(target);
+    }
+    const host = this.o.open;
+    if (host === undefined) throw new Error(`ctx.page.open: no mounter took it, and this page host opens nothing`);
+    host(target);
   }
 }

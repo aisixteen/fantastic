@@ -226,6 +226,10 @@ agents:
           # the project's files: the line its file views (a file tree, a previewer) get from
           # it: read, list and watch
           files: {call: [list, read, watch_path, unwatch_path, watch]}
+          # the kernel tree, read only: held to hand it down to a team instantiated in this
+          # canvas (non-elevating: it grants only what it holds). The file lines above are the
+          # read-only set a team gets too.
+          "@root": {call: [reflect]}
         agents:
           # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage
