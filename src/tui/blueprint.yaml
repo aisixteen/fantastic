@@ -90,8 +90,6 @@ agents:
     # the cap chain for `get`: `credentials` is in its own tree as well
     can:
       credentials: {call: [get]}
-      # the cap of the main canvas's `spawn` loading a starter's bundle
-      "@root": {call: [reload_bundle]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -220,8 +218,6 @@ agents:
           prompt_file: {call: [read, watch]}
           # cap chain for the garage's key users
           credentials: {call: [get]}
-          # the canvas `spawn` of a starter loads its new bundle
-          "@root": {call: [reload_bundle]}
           # the person's questions and answers for its chats (`inquiry`, `inquiries`,
           # `answer_inquiry`: it holds them to hand them down)
           user: {call: [inquiry, inquiries, answer_inquiry]}

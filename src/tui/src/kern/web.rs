@@ -593,9 +593,8 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_loads_bundles_and_nothing_else_on_the_root() {
+    fn the_main_canvas_holds_nothing_on_the_root() {
         let k = blueprint_kernel();
-        assert!(may(&k, "canvas_root", "reload_bundle", ROOT));
         assert!(!may(&k, "canvas_root", "kernel_stop", ROOT));
     }
 

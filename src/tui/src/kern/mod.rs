@@ -11,7 +11,7 @@ pub mod orient;
 pub mod prompt;
 pub mod root_ai;
 pub mod backend;
-pub mod bundle_watch;
+pub mod starter;
 pub mod agents;
 pub mod host;
 pub mod kernels;

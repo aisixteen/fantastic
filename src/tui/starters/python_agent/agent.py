@@ -1,7 +1,6 @@
 """A starter python agent: its VERBS are the functions passed to fa.serve.
 
-Editing this file restarts the agent at once (the dev watcher reloads the bundle).
-Add a verb: write the function, add it to fa.serve AND to bundle.yaml `verbs` (the
+Add a verb: write the function, add it to fa.serve AND to the agent's record `verbs` (the
 two must match — the kernel refuses an agent whose hello differs).
 Its view is renderer.js: `ctx.agent.call({type: ...})` there is answered by the
 `web` handlers below (a web handler validates its own payload).

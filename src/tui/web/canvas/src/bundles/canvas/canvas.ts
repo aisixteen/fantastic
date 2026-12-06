@@ -869,7 +869,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const r = (await ws.call(CANVAS, { type: "presets" })) as Record<string, unknown> | null;
     if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
     return {
-      bundles: (r["bundles"] as Presets["bundles"]) ?? [],
       ...(r["executables"] !== null && typeof r["executables"] === "object" ? { coding: codingAgents(r["executables"] as Record<string, unknown>) } : {}),
     };
   };
@@ -880,7 +879,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       make({ type: "create", record: { ...TERMINAL_RECORD, display_name: p.name, allowed: [exactLine([p.path])] }, meta: placeAt(w, { w: 760, h: 480 }) }, [p.path]);
     else if (p.kind === "files") make({ type: "create", record: { ...fileRecord("dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, null);
     else if (p.kind === "bundle") make({ type: "spawn", bundle: p.starter, meta: placeAt(w, { w: 480, h: 360 }) }, null);
-    else if (p.kind === "instance") make({ type: "spawn", instance_of: p.bundle, meta: placeAt(w, { w: 480, h: 360 }) }, null);
     else if (p.kind === "mcp") {
       const url = prompt("The MCP server's endpoint")?.trim();
       if (url === undefined || url === "") return;

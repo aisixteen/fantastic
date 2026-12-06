@@ -91,7 +91,7 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
     let meta = rec.as_ref().map(|r| r.meta.clone()).unwrap_or_default();
     let hm = rec.as_ref().and_then(|r| r.handler_module.clone());
     // NO FILE IS READ HERE (this runs under the canvas's document lock): a record that
-    // names its `renderer` file (a folder bundle's) has one; any other asks its
+    // names its `renderer` file (a py_agent's, in its `folder`) has one; any other asks its
     // bundle, whose renderer is compiled in. The source itself is read only on
     // `web_call renderer`, off the runtime.
     let has_renderer = match meta.get("renderer") {
@@ -229,7 +229,7 @@ async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<St
             }
             let frame = replaced || changed.iter().any(|c| c == "display_name" || c == "delete_lock");
             // a renderer named anew, or a compiled one its record's fields changed (a
-            // folder bundle's renderer is a file: read off the async runtime, and never
+            // py_agent's renderer is a file: read off the async runtime, and never
             // under the state lock)
             let named = changed.iter().any(|c| c == "renderer");
             let check = !named && !changed.is_empty();

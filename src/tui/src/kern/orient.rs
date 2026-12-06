@@ -50,7 +50,7 @@ pub fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
          - `lock.yaml` — the pid of the kernel that holds this folder\n\
          - `cli/` — the local channel files\n\
          - `memory.db` — the kernel's memory\n\
-         - `bundles/` — bundles written here\n\
+         - `bundles/` — the meta bundles loaded at boot\n\
          - `web/` — the page's files\n\n\
          ## Files\n\
          - `prompt.md`: `{prompt}` (every AI's system block)\n\

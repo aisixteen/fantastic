@@ -94,24 +94,21 @@ pub struct Delete {
     pub id: String,
 }
 
-/// The default AI set-up and the project's own bundles. Returns {preferred, bundles:[{name, sentence}]}.
+/// The default AI set-up and the coding agents found on PATH. Returns {preferred, executables}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Presets {}
 
-/// Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a project bundle: `bundle` makes a NEW project bundle from that starter (only when the user asks for a bundle), `instance_of` one more instance of a project bundle. Returns {id, root, saved, handler_module, model}.
+/// Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a starter: `bundle` makes a NEW python agent (a `py_agent.tools` agent with its program folder) from that starter. Returns {id, root, saved, handler_module, model}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Spawn {
     /// The saved set-up to make the AI from; absent, the owner's default.
     #[schemars(length(min = 1))]
     pub saved: Option<String>,
-    /// A starter to make a NEW project bundle from.
+    /// A starter to make a NEW python agent from.
     #[schemars(length(min = 1))]
     pub bundle: Option<String>,
-    /// A project bundle to place one more instance of.
-    #[schemars(length(min = 1))]
-    pub instance_of: Option<String>,
     /// The caller's own fields for the backend root, copied unread; the agent's own structure (parent, id, handler) is set after it.
     #[serde(default)]
     #[schemars(schema_with = "stamp")]
