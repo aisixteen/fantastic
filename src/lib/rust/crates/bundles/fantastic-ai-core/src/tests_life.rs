@@ -253,7 +253,7 @@ async fn echo_chat(kernel: &Arc<Kernel>, chat: &str, prov: &str, model: &str) ->
     )
     .await;
     let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "ai_chat.tools",
-                            "id": chat, "provider_id": prov, "context_window": 32768});
+                            "id": chat, "provider_id": prov, "model": model, "context_window": 32768});
     for (k, v) in memory {
         create[k] = v;
     }

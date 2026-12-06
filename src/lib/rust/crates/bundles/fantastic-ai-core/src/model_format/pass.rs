@@ -127,8 +127,7 @@ struct Book {
 
 impl Pass {
     /// THE PASS OF `self_id`'S NEXT REQUEST, as a STEP (#795): its type from the model id
-    /// ([`super::model_id::model_of`], whose `models` ask is a call of its own;
-    /// [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
+    /// ([`super::model_id::model_of`], [`super::model_id::type_of`]), `rows` the history the pass read; `next` gets it.
     pub(crate) async fn begin<R, F, Fut>(
         provider: Arc<dyn Provider>,
         self_id: &AgentId,
@@ -143,12 +142,9 @@ impl Pass {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
-        let (st, me, m) = (Arc::clone(state), self_id.clone(), meta.clone());
-        super::model_id::model_of(kernel, &meta, state, rows, rec, move |rec, model| async move {
-            let pass = Self::with_model(provider, &me, &st, &m, model);
-            next(rec, pass).await;
-        })
-        .await;
+        let model = super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
+        let pass = Self::with_model(provider, self_id, state, &meta, model);
+        next(rec, pass).await;
     }
 
     /// TESTS: [`Self::begin`] driven to its end over the chat's history.
@@ -303,12 +299,12 @@ impl Pass {
         let attempts: Vec<bool> = shown.iter().map(|s| s.attempt).collect();
         // NO MODEL ID, NO DIALECT: the call form the model is taught follows its id, so a pass
         // that cannot name its model sends nothing (a quiet JSON form would change the system
-        // block once the model is known, and with it the whole cached prefix)
-        view.fault = match self.model.as_deref().filter(|m| !m.is_empty()) {
-            None => Some(super::map::PassFault::NoModel(
-                self.provider_id.clone().unwrap_or_else(|| "none".to_string()),
-            )),
-            Some(_) => refused
+        // block once the model is known, and with it the whole cached prefix). A chat with no
+        // provider is left to the provider's own refusal, which names the missing field.
+        let known = self.model.as_deref().is_some_and(|m| !m.is_empty());
+        view.fault = match (known, self.provider_id.as_ref()) {
+            (false, Some(p)) => Some(super::map::PassFault::NoModel(p.clone())),
+            _ => refused
                 .map(super::map::PassFault::Render)
                 .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed)),
         };

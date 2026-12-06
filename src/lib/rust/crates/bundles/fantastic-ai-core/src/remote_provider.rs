@@ -992,7 +992,7 @@ mod tests_remote_provider;
 /// made by the operator. Its `can` is one line, `{<provider>: {call: [complete, watch,
 /// capabilities]}}`: the provider's own lines (its key line among them) are never copied
 /// into the chat; the chat's other lines come from its bundle's defaults. The chat
-/// holds the conversation; the provider keeps answering `complete`. Returns the
+/// holds the conversation (running the provider's `model`, else its default); the provider keeps answering `complete`. Returns the
 /// chat's id. A provider's own tests drive a whole pass through it. Test support
 /// only (feature `test-support`): nothing shipped creates as the operator here.
 #[cfg(any(test, feature = "test-support"))]
@@ -1009,9 +1009,22 @@ pub async fn pair_chat(kernel: &Arc<Kernel>, provider: &AgentId) -> AgentId {
     let can = json!({provider.as_str(): {"call": ["complete", "watch", "capabilities"]}});
     let mut create = json!({"type": "create_agent", "parent_id": parent, "handler_module": crate::chat_bundle::HANDLER_MODULE,
                             "id": chat.as_str(), PROVIDER_FIELD: provider.as_str(), "can": can});
-    // a provider record that names a `model` (a test's): the chat runs it, as a user's choice
-    if let Some(m) = pm.get("model").filter(|m| m.as_str().is_some_and(|s| !s.is_empty())) {
-        create["model"] = m.clone();
+    // the chat names its model (a pass with none sends nothing): the provider record's own
+    // `model` (a test's), else the provider's default
+    let named = pm.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let model = match named {
+        Some(m) => Some(m),
+        None => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            default_model(provider, kernel, tx, |tx, d| async move {
+                let _ = tx.send(d);
+            })
+            .await;
+            rx.await.ok().flatten()
+        }
+    };
+    if let Some(m) = model {
+        create["model"] = json!(m);
     }
     for k in ["memory_store_id", "file_bridge_id", "context_window", "context_strategy", "caching"] {
         if let Some(v) = pm.get(k) {

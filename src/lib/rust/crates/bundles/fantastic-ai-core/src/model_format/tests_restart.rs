@@ -1185,9 +1185,8 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
 }
 
 // RS8
-/// A restart after a switch D -> H, three ways: the record's `model` names the qwen
-/// id; no record `model` and the provider's `models` answers it as `default`; no record
-/// `model` and no `models` answer (the newest row's `attributes.model`).
+/// A restart after a switch D -> H, two ways: the record's `model` names the qwen id; no
+/// record `model` (the newest row's `attributes.model`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_after_type_switch() {
     restart_as_qwen(
@@ -1195,13 +1194,6 @@ async fn restart_after_type_switch() {
         json!({"model": PLAIN}),
         json!({"model": QWEN}),
         "record",
-    )
-    .await;
-    restart_as_qwen(
-        "rs8_models",
-        json!({"provider_id": "prov"}),
-        json!({"provider_id": "prov"}),
-        "models",
     )
     .await;
     restart_as_qwen("rs8_row", json!({}), json!({}), "row").await;

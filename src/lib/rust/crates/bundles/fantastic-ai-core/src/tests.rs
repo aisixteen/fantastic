@@ -8073,7 +8073,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     )
     .await;
     let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "ai_chat.tools",
-                            "id": "chat1", "provider_id": "prov", "context_window": 32768});
+                            "id": "chat1", "provider_id": "prov", "model": "m-small", "context_window": 32768});
     for (k, v) in memory {
         create[k] = v;
     }
@@ -8092,14 +8092,10 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     assert_eq!(
         crate::tests::last_answer(&kernel, &AgentId::from("chat1")).await,
         "hello from m-small {\"name\":\"done\",\"arguments\":{}}",
-        "no model on the chat: the provider's default: {r}"
+        "the chat's own model: {r}"
     );
     let rec = kernel.resolve_target("chat1").unwrap().record();
-    assert!(
-        rec.meta.get("model").is_none(),
-        "the chat's record holds no provider field: {:?}",
-        rec.meta
-    );
+    assert_eq!(rec.meta.get("model"), Some(&json!("m-small")), "{:?}", rec.meta);
     let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("chat1"),
             json!({"type": "rows"}),
@@ -8200,7 +8196,7 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
     )
     .await;
     let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "ai_chat.tools",
-                            "id": "chat_grants", "provider_id": "prov", "context_window": 32768});
+                            "id": "chat_grants", "provider_id": "prov", "model": "m-call", "context_window": 32768});
     for (k, v) in memory {
         create[k] = v;
     }
@@ -8261,7 +8257,7 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
     .await;
     let memory = fantastic_ram_store::test_support::memory_meta(&kernel, "chat2", json!({"cli": {"call": ["*"]}, "boss": {"call": ["*"]}, "prov2": {"call": ["complete", "watch"]}})).await;
     let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "ai_chat.tools",
-                            "id": "chat2", "provider_id": "prov2", "context_window": 32768});
+                            "id": "chat2", "provider_id": "prov2", "model": "m-call", "context_window": 32768});
     for (k, v) in memory {
         create[k] = v;
     }

@@ -25,6 +25,19 @@ async fn pair_chat(
         fantastic_ram_store::test_support::MEMORY,
         serde_json::json!({"call": ["*"]}),
     );
+    // the chat runs the one model its provider serves (a record names none, and the engine's
+    // `models` names no default): a pass with no model id sends nothing
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![fantastic_kernel::Item::new(
+            fantastic_kernel::AgentId::from("kernel_state"),
+            serde_json::json!({"type": "update_agent", "id": chat.as_str(), "model": crate::MODEL}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("error").is_none(), "{r}");
     chat
 }
 

@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
 use super::cache::RenderCache;
-use super::model_id::{model_of_with, note_seen};
+use super::model_id::{model_of, note_seen};
 use super::texts as default;
 use super::tests_cache::{plain, run, type_of, Done, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
 use super::tests_trace::{
@@ -333,8 +333,8 @@ async fn unexpected_match_is_traced() {
 }
 
 // M13
-/// No model known (no record `model`, no reply naming one, no `models` default, no row):
-/// the pass runs as `default`.
+/// An unmapped model gets the `default` (JSON) form; no model at all is a NoModel fault
+/// naming the provider, never a quiet JSON default.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unknown_model_is_default() {
     let tmp = TempDir::new().unwrap();
@@ -348,14 +348,15 @@ async fn unknown_model_is_default() {
     .await;
     let state = crate::state::state_for(&a);
     let meta = crate::helpers::agent_meta(&a, &kernel);
-    let got = model_of_with(
-        &meta,
-        &state,
-        |_| None::<Option<String>>,
-        || None::<String>,
-    );
+    // no record `model`, no reply naming one, no row: none, and a pass with a provider
+    // fails with NoModel
+    let got = model_of(&meta, &state, || None::<String>);
     assert_eq!(got, None);
-    // the endpoint names no model either
+    let pass = super::pass::Pass::typed_for_test(Scripted::new("", vec![]), std::sync::Arc::clone(&state), DEFAULT, got.as_deref());
+    let view = pass.view(&super::tests_cache::conv(&[(1, "hello")], "go"), &Map::new());
+    assert_eq!(view.fault, Some(super::map::PassFault::NoModel("p".to_string())));
+    // a model no dialect maps: the `default` form
+    note_seen(&state, "some-unmapped-model");
     let p = Scripted::new("", vec![]);
     answered(&kernel, &a, &p, "m13_a").await;
     let rows = traces_of(&kernel, &a, "m13_a").await;
@@ -408,26 +409,23 @@ async fn provider_change_forgets_model() {
         m
     };
     let none = || None::<String>;
-    let _ = model_of_with(
+    let _ = model_of(
         &meta("p1"),
         &state,
-        |_| None::<Option<String>>,
         none,
     );
     note_seen(&state, QWEN);
-    let got = model_of_with(
+    let got = model_of(
         &meta("p1"),
         &state,
-        |_| None::<Option<String>>,
         none,
     );
     assert_eq!(got.as_deref(), Some(QWEN));
     assert_eq!(type_of(got.as_deref().unwrap()), "qwen3");
     // the record names another provider
-    let got = model_of_with(
+    let got = model_of(
         &meta("p2"),
         &state,
-        |_| None::<Option<String>>,
         none,
     );
     assert_eq!(got, None, "model_seen was the old provider's");
@@ -435,10 +433,9 @@ async fn provider_change_forgets_model() {
     assert_eq!(type_of(got.as_deref().unwrap_or("")), DEFAULT);
     // the new provider's first reply names its model
     note_seen(&state, "llama-3.1-8b-instruct");
-    let got = model_of_with(
+    let got = model_of(
         &meta("p2"),
         &state,
-        |_| None::<Option<String>>,
         none,
     );
     assert_eq!(got.as_deref(), Some("llama-3.1-8b-instruct"));
