@@ -258,18 +258,26 @@ async fn ended<R, F, Fut>(
     // resolution — so the next pass (and the next process) rebuilds the same bytes.
     // The fold rows this projection made go in the same append, before it (#766 RS5).
     // `projection.view_ids` below is read after it, so it names the minted ids.
-    let ids: Vec<Value> = sh
-        .out_body
-        .iter()
-        .filter_map(|m| {
+    //
+    // THE NOTICE IS A STORED ROW (#868, owner 2026-12-06): written in the same append, listed
+    // first in the view, so every later request carries it unchanged: the compaction shows
+    // in one request, and the rows after it extend that request byte for byte.
+    let notice_id = who.kernel.mint_id();
+    let mut notice_row = sh.notice.clone();
+    notice_row["kind"] = json!("compaction");
+    notice_row["id"] = json!(notice_id);
+    notice_row["ts"] = json!(crate::helpers::now_secs());
+    let ids: Vec<Value> = std::iter::once(json!({"id": notice_id, "res": "full"}))
+        .chain(sh.out_body.iter().filter_map(|m| {
             m.get("id")
                 .and_then(Value::as_i64)
                 .map(|id| json!({"id": id, "res": res_of(m)}))
-        })
+        }))
         .collect();
     let why = format!("projection: {}", sh.strat_name);
     let (me, k) = (who.self_id.clone(), Arc::clone(&who.kernel));
-    let folds = sh.proj.folds.clone();
+    let mut folds = sh.proj.folds.clone();
+    folds.push(notice_row);
     crate::steps::save_view(&me, &k, &folds, &ids, sh.budget, &why, (pass, who, sh, rec, next), move |(pass, who, sh, rec, next), minted| async move {
         match minted {
             Ok(minted) => {
@@ -316,7 +324,14 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         return Ok(Fitted::Unfired(messages));
     }
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
-    let body: Vec<Value> = messages.iter().skip(1).cloned().collect();
+    // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
+    // part of what a strategy keeps, drops or summarises
+    let body: Vec<Value> = messages
+        .iter()
+        .skip(1)
+        .filter(|m| !crate::model_format::map::shows(m, |p| matches!(p, crate::model_format::map::Piece::Notice { .. })))
+        .cloned()
+        .collect();
     if body.is_empty() {
         *state.projection.lock().expect("projection poisoned") = Some(json!({"fired": false}));
         return Ok(Fitted::Unfired(messages));

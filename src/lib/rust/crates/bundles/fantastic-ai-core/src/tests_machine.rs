@@ -530,7 +530,6 @@ async fn s12_a_live_system_prompt_edit_does_not_change_the_running_chat() {
 
 /// A compaction the window forces: its request is the one planned break.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "#868: the compacting request 3 shows `[context-notice] Your conversation exceeded the window..` (with the summary) as message 1 and drops `one`; request 4 breaks again: message 1 is `one` back, the notice is gone (it was shown in that one request only, not stored as a row)"]
 async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_each_other() {
     let rig = Rig::new("mc_compact", Some(8000), done_answer()).await;
     for t in ["one", "two", "three"] {
@@ -547,6 +546,10 @@ async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_ea
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
     // the compacting request (3) is the planned break; the next one extends it
     assert_eq!(at, vec![3], "{:#?}", breaks(&reqs));
+    // the notice is a stored row: the requests after the compacting one still carry it
+    for (k, r) in reqs.iter().enumerate().skip(3) {
+        assert!(text_of(&r[1]).starts_with("[context-notice]"), "request {k} message 1: {}", text_of(&r[1]));
+    }
 }
 
 // ─── PR2: the owner's example, end to end ───────────────────────────────────
