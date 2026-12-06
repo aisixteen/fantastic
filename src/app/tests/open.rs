@@ -28,7 +28,7 @@ fn web(v: Value) -> Map<String, Value> {
 
 #[test]
 fn the_web_record_names_the_main_canvas_url() {
-    let page = "/";
+    let page = "/canvas_page/file/index.html?canvas=canvas_root";
     assert_eq!(
         canvas_url(&web(json!({"port": 8123}))),
         Ok((format!("http://127.0.0.1:8123{page}"), 8123)),
@@ -73,7 +73,7 @@ fn the_run_file_is_in_the_state_folder_and_reads_back() {
         "{}",
         file.display()
     );
-    let url = "http://127.0.0.1:8123/canvas_root/";
+    let url = "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root";
     let run = CanvasRun::parse(&run_text(4242, 8123, url)).expect("a run file");
     assert_eq!(
         (run.pid, run.port, run.canvas.url.as_str()),
@@ -85,9 +85,9 @@ fn the_run_file_is_in_the_state_folder_and_reads_back() {
 #[test]
 fn a_url_argument_opens_as_is() {
     for url in [
-        "http://127.0.0.1:8200/canvas_second/",
+        "http://127.0.0.1:8200/canvas_page/file/index.html?canvas=canvas_second",
         "http://localhost:8200/",
-        "http://[::1]:8200/canvas_root/",
+        "http://[::1]:8200/canvas_page/file/index.html",
     ] {
         assert_eq!(url_target(url), Ok(url.to_string()));
     }

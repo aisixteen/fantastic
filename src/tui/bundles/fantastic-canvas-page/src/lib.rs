@@ -43,9 +43,9 @@ pub const HANDLER_MODULE: &str = "canvas_page.tools";
 pub static CANVAS_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/canvas.zip"));
 
 /// The mount page: the bundle inlines three, xterm and its stylesheet, so one
-/// script tag is the whole page. Absolute, so it loads under the page's
-/// `/<canvas id>/` URL.
-pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title></head>\n<body><script type=\"module\" src=\"/canvas_page/file/bundle.min.js\"></script></body></html>\n";
+/// script tag is the whole page. Relative, so it loads under whatever id the
+/// agent was given.
+pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title></head>\n<body><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
 
 /// Every served file, inflated once: the zip's entries plus `index.html`.
 fn files() -> &'static BTreeMap<String, Vec<u8>> {

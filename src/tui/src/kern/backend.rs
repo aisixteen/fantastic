@@ -495,6 +495,14 @@ impl BackendBundle {
         meta: Option<Map<String, Value>>,
         done: Done<Value>,
     ) {
+        // BUNDLES ARE MERGED BY THE OWNER (rule 12): the bundle is loaded by the asker's
+        // own `reload_bundle` on the root, so an asker that may not load one is refused
+        // before any file is written
+        if let Some(asker) = fantastic_kernel::current_origin() {
+            if !host.kernel.may_call(&asker, "reload_bundle", &AgentId::from(host.root.as_str())) {
+                return done(fantastic_kernel::unknown_agent(&host.root)).await;
+            }
+        }
         let state = match host.kernel.state_dir() {
             Ok(p) => p,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: the state folder: {e}"))).await,
@@ -512,7 +520,10 @@ impl BackendBundle {
             &name,
             cps::done(move |()| async move {
                 let (h2, by3, me2, name3) = (h.clone(), by2.clone(), me.clone(), name2.clone());
-                {
+                to_kernel(&h, &by2, json!({"type": "reload_bundle", "name": name2}), move |r| async move {
+                    if let Some(e) = r.get("error").and_then(Value::as_str) {
+                        return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: loading the bundle `{name3}`: {e}"))).await;
+                    }
                     let id = format!("{name3}_1");
                     let mut spec = stamp;
                     for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me2.0)), ("id", json!(id)), ("handler_module", json!(name3))] {
@@ -544,7 +555,8 @@ impl BackendBundle {
                         .await;
                     })
                     .await;
-                }
+                })
+                .await;
             }),
         )
         .await;

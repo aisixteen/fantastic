@@ -256,7 +256,7 @@ pub struct Rig {
     pub example: Option<PathBuf>,
     host: Option<Proc>,
     warm: Option<Chrome>,
-    /// The main canvas's page: `http://127.0.0.1:<port>/`.
+    /// The main canvas's page: `http://127.0.0.1:<port>/canvas_page/file/index.html?canvas=canvas_root`.
     pub url: String,
     /// The port the host serves on.
     pub port: u16,
@@ -520,14 +520,10 @@ impl Rig {
         self.start().await
     }
 
-    /// The page of canvas `canvas` (one canvas per tab, opened by URL): the main canvas
-    /// at `/`, any other at `/<id>/`.
+    /// The page of canvas `canvas` (one canvas per tab, opened by URL).
     #[must_use]
     pub fn url_of(&self, canvas: &str) -> String {
-        if canvas == CANVAS {
-            return format!("http://127.0.0.1:{}/", self.port);
-        }
-        format!("http://127.0.0.1:{}/{canvas}/", self.port)
+        format!("http://127.0.0.1:{}/canvas_page/file/index.html?canvas={canvas}", self.port)
     }
 
     /// The state folder (`<proj>/.fantastic`): the operator's channel and the records.
@@ -1363,8 +1359,8 @@ mod tests {
         let d = scratch("url");
         let mut rig = Rig::new(&d, false).unwrap();
         rig.port = 4321;
-        assert_eq!(rig.url_of(CANVAS), "http://127.0.0.1:4321/");
-        assert!(rig.url_of("canvas_second").ends_with("/canvas_second/"));
+        assert_eq!(rig.url_of(CANVAS), "http://127.0.0.1:4321/canvas_page/file/index.html?canvas=canvas_root");
+        assert!(rig.url_of("canvas_second").ends_with("?canvas=canvas_second"));
         let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);
     }

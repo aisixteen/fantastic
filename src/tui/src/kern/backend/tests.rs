@@ -446,7 +446,7 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
     // a canvas on a canvas: its own renderer, a link that opens it in its own page
     make(&h, MAIN, "inner", HANDLER_MODULE, json!({})).await;
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "inner"})).await;
-    assert!(r["source"].as_str().is_some_and(|s| s.contains("\"/\" + encodeURIComponent(ctx.id)")), "{r}");
+    assert!(r["source"].as_str().is_some_and(|s| s.contains("index.html?canvas=")), "{r}");
     let r = web(&h, MAIN, json!({"type": "renderer", "id": MAIN})).await;
     assert_eq!(r["reason"], "bad_arg", "the page draws the canvas itself: {r}");
     let r = web(&h, MAIN, json!({"type": "renderer", "id": OTHER})).await;

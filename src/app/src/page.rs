@@ -36,7 +36,7 @@ mod tests {
         allowed(
             &url(u),
             &[url(
-                "http://127.0.0.1:8200/",
+                "http://127.0.0.1:8200/canvas_page/file/index.html?canvas=canvas_root",
             )],
         )
     }
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn an_opened_canvas_origin_is_admitted() {
         assert!(ok(
-            "http://127.0.0.1:8200/canvas_second/"
+            "http://127.0.0.1:8200/canvas_page/file/index.html?canvas=canvas_second"
         ));
         assert!(ok("http://127.0.0.1:8200/"));
         let two = [url("http://127.0.0.1:8200/"), url("http://localhost:8201/")];

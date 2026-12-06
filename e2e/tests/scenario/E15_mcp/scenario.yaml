@@ -47,14 +47,13 @@ runs:
       - call: tools/list
         expect:
           tool_names: [reflect, send]
-      # the zero-arg reflect names the root; of its verbs the leg sees the CRUD its
-      # create line on `canvas_root` lets it send there
+      # the zero-arg reflect names the root: the leg holds no line on it (its one line
+      # is `create` on `canvas_root`), so it gets the kernel's unknown answer
       - tool: reflect
         args: {}
         expect:
-          is_error: false
-          body_has_keys: [id, handler_module]
-          body_verbs: [create_agent, delete_agent, update_agent]
+          is_error: true
+          body_unknown: kernel
       # the leg sees only the canvas (its one line is `create` on `canvas_root`): the system
       # `files` is an agent it holds nothing on, so every act on it is the kernel's unknown
       # answer (`unknown_agent`, "no agent 'files'"), the same as for an id that does not exist

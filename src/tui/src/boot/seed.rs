@@ -329,7 +329,7 @@ mod tests {
             ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
             ("kernels", Some("sidebar"), none.clone()),
             ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-            (USER, None, json!({"credentials": {"call": ["get"]}})),
+            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reload_bundle"]}})),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -366,6 +366,7 @@ mod tests {
                     "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
+                    ROOT_ID: {"call": ["reload_bundle"]},
                     "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
                     "home": {"call": ["load_tree"]},
                     "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
@@ -460,7 +461,7 @@ mod tests {
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
         // the key line
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}}));
+        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reload_bundle"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

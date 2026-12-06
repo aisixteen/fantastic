@@ -9,7 +9,7 @@ export function mount(ctx) {
   name.textContent = ctx.id;
   const open = document.createElement("a");
   open.className = "open";
-  open.href = "/" + encodeURIComponent(ctx.id) + "/";
+  open.href = "index.html?canvas=" + encodeURIComponent(ctx.id);
   open.textContent = "open";
   box.append(name, open);
   ctx.body.append(box);
