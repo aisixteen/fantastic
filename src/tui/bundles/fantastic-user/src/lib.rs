@@ -4,15 +4,10 @@
 //! space and the system helpers.
 //!
 //! Its verbs are declared in [`verbs`] (`reflect` renders them), its record in
-//! [`record`]: `around` (the cells of a page view near a point, from the page records,
-//! shown to the shell only while page lines are parked), `path` (the human's programs, scanned at
-//! boot), `export_subtree` / `import_subtree` (a subtree as a blueprint folder and back,
-//! `export.rs` / `import.rs`), and the person's inquiries (the kernel's `inquiry` module). A
-//! page loader serves record verbs inside its caller's subtree; the canvas's loader sits
-//! under `user`.
+//! [`record`]: `around` (the cells of a canvas near a point: its children, placed where
+//! the canvas's state says), `path` (the human's programs, scanned at boot),
+//! and the person's inquiries (the kernel's `inquiry` module).
 
-pub mod export;
-pub mod import;
 pub mod path;
 pub mod record;
 mod sys;
@@ -30,42 +25,7 @@ pub const HANDLER_MODULE: &str = "user.tools";
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The one human, as an agent: the parent of the user space and the system helpers. It holds the questions agents ask the person, answers a page's `around` queries, and keeps the human's program list.";
-
-/// A view's children that are not cells: its background (drawn behind them),
-/// its layouts, a double click's selector, the backgrounds agent.
-const NOT_CELLS: [&str; 4] = [
-    "background.ts",
-    "layout.ts",
-    "selector.ts",
-    "backgrounds.ts",
-];
-
-/// The layout `around` reads rects from: the view's free 2D canvas.
-const AROUND_LAYOUT: &str = "layout_canvas";
-
-/// The page's root view: `around`'s default.
-pub const ROOT_VIEW: &str = "view_root";
-
-/// A cell's kind, as `place` names it, from its handler.
-fn kind_of(hm: &str) -> &str {
-    match hm {
-        "html_agent.ts" => "html",
-        "gl_agent.ts" => "gl",
-        "terminal_view.ts" => "terminal",
-        "ai_view.ts" => "chat",
-        "view.ts" => "view",
-        "setup_view.ts" => "setup",
-        "stream_view.ts" => "stream",
-        "reflect_view.ts" => "reflect",
-        // sidebar_view.ts is the cell's name before the file tree (#106): saved layouts still hold it, and it opens as the tree
-        "sidebar_view.ts" => "sidebar",
-        "files_view.ts" => "files",
-        "preview_view.ts" => "preview",
-        "canvases_view.ts" => "canvases",
-        other => other,
-    }
-}
+const MAN: &str = "The one human, as an agent: the parent of the user space and the system helpers. It holds the questions agents ask the person, answers `around` (the cells of a canvas near a point), and keeps the human's program list.";
 
 fn refuse(reason: &str, msg: impl Into<String>) -> Value {
     json!({"error": msg.into(), "reason": reason})
@@ -79,127 +39,83 @@ pub struct UserBundle {
 }
 
 impl UserBundle {
-    fn page_loader(kernel: &Kernel, gw: &AgentId) -> Option<String> {
-        kernel.resolve_target(gw.as_str()).and_then(|a| {
-            a
-                .record()
-                .meta
-                .get("page_loader")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
-    }
-
-    /// A canvas node's page loader: its `kernel_state` child.
-    fn loader_of(kernel: &Kernel, canvas: &str) -> Option<String> {
-        kernel.agent_ids().into_iter().filter_map(|aid| kernel.resolve_target(aid.as_str()))
-            .find(|a| {
-                let r = a.record();
-                r.parent_id.as_deref() == Some(canvas)
-                    && r.handler_module.as_deref() == Some("kernel_state.tools")
-            })
+    /// The main canvas: the child of `me` whose record says `main: true`.
+    fn main_canvas(kernel: &Kernel, me: &AgentId) -> Option<String> {
+        kernel
+            .agent_ids()
+            .into_iter()
+            .filter_map(|aid| kernel.resolve_target(aid.as_str()))
+            .find(|a| a.parent_id.as_ref() == Some(me) && a.record().meta.get("main") == Some(&Value::Bool(true)))
             .map(|a| a.id.0.clone())
     }
 
-    /// `around {view?, x, y, radius}` from the page records: the loader's `load_tree`
-    /// is a call (#795), so the verb defers and its settle answers.
+    /// `around {canvas?, x, y, radius}`: the canvas's own `web_call {type: "state"}` (its
+    /// children and where each is placed) is a call (#795), so the verb defers and its
+    /// settle answers. `user` asks it as itself: every canvas is under it.
     async fn around(me: &AgentId, a: verbs::Around, kernel: &Arc<Kernel>) -> Value {
-        let loader = match a.canvas.as_deref() {
-            Some(c) => match Self::loader_of(kernel, c) {
-                Some(l) => l,
-                None => {
-                    return refuse(
-                        "not_found",
-                        format!("user.around: no canvas {c:?} (a canvas node with a page loader)"),
-                    )
-                }
-            },
-            None => match Self::page_loader(kernel, me) {
-                Some(l) => l,
-                None => {
-                    return refuse("not_found", "user.around: this record names no page_loader")
-                }
+        let canvas = match a.canvas.clone() {
+            Some(c) => c,
+            None => match Self::main_canvas(kernel, me) {
+                Some(c) => c,
+                None => return refuse("not_found", "user.around: no main canvas (a child of `user` with `main: true`)"),
             },
         };
-        // page lines are parked with the peers (grant model v9, Q5): only the
-        // shell (no agent origin) sees page agents; any agent caller sees none
-        let shell = fantastic_kernel::current_origin().is_none();
         let d = match kernel.defer() {
             Ok(d) => d,
             Err(refused) => return refused,
         };
         let k = Arc::clone(kernel);
         // one item, sent from inside this handler: its sender is `user`
-        let item = Item::new(AgentId::from(loader.as_str()), json!({"type": "load_tree"}));
+        let item = Item::new(AgentId::from(canvas.as_str()), json!({"type": "web_call", "payload": {"type": "state"}}));
         kernel
             .call_then(item, move |o| async move {
-                let tree = match o.status {
+                let state = match o.status {
                     Status::TimedOut if o.result.is_null() => refuse("timed_out", "user: timeout"),
                     _ => o.result,
                 };
-                let recs = tree.get("records").and_then(Value::as_array).cloned().unwrap_or_default();
-                let reply = Self::members(a, &recs, shell);
+                let reply = if state.get("error").is_some() {
+                    state
+                } else {
+                    Self::members(&canvas, &a, &state)
+                };
                 k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
             })
             .await;
         Value::Null
     }
 
-    /// The cells of `a.view` within `a.radius` of the point, nearest first, from the
-    /// page records `recs`; `shell`: the caller is the shell, which alone sees them.
-    fn members(a: verbs::Around, recs: &[Value], shell: bool) -> Value {
+    /// The cells of `canvas` within `a.radius` of the point, nearest first, from its
+    /// `state` reply: `{id, display_name, handler_module, place}`.
+    fn members(canvas: &str, a: &verbs::Around, state: &Value) -> Value {
         let (x, y, radius) = (a.x, a.y, a.radius);
-        let view = a.view;
-        if !recs
-            .iter()
-            .any(|r| r.get("id").and_then(Value::as_str) == Some(view.as_str()))
-        {
-            return refuse("not_found", format!("user.around: no view {view:?} here"));
-        }
-        // a cell's rect is not on its record but in the view's layout
-        // (`layout_canvas`, `rects: {<cell id>: {x, y, width, height}}`)
-        let rects = recs
-            .iter()
-            .find(|r| {
-                r.get("id").and_then(Value::as_str) == Some(AROUND_LAYOUT)
-                    && r.get("parent_id").and_then(Value::as_str) == Some(view.as_str())
-            })
-            .and_then(|r| r.get("rects").and_then(Value::as_object).cloned())
-            .unwrap_or_default();
-        let mut members: Vec<(f64, Value)> = recs
-            .iter()
-            .filter(|r| r.get("parent_id").and_then(Value::as_str) == Some(view.as_str()))
-            .filter(|r| !r.get("handler_module").and_then(Value::as_str).is_some_and(|m| NOT_CELLS.contains(&m)))
-            .filter_map(|r| {
-                let id = r.get("id").and_then(Value::as_str)?;
-                let rect = rects.get(id)?;
-                let n = |k: &str| rect.get(k).and_then(Value::as_f64);
-                let (rx, ry, w, h) = (n("x")?, n("y")?, n("width")?, n("height")?);
-                if !shell {
-                    return None;
-                }
+        let mut members: Vec<(f64, Value)> = state
+            .get("cells")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                let place = c.get("place")?;
+                let n = |k: &str| place.get(k).and_then(Value::as_f64);
+                let (rx, ry, w, h) = (n("x")?, n("y")?, n("w")?, n("h")?);
                 // to the rect's nearest edge; 0 inside
                 let dx = (rx - x).max(0.0).max(x - (rx + w));
                 let dy = (ry - y).max(0.0).max(y - (ry + h));
                 let d = (dx * dx + dy * dy).sqrt();
                 (d <= radius).then(|| {
-                    let hm = r.get("handler_module").and_then(Value::as_str).unwrap_or("");
-                    let mut m = json!({
-                        "id": id,
-                        "kind": kind_of(hm),
-                        "title": r.get("display_name").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(id),
-                        "rect": {"x": rx, "y": ry, "w": w, "h": h},
-                        "distance": (d * 10.0).round() / 10.0,
-                    });
-                    if let Some(b) = r.get("backend_id").and_then(Value::as_str) {
-                        m["backend_id"] = json!(b);
-                    }
-                    (d, m)
+                    (
+                        d,
+                        json!({
+                            "id": c.get("id"),
+                            "display_name": c.get("display_name"),
+                            "handler_module": c.get("handler_module"),
+                            "place": place,
+                        }),
+                    )
                 })
             })
             .collect();
         members.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        json!({"view": view, "members": members.into_iter().map(|(_, m)| m).collect::<Vec<_>>()})
+        json!({"canvas": canvas, "members": members.into_iter().map(|(_, m)| m).collect::<Vec<_>>()})
     }
 
     /// `path {rescan?}` — the scan, made once (at boot) and kept.
@@ -265,20 +181,6 @@ impl Handler for UserBundle {
             verbs::Call::Reflect(_) => self.reflect(agent_id, kernel),
             verbs::Call::Path(a) => self.path(&a).await,
             verbs::Call::Around(a) => Self::around(agent_id, a, kernel).await,
-            // A SUBTREE AS A BLUEPRINT, outside references as ports (`export.rs`)
-            verbs::Call::ExportSubtree(a) => {
-                fantastic_core::export::export_subtree(
-                    kernel,
-                    &a.agent_id,
-                    &a.path,
-                    "user.export_subtree",
-                )
-                .await
-            }
-            // A BLUEPRINT AS A LIVE SUBTREE: fresh ids, ports bound, approved (`import.rs`)
-            verbs::Call::ImportSubtree(a) => {
-                import::import_subtree(kernel, a).await
-            }
             // THE PERSON'S INQUIRIES: held, listed, answered (the kernel's `inquiry` module)
             verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,
             verbs::Call::Inquiries(a) => fantastic_kernel::inquiry::list(agent_id, &a, kernel),

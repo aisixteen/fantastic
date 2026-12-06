@@ -18,7 +18,8 @@ use crate::sys::{self, NetworkOs};
 
 pub const HANDLER_MODULE: &str = "network.tools";
 pub const ID: &str = "network";
-pub const VIEW: &str = include_str!("views/network.html");
+/// The agent's renderer (an ES module, `export function mount(ctx)`: canvas spec §1.5).
+pub const RENDERER: &str = include_str!("renderers/network.js");
 
 /// What the agent's view may call.
 pub const VERBS: [&str; 9] = [
@@ -215,6 +216,7 @@ impl Bundle for NetworkBundle {
             "forget": "args: uuid (a saved connection). Deletes it. Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.",
             "set_wireless": "args: enabled (bool). Turns the Wi-Fi radio on or off. Refused: bad_arg, unsupported (the hardware switch is off), unavailable, denied, failed. Returns the state.",
             "boot": "Kernel lifecycle — starts the agent's loop (reads NetworkManager, follows its signals). Returns {running}.",
+            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
         })
     }
 
@@ -232,6 +234,23 @@ impl Bundle for NetworkBundle {
     ) -> Result<Reply, BundleError> {
         let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
         let reply = match verb {
+            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
+            // the agent itself (so the ledger names the verb); anything else is refused
+            "web_call" => {
+                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
+                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
+                if ty != "boot" && VERBS.contains(&ty) {
+                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
+                    kernel.send(vec![item]).await.remove(0).result
+                } else {
+                    let mut r = fantastic_kernel::refusal(
+                        fantastic_kernel::refusal::UNHANDLED,
+                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
+                    );
+                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
+                    r
+                }
+            }
             "boot" => self.boot(agent_id, kernel).await,
             "state" => self.state(agent_id).await,
             "reflect" => {

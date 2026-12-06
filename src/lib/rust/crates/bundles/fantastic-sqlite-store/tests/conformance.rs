@@ -365,7 +365,7 @@ async fn s_unknown_type_is_coded_unhandled_with_the_raw_verb(t: &mut T) {
     let verbs = if t.h == SQL {
         "boot, append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, query, reflect"
     } else {
-        "append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, reflect"
+        "append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, web_call, reflect"
     };
     for (verb, shown) in [("frob", "'frob'"), ("it's", "\\\"it's\\\"")] {
         let want = format!(
@@ -525,7 +525,7 @@ async fn reflect_names_the_same_verbs_and_says_durable() {
         // the verbs it answers: rendered from the declarations, in declaration order
         let d = fantastic_kernel::test_support::send_settled(&t.k, vec![Item::new(AgentId::from("mem"), json!({"type": "reflect", "tier": "oneliners"}))]).await.remove(0).result;
         let verbs: Vec<&String> = d["verbs"].as_object().unwrap().keys().collect();
-        let mut want = vec!["append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "reflect"];
+        let mut want = vec!["append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "web_call", "reflect"];
         if h == SQL {
             want = vec!["boot", "append", "read", "search", "prune", "inject", "dump", "put_bytes", "get_bytes", "copy", "query", "reflect"];
         }
@@ -534,10 +534,11 @@ async fn reflect_names_the_same_verbs_and_says_durable() {
 }
 
 /// Every verb but `boot` (which opens the file) and `query` (this store's own) is declared once, in ram_store:
-/// the same names in the same order, the same argument schemas.
+/// the same names in the same order, the same argument schemas. ram_store's `web_call` is its own renderer's
+/// (sqlite_store's renderer asks no web method), so it is not compared.
 #[test]
 fn verbs_match_ram_store() {
-    let ram = fantastic_ram_store::verbs::VERBS;
+    let ram: Vec<_> = fantastic_ram_store::verbs::VERBS.iter().filter(|v| v.name != "web_call").collect();
     let sql: Vec<_> = fantastic_sqlite_store::verbs::VERBS
         .iter()
         .filter(|v| v.name != "boot" && v.name != "query")

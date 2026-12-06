@@ -3,9 +3,10 @@
 # stylesheet and its script inlined. It opens from file://, deploys as a static
 # site anywhere, and is what an html agent can hold.
 #
-# The script is bundled by the library's packer (src/lib/ts/scripts/pack.sh:
-# the vendored, sha256-pinned esbuild — NO npm, NO node); this script then
-# inlines it and the css into the page template.
+# The script is bundled by the canvas's packer
+# (src/tui/web/canvas/scripts/esbuild_pack.sh: the vendored, sha256-pinned
+# esbuild — NO npm, NO node); this script then inlines it and the css into the
+# page template.
 #
 #   sh scripts/pack.sh            # → dist/index.html  (PACK_PROFILE=debug: unminified)
 set -eu
@@ -14,7 +15,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$APP"
 
-sh ../../../lib/ts/scripts/pack.sh src/main.ts dist/demo.zip >/dev/null
+sh ../../web/canvas/scripts/esbuild_pack.sh dist/demo.zip src/main.ts=bundle.min.js >/dev/null
 BUNDLE="dist/pack/bundle.min.js"
 [ -s "$BUNDLE" ] || { echo "pack.sh: no bundle at $BUNDLE" >&2; exit 1; }
 

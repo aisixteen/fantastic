@@ -21,7 +21,7 @@
 //! (`ai_chat.tools`) on an `anthropic_backend` provider and the Anthropic mock (the key is a mock
 //! key in the creds store's env backend; only that provider holds a `get` line on `creds`).
 //!
-//! A test-only folder bundle `bigdoc` (written at runtime, as E117) supplies one verb doc over
+//! A test-only `py_agent` `bigdoc_1` (its program written at runtime) supplies one verb doc over
 //! 64,000 chars, read by `reflect bigdoc_1 part=docs tier=detailed` on an instance (no stock docs
 //! reply is that large). A `reflect` reply never folds (history_view.rs `block_folds`: whole
 //! state, superseded instead): it stays whole in every later request, while the read reply and
@@ -65,18 +65,19 @@ fn doc(docword: &str) -> String {
     format!("args: none ({docword}). Returns the survey.\n\n{body}")
 }
 
-fn write_bundle(repo: &Path, work: &Path, docword: &str) -> Result<()> {
-    let folder = work.join(".fantastic/bundles").join(BUNDLE);
+/// The big-doc program's files in `work/bigdoc`, and the py_agent settings that run them
+/// (`command`, `verbs`, `folder`): they go on the agent's own record.
+fn write_program(repo: &Path, work: &Path, docword: &str) -> Result<Value> {
+    let folder = work.join(BUNDLE);
     std::fs::create_dir_all(&folder)?;
     std::fs::copy(repo.join(HELPER), folder.join("fantastic_agent.py"))?;
     std::fs::write(
         folder.join("agent.py"),
         "import fantastic_agent as fa\n\ndef survey(p):\n    return {'ok': True}\n\nfa.serve({'survey': survey})\n",
     )?;
-    let y = json!({"base": "py_agent", "sentence": "The big-doc test agent.", "command": [fantastic_e2e::kernel_fx::pyexec::python()?, "agent.py"],
-                   "verbs": {VERB: {"doc": doc(docword), "schema": {"type": "object", "properties": {}}}}});
-    std::fs::write(folder.join("bundle.yaml"), serde_yaml::to_string(&y)?)?;
-    Ok(())
+    Ok(json!({"command": fantastic_e2e::kernel_fx::pyexec::python()?, "args": ["agent.py"],
+              "verbs": {VERB: {"doc": doc(docword), "schema": {"type": "object", "properties": {}}}},
+              "folder": folder.display().to_string()}))
 }
 
 // ── wire readers: one per plug ────────────────────────────────────────────────
@@ -171,14 +172,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         text.push_str(&format!("{head}{}\n", "x".repeat(800 - head.chars().count())));
     }
     std::fs::write(work.join("files/big.txt"), text)?;
-    write_bundle(&ctx.repo, &work, &docword)?;
+    let program = write_program(&ctx.repo, &work, &docword)?;
     let key = format!("mock-e2e-{}", fantastic_e2e::ws::token("k"));
     std::env::set_var(KEY_VAR, &key); // the creds store reads it at boot (env backend)
     let mut hk = HostKernel::boot(&spec, &work).await?;
     let m_a = Mock::vllm(MODEL).await?;
     let m_b = Mock::anthropic(MODEL).await?; // the marked chat: the anthropic wire shows cache_control
     let mut c = Checks::new();
-    let out = steps(&hk, &m_a, &m_b, &mut c, &needle, &key).await;
+    let out = steps(&hk, &m_a, &m_b, &mut c, &needle, &key, &program).await;
     hk.close().await;
     m_a.stop();
     m_b.stop();
@@ -189,7 +190,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(c.outcome(&ctx.runtime))
 }
 
-async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: &str, key: &str) -> Result<Option<&'static str>> {
+async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: &str, key: &str, program: &Value) -> Result<Option<&'static str>> {
     let root = hk.root_id.clone();
     // the TEXT of the docs (`part` docs) of the bigdoc instance; the default `all` also
     // carries every verb's schema (#719)
@@ -201,8 +202,12 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     // ── wiring ────────────────────────────────────────────────────────────
     let rec = hk.create(json!({"parent_id": "rest", "handler_module": "file_bridge.tools", "id": FILES, "root": "files", "allow": ["."]})).await?;
     c.need(rec["id"] == FILES, format!("create {FILES}: {}", short(&rec, 200)));
-    let rec = hk.create(json!({"parent_id": "rest", "handler_module": BUNDLE, "id": BIGDOC})).await?;
-    c.need(rec["id"] == BIGDOC, format!("create {BIGDOC} (the bigdoc bundle): {}", short(&rec, 200)));
+    let mut big = json!({"parent_id": "rest", "handler_module": "py_agent.tools", "id": BIGDOC});
+    for (k, v) in program.as_object().into_iter().flatten() {
+        big[k] = v.clone();
+    }
+    let rec = hk.create(big).await?;
+    c.need(rec["id"] == BIGDOC, format!("create {BIGDOC} (a py_agent with the bigdoc program): {}", short(&rec, 200)));
     // a call line on `survey`: a reflect documents only the verbs its caller holds,
     // and `reflect` passes on any hold
     let can = json!({"memory": all(), FILES: all(), BIGDOC: line_call(&[VERB])});

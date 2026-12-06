@@ -17,7 +17,6 @@ const GITHUB: &str = "https://github.com/aisixteen/fantastic";
 pub const DOCS: &[(&str, &str, &str)] = &[
     ("Main", "Root — Aisixteen Fantastic", "README.md"),
     ("Kernels", "rust kernel", "src/lib/rust/README.md"),
-    ("Kernels", "ts frontend kernel", "src/lib/ts/readme.md"),
     ("Containers", "container (this image)", "container/README.md"),
 ];
 

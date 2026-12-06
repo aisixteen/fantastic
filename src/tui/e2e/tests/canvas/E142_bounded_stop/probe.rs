@@ -35,12 +35,8 @@ async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<Proc> {
     let mut cmd = Command::new(&rig.binary);
     cmd.arg("send").arg(complete().to_string()).current_dir(&rig.proj).envs(rig.env()).stdin(Stdio::null()).stdout(out).stderr(err);
     let p = Proc::spawn(&mut cmd)?;
-    for _ in 0..600 {
-        if stub.posts() > n {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // the stub's own arrivals wake the read; 60 s is the guard
+    stub.until(|m| m.posts() > n, Duration::from_secs(60)).await;
     Ok(p)
 }
 
@@ -85,6 +81,8 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     senders.push(in_flight(rig, stub, n).await?);
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();
+    // NO EVENT: the host writes no mark when it takes the first signal (its clean stop shows
+    // nothing in its log until it ends), and the second must land after the first was taken
     tokio::time::sleep(Duration::from_secs(1)).await;
     let t1 = Instant::now();
     host.term();

@@ -353,8 +353,8 @@ impl Kernel {
     /// `validate_meta`. A change publishes `updated` with `changed: ["can"]`, which
     /// drives the root loader's persist.
     ///
-    /// `caller` is the writer. `None` is the operator (the shell, the cold boot, a
-    /// reload's `reapply`, `test_support`): the edit runs as ONE step under the
+    /// `caller` is the writer. `None` is the operator (the shell, the cold boot,
+    /// `test_support`): the edit runs as ONE step under the
     /// record's lock and writes any lines. An agent writer (`Some`) must hold
     /// `update can` on `id`, and every line the edit adds or widens must be held by
     /// the writer's own written lines, cap included (rule 7,
@@ -615,7 +615,7 @@ impl Kernel {
     /// ONCE LOADED, A BUNDLE IS AN AGENT LIKE ANY OTHER: its handler runs with the
     /// agent ITSELF as its origin, never the operator and never its creator — the
     /// boot inside `create_agent`, the boots at `kernel_start` (the root and its
-    /// store included), after a restart and after a bundle reload are one path, so
+    /// store included), and after a restart are one path, so
     /// a hook has the same authority whenever it runs: the agent's own lines.
     pub async fn announce(
         self: &Arc<Self>,

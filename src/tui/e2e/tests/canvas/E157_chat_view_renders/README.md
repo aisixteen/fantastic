@@ -1,4 +1,4 @@
-# E157 · chat_view_renders — the html chat view draws in a canvas cell
+# E157 · chat_view_renders — the chat's renderer draws in a canvas frame
 
 Scripted (`costs: free`): the model is the parity chat stub; its responder plays
 three passes (a reply and a run of two calls, an inquiry, a closing reply).

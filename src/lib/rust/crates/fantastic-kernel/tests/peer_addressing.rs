@@ -120,12 +120,12 @@ async fn an_operator_send_reaches_the_peer_agent() {
     let calls = Calls::default();
     connect(&k, &calls, Some(json!({"cells": [1, 2]})));
     let payload = json!({"type": "around", "x": 1, "y": 2, "radius": 3});
-    let out = send(&k, &format!("{PAGE}|canvas"), payload.clone(), None).await;
+    let out = send(&k, &format!("{PAGE}|desk"), payload.clone(), None).await;
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     assert_eq!(out.result, json!({"cells": [1, 2]}));
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![("canvas".to_string(), payload)]
+        vec![("desk".to_string(), payload)]
     );
 }
 
@@ -136,7 +136,7 @@ async fn an_agent_needs_the_qualified_target_in_its_can() {
     let k = kernel(&tmp, Some(HOST));
     let calls = Calls::default();
     connect(&k, &calls, None);
-    let canvas = format!("{PAGE}|canvas");
+    let canvas = format!("{PAGE}|desk");
     create(
         &k,
         json!({"type": "create_agent", "parent_id": "kernel", "id": "plain",
@@ -174,7 +174,7 @@ async fn an_agent_needs_the_qualified_target_in_its_can() {
 async fn a_guid_nobody_is_connected_as_is_an_unknown_agent() {
     let tmp = TempDir::new().unwrap();
     let k = kernel(&tmp, Some(HOST));
-    let out = send(&k, "nobody|canvas", json!({"type": "reflect"}), None).await;
+    let out = send(&k, "nobody|desk", json!({"type": "reflect"}), None).await;
     assert_eq!(out.result["reason"], "unknown_agent", "{:?}", out.result);
 }
 
@@ -296,7 +296,7 @@ async fn a_call_reaches_every_tab_and_settles_with_the_first_reply() {
     let send = tokio::spawn(async move {
         send(
             &k2,
-            &format!("{PAGE}|canvas"),
+            &format!("{PAGE}|desk"),
             json!({"type": "around"}),
             None,
         )
@@ -310,8 +310,8 @@ async fn a_call_reaches_every_tab_and_settles_with_the_first_reply() {
     assert_eq!(
         seen,
         vec![
-            ("a:canvas".to_string(), json!({"type": "around"})),
-            ("b:canvas".to_string(), json!({"type": "around"})),
+            ("a:desk".to_string(), json!({"type": "around"})),
+            ("b:desk".to_string(), json!({"type": "around"})),
         ]
     );
     b_tx.send(json!({"from": "b"})).unwrap();
@@ -347,14 +347,14 @@ async fn a_disconnected_tab_leaves_the_identity_routable() {
     k.unregister_peer(PAGE, &gone);
     let out = send(
         &k,
-        &format!("{PAGE}|canvas"),
+        &format!("{PAGE}|desk"),
         json!({"type": "around"}),
         None,
     )
     .await;
     assert_eq!(out.result, json!({"from": "b"}), "{:?}", out.result);
     let who: Vec<String> = calls.lock().unwrap().iter().map(|c| c.0.clone()).collect();
-    assert_eq!(who, vec!["b:canvas".to_string()]);
+    assert_eq!(who, vec!["b:desk".to_string()]);
 }
 
 /// A call to a peer carries NO caller: the peer judges what arrives as the leg
@@ -368,7 +368,7 @@ async fn a_peer_call_names_no_caller() {
     connect(&k, &calls, None);
     let out = send(
         &k,
-        &format!("{PAGE}|canvas"),
+        &format!("{PAGE}|desk"),
         json!({"type": "around"}),
         None,
     )
@@ -376,7 +376,7 @@ async fn a_peer_call_names_no_caller() {
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![("canvas".to_string(), json!({"type": "around"}))]
+        vec![("desk".to_string(), json!({"type": "around"}))]
     );
 }
 
@@ -441,7 +441,7 @@ async fn verb_docs_of_a_peer_agent_ask_that_kernel() {
     connect(
         &k,
         &calls,
-        Some(json!({"id": "view_root", "tier": "oneliners", "verbs": {"place": "args: x, y"}})),
+        Some(json!({"id": "board", "tier": "oneliners", "verbs": {"place": "args: x, y"}})),
     );
     create(
         &k,
@@ -449,7 +449,7 @@ async fn verb_docs_of_a_peer_agent_ask_that_kernel() {
                "handler_module": "echo.tools"}),
     )
     .await;
-    let qualified = format!("{PAGE}|view_root");
+    let qualified = format!("{PAGE}|board");
     let refused = send(
         &k,
         &qualified,
@@ -479,7 +479,7 @@ async fn verb_docs_of_a_peer_agent_ask_that_kernel() {
     assert_eq!(
         calls.lock().unwrap().last().cloned(),
         Some((
-            "view_root".to_string(),
+            "board".to_string(),
             json!({"type": "reflect", "tier": "oneliners"})
         ))
     );
@@ -496,14 +496,14 @@ async fn verb_docs_of_an_unknown_guid_or_own_guid() {
     connect(&k, &calls, None);
     let gone = send(
         &k,
-        "nope|view_root",
+        "nope|board",
         json!({"type": "reflect", "part": "docs"}),
         None,
     )
     .await;
     assert_eq!(
         gone.result,
-        fantastic_kernel::unknown_agent("nope|view_root"),
+        fantastic_kernel::unknown_agent("nope|board"),
         "{:?}",
         gone.result
     );
@@ -559,12 +559,12 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
     connect(
         &k,
         &calls,
-        Some(json!({"id": "view_root", "schemas": {"place": {
+        Some(json!({"id": "board", "schemas": {"place": {
             "type": "object",
             "properties": {"x": {"type": "number"}, "kind": {"type": "string"}},
             "required": ["x"]}}})),
     );
-    let target = format!("{PAGE}|view_root");
+    let target = format!("{PAGE}|board");
     assert!(fantastic_kernel::typing::needs_remote_schema(&k, &target, "place"));
     // the ask is a call to the peer (#795): its answer comes to the continuation
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -583,7 +583,7 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
     assert_eq!(
         *calls.lock().unwrap(),
         vec![(
-            "view_root".to_string(),
+            "board".to_string(),
             json!({"type": "reflect", "verb": "place", "part": "schema"})
         )]
     );
@@ -608,7 +608,7 @@ async fn a_schema_ask_the_peer_drops_ends_with_no_schema() {
     );
     k.register_peer(PAGE, &dropped);
     let (tx, rx) = tokio::sync::oneshot::channel();
-    fantastic_kernel::typing::remote_schema(&k, &format!("{PAGE}|view_root"), "place", move |schema| async move {
+    fantastic_kernel::typing::remote_schema(&k, &format!("{PAGE}|board"), "place", move |schema| async move {
         let _ = tx.send(schema);
     })
     .await;
@@ -636,7 +636,7 @@ async fn a_peer_call_settles_from_its_later_answer() {
     k.register_peer(PAGE, &r);
     let k2 = Arc::clone(&k);
     let call = tokio::spawn(async move {
-        send(&k2, &format!("{PAGE}|canvas"), json!({"type": "around"}), None).await
+        send(&k2, &format!("{PAGE}|desk"), json!({"type": "around"}), None).await
     });
     let answer = loop {
         if let Some(a) = held.lock().unwrap().clone() {

@@ -352,6 +352,17 @@ impl Watches {
         json!({"watching": false, "paths": paths_json(held)})
     }
 
+    /// `holder` is gone: drop every hold it has on this bridge, whatever its paths.
+    pub(crate) fn release_holder(&self, agent_id: &AgentId, holder: &str, root: &Path, kernel: &Arc<Kernel>) {
+        let mut all = self.by_bridge.lock().expect("watches");
+        let Some(held) = all.get_mut(&agent_id.0) else { return };
+        held.paths.retain(|_, holders| {
+            holders.remove(holder);
+            !holders.is_empty()
+        });
+        let _ = rewatch(agent_id, held, root, kernel);
+    }
+
     /// The bridge is going away: its watcher (and so its task) goes with it.
     pub(crate) fn drop_bridge(&self, agent_id: &AgentId) {
         self.by_bridge.lock().expect("watches").remove(&agent_id.0);

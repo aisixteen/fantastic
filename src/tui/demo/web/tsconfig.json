@@ -1,4 +1,7 @@
 {
+  // The demo. No npm: the checker is the canvas's pinned typescript-go.
+  //
+  //   sh ../../web/canvas/scripts/tsgo.sh -p tsconfig.json
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",

@@ -3,7 +3,7 @@
 # against any plug and the results stay comparable.
 id: new_tool
 group: agentic_advanced
-title: "the model writes a new agent (a py_agent folder bundle), creates it under itself, and uses its verb as a tool to answer"
+title: "the model writes a Python program into a folder, makes it live as a py_agent agent with create_agent under itself, and uses its verb as a tool to answer"
 runner: probe.rs
 runtimes: [rust]
 costs: passes

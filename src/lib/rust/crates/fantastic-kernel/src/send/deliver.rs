@@ -144,8 +144,7 @@ impl Kernel {
     /// THE ASKER'S CALL: [`Self::call`] sent for `asker` — with sender and origin both
     /// the agent that asked for the verb whose dispatch captured it ([`Asker::current`])
     /// — so a later step of that verb still acts for its asker, checked as it (a verb
-    /// that acts for an asker: `fork`, `import_subtree`, the canvas `create`,
-    /// `export_subtree`). The continuation runs as the agent that makes this
+    /// that acts for an asker: `fork`, the canvas `create`). The continuation runs as the agent that makes this
     /// call, as for [`Self::call`].
     pub async fn call_for<F, Fut>(self: &Arc<Self>, asker: &Asker, item: Item, then: F) -> Outcome
     where

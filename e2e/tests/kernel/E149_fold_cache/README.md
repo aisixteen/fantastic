@@ -2,8 +2,8 @@
 
 Free: no model. A scripted server plays the model for two AI agents on the PACKAGED rust
 host, next to a `file_bridge` agent (`files`, an 80 kB file whose line 50 holds a word
-found nowhere else) and an instance `bigdoc_1` of a test-only folder bundle `bigdoc`
-(written by the probe at runtime, as E117 does) whose verb doc is about 70,000 chars, over
+found nowhere else) and a `py_agent` `bigdoc_1`
+(its program written by the probe at runtime, its settings on its own record) whose verb doc is about 70,000 chars, over
 AUTOFOLD_AT (16000 tokens = 64,000 chars). `context_window` is 262144, so both bodies are
 delivered inline. The AIs reach `files`, `memory` and `bigdoc_1` by their own `can` lines;
 only the marked chat's provider holds `get` on `creds`.

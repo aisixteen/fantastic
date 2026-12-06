@@ -1,10 +1,9 @@
 //! macOS: WKWebView, Liquid Glass (26+) or vibrancy behind a transparent
 //! webview, a transparent title bar, folders from Finder and the Dock, SIGTERM.
 //!
-//! The canvas sidecar is `Contents/MacOS/fantastic`. The minimum is macOS 14.
+//! The canvas kernel runs in the app's own process. The minimum is macOS 14.
 //! ATS does not apply to `127.0.0.1`, and a loopback listener raises no firewall
-//! prompt. A Finder-launched app has a minimal `PATH`; the library starts
-//! canvases with the login shell's environment.
+//! prompt.
 
 use std::path::PathBuf;
 
@@ -21,7 +20,6 @@ use super::Backdrop;
 pub const OS: &str = "macos";
 pub const WEBVIEW: &str = "wkwebview";
 pub const MENU_OS: Os = Os::Macos;
-pub const EXE: &str = "";
 
 /// `MIN_APPKIT_VERSION_LIQUID_GLASS` in window-vibrancy 0.8.1: macOS 26. Deciding
 /// with the number the crate checks means `apply_liquid_glass` cannot answer

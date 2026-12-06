@@ -42,21 +42,18 @@ A re-run after a fix says which fix it checks.
 
 | id | do | passes when |
 |---|---|---|
-| S1 | install from the 6b artifact; launch from Dock / Start / the app menu | the Home page shows within 5 s |
-| S2 | start and open a fantastic from Home | its canvas shows |
+| S1 | install from the 6b artifact; launch the app from Dock / Start / the app menu and pick a folder | its canvas shows within 5 s; no `fantastic` process runs beside the app |
+| S2 | drop a file (not a folder) on the window | a warning names the file; the canvas shown stays |
 | S3 | look at the backdrop (drag the window over a colourful desktop) | macOS: the native material shows through cells; Windows: Mica or acrylic; Linux: the opaque dark skin with its background; no white flash on open |
-| S4 | `fantastic send '{"target":"<page guid>\|view_root","payload":{"type":"terminal_renderer"}}'` | `in_use` is `webgl` on macOS and Windows, `dom` on Linux; `why` names the shell's webview |
+| S4 | in the web inspector, read a terminal frame's `data-renderer` | `webgl` on macOS and Windows, `dom` on Linux |
 | S5 | in one terminal run `while :; do date; sleep 0.05; done` (PowerShell: `while(1){Get-Date; sleep -m 50}`); in another, type `abcdefghij` quickly three times | each character shows before the next is typed; no batching or stalls |
 | S6 | run `htop` (or `top`) and `printf '┌─┬─┐\n│a│b│\n└─┴─┘\n'`; zoom the canvas and click inside the terminal | box lines join; no clipped last row or column; the click lands on the clicked cell |
 | S7 | look at terminal text | uniform monospace, no proportional fallback face |
 | S8 | set the display scale to 200% (Windows), 125–150% fractional (GNOME or KDE), or Retina | text crisp; terminals fit their cells; cell chrome aligned |
-| S9 | Home / 1–9 / close shortcuts with ⌘ (macOS) or Ctrl; ⌘K / Ctrl-K; Esc from a full view; Ctrl-C in a terminal | each acts once; Ctrl-C reaches the shell |
-| S10 | paste text and an image into a terminal; drag a folder onto Home | the text is typed; the image's path is typed; the folder is registered |
-| S11 | quit the app, relaunch | the canvases it started kept running and show as running |
+| S9 | Open Folder with ⌘O (macOS) or Ctrl-O; ⌘K / Ctrl-K; Esc from a full view; Ctrl-C in a terminal | each acts once; Ctrl-C reaches the shell |
+| S10 | paste text and an image into a terminal; drag another folder onto the window | the text is typed; the image's path is typed; that folder's canvas shows |
+| S11 | quit the app, relaunch it with the folder (`fantastic-app <folder>`) | its canvas stopped with the app; on relaunch it shows again with its cells kept |
 | S12 | Linux only: S1–S6 on X11 and again on Wayland; on an NVIDIA GPU when one is available | no blank window; no `Error 71` crash |
-
-The page guid for S4 is the `guid` in the canvas folder's
-`.fantastic/web/agents/canvas/agent.yaml`. Run `fantastic send` in that folder.
 
 ## What gets fixed where
 

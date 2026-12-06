@@ -1,21 +1,27 @@
-//! py_agent — the BASE a folder bundle with a program extends.
+//! py_agent — a program run as an agent.
 //! Python `py_agent.tools`, text for text.
 //!
-//! A folder bundle `<root>/bundles/<name>/bundle.yaml` with `base: py_agent` names
-//! its program (`command`, run with cwd = the folder) and its verbs (`verbs`: verb
-//! → doc, the one truth `docs` and `reflect bundles=all` read). Each instance
-//! (`create_agent handler_module=<name>`) is a FULL agent: the kernel starts the
-//! program when the instance boots and kills it when the instance is deleted or the
-//! kernel stops; callers reach it only through verbs — there are no process verbs.
+//! An agent is created straight with `create_agent handler_module=py_agent.tools`;
+//! its own record names its program (`command`, `args`, run with cwd = `folder`) and
+//! its verbs (`verbs`: verb → {doc, schema}, the one truth `docs` and `reflect`
+//! read). The kernel starts the program when the agent boots and kills it when the
+//! agent is deleted or the kernel stops; callers reach it only through verbs —
+//! there are no process verbs.
 //!
 //! THE WIRE is the exec_bridge connector channel — the one relay
 //! ([`fantastic_exec_bridge::relay::serve`]) with two more ops: child → kernel
-//! `{op:"hello", verbs}` first (must equal `bundle.yaml` `verbs`), kernel → child
+//! `{op:"hello", verbs}` first (must equal the record's `verbs`), kernel → child
 //! `{op:"call", rid, payload}`, child → kernel `{op:"result", rid, result}`.
-//! Nothing respawns. SECURITY: the program runs with the user's OS rights.
+//! Nothing respawns. SECURITY: the program runs with the user's OS rights; the
+//! command is one word, never a shell line.
+//!
+//! THE WEB SIDE: the record's `renderer` names an ES module in `folder`
+//! ([`Handler::renderer`]); the renderer's `agent.call(payload)` arrives as the
+//! declared `web_call {payload}` and goes to the program as the call
+//! `{type:"web_call", payload}` (the helper's `serve(handlers, web=…)` answers it).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -23,9 +29,9 @@ use async_trait::async_trait;
 use fantastic_bundle::{py_repr, py_repr_value};
 use fantastic_exec_bridge::relay::{serve, Extra};
 use fantastic_exec_bridge::spawn::{kill_session, spawn_job, NoPath};
-use fantastic_kernel::bundle::{Bundle, BundleError, Handler, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR, UNHANDLED,
+    refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR,
 };
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_kernel::{DynVerb, Verb};
@@ -35,20 +41,20 @@ use tokio::sync::{mpsc, oneshot, watch, Notify};
 pub mod record;
 pub mod verbs;
 
-/// What the base is for — its one short man text; the verbs are rendered from their
+/// What py_agent is for — its one short man text; the verbs are rendered from their
 /// declarations (`docs`, `reflect`).
-const MAN: &str = "The base a folder bundle with a program extends: the kernel runs the program, and the program answers the verbs the bundle's bundle.yaml names, over the connector channel. The channel is the fd in env FANTASTIC_CTRL_FD; each frame is [4-byte big-endian length of what follows | kind byte | body], kind T = a UTF-8 JSON object. The program writes {op:\"hello\", verbs:[…]} first (the verbs must equal bundle.yaml's), then gets {op:\"call\", rid, payload} for each call (payload.type is the verb) and writes {op:\"result\", rid, result} back (a refusal is data).";
+const MAN: &str = "A program run as an agent: the kernel runs the program named by the record's `command` (+ `args`, cwd = `folder`), and the program answers the verbs the record's `verbs` names, over the connector channel. The channel is the fd in env FANTASTIC_CTRL_FD; each frame is [4-byte big-endian length of what follows | kind byte | body], kind T = a UTF-8 JSON object. The program writes {op:\"hello\", verbs:[…]} first (the verbs must equal the record's), then gets {op:\"call\", rid, payload} for each call (payload.type is the verb) and writes {op:\"result\", rid, result} back (a refusal is data). Its renderer's calls arrive as payload {type:\"web_call\", payload:{type, …}}; the record's `renderer` names the renderer file in `folder`.";
 
-/// The base's handler module.
+/// The handler module an agent is created with.
 pub const HANDLER_MODULE: &str = "py_agent.tools";
-/// The base's name — what a `bundle.yaml` writes as `base`.
+/// The bundle's name.
 pub const NAME: &str = "py_agent";
 /// Said in every instance's reflect.
 pub const SECURITY: &str = "a py_agent program runs with the user's OS rights — its own \
                             subprocesses, files and network never pass a gate";
 /// Chars of the program's stderr kept for its instance's reflect.
 pub const STDERR_TAIL: usize = 2000;
-/// Is `verb` one the kernel or this base answers (a bundle cannot declare it)? The
+/// Is `verb` one the kernel or py_agent answers (a record cannot declare it)? The
 /// declared lists say, not a second copy.
 fn reserved(verb: &str) -> bool {
     [verbs::VERBS, fantastic_kernel::declared::common::VERBS]
@@ -56,127 +62,76 @@ fn reserved(verb: &str) -> bool {
         .any(|list| list.iter().any(|v| v.name == verb))
 }
 
-// ─── the base itself ────────────────────────────────────────────────
-
-/// The `py_agent` bundle: a base only — an agent is created of a folder bundle
-/// that extends it.
+/// The `py_agent` bundle: one agent runs one program.
 pub struct PyAgentBundle;
 
-#[async_trait]
-impl Handler for PyAgentBundle {
-    type Call = verbs::Call;
+// ─── the record's settings ──────────────────────────────────────────
 
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn man(&self) -> &'static str {
-        MAN
-    }
-
-    fn verbs(&self) -> &'static [Verb] {
-        verbs::VERBS
-    }
-
-    /// The base carries no program's verbs: those are its folder bundles'.
-    fn dynamic_verbs(&self, _agent: &fantastic_kernel::Agent) -> Vec<DynVerb> {
-        Vec::new()
-    }
-
-    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-        &record::RECORD
-    }
-
-    fn folder_base(&self) -> bool {
-        true
-    }
-
-    fn folder_bundle(
-        &self,
-        name: &str,
-        folder: &Path,
-        spec: &Value,
-    ) -> Result<Arc<dyn Bundle>, String> {
-        FolderBundle::build(name, folder, spec).map(|b| Arc::new(b) as Arc<dyn Bundle>)
-    }
-
-    fn validate_meta(
-        &self,
-        _meta: &Map<String, Value>,
-        _record: &Map<String, Value>,
-    ) -> Option<String> {
-        Some(
-            "py_agent is a base — create an agent of a bundle folder whose bundle.yaml says \
-             `base: py_agent` (handler_module = the folder name)"
-                .to_string(),
-        )
-    }
-
-    async fn handle(
-        &self,
-        agent_id: &AgentId,
-        call: Self::Call,
-        _kernel: &Arc<Kernel>,
-    ) -> Result<Reply, BundleError> {
-        // no agent of the base itself exists (`validate_meta` refuses the create)
-        match call {
-            verbs::Call::Reflect(_) => Ok(Some(json!({
-                "id": agent_id.as_str(),
-                "sentence": MAN,
-            }))),
-            verbs::Call::Boot(_) | verbs::Call::Shutdown(_) | verbs::Call::Dynamic(_) => {
-                Ok(Some(refusal(
-                    UNHANDLED,
-                    "py_agent: the base has no instance to boot, shut down or call",
-                )))
-            }
-        }
-    }
-}
-
-// ─── a folder bundle that extends it ────────────────────────────────
-
-/// A verb as `bundle.yaml` declares it: `{doc: <text>, schema: <object>}`.
+/// A verb as the record declares it: `{doc: <text>, schema: <object>}`.
 fn verb_decl(v: &Value) -> bool {
     v.get("doc").is_some_and(Value::is_string)
         && v.get("schema").is_some_and(Value::is_object)
         && v.as_object().is_some_and(|m| m.len() == 2)
 }
 
-/// One folder bundle (`bundles/<name>/`): its program and its verbs.
-pub struct FolderBundle {
-    name: String,
+/// The program's settings as an agent's own record states them.
+struct Spec {
+    argv: Vec<String>,
     folder: PathBuf,
-    command: Vec<String>,
     verbs: Map<String, Value>,
-    sentence: String,
 }
 
-impl FolderBundle {
-    /// Python `folder_bundle`: the bundle a folder runs as, or the refusal text
-    /// naming the field.
-    fn build(name: &str, folder: &Path, spec: &Value) -> Result<Self, String> {
-        let command: Option<Vec<String>> =
-            spec.get("command").and_then(Value::as_array).and_then(|a| {
-                a.iter()
-                    .map(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_string))
-                    .collect()
-            });
-        let Some(command) = command.filter(|c| !c.is_empty()) else {
+impl Spec {
+    /// Read the settings from `meta`, or the refusal text naming the field.
+    fn of(meta: &Map<String, Value>) -> Result<Self, String> {
+        let command = meta
+            .get("command")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty());
+        let Some(command) = command else {
             return Err(
-                "command: required — the program's argv as a list of strings, \
-                        e.g. [python3, agent.py] (run with cwd = the bundle folder)"
+                "command: required — the program, one word (a path or a name found on PATH), \
+                 its arguments in `args`"
                     .to_string(),
             );
         };
-        let verbs = spec
-            .get("verbs")
-            .and_then(Value::as_object)
-            .filter(|m| !m.is_empty() && m.iter().all(|(k, v)| !k.is_empty() && verb_decl(v)));
+        let mut argv = vec![command.to_string()];
+        match meta.get("args") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(a)) => {
+                for v in a {
+                    let Some(s) = v.as_str() else {
+                        return Err("args: a list of strings".to_string());
+                    };
+                    argv.push(s.to_string());
+                }
+            }
+            Some(_) => return Err("args: a list of strings".to_string()),
+        }
+        let Some(folder) = meta
+            .get("folder")
+            .and_then(Value::as_str)
+            .filter(|f| !f.is_empty())
+        else {
+            return Err(
+                "folder: required — the program's folder (its cwd; the renderer is read from it)"
+                    .to_string(),
+            );
+        };
+        // an agent whose record names a renderer is reached through its `web_call`
+        // alone: its own verbs may be none (`verbs: {}`)
+        let renders = meta
+            .get("renderer")
+            .and_then(Value::as_str)
+            .is_some_and(|r| !r.trim().is_empty());
+        let verbs = meta.get("verbs").and_then(Value::as_object).filter(|m| {
+            (renders || !m.is_empty()) && m.iter().all(|(k, v)| !k.is_empty() && verb_decl(v))
+        });
         let Some(verbs) = verbs.cloned() else {
             return Err(
                 "verbs: required — a map of verb → {doc: <text>, schema: <JSON schema \
-                        of the call's arguments, an object>}"
+                 of the call's arguments, an object>}; `{}` only when `renderer` \
+                 names a renderer"
                     .to_string(),
             );
         };
@@ -191,27 +146,10 @@ impl FolderBundle {
                 taken.join(", ")
             ));
         }
-        // `record` is checked here; its fields reach each instance through the kernel
-        // (`fantastic_kernel::inherit`), as every bundle's do
-        match spec.get("record") {
-            None | Some(Value::Null | Value::Object(_)) => {}
-            Some(_) => {
-                return Err(
-                    "record: must be a mapping of defaults for each instance's record".to_string(),
-                )
-            }
-        };
         Ok(Self {
-            name: name.to_string(),
-            folder: folder.to_path_buf(),
-            command,
+            argv,
+            folder: PathBuf::from(folder),
             verbs,
-            sentence: spec
-                .get("sentence")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string(),
         })
     }
 }
@@ -262,15 +200,16 @@ fn run_of(id: &AgentId) -> Option<Arc<Run>> {
         .cloned()
 }
 
-impl FolderBundle {
-    fn instance_reflect(&self, id: &AgentId) -> Value {
+impl PyAgentBundle {
+    fn instance_reflect(&self, kernel: &Arc<Kernel>, id: &AgentId) -> Value {
         let run = run_of(id);
+        let folder = kernel
+            .resolve_target(id.as_str())
+            .and_then(|a| a.record().meta.get("folder").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
         let mut out = json!({
             "id": id.as_str(),
-            "sentence": self.sentence,
-            "base": NAME,
-            "bundle": self.name,
-            "folder": self.folder.display().to_string(),
+            "folder": folder,
             "program": run.as_ref().map_or("not started", |r| r.phase.borrow().as_str()),
             "security": SECURITY,
         });
@@ -296,14 +235,18 @@ impl FolderBundle {
                 return Value::Null;
             }
         }
-        // the instance's record holds what it inherits from this folder's `record`
-        // (the kernel lays it under its own fields at `create_agent` and at load)
-        let record = kernel.resolve_target(id.as_str())
-            .map(|a| a.record().meta.clone())
+        let record = kernel
+            .resolve_target(id.as_str())
+            .map(|a| a.record().meta)
             .unwrap_or_default();
+        let spec = match Spec::of(&record) {
+            Ok(s) => s,
+            Err(e) => return refusal(MISSING_ARG, format!("{}: {e}", id.as_str())),
+        };
         let env = fantastic_exec_bridge::child_env(&record);
-        let cwd = self.folder.to_string_lossy().to_string();
-        let spawned = match spawn_job(&self.command, id.as_str(), &env, &cwd) {
+        let cwd = spec.folder.to_string_lossy().to_string();
+        let name = id.as_str().to_string();
+        let spawned = match spawn_job(&spec.argv, id.as_str(), &env, &cwd) {
             Ok(s) => s,
             Err(e) if e.get_ref().is_some_and(|r| r.is::<NoPath>()) => {
                 let mut v = refusal_hint(
@@ -311,10 +254,10 @@ impl FolderBundle {
                     format!(
                         "{}: {} is a bare command and the program gets no PATH to find it in \
                          — the kernel's own PATH is not the child's",
-                        self.name,
-                        py_repr(&self.command[0])
+                        name,
+                        py_repr(&spec.argv[0])
                     ),
-                    "bundle.yaml record: {inherit_env: [PATH]} (or an absolute command)",
+                    "the agent's record: inherit_env [PATH] (or an absolute command)",
                 );
                 with(&mut v, "arg", json!("PATH"));
                 return v;
@@ -324,8 +267,8 @@ impl FolderBundle {
                     TRANSPORT_ERROR,
                     format!(
                         "{}: spawn failed: {}",
-                        self.name,
-                        fantastic_bundle::io_error_str(&e, Path::new(&self.command[0]))
+                        name,
+                        fantastic_bundle::io_error_str(&e, Path::new(&spec.argv[0]))
                     ),
                 );
             }
@@ -367,10 +310,9 @@ impl FolderBundle {
                 outbound: out_rx,
             }),
         );
-        // the ops this base adds to the relay: hello, result
+        // the ops py_agent adds to the relay: hello, result
         let (k, me, r) = (Arc::clone(kernel), id.clone(), Arc::clone(&run));
-        let declared: HashSet<String> = self.verbs.keys().cloned().collect();
-        let name = self.name.clone();
+        let declared: HashSet<String> = spec.verbs.keys().cloned().collect();
         let ops = async move {
             while let Some(m) = in_rx.recv().await {
                 match m.get("op").and_then(Value::as_str) {
@@ -400,7 +342,7 @@ impl FolderBundle {
                                 &me,
                                 &r,
                                 format!(
-                                    "{name}: the program serves {got} but bundle.yaml declares {} \
+                                    "{name}: the program serves {got} but the record declares {} \
                                      — they must match",
                                     py_repr_value(&json!(want))
                                 ),
@@ -502,7 +444,7 @@ impl FolderBundle {
             return refusal_hint(
                 TRANSPORT_CLOSED,
                 why,
-                "fix the bundle, then the root's reload_bundle restarts it",
+                "nothing respawns: delete the agent and create it again",
             );
         };
         let mut rx = run.phase.subscribe();
@@ -532,6 +474,24 @@ impl FolderBundle {
     }
 }
 
+/// The text of renderer file `rel` inside `folder`: `rel` is relative and stays in
+/// the folder (no `..`, no root, no link out of it); a missing file is `None`.
+fn renderer_in(folder: &Path, rel: &str) -> Option<String> {
+    let p = Path::new(rel);
+    let plain = !rel.is_empty()
+        && p
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !plain {
+        return None;
+    }
+    let real = folder.join(p).canonicalize().ok()?;
+    if !real.starts_with(folder.canonicalize().ok()?) {
+        return None;
+    }
+    std::fs::read_to_string(real).ok()
+}
+
 /// Stop the program (kill its session unless it already exited), settle every
 /// in-flight call with `why`, release the waiters. Python `_stop`.
 fn stop_run(id: &AgentId, run: &Run, why: String, exited: bool) {
@@ -557,11 +517,11 @@ fn stop_by_id(id: &AgentId, why: String) {
 }
 
 #[async_trait]
-impl Handler for FolderBundle {
+impl Handler for PyAgentBundle {
     type Call = verbs::Call;
 
     fn name(&self) -> &str {
-        &self.name
+        NAME
     }
 
     fn man(&self) -> &'static str {
@@ -572,11 +532,16 @@ impl Handler for FolderBundle {
         verbs::VERBS
     }
 
-    /// The program's verbs, as `bundle.yaml` names them: each with its doc and its
-    /// declared argument schema.
-    fn dynamic_verbs(&self, _agent: &fantastic_kernel::Agent) -> Vec<DynVerb> {
-        self.verbs
+    /// The program's verbs, as the agent's record names them: each with its doc and
+    /// its declared argument schema.
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<DynVerb> {
+        let record = agent.record().meta;
+        let Some(verbs) = record.get("verbs").and_then(Value::as_object) else {
+            return Vec::new();
+        };
+        verbs
             .iter()
+            .filter(|(_, decl)| verb_decl(decl))
             .map(|(name, decl)| {
                 DynVerb::new(
                     name,
@@ -593,6 +558,27 @@ impl Handler for FolderBundle {
         &record::RECORD
     }
 
+    /// Refuse a record whose program settings do not hold (see [`Spec::of`]): the
+    /// state the write will produce is judged, patch laid over the current record.
+    fn validate_meta(
+        &self,
+        meta: &Map<String, Value>,
+        record: &Map<String, Value>,
+    ) -> Option<String> {
+        let mut next = record.clone();
+        next.extend(meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        Spec::of(&next).err()
+    }
+
+    /// The file the record's `renderer` names, read from inside the record's
+    /// `folder`; none when the field is absent, leaves the folder, or the file is missing.
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        renderer_in(
+            Path::new(record.get("folder")?.as_str()?),
+            record.get("renderer")?.as_str()?,
+        )
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -600,13 +586,22 @@ impl Handler for FolderBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         let reply = match call {
-            verbs::Call::Reflect(_) => self.instance_reflect(agent_id),
+            verbs::Call::Reflect(_) => self.instance_reflect(kernel, agent_id),
             verbs::Call::Boot(_) => self.start(agent_id, kernel).await,
             verbs::Call::Shutdown(a) => {
-                // a reload (`reload_bundle`: shutdown, then boot) or a stop
                 let why = format!("{}: {}", agent_id.as_str(), a.reason);
                 stop_by_id(agent_id, why);
                 Value::Null
+            }
+            // the renderer's call: to the program as `{type:"web_call", payload}`
+            verbs::Call::WebCall(w) => {
+                let mut inner = w.payload.rest;
+                inner.insert("type".to_string(), json!(w.payload.r#type));
+                self.call(
+                    agent_id,
+                    &json!({"type": "web_call", "payload": Value::Object(inner)}),
+                )
+                .await
             }
             // one of the program's verbs: forwarded as the call it was
             verbs::Call::Dynamic(c) => {

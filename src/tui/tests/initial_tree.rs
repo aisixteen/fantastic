@@ -34,7 +34,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
         ("memory", Some("user"), none.clone()),
         ("credentials", Some("user"), none.clone()),
         ("files", Some("user"), none.clone()),
-        ("static_files", Some("files"), json!({"$parent": {"call": ["list", "watch_path", "unwatch_path"]}})),
+        ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
         ("exec", Some("user"), none.clone()),
         ("home", Some("user"), none.clone()),
         (
@@ -42,30 +42,34 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
             Some("user"),
             json!({
                 "canvas_root": star.clone(),
-                "files": {"call": ["read", "list", "write"]},
-                "static_files": {"call": ["read", "list"]},
-                "user": {"call": ["import_subtree"]},
+                "static_files": {"call": ["read", "list", "read_stream"]},
+                "user": {"call": ["web_call", "reflect", "watch"]},
             }),
         ),
-        (
-            "canvas_ws",
-            Some("web"),
-            json!({"canvas_root": star.clone(), "files": {"call": ["read", "list", "write"]}}),
-        ),
+        // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
+        ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
         ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-        ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
+        (
+            "mcp",
+            Some("web"),
+            json!({
+                "canvas_root": star.clone(),
+            }),
+        ),
         ("mcp_config", Some("mcp"), none.clone()),
         (
             "canvas_root",
             Some("user"),
             json!({
-                "canvas_root": {"create": {"who": ["*"], "what": {"ai_chat.tools": {"model": "*"}, "canvas.tools": {}}}},
-                "memory": {"call": ["append", "read", "copy", "search"]},
+                "canvas_root": star.clone(),
+                "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                 "prompt_file": {"call": ["read", "watch"]},
                 "credentials": {"call": ["get"]},
+                "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
+                "home": {"call": ["load_tree"]},
+                "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
             }),
         ),
-        ("web_loader", Some("canvas_root"), none.clone()),
         (
             "canvas_garage",
             Some("canvas_root"),
@@ -80,7 +84,6 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 }}},
             }),
         ),
-        ("canvas_garage_loader", Some("canvas_garage"), none),
     ];
     rows.into_iter().map(|(id, p, can)| (id.to_string(), (p.map(str::to_string), can))).collect()
 }

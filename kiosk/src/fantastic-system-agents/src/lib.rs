@@ -32,7 +32,7 @@ pub const IDS: [&str; 6] = [
     lock::ID,
 ];
 
-/// What each agent's view may call, in the order of [`IDS`].
+/// What each agent's renderer may call (its `web_call` types), in the order of [`IDS`].
 pub fn verbs(id: &str) -> &'static [&'static str] {
     match id {
         power::ID => &power::VERBS,
@@ -45,15 +45,15 @@ pub fn verbs(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// The agent's view (an html page for a canvas cell).
-pub fn view(id: &str) -> Option<&'static str> {
+/// The agent's renderer: the ES module the canvas page mounts in its frame (canvas spec §1.5).
+pub fn renderer(id: &str) -> Option<&'static str> {
     match id {
-        power::ID => Some(power::VIEW),
-        network::ID => Some(network::VIEW),
-        audio::ID => Some(audio::VIEW),
-        displays::ID => Some(displays::VIEW),
-        notifications::ID => Some(notifications::VIEW),
-        lock::ID => Some(lock::VIEW),
+        power::ID => Some(power::RENDERER),
+        network::ID => Some(network::RENDERER),
+        audio::ID => Some(audio::RENDERER),
+        displays::ID => Some(displays::RENDERER),
+        notifications::ID => Some(notifications::RENDERER),
+        lock::ID => Some(lock::RENDERER),
         _ => None,
     }
 }

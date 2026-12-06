@@ -1,7 +1,7 @@
 //! E62 mcp_server — ONE remote MCP server as a host agent, from the canvas:
 //!
-//! a) the double-click's `mcp connector` tile places the add form;
-//! b) url + key → `add_mcp` on the canvas's node: an `mcp_client.tools` agent under
+//! a) the double-click's `mcp connector` tile asks for the server (its add form);
+//! b) url + key → `add_mcp` (the canvas's `web_call`): an `mcp_client.tools` agent under
 //!    `canvas_root`, naming its key's ref — the key itself on no record (it is in
 //!    the user's credentials file, bound to the server's host);
 //! c) the form gives way to the agent's view: its url, the server, its TOOLS;
@@ -21,44 +21,54 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "mcp_server", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// JS: the first match of a selector in the page or in any frame body's shadow root (a
+/// renderer draws there), or `null`.
+const DEEP: &str = "(s=>document.querySelector(s)||[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot&&b.shadowRoot.querySelector(s)).find(Boolean)||null)";
+
+/// JS: the page's own questions answered — the url, then the key — and each one kept
+/// (`window.__asked`): the connector's add form may be the page asking.
+fn answer_prompts(url: &str, key: &str) -> Result<String> {
+    Ok(format!(
+        "(()=>{{window.__asked=[]; const a=[{}, {}]; window.prompt=(q)=>{{window.__asked.push(String(q)); return a.length ? a.shift() : null;}}; return true}})()",
+        serde_json::to_string(url)?,
+        serde_json::to_string(key)?
+    ))
+}
 
 async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    // a) the tile → the form
+    // a) the tile → the form (an add form in a frame, or the page asking for the url and the key)
+    pg.js(&answer_prompts(&fake.url(), &fake.key)?).await?;
     spot(pg, 400.0, 300.0, "mcp connector").await?;
-    r.insert("form".into(), json!(pg.until("!!document.querySelector('.agent-frame .mcp-add input[name=url]')", 10.0).await?));
-    // b) url + key → add
+    r.insert("form".into(), json!(pg.until(&format!("!!{DEEP}('.mcp-add input[name=url]') || (window.__asked||[]).length > 0"), 10.0).await?));
+    info.insert("asked".into(), pg.js("window.__asked || []").await?);
+    // b) url + key → add (the canvas's `add_mcp`, through its `web_call`)
     pg.js(&format!(
-        "(()=>{{const f=document.querySelector('.mcp-add'); f.querySelector('input[name=url]').value={}; f.querySelector('input[name=key]').value={}; f.requestSubmit()}})()",
+        "(()=>{{const f={DEEP}('.mcp-add'); if(!f) return false; f.querySelector('input[name=url]').value={}; f.querySelector('input[name=key]').value={}; f.requestSubmit(); return true}})()",
         serde_json::to_string(&fake.url())?,
         serde_json::to_string(&fake.key)?
     ))
     .await?;
-    // c) its view: url, server, tools
-    r.insert("view".into(), json!(pg.until("!!document.querySelector('.agent-frame .mcp-view .tool')", secs).await?));
-    info.insert("form_note".into(), pg.js("document.querySelector('.mcp-add .err')?.textContent || ''").await?);
-    let t = pg.js("document.querySelector('.agent-frame .mcp-view')?.innerText || ''").await?;
+    // c) its view: url, server, tools (the agent's renderer)
+    r.insert("view".into(), json!(pg.until(&format!("!!{DEEP}('.mcp-view .tool')"), secs).await?));
+    info.insert("form_note".into(), pg.js(&format!("{DEEP}('.mcp-add .err')?.textContent || ''")).await?);
+    let t = pg.js(&format!("{DEEP}('.mcp-view')?.innerText || ''")).await?;
     let text = t.as_str().unwrap_or("").to_string();
     info.insert("view".into(), json!(text.chars().take(400).collect::<String>()));
     r.insert("view_url".into(), json!(text.contains(&fake.url())));
     r.insert("view_server".into(), json!(text.contains("e2e-fake")));
     r.insert("view_tools".into(), json!(text.contains("get_weather") && !text.contains("reflect —")));
-    r.insert("form_gone".into(), json!(!pg.js_true("!!document.querySelector('.mcp-add')").await?));
+    r.insert("form_gone".into(), json!(!pg.js_true(&format!("!!{DEEP}('.mcp-add')")).await?));
     // e) ⟳ lists again
     let before = fake.calls("tools/list").len();
-    pg.js("[...document.querySelectorAll('.mcp-view h4 button')][0]?.click()").await?;
-    for _ in 0..((secs * 2.0) as u64) {
-        if fake.calls("tools/list").len() > before {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+    pg.js(&format!("{DEEP}('.mcp-view h4 button')?.click()")).await?;
+    // the fake's own request arrivals are the event; `secs` is the guard
+    fake.calls_beyond("tools/list", before, secs).await;
     r.insert("relisted".into(), json!(fake.calls("tools/list").len() > before));
     rig.close_page(rp).await?;
     Ok(())
@@ -118,4 +128,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("info".into(), Value::Object(info));
     let note = if ok { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) };
     Ok(rig.finish(ok, &note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompts_answer_the_url_then_the_key() {
+        let js = answer_prompts("http://127.0.0.1:9/mcp", "k\"1").unwrap();
+        assert!(js.contains(r#"const a=["http://127.0.0.1:9/mcp", "k\"1"];"#), "{js}");
+        assert!(DEEP.starts_with("(s=>document.querySelector(s)||"));
+    }
 }

@@ -1,4 +1,4 @@
-//! E21 canvas_user — one host, ONE user: a tab gets in through `user`, and `around` reads the page records.
+//! E21 canvas_user — one host, ONE user: a tab places a cell (a child of the canvas), and `user around` finds it.
 
 use fantastic_e2e::browser::canvas_user::run_scenario;
 use fantastic_e2e::probe::{Ctx, Probe};

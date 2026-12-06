@@ -1,10 +1,5 @@
-import type { Handler, Json, Payload } from "../../lib.ts";
-import { str } from "../../lib.ts";
-import { docsOf, schemasOf, entry, refuse } from "../declared.ts";
-import type { Declared } from "../declared.ts";
 import { isRefusal, said } from "./file_bridge.ts";
 import type { Change, FileBridge, Refusal, WatchHub } from "./file_bridge.ts";
-import type { AgentIndex } from "./agent_index.ts";
 import type { Selection } from "./files_deps.ts";
 import { ancestors, inRoot, norm, parentOf, under, wire } from "./paths.ts";
 import { TreeModel } from "./tree_model.ts";
@@ -12,7 +7,7 @@ import type { Effect, Entry } from "./tree_model.ts";
 
 // THE TREE'S CONTROLLER — everything the file-tree cell does that is not
 // drawing: the model, the bridge calls its effects ask for, the watch holds, the
-// selection, and the verbs an AI drives it with. No DOM; the cell draws from it.
+// selection. No DOM; the tree panel draws from it.
 
 export interface FilesState {
   expanded: string[];
@@ -25,16 +20,11 @@ export interface FilesCtlOptions {
   selfId: string;
   /** keep the state on the cell's record (a reload restores the tree) */
   persist(s: FilesState): void;
-  index: AgentIndex;
-  /** the agent folders changed on disk: read them again */
-  walk(): void;
   /** the selection moved: the previews follow */
   publish(s: Selection): void;
   /** the folder the tree starts at ("" the project; a folder dropped on the canvas is its own tree (#135)) */
   root?: string;
 }
-
-const FANTASTIC_PREFIX = ".fantastic/";
 
 export class FilesController {
   readonly model: TreeModel;
@@ -78,7 +68,7 @@ export class FilesController {
     if (typeof saved.selected === "string" && inRoot(saved.selected) && under(saved.selected, this.root) && this.model.nodes.has(saved.selected)) {
       this.model.selected = saved.selected;
       this.model.cursor = saved.selected;
-      this.o.publish({ path: saved.selected, agent: this.o.index.agentAt(saved.selected)?.id ?? null });
+      this.o.publish({ path: saved.selected, agent: null });
     }
     this.restoring = false;
     this.persist();
@@ -147,7 +137,6 @@ export class FilesController {
 
   private onEvent(c: Change): void {
     if (this.disposed) return;
-    if ((c.path === ".fantastic" || c.path.startsWith(FANTASTIC_PREFIX)) && (c.kind === "added" || c.kind === "deleted")) this.o.walk();
     void this.run(this.model.changed(c)).then(() => {
       this.persist(); // a change can close a folder on its own
       this.changed();
@@ -193,11 +182,11 @@ export class FilesController {
     this.model.selected = p;
     this.model.cursor = p;
     this.persist();
-    this.o.publish({ path: p, agent: this.o.index.agentAt(p)?.id ?? null });
+    this.o.publish({ path: p, agent: null });
     this.changed();
   }
 
-  /** An agent with no folder on disk is selected by id alone. */
+  /** An agent is selected by id alone (it has no folder the tree shows). */
   selectAgent(id: string): void {
     this.model.selected = null;
     this.o.publish({ path: null, agent: id });
@@ -217,113 +206,4 @@ export class FilesController {
     this.model.unmount();
     this.listener = null;
   }
-}
-
-// ─── THE CELL AS A PAGE AGENT: verbs an AI drives it with ───────────────────
-
-/** The live controllers, by cell id. */
-export const controllers = new Map<string, FilesController>();
-
-const WHERE = {
-  path: { type: "string", min: 1, doc: "A project path, root-relative." },
-  agent: { type: "string", min: 1, doc: "An agent's id: its folder." },
-} as const;
-
-/** The verbs a file tree cell answers. */
-export const FILES_DECL: Declared = {
-  select: {
-    doc: "Opens the folders above the target, selects it and scrolls to it; every preview that follows the tree shows it. Returns {selected, kind: file|dir, agent?}.",
-    args: WHERE,
-    oneOf: ["path", "agent"],
-  },
-  expand: {
-    doc: "Opens a folder (listed and watched live). Returns {expanded, entries}.",
-    args: WHERE,
-    oneOf: ["path", "agent"],
-  },
-  collapse: {
-    doc: "Closes a folder and every open folder below it (their watches end). Returns {collapsed, was_open}.",
-    args: WHERE,
-    oneOf: ["path", "agent"],
-  },
-  reveal: {
-    doc: "Opens the folders above the target and scrolls to it; the selection stays. Returns {revealed}.",
-    args: WHERE,
-    oneOf: ["path", "agent"],
-  },
-};
-
-/** What the bundle is for. */
-export const FILES_MAN = "A file tree cell: the project's folder, live, whose selection the previews follow.";
-
-/** `path` or `agent` → a project path; or the refusal. */
-function target(p: Payload, ctl: FilesController): { path: string } | { refused: Json } {
-  const agent = typeof p["agent"] === "string" ? p["agent"] : "";
-  let path: string;
-  if (agent !== "") {
-    const folder = ctl.o.index.folderOf(agent);
-    if (folder === undefined) return { refused: refuse("not_found", `files: no folder on disk for agent '${agent}'`, { arg: "agent", hint: "the agent folders are read from .fantastic; an agent with no folder is not on disk" }) };
-    path = folder;
-  } else {
-    if (!inRoot(p["path"] as string)) return { refused: refuse("not_allowed", `files: '${p["path"]}' is outside the project`, { arg: "path", hint: "paths are relative to the project folder, with no leading / and no .." }) };
-    path = norm(p["path"] as string);
-  }
-  // a tree rooted at a folder (#135) shows nothing above it
-  if (!under(path, ctl.root)) return { refused: refuse("not_allowed", `files: '${path}' is outside this tree (its root is ${ctl.root === "" ? "the project" : ctl.root})`, { arg: agent !== "" ? "agent" : "path" }) };
-  return { path };
-}
-
-const filesHandler: Handler = async (id, payload): Promise<Json> => {
-  const verb = str(payload, "type");
-  const ctl = controllers.get(id);
-  if (ctl === undefined) return refuse("not_here", "files: the cell is not on screen", { hint: "the cell is not on screen" });
-  const t = target(payload, ctl);
-  if ("refused" in t) return t.refused;
-  const p = t.path;
-  switch (verb) {
-    case "collapse": {
-      const was = ctl.model.isOpen(p);
-      await ctl.collapse(p);
-      return { collapsed: p, was_open: was };
-    }
-    case "expand": {
-      if (!(await ctl.reveal(p))) return notFound(p, ctl);
-      const n = ctl.model.nodes.get(p);
-      if (n === undefined) return notFound(p, ctl);
-      if (n.type !== "dir") return refuse("bad_arg", `files: '${p}' is a file, not a folder`, { arg: "path" });
-      await ctl.expand(p);
-      const e = ctl.errors.get(p);
-      if (e !== undefined) return e as Json;
-      return { expanded: p, entries: ctl.model.nodes.get(p)?.children?.length ?? 0 };
-    }
-    case "reveal":
-    case "select": {
-      if (!(await ctl.reveal(p))) return notFound(p, ctl);
-      const n = ctl.model.nodes.get(p)!;
-      if (verb === "reveal") {
-        ctl.setCursor(p);
-        return { revealed: p };
-      }
-      ctl.select(p);
-      const agent = ctl.o.index.agentAt(p)?.id;
-      return { selected: p, kind: n.type, ...(agent !== undefined ? { agent } : {}) };
-    }
-  }
-  throw new Error(`files: ${verb} is declared and not handled`);
-};
-
-export const filesAgent: Handler = entry("files", FILES_DECL, filesHandler);
-
-function notFound(p: string, ctl: FilesController): Json {
-  const e = ctl.errors.get(parentOf(p));
-  if (e !== undefined) return e as Json;
-  return refuse("not_found", `files: '${p}' is not in the project`, { arg: "path" });
-}
-
-export function registerFilesView(kernel: {
-  registerBundle(hm: string, h: Handler, verbs?: Record<string, string>, opts?: { schemas?: Record<string, Json> }): void;
-  setBundleReadme(hm: string, readme: string): void;
-}): void {
-  kernel.registerBundle("files_view.ts", filesAgent, docsOf(FILES_DECL), { schemas: schemasOf(FILES_DECL) });
-  kernel.setBundleReadme("files_view.ts", FILES_MAN);
 }

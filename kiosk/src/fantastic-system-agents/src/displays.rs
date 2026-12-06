@@ -17,7 +17,8 @@ use crate::sys::{self, DisplaysOs};
 
 pub const HANDLER_MODULE: &str = "displays.tools";
 pub const ID: &str = "displays";
-pub const VIEW: &str = include_str!("views/displays.html");
+/// The agent's renderer (an ES module, `export function mount(ctx)`: canvas spec §1.5).
+pub const RENDERER: &str = include_str!("renderers/displays.js");
 
 /// What the agent's view may call.
 pub const VERBS: [&str; 5] = ["reflect", "state", "set_output", "set_brightness", "boot"];
@@ -233,6 +234,7 @@ impl Bundle for DisplaysBundle {
             "set_output": "args: name (an output), mode? (\"WxH\", \"WxH@R\" or {width, height, refresh_mhz?}; one of the output's `modes`), scale? (number above 0), transform?, position? ([x, y]), enabled? (bool). At least one of the five. Refuses turning off the last enabled output. Refused: bad_arg, not_found (no such output), unsupported (the last output), unavailable, failed. Returns the state.",
             "set_brightness": "args: value (number, clamped to 0.0..1.0). Sets the backlight through logind. Refused: bad_arg, unsupported (no backlight), unavailable, denied, failed. Returns the state.",
             "boot": "Kernel lifecycle — starts the agent's loop (reads wlr-randr and the backlight every 5 s). Returns {running}.",
+            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
         })
     }
 
@@ -250,6 +252,23 @@ impl Bundle for DisplaysBundle {
     ) -> Result<Reply, BundleError> {
         let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
         let reply = match verb {
+            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
+            // the agent itself (so the ledger names the verb); anything else is refused
+            "web_call" => {
+                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
+                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
+                if ty != "boot" && VERBS.contains(&ty) {
+                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
+                    kernel.send(vec![item]).await.remove(0).result
+                } else {
+                    let mut r = fantastic_kernel::refusal(
+                        fantastic_kernel::refusal::UNHANDLED,
+                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
+                    );
+                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
+                    r
+                }
+            }
             "boot" => self.boot(agent_id, kernel).await,
             "state" => self.state(agent_id).await,
             "reflect" => {

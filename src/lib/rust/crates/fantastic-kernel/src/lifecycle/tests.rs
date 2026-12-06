@@ -2177,3 +2177,220 @@ async fn a_delete_past_the_line_is_named_to_a_caller_that_sees_the_target() {
     assert_eq!(r, unknown);
     assert!(k.exists("c1"));
 }
+
+// ─── `meta` on the CRUD calls; the parent's `agent_created/updated/deleted` ───
+
+/// A rooted kernel with `hub` (the parent), `sib` (a sibling of what the tests make
+/// under `hub`) and the watchers `w_none` (holds nothing) and `w_some` (will hold
+/// `update note` on `c`), each with a registered reader.
+async fn parent_kernel(tmp: &tempfile::TempDir) -> Arc<Kernel> {
+    let k = mk_rooted(tmp);
+    for (parent, id) in [("kernel", "hub"), ("hub", "sib"), ("kernel", "w_none"), ("kernel", "w_some")] {
+        let r = op_send(&k, json!({"type": "create_agent", "parent_id": parent,
+            "handler_module": "counting.tools", "id": id}))
+        .await;
+        assert_eq!(r["id"], json!(id), "{r}");
+    }
+    k
+}
+
+/// The payloads of type `ty` queued on `rx`.
+fn events_of(rx: &mut crate::inbox::InboxReceiver, ty: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    while let Some(item) = rx.try_recv() {
+        if item.payload["type"] == ty {
+            out.push((*item.payload).clone());
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn create_agent_meta_reaches_the_parent_and_nowhere_else() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    let mut root = k.ensure_inbox(&AgentId::from("kernel_state"));
+    let mut sib = k.ensure_inbox(&AgentId::from("sib"));
+    let r = op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c", "meta": {"x": 10, "y": 20}}))
+    .await;
+    assert_eq!(r["id"], "c", "{r}");
+    let got = events_of(&mut hub, "agent_created");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["id"], "c");
+    assert_eq!(got[0]["meta"], json!({"x": 10, "y": 20}));
+    assert_eq!(got[0]["agent"]["id"], "c");
+    assert!(events_of(&mut root, "agent_created").is_empty());
+    assert!(events_of(&mut sib, "agent_created").is_empty());
+    assert!(meta_of(&k, "c").get("meta").is_none(), "{:?}", meta_of(&k, "c"));
+    assert!(r.get("meta").is_none(), "{r}");
+}
+
+#[tokio::test]
+async fn create_agent_without_meta_sends_meta_null() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c"}))
+    .await;
+    let got = events_of(&mut hub, "agent_created");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].as_object().unwrap().contains_key("meta"), "{}", got[0]);
+    assert_eq!(got[0]["meta"], Value::Null);
+}
+
+#[tokio::test]
+async fn update_agent_event_goes_to_the_parent_not_the_root() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c"}))
+    .await;
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    let mut root = k.ensure_inbox(&AgentId::from("kernel_state"));
+    let r = op_send(&k, json!({"type": "update_agent", "id": "c", "note": "n1", "meta": {"w": 3}})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let got = events_of(&mut hub, "agent_updated");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["id"], "c");
+    assert_eq!(got[0]["changed"], json!(["note"]));
+    assert_eq!(got[0]["meta"], json!({"w": 3}));
+    assert_eq!(got[0]["agent"]["note"], "n1");
+    assert!(events_of(&mut root, "agent_updated").is_empty());
+    // without meta: `meta: null`
+    op_send(&k, json!({"type": "update_agent", "id": "c", "note": "n2"})).await;
+    let got = events_of(&mut hub, "agent_updated");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["meta"], Value::Null);
+}
+
+#[tokio::test]
+async fn update_agent_meta_alone_writes_nothing_and_still_tells_the_parent() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c", "note": "keep"}))
+    .await;
+    let before = meta_of(&k, "c");
+    let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    let _tap = k.add_state_subscriber(Arc::new(move |ev, _body| {
+        sink.lock().unwrap().push(ev.clone());
+    }));
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    let r = op_send(&k, json!({"type": "update_agent", "id": "c", "meta": {"x": 1, "y": 2}})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(r["id"], "c", "{r}");
+    assert_eq!(r["agent"]["note"], "keep", "{r}");
+    assert_eq!(meta_of(&k, "c"), before, "the record is untouched");
+    assert!(
+        !seen.lock().unwrap().iter().any(|e| e["kind"] == "updated"),
+        "no `updated` state event: {:?}",
+        seen.lock().unwrap()
+    );
+    let got = events_of(&mut hub, "agent_updated");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["changed"], json!([]));
+    assert_eq!(got[0]["meta"], json!({"x": 1, "y": 2}));
+}
+
+#[tokio::test]
+async fn update_agent_meta_alone_takes_the_parent_or_an_update_line() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c"}))
+    .await;
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    let ask = json!({"type": "update_agent", "id": "c", "meta": {"x": 9}});
+    // holds nothing on it: the unknown answer
+    let r = send_as(&k, "w_none", "kernel", ask.clone()).await;
+    assert_eq!(r["reason"], "unknown_agent", "{r}");
+    // only sees it (a call line): refused, the parent is told nothing
+    crate::test_support::grant(&k, "w_some", "c", json!({"call": ["reflect"]}));
+    let r = send_as(&k, "w_some", "kernel", ask.clone()).await;
+    assert_eq!(r["reason"], "not_allowed", "{r}");
+    assert!(events_of(&mut hub, "agent_updated").is_empty());
+    // an update line on it: carried
+    crate::test_support::grant(&k, "w_some", "c", json!({"update": ["note"]}));
+    let r = send_as(&k, "w_some", "kernel", ask.clone()).await;
+    assert_eq!(r["updated"], true, "{r}");
+    // the parent itself, with no line
+    let r = send_as(&k, "hub", "kernel", ask).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(events_of(&mut hub, "agent_updated").len(), 2);
+}
+
+#[tokio::test]
+async fn delete_agent_event_goes_to_the_parent_with_meta() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c"}))
+    .await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "d"}))
+    .await;
+    let mut hub = k.ensure_inbox(&AgentId::from("hub"));
+    let mut root = k.ensure_inbox(&AgentId::from("kernel_state"));
+    let r = op_send(&k, json!({"type": "delete_agent", "id": "c", "meta": {"why": "closed"}})).await;
+    assert_eq!(r["deleted"], true, "{r}");
+    let got = events_of(&mut hub, "agent_deleted");
+    assert_eq!(got, vec![json!({"type": "agent_deleted", "id": "c", "meta": {"why": "closed"}})]);
+    assert!(events_of(&mut root, "agent_deleted").is_empty());
+    op_send(&k, json!({"type": "delete_agent", "id": "d"})).await;
+    let got = events_of(&mut hub, "agent_deleted");
+    assert_eq!(got, vec![json!({"type": "agent_deleted", "id": "d", "meta": null})]);
+}
+
+#[tokio::test]
+async fn a_watcher_of_the_parent_sees_the_events_cut() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c", "note": "n0", "secret_field": "s"}))
+    .await;
+    crate::test_support::grant(&k, "w_some", "c", json!({"update": ["note"]}));
+    let mut none = k.ensure_inbox(&AgentId::from("w_none"));
+    let mut some = k.ensure_inbox(&AgentId::from("w_some"));
+    for w in ["w_none", "w_some"] {
+        let refused = crate::send::as_operator(k.watch(&AgentId::from("hub"), AgentId::from(w))).await;
+        assert!(refused.is_none(), "{refused:?}");
+    }
+    op_send(&k, json!({"type": "update_agent", "id": "c", "note": "n1", "meta": {"x": 1}})).await;
+    assert!(events_of(&mut none, "agent_updated").is_empty(), "w_none holds nothing on c");
+    let got = events_of(&mut some, "agent_updated");
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0]["agent"]["note"], "n1");
+    // the existing cut: a receiver holding any line on `c` sees every key of it
+    // (seeing is not setting), one holding none sees no event at all
+    assert_eq!(got[0]["agent"]["secret_field"], "s", "cut: {}", got[0]);
+    assert_eq!(got[0]["meta"], json!({"x": 1}));
+    op_send(&k, json!({"type": "delete_agent", "id": "c"})).await;
+    assert!(events_of(&mut none, "agent_deleted").is_empty(), "w_none holds nothing on c");
+    assert_eq!(
+        events_of(&mut some, "agent_deleted"),
+        vec![json!({"type": "agent_deleted", "id": "c", "meta": null})]
+    );
+}
+
+#[tokio::test]
+async fn meta_is_never_a_record_field() {
+    // counting.tools has an OPEN record: any other field would be stored
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = parent_kernel(&tmp).await;
+    op_send(&k, json!({"type": "create_agent", "parent_id": "hub",
+        "handler_module": "counting.tools", "id": "c", "meta": {"x": 1}, "note": "n"}))
+    .await;
+    assert_eq!(meta_of(&k, "c").get("note"), Some(&json!("n")));
+    assert!(meta_of(&k, "c").get("meta").is_none());
+    op_send(&k, json!({"type": "update_agent", "id": "c", "meta": {"y": 2}, "note": "m"})).await;
+    assert_eq!(meta_of(&k, "c").get("note"), Some(&json!("m")));
+    assert!(meta_of(&k, "c").get("meta").is_none());
+    // a meta that is no object is refused by the declaration
+    let r = op_send(&k, json!({"type": "update_agent", "id": "c", "meta": "x"})).await;
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(meta_of(&k, "c").get("meta").is_none());
+}

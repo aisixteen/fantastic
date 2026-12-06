@@ -16,7 +16,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "terminal_input_box", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -29,12 +28,11 @@ while True:
         f.write(b)
 "#;
 const CELL: &str = "cell_rec";
-const BACKEND: &str = "exec_bridge_rec";
 const TYPED: &str = "MACHINE AGAIN TWO";
 const COMMIT: &str = "SEVEN EIGHT";
 
 fn boxsel() -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .xterm-helper-textarea')")
+    format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .frame-body').shadowRoot.querySelector('.xterm-helper-textarea')")
 }
 
 fn ready() -> String {
@@ -57,13 +55,15 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     }
     let bx = boxsel();
     pg.js(&format!("{bx}.focus()")).await?;
-    for ch in TYPED.chars() {
+    // one key at a time, as a person types: the next key goes once the program has written the
+    // last one (the file's own events); a key delivered twice shows as an extra byte after
+    for (i, ch) in TYPED.chars().enumerate() {
         let s = ch.to_string();
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "text": s, "key": s, "unmodifiedText": s})).await?;
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": s})).await?;
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        fantastic_e2e::fswatch::until(log, || got(log).len() > i, 10.0).await;
     }
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    pg.settled().await?;
     let typed = got(log);
     info.insert("typed".into(), json!(typed));
     info.insert("box_after_typing".into(), pg.js(&format!("{bx}.value")).await?);
@@ -74,10 +74,10 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     let n = got(log).len();
     for h in ["SEV", "SEVEN", COMMIT] {
         pg.cdp("Input.imeSetComposition", json!({"text": h, "selectionStart": h.len(), "selectionEnd": h.len()})).await?;
-        tokio::time::sleep(Duration::from_millis(120)).await;
     }
     pg.cdp("Input.insertText", json!({"text": COMMIT})).await?;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    fantastic_e2e::fswatch::until(log, || got(log).len() >= n + COMMIT.len(), 10.0).await;
+    pg.settled().await?;
     let all = got(log);
     let committed = all.get(n..).unwrap_or("").to_string();
     info.insert("box_after_commit".into(), pg.js(&format!("{bx}.value")).await?);
@@ -88,18 +88,21 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     rig.close_page(pg).await
 }
 
+
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("rec.py"), format!("{}{REC_BODY}", raw_tty_py()))?;
-    let (cell, hosts) = term_cell(CELL, BACKEND, "rec.py", [40, 40, 600, 300]);
     let log = rig.proj.join("keys.log");
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[cell], &hosts, false).await?;
+        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
+        let (cell, argv) = term_cell(CELL, "rec.py", [40, 40, 600, 300]);
+        rig.init(&[cell], &[], false).await?;
+        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &log, &mut r, &mut info).await
     }
     .await;

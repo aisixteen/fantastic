@@ -2,27 +2,15 @@
 //! `globalThis.__FANTASTIC_SHELL__` before any page script runs (read by the
 //! page's `shell.ts`, `readShell()`). Pure.
 //!
-//! It runs in EVERY frame (`initialization_script_for_all_frames`): the canvas
-//! is a frame of the Home page, on its own port, and reads the flag too (its
-//! terminals' renderer and its skin's backdrop, #52). Tauri's main-frame-only
-//! script reached subframes on Windows alone, so a canvas on macOS and Linux
-//! had no flag. `pickFolder` is the Home's, so only the top frame has it.
+//! It runs in EVERY frame (`initialization_script_for_all_frames`): a renderer
+//! may frame a page of its own, and Tauri's main-frame-only script reached
+//! subframes on Windows alone.
 
-/// The script for `os`, `webview` and `backdrop` (`native` | `web`); with
-/// `folder_dialog`, the top frame's `pickFolder` invokes the shell's
-/// `pick_folders` (a subframe has none).
-pub fn script(os: &str, webview: &str, backdrop: &str, folder_dialog: bool) -> String {
+/// The script for `os`, `webview` and `backdrop` (`native` | `web`).
+pub fn script(os: &str, webview: &str, backdrop: &str) -> String {
     let j = |s: &str| serde_json::to_string(s).expect("a string serializes");
-    let pick = if folder_dialog {
-        format!(
-            "\n    ...(globalThis === globalThis.top ? {{ pickFolder: () => globalThis.__TAURI_INTERNALS__.invoke({}) }} : {{}}),",
-            j("pick_folders")
-        )
-    } else {
-        String::new()
-    };
     format!(
-        "Object.defineProperty(globalThis, \"__FANTASTIC_SHELL__\", {{ value: Object.freeze({{\n    name: {}, os: {}, webview: {}, backdrop: {},{pick}\n  }}), writable: false, configurable: false }});\n",
+        "Object.defineProperty(globalThis, \"__FANTASTIC_SHELL__\", {{ value: Object.freeze({{\n    name: {}, os: {}, webview: {}, backdrop: {},\n  }}), writable: false, configurable: false }});\n",
         j("tauri"),
         j(os),
         j(webview),
@@ -42,7 +30,7 @@ mod tests {
             ("linux", "webkitgtk"),
         ] {
             for backdrop in ["native", "web"] {
-                let s = script(os, webview, backdrop, false);
+                let s = script(os, webview, backdrop);
                 assert!(
                     s.starts_with("Object.defineProperty(globalThis, \"__FANTASTIC_SHELL__\""),
                     "{s}"
@@ -58,20 +46,8 @@ mod tests {
     }
 
     #[test]
-    fn pick_folder_only_when_asked() {
-        assert!(!script("linux", "webkitgtk", "web", false).contains("pickFolder"));
-        let s = script("macos", "wkwebview", "native", true);
-        assert!(
-            s.contains(
-                "...(globalThis === globalThis.top ? { pickFolder: () => globalThis.__TAURI_INTERNALS__.invoke(\"pick_folders\") } : {}),"
-            ),
-            "the top frame only: {s}"
-        );
-    }
-
-    #[test]
     fn values_are_json_escaped() {
-        let s = script("a\"b", "c\\d", "e\n", false);
+        let s = script("a\"b", "c\\d", "e\n");
         assert!(s.contains(r#"os: "a\"b""#), "{s}");
         assert!(s.contains(r#"webview: "c\\d""#), "{s}");
         assert!(s.contains(r#"backdrop: "e\n""#), "{s}");

@@ -8,4 +8,3 @@ costs: free
 limits:
   seconds: 30
 env: {}
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

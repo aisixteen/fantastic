@@ -5,13 +5,11 @@ a `container`-backend node. Same recipe under **podman and docker**, shipped as
 **two separate per-arch image tags** (`:amd64` + `:arm64`) — pick the one for your
 machine (no merged manifest).
 
-- **One execution runtime:** `rust` (the prebuilt kernel binary).
-- **One bundled runtime:** the static `js_kernel.zip` (the browser frontend),
-  copied prebuilt from `ts/` and discovered at runtime — **no JS engine** runs it
-  (no node/bun/deno, by security decision).
+- **One execution runtime:** `rust` (the prebuilt kernel binary). **No JS
+  engine** (no node/bun/deno, by security decision).
 
-The kernels are self-describing; given only their `reflect` + the zip's readme an
-LLM weaves/​revives the wiring itself (the emergent-code capability).
+The kernel is self-describing; given only its `reflect` an LLM weaves/​revives
+the wiring itself (the emergent-code capability).
 
 **Published images (public, GHCR) — pick your architecture:**
 - `ghcr.io/aisixteen/fantastic:amd64` — **Intel / AMD x86-64** (a.k.a. x64); pinned `:vX.Y.Z-amd64`
@@ -83,9 +81,6 @@ pushed under its own tag with the `PUSH=1 ARCH=…` commands above.
 > and **`:arm64`** (+ `:vX.Y.Z-<arch>`) — pick one explicitly. The image runs the
 > rust kernel. No `-head` / `-gpu` variants.
 
-`build.sh` first ensures `ts/dist/js_kernel.zip` exists (runs `ts/scripts/pack.sh`
-if missing) — the image **copies** that prebuilt bundle, it does not build JS.
-
 ## Run contract
 
 ```sh
@@ -100,8 +95,7 @@ podman|docker run -d --name fantastic-<nodeId> \
 
 - **Env:** `FANTASTIC_PORT` (default
   **8088**, bound inside the container), `FANTASTIC_WORKDIR`
-  (default `/work`), `FANTASTIC_JS_KERNEL_ZIP` (default
-  `/opt/fantastic/js_kernel.zip` — always exported for discovery). (`/` is always
+  (default `/work`). (`/` is always
   a 404; the head page rides the gated `/head/file/index.html`
   route — no env back-channel.)
 - **Port:** the kernel binds `0.0.0.0:8088` inside the isolated namespace by
@@ -168,9 +162,8 @@ one `web` host, so turning to one never disables the other:
 - **Headless** (machines / the runner / an LLM): `web_ws` (`/web/ws`) + `rest`
   (`POST /rest/<target>`) — call verbs, stream events, `reflect`. No browser
   needed; this is how a program drives the kernel.
-- **Headful** (a human or an LLM with a browser): `GET /` renders, and the
-  embedded frontend is servable (`GET /js_kernel/file/bundle.min.js`, the
-  copy-from-zip bundle you serve) — a visible UI.
+- **Headful** (a human or an LLM with a browser): the pages a project's web stack
+  serves through its gated file routes — a visible UI.
 
 Because both surfaces are live at once, an LLM pointed at the URL can **read** the
 page *and* `reflect` for the machine self-description (`reflect readme=true
@@ -181,12 +174,6 @@ build/flag; one running container serves both.
 ## Runtime
 
 The image runs the prebuilt rust kernel daemon (the entrypoint execs it).
-
-The frontend is not a runtime — it is the copy-from-zip JS bundle you serve. The
-embedded JS bundle is at `$FANTASTIC_JS_KERNEL_ZIP`; pull its guide
-without unpacking (`unzip -p "$FANTASTIC_JS_KERNEL_ZIP" readme.md`) — then COPY
-`bundle.min.js` out of it into your project and serve it (copy-from-zip; the image
-is not a CDN).
 
 ## The head — served through the gated file route (no env back-channel)
 
@@ -238,13 +225,10 @@ and it assembles a working approximation by itself — `reflect` gives the live 
 `bundles` what it can `create_agent`, each agent's `verbs` how to call them.
 Capability **emerges** from self-description. Full versions: **[`recipes.md`](recipes.md)**.
 
-Everything splits across **two kernels**: the **host** (this image — data/compute/
+Everything runs in **one kernel**, the **host** (this image — data/compute/
 transport: `kernel_state web web_ws web_rest file_bridge exec_bridge ai_*
-ram_store scheduler ws_bridge`) and the **frontend**
-(the embedded `js_kernel.zip` — the VIEW: `canvas terminal_view html_agent gl_agent
-ai_view`). The host serves the frontend + relays the WS bus; panels are frontend
-agents the **canvas** iframes (any agent answering `get_webapp`). Binding is weak —
-by **id** + duck-typed verbs. Mount your project at `/work` so file/terminal/python
+ram_store scheduler ws_bridge`). A browser page is a thin client of it over the
+`web_ws` socket. Binding is weak — by **id** + duck-typed verbs. Mount your project at `/work` so file/terminal/python
 agents see it.
 
 1. **Spatial canvas of panels** — `web`+`web_ws` host + `canvas` frontend; any agent
@@ -261,9 +245,9 @@ agents see it.
    `file_bridge` agent). *(⚠ GPU = host's; this image is CPU-only)*
 5. **Live data / WebGL panel** — `gl_agent` (frontend) fed frames by an `exec_bridge`
    job; assets via `/<file>/file/…`. *(⚠ your shaders are app content; headless WebGL off)*
-6. **Generative audio-visual panel** — `html_agent`/`gl_agent` (WebAudio+WebGL) driven
-   by a media `exec_bridge` job; serve audio via a `file_bridge` agent. *(⚠ WebAudio needs
-   iframe `allow=autoplay`; cross-panel sync must go through a HOST bus agent — you wire it)*
+6. **Generative audio-visual panel** — an agent's renderer (WebAudio+WebGL) driven
+   by a media `exec_bridge` job; serve audio via a `file_bridge` agent. *(cross-cell
+   sync, audio nodes included, goes through the canvas page's bus)*
 7. **Federated multi-project canvas** — `local_runner` (local dir) / `ssh_runner`
    (remote) + `ws_bridge` per peer; one canvas tile per project, each its **own**
    kernel. Each project can be a **container = a unit at `host:port`** (no shared

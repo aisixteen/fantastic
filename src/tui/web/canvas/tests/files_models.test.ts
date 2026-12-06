@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { TreeModel } from "../src/bundles/files/tree_model.ts";
 import type { Entry, Row } from "../src/bundles/files/tree_model.ts";
 import { WatchLedger } from "../src/bundles/files/watch_ledger.ts";
-import { AgentIndex } from "../src/bundles/files/agent_index.ts";
-import { WatchHub, bytesOf, readAll, readBytes } from "../src/bundles/files/file_bridge.ts";
+import { WatchHub, readAll } from "../src/bundles/files/file_bridge.ts";
 import type { Change } from "../src/bundles/files/file_bridge.ts";
 import { IGNORED, FANTASTIC, ignored, isFantastic, join, nameOf, under, wire } from "../src/bundles/files/paths.ts";
 import { FakeBridge, settle } from "./fake_bridge.ts";
@@ -200,28 +199,6 @@ test("ledger: owners and held paths are listed (held sorted); a release by one w
   assert.deepEqual(l.releaseAll("nobody"), [], "a releaseAll for one who holds nothing ends nothing");
 });
 
-// ─── the agent index ───────────────────────────────────────────────────────
-
-test("agent index: folder and id both ways; a re-set id points at the new folder; drop only forgets what is still its own", () => {
-  const ix = new AgentIndex();
-  const info = (id: string) => ({ id, handler: "x.ts", displayName: "" });
-  ix.set(".fantastic/a", info("one"));
-  ix.set(".fantastic/b", info("one"));
-  assert.equal(ix.folderOf("one"), ".fantastic/b", "the id now names the later folder");
-  assert.equal(ix.agentAt(".fantastic/a")?.id, "one");
-  assert.equal(ix.agentAt("nowhere"), undefined);
-  ix.drop(".fantastic/a");
-  assert.equal(ix.agentAt(".fantastic/a"), undefined);
-  assert.equal(ix.folderOf("one"), ".fantastic/b", "dropping the old folder does not forget the id that moved");
-  ix.drop(".fantastic");
-  assert.deepEqual(ix.paths(), []);
-  assert.deepEqual(ix.ids(), []);
-  ix.set(".fantastic/c", info("two"));
-  ix.clear();
-  assert.deepEqual(ix.paths(), []);
-  assert.deepEqual(ix.ids(), []);
-});
-
 // ─── the paths ─────────────────────────────────────────────────────────────
 
 test("paths: wire, join, nameOf, under, fantastic", () => {
@@ -332,39 +309,6 @@ test("hub: the events source is subscribed on the first hold and let go with the
 
 // ─── the bridge's pure readers ─────────────────────────────────────────────
 
-test("bytesOf: bytes, an ArrayBuffer, a view and text are bytes; anything else is not", () => {
-  const u = new Uint8Array([1, 2]);
-  assert.equal(bytesOf(u), u);
-  assert.deepEqual([...bytesOf(new Uint8Array([9, 8]).buffer)!], [9, 8]);
-  assert.deepEqual([...bytesOf(new DataView(new Uint8Array([5, 6, 7]).buffer, 1, 2))!], [6, 7], "a view keeps its offset and length");
-  assert.deepEqual([...bytesOf("é")!], [0xc3, 0xa9]);
-  assert.equal(bytesOf(42), null);
-  assert.equal(bytesOf(undefined), null);
-});
-
-test("readBytes: a refusal is returned; a chunk that is not bytes is said; a file that grows past the cap while read is refused", async () => {
-  const b = new FakeBridge();
-  const none = await readBytes(b, "nope", 10);
-  assert.ok(!none.ok && none.refusal["reason"] === "not_found");
-
-  b.put("t.txt", "abc");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 3, bytes: 12, eof: true } : was(p));
-  const bad = await readBytes(b, "t.txt", 10);
-  assert.ok(!bad.ok && bad.refusal["reason"] === "bad_reply");
-
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 11, bytes: new Uint8Array(0), eof: true } : was(p));
-  const grew = await readBytes(b, "t.txt", 10);
-  assert.ok(!grew.ok && grew.refusal["reason"] === "too_large");
-});
-
-test("readBytes: a reply that ends with an empty chunk stops the read even without eof", async () => {
-  const b = new FakeBridge();
-  b.call = async () => ({ size: 5, bytes: new Uint8Array(0), next_offset: 0 });
-  const r = await readBytes(b, "x", 10);
-  assert.ok(r.ok && r.bytes.length === 0);
-});
-
 test("readAll: an empty page ends the file; a read refused in the middle is the refusal", async () => {
   const b = new FakeBridge();
   b.put("p.txt", "a\nb\n");
@@ -383,15 +327,6 @@ test("readAll: an empty page ends the file; a read refused in the middle is the 
   assert.ok(!mid.ok && mid.refusal["reason"] === "io");
 });
 
-test("readAll: the trailing newline check refused is the refusal", async () => {
-  const b = new FakeBridge();
-  b.put("n.txt", "a\n");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { error: "stream refused", reason: "denied" } : was(p));
-  const r = await readAll(b, "n.txt");
-  assert.ok(!r.ok && r.refusal["reason"] === "denied");
-});
-
 test("tree: children sort folders first, then by name, whatever order the listing came in", () => {
   const m = new TreeModel();
   m.expand("");
@@ -405,23 +340,6 @@ test("tree: left on a row whose folder is not among the rows stays where it is",
   assert.deepEqual(m.key(rows, "src/one.ts", "ArrowLeft"), { cursor: "src/one.ts" });
 });
 
-test("file bridge: a file whose first byte cannot be read is not said to end in a newline; a tail refusal is the refusal", async () => {
-  const b = new FakeBridge();
-  b.put("t.txt", "a\n");
-  const was = b.call.bind(b);
-  b.call = async (p) => (p["type"] === "read_stream" ? { size: 0, bytes: new Uint8Array(0), eof: true } : was(p));
-  const zero = await readAll(b, "t.txt");
-  assert.ok(zero.ok && zero.text === "a", "a head that says the file is empty: no newline is added");
-
-  let streams = 0;
-  b.call = async (p) => {
-    if (p["type"] === "read_stream" && ++streams === 2) return { error: "tail: denied", reason: "denied" };
-    return was(p);
-  };
-  const tail = await readAll(b, "t.txt");
-  assert.ok(!tail.ok && tail.refusal["reason"] === "denied");
-});
-
 test("file bridge: a page with no version, no lines list, or a line with no text still reads (as empty text, no version)", async () => {
   const b = new FakeBridge();
   const was = b.call.bind(b);
@@ -432,15 +350,4 @@ test("file bridge: a page with no version, no lines list, or a line with no text
   b.call = async (p) => (p["type"] === "read" ? { version: "v1", lines: [{ n: 1 }], eof: true } : was(p));
   const notext = await readAll(b, "odd.txt");
   assert.ok(notext.ok && notext.text === "" && notext.version === "v1", "a line with no text is an empty line");
-});
-
-test("the page's hub: one per kernel; its bridge is the kernel's files host, and a hold it cannot arm is refused and holds nothing", async () => {
-  const { sharedHub } = await import("../src/bundles/files/file_bridge.ts");
-  const { Kernel } = await import("../src/lib.ts");
-  const k = new Kernel();
-  const h = sharedHub(k);
-  assert.equal(sharedHub(k), h, "the same kernel, the same hub");
-  assert.notEqual(sharedHub(new Kernel()), h, "another kernel has its own");
-  await assert.rejects(h.hold("src", "tree", () => {}));
-  assert.deepEqual(h.held(), [], "nothing is held after the refusal");
 });

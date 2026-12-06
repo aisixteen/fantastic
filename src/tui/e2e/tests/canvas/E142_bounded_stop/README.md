@@ -1,6 +1,6 @@
 # E142 · bounded_stop — a signal stop is bounded
 
-Scripted, no model (`costs: free`). #562: a bounded stop. A stub model never answers, so a model call is in flight at every stop.
+Scripted, no model (`costs: free`). #562: a bounded stop. A stub model never answers, so a model call is in flight at every stop. No page is open and none is flushed (the thin client has no page kernel): the stop bound is the kernel's alone.
 
 1. First boot creates the root AI, then stops.
 2. (a) `SIGTERM` with the call in flight: the kernel's clean stop runs first (it waits the quiet period) and finishes inside the 15 s grace.

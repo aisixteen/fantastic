@@ -1,14 +1,13 @@
 import { resolveRenderer, setRenderer } from "./renderer.ts";
 import { readShell } from "../shell.ts";
-import type { ViewBundle, ViewContext, ViewHandle } from "../view.ts";
-import { Host } from "../../lib.ts";
-import { hostRecordFresh } from "../canvas/host_views.ts";
-import { attach as attachTo, launched, pressed, runLine, savedCmd, shortCmd, stoppedText } from "./last_cmd.ts";
+import { attach as attachTo, launched, pressed, runLine, shortCmd, stoppedText } from "./last_cmd.ts";
 import type { TermState } from "./last_cmd.ts";
 import { earlyPlan, runEarly } from "./early.ts";
 import { skinNow } from "../skin/apply.ts";
+import { tint, tok } from "../skin/css.ts";
 import { xtermColor } from "../skin/tokens.ts";
 import type { ColorValue, CompiledSkin } from "../skin/tokens.ts";
+import type { RendererCtx, Unmount } from "../../client/renderers.ts";
 
 /** A skin's xterm theme and font: `color.terminal.*` (#rrggbb, or #rrggbbaa
  *  below alpha 1 — the background stays `#00000000`) and `font.family.terminal`. */
@@ -20,29 +19,69 @@ export function termLook(skin: CompiledSkin): { theme: { background: string; for
   };
 }
 
-// terminal_view — inline xterm.js view-agent, rendered INLINE into a canvas
-// frame body (no iframe), drawing ONE PTY job of its exec_bridge backend over
-// the bridge. The canvas drives the pair alone: it creates the exec agent with
-// `shell: "login"` (the child's OWN `$SHELL -l`, found in the environment the
-// record passes down — nobody names the program), and `boot` starts nothing, so
-// attach is this view's: `status` finds a live PTY job and re-attaches (its
-// `output` ring replays), else `start {pty}` — no command, no args: the record's
-// own shell line (`$SHELL -l`; the kernel knows the OS's login flag, if any).
-// When the job ends the cell is removed (close()); its exec agent lives on. xterm is the
-// vendored UMD bundle (sets globalThis.Terminal / globalThis.FitAddon), lazily
-// imported only when a terminal actually mounts. Preserves VSCode-style flow
-// control (ack), binary image paste, no-reflow resize, and explicit autoscroll.
+// THE PAGE'S TERMINAL SERVICE (`ctx.page.terminal(ctx)`, waves §7): an exec agent's
+// renderer (`export const mount = ctx => ctx.page.terminal(ctx)`) gets the page's
+// xterm in its shadow root, drawn with the page's ONE shared WebGL context and
+// glyph atlas (`vendor-src/addon-webgl`) or xterm's own DOM renderer, as the
+// canvas's `terminal_renderer` says. Its I/O is the exec agent's own `web_call`
+// (`start write ack resize status output paste_image`) and `ctx.agent.on` (`output`,
+// `job_done`, `last_cmd`). VSCode-style flow control (ack), binary image paste,
+// no-reflow resize, explicit autoscroll. The frame body (the shadow host) carries
+// `.xterm` (the terminal) and `data-renderer` (what draws it), for probes.
+//
+// NOTHING STARTS ON ITS OWN (`last_cmd.ts`): a terminal this page placed just now
+// starts its program; any other with no live job waits STOPPED for the human's ▶.
 
 const ACK_SIZE = 5000; // CHAR_COUNT_ACK_SIZE — VSCode's AckDataBufferer
 /** What an off-screen terminal holds before backpressure takes over (chars). */
 const HOLD_MAX = 2_000_000;
 // how long a re-attach waits for the program to answer the one-row shrink
-// before it restores the size (an idle shell may answer nothing)
 const REPAINT_WAIT_MS = 300;
-// and at least this long, answered or not: a Windows console (ConPTY) redraws
-// its own buffer on every resize, at once — output that is no sign the program
-// has read the smaller size (one polling it every 50 ms never saw it)
+// and at least this long, answered or not (a ConPTY redraws at once on any resize)
 const REPAINT_MIN_MS = 150;
+
+/** What the terminal service needs from the canvas page. */
+export interface TerminalEnv {
+  /** the canvas's `terminal_renderer` now (`auto` | `webgl` | `dom`) */
+  choice(): unknown;
+  /** called when the canvas's `terminal_renderer` changes */
+  onChoice(fn: () => void): () => void;
+  /** whether this page placed agent `id` just now (its first start is then due), and the program it was placed with */
+  placed(id: string): Promise<{ start: boolean; argv: string[] }>;
+  /** called each time the page's socket comes back after a drop */
+  onReconnect(fn: () => void): () => void;
+  /** the shown program's job ended (its `exit`): the canvas closes the cell, the agent lives on */
+  ended?(id: string): void;
+}
+
+/** The terminal's own CSS, inside the frame's shadow root (the page's CSS stops at it). */
+export const TERM_CSS = `
+  :host(:not(:hover)) .xterm .scrollbar,
+  :host(:not(:hover)) .xterm-decoration-overview-ruler { display: none; }
+  .term-host { position: absolute; inset: 0; }
+  .term-last { position: absolute; top: 6px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 6px;
+    max-width: calc(100% - 40px); padding: 2px 4px 2px 8px; border-radius: ${tok("radius.control")}; background: ${tok("color.surface.badge")};
+    border: 1px solid ${tint("color.ink", 8)}; font: 11px ${tok("font.family.mono")}; color: ${tint("color.ink", 55)};
+    pointer-events: none; }
+  .term-last[hidden] { display: none; }
+  .term-last .cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .term-last .cmd::before { content: "↺ "; opacity: .6; }
+  .term-auto { position: absolute; bottom: 6px; right: 14px; z-index: 3; cursor: pointer; padding: 1px 6px; border-radius: ${tok("radius.control")};
+    background: ${tok("color.surface.badge")}; color: ${tint("color.ink", 55)}; font: 12px ${tok("font.family.mono")}; }
+  .term-auto.active { color: ${tok("color.text.bright")}; background: ${tint("color.accent.base", 22)}; }
+  .term-stopped { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center;
+    background: ${tok("color.surface.veil")}; backdrop-filter: blur(${tok("blur.veil")}); }
+  .term-stopped[hidden] { display: none; }
+  .term-stopped .box { max-width: 80%; padding: 14px 16px; border-radius: ${tok("radius.panel")}; background: ${tok("color.surface.raised")};
+    border: 1px solid ${tint("color.ink", 10)}; color: ${tok("color.terminal.fg")}; font: 12.5px/1.4 ${tok("font.family.sans")}; text-align: center; }
+  .term-stopped .title { font-weight: 650; font-size: 13.5px; margin-bottom: 4px; }
+  .term-stopped .note { color: ${tint("color.terminal.fg", 62)}; margin-bottom: 10px; }
+  .term-stopped .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .term-stopped button { font: 600 12px ${tok("font.family.mono")}; color: ${tok("color.status.ok-on")}; background: ${tok("color.status.ok")}; border: 0;
+    border-radius: ${tok("radius.control")}; padding: 5px 12px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .term-stopped button:hover { background: ${tok("color.status.ok-hover")}; }
+  .term-stopped button[hidden] { display: none; }
+`;
 
 interface XTermGlobals {
   Terminal: new (opts: unknown) => XTerm;
@@ -69,476 +108,400 @@ interface Job {
   status?: string;
 }
 
-export const terminalView: ViewBundle = {
-  // The frontend member IS a `terminal_view.ts` agent (carrying a `backend_id`
-  // peer ref to its exec_bridge agent); this bundle renders it.
-  handles: ["terminal_view.ts"],
-  fronts: "exec_bridge.tools",
-  grants: (backend) => ({
-    [backend]: ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"],
-  }),
-  // the exec agent: the project dir, the human's whole environment (its SHELL
-  // included), and exactly one line it may start — the child's `$SHELL -l`
-  backendFields: {
-    cwd: ".",
-    inherit_env: ["*"],
-    shell: "login",
-  },
+/** The page's xterm css (bundle.ts puts it in <head>), for a shadow root. */
+const xtermCss = (): string => (typeof document === "undefined" ? "" : (document.querySelector('style[data-fantastic-vendor="xterm"]')?.textContent ?? ""));
 
-  async mount(ctx: ViewContext): Promise<ViewHandle> {
-    const { kernel, mount, selfId, backend, close, record } = ctx;
-    // `fantastic canvas run COMMAND…`: the cell names the program (its exec agent
-    // may run exactly that); else the child's login shell
-    const argv = Array.isArray(record?.["command"]) ? (record!["command"] as unknown[]).filter((a): a is string => typeof a === "string") : [];
-    const host = new Host(kernel, selfId);
+/** Mount the page's terminal for exec agent `ctx.id` into `ctx.body`; the unmount. */
+export function mountTerminal(ctx: RendererCtx, env: TerminalEnv): Unmount {
+  let off: Unmount | null = null;
+  let gone = false;
+  void startTerminal(ctx, env).then(
+    (u) => {
+      if (gone) u();
+      else off = u;
+    },
+    (e: Error) => {
+      console.error(`[terminal] ${ctx.id}: ${e.message}`);
+      ctx.body.textContent = `terminal: ${e.message}`;
+    },
+  );
+  return () => {
+    gone = true;
+    off?.();
+  };
+}
 
-    // the vendored UMD bundles: an ES module (the canvas package is
-    // `"type": "module"`), so the UMD takes its GLOBAL branch — importing them
-    // sets globalThis.Terminal / globalThis.FitAddon.FitAddon, the one export
-    await import("@xterm/xterm");
-    await import("@xterm/addon-fit");
-    const g = globalThis as unknown as Partial<XTermGlobals>;
-    const TerminalCtor = g.Terminal;
-    const FitAddonCtor = g.FitAddon?.FitAddon;
-    if (typeof TerminalCtor !== "function") throw new Error("terminal_view: the vendored xterm set no globalThis.Terminal");
-    if (typeof FitAddonCtor !== "function") throw new Error("terminal_view: the vendored addon-fit set no globalThis.FitAddon.FitAddon");
-    // its theme and font are the skin's (`termLook`)
-    const look = termLook(skinNow().skin);
-    const term = new TerminalCtor({
-      cursorBlink: true,
-      fontSize: 13,
-      fontFamily: look.fontFamily,
-      allowTransparency: true,
-      reflowOnResize: false, // freeze old lines; new output wraps at current width
-      theme: look.theme,
-    });
-    const fit = new FitAddonCtor() as { fit(): void };
-    term.loadAddon(fit);
-    term.open(mount);
-    // The padding goes on the TERMINAL element, not on `mount`: the fit addon
-    // measures the parent's computed box (with border-box that box INCLUDES the
-    // parent's padding) and subtracts only the `.xterm` element's own padding, so
-    // a padded parent sized the grid past the visible area and clipped the last
-    // column and row (xterm.js #1283). Here it floors over what is really free.
-    const xtEl = (term as unknown as { element?: HTMLElement }).element;
-    if (xtEl) {
-      xtEl.style.padding = "6px 14px 6px 8px";
-      xtEl.style.boxSizing = "border-box";
-      xtEl.style.height = "100%";
+async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmount> {
+  const frameBody = ctx.root.host as HTMLElement;
+  const style = document.createElement("style");
+  style.textContent = xtermCss() + TERM_CSS;
+  ctx.root.prepend(style);
+  const mount = document.createElement("div");
+  mount.className = "term-host";
+  ctx.body.appendChild(mount);
+  const call = (p: Record<string, unknown>): Promise<unknown> => ctx.agent.call(p);
+
+  // the vendored UMD bundles set globalThis.Terminal / globalThis.FitAddon.FitAddon
+  await import("@xterm/xterm");
+  await import("@xterm/addon-fit");
+  const g = globalThis as unknown as Partial<XTermGlobals>;
+  const TerminalCtor = g.Terminal;
+  const FitAddonCtor = g.FitAddon?.FitAddon;
+  if (typeof TerminalCtor !== "function") throw new Error("the vendored xterm set no globalThis.Terminal");
+  if (typeof FitAddonCtor !== "function") throw new Error("the vendored addon-fit set no globalThis.FitAddon.FitAddon");
+  const placed = await env.placed(ctx.id);
+  const argv = placed.argv;
+  const look = termLook(skinNow().skin);
+  const term = new TerminalCtor({
+    cursorBlink: true,
+    fontSize: 13,
+    fontFamily: look.fontFamily,
+    allowTransparency: true,
+    reflowOnResize: false, // freeze old lines; new output wraps at current width
+    theme: look.theme,
+  });
+  const fit = new FitAddonCtor() as { fit(): void };
+  term.loadAddon(fit);
+  term.open(mount);
+  // the padding goes on the TERMINAL element: the fit addon subtracts only its own
+  // padding (xterm.js #1283)
+  const xtEl = (term as unknown as { element?: HTMLElement }).element;
+  if (xtEl) {
+    xtEl.style.padding = "6px 14px 6px 8px";
+    xtEl.style.boxSizing = "border-box";
+    xtEl.style.height = "100%";
+  }
+  // the renderer the canvas chose (auto: DOM in WebKitGTK, else the shared WebGL);
+  // a value that is not auto, webgl or dom is said loud, and no addon loads
+  const useRenderer = async (): Promise<void> => {
+    let mode: "webgl" | "dom";
+    try {
+      mode = resolveRenderer(env.choice() ?? "auto", { shell: readShell(), ua: navigator.userAgent }).in_use;
+    } catch (err) {
+      console.error(`[terminal] ${(err as Error).message}`);
+      term.write(`\r\n[${(err as Error).message}]\r\n`);
+      return;
     }
-    // the renderer: its own piece (renderer.ts), chosen by the VIEW's
-    // `terminal_renderer` (auto: DOM in WebKitGTK, else the shared WebGL). A
-    // value that is not auto, webgl or dom is said loud, and no addon loads:
-    // xterm keeps its own DOM renderer.
-    const viewId = kernel.get(selfId)?.parentId ?? null;
-    const choiceNow = (): unknown => (viewId === null ? undefined : kernel.get(viewId)?.meta["terminal_renderer"]) ?? "auto";
-    const useRenderer = async (): Promise<void> => {
-      let mode: "webgl" | "dom";
-      try {
-        mode = resolveRenderer(choiceNow(), { shell: readShell(), ua: navigator.userAgent }).in_use;
-      } catch (err) {
-        console.error(`[terminal] ${(err as Error).message}`);
-        term.write(`\r\n[${(err as Error).message}]\r\n`);
-        return;
-      }
-      await setRenderer(term, mount, mode);
-    };
-    await useRenderer();
-    // the frame's terminal, for a probe that reads what it shows (E65/E66): a
-    // canvas renderer has no text in the DOM
-    (mount as unknown as { xterm?: XTerm }).xterm = term;
+    await setRenderer(term, frameBody, mode);
+  };
+  await useRenderer();
+  // the frame's terminal, for a probe that reads what it shows (E65/E66)
+  (frameBody as unknown as { xterm?: XTerm }).xterm = term;
 
-    // wait for webfonts before measuring cell metrics (xterm #1164/#1534/#2630)
-    const fonts = (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts;
-    if (fonts?.ready) {
-      try {
-        await fonts.ready;
-      } catch {
-        /* fonts API absent / rejected — measure with what's resolved */
-      }
+  const fonts = (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts;
+  if (fonts?.ready) {
+    try {
+      await fonts.ready;
+    } catch {
+      /* measure with what's resolved */
     }
+  }
 
-    let autoscroll = false;
-    // EVENT-DRIVEN: output (or the toggle) asks for ONE scroll on the next
-    // animation frame — no timer runs while the terminal is idle
-    let scrollQueued = false;
-    const scrollSoon = (): void => {
-      if (!autoscroll || scrollQueued) return;
-      scrollQueued = true;
-      requestAnimationFrame(() => {
-        scrollQueued = false;
-        if (autoscroll) term.scrollToBottom();
-      });
-    };
-
-    // flow control: ack AFTER xterm has parsed a chunk (write callback),
-    // buffered to one ack per ACK_SIZE chars — real backpressure on the PTY.
-    // THE JOB this frame draws; frames of any other job are not its own.
-    // Frames arriving before the job is known (between `start` and its reply)
-    // are held, then drawn once it is.
-    // the job's kernel task id — an INTEGER, compared as one
-    let jobId: number | undefined;
-    const early: Array<Record<string, unknown>> = [];
-
-    let unsentAck = 0;
-    const ackChars = (n: number): void => {
-      if (jobId === undefined) return;
-      unsentAck += n;
-      while (unsentAck >= ACK_SIZE) {
-        unsentAck -= ACK_SIZE;
-        void host.call(backend, { type: "ack", job_id: jobId, chars: ACK_SIZE });
-      }
-    };
-    // OFF SCREEN, OUTPUT IS HELD (owner 2026-10-09, the load test; xterm.js
-    // #6208: a paused terminal still re-renders every row on each scroll): a
-    // terminal no one can see parses nothing — its output waits here and is
-    // written in ONE go the moment it scrolls into view. On screen nothing
-    // changes: each chunk is written as it lands. Held chunks are acked as they
-    // land (the shell keeps running) up to HOLD_MAX chars; past that the acks
-    // stop and the PTY's own backpressure holds the shell.
-    let onScreen = true;
-    let held: string[] = [];
-    let heldChars = 0;
-    const writeNow = (d: string): void => {
-      term.write(d, () => {
-        ackChars(d.length);
-        scrollSoon();
-      });
-    };
-    const draw = (e: Record<string, unknown>): void => {
-      if (e["job_id"] !== jobId) return;
-      const d = typeof e["data"] === "string" ? (e["data"] as string) : "";
-      if (onScreen) return writeNow(d);
-      held.push(d);
-      heldChars += d.length;
-      if (heldChars <= HOLD_MAX) ackChars(d.length);
-    };
-    const release = (): void => {
-      if (held.length === 0) return;
-      const all = held.join("");
-      const acked = Math.min(heldChars, HOLD_MAX);
-      held = [];
-      heldChars = 0;
-      term.write(all, () => {
-        ackChars(all.length - acked); // what was not acked while held
-        scrollSoon();
-      });
-    };
-    const io = new IntersectionObserver((es) => {
-      const vis = es.some((x) => x.isIntersecting);
-      if (vis === onScreen) return;
-      onScreen = vis;
-      if (vis) release();
+  let autoscroll = false;
+  let scrollQueued = false;
+  const scrollSoon = (): void => {
+    if (!autoscroll || scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      if (autoscroll) term.scrollToBottom();
     });
-    io.observe(mount);
-    let done = false;
-    const ended = (e: Record<string, unknown>): void => {
-      if (e["job_id"] !== jobId || done) return;
-      done = true;
-      close();
-    };
+  };
 
-    // held while an attach runs too: its ring replay covers what came before it
-    let attaching = false;
-    // resolved by the job's next output frame while an attach holds them
-    let answered: (() => void) | undefined;
-    const offOutput = host.on(backend, "output", (e) => {
-      // the PTY's bytes only: a call's own `output` event (the ring replay this
-      // frame asked for) carries no `data` — it is not the program answering
+  // THE JOB this frame draws (an integer); frames of any other job are not its own,
+  // and frames before the job is known are held, then drawn
+  let jobId: number | undefined;
+  const early: Array<Record<string, unknown>> = [];
+  let unsentAck = 0;
+  const ackChars = (n: number): void => {
+    if (jobId === undefined) return;
+    unsentAck += n;
+    while (unsentAck >= ACK_SIZE) {
+      unsentAck -= ACK_SIZE;
+      void call({ type: "ack", job_id: jobId, chars: ACK_SIZE });
+    }
+  };
+  // OFF SCREEN, OUTPUT IS HELD (xterm.js #6208), acked up to HOLD_MAX, written in one go on screen
+  let onScreen = true;
+  let held: string[] = [];
+  let heldChars = 0;
+  const writeNow = (d: string): void => {
+    term.write(d, () => {
+      ackChars(d.length);
+      scrollSoon();
+    });
+  };
+  const draw = (e: Record<string, unknown>): void => {
+    if (e["job_id"] !== jobId) return;
+    const d = typeof e["data"] === "string" ? (e["data"] as string) : "";
+    if (onScreen) return writeNow(d);
+    held.push(d);
+    heldChars += d.length;
+    if (heldChars <= HOLD_MAX) ackChars(d.length);
+  };
+  const release = (): void => {
+    if (held.length === 0) return;
+    const all = held.join("");
+    const acked = Math.min(heldChars, HOLD_MAX);
+    held = [];
+    heldChars = 0;
+    term.write(all, () => {
+      ackChars(all.length - acked);
+      scrollSoon();
+    });
+  };
+  const io = new IntersectionObserver((es) => {
+    const vis = es.some((x) => x.isIntersecting);
+    if (vis === onScreen) return;
+    onScreen = vis;
+    if (vis) release();
+  });
+  io.observe(frameBody);
+
+  // THE LAST LAUNCHED COMMAND and the STOPPED overlay
+  let last: TermState = { cmd: null, stopped: false };
+  const bar = document.createElement("div");
+  bar.className = "term-last";
+  bar.innerHTML = `<span class="cmd"></span>`;
+  ctx.body.appendChild(bar);
+  const words = stoppedText(argv);
+  const over = document.createElement("div");
+  over.className = "term-stopped";
+  over.innerHTML = `<div class="box"><div class="title"></div><div class="note"></div><div class="row"><button class="start">▶ start</button><button class="again"></button></div></div>`;
+  (over.querySelector(".title") as HTMLElement).textContent = words.title;
+  (over.querySelector(".note") as HTMLElement).textContent = words.note;
+  ctx.body.appendChild(over);
+  // autoscroll, a chip on the terminal itself (the frame's head stays the canvas's)
+  const auto = document.createElement("span");
+  auto.className = "term-auto";
+  auto.textContent = "↧";
+  auto.title = "autoscroll to bottom on output";
+  auto.addEventListener("click", (e) => {
+    e.stopPropagation();
+    autoscroll = !autoscroll;
+    auto.classList.toggle("active", autoscroll);
+    scrollSoon();
+  });
+  ctx.body.appendChild(auto);
+  const drawLast = (): void => {
+    bar.hidden = last.cmd === null;
+    const c = bar.querySelector(".cmd") as HTMLElement;
+    c.textContent = last.cmd === null ? "" : shortCmd(last.cmd);
+    c.title = last.cmd ?? "";
+    over.hidden = !last.stopped;
+    const again = over.querySelector(".again") as HTMLButtonElement;
+    again.hidden = argv.length > 0 || last.cmd === null;
+    again.textContent = last.cmd === null ? "" : `▶ run ${shortCmd(last.cmd, 40)}`;
+    again.title = last.cmd ?? "";
+  };
+  drawLast();
+
+  // a job's end: the program stopped and the cell closes (its exec agent lives on; shown
+  // again, it is STOPPED — ▶ starts it)
+  let done = false;
+  const ended = (e: Record<string, unknown>): void => {
+    if (e["job_id"] !== jobId || done) return;
+    done = true;
+    jobId = undefined;
+    last = { cmd: last.cmd, stopped: true };
+    drawLast();
+    env.ended?.(ctx.id);
+  };
+
+  let attaching = false;
+  let answered: (() => void) | undefined;
+  const offEvents = ctx.agent.on((e) => {
+    const t = e["type"];
+    if (t === "output") {
+      // the PTY's bytes only: a call's own `output` event (a replay) carries no `data`
       if (typeof e["data"] !== "string") return;
       if (jobId !== undefined && !attaching) return draw(e);
       early.push(e);
       if (e["job_id"] === jobId) answered?.();
-    });
-    const offDone = host.on(backend, "job_done", (e) => (jobId === undefined || attaching ? early.push(e) : ended(e)));
-
-    // THE LAST LAUNCHED COMMAND (owner 2026-10-12, `last_cmd.ts`): a bar on the
-    // cell. NOTHING STARTS ON ITS OWN: past its first start (the placement), a
-    // cell with no live job shows it STOPPED — ▶ start, and for a shell ▶ run its
-    // last command — and only the human's press starts it (TOS)
-    let last: TermState = { cmd: savedCmd(await hostRecordFresh(backend).catch(() => undefined)), stopped: false };
-    let started = record?.["started"] === true;
-    const bar = document.createElement("div");
-    bar.className = "term-last";
-    bar.innerHTML = `<span class="cmd"></span>`;
-    mount.appendChild(bar);
-    const words = stoppedText(argv);
-    const over = document.createElement("div");
-    over.className = "term-stopped";
-    over.innerHTML = `<div class="box"><div class="title"></div><div class="note"></div><div class="row"><button class="start">▶ start</button><button class="again"></button></div></div>`;
-    (over.querySelector(".title") as HTMLElement).textContent = words.title;
-    (over.querySelector(".note") as HTMLElement).textContent = words.note;
-    mount.appendChild(over);
-    const drawLast = (): void => {
-      bar.hidden = last.cmd === null;
-      const c = bar.querySelector(".cmd") as HTMLElement;
-      c.textContent = last.cmd === null ? "" : shortCmd(last.cmd);
-      c.title = last.cmd ?? "";
-      over.hidden = !last.stopped;
-      const again = over.querySelector(".again") as HTMLButtonElement;
-      // a shell's last command, run again in the new shell
-      again.hidden = argv.length > 0 || last.cmd === null;
-      again.textContent = last.cmd === null ? "" : `▶ run ${shortCmd(last.cmd, 40)}`;
-      again.title = last.cmd ?? "";
-    };
-    const offLast = host.on(backend, "last_cmd", (e) => {
-      if (typeof e["cmd"] !== "string") return;
+    } else if (t === "job_done") {
+      if (jobId === undefined || attaching) early.push(e);
+      else ended(e);
+    } else if (t === "last_cmd" && typeof e["cmd"] === "string") {
       last = launched(last, e["cmd"]);
       drawLast();
-    });
-    drawLast();
-
-    // THE INPUT BOX holds nothing typed (owner 2026-10-16: a typed line came out
-    // repeated from its start). xterm empties its hidden textarea only on Enter,
-    // Ctrl-C or blur, so the whole line sits in it; a text service of the OS
-    // working on that box (Safari's inline suggestions, Writing Tools) can hand
-    // the whole line back as new input. The services are off, and the box is
-    // emptied after each input — not while an input method composes.
-    const box = (term as unknown as { textarea?: HTMLTextAreaElement }).textarea;
-    let composing = false;
-    if (box) {
-      box.setAttribute("writingsuggestions", "false");
-      box.setAttribute("autocomplete", "off");
-      box.addEventListener("compositionstart", () => (composing = true));
-      box.addEventListener("compositionend", () => (composing = false));
     }
-    // KEYS IN ORDER: the host runs each call as a task of its own, so two
-    // writes in flight at once could reach the program swapped (a typed line,
-    // then its Enter, arrived Enter first). One write at a time; what is typed
-    // meanwhile goes as the next one, whole.
-    let unsent = "";
-    let writing = false;
-    const sendKeys = async (): Promise<void> => {
-      writing = true;
-      while (unsent !== "" && jobId !== undefined) {
-        const data = unsent;
-        unsent = "";
-        await host.call(backend, { type: "write", job_id: jobId, data }).catch((e: Error) => console.warn("[terminal] write failed:", e));
-      }
+  });
+
+  // THE INPUT BOX holds nothing typed (a text service could hand the line back)
+  const box = (term as unknown as { textarea?: HTMLTextAreaElement }).textarea;
+  let composing = false;
+  if (box) {
+    box.setAttribute("writingsuggestions", "false");
+    box.setAttribute("autocomplete", "off");
+    box.addEventListener("compositionstart", () => (composing = true));
+    box.addEventListener("compositionend", () => (composing = false));
+  }
+  // KEYS IN ORDER: one write at a time; what is typed meanwhile goes next, whole
+  let unsent = "";
+  let writing = false;
+  const sendKeys = async (): Promise<void> => {
+    writing = true;
+    while (unsent !== "" && jobId !== undefined) {
+      const data = unsent;
       unsent = "";
-      writing = false;
-    };
-    term.onData((data: string) => {
-      if (jobId !== undefined) {
-        unsent += data;
-        if (!writing) void sendKeys();
-      }
-      if (box) setTimeout(() => !composing && (box.value = ""), 0);
-    });
-    term.onResize(({ cols, rows }) => {
-      if (jobId !== undefined) void host.call(backend, { type: "resize", job_id: jobId, cols, rows });
-    });
+      await call({ type: "write", job_id: jobId, data });
+    }
+    unsent = "";
+    writing = false;
+  };
+  term.onData((data: string) => {
+    if (jobId !== undefined) {
+      unsent += data;
+      if (!writing) void sendKeys();
+    }
+    if (box) setTimeout(() => !composing && (box.value = ""), 0);
+  });
+  term.onResize(({ cols, rows }) => {
+    if (jobId !== undefined) void call({ type: "resize", job_id: jobId, cols, rows });
+  });
 
-    // image paste → binary frame to the backend (it saves a file + types the
-    // path into the PTY). Text paste is left to xterm.
-    const onPaste = async (ev: ClipboardEvent): Promise<void> => {
-      const items = ev.clipboardData?.items ?? [];
-      for (const it of items) {
-        if (it.kind === "file" && it.type.startsWith("image/")) {
-          ev.preventDefault();
-          const file = it.getAsFile();
-          if (!file) continue;
-          try {
-            const buf = await file.arrayBuffer();
-            if (jobId === undefined) return;
-            await host.callBinary(backend, {
-              type: "paste_image",
-              job_id: jobId,
-              data: new Uint8Array(buf),
-              mime: it.type,
-            });
-          } catch (err) {
-            term.write(`\r\n[image paste failed: ${(err as Error).message}]\r\n`);
-          }
-          return;
-        }
-      }
-    };
-    mount.addEventListener("paste", onPaste);
+  // an image paste → its bytes to the exec agent (a binary frame); text paste is xterm's
+  const onPaste = async (ev: ClipboardEvent): Promise<void> => {
+    for (const it of ev.clipboardData?.items ?? []) {
+      if (it.kind !== "file" || !it.type.startsWith("image/")) continue;
+      ev.preventDefault();
+      const file = it.getAsFile();
+      if (!file || jobId === undefined) return;
+      const r = (await call({ type: "paste_image", job_id: jobId, data: new Uint8Array(await file.arrayBuffer()), mime: it.type })) as Record<string, unknown> | null;
+      if (typeof r?.["error"] === "string") term.write(`\r\n[image paste failed: ${r["error"]}]\r\n`);
+      return;
+    }
+  };
+  const pasteEar = (ev: Event): void => void onPaste(ev as ClipboardEvent);
+  mount.addEventListener("paste", pasteEar);
 
+  const tightFit = (): void => {
+    try {
+      fit.fit();
+      term.refresh(0, term.rows - 1);
+      if (autoscroll) term.scrollToBottom();
+    } catch {
+      /* layout still settling */
+    }
+  };
+  let roTimer: ReturnType<typeof setTimeout> | undefined;
+  // a COALESCING debounce: the first callback after a quiet period arms a fixed timer
+  const ro = new ResizeObserver(() => {
+    if (roTimer) return;
+    roTimer = setTimeout(() => {
+      roTimer = undefined;
+      requestAnimationFrame(tightFit);
+    }, 80);
+  });
+  ro.observe(mount);
+  // THE CANVAS'S RENDERER CHOICE CHANGES: switched live
+  const offChoice = env.onChoice(() => {
+    void useRenderer().then(() => {
+      term.refresh(0, term.rows - 1);
+      tightFit();
+    });
+  });
+  tightFit();
 
-    const tightFit = (): void => {
-      try {
-        fit.fit();
-        term.refresh(0, term.rows - 1);
-        // Autoscroll must keep working AFTER a resize: fit() may have shifted
-        // the bottom row (reflowOnResize is off, so the buffer doesn't re-pin
-        // itself), so re-anchor to the new bottom here. Resize-first, so resize
-        // is never gated by autoscroll.
-        if (autoscroll) term.scrollToBottom();
-      } catch {
-        /* layout still settling */
-      }
-    };
-    let roTimer: ReturnType<typeof setTimeout> | undefined;
-    // Coalescing debounce — NOT a reset-on-every-event debounce. The autoscroll
-    // tick calls term.scrollToBottom() every 100ms, and the resulting renderer
-    // churn nudges the observed mount, so a reset-style debounce (clearTimeout
-    // on every RO callback) would be perpetually starved by the autoscroll tick
-    // and tightFit would never fire — autoscroll-on silently killing resize.
-    // Instead, the FIRST RO callback after a quiet period arms a fixed-deadline
-    // timer that always elapses; later callbacks during that window are absorbed
-    // (80ms to let the RO burst settle, then a rAF so layout has committed).
-    const ro = new ResizeObserver(() => {
-      if (roTimer) return; // a fit is already scheduled — coalesce
-      roTimer = setTimeout(() => {
-        roTimer = undefined;
-        requestAnimationFrame(tightFit);
-      }, 80);
-    });
-    ro.observe(mount);
-    // THE VIEW'S RENDERER CHANGES (its `terminal_renderer` verb): switched live
-    const offRenderer = kernel.addStateSubscriber((e) => {
-      const ev = e as { agent_id?: unknown; kind?: unknown; changed?: unknown };
-      if (viewId === null || ev.agent_id !== viewId || ev.kind !== "updated") return;
-      if (!Array.isArray(ev.changed) || !ev.changed.includes("terminal_renderer")) return;
-      void useRenderer().then(() => {
-        term.refresh(0, term.rows - 1);
-        tightFit();
-      });
-    });
-    // init order: fit (cols/rows) → a live job is resized to them, then its
-    // ring replays (vim/tmux must replay against the right dimensions); none
-    // → start the child's login shell AT them.
-    tightFit();
-    // ATTACH: the backend's live PTY job, resized to the grid and its ring
-    // replayed; none → its login shell started at the grid. Run at mount AND
-    // whenever the host comes back (owner 2026-10-09, `sudo mactop` frozen after
-    // a restart): a restarted host has no job — the one this frame held died with
-    // it, so writes went nowhere and the screen stayed on its last frame.
-    const attach = async (again: boolean): Promise<void> => {
-      if (again) {
-        jobId = undefined;
-        held = [];
-        heldChars = 0;
-        term.reset();
-      }
-      attaching = true;
-      // how many held frames the ring replay already holds (they landed before its reply)
-      let covered = 0;
-      const st = (await host.call(backend, { type: "status" })) as { jobs?: Job[]; error?: string };
-      const live = (st?.jobs ?? []).find((j) => j.pty === true && j.status === "running");
-      const next = attachTo(last, typeof live?.job_id === "number", started);
-      last = next.state;
-      if (typeof live?.job_id === "number") {
-        jobId = live.job_id;
-        await host.call(backend, { type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
-        const replay = (await host.call(backend, { type: "output", job_id: jobId })) as { output?: string };
-        if (replay && typeof replay.output === "string") {
-          covered = early.length;
-          term.write(replay.output);
-        }
-        // THE PROGRAM REDRAWS (owner 2026-10-13, half-blank cells after a reload):
-        // the ring drops its oldest bytes, so a full-screen program's last full
-        // paint is often gone and the replay holds only partial updates; a resize
-        // to the size it already has sends no SIGWINCH. One row off and back does,
-        // and the program repaints the whole screen — but only once it has SEEN
-        // the smaller size: back-to-back, htop reads the size after both, finds it
-        // unchanged and repaints nothing (measured: 0 bytes; 50 ms apart, a full
-        // screen; `sudo mactop` stayed blank the same way). So the size comes back after the
-        // program's next output after the shrink took effect, or REPAINT_WAIT_MS.
-        await host.call(backend, { type: "resize", job_id: jobId, cols: term.cols, rows: Math.max(1, term.rows - 1) });
-        await Promise.all([
-          new Promise<void>((res) => {
-            answered = res;
-            setTimeout(res, REPAINT_WAIT_MS);
-          }),
-          new Promise<void>((res) => setTimeout(res, REPAINT_MIN_MS)),
-        ]);
-        answered = undefined;
-        await host.call(backend, { type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
-      } else if (next.start) {
-        await startJob();
-      }
-      attaching = false;
-      drainEarly(covered);
-      drawLast();
-    };
-    // the frames held while the job was unknown (or an attach ran), in order;
-    // the first `covered` are in a ring replay already
-    const drainEarly = (covered: number): void => {
-      runEarly(earlyPlan(early.splice(0), covered, jobId), draw, ended);
-    };
-    // START the cell's program (its first placement, or the human's ▶): once
-    // started, the cell records it — later it waits for ▶ instead
-    // `start` is ACKED with the job id (#839); the shell's end arrives as `job_done`
-    const startJob = async (): Promise<boolean> => {
-      const r = (await host.call(backend, {
-        type: "start",
-        ...(argv.length ? { command: argv[0]!, args: argv.slice(1) } : {}),
-        pty: { cols: term.cols, rows: term.rows },
-      })) as { job_id?: number; error?: string; reason?: string };
-      const ran = r?.job_id;
-      if (typeof ran !== "number") {
-        term.write(`\r\n[${argv.length ? argv.join(" ") : "the login shell"} did not start: ${r?.error ?? JSON.stringify(r)}]\r\n`);
-        return false;
-      }
-      jobId = ran;
-      if (!started) {
-        started = true;
-        kernel.updateMeta(selfId, { started: true } as never);
-      }
-      return true;
-    };
-    const press = async (run: boolean): Promise<void> => {
-      if (jobId !== undefined) return;
+  // START the program: the exec agent's `start` (acked with the job id, #839)
+  const startJob = async (): Promise<boolean> => {
+    const r = (await call({
+      type: "start",
+      ...(argv.length ? { command: argv[0]!, args: argv.slice(1) } : {}),
+      pty: { cols: term.cols, rows: term.rows },
+    })) as { job_id?: number; error?: string } | null;
+    const ran = r?.job_id;
+    if (typeof ran !== "number") {
+      term.write(`\r\n[${argv.length ? argv.join(" ") : "the login shell"} did not start: ${r?.error ?? JSON.stringify(r)}]\r\n`);
+      return false;
+    }
+    jobId = ran;
+    done = false;
+    return true;
+  };
+  const drainEarly = (covered: number): void => {
+    runEarly(earlyPlan(early.splice(0), covered, jobId), draw, ended);
+  };
+  // ATTACH: the agent's live PTY job, resized and its ring replayed; none → its program
+  // started when this page placed it just now, else STOPPED
+  let firstStart = placed.start;
+  const attach = async (again: boolean): Promise<void> => {
+    if (again) {
+      jobId = undefined;
+      held = [];
+      heldChars = 0;
       term.reset();
-      const ok = await startJob();
-      // what the program wrote before its announcement named its job (a
-      // shell's first prompt, on a slow host) was held: it is drawn now
-      drainEarly(0);
-      if (!ok) return;
-      if (run && last.cmd !== null && jobId !== undefined) void host.call(backend, { type: "write", job_id: jobId, data: runLine(last.cmd) });
-      last = pressed(last);
-      drawLast();
-    };
-    (over.querySelector(".start") as HTMLElement).addEventListener("click", (e) => {
-      e.stopPropagation();
-      void press(false);
-    });
-    (over.querySelector(".again") as HTMLElement).addEventListener("click", (e) => {
-      e.stopPropagation();
-      void press(true);
-    });
-    await attach(false);
-    let lost = false;
-    const offLifecycle = host.onLifecycle(backend, (state) => {
-      if (state === "disconnected") lost = true;
-      else if (lost) {
-        lost = false;
-        void attach(true);
+    }
+    attaching = true;
+    let covered = 0;
+    const st = (await call({ type: "status" })) as { jobs?: Job[] } | null;
+    const live = (st?.jobs ?? []).find((j) => j.pty === true && j.status === "running");
+    const next = attachTo(last, typeof live?.job_id === "number", !firstStart);
+    firstStart = false;
+    last = next.state;
+    if (typeof live?.job_id === "number") {
+      jobId = live.job_id;
+      done = false;
+      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
+      const replay = (await call({ type: "output", job_id: jobId })) as { output?: string } | null;
+      if (replay && typeof replay.output === "string") {
+        covered = early.length;
+        term.write(replay.output);
       }
-    });
+      // THE PROGRAM REDRAWS: one row off and back, the size restored after its answer
+      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: Math.max(1, term.rows - 1) });
+      await Promise.all([
+        new Promise<void>((res) => {
+          answered = res;
+          setTimeout(res, REPAINT_WAIT_MS);
+        }),
+        new Promise<void>((res) => setTimeout(res, REPAINT_MIN_MS)),
+      ]);
+      answered = undefined;
+      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
+    } else if (next.start) {
+      await startJob();
+    }
+    attaching = false;
+    drainEarly(covered);
+    drawLast();
+  };
+  const press = async (run: boolean): Promise<void> => {
+    if (jobId !== undefined) return;
+    term.reset();
+    const ok = await startJob();
+    drainEarly(0);
+    if (!ok) return;
+    if (run && last.cmd !== null && jobId !== undefined) void call({ type: "write", job_id: jobId, data: runLine(last.cmd) });
+    last = pressed(last);
+    drawLast();
+  };
+  (over.querySelector(".start") as HTMLElement).addEventListener("click", (e) => {
+    e.stopPropagation();
+    void press(false);
+  });
+  (over.querySelector(".again") as HTMLElement).addEventListener("click", (e) => {
+    e.stopPropagation();
+    void press(true);
+  });
+  await attach(false);
+  // the socket came back (the host restarted, perhaps): attach again
+  const offBack = env.onReconnect(() => void attach(true));
 
-    return {
-      headerButtons: [
-        {
-          id: "autoscroll",
-          glyph: "↧",
-          title: "autoscroll to bottom on output",
-          toggle: true,
-          onClick: (): boolean => {
-            autoscroll = !autoscroll;
-            scrollSoon();
-            return autoscroll;
-          },
-        },
-      ],
-      unmount(): void {
-        offRenderer();
-        io.disconnect();
-        offLifecycle();
-        offOutput();
-        offDone();
-        offLast();
-        bar.remove();
-        over.remove();
-        host.unwatch(backend);
-        clearTimeout(roTimer);
-        ro.disconnect();
-        mount.removeEventListener("paste", onPaste);
-        term.dispose();
-      },
-    };
-  },
-};
+  return () => {
+    offChoice();
+    offBack();
+    io.disconnect();
+    offEvents();
+    clearTimeout(roTimer);
+    ro.disconnect();
+    mount.removeEventListener("paste", pasteEar);
+    delete (frameBody as unknown as { xterm?: XTerm }).xterm;
+    term.dispose();
+    style.remove();
+    bar.remove();
+    over.remove();
+    auto.remove();
+    mount.remove();
+  };
+}

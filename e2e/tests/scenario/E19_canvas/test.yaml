@@ -2,7 +2,7 @@
 # expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
 id: canvas
 group: scenario
-title: "the canvas — thin agents saved through the ws loader, rehydrated on boot"
+title: "the canvas — every cell an agent under the canvas, its place the canvas's state, rehydrated on boot"
 runner: probe.rs
 runtimes: [canvas]
 costs: free

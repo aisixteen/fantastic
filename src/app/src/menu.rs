@@ -1,40 +1,43 @@
-//! THE MENUS, built from the spec the `home` agent serves
-//! (`fantastic_home::menu`): no menu content lives in the shell.
+//! THE MENUS: the home model's default bar (`fantastic_home::menu`, from an
+//! empty `Home`) with the items only the Home page used taken out. What stays
+//! is the native roles and File ▸ Open Folder…; no other menu content lives in
+//! the shell.
 //!
 //! ```text
-//!   menu_spec ──validate · for_os(MENU_OS) · roles──▶ build ──▶ app.set_menu
-//!   a click ──Clicks──▶ (ask_folders) ──▶ home.call(send)
+//!   Home::menu ──validate · for_os(MENU_OS) · app_items · roles──▶ build ──▶ app.set_menu
+//!   a click ──Clicks──▶ ask_folder ──▶ intents::open
 //! ```
 //!
-//! A broken spec is fatal (the caller's): the home served what no shell can build.
 //! Fullscreen mode applies no menu at all.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use fantastic_home::menu::{Item, Menu as Spec, MenuSpecMsg, Os, Pick, Role, Submenu as SpecMenu};
-use fantastic_home::Intent;
-use serde_json::Value;
+use fantastic_home::menu::{Item, Menu as Spec, Os, Pick, Role, Submenu as SpecMenu};
+use fantastic_home::{Config, Home, Mode};
 use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Wry};
 
-use crate::{home, intents, sys};
+use crate::open::Target;
+use crate::{intents, shell, sys};
 
-/// What each action item does: its `send` and its `pick`, by id.
+/// What each action item asks the OS for, by id.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Clicks(HashMap<String, (Option<Intent>, Option<Pick>)>);
+pub struct Clicks(HashMap<String, Pick>);
 
 impl Clicks {
-    /// Every action of `spec`, nested menus walked.
+    /// Every action of `spec` that picks, nested menus walked.
     pub fn of(spec: &Spec) -> Clicks {
-        fn walk(items: &[Item], out: &mut HashMap<String, (Option<Intent>, Option<Pick>)>) {
+        fn walk(items: &[Item], out: &mut HashMap<String, Pick>) {
             for item in items {
                 match item {
-                    Item::Action { id, send, pick, .. } => {
-                        out.insert(id.clone(), (send.clone(), *pick));
+                    Item::Action {
+                        id, pick: Some(p), ..
+                    } => {
+                        out.insert(id.clone(), *p);
                     }
                     Item::Submenu(s) => walk(&s.items, out),
-                    Item::Role { .. } | Item::Separator { .. } => {}
+                    _ => {}
                 }
             }
         }
@@ -45,16 +48,14 @@ impl Clicks {
         Clicks(out)
     }
 
-    pub fn get(&self, id: &str) -> Option<&(Option<Intent>, Option<Pick>)> {
-        self.0.get(id)
+    pub fn get(&self, id: &str) -> Option<Pick> {
+        self.0.get(id).copied()
     }
 }
 
-/// The spec applied now, and what its items do.
+/// What the applied menu's items do.
 #[derive(Default)]
 pub struct Applied {
-    /// Held while one spec is checked, built and set: specs apply one at a time, in seq order.
-    applying: tokio::sync::Mutex<Option<(u64, Spec)>>,
     clicks: Mutex<Clicks>,
 }
 
@@ -102,31 +103,68 @@ pub fn check_roles(spec: &Spec, os: Os) -> Result<(), String> {
     spec.bar.iter().try_for_each(|s| walk(&s.items, os))
 }
 
-/// Apply a `menu_spec` payload: refused unless it validates and every role is
-/// this OS's; ignored unless its seq is newer than the applied one; set only
-/// when what this OS shows changed.
-pub async fn apply(app: &AppHandle, payload: Value) -> Result<(), String> {
-    let msg: MenuSpecMsg =
-        serde_json::from_value(payload).map_err(|e| format!("menu_spec: {e}"))?;
-    let shell = home::shell(app);
-    let mut applied = shell.menu.applying.lock().await;
-    if applied.as_ref().is_some_and(|(seq, _)| msg.seq <= *seq) {
-        return Ok(());
+/// The menu `os` shows: the default bar validated, for `os`, with only the app's
+/// items ([`app_items`]), every role one `os` can build.
+pub fn spec(os: Os) -> Result<Spec, String> {
+    let full = Home::new(Config::new(Mode::Lock)).menu();
+    full.validate()?;
+    let spec = app_items(&full.for_os(os));
+    check_roles(&spec, os)?;
+    Ok(spec)
+}
+
+/// `spec` (already for one OS) without the Home's actions: an action stays only
+/// when it asks the OS for folders (Open Folder…). A separator that would lead,
+/// trail or follow another goes, and so does a menu left empty.
+pub fn app_items(spec: &Spec) -> Spec {
+    fn tidy(items: &[Item]) -> Vec<Item> {
+        let mut out: Vec<Item> = Vec::new();
+        for item in items {
+            match item {
+                Item::Action { pick: None, .. } => {}
+                Item::Separator { .. } => {
+                    if out
+                        .last()
+                        .is_some_and(|l| !matches!(l, Item::Separator { .. }))
+                    {
+                        out.push(item.clone());
+                    }
+                }
+                Item::Submenu(s) => {
+                    if let Some(s) = menu(s) {
+                        out.push(Item::Submenu(s));
+                    }
+                }
+                _ => out.push(item.clone()),
+            }
+        }
+        if matches!(out.last(), Some(Item::Separator { .. })) {
+            out.pop();
+        }
+        out
     }
-    msg.spec.validate()?;
-    let spec = msg.spec.for_os(sys::MENU_OS);
-    check_roles(&spec, sys::MENU_OS)?;
-    if applied.as_ref().is_some_and(|(_, shown)| *shown == spec) {
-        *applied = Some((msg.seq, spec));
-        return Ok(());
+    fn menu(s: &SpecMenu) -> Option<SpecMenu> {
+        let items = tidy(&s.items);
+        (!items.is_empty()).then(|| SpecMenu { items, ..s.clone() })
     }
+    Spec {
+        bar: spec.bar.iter().filter_map(menu).collect(),
+    }
+}
+
+/// Build and set this OS's menu (on the main thread, from `setup`).
+pub fn apply(app: &AppHandle) -> Result<(), String> {
+    let spec = spec(sys::MENU_OS)?;
     let (menu, systems) = build(app, &spec)?;
     app.set_menu(menu).map_err(|e| format!("menu: {e}"))?;
     for (submenu, system) in systems {
         sys::system_menu(&submenu, system).map_err(|e| format!("menu: {e}"))?;
     }
-    *shell.menu.clicks.lock().expect("the clicks are poisoned") = Clicks::of(&spec);
-    *applied = Some((msg.seq, spec));
+    *shell::shell(app)
+        .menu
+        .clicks
+        .lock()
+        .expect("the clicks are poisoned") = Clicks::of(&spec);
     Ok(())
 }
 
@@ -201,35 +239,27 @@ fn predefined(app: &AppHandle, role: Role) -> Result<PredefinedMenuItem<Wry>, St
     item.map_err(err)
 }
 
-/// `RunEvent::MenuEvent`: the item's intent, after asking for folders when it
-/// picks. A role's click is handled natively and never reaches here as an action.
+/// `RunEvent::MenuEvent`: an item that picks asks for a folder, then opens it.
+/// A role's click is handled natively and never reaches here as an action.
 pub fn clicked(app: &AppHandle, id: &str) {
-    let shell = home::shell(app);
-    let Some((Some(send), pick)) = shell
+    let Some(Pick::Folders) = shell::shell(app)
         .menu
         .clicks
         .lock()
         .expect("the clicks are poisoned")
         .get(id)
-        .cloned()
     else {
         return;
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        match pick {
-            Some(Pick::Folders) => match intents::ask_folders(&app).await {
-                Ok(paths) if paths.is_empty() => {}
-                Ok(paths) => {
-                    let paths = paths
-                        .into_iter()
-                        .map(fantastic_home::Opened::from)
-                        .collect();
-                    home::send(&app, Intent::Open { paths }).await
-                }
-                Err(e) => home::warn(&app, &e),
-            },
-            None => home::send(&app, send).await,
+        let opened = match intents::ask_folder(&app).await {
+            Ok(None) => Ok(()),
+            Ok(Some(folder)) => intents::open(&app, &Target::Folder(folder)).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = opened {
+            shell::warn(&app, &e);
         }
     });
 }
@@ -238,13 +268,62 @@ pub fn clicked(app: &AppHandle, id: &str) {
 mod tests {
     use super::*;
     use fantastic_home::menu::System;
-    use fantastic_home::{Config, Home, Mode};
+
+    fn actions(spec: &Spec) -> Vec<String> {
+        fn walk(items: &[Item], out: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    Item::Action { id, .. } => out.push(id.clone()),
+                    Item::Submenu(s) => walk(&s.items, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for s in &spec.bar {
+            walk(&s.items, &mut out);
+        }
+        out
+    }
 
     #[test]
-    fn the_role_table_passes_the_default_menu_on_every_os() {
-        let spec = Home::new(Config::new(Mode::Lock)).menu();
+    fn every_os_gets_open_folder_and_no_home_item() {
         for os in Os::ALL {
-            assert_eq!(check_roles(&spec.for_os(os), os), Ok(()), "{os:?}");
+            let spec = spec(os).unwrap_or_else(|e| panic!("{os:?}: {e}"));
+            assert_eq!(actions(&spec), ["open_folder"], "{os:?}");
+            assert_eq!(Clicks::of(&spec).get("open_folder"), Some(Pick::Folders));
+            assert_eq!(Clicks::of(&spec).get("page:home"), None);
+        }
+    }
+
+    #[test]
+    fn no_separator_leads_trails_or_doubles_and_no_menu_is_empty() {
+        fn check(items: &[Item], os: Os) {
+            assert!(!items.is_empty(), "{os:?}: an empty menu");
+            assert!(
+                !matches!(items.first(), Some(Item::Separator { .. })),
+                "{os:?}"
+            );
+            assert!(
+                !matches!(items.last(), Some(Item::Separator { .. })),
+                "{os:?}"
+            );
+            for pair in items.windows(2) {
+                assert!(
+                    !matches!(pair, [Item::Separator { .. }, Item::Separator { .. }]),
+                    "{os:?}"
+                );
+            }
+            for item in items {
+                if let Item::Submenu(s) = item {
+                    check(&s.items, os);
+                }
+            }
+        }
+        for os in Os::ALL {
+            for s in &spec(os).unwrap().bar {
+                check(&s.items, os);
+            }
         }
     }
 
@@ -270,21 +349,5 @@ mod tests {
         assert!(supported(Role::Quit, Os::Windows));
         assert!(!supported(Role::Services, Os::Windows));
         assert!(supported(Role::BringAllToFront, Os::Macos));
-    }
-
-    #[test]
-    fn clicks_give_an_items_send_and_its_pick() {
-        let spec = Home::new(Config::new(Mode::Lock)).menu();
-        let clicks = Clicks::of(&spec);
-        assert_eq!(
-            clicks.get("open_folder"),
-            Some(&(Some(Intent::Open { paths: vec![] }), Some(Pick::Folders)))
-        );
-        assert_eq!(
-            clicks.get("page:home"),
-            Some(&(Some(Intent::Select { id: None }), None))
-        );
-        assert_eq!(clicks.get("close_page"), Some(&(None, None)));
-        assert_eq!(clicks.get("quit"), None);
     }
 }

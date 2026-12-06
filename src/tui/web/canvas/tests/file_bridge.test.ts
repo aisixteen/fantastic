@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WatchHub, readAll, readBytes } from "../src/bundles/files/file_bridge.ts";
+import { WatchHub, readAll } from "../src/bundles/files/file_bridge.ts";
 import type { Change } from "../src/bundles/files/file_bridge.ts";
 import { FakeBridge, settle } from "./fake_bridge.ts";
 
@@ -38,15 +38,6 @@ test("readAll: a refusal is returned as it is; a file that changes under the rea
   assert.ok(!x.ok);
   assert.equal(x.refusal["reason"], "changing");
   assert.match(x.refusal.error, /kept changing/);
-});
-
-test("readBytes pages read_stream into one array, and refuses a file over the cap", async () => {
-  const b = new FakeBridge();
-  b.put("a.bin", "x".repeat(2_500_000));
-  const r = await readBytes(b, "a.bin", 10_000_000);
-  assert.ok(r.ok && r.bytes.length === 2_500_000);
-  const big = await readBytes(b, "a.bin", 1000);
-  assert.ok(!big.ok && big.refusal["reason"] === "too_large");
 });
 
 test("the hub: one watch for two holders, events reach the holders of the path or its folder, coalesced per tick", async () => {

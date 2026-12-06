@@ -231,6 +231,27 @@ fn shell_permits(
 
 // ── bundle impl ─────────────────────────────────────────────────────
 
+/// The agent's renderer (an ES module, `export function mount(ctx)`): the page's terminal
+/// (`ctx.page.terminal(ctx)`), which drives the agent through its `web_call`.
+const RENDERER: &str = include_str!("terminal_renderer.js");
+
+/// The `payload.type`s its `web_call` answers: the terminal's calls, each the verb it
+/// names. `write`'s `bytes` and `paste_image`'s `data` ride as the body under `payload`.
+pub const WEB_TYPES: [&str; 8] = ["start", "write", "ack", "resize", "status", "output", "paste_image", "interrupt"];
+
+/// A renderer's `web_call` as the agent's own verb ([`WEB_TYPES`]), parsed and checked
+/// as any call to it is; any other type is refused (`unknown_web`).
+fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
+    use fantastic_kernel::verbs::Parse;
+    let ty = w.payload.r#type;
+    if !WEB_TYPES.contains(&ty.as_str()) {
+        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
+    }
+    let mut args = w.payload.rest;
+    args.insert("type".to_string(), Value::String(ty));
+    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
+}
+
 /// The exec_bridge bundle.
 pub struct ExecBridgeBundle;
 
@@ -260,6 +281,11 @@ impl Handler for ExecBridgeBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The page's terminal (`terminal_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     /// Refuse a write this bundle cannot honour, at the WRITE, next to the typo
@@ -302,7 +328,18 @@ impl Handler for ExecBridgeBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<Blob>), BundleError> {
         use verbs::Call;
+        // THE WEB SIDE: each type the terminal asks is the verb it names, its other fields
+        // that verb's arguments; a body it carries sits under `payload`, one level down
+        let (call, body) = match call {
+            Call::WebCall(w) => match web_own(agent_id, w) {
+                Ok(own) => (own, body.and_then(|b| b.under("payload"))),
+                Err(refused) => return Ok((Some(refused), None)),
+            },
+            own => (own, body),
+        };
         let reply = match call {
+            // a web_call never names another web_call: `web_own` refuses it there
+            Call::WebCall(w) => fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &w.payload.r#type, &WEB_TYPES),
             Call::Reflect(_) => reflect_reply(agent_id, kernel),
             Call::Shutdown(_) => Value::Null,
             Call::Start(a) => {

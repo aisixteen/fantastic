@@ -23,10 +23,16 @@ fn other() -> Value {
 }
 
 async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
-    let cfg = rig.proj.join(".fantastic/agents/user/agents/mcp_config/.mcp.json");
     // the first boot writes it; then another server is put in it by hand, and
     // the next boot keeps that one and sets its own entry again
     rig.init(&[], &[], false).await?;
+    // the bridge's own folder, wherever the blueprint puts it (under the `mcp` leg)
+    let cfg = fantastic_e2e::oslayer::walk(&rig.proj.join(".fantastic").join("agents"))
+        .into_iter()
+        .find(|f| f.ends_with("mcp_config/agent.yaml"))
+        .and_then(|f| f.parent().map(|d| d.join(".mcp.json")))
+        .ok_or("no mcp_config bridge on disk")?;
+    info.insert("cfg".into(), json!(cfg.strip_prefix(&rig.proj).unwrap_or(&cfg).to_string_lossy()));
     r.insert("written_on_first_boot".into(), json!(cfg.exists()));
     rig.stop().await;
     std::fs::create_dir_all(cfg.parent().expect("a parent"))?;

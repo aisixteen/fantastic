@@ -13,8 +13,7 @@
 //! `system_sample` reads macOS's own tools and is `None` elsewhere, as before; the row
 //! statistics come from `mcp::disk::row_stats` (rusqlite).
 
-use fantastic_e2e::browser::canvas::host_call;
-use fantastic_e2e::browser::rig::{py_typed, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{now_ts, truthy};
@@ -26,7 +25,10 @@ use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "load", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const VERBS: [&str; 8] = ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"];
+/// The canvas the terminals are placed on.
+const CANVAS: &str = "canvas_root";
+/// At most this many operator calls at once: N connections at once overran the host's listen backlog.
+const AT_ONCE: usize = 16;
 // a heavy background: a full-screen raymarch-ish fragment shader plus moving meshes
 const BG: &str = r#"
 const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
@@ -51,9 +53,10 @@ const ARM_HEAD: &str = r#"(()=>{const cid=%s, mk=%s; window.__lat=window.__lat||
   const f=document.querySelector(`.agent-frame[data-id="${cid}"]`); const t=f&&f.querySelector('.frame-body')?.xterm; if(!t) return;
   const t0=performance.now(); const d=t.onRender(()=>{ if(("#;
 const ARM_TAIL: &str = r#")(f).includes(mk)){ window.__lat[mk]=performance.now()-t0; d.dispose(); } });})()"#;
-const VIS: &str = "[...document.querySelectorAll('.agent-frame')].filter(f=>{const b=f.getBoundingClientRect(); return f.querySelector('.xterm') && b.right>0 && b.bottom>0 && b.left<innerWidth && b.top<innerHeight})";
-const FIT: &str = r#"[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.xterm-screen')).map(f=>{
-            const b=f.querySelector('.frame-body'), x=f.querySelector('.xterm'), s=f.querySelector('.xterm-screen'), cs=getComputedStyle(x);
+const VIS: &str = "[...document.querySelectorAll('.agent-frame')].filter(f=>{const b=f.getBoundingClientRect(); return f.querySelector('.frame-body')?.xterm && b.right>0 && b.bottom>0 && b.left<innerWidth && b.top<innerHeight})";
+// the terminal draws in its frame body's shadow root
+const FIT: &str = r#"[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.shadowRoot?.querySelector('.xterm-screen')).map(f=>{
+            const b=f.querySelector('.frame-body'), r=b.shadowRoot, x=r.querySelector('.xterm'), s=r.querySelector('.xterm-screen'), cs=getComputedStyle(x);
             return s.offsetWidth <= b.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)+0.5 && s.offsetHeight <= b.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)+0.5})"#;
 const FPS_JS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
 const GL: &str = "({u: (globalThis.__fantasticWebgl||{}).uploads||0, px: (globalThis.__fantasticWebgl||{}).uploadPx||0, r: (globalThis.__fantasticWebgl||{}).renders||0})";
@@ -94,19 +97,31 @@ fn rnd1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
 }
 
-fn seeds(n: usize) -> (Vec<Value>, Vec<(String, Value)>) {
+/// The `n` terminals: exec agents placed on the canvas in a square grid, each its login
+/// shell's terminal (started by [`start_shells`]).
+fn seeds(n: usize) -> Vec<Value> {
     let cols = ((n as f64).sqrt() + 0.999) as usize;
     let cols = cols.max(1);
-    let (mut cells, mut hosts) = (Vec::new(), Vec::new());
-    for i in 0..n {
-        let (cid, bid) = (format!("cell_load{i:04}"), format!("exec_bridge_load{i:04}"));
-        cells.push(json!({"id": cid, "handler_module": "terminal_view.ts", "backend_id": bid, "owns_backend": false,
-                          "can_call": {"$self": "*", bid.clone(): VERBS}, "callable_by": {"$self": "*"},
-                          "x": 20 + (i % cols) * 250, "y": 20 + (i / cols) * 170, "width": 240, "height": 160}));
-        hosts.push((FOLDER.to_string(), json!({"id": bid, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "can_call": {"$self": "*"},
-                                               "callable_by": {"$self": "*", "mcp": ["*"], "user": ["*"], "canvas_root": ["*"], "canvas_ws": ["watch"]}})));
-    }
-    (cells, hosts)
+    (0..n)
+        .map(|i| {
+            json!({"id": format!("exec_bridge_load{i:04}"), "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login",
+                   "x": 20 + (i % cols) * 250, "y": 20 + (i / cols) * 170, "w": 240, "h": 160})
+        })
+        .collect()
+}
+
+/// Start each terminal's login shell on a PTY (operator `start`, no command: the
+/// record's shell line); the page attaches to the live job. True when every start was acked.
+async fn start_shells(rig: &Rig, ids: &[String]) -> Result<bool> {
+    let gate = tokio::sync::Semaphore::new(AT_ONCE);
+    let futs = ids.iter().map(|id| {
+        let gate = &gate;
+        async move {
+            let _p = gate.acquire().await.map_err(|e| e.to_string())?;
+            Result::Ok(rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await.get("error").is_none())
+        }
+    });
+    Ok(futures_util::future::join_all(futs).await.into_iter().collect::<Result<Vec<_>>>()?.into_iter().all(|x| x))
 }
 
 fn store_bytes(proj: &Path) -> u64 {
@@ -196,7 +211,7 @@ async fn system_sample(host_pid: u32) -> Option<Value> {
 }
 
 async fn type_into(pg: &Page, cid: &str, text: &str) -> Result<()> {
-    pg.js(&format!("document.querySelector('.agent-frame[data-id=\"{cid}\"] .xterm-helper-textarea')?.focus()")).await?;
+    pg.js(&format!("document.querySelector('.agent-frame[data-id=\"{cid}\"] .frame-body')?.shadowRoot?.querySelector('.xterm-helper-textarea')?.focus()")).await?;
     pg.cdp("Input.insertText", json!({"text": text})).await?;
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})).await?;
     pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
@@ -328,8 +343,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let extra = vec!["--use-angle=swiftshader".to_string(), "--enable-unsafe-swiftshader".to_string()];
     let rp = rig.page(1600, 1000, &extra).await?;
     let pg: &Page = &rp;
-    let guid = rig.page_guid();
-    let ids: Vec<String> = seeds(n).0.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
+    let ids: Vec<String> = seeds(n).iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     if env_is("LOAD_PROFILE", "1") {
         info.insert("profile_boot".into(), json!(profile(pg, 4.0).await?));
     }
@@ -358,7 +372,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     pg.until(&format!("{VIS}.length > 0 && {VIS}.every(f=>({TEXT})(f).trim().length>0)"), 60.0 + n as f64 * 0.6).await?;
     let vis = pg.js(&format!("{VIS}.length")).await?.as_i64().unwrap_or(0);
     let up = pg.js(&format!("{VIS}.filter(f=>({TEXT})(f).trim().length>0).length")).await?.as_i64().unwrap_or(0);
-    info.insert("renderer".into(), pg.js("(()=>{const c=document.querySelector('.agent-frame .xterm-screen canvas'); return c ? 'canvas' : 'dom'})()").await?);
+    info.insert("renderer".into(), pg.js("(()=>{const c=[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-screen canvas')).find(Boolean); return c ? 'canvas' : 'dom'})()").await?);
     info.insert("terminals_up".into(), json!(format!("{up}/{vis} on screen ({n} total) in {:.1}s", t0.elapsed().as_secs_f64())));
     r.insert("all_up".into(), json!(up == vis && vis > 0));
     if env_is("LOAD_NOBLUR", "1") {
@@ -371,25 +385,26 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     info.insert("pty_fit".into(), json!(format!("{}/{}", fits.iter().filter(|x| truthy(x)).count(), fits.len())));
     // the background
     if c.with_bg {
-        let bg = host_call(rig.port, &format!("{guid}|background"), json!({"type": "set_bg", "bytes": BG})).await?;
-        r.insert("bg_set".into(), json!(truthy(&bg["ok"])));
+        // the canvas's own background (its state), set through its `web_call` as the page does
+        let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+        r.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     }
     // the OUTPUT load: every terminal streams a line every 200 ms
     let stream_on = fantastic_e2e::probe::knob("LOAD_STREAM").as_deref() != Some("0");
     info.insert("stream".into(), json!(stream_on));
-    // the stream starts THROUGH EACH BACKEND (its live PTY job's `write`), not by typing
-    // into N xterms — every terminal streams, deterministically
-    let port = rig.port;
+    // the stream starts THROUGH EACH TERMINAL'S EXEC AGENT (its live PTY job's `write`,
+    // operator calls), not by typing into N xterms — every terminal streams, deterministically
+    let ops: &Rig = rig;
     let stream = |i: usize| async move {
         let bid = format!("exec_bridge_load{i:04}");
-        let st = host_call(port, &bid, json!({"type": "status"})).await?;
+        let st = ops.op(&bid, json!({"type": "status"})).await;
         let job = st["jobs"].as_array().into_iter().flatten().find(|j| truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Result::Ok(false) };
-        let w = host_call(port, &bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
+        let w = ops.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
         Ok(w.get("error").is_none())
     };
-    // at most 16 at a time: N connections at once overran the host's listen backlog
-    let gate = tokio::sync::Semaphore::new(16);
+    // at most AT_ONCE at a time: N connections at once overran the host's listen backlog
+    let gate = tokio::sync::Semaphore::new(AT_ONCE);
     let started: Vec<bool> = if stream_on {
         let futs = (0..n).map(|i| {
             let (gate, stream) = (&gate, &stream);
@@ -559,7 +574,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
-    let (cells, hosts) = seeds(c.n);
+    let cells = seeds(c.n);
+    let ids: Vec<String> = cells.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     // the stream each terminal runs: a timestamp every 200 ms (~5 lines/s), in any shell —
     // and it READS its input: a Windows console echoes typed keys only to a program reading
     // them, and the echo is what the latency check waits for
@@ -570,7 +586,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     info.insert("n".into(), json!(c.n));
     info.insert("bg".into(), json!(c.with_bg));
     let res = async {
-        rig.init(&cells, &hosts, false).await?;
+        rig.init(&cells, &[], false).await?;
+        info.insert("shells_started".into(), json!(start_shells(&rig, &ids).await?));
         run(&mut rig, &c, &mut r, &mut info).await
     }
     .await;
@@ -604,13 +621,14 @@ mod tests {
 
     #[test]
     fn the_cells_tile_in_a_square_grid() {
-        let (cells, hosts) = seeds(10);
-        assert_eq!((cells.len(), hosts.len()), (10, 10));
+        let cells = seeds(10);
+        assert_eq!(cells.len(), 10);
         // cols = int(10 ** 0.5 + 0.999) = 4
         assert_eq!((cells[4]["x"].as_i64(), cells[4]["y"].as_i64()), (Some(20), Some(190)));
-        assert_eq!(cells[0]["id"], "cell_load0000");
-        assert_eq!(cells[3]["can_call"]["exec_bridge_load0003"], json!(VERBS));
-        assert_eq!(seeds(1).0[0]["x"], 20);
+        assert_eq!((cells[4]["w"].as_i64(), cells[4]["h"].as_i64()), (Some(240), Some(160)));
+        assert_eq!(cells[0]["id"], "exec_bridge_load0000");
+        assert_eq!((cells[3]["handler_module"].as_str(), cells[3]["shell"].as_str()), (Some("exec_bridge.tools"), Some("login")));
+        assert_eq!(seeds(1)[0]["x"], 20);
     }
 
     #[test]

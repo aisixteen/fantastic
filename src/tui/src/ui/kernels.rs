@@ -2,7 +2,7 @@
 //! beside the agent list — this kernel first (the accent, `◆`), then each connected kernel
 //! (its colour from its guid, its mark from its short guid). The list is the agent's: its
 //! `reflect` carries `kernels` (`kern/kernels`), re-read when it publishes `tree_changed`.
-//! The same shaping as its web view's `kernelRows` (`kern/kernels_view.html`).
+//! The same shaping as its web renderer's `kernelRows` (`kern/kernels_renderer.js`).
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

@@ -6,6 +6,14 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+/// The web side: the page's frame controls and the canvas renderer's calls (`super::page`).
+pub use fantastic_kernel::declared::web::WebCall;
+
+/// The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Boot {}
+
 /// One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -86,24 +94,21 @@ pub struct Delete {
     pub id: String,
 }
 
-/// The default AI set-up and the project's own bundles. Returns {preferred, bundles:[{name, sentence}]}.
+/// The default AI set-up and the coding agents found on PATH. Returns {preferred, executables}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Presets {}
 
-/// Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a project bundle: `bundle` makes a NEW project bundle from that starter (only when the user asks for a bundle), `instance_of` one more instance of a project bundle. Returns {id, root, saved, handler_module, model}.
+/// Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a starter: `bundle` makes a NEW python agent (a `py_agent.tools` agent with its program folder) from that starter. Returns {id, root, saved, handler_module, model}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Spawn {
     /// The saved set-up to make the AI from; absent, the owner's default.
     #[schemars(length(min = 1))]
     pub saved: Option<String>,
-    /// A starter to make a NEW project bundle from.
+    /// A starter to make a NEW python agent from.
     #[schemars(length(min = 1))]
     pub bundle: Option<String>,
-    /// A project bundle to place one more instance of.
-    #[schemars(length(min = 1))]
-    pub instance_of: Option<String>,
     /// The caller's own fields for the backend root, copied unread; the agent's own structure (parent, id, handler) is set after it.
     #[serde(default)]
     #[schemars(schema_with = "stamp")]
@@ -158,7 +163,7 @@ pub struct Reopen {
     pub peer_grants: Map<String, Value>,
 }
 
-/// A CHILD canvas `canvas_<name>` of this one: its page records nest under this canvas's records, and deleting this canvas deletes it. Its own page kernel and its own cells' backends. Open it at the page URL with `?canvas=<id>`. Returns {id}.
+/// A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewCanvas {
@@ -167,7 +172,7 @@ pub struct NewCanvas {
     pub name: String,
 }
 
-/// Every canvas, the main one first. Returns {canvases:[{id, loader, main, name}]}.
+/// Every canvas, the main one first. Returns {canvases:[{id, main, name}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Canvases {}
@@ -200,6 +205,8 @@ pub struct ConfigureMcp {
 }
 
 fantastic_kernel::verbs! {
+    "boot" => Boot,
+    "web_call" => WebCall,
     "create" => Create,
     "delete" => Delete,
     "presets" => Presets,

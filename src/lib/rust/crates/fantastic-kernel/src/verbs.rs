@@ -450,7 +450,7 @@ macro_rules! verbs {
 
         /// A call of one of this bundle's verbs, its arguments typed.
         #[derive(Debug)]
-        #[allow(dead_code)]
+        #[allow(dead_code, clippy::large_enum_variant)]
         pub enum Call {
             $($variant)*
             $(

@@ -105,9 +105,26 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
         Call::Read(a) => a.path.as_deref(),
         Call::Write(a) => a.path.as_deref(),
         Call::List(a) => Some(a.path.as_deref().unwrap_or_default()),
+        Call::ReadStream(a) => Some(&a.path),
         Call::WatchPath(a) => Some(&a.path),
-        Call::UnwatchPath(a) => Some(&a.path),
+        // `unwatch_path` drops only the caller's OWN hold, whatever the path: a view
+        // retargeted by `update_agent` lets go of its old path (the gate would refuse it)
         _ => None,
+    }
+}
+
+impl FileBundle {
+    /// Let go of every watch `view` holds on its bridge.
+    fn release_holds(&self, kernel: &Arc<Kernel>, view: &AgentId) {
+        let Some(bridge) = kernel
+            .resolve_target(view.as_str())
+            .and_then(|a| a.record().meta.get("bridge").and_then(Value::as_str).map(str::to_string))
+        else {
+            return;
+        };
+        let Some(b) = kernel.resolve_target(&bridge) else { return };
+        let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else { return };
+        self.watch.release_holder(&AgentId::from(bridge.as_str()), &view.0, &root, kernel);
     }
 }
 
@@ -136,14 +153,20 @@ impl Handler for FileBundle {
         verbs::VERBS
     }
 
-    /// A VIEW answers verbs of its own beside the bridge's (`watch`, and for a
-    /// folder `reveal`); every other record has none.
+    /// A VIEW answers verbs of its own beside the bridge's (`watch`, for a folder
+    /// `reveal`, and `web_call`); every other record has none.
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
         views::dynamic_verbs(&agent.record().meta)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// A VIEW is drawn by its renderer (`file_renderer.js`, for its kind and path); a
+    /// bridge has none (the canvas shows its name).
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        views::renderer(record)
     }
 
     async fn handle(
@@ -185,6 +208,10 @@ impl Handler for FileBundle {
             .and_then(Value::as_str)
             .map(str::to_string)
         {
+            // a folder serves its files raw (`GET /<view>/file/<path>`)
+            if let (views::FOLDER, Call::ReadStream(a)) = (kind.as_str(), &call) {
+                return Ok((Some(views::read_stream(kernel, agent_id, a).await), None));
+            }
             let reply = views::dispatch(kernel, &self.views, agent_id, &kind, call).await;
             return Ok((Some(reply), None));
         }
@@ -278,6 +305,8 @@ impl Handler for FileBundle {
             .is_some_and(|a| a.record().meta.get("view").is_some());
         if is_view {
             views::stop(kernel, &self.views, agent_id).await;
+            // every hold the view took on its bridge (a retargeted view holds more than its relay's path)
+            self.release_holds(kernel, agent_id);
             return Ok(());
         }
         self.text.drop_slots(&agent_id.0);
@@ -718,15 +747,24 @@ pub(crate) fn allow_list(meta: &Map<String, Value>) -> Vec<String> {
 /// Is `path` exposed — a listed path, or under a listed directory?
 pub(crate) fn exposed(allow: &[String], path: &str) -> bool {
     let Some(p) = norm(path) else { return false };
+    if is_state_path(&p) {
+        return false;
+    }
     allow
         .iter()
         .any(|s| s == "." || *s == p || p.starts_with(&format!("{s}/")))
 }
 
+/// The kernel's own state folder (`.fantastic/`: records, the CLI channel
+/// token `cli/mcp.yaml`). No `allow` list exposes it, at any depth.
+pub(crate) fn is_state_path(norm_path: &str) -> bool {
+    norm_path.split('/').any(|s| s == ".fantastic")
+}
+
 /// Is `path` a directory on the way to an exposed path? (`list` shows it.)
 fn leads_to(allow: &[String], path: &str) -> bool {
     let Some(p) = norm(path) else { return false };
-    !allow.is_empty() && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
+    !is_state_path(&p) && !allow.is_empty() && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
 }
 
 /// Where `path` actually LANDS (symlinks followed) must be under the RESOLVED
@@ -737,6 +775,14 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
     let Ok(target) = fs::resolve(root, path) else {
         return false;
     };
+    // a link that lands in the state folder serves nothing
+    if root
+        .join(".fantastic")
+        .canonicalize()
+        .is_ok_and(|state| target.starts_with(&state))
+    {
+        return false;
+    }
     allow.iter().any(|s| {
         // an entry that itself leads out of the root exposes nothing
         fs::resolve(root, s).is_ok_and(|entry| target.starts_with(&entry))

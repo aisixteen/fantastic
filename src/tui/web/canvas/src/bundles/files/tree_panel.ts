@@ -1,9 +1,8 @@
-import type { Kernel } from "../../lib.ts";
-import { badge, side } from "./agent_index.ts";
-import { routedBridge, sharedHub } from "./file_bridge.ts";
-import { FilesController, controllers } from "./files_controller.ts";
+import { badge } from "./agent_roster.ts";
+import type { FileBridge, WatchHub } from "./file_bridge.ts";
+import { FilesController } from "./files_controller.ts";
 import type { FilesState } from "./files_controller.ts";
-import { agentIndex, allHidden, ensureWalker, filesDeps, getWalker, onRender, rootOf, select } from "./files_deps.ts";
+import { allHidden, ensureRoster, filesDeps, getRoster, onRender, rootOf, select } from "./files_deps.ts";
 import type { Rec } from "./files_deps.ts";
 import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
 import type { DragItem } from "./drag.ts";
@@ -12,13 +11,16 @@ import { ensureFilesStyle } from "./styles.ts";
 import { isFocusClick } from "../canvas/viewer.ts";
 
 // THE FILE TREE'S PANEL: the drawing, the marks, the drag source and the keys of
-// the project's folder, live. The tree cell (`files_view.ts`) mounts it; a row drags onto the
-// canvas (#148). `files_controller.ts` holds the state and the verbs.
+// the project's folder, live. The page's file tree service (`files_view.ts`) mounts it; a row
+// drags onto the canvas (#148). `files_controller.ts` holds the state.
 
-/** What a panel needs from its host: the page kernel, the id its watches and verbs answer to, where it draws, and how it keeps its state. */
+/** What a panel needs from its host: its file agent, the id its watches are held under, where it draws, and how it keeps its state. */
 export interface TreePanelOptions {
-  kernel: Kernel;
-  /** the id the controller answers to (`controllers`): the cell's id, or the sidebar's */
+  /** the file agent's calls (`list`, `watch_path`, …) */
+  bridge: FileBridge;
+  /** the page's watches of that agent */
+  hub: WatchHub;
+  /** the id the watches are held under */
   selfId: string;
   /** the folder the tree starts at ("" the project) */
   root: string;
@@ -41,14 +43,14 @@ export interface TreePanel {
 
 export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const d = filesDeps("tree_panel");
-  ensureFilesStyle();
-  const bridge = routedBridge(o.kernel);
-  ensureWalker(bridge);
+  ensureFilesStyle(o.mount);
+  const bridge = o.bridge;
+  ensureRoster();
   const root = o.root;
   const el = document.createElement("div");
   el.className = "side files-view";
   el.innerHTML =
-    `<div class="ft-head"><span class="ft-kernel host"></span><span class="ft-kernel page"></span><span class="ft-new" hidden></span>` +
+    `<div class="ft-head"><span class="ft-kernel host"></span><span class="ft-new" hidden></span>` +
     `<input class="ft-filter" placeholder="filter loaded" spellcheck="false" aria-label="filter the loaded tree"></div>` +
     `<div class="ft-note" role="status" hidden></div>` +
     `<ul class="ft-tree" tabindex="0" role="tree"></ul>`;
@@ -57,20 +59,16 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const list = el.querySelector(".ft-tree") as HTMLElement;
   const filter = el.querySelector(".ft-filter") as HTMLInputElement;
   const hostLabel = el.querySelector(".ft-kernel.host") as HTMLElement;
-  const pageLabel = el.querySelector(".ft-kernel.page") as HTMLElement;
   const newBadge = el.querySelector(".ft-new") as HTMLElement;
 
   const ctl = new FilesController({
     bridge,
-    hub: sharedHub(o.kernel),
+    hub: o.hub,
     selfId: o.selfId,
     persist: (s) => o.persist(s),
-    index: agentIndex,
-    walk: () => void getWalker()?.request(),
     publish: (s) => select(s, o.selfId),
     root,
   });
-  controllers.set(o.selfId, ctl);
 
   // THE MARKED ROWS (#134, #135): several rows at once, by Shift (a range) or ⌘/Ctrl
   // (a toggle). A drag takes the marked rows, or the one it starts on.
@@ -82,11 +80,9 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   // what the page knows of an agent, for its row
   interface Deco {
     id: string;
-    side: "page" | "host";
     glyph: string;
     handler: string;
     loaded: boolean;
-    elsewhere: boolean;
     cells: string[];
     /** every cell of it is off its view (#133) */
     hidden: boolean;
@@ -96,37 +92,31 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     dn: string;
   }
   let hostRecs = new Map<string, Rec>();
-  let pageRecs = new Map<string, Rec>();
-  const deco = (id: string, folder?: string): Deco => {
-    const info = folder !== undefined ? agentIndex.agentAt(folder) : undefined;
-    const page = pageRecs.get(id);
-    const host = hostRecs.get(id);
-    const rec = page ?? host;
+  const deco = (id: string): Deco => {
+    const info = getRoster()?.byId.get(id);
+    const rec = hostRecs.get(id);
     const handler = str(rec, "handler_module") ?? info?.handler ?? "";
-    const sd = page !== undefined ? "page" : host !== undefined ? "host" : side(handler);
-    const loaded = rec !== undefined;
+    // the canvas reflected it (or this page holds its cell): it is live here
+    const loaded = rec !== undefined || info !== undefined;
     const dn = str(rec, "display_name") ?? info?.displayName ?? "";
-    const cells = loaded ? d.cellsFor(id) : [];
+    const cells = d.cellsFor(id);
     return {
       id,
-      side: sd,
       glyph: badge(handler),
       handler,
       loaded,
-      elsewhere: !loaded && sd === "host" && d.onHost(id) && !d.seenHere(id),
       cells,
       hidden: allHidden(cells, d.isHidden),
       viewed: d.viewed() === id,
-      fresh: sd === "host" && d.fresh(id),
+      fresh: d.fresh(id),
       name: id,
       dn: dn !== id ? dn : "",
     };
   };
 
-  /** What a plain click used to do: view a page agent, show a host agent's cell, or open one. */
+  /** What a plain click used to do: show an agent's cell, or open one. */
   const activate = (a: Deco): void => {
-    if (a.elsewhere || !a.loaded) return;
-    if (a.side === "page") return d.view(a.id, false);
+    if (!a.loaded) return;
     const now = d.cellsFor(a.id);
     if (now.length > 0) d.view(now[0]!, false);
     else if (a.handler !== "") d.open(a.id);
@@ -143,13 +133,13 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       if (path === ctl.model.cursor) li.classList.add("cur");
       if (o.type === "dir") li.setAttribute("aria-expanded", String(o.open));
     }
-    // a drag source (#134, #135): a host agent loaded here, a file, a folder. A page
-    // agent (or one on another canvas) is not dragged: the canvas cannot show it.
+    // a drag source (#134, #135): an agent loaded here, a file, a folder. An agent not
+    // loaded here (or one on another canvas) is not dragged: the canvas cannot show it.
     const key = keyOf(path, a?.id);
     li.dataset["key"] = key;
     if (marks.includes(key)) li.classList.add("marked");
     if (a !== null) {
-      if (a.side === "host" && a.loaded && !a.elsewhere) {
+      if (a.loaded) {
         li.dataset["kind"] = "agent";
         li.draggable = true;
       }
@@ -172,13 +162,12 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     }
     if (a !== null) {
       li.dataset["agent"] = a.id;
-      li.classList.add("agent", a.side);
+      li.classList.add("agent", "host");
       // hidden (#133): every cell of it is off its view — shown, it is not "has-cell"
       if (a.hidden) li.classList.add("hidden");
       else if (a.cells.length > 0) li.classList.add("has-cell");
       if (a.viewed) li.classList.add("viewed");
       if (a.fresh) li.classList.add("fresh");
-      if (a.elsewhere) li.classList.add("elsewhere");
       if (!a.loaded) li.classList.add("unloaded");
       if (a.dn !== "") {
         nm.textContent = a.dn;
@@ -190,28 +179,24 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       const fkey = d.mac ? "⌘" : "Ctrl";
       title =
         `${a.id} · ${a.handler || "?"}` +
-        (a.elsewhere
-          ? " · on another canvas"
-          : !a.loaded
-            ? " · not loaded"
-            : a.side === "page"
-              ? " · double-click: view it"
-              : a.hidden
-                ? " · hidden: double-click shows its cell and views it"
-                : a.cells.length > 0
-                  ? " · double-click: view its cell"
-                  : " · double-click: open it in a cell") +
+        (!a.loaded
+          ? " · not loaded"
+          : a.hidden
+            ? " · hidden: double-click shows its cell and views it"
+            : a.cells.length > 0
+              ? " · double-click: view its cell"
+              : " · double-click: open it in a cell") +
         (li.draggable ? ` · drag onto the canvas · ${fkey}-click: select more` : "") +
         (path !== null ? ` · ${path}` : "") +
         (o.err !== undefined ? ` — ${o.err}` : "");
-      if (!a.elsewhere && a.loaded) {
+      if (a.loaded) {
         const go = document.createElement("span");
         go.className = "go";
         go.textContent = "↗";
-        go.title = a.side === "page" ? `view ${a.id}` : a.cells.length > 0 ? `view the cell of ${a.id}` : `open ${a.id} in a cell`;
+        go.title = a.cells.length > 0 ? `view the cell of ${a.id}` : `open ${a.id} in a cell`;
         li.appendChild(go);
       }
-      if (a.side === "host" && a.handler !== "" && !a.elsewhere && a.loaded) {
+      if (a.handler !== "" && a.loaded) {
         const del = document.createElement("span");
         del.className = "del";
         del.textContent = "⌫";
@@ -223,63 +208,45 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     return li;
   };
 
-  let lastViewed = "";
   const draw = (): void => {
     hostRecs = new Map(d.hostRecords().map((r) => [String(r["id"]), r]));
-    pageRecs = new Map(d.pageAgents().map((r) => [String(r["id"]), r]));
     const rows = ctl.model.rows(filter.value);
     const out: HTMLElement[] = [];
     for (const r of rows) {
       const node = ctl.model.nodes.get(r.path)!;
-      const folder = agentIndex.agentAt(r.path);
-      const a = folder !== undefined ? deco(folder.id, r.path) : null;
-      const cells = a !== null ? a.cells.length : 0;
-      const st =
-        a === null
-          ? node.status === "loading" && r.type === "dir" ? "…" : ""
-          : a.viewed ? "viewed" : cells > 0 ? `${cells} cell${cells > 1 ? "s" : ""}` : a.loaded ? "loaded" : a.elsewhere ? "elsewhere" : "not loaded";
-      const walkErr = getWalker()?.errors.get(r.path);
       out.push(
-        row(r.path, r.depth, a, {
+        row(r.path, r.depth, null, {
           type: r.type,
           open: r.open,
           name: r.path === "" ? "project" : r.name,
-          count: a !== null && a.fresh ? "new" : a !== null && cells > 1 ? String(cells) : "",
-          status: node.status === "error" ? "✕" : st,
-          ...(node.error !== undefined ? { err: node.error } : walkErr !== undefined ? { err: walkErr } : {}),
+          count: "",
+          status: node.status === "error" ? "✕" : node.status === "loading" && r.type === "dir" ? "…" : "",
+          ...(node.error !== undefined ? { err: node.error } : {}),
         }),
       );
     }
-    // agents the page runs that have no folder on disk
-    if (root === "" && getWalker()?.done === true && filter.value.trim() === "") {
-      const onDisk = new Set(agentIndex.ids());
-      const loose = [...hostRecs.keys(), ...pageRecs.keys()].filter((id) => !onDisk.has(id));
-      if (loose.length > 0) {
+    // THE CANVAS'S AGENTS: what it reflects of itself, and the cells it holds
+    const roster = getRoster();
+    if (root === "" && roster?.done === true && filter.value.trim() === "") {
+      const ids = [...new Set([...roster.byId.keys(), ...hostRecs.keys()])].sort();
+      if (ids.length > 0 || roster.error !== null) {
         const g = document.createElement("li");
         g.className = "ft-group";
-        g.textContent = "◆ not on disk";
+        g.textContent = "◆ agents";
+        if (roster.error !== null) g.title = roster.error;
         out.push(g);
-        for (const id of [...new Set(loose)].sort()) {
+        for (const id of ids) {
           const a = deco(id);
-          out.push(row(null, 1, a, { type: "file", open: false, name: id, count: a.fresh ? "new" : a.cells.length > 1 ? String(a.cells.length) : "", status: a.viewed ? "viewed" : "not on disk" }));
+          out.push(row(null, 1, a, { type: "file", open: false, name: id, count: a.fresh ? "new" : a.cells.length > 1 ? String(a.cells.length) : "", status: a.viewed ? "viewed" : a.cells.length > 0 ? `${a.cells.length} cell${a.cells.length > 1 ? "s" : ""}` : "loaded" }));
         }
       }
     }
     list.replaceChildren(...out);
     const hosts = d.hostRecords();
     hostLabel.textContent = `◆ host${hosts.length > 0 ? ` · ${rootOf(hosts)}` : ""}`;
-    const pages = d.pageAgents();
-    pageLabel.textContent = `◆ page${pages.length > 0 ? ` · ${rootOf(pages)}` : ""}`;
     const fresh = d.freshIds();
     newBadge.hidden = fresh.length === 0;
     newBadge.textContent = `${fresh.length} new`;
-    // the path to the VIEWED agent is unfolded once per change, so the person can still fold it
-    const w = getWalker();
-    if (w?.done === true && d.viewed() !== lastViewed) {
-      lastViewed = d.viewed();
-      const f = agentIndex.folderOf(lastViewed);
-      if (f !== undefined) void ctl.reveal(f);
-    }
     list.querySelector(".ft-row.cur")?.scrollIntoView?.({ block: "nearest" });
   };
   ctl.onChange(draw);
@@ -292,7 +259,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   };
   const decoOf = (r: { path: string | null; agent: string | undefined }): Deco | null => {
     if (r.agent === undefined) return null;
-    return deco(r.agent, r.path ?? undefined);
+    return deco(r.agent);
   };
   /** the rows as shown, by key (a Shift-click's range runs over them) */
   const visibleKeys = (): string[] => ctl.model.rows(filter.value).map((r) => r.path);
@@ -303,8 +270,9 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   /** a drag source row as the item it drags (`row()` sets the row's kind) */
   const itemOf = (li: HTMLElement): DragItem | null => {
     const kind = li.dataset["kind"];
+    const path = li.dataset["path"];
     if (kind === "agent" && li.dataset["agent"] !== undefined) return { kind: "agent", id: li.dataset["agent"] };
-    if ((kind === "file" || kind === "dir") && li.dataset["path"] !== undefined) return { kind, path: li.dataset["path"] };
+    if ((kind === "file" || kind === "dir") && path !== undefined) return { kind, path };
     return null;
   };
 
@@ -378,10 +346,8 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     else if (fx.kind === "collapse") void ctl.collapse(fx.path);
     else if (fx.kind === "select") ctl.select(fx.path);
     else {
-      // Shift+Enter: the old plain click on an agent
+      // Shift+Enter on a folder or file row: it is selected
       ctl.select(fx.path);
-      const ag = agentIndex.agentAt(fx.path);
-      if (ag !== undefined) activate(deco(ag.id, fx.path));
     }
   });
   // ↓ from the filter goes into the tree; Esc clears it
@@ -398,8 +364,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   filter.addEventListener("input", draw);
   newBadge.addEventListener("click", () => {
     const first = d.freshIds()[0];
-    const folder = first !== undefined ? agentIndex.folderOf(first) : undefined;
-    if (folder !== undefined) void ctl.reveal(folder).then(() => ctl.setCursor(folder));
+    if (first !== undefined) list.querySelector(`.ft-row[data-agent="${first}"]`)?.scrollIntoView?.({ block: "nearest" });
   });
 
   draw();
@@ -416,7 +381,6 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     dispose(): void {
       offRender();
       ctl.dispose();
-      controllers.delete(o.selfId);
       el.remove();
     },
   };

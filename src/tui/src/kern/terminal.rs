@@ -17,7 +17,8 @@
 //! instead of the shell — the user's own program from `$PATH`, as is, at their
 //! discretion. The argv is `term`'s one allowed line (read back by `recorded`), so a re-attach starts
 //! the same program; a different `run` remakes `term`. With the canvas the same
-//! program runs in a terminal CELL instead ([`canvas_cell`]).
+//! program runs in an exec agent on the canvas instead, a terminal cell there
+//! ([`canvas_cell`]).
 
 use serde_json::{json, Value};
 
@@ -189,57 +190,41 @@ async fn create(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
     .await;
 }
 
-/// `run COMMAND…` with the canvas: an exec agent under `canvas_root` that may
-/// run exactly `argv`, and a terminal cell on the view that starts it (the
-/// cell's `command`). `done` gets the cell's id; `None` when the page has no view yet.
-/// Each step is sent when the one before settled.
-pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<Option<String>, String>>) {
-    let (h, argv) = (host.clone(), argv.to_vec());
-    crate::kern::root_ai::has_view(
-        host,
-        crate::kern::cps::done(move |r: Result<bool, String>| async move {
-            match r {
-                Err(e) => return done(Err(e)).await,
-                Ok(false) => return done(Ok(None)).await,
-                Ok(true) => {}
-            }
-            let hex = crate::kern::backend::hex8();
-            let (exec, cell) = (format!("run_{hex}"), format!("terminal_{hex}"));
-            let create = exec_spec(crate::kern::web::CANVAS_NODE_ID, &exec, &argv);
-            let h2 = h.clone();
-            h.operator_then("kernel", create, move |out| async move {
-                if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                    return done(Err(format!("could not create `{exec}`: {e}"))).await;
-                }
-                let mut rec = serde_json::Map::new();
-                for (k, v) in [
-                    ("id", json!(cell)),
-                    ("handler_module", json!("terminal_view.ts")),
-                    ("parent_id", json!("view_root")),
-                    ("owns_backend", json!(true)),
-                    ("backend_id", json!(exec)),
-                    ("command", json!(argv)),
-                    ("display_name", json!(argv.join(" "))),
-                    ("x", json!(0)),
-                    ("y", json!(0)),
-                    ("width", json!(720)),
-                    ("height", json!(420)),
-                    ("can", json!({exec.clone(): {"call": ["watch", "status", "start", "write", "ack", "resize", "output", "paste_image"]}})),
-                ] {
-                    rec.insert(k.into(), v);
-                }
-                crate::kern::root_ai::persist(
-                    &h2,
-                    rec,
-                    crate::kern::cps::done(move |r: Result<(), String>| async move {
-                        done(r.map(|()| Some(cell))).await;
-                    }),
-                )
-                .await;
+/// The size of a terminal cell `run` places, and the PTY it starts at (the page
+/// resizes it to the frame when it attaches).
+const CELL_META: (u32, u32, u32, u32) = (0, 0, 720, 420);
+const CELL_PTY: (u16, u16) = (80, 24);
+
+/// `run COMMAND…` with the canvas: an exec agent `run_<hex>` under `canvas_root` that may
+/// run exactly `argv`, made with a `meta` that places its cell, then started (a PTY job
+/// of `argv`) as the operator; the canvas shows it as a terminal. `done` gets the exec
+/// agent's id. Each step is sent when the one before settled.
+pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
+    let Some((cmd, args)) = argv.split_first() else {
+        return done(Err("run: no command".to_string())).await;
+    };
+    let exec = format!("run_{}", crate::kern::backend::hex8());
+    let mut create = exec_spec(crate::kern::web::CANVAS_NODE_ID, &exec, argv);
+    let (x, y, w, h) = CELL_META;
+    create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
+    create["display_name"] = json!(argv.join(" "));
+    let start = json!({"type": "start", "command": cmd, "args": args, "pty": {"cols": CELL_PTY.0, "rows": CELL_PTY.1}});
+    let h2 = host.clone();
+    host.operator_then("kernel", create, move |out| async move {
+        if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+            return done(Err(format!("could not create `{exec}`: {e}"))).await;
+        }
+        // the start is acked with the job id; the program's end comes as its own message
+        let id = exec.clone();
+        h2.operator_then(&exec, start, move |r| async move {
+            done(match r.result.get("error").and_then(Value::as_str) {
+                Some(e) => Err(format!("`{id}` did not start: {e}")),
+                None => Ok(id),
             })
             .await;
-        }),
-    )
+        })
+        .await;
+    })
     .await;
 }
 

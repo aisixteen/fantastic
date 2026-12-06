@@ -226,8 +226,6 @@ async fn run(
                     crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
-                    // a host bundle's folder changed → it takes effect at once
-                    crate::kern::bundle_watch::spawn(Arc::clone(&h), paths.store.clone());
                     // each terminal's last launched command (`kern/term_watch`)
                     crate::kern::term_watch::spawn(Arc::clone(&h));
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
@@ -271,11 +269,8 @@ async fn run(
                             crate::kern::terminal::canvas_cell(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<Option<String>, String>| async move {
-                                    let result = r.map(|c| match c {
-                                        Some(cell) => format!("`{line}` runs in the canvas cell `{cell}`"),
-                                        None => "the canvas has no view yet — open it once and run again".to_string(),
-                                    });
+                                crate::kern::cps::done(move |r: Result<String, String>| async move {
+                                    let result = r.map(|cell| format!("`{line}` runs in the canvas cell `{cell}`"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),
                             )
@@ -306,7 +301,8 @@ async fn run(
                         }
                     }
                     // THE MCP CHANNEL: a coding CLI's `fantastic mcp` attaches here.
-                    match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli) {
+                    match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli)
+                    {
                         // serving, and the MCP channel listens: ready, for a `Type=notify` unit
                         Ok(_) => crate::sys::notify_ready(),
                         Err(e) => {

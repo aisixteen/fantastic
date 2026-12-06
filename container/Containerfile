@@ -1,13 +1,9 @@
 # Universal Fantastic kernel container — runtime collection.
 #
 # ONE OCI image (podman AND docker), tag `fantastic`, carrying the rust kernel
-# (prebuilt in the build stage) + ONE bundled runtime (the static js_kernel.zip — the js kernel
-# LIBRARY, no page — copied prebuilt from src/lib/ts). The entrypoint (entrypoint.sh) execs the
-# rust kernel.
+# (prebuilt in the build stage). The entrypoint (entrypoint.sh) execs the rust kernel.
 #
-# NO JS engine (no node/bun/deno — security): the JS kernel ships ONLY as the
-# prebuilt zip, discovered at runtime + served statically. NO compilers in the
-# final image.
+# NO JS engine (no node/bun/deno — security). NO compilers in the final image.
 #
 # Plain Dockerfile syntax (no BuildKit-only features) so `docker build`,
 # `podman build`, and `buildah` all consume it. Pin bases by @sha256 before
@@ -33,8 +29,6 @@ RUN apt-get update \
 
 # prebuilt rust binary.
 COPY --from=rust-build /out/fantastic-rust /opt/fantastic/bin/fantastic-rust
-# the bundled JS runtime: the prebuilt frontend zip, COPIED from ts/ (not built).
-COPY src/lib/ts/dist/js_kernel.zip /opt/fantastic/js_kernel.zip
 # the descriptive head page (all readmes), generated from the repo by
 # `fantastic-e2e gen-head` (e2e/src/ci/head.rs) — build.sh produces it before the image build.
 COPY container/head/index.html /opt/fantastic/head/index.html
@@ -57,7 +51,6 @@ RUN chmod +x /opt/fantastic/entrypoint.sh
 # uid 1000 binds it with no caps; the documented default mapping is `-p 8088:8088`.
 ARG FANTASTIC_VERSION=dev
 ENV FANTASTIC_WORKDIR=/work \
-    FANTASTIC_JS_KERNEL_ZIP=/opt/fantastic/js_kernel.zip \
     FANTASTIC_RUST=/opt/fantastic/bin/fantastic-rust \
     FANTASTIC_ENV=container \
     FANTASTIC_VERSION=${FANTASTIC_VERSION}

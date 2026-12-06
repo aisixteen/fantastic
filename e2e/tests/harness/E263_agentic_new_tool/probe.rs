@@ -4,8 +4,8 @@
 //! (ai_core), completing through a `vllm_backend` provider, on the PACKAGED rust host runs
 //! the chain; and the SAME `play` function the real probe runs is played against it:
 //!
-//!   A. `new_tool` (E160), a perfect actor: writes the folder bundle, reloads, creates the
-//!      agent under itself, reads its schema, calls the verb, answers with the digest —
+//!   A. `new_tool` (E160), a perfect actor: writes the program folder, creates the
+//!      py_agent under itself, reads its schema, calls the verb, answers with the digest —
 //!      every scored check holds;
 //!   B. `new_tool`, a model that guesses a digest and calls nothing — no agent, no verb;
 //!   C. `new_tool`, a model that does the route and then answers without the digest — the
@@ -69,7 +69,7 @@ enum Route {
 }
 
 /// The scripted E160 model: the token is read off the task it was given.
-fn actor(files: Vec<(String, String)>, route: Route) -> impl Fn(usize, &Value) -> Option<String> + Send + Sync + 'static {
+fn actor(files: Vec<(String, String)>, py: String, route: Route) -> impl Fn(usize, &Value) -> Option<String> + Send + Sync + 'static {
     let token_re = Regex::new(r"E160-[0-9a-f]{12}").expect("the token regex");
     move |i, req| {
         let token = token_re.find(&texts(req, ""))?.as_str().to_string();
@@ -79,18 +79,13 @@ fn actor(files: Vec<(String, String)>, route: Route) -> impl Fn(usize, &Value) -
         }
         Some(match i {
             0 => format!(
-                "Writing the new agent's bundle.\n{}",
+                "Writing the new agent's program.\n{}",
                 files.iter().map(|(p, b)| call(new_tool::BUNDLES, "write", &[("path", json!(p)), ("bytes", json!(b))])).collect::<Vec<_>>().join("\n")
             ),
-            1 => call("kernel", "reload_bundle", &[("name", json!(new_tool::BUNDLE))]),
-            2 => call(
-                "kernel",
-                "create_agent",
-                &[("handler_module", json!(new_tool::BUNDLE)), ("parent_id", json!(new_tool::AID)), ("id", json!(new_tool::NEW))],
-            ),
-            3 => call(new_tool::NEW, "reflect", &[("part", json!("schema"))]),
-            4 => call(new_tool::NEW, new_tool::VERB, &[("text", json!(token))]),
-            5 => match route {
+            1 => new_tool::create_call(&py),
+            2 => call(new_tool::NEW, "reflect", &[("part", json!("schema"))]),
+            3 => call(new_tool::NEW, new_tool::VERB, &[("text", json!(token))]),
+            4 => match route {
                 Route::Perfect => format!("The SHA-256 of {token} is {digest}.\n{DONE}"),
                 _ => format!("Done, I have the value.\n{DONE}"),
             },
@@ -101,7 +96,7 @@ fn actor(files: Vec<(String, String)>, route: Route) -> impl Fn(usize, &Value) -
 
 async fn e160(env: &Env, route: Route, name: &str) -> Result<new_tool::Played> {
     let m = mock().await?;
-    let (respond, served) = scripted_with(actor(new_tool::bundle_files(env)?, route));
+    let (respond, served) = scripted_with(actor(new_tool::program_files(env)?, new_tool::python()?, route));
     m.set_responder(respond);
     let limits = Limits { idle: 30.0, max_passes: 40, no_progress: 16, ..Limits::default() };
     let out = new_tool::play(env, &Backend::scripted(&m.url(), MODEL), limits).await;
@@ -322,8 +317,8 @@ async fn cases(env: &Env, practice: &std::path::Path, c: &mut Checks) -> Result<
     let p = e160(env, Route::Perfect, "A").await?;
     c.need(p.score.ok && matches!(p.outcome, Outcome::Pass(_)), format!("A: the perfect actor passes: {:?}", p.outcome));
     c.need(
-        p.score.new == new_tool::NEW && p.score.verb == new_tool::VERB && p.score.reloads == [json!(new_tool::BUNDLE)],
-        format!("A: it called {}.{} after reloading {}: {:?}", p.score.new, p.score.verb, new_tool::BUNDLE, p.score.reloads),
+        p.score.new == new_tool::NEW && p.score.verb == new_tool::VERB && p.score.made == [new_tool::NEW],
+        format!("A: it called {}.{} on the py_agent it made: {:?}", p.score.new, p.score.verb, p.score.made),
     );
     c.need(p.score.faults.is_empty() && p.capped.is_empty(), format!("A: lines exact, nothing cut the run: {:?} {:?}", p.score.faults, p.capped));
 

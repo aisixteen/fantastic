@@ -473,8 +473,8 @@ fn create_denial(
 }
 
 /// The `create_agent` body, for the kernel verb alone (crate-private): a bundle
-/// that makes a child for its asker (a file bridge's view, `fork`,
-/// `import_subtree`) calls the verb with [`Kernel::call_for`], which reads the
+/// that makes a child for its asker (a file bridge's view, `fork`)
+/// calls the verb with [`Kernel::call_for`], which reads the
 /// origin scope inside the kernel, so no bundle names the creator. `caller` is
 /// the creator: `None` for the operator, which no line limits. `args` are the declared, typed arguments of `create_agent`; any field
 /// beyond them is a field of the new agent's record, which its bundle's shared
@@ -497,7 +497,9 @@ pub(crate) async fn create_agent(
     let pid = args.parent_id.clone();
     let supplied_id = args.id.clone();
     // THE BUNDLE'S FIELDS go under the arguments' (`crate::inherit`).
-    let (hm, mut meta) = crate::inherit::create_args(&kernel.bundles, args);
+    // `carried` is the call's `meta`: never read, never stored, only carried to the
+    // parent's `agent_created` below.
+    let (hm, mut meta, carried) = crate::inherit::create_args(&kernel.bundles, args);
     let hm = hm.as_str();
     let pid = pid.as_str();
 
@@ -687,18 +689,21 @@ pub(crate) async fn create_agent(
     // holds it whole (its own tree), a watcher of the parent only its identity
     // and the fields it holds `update` on, a watcher that holds nothing on it no
     // event. A receiver the kernel cannot place (a watcher that is no agent, the
-    // state stream) gets the identity keys only.
+    // state stream) gets the identity keys only. Every receiver gets the call's
+    // `meta` as given (`null` when absent): the parent's to read.
+    let carried = carried.map_or(Value::Null, Value::Object);
     let identity = Kernel::identity_record(created.clone());
     let event = |rec: crate::agent::AgentRecord| {
         crate::inbox::InboxItem::text(crate::jsonsafe::obj([
             ("type", Value::from("agent_created")),
             ("id", Value::from(new_id.0.clone())),
             ("agent", crate::jsonsafe::record_value(&rec)),
+            ("meta", carried.clone()),
         ]))
     };
     kernel
         .fanout_each(
-            parent,
+            &parent,
             "emit",
             event(identity.clone()),
             |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {
@@ -754,7 +759,8 @@ pub fn keep_memory(kernel: &Kernel, id: &AgentId) -> bool {
 /// agent's whole subtree goes with it. A bare agent is deleted by the operator
 /// only (no line covers bundle ""). Refused, the answer carries `deleted:false`:
 /// `not_allowed` naming `delete` when the caller sees the target, else the unknown
-/// answer, the same bytes as a missing id.
+/// answer, the same bytes as a missing id. Deleted, the target's PARENT gets
+/// `{type:"agent_deleted", id, meta}` (the call's `meta`, `null` when absent).
 pub(crate) async fn delete_agent(
     kernel: &Arc<Kernel>,
     caller: Option<&AgentId>,
@@ -837,6 +843,25 @@ pub(crate) async fn delete_agent(
         crate::refusal::with(&mut r, "id", json!(id.0));
         return r;
     }
+    // THE PARENT'S EVENT is decided BEFORE the cascade, while the target still
+    // stands: its parent, and which receivers (the parent, each agent watching it)
+    // hold anything on the target (rule 9, the reflect cut, as for
+    // `agent_created`); a receiver that holds nothing on it gets no event.
+    let parent = target
+        .parent_id
+        .as_ref()
+        .and_then(|p| kernel.agents.get(p).map(|e| Arc::clone(&e)));
+    let mut told: std::collections::HashSet<AgentId> = std::collections::HashSet::new();
+    if let Some(p) = &parent {
+        let rec = target.record();
+        let mut receivers = vec![p.id.clone()];
+        receivers.extend(p.watchers().iter().cloned());
+        for r in receivers {
+            if kernel.record_cut_for(Some(&r), &target, rec.clone()).is_some() {
+                told.insert(r);
+            }
+        }
+    }
     let mut gone = Vec::new();
     subtree_ids(kernel, &target, &mut gone);
     // `keep_memory:true` (only the literal) tells every `on_delete` hook of this
@@ -859,12 +884,35 @@ pub(crate) async fn delete_agent(
     }
     // The deleted ids' lines stay: other agents' lines on an id reach whoever is
     // created under it next (ids may be reused).
-    // Emit `agent_deleted` on the root's inbox so watchers refresh
-    // (canvas frame chrome, etc.). Mirrors Python's
-    // `await self.emit(self.id, {type:"agent_deleted", id})`.
-    if let Some(root) = kernel.root() {
+    // `agent_deleted` on the PARENT's inbox, as `agent_created` and
+    // `agent_updated`: kernel bookkeeping, fanned out to the parent and its
+    // watchers (never the root's, never a gated emit). It carries no record, so a
+    // receiver the kernel cannot place gets the same payload; a placed receiver
+    // that held nothing on the target gets nothing. `meta` is the call's, as
+    // given (`null` when absent).
+    if let Some(p) = &parent {
+        let carried = args.meta.clone().map_or(Value::Null, Value::Object);
+        let event = || {
+            crate::inbox::InboxItem::text(crate::jsonsafe::obj([
+                ("type", Value::from("agent_deleted")),
+                ("id", Value::from(id.0.clone())),
+                ("meta", carried.clone()),
+            ]))
+        };
         kernel
-            .emit(&root.id, json!({"type": "agent_deleted", "id": id.0}))
+            .fanout_each(
+                p,
+                "emit",
+                event(),
+                |r| {
+                    if told.contains(r) {
+                        crate::send::Cut::Same
+                    } else {
+                        crate::send::Cut::Skip
+                    }
+                },
+                crate::send::current_sender().as_ref(),
+            )
             .await;
     }
     json!({ "deleted": true, "id": id.0 })

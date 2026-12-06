@@ -1,10 +1,10 @@
 //! E138 headless_web — #560: a recorded `web` host listens in every mode.
 //!
 //! After one `canvas` run (which records `web`, the canvas page and its socket leg),
-//! `fantastic --headless` in the same folder serves them: the canvas page, a host call
-//! through the socket, and a second agent's route (`static_files`) on the one host.
+//! `fantastic --headless` in the same folder serves them: the canvas page, a call through
+//! the canvas's socket (`/canvas_root/ws`: the page's one call, `web_call`, here the
+//! canvas's `state`), and a second agent's route (`static_files`) on the one host.
 
-use fantastic_e2e::browser::canvas::host_call;
 use fantastic_e2e::browser::export_probe::{after_mark, Headless};
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::{http_get, Rig};
@@ -33,7 +33,9 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let res: Result<()> = async {
         info.insert("page".into(), json!([status, body.chars().take(80).collect::<String>()]));
         r.set("a1 headless serves the recorded web on its port", status == 200 && body.to_lowercase().contains("<html"));
-        let refl = host_call(rig.port, "kernel", json!({"type": "reflect"})).await?;
+        let st = rig.web_call("canvas_root", "canvas_root", json!({"type": "state"})).await?;
+        // the socket's answer: the canvas's own state, its id under `canvas`
+        let refl = if st.is_object() && st.get("error").is_none() { json!({"id": st["canvas"].clone()}) } else { st.clone() };
         info.insert("reflect_id".into(), refl.get("id").cloned().unwrap_or(Value::Null));
         r.set("a2 a declared route works: the canvas_ws socket", answered(&refl));
         let got = http_get(&format!("http://127.0.0.1:{}/static_files/file/note.txt", rig.port), 5.0).await;

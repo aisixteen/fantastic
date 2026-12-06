@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// The lines of Chrome's own output a failure quotes.
 pub const TAIL: usize = 40;
 
-/// Chrome's path on macOS, the fallback when `CHROME` is unset.
+/// Chrome's path on macOS, used there when `CHROME` is unset.
 pub const MAC_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// The e2e browser is a DESKTOP with a mouse on every OS: a machine with no
@@ -34,16 +34,53 @@ pub struct Chrome {
     child: Option<Child>,
 }
 
-/// The Chrome to run: `CHROME`, else the macOS app path.
+/// The Chrome names looked up on `PATH` on Linux, in order.
+pub const LINUX_CHROMES: [&str; 4] = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+
+/// The Chrome to run: `CHROME` when set, else the one for this OS (the macOS
+/// app path; on Linux the first of [`LINUX_CHROMES`] found on `PATH`).
 ///
 /// # Errors
-/// No such file there: set `CHROME`.
+/// No Chrome found: set `CHROME`.
 pub fn chrome_path() -> crate::Result<String> {
-    let exe = std::env::var("CHROME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MAC_CHROME.to_string());
-    if !Path::new(&exe).exists() {
-        return Err(format!("{exe} is missing; set CHROME").into());
+    find_chrome(
+        std::env::var("CHROME").ok().as_deref(),
+        std::env::consts::OS,
+        std::env::var_os("PATH").as_deref(),
+        |p| p.is_file(),
+    )
+}
+
+/// [`chrome_path`] with its inputs given: the `CHROME` value, the OS name
+/// (`std::env::consts::OS`), the `PATH` value and the file test.
+///
+/// # Errors
+/// An override that is not a file, or no Chrome for `os`: set `CHROME`.
+pub fn find_chrome(env: Option<&str>, os: &str, path: Option<&std::ffi::OsStr>, is_file: impl Fn(&Path) -> bool) -> crate::Result<String> {
+    if let Some(exe) = env.filter(|s| !s.is_empty()) {
+        if !is_file(Path::new(exe)) {
+            return Err(format!("CHROME={exe} is missing").into());
+        }
+        return Ok(exe.to_string());
     }
-    Ok(exe)
+    let found = match os {
+        "macos" => is_file(Path::new(MAC_CHROME)).then(|| MAC_CHROME.to_string()),
+        "linux" => path.and_then(|p| {
+            LINUX_CHROMES
+                .iter()
+                .find_map(|name| std::env::split_paths(p).map(|d| d.join(name)).find(|c| is_file(c.as_path())))
+                .map(|c| c.display().to_string())
+        }),
+        _ => None,
+    };
+    found.ok_or_else(|| {
+        let looked = match os {
+            "macos" => MAC_CHROME.to_string(),
+            "linux" => format!("{} on PATH", LINUX_CHROMES.join(", ")),
+            _ => format!("nothing (no default Chrome for {os})"),
+        };
+        format!("no Chrome found (looked for {looked}); set CHROME").into()
+    })
 }
 
 impl Chrome {
@@ -238,6 +275,32 @@ mod tests {
             .to_string();
         assert!(e.contains("never opened its debugging port 7") && e.contains("nope"), "{e}");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn has(files: &'static [&'static str]) -> impl Fn(&Path) -> bool {
+        move |p| files.iter().any(|f| Path::new(f) == p)
+    }
+
+    #[test]
+    fn chrome_is_found_per_os_and_chrome_overrides() {
+        let path = std::ffi::OsString::from("/opt/bin:/usr/bin");
+        let p = Some(path.as_os_str());
+        // CHROME wins on every OS, and must exist
+        assert_eq!(find_chrome(Some("/x/chrome"), "linux", p, has(&["/x/chrome", "/usr/bin/google-chrome"])).unwrap(), "/x/chrome");
+        let e = find_chrome(Some("/x/chrome"), "macos", p, has(&[MAC_CHROME])).unwrap_err().to_string();
+        assert!(e.contains("CHROME=/x/chrome"), "{e}");
+        // an empty CHROME is unset
+        assert_eq!(find_chrome(Some(""), "macos", p, has(&[MAC_CHROME])).unwrap(), MAC_CHROME);
+        // Linux: names in order, PATH dirs in order
+        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/google-chrome"])).unwrap(), "/usr/bin/google-chrome");
+        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/chromium", "/opt/bin/chromium-browser"])).unwrap(), "/usr/bin/chromium");
+        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/chromium", "/opt/bin/chromium"])).unwrap(), "/opt/bin/chromium");
+        // Linux never takes the macOS path; nothing found names what it looked for
+        let e = find_chrome(None, "linux", p, has(&[MAC_CHROME])).unwrap_err().to_string();
+        assert!(e.contains("google-chrome") && e.contains("set CHROME"), "{e}");
+        assert!(find_chrome(None, "linux", None, has(&["/usr/bin/google-chrome"])).is_err());
+        let e = find_chrome(None, "windows", p, has(&[])).unwrap_err().to_string();
+        assert!(e.contains("windows") && e.contains("set CHROME"), "{e}");
     }
 
     #[test]

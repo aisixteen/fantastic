@@ -5274,6 +5274,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "fork_points",
             "watch",
             "unwatch",
+            "web_call",
         ]
     );
     for v in crate::declared::chat::VERBS {
@@ -6872,6 +6873,9 @@ mod restart;
 /// Inline agent views in a chat (#339).
 #[path = "tests_embed.rs"]
 mod tests_embed;
+/// The chat's web side: `web_call` from its renderer.
+#[path = "tests_web.rs"]
+mod tests_web;
 /// Cache use from stored rows (#781).
 #[path = "tests_cache_usage.rs"]
 mod tests_cache_usage;
@@ -8301,7 +8305,7 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
 }
 
 #[tokio::test]
-async fn an_ai_chat_reflect_carries_its_html_view_and_the_calls_it_needs() {
+async fn reflect_has_no_view() {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| {
         k.bundles.register(
@@ -8323,19 +8327,23 @@ async fn an_ai_chat_reflect_carries_its_html_view_and_the_calls_it_needs() {
         .await
         .remove(0)
         .result;
-    let view = &refl["view"];
-    assert_eq!(view["kind"], "html", "{refl}");
-    assert!(
-        view["bytes"].as_str().is_some_and(|b| !b.is_empty()),
-        "the view has its body"
-    );
-    assert_eq!(
-        view["calls"],
-        json!({
-            "chat_reflect": ["watch", "reflect", "history", "rows", "status", "send", "stop", "context_clear", "unembed"],
-            "user": ["inquiries", "answer_inquiry"],
-        })
-    );
+    assert_eq!(refl["display_name"], "chat_reflect", "{refl}");
+    assert!(refl.get("view").is_none(), "the chat is drawn by its renderer: {refl}");
+}
+
+/// The chat's renderer: an ES module the page mounts, keeping the DOM the twins read.
+#[test]
+fn renderer_is_declared() {
+    let source = fantastic_kernel::bundle::Handler::renderer(&crate::chat_bundle::AiChatBundle, &Map::new())
+        .expect("the chat has a renderer");
+    assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
+    for kept in ["id=\"dialog\"", "\"msg\"", "\"who \"", "\"inq\"", "\"tools\"", "ctx.agent.call", "ctx.agent.reflect()", "ctx.agent.on", "ctx.page.mount"] {
+        assert!(source.contains(kept), "the renderer keeps {kept}");
+    }
+    assert!(!source.contains("fantastic."), "no page global: only ctx");
+    assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
+    // the mock chat of the tests has none: only the real bundle draws
+    assert!(fantastic_kernel::bundle::Handler::renderer(&MockBundle { cfg: CFG }, &Map::new()).is_none());
 }
 
 #[tokio::test]
@@ -8450,7 +8458,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
         |_, _, _| Box::pin(async {}),
     );
     kernel.register_peer(PEER, &route);
-    let target = format!("{PEER}|view_root");
+    let target = format!("{PEER}|board");
     let call = call_envelope(&target, json!({"type": "place", "x": "100"}), Some("self"));
     fantastic_kernel::test_support::as_agent(
         a.clone(),
@@ -8473,9 +8481,9 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
     let calls = calls.lock().unwrap().clone();
     assert_eq!(
         calls,
-        vec![("view_root".to_string(), json!({"type": "reflect", "verb": "place", "part": "schema"}))],
+        vec![("board".to_string(), json!({"type": "reflect", "verb": "place", "part": "schema"}))],
         "the peer was asked its schema, and the refused call never reached it"
     );
     let told = sa.request(0);
-    assert!(told.contains("view_root"), "the refusal names the target: {told}");
+    assert!(told.contains("board"), "the refusal names the target: {told}");
 }

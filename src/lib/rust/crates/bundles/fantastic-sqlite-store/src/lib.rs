@@ -66,10 +66,11 @@ const OPERATOR: &str = "kernel";
 const QUERY_LIMIT_DEFAULT: u64 = 500;
 const QUERY_LIMIT_MAX: u64 = 5000;
 
-/// The store's own view (html, plain JS): the allowlist as (file, size) rows. `{{agent}}` is the store's id.
-const VIEW: &str = include_str!("store_view.html");
-/// The verbs the view calls on its own agent: reads only.
-pub const VIEW_CALLS: [&str; 2] = ["reflect", "watch"];
+/// The store's renderer (an ES module, `export function mount(ctx)`): the allowlist as
+/// (file, size) rows, from the store's `reflect` (`ctx.reflect`, read again with
+/// `ctx.agent.reflect`); it re-reads on the store's published writes (`ctx.agent.on`).
+/// It asks no web method, so the store has no `web_call`.
+const RENDERER: &str = include_str!("store_renderer.js");
 
 type Row = Map<String, Value>;
 
@@ -537,11 +538,12 @@ impl SqliteStoreBundle {
             std::fs::create_dir_all(dir).map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
         }
         let c = Connection::open(&path).map_err(db_err)?;
+        // first: switching to WAL takes a lock another opener may hold for a moment
+        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         c.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
         c.pragma_update(None, "synchronous", "NORMAL").map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
         c.pragma_update(None, "secure_delete", "ON").map_err(db_err)?;
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         c.execute_batch(SCHEMA).map_err(db_err)?;
         let c = Arc::new(Mutex::new(c));
         conns(kernel)
@@ -773,12 +775,6 @@ impl SqliteStoreBundle {
             })
             .collect();
         out.insert("query_allow".to_string(), Value::Array(allow));
-        // HOW IT IS DRAWN: an html view, compiled in
-        let me = id.as_str();
-        out.insert(
-            "view".to_string(),
-            json!({"kind": "html", "bytes": VIEW.replace("{{agent}}", me), "calls": {me: VIEW_CALLS}}),
-        );
         Value::Object(out)
     }
 
@@ -1189,6 +1185,11 @@ impl Handler for SqliteStoreBundle {
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
+    }
+
+    /// The allowlist drawn as (file, size) rows (`store_renderer.js`).
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {

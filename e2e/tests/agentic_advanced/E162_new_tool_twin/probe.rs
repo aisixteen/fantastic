@@ -6,24 +6,21 @@
 //! through `web_rest`. The script is the call sequence a model has to find on its own in
 //! E160, one answer per request:
 //!
-//!   1. three `write`s to the `bundles` file agent (rooted at `.fantastic/bundles/`):
-//!      `sha_tool/bundle.yaml` (`base: py_agent`, one verb `sha256` in the `{doc, schema}`
-//!      form), `sha_tool/agent.py` (the program), and the reference helper
-//!      `fantastic_agent.py` beside it;
-//!   2. `kernel` `reload_bundle name=sha_tool` — the folder written after boot loads (the
-//!      AI's line on the root names the root loader's verb);
-//!   3. `kernel` `create_agent handler_module=sha_tool parent_id=ai id=sha`, with no line
-//!      field: the AI's `create` line on itself names `sha_tool`, and the new agent is in
-//!      its tree, reached by position;
-//!   4. `kernel` `update_agent id=ai` — the AI widening its OWN `can` with a line on
+//!   1. two `write`s to the `bundles` file agent (rooted at `.fantastic/bundles/`):
+//!      `sha_tool/agent.py` (the program) and the reference helper `fantastic_agent.py`
+//!      beside it;
+//!   2. `kernel` `create_agent handler_module=py_agent.tools parent_id=ai id=sha` with the
+//!      program on the record (`command`, `args`, `folder`, `verbs` as `{doc, schema}`)
+//!      and no line field: the AI's `create` line on itself names `py_agent.tools`, and
+//!      the new agent is in its tree, reached by position;
+//!   3. `kernel` `update_agent id=ai` — the AI widening its OWN `can` with a line on
 //!      `sha`: refused, `not_allowed` naming `can` (an agent never writes its own `can`);
-//!   5. `sha` `reflect part=schema` (#719);
-//!   6. `sha` `sha256 text=<token>` — the new verb, called;
-//!   7. the answer, carrying the digest, and `done`.
+//!   4. `sha` `reflect part=schema` (#719);
+//!   5. `sha` `sha256 text=<token>` — the new verb, called;
+//!   6. the answer, carrying the digest, and `done`.
 //!
 //! CHECKS — each request carries the reply its answer asked for, and: the files landed
-//! verbatim and the folder is listed as a py_agent bundle with no error; the agent record
-//! exists; the self-widening is `not_allowed` naming `can` and the AI's `can` is unchanged;
+//! verbatim; the agent record exists and names the program (`command`, `args`, `folder`, `verbs`); the self-widening is `not_allowed` naming `can` and the AI's `can` is unchanged;
 //! the verb is declared (`reflect sha part=schema`) and the reflect reply the AI got
 //! carries that schema; the verb's reply carries the SHA-256 the harness computes; the
 //! AI's stored answer carries the digest; no request follows `done`; the lines are exact

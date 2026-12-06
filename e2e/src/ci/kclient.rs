@@ -118,7 +118,7 @@ pub fn reply_data(frame: &Value, id: &Value) -> Result<Option<Value>, CallError>
 /// # Errors
 /// A transport failure (retry it) or an `error` frame (a failure).
 pub async fn forward_call(port: u16, target: &str, payload: Value, timeout: f64, connect: u16, authority: Option<&str>, origin: Option<&str>) -> Result<Value, CallError> {
-    let frame = crate::browser::canvas::user_frame(target, payload);
+    let frame = user_frame(target, payload);
     let id = frame["id"].clone();
     let mut ws = ws_connect(port, "/user/ws", connect, authority, origin).await?;
     ws.send(Message::Text(frame.to_string())).await.map_err(transport)?;
@@ -141,6 +141,12 @@ pub async fn forward_call(port: u16, target: &str, payload: Value, timeout: f64,
             return Ok(data);
         }
     }
+}
+
+/// The call frame for `target` through `user`'s `forward` (a call to `user` goes as it is).
+fn user_frame(target: &str, payload: Value) -> Value {
+    let body = if target == "user" { payload } else { json!({"type": "forward", "target": target, "payload": payload}) };
+    json!({"type": "call", "target": "user", "payload": body, "id": crate::ws::token("host-call")})
 }
 
 /// `{type, id}` of a watch frame for `src`.

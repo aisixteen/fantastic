@@ -34,7 +34,6 @@ use fantastic_kernel::agent::Agent;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{persistence, AgentId, Kernel};
 
-pub mod export;
 pub mod folders;
 pub mod record;
 pub mod verbs;
@@ -44,7 +43,7 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 
 /// What the bundle is for — its one short man text; how to call it is rendered from
 /// its declared verbs (`docs`, `reflect`).
-const MAN: &str = "The kernel's root agent: it owns the durable state of the tree. It reads and writes agent records and sidecar files through the store, reloads folder bundles, exports a subtree as a blueprint, and starts and stops the record writer.";
+const MAN: &str = "The kernel's root agent: it owns the durable state of the tree. It reads and writes agent records and sidecar files through the store, exports a subtree as a blueprint, and starts and stops the record writer.";
 
 /// Per-loader process state — what `boot` installed, so a second `boot` is a
 /// no-op and `on_shutdown` can tear it down. Python keeps it on the agent
@@ -473,8 +472,8 @@ impl Handler for KernelStateBundle {
         &record::RECORD
     }
 
-    /// FOLDER BUNDLES before the tree loads, read through the clamp from the
-    /// root's own `.fantastic` (python `main._bootstrap` → `load_bundles`).
+    /// META BUNDLES before the tree loads, read through the clamp from the
+    /// root's own `.fantastic` — at boot only.
     fn cold_boot(&self, kernel: &Kernel, fantastic_dir: &Path) {
         let Some(base) = fantastic_dir.parent() else {
             return;
@@ -511,9 +510,6 @@ impl Handler for KernelStateBundle {
             verbs::Call::LoadBlob(args) => {
                 persistence::load_blob(kernel, &agent, &args.agent_id, &args.name).await?
             }
-            verbs::Call::ReloadBundle(args) => reload_bundle(&agent, args, kernel).await?,
-            verbs::Call::ReadBundles(args) => read_bundles(&agent, args, kernel)?,
-            verbs::Call::ExportSubtree(args) => export_subtree_root(&agent, args, kernel).await,
         };
         if reply.is_null() {
             return Ok(None);
@@ -586,146 +582,6 @@ impl Handler for KernelStateBundle {
         }
         Ok(())
     }
-}
-
-/// `reload_bundle {name}` — python `kernel_state._reload_bundle`: re-read
-/// `bundles/<name>/bundle.yaml` (a new folder loads) and restart every live
-/// instance, each AS ITSELF (kernel bookkeeping): `shutdown` with the reason, then
-/// `boot` under the fresh load. A folder that no longer loads is refused naming the
-/// folder and field; its instances keep the previous load.
-async fn reload_bundle(
-    agent: &Arc<Agent>,
-    args: verbs::ReloadBundle,
-    kernel: &Arc<Kernel>,
-) -> Result<Value, BundleError> {
-    use fantastic_kernel::refusal::{refusal, refusal_hint, INVALID_META, NOT_FOUND, NOT_HERE};
-    if agent.parent_id.is_some() {
-        return Ok(refusal_hint(
-            NOT_HERE,
-            "reload_bundle: the kernel's bundles are the ROOT loader's",
-            "send it to kernel",
-        ));
-    }
-    let name = args.name.as_str();
-    let root = clamp(kernel, &loader_root(kernel, agent)?)?;
-    let shown = fantastic_fs::file_name(&root);
-    let rel = format!("{}/{name}", crate::folders::BUNDLES_DIR);
-    if !root.join(&rel).exists() {
-        return Ok(refusal_hint(
-            NOT_FOUND,
-            format!("reload_bundle: no folder {shown}/{rel}"),
-            "a bundle is a folder under .fantastic/bundles/ with a bundle.yaml",
-        ));
-    }
-    // the fields each instance inherits BEFORE the reload (`fantastic_kernel::inherit`)
-    let before = fantastic_kernel::inherit::inheriting(kernel, name);
-    if let Some(err) = crate::folders::load_bundle(kernel, &root, name) {
-        return Ok(refusal(INVALID_META, err));
-    }
-    let changed = fantastic_kernel::inherit::reapply(kernel, &before);
-    if !kernel.bundles.meta_chain(name).is_empty() {
-        // a META BUNDLE has no program to restart: each instance reads its fields on
-        // its next call or pass
-        return Ok(json!({"reloaded": name, "instances": changed}));
-    }
-    let mut live: Vec<Arc<Agent>> = kernel.agent_ids().into_iter().filter_map(|aid| kernel.resolve_target(aid.as_str()))
-        .filter(|e| e.handler_module.as_deref() == Some(name))
-        .map(|e| Arc::clone(&e))
-        .collect();
-    live.sort_by(|a, b| a.id.0.cmp(&b.id.0));
-    for a in &live {
-        kernel
-            .announce(a, json!({"type": "shutdown", "reason": "reloaded"}))
-            .await;
-        kernel.announce(a, json!({"type": "boot"})).await;
-    }
-    let ids: Vec<&str> = live.iter().map(|a| a.id.0.as_str()).collect();
-    Ok(json!({"reloaded": name, "instances": ids}))
-}
-
-/// `read_bundles {name?}` — python `kernel_state._read_bundles`: the folder
-/// bundles under THIS loader's root as TEXT, each `bundles/<name>/bundle.yaml`
-/// raw (`error` when it has none), for a kernel that loads its own folders
-/// through this loader (a page kernel's proxy_loader). Parses nothing.
-fn read_bundles(
-    agent: &Arc<Agent>,
-    args: verbs::ReadBundles,
-    kernel: &Arc<Kernel>,
-) -> Result<Value, BundleError> {
-    use crate::folders::{BUNDLES_DIR, BUNDLE_FILE};
-    use fantastic_kernel::refusal::{refusal_hint, NOT_FOUND};
-    let root = clamp(kernel, &loader_root(kernel, agent)?)?;
-    let shown = fantastic_fs::file_name(&root);
-    let names: Vec<String> = match args.name.as_deref() {
-        None => {
-            if fantastic_fs::exists(&root, BUNDLES_DIR).map_err(raise_fs)?
-                && fantastic_fs::is_dir(&root, BUNDLES_DIR).map_err(raise_fs)?
-            {
-                let mut ns: Vec<String> = Vec::new();
-                for p in fantastic_fs::list_dir(&root, BUNDLES_DIR).map_err(raise_fs)? {
-                    let n = fantastic_fs::file_name(&p);
-                    if fantastic_fs::is_dir(&root, &format!("{BUNDLES_DIR}/{n}"))
-                        .map_err(raise_fs)?
-                    {
-                        ns.push(n);
-                    }
-                }
-                ns.sort();
-                ns
-            } else {
-                Vec::new()
-            }
-        }
-        Some(n) => {
-            let rel = format!("{BUNDLES_DIR}/{n}");
-            // the declaration made `n` a folder name: it never joins a path as anything else
-            if !(fantastic_fs::exists(&root, &rel).map_err(raise_fs)?
-                && fantastic_fs::is_dir(&root, &rel).map_err(raise_fs)?)
-            {
-                return Ok(refusal_hint(
-                    NOT_FOUND,
-                    format!("read_bundles: no folder {shown}/{rel}"),
-                    format!("a bundle is a folder under {shown}/{BUNDLES_DIR}/ with a bundle.yaml"),
-                ));
-            }
-            vec![n.to_string()]
-        }
-    };
-    let mut out = Vec::with_capacity(names.len());
-    for n in names {
-        let rel = format!("{BUNDLES_DIR}/{n}");
-        let file = format!("{rel}/{BUNDLE_FILE}");
-        let mut row = json!({"name": n, "folder": format!("{shown}/{rel}")});
-        if fantastic_fs::exists(&root, &file).map_err(raise_fs)? {
-            row["text"] = Value::String(fantastic_fs::read_text(&root, &file).map_err(raise_fs)?);
-        } else {
-            row["error"] = Value::String(format!("bundles/{n}: no bundle.yaml"));
-        }
-        out.push(row);
-    }
-    Ok(json!({"bundles": out}))
-}
-
-/// `export_subtree {agent_id, path}` — the ROOT writes an agent and everything
-/// under it as a blueprint folder (`export.rs`; `user` answers the same verb).
-async fn export_subtree_root(
-    agent: &Arc<Agent>,
-    args: verbs::ExportSubtree,
-    kernel: &Arc<Kernel>,
-) -> Value {
-    if agent.parent_id.is_some() {
-        return fantastic_kernel::refusal::refusal(
-            fantastic_kernel::refusal::BAD_ARG,
-            "kernel_state.export_subtree: the ROOT answers it",
-        );
-    }
-    export::export_subtree(
-        kernel,
-        &args.agent_id,
-        &args.path,
-        "kernel_state.export_subtree",
-    )
-    .await
 }
 
 #[cfg(test)]

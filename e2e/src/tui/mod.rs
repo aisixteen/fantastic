@@ -6,9 +6,6 @@
 //! script, reads the frames it wrote — and holds the scenario interpreter that
 //! `scenario.yaml` (every key, every expected frame) is data for. No model.
 //!
-//! * [`project`] — a project dir and the rig over it (E128's world);
-//! * [`export`] — the `/export` team and the checks an export folder must pass.
-//!
 //! THE BINARY IS A PLUG: a prebuilt run (`E2E_ARTIFACTS`) takes the variant built with
 //! exactly the scenario's cargo `features`; else `FANTASTIC_BIN`; else it is built here
 //! (into its OWN target dir `src/target/e2e`, never the dev binary's). The built
@@ -21,9 +18,6 @@
 //! the file `VLLM_API_KEY_FILE` names, handed to the shell's environment only — never
 //! printed. A run may `seed:` host records before it starts (`[{path, record}]`, paths
 //! under the work dir) and set its own `timeout` (seconds; default 180).
-
-pub mod export;
-pub mod project;
 
 use crate::mcp::disk::{self, row_count, rows_text, tail};
 use crate::mcp::{client, is_executable, wait_for};

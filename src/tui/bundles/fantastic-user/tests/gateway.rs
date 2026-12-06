@@ -1,8 +1,6 @@
 //! The `user` bundle against a real in-memory kernel (the real gate, the real
-//! secret marks). The fakes: a page loader holding records in RAM, and an
-//! echo agent that answers with what it was given.
-
-use std::sync::{Arc, Mutex};
+//! secret marks). The fakes: a canvas whose `web_call {type: "state"}` answers fixed
+//! cells, and an echo agent that answers with what it was given.
 
 use async_trait::async_trait;
 use fantastic_kernel::{
@@ -12,33 +10,30 @@ use fantastic_kernel::{
 };
 use fantastic_user::{UserBundle, HANDLER_MODULE};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
-const G: &str = "g0";
-
-fantastic_kernel::stand_in_verbs!(loader_verbs {
-    LoadTree "load_tree" {},
-    PersistRecord "persist_record" { record: serde_json::Value },
-    ForgetRecord "forget_record" { id: serde_json::Value },
+fantastic_kernel::stand_in_verbs!(canvas_verbs {
+    WebCall "web_call" { payload: serde_json::Value },
 });
 
-/// Page records in RAM: load_tree / persist_record / forget_record.
-#[derive(Default)]
-struct Loader(Mutex<Vec<Value>>);
+/// A canvas whose state holds three cells: `near` at the origin, `far` away, `hidden_one`
+/// hidden next to `near`.
+struct Canvas;
 
 #[async_trait]
-impl Handler for Loader {
-    type Call = loader_verbs::Call;
+impl Handler for Canvas {
+    type Call = canvas_verbs::Call;
     fn name(&self) -> &str {
-        "loader"
+        "canvas"
     }
     fn man(&self) -> &'static str {
-        "A test stand-in that holds page records in RAM."
+        "A test stand-in canvas that answers its state."
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        loader_verbs::VERBS
+        canvas_verbs::VERBS
     }
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        loader_verbs::dynamic_verbs(agent)
+        canvas_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -49,20 +44,18 @@ impl Handler for Loader {
         call: Self::Call,
         _k: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let mut recs = self.0.lock().unwrap();
+        let place = |x: i32, y: i32, hidden: bool| json!({"x": x, "y": y, "w": 100, "h": 50, "hidden": hidden, "min": false, "max": false, "pin": false});
         Ok(Some(match call {
-            loader_verbs::Call::LoadTree(_) => json!({"records": *recs}),
-            loader_verbs::Call::PersistRecord(p) => {
-                let r = p.record;
-                recs.retain(|x| x["id"] != r["id"]);
-                recs.push(r);
-                json!({"ok": true})
-            }
-            loader_verbs::Call::ForgetRecord(p) => {
-                recs.retain(|x| x["id"] != p.id);
-                json!({"ok": true})
-            }
-            loader_verbs::Call::Reflect(_) => json!({"id": id.as_str(), "sentence": "a loader"}),
+            canvas_verbs::Call::WebCall(w) if w.payload["type"] == "state" => json!({
+                "canvas": id.as_str(),
+                "cells": [
+                    {"id": "far", "display_name": "far", "handler_module": "x.tools", "place": place(500, 500, false)},
+                    {"id": "near", "display_name": "Near", "handler_module": "x.tools", "place": place(0, 0, false)},
+                    {"id": "hidden_one", "display_name": "h", "handler_module": "x.tools", "place": place(103, 0, true)},
+                ],
+            }),
+            canvas_verbs::Call::WebCall(_) => json!({"error": "no such type", "reason": "unhandled"}),
+            canvas_verbs::Call::Reflect(_) => json!({"id": id.as_str(), "sentence": "a canvas"}),
         }))
     }
 }
@@ -156,55 +149,11 @@ async fn tab(k: &Arc<Kernel>, payload: Value) -> Value {
     .await
 }
 
-/// What an AI cell does: `agent` sends to `user` from its own handler.
-async fn as_agent(k: &Arc<Kernel>, agent: &str, payload: Value) -> Value {
-    op(
-        k,
-        agent,
-        json!({"type": "relay", "to": "user", "inner": payload}),
-    )
-    .await
-}
-
-fn rec(id: &str, parent: &str) -> Value {
-    json!({"id": id, "parent_id": parent, "handler_module": "x.ts"})
-}
-
-/// The page's free-canvas layout under `view`: each cell's rect (never on the
-/// cell's record). One per page kernel, as the page keeps it (`layout.ts`).
-fn layout(view: &str, cells: &[&str]) -> Value {
-    let rects: serde_json::Map<String, Value> = cells
-        .iter()
-        .map(|c| {
-            (
-                (*c).to_string(),
-                json!({"x": 0, "y": 0, "width": 100, "height": 50}),
-            )
-        })
-        .collect();
-    json!({"id": "layout_canvas", "parent_id": view, "handler_module": "layout.ts", "rects": rects})
-}
-
-/// root ─ leg · echo · user {loader}; the page tree canvas {view_root {cv1 {c1}, cv2}},
-/// the root view's rects in its `layout_canvas`.
+/// root ─ leg · echo · user {main (the main canvas), side (another canvas)}.
 async fn setup() -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
     reg.register(HANDLER_MODULE, UserBundle::default());
-    let loader = Loader::default();
-    {
-        let mut r = loader.0.lock().unwrap();
-        let mut root = rec("canvas", "loader");
-        root["guid"] = json!(G);
-        r.extend([
-            root,
-            rec("view_root", "canvas"),
-            rec("cv1", "view_root"),
-            rec("c1", "cv1"),
-            rec("cv2", "view_root"),
-            layout("view_root", &["cv1", "cv2"]),
-        ]);
-    }
-    reg.register("loader.tools", loader);
+    reg.register("canvas.tools", Canvas);
     reg.register("echo.tools", Echo);
     reg.register("plain.tools", Echo);
     reg.register("relay.tools", Relay);
@@ -239,32 +188,16 @@ async fn setup() -> Arc<Kernel> {
             "user",
             &root,
             HANDLER_MODULE,
-            // its page loader is its child: reached by position
-            json!({"page_loader": "loader", "can": {"echo": {"call": ["*"]}}}),
+            json!({"can": {"echo": {"call": ["*"]}}}),
         ),
-        // the page loader sits under `user` (the tree): its record verbs serve its parent
-        mk(
-            "loader",
-            "user",
-            "loader.tools",
-            json!({}),
-        ),
+        // the canvases sit under `user`: it reaches them by position
+        mk("main", "user", "canvas.tools", json!({"main": true})),
+        mk("side", "user", "canvas.tools", json!({})),
     ] {
         let r = op(&k, &root, p.clone()).await;
         assert!(r.get("error").is_none(), "{p}: {r}");
     }
     k
-}
-
-fn ids(r: &Value) -> Vec<String> {
-    let mut v: Vec<String> = r["records"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x["id"].as_str().unwrap().to_string())
-        .collect();
-    v.sort();
-    v
 }
 
 #[cfg(unix)]
@@ -302,81 +235,40 @@ async fn the_path_verb_names_the_running_fantastic_as_fantastic() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_page_loader_under_user_is_reached_whole_and_writable() {
+async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
     let k = setup().await;
-    // `user` reaches its child loader by position: no line is written
-    let as_user = |p: Value| {
-        let k = Arc::clone(&k);
-        async move {
-            fantastic_kernel::test_support::as_agent(
-                AgentId::from("user"),
-                fantastic_kernel::test_support::settled(&k, vec![Item::new(AgentId::from("loader"), p)]),
-            )
-            .await
-            .remove(0)
-            .result
-        }
+    let ids = |r: &Value| -> Vec<String> {
+        r["members"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{r}"))
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_string))
+            .collect()
     };
-    let r = as_user(json!({"type": "load_tree"})).await;
+    // the main canvas by default: the cells within the radius, nearest first, hidden ones too
+    let r = tab(&k, json!({"type": "around", "x": 102, "y": 25, "radius": 10})).await;
+    assert_eq!(r["canvas"], "main", "{r}");
+    assert_eq!(ids(&r), vec!["hidden_one", "near"], "{r}");
     assert_eq!(
-        ids(&r),
-        vec!["c1", "canvas", "cv1", "cv2", "layout_canvas", "view_root"],
+        r["members"][1],
+        json!({"id": "near", "display_name": "Near", "handler_module": "x.tools",
+            "place": {"x": 0, "y": 0, "w": 100, "h": 50, "hidden": false, "min": false, "max": false, "pin": false}}),
         "{r}"
     );
-    let r = as_user(json!({"type": "persist_record", "record": {"id": "c9", "parent_id": "cv2"}})).await;
-    assert_eq!(r["ok"], true, "{r}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "page lines (`<guid>|<id>`) are parked with the peers (grant model v9, Q5)"]
-async fn around_answers_from_the_page_records_by_the_callers_page_lines() {
-    let k = setup().await;
-    // a tab is judged by the leg's page lines (`*|*`: every page agent): the root's cells, nearest first
-    let r = tab(
-        &k,
-        json!({"type": "around", "x": 50, "y": 25, "radius": 10}),
-    )
-    .await;
-    let got: Vec<&str> = r["members"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{r}"))
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .collect();
-    assert_eq!(got, vec!["cv1", "cv2"], "{r}");
-    assert_eq!(r["members"][0]["distance"], 0.0);
-    // a cell with no rect in the layout is not placed there: none found
-    let r = tab(
-        &k,
-        json!({"type": "around", "view": "cv1", "x": 0, "y": 0, "radius": 5}),
-    )
-    .await;
+    // a canvas named: its own cells
+    let r = tab(&k, json!({"type": "around", "canvas": "side", "x": 520, "y": 520, "radius": 1})).await;
+    assert_eq!(r["canvas"], "side", "{r}");
+    assert_eq!(ids(&r), vec!["far"], "{r}");
+    // nothing near: no member
+    let r = tab(&k, json!({"type": "around", "x": 5000, "y": 5000, "radius": 5})).await;
     assert_eq!(r["members"], json!([]), "{r}");
-    let r = tab(
-        &k,
-        json!({"type": "around", "theme": "mobile", "x": 50, "y": 25, "radius": 10}),
-    )
-    .await;
+    // an agent that is no canvas answers its refusal
+    let r = tab(&k, json!({"type": "around", "canvas": "echo", "x": 0, "y": 0, "radius": 5})).await;
+    assert!(r.get("error").is_some(), "{r}");
+    let r = tab(&k, json!({"type": "around", "theme": "mobile", "x": 50, "y": 25, "radius": 10})).await;
     assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("theme")), "an unknown argument is refused: {r}");
     let r = tab(&k, json!({"type": "around", "x": "a", "y": 0, "radius": 5})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
-    // a cell's AI: judged by its own page lines (cv2 only)
-    let root = k.root().unwrap().id.0.clone();
-    op(&k, &root, json!({"type": "create_agent", "parent_id": root, "id": "ai_1", "handler_module": "relay.tools",
-        "can": {"user": {"call": ["around"]}, format!("{G}|cv2"): {"call": ["reflect"]}}})).await;
-    let r = as_agent(
-        &k,
-        "ai_1",
-        json!({"type": "around", "x": 50, "y": 25, "radius": 10}),
-    )
-    .await;
-    let got: Vec<&str> = r["members"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{r}"))
-        .iter()
-        .filter_map(|m| m["id"].as_str())
-        .collect();
-    assert_eq!(got, vec!["cv2"], "{r}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -426,21 +318,19 @@ async fn every_verb_of_user_is_checked_by_its_declaration() {
     // wrongly typed, never coerced
     for (p, arg) in [
         (json!({"type": "around", "x": 1, "y": 2, "radius": 0}), "radius"),
-        (json!({"type": "around", "x": 1, "y": 2, "radius": 5, "view": 3}), "view"),
+        (json!({"type": "around", "x": 1, "y": 2, "radius": 5, "canvas": 3}), "canvas"),
         (json!({"type": "path", "rescan": "yes"}), "rescan"),
         (json!({"type": "inquiry", "text": "q", "kind": "poll"}), "kind"),
         (json!({"type": "inquiries", "asker": 3}), "asker"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": 3}), "answer"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": ""}), "answer"),
-        (json!({"type": "import_subtree", "path": "x", "parent_id": "p", "approve": "true"}), "approve"),
     ] {
         let r = op(&k, "user", p.clone()).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some(arg)), "{p}: {r}");
     }
-    // the record declares `page_loader` and no other field
+    // the record declares no field of the caller's
     let root = k.root().unwrap().id.0.clone();
     for p in [
-        json!({"type": "update_agent", "id": "user", "page_loader": ""}),
         json!({"type": "update_agent", "id": "user", "stray": 1}),
     ] {
         let r = op(&k, &root, p.clone()).await;

@@ -1,9 +1,7 @@
-//! FOLDER BUNDLES — `<root>/bundles/<name>/bundle.yaml`: code
-//! that EXTENDS a bundled agent (`base`), loaded from this loader's own root at
-//! boot (before the tree loads, so an instance's handler resolves) and by the
-//! root's `reload_bundle`. The base builds the bundle (`Bundle::folder_bundle`).
-//! Python `kernel_state.load_bundle` / `load_bundles`, text for text — read
-//! through the clamped `fs`, so a `bundles/<name>` that links outside the
+//! META BUNDLES — `<root>/bundles/<name>/bundle.yaml`: a `base` (any registered
+//! bundle) plus the fields its instances inherit, loaded from this loader's own
+//! root AT BOOT ONLY (before the tree loads, so an instance's handler resolves).
+//! Read through the clamped `fs`, so a `bundles/<name>` that links outside the
 //! running dir is refused like any escape.
 
 use std::path::Path;
@@ -14,12 +12,11 @@ use serde_json::{json, Value};
 
 /// The bundles dir under a kernel root.
 pub const BUNDLES_DIR: &str = "bundles";
-/// A folder bundle's manifest.
+/// A meta bundle's manifest.
 pub const BUNDLE_FILE: &str = "bundle.yaml";
 
 /// The declared shape of a folder name (the handler_module of its instances): letters,
-/// digits, `_`, `-`, starting with a letter or `_`. The same pattern the loader's
-/// `reload_bundle` and `read_bundles` declare for their `name`.
+/// digits, `_`, `-`, starting with a letter or `_`.
 const FOLDER_NAME: &str = "^[A-Za-z_][A-Za-z0-9_-]*$";
 
 /// Check a name read from disk (not from a call) against the declared folder-name
@@ -34,11 +31,11 @@ pub(crate) fn is_folder_name(name: &str) -> bool {
     .is_ok()
 }
 
-/// Load ONE folder bundle `<root>/bundles/<name>/` into `kernel`'s registry —
+/// Load ONE meta bundle `<root>/bundles/<name>/` into `kernel`'s registry —
 /// `root` the loader's CLAMPED root. → `None`, or the error — recorded on its
 /// catalog row too, never loaded.
 #[must_use]
-pub fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
+fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     let shown = fantastic_fs::file_name(root);
     let row = json!({
         "name": name,
@@ -68,10 +65,9 @@ pub fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     let rel = format!("{BUNDLES_DIR}/{name}");
     // THE CLAMP: the folder resolves inside the root, or it is no folder of this
     // kernel's — a link out of the running dir is refused, never followed.
-    let folder = match fantastic_fs::resolve(root, &rel) {
-        Ok(f) => f,
-        Err(e) => return refuse(e),
-    };
+    if let Err(e) = fantastic_fs::resolve(root, &rel) {
+        return refuse(e);
+    }
     let manifest = format!("{rel}/{BUNDLE_FILE}");
     if !fantastic_fs::is_file(root, &manifest).unwrap_or(false) {
         return refuse("no bundle.yaml".to_string());
@@ -87,20 +83,12 @@ pub fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     if !spec.is_object() {
         return refuse("bundle.yaml is not a mapping".to_string());
     }
-    let bases = kernel.bundles.folder_bases().join(", ");
-    let known = if bases.is_empty() {
-        "none".to_string()
-    } else {
-        bases
-    };
     let Some(base) = spec
         .get("base")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     else {
-        return refuse(format!(
-            "base: required — the bundled agent it extends (here: {known})"
-        ));
+        return refuse("base: required — the bundle it extends".to_string());
     };
     let Some(sentence) = spec
         .get("sentence")
@@ -110,32 +98,10 @@ pub fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     else {
         return refuse("sentence: required — one line saying what it is".to_string());
     };
-    // A META BUNDLE: no program, a `base` that is any registered bundle (or another
-    // meta bundle). It is the yaml over its base, in RAM: its row holds the fields
-    // its instances inherit, and nothing is built or registered.
-    let folder_base = kernel.bundles.by_name(base).is_some_and(|b| b.folder_base());
-    if !folder_base && spec.get("command").is_none() {
-        return load_meta(kernel, name, base, sentence, &spec, row.clone(), refuse);
-    }
-    let Some(base_bundle) = kernel.bundles.by_name(base).filter(|b| b.folder_base()) else {
-        return refuse(format!(
-            "base: {} is no bundled agent a folder can extend in this kernel — known: {known}",
-            fantastic_bundle::py_repr(base)
-        ));
-    };
-    match base_bundle.folder_bundle(name, &folder, &spec) {
-        Ok(built) => {
-            let mut r = row;
-            r["base"] = json!(base);
-            r["sentence"] = json!(sentence);
-            // the fields every instance inherits, the same way for every source
-            // (`BundleRegistry::defaults`): the base checked that it is a mapping
-            r["record"] = spec.get("record").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
-            kernel.bundles.register_folder(name, built, r);
-            None
-        }
-        Err(why) => refuse(why),
-    }
+    // A META BUNDLE: a `base` that is any registered bundle (or another meta bundle).
+    // It is the yaml over its base, in RAM: its row holds the fields its instances
+    // inherit, and nothing is built or registered.
+    load_meta(kernel, name, base, sentence, &spec, row.clone(), refuse)
 }
 
 /// A meta bundle's load: checked the one way every source is
@@ -158,7 +124,7 @@ fn load_meta(
     }
 }
 
-/// Load every folder under `<root>/bundles/` — the cold read at boot. `root` is
+/// Load every meta bundle folder under `<root>/bundles/` — the cold read at boot. `root` is
 /// the loader's CLAMPED root.
 pub fn load_bundles(kernel: &Kernel, root: &Path) {
     let dirs = fantastic_fs::is_dir(root, BUNDLES_DIR).unwrap_or(false);

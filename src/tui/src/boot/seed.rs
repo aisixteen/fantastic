@@ -335,7 +335,7 @@ mod tests {
             ("memory", Some(USER), none.clone()),
             ("credentials", Some(USER), none.clone()),
             ("files", Some(USER), none.clone()),
-            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "watch_path", "unwatch_path"]}})),
+            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
             ("exec", Some(USER), none.clone()),
             ("home", Some(USER), none.clone()),
             (
@@ -343,30 +343,34 @@ mod tests {
                 Some(USER),
                 json!({
                     "canvas_root": star.clone(),
-                    "files": {"call": ["read", "list", "write"]},
-                    "static_files": {"call": ["read", "list"]},
-                    "user": {"call": ["import_subtree"]},
+                    "static_files": {"call": ["read", "list", "read_stream"]},
+                    "user": {"call": ["web_call", "reflect", "watch"]},
                 }),
             ),
-            (
-                "canvas_ws",
-                Some("web"),
-                json!({"canvas_root": star.clone(), "files": {"call": ["read", "list", "write"]}}),
-            ),
+            // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
+            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-            ("mcp", Some("web"), json!({"canvas_root": star.clone(), "user": {"call": ["import_subtree"]}})),
+            (
+                "mcp",
+                Some("web"),
+                json!({
+                    "canvas_root": star.clone(),
+                }),
+            ),
             ("mcp_config", Some("mcp"), none.clone()),
             (
                 "canvas_root",
                 Some(USER),
                 json!({
-                    "canvas_root": {"create": {"who": ["*"], "what": {"ai_chat.tools": {"model": "*"}, "canvas.tools": {}}}},
-                    "memory": {"call": ["append", "read", "copy", "search"]},
+                    "canvas_root": star.clone(),
+                    "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
                     "prompt_file": {"call": ["read", "watch"]},
                     "credentials": {"call": ["get"]},
+                    "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
+                    "home": {"call": ["load_tree"]},
+                    "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
                 }),
             ),
-            ("web_loader", Some("canvas_root"), none.clone()),
             (
                 "canvas_garage",
                 Some("canvas_root"),
@@ -381,7 +385,6 @@ mod tests {
                     }}},
                 }),
             ),
-            ("canvas_garage_loader", Some("canvas_garage"), none.clone()),
         ];
         let want: std::collections::BTreeMap<String, (Option<String>, Value)> = expect
             .into_iter()
@@ -441,24 +444,22 @@ mod tests {
     }
 
     #[test]
-    fn files_is_clamped_to_the_running_directory() {
+    fn files_exposes_the_project_folder() {
         let p = sandbox("files");
         write_all(&p).unwrap();
         let f = rec(&p, "user/agents/files/agent.yaml");
         assert_eq!(f["root"], ".");
-        // inclusion-only: no `.` entry and nothing under the state folder
-        for a in f["allow"].as_array().expect("an allow list") {
-            let a = a.as_str().unwrap();
-            assert!(a != "." && !a.starts_with(".fantastic"), "{a} exposes the state folder");
-        }
+        // the whole project root: the file views over it read, list and watch it
+        assert_eq!(f["allow"], serde_json::json!(["."]));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
     #[test]
-    fn the_human_holds_only_the_key_line_of_the_cap_chain() {
+    fn the_human_holds_only_the_cap_chain_lines() {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
+        // the key line
         assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}}));
         let _ = std::fs::remove_dir_all(&p.work);
     }

@@ -11,6 +11,11 @@
 //! - `inbound_call` / `inbound_emit` / `inbound_watch` / `inbound_state_subscribe`
 //!   — the INBOUND half (`fantastic_io_bridge::inbound`): the socket loop hands
 //!   each admitted frame to this leg, which acts AS ITSELF, gated as the leg
+//!
+//! Every socket runs as this leg, whatever page it serves: a canvas page, or any
+//! agent whose bundle declares a `renderer`, opened at its own URL. Its `can` lines
+//! are what the page reaches (`canvas_ws`: `web_call`, `reflect` and `watch` on the
+//! `canvas_root` subtree).
 
 #![deny(missing_docs)]
 
@@ -34,7 +39,7 @@ pub const HANDLER_MODULE: &str = "web_ws.tools";
 pub const PATH_PATTERN: &str = "/{host_id}/ws";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The WebSocket call surface of a web host: it mounts ws://host/<id>/ws, and every admitted frame is sent onward as this leg, gated as the leg. Emits socket_open and socket_closed on its inbox.";
+const MAN: &str = "The WebSocket call surface of a web host: it mounts ws://host/<id>/ws, and every admitted frame is sent onward as this leg, gated as the leg; on a canvas's socket (ws://host/<canvas>/ws) only web_call passes, sent as that canvas. Emits socket_open and socket_closed on its inbox.";
 
 /// The WS verb-channel bundle.
 pub struct WebWsBundle;

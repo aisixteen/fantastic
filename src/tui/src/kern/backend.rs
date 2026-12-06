@@ -1,17 +1,23 @@
-//! THE CANVAS'S HOST NODE: `canvas_root` under `user` — THE USER SPACE: the page
-//! records' loader (`web_loader`), the garage, and every backend of the canvas's
-//! cells as its OWN direct children (the tree, owner 2026-10-04; v9 2026-11-23).
+//! THE CANVAS: `canvas_root` under `user` — THE USER SPACE — and every canvas nested
+//! under it. Each of its direct children is a CELL on its page (the tree, owner
+//! 2026-10-04; v9 2026-11-23; the thin client, canvas phase).
 //!
 //! ```text
 //!   canvas_root                   canvas.tools
-//!   ├── exec_bridge_* · setup_* · ai_<hex>   the cells' backends
-//!   ├── canvas_garage
-//!   └── web_loader
+//!   ├── exec_bridge_* · setup_* · ai_<hex>   its cells
+//!   └── canvas_garage             a nested canvas: a cell here, a page of its own
 //! ```
 //!
-//! IT CREATES AND DELETES THE CELLS' BACKENDS: `create {record}` makes one
-//! direct child (a cell's backend); `delete {id}` removes an agent of its
-//! subtree. The page never writes the host tree itself.
+//! THE PAGE IS ITS WEB SIDE: the page calls nothing but this canvas's `web_call`
+//! ([`page`]); the canvas does the kernel calls a frame control asks for, as itself,
+//! under its own lines, and keeps what is its own (places, hide/min/max/pin, order,
+//! background) in the memory store ([`state`]). It follows its children's create,
+//! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
+//! page `frame`, `redraw`, `drop` and `canvas` there. What an AI reads of all this is
+//! its man text (`backend/docs.md`).
+//!
+//! `create {record}` makes one direct child; `delete {id}` removes an agent of its
+//! subtree.
 //!
 //! AI CELLS. The canvas makes an AI cell wherever you type something that is not
 //! a known kind (design: `tmp/canvas_ai.md`). The cell's AI agent is built from
@@ -19,7 +25,7 @@
 //! (`kern/saved`), so the page asks `canvas_root`. The AI is its direct
 //! child, on the PROJECT's memory store from its first pass (owner D4,
 //! 2026-10-03: no per-cell RAM store; a closed, unkept cell's rows stay in
-//! SQLite). Its record holds its own lines (`$parent` `send`, the store, the system
+//! SQLite). Its record holds its own lines (`user`'s inquiries, the store, the system
 //! block, its provider), handed out by the canvas node from its own lines; the person
 //! reaches it by position (it is in the user space).
 //!
@@ -60,12 +66,28 @@ use crate::kern::host::Host;
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
 
+pub mod follow;
+pub mod page;
 pub mod record;
+pub mod state;
 pub mod verbs;
+#[cfg(test)]
+mod tests;
 
-/// What the bundle is for: its one short man text; how to call it is rendered from its
-/// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The canvas's host node: the cells' host backends (exec agents, AIs) are its children, made and deleted through it. Cells themselves are placed on the page's view, not here.";
+/// What the bundle is for, and how an AI places, views and connects what it makes on a
+/// canvas; how to call it is rendered from its declared verbs (`docs`, `reflect`).
+const MAN: &str = include_str!("backend/docs.md");
+
+/// THE RENDERER of a canvas shown on another one: its name and a link that opens it.
+const CANVAS_RENDERER: &str = include_str!("backend/canvas_renderer.js");
+
+/// The renderer of agent `id` (its bundle's, for its record), `None` when its bundle
+/// has none or it is no agent here.
+pub(crate) fn renderer_of(kernel: &Kernel, id: &str) -> Option<String> {
+    let rec = kernel.resolve_target(id)?.record();
+    let hm = rec.handler_module.clone()?;
+    kernel.bundles.get(&hm)?.renderer(&rec.meta)
+}
 
 /// What a chat may call on its provider: its line on it.
 const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
@@ -73,6 +95,14 @@ const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
 /// The spec fields BOTH records carry: the model the chat runs (the provider's default), and
 /// the window it fits the conversation to.
 const BOTH: [&str; 2] = ["model", "context_window"];
+
+/// THE HUMAN'S PROGRAMS on PATH (`{name: full path}`, `fantastic_user::path::scan`, as
+/// `user path` answers): scanned once, at the first `presets`, and kept. The page picks
+/// the coding agents it knows out of them (`action_popup.ts` `codingAgents`).
+async fn programs() -> Value {
+    static PROGRAMS: tokio::sync::OnceCell<Value> = tokio::sync::OnceCell::const_new();
+    PROGRAMS.get_or_init(|| async { fantastic_user::path::scan().await["executables"].clone() }).await.clone()
+}
 
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
 /// as. The shell's own calls (the root AI, the saved set-ups) are the operator's. A verb
@@ -95,6 +125,10 @@ pub(crate) enum By {
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
     Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
+    /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
+    /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
+    /// the work under its own `can` lines (spec §5).
+    Own { agent: fantastic_kernel::Inherited },
 }
 
 impl By {
@@ -107,11 +141,24 @@ impl By {
         matches!(self, By::Asker { .. })
     }
 
+    /// The same dispatch, acting as the canvas node itself ([`By::Own`]) when its asker is
+    /// the page's leg (`canvas_ws`, [`super::web::CANVAS_WS_ID`]): what a page asks is the
+    /// canvas's own work (spec §5). Any other asker (another holder of `web_call`, the
+    /// operator) stays itself, so the asker checks judge it, never the canvas.
+    pub(crate) fn for_page(&self) -> Self {
+        match self {
+            By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
+                By::Own { agent: agent.clone() }
+            }
+            other => other.clone(),
+        }
+    }
+
     /// `work` under the running agent's own identity (nothing for the operator).
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
         }
     }
 
@@ -124,7 +171,20 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+        }
+    }
+
+    /// [`Self::own`] of a whole item (one that carries a binary body): the agent's own
+    /// call, the operator's for the shell.
+    pub(crate) async fn own_item<F, Fut>(&self, host: &Host, item: fantastic_kernel::Item, then: F)
+    where
+        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        match self {
+            By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -137,7 +197,19 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
+            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
+    }
+}
+
+/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). From the page's leg
+/// ([`By::Own`]: the person at the page) or the shell it is the shell's store, as the
+/// set-up wizard's ([`crate::kern::keys::store_as_shell`]); any other asker's store runs
+/// in the canvas's dispatch, under its own lines (which do not reach the key store).
+async fn store_key(host: &Host, by: &By, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    match by {
+        By::Operator | By::Own { .. } => crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await,
+        By::Asker { .. } => crate::kern::keys::store(host, module, endpoint, key, done).await,
     }
 }
 
@@ -162,7 +234,8 @@ where
 ///    cap must allow the child, force their values over it, and hold every line of its
 ///    `can` (the asker's included).
 ///
-/// For [`By::Operator`]: the operator's create. `then` gets the reply.
+/// For [`By::Operator`]: the operator's create. A `meta` in `spec` is carried to the
+/// parent (the canvas places the cell by it). `then` gets the reply.
 async fn create_child<F, Fut>(host: &Host, by: &By, mut spec: Map<String, Value>, asked: Option<Value>, then: F)
 where
     F: FnOnce(Value) -> Fut + Send + 'static,
@@ -172,7 +245,8 @@ where
         return by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
     }
     let parent = AgentId::from(spec.get("parent_id").and_then(Value::as_str).unwrap_or(""));
-    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    // `meta` is the parent's to read, never a record field
+    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta")).map(|(k, v)| (k.clone(), v.clone())).collect();
     if let Some(can) = asked.filter(|c| c.as_object().is_none_or(|m| !m.is_empty())) {
         record.insert("can".into(), can);
     }
@@ -245,9 +319,9 @@ const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_st
 /// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
 const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
-/// What a chat calls on its parent, the canvas it sits on (`initial-tree.md`, "What a
-/// new chat cell gets"). The canvas hands it out from its own self line (Q50).
-const PARENT_VERBS: [&str; 1] = ["send"];
+/// What a chat calls on `user`: the person's questions and their answers. The canvas hands
+/// them out from its own line on `user` (round 3, owner).
+const USER_VERBS: [&str; 3] = ["inquiry", "inquiries", "answer_inquiry"];
 
 /// What a chat calls on the project's system block (the `prompt_file` view): the
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
@@ -274,10 +348,11 @@ impl BackendBundle {
         crate::kern::saved::shelf(
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
+                let executables = programs().await;
                 done(match r {
                     Ok(sh) => json!({
                         "preferred": sh.preferred,
-                        "bundles": Self::project_bundles(&h),
+                        "executables": executables,
                     }),
                     Err(e) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
                 })
@@ -287,39 +362,8 @@ impl BackendBundle {
         .await;
     }
 
-    /// THE PROJECT'S OWN BUNDLES (owner 2026-10-09: "bundle it, then place it from
-    /// the popup"): every `bundles/<name>/` of the state folder the kernel has loaded —
-    /// `{name, sentence}`, sorted — each placeable as a new instance
-    /// (`spawn {instance_of}`).
-    fn project_bundles(host: &Host) -> Vec<Value> {
-        let Ok(state) = host.kernel.state_dir() else {
-            return Vec::new();
-        };
-        let mut out: Vec<(String, String)> = std::fs::read_dir(state.join("bundles"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().join("bundle.yaml").is_file())
-            .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|n| host.kernel.bundles.is_folder(n))
-            .filter_map(|n| {
-                let sentence =
-                    std::fs::read_to_string(state.join("bundles").join(&n).join("bundle.yaml"))
-                        .ok()
-                        .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
-                        .and_then(|d| {
-                            d.get("sentence")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        })?;
-                Some((n, sentence))
-            })
-            .collect();
-        out.sort();
-        out.into_iter().map(|(name, sentence)| json!({"name": name, "sentence": sentence})).collect()
-    }
-
-    async fn spawn(host: &Host, by: &By, me: &AgentId, a: verbs::Spawn, done: Done<Value>) {
+    /// `spawn`: `meta` places what it makes on this canvas (the AI's chat, the bundle's instance).
+    async fn spawn(host: &Host, by: &By, me: &AgentId, a: verbs::Spawn, meta: Option<Map<String, Value>>, done: Done<Value>) {
         let (host2, by2, me2) = (host.clone(), by.clone(), me.clone());
         crate::kern::saved::shelf(
             host,
@@ -331,15 +375,10 @@ impl BackendBundle {
                     Ok(s) => s,
                     Err(e) => return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable")).await,
                 };
-                // a STARTER BUNDLE (the double-click's "python agent"): a new project
-                // bundle folder from the CLI's starter, loaded, and one instance of it
+                // a STARTER (the double-click's "python agent"): the starter's program
+                // folder, and one `py_agent.tools` agent holding its record
                 if let Some(kind) = a.bundle.as_deref() {
-                    return Self::spawn_bundle(&host, &by, &me, kind, stamp, done).await;
-                }
-                // ONE MORE INSTANCE of a bundle the project already holds (the popup's
-                // "host · bundles" group)
-                if let Some(name) = a.instance_of.as_deref() {
-                    return Self::spawn_instance(&host, &by, &me, name, stamp, done).await;
+                    return Self::spawn_bundle(&host, &by, &me, kind, stamp, meta, done).await;
                 }
                 let name = match a.saved {
                     Some(n) => n,
@@ -363,13 +402,14 @@ impl BackendBundle {
                 spec.insert("handler_module".into(), json!(t.handler()));
                 let (handler, model) = (t.handler(), t.model());
                 let (h2, by2, ai2, name2) = (host.clone(), by.clone(), ai.clone(), name.clone());
-                Self::make_ai(
+                Self::make_ai_placed(
                     &host,
                     &by,
                     &me,
                     &ai,
                     spec,
                     peer,
+                    meta,
                     cps::done(move |r: Result<(), String>| async move {
                         match r {
                             // EVERY dialog is KEPT from its start (owner 2026-10-12: no ephemeral
@@ -403,127 +443,47 @@ impl BackendBundle {
         .await;
     }
 
-    /// A starter bundle placed (owner's workflow b): its files copied into a NEW
-    /// state folder's `bundles/py_<hex>/` (the folder name IS the handler), the kernel
-    /// told to load it (`reload_bundle`), one instance made under `canvas_root`,
-    /// its view written from the bundle's view file. Editing the folder then takes
-    /// effect at once (`kern/bundle_watch`).
+    /// A starter placed (owner's workflow b): its program files copied into a NEW
+    /// `programs/py_<hex>/` of the state folder, and ONE `py_agent.tools` agent made
+    /// under `canvas_root` whose own record holds the program (`command`, `verbs`,
+    /// `renderer`, `inherit_env`, `folder`).
     async fn spawn_bundle(
         host: &Host,
         by: &By,
         me: &AgentId,
         kind: &str,
         stamp: Map<String, Value>,
+        meta: Option<Map<String, Value>>,
         done: Done<Value>,
     ) {
-        // BUNDLES ARE MERGED BY THE OWNER (rule 12): the bundle is loaded by the asker's
-        // own `reload_bundle` on the root, so an asker that may not load one is refused
-        // before any file is written
-        if let Some(asker) = fantastic_kernel::current_origin() {
-            if !host.kernel.may_call(&asker, "reload_bundle", &AgentId::from(host.root.as_str())) {
-                return done(fantastic_kernel::unknown_agent(&host.root)).await;
-            }
-        }
         let state = match host.kernel.state_dir() {
             Ok(p) => p,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: the state folder: {e}"))).await,
         };
         let name = format!("py_{}", &hex8()[..6]);
-        let dir = match crate::kern::bundle_watch::scaffold(&state, kind, &name) {
-            Ok(d) => d,
+        let id = format!("{name}_1");
+        let fields = match crate::kern::starter::scaffold(&state, kind, &id) {
+            Ok(f) => f,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: {e}"))).await,
         };
-        // its files watched BEFORE it loads: an edit from now on reloads it, and
-        // the folder's own (late) event does not restart the instance made below
-        let (h, by2, me, name2) = (host.clone(), by.clone(), me.clone(), name.clone());
-        crate::kern::bundle_watch::arm(
-            host,
-            &name,
-            cps::done(move |()| async move {
-                let (h2, by3, me2, name3) = (h.clone(), by2.clone(), me.clone(), name2.clone());
-                to_kernel(&h, &by2, json!({"type": "reload_bundle", "name": name2}), move |r| async move {
-                    if let Some(e) = r.get("error").and_then(Value::as_str) {
-                        return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: loading the bundle `{name3}`: {e}"))).await;
-                    }
-                    let id = format!("{name3}_1");
-                    let mut spec = stamp;
-                    for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me2.0)), ("id", json!(id)), ("handler_module", json!(name3))] {
-                        spec.insert(k.into(), v);
-                    }
-                    let asked = spec.get("can").cloned();
-                    let (h3, name4, id2) = (h2.clone(), name3.clone(), id.clone());
-                    create_child(&h2, &by3, spec, asked, move |r| async move {
-                        if let Some(e) = r.get("error").and_then(Value::as_str) {
-                            return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name4}`: {e}"))).await;
-                        }
-                        let folder = dir.display().to_string();
-                        let (name5, id3, dir2) = (name4.clone(), id2.clone(), dir.clone());
-                        crate::kern::bundle_watch::refresh_views(
-                            &h3,
-                            &name4,
-                            &dir2,
-                            cps::done(move |r: Result<(), String>| async move {
-                                if let Err(e) = r {
-                                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id3}`'s view: {e}"))).await;
-                                }
-                                done(json!({"id": id2, "root": id2, "bundle": name5, "folder": folder, "kind": "bundle"})).await;
-                            }),
-                        )
-                        .await;
-                    })
-                    .await;
-                })
-                .await;
-            }),
-        )
-        .await;
-    }
-
-    /// An instance of project bundle `name` (the state folder's `bundles/<name>/`, loaded):
-    /// `<name>_<n>` (the next free n) under this canvas node, granted like any
-    /// cell's backend, its view written from the bundle's view file.
-    async fn spawn_instance(host: &Host, by: &By, me: &AgentId, name: &str, stamp: Map<String, Value>, done: Done<Value>) {
-        match host.kernel.state_dir() {
-            Ok(state) => Self::spawn_instance_in(host, by, me, name, stamp, &state, done).await,
-            Err(e) => done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: the state folder: {e}"))).await,
-        }
-    }
-
-    /// [`Self::spawn_instance`] in the state folder `state`: the create, then — when it
-    /// settled — the view.
-    async fn spawn_instance_in(host: &Host, by: &By, me: &AgentId, name: &str, stamp: Map<String, Value>, state: &std::path::Path, done: Done<Value>) {
-        let dir = state.join("bundles").join(name);
-        if !dir.join("bundle.yaml").is_file() || !host.kernel.bundles.is_folder(name) {
-            let have: Vec<String> = Self::project_bundles(host).iter().filter_map(|b| b["name"].as_str().map(str::to_string)).collect();
-            return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, format!("spawn: no project bundle `{name}`"), format!("the project's bundles: {}", have.join(", ")))).await;
-        }
-        let id = (1..)
-            .map(|n| format!("{name}_{n}"))
-            .find(|c| !host.kernel.exists(c.as_str()))
-            .expect("an unused instance id");
+        let folder = fields.get("folder").and_then(Value::as_str).unwrap_or_default().to_string();
         let mut spec = stamp;
-        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(name))] {
+        for (k, v) in fields {
+            spec.insert(k, v);
+        }
+        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(fantastic_py_agent::HANDLER_MODULE))] {
             spec.insert(k.into(), v);
         }
         let asked = spec.get("can").cloned();
-        let (h, name) = (host.clone(), name.to_string());
+        spec.remove("meta");
+        if let Some(m) = meta {
+            spec.insert("meta".into(), Value::Object(m));
+        }
         create_child(host, by, spec, asked, move |r| async move {
             if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name}`: {e}"))).await;
+                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: the python agent `{id}`: {e}"))).await;
             }
-            let (name2, id2) = (name.clone(), id.clone());
-            crate::kern::bundle_watch::refresh_views(
-                &h,
-                &name,
-                &dir,
-                cps::done(move |r: Result<(), String>| async move {
-                    if let Err(e) = r {
-                        return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id2}`'s view: {e}"))).await;
-                    }
-                    done(json!({"id": id, "root": id, "bundle": name2, "kind": "bundle"})).await;
-                }),
-            )
-            .await;
+            done(json!({"id": id, "root": id, "folder": folder, "kind": "bundle"})).await;
         })
         .await;
     }
@@ -538,7 +498,23 @@ impl BackendBundle {
     /// just made. Its creates go as `by` ([`create_child`]: for an asker, checked as the asker
     /// with the lines the asker supplied, then made by the canvas node `me`), and that delete
     /// as their creator.
-    pub(crate) async fn make_ai(host: &Host, by: &By, me: &AgentId, ai: &str, mut spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
+    pub(crate) async fn make_ai(host: &Host, by: &By, me: &AgentId, ai: &str, spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
+        Self::make_ai_placed(host, by, me, ai, spec, peer, None, done).await;
+    }
+
+    /// [`Self::make_ai`], the chat's create carrying `meta` to `me` (a canvas places the
+    /// chat's cell by it; the provider is placed in free space).
+    #[allow(clippy::too_many_arguments)]
+    async fn make_ai_placed(
+        host: &Host,
+        by: &By,
+        me: &AgentId,
+        ai: &str,
+        mut spec: Map<String, Value>,
+        peer: Map<String, Value>,
+        meta: Option<Map<String, Value>>,
+        done: Done<Result<(), String>>,
+    ) {
         let handler = spec.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
         let alone = handler == CHAT_HANDLER;
         let prov = provider_id(ai);
@@ -557,7 +533,10 @@ impl BackendBundle {
             }
         }
         let prompt = host.kernel.exists(crate::kern::prompt::BRIDGE).then_some(crate::kern::prompt::BRIDGE);
-        let (provider, chat, asked) = Self::pair_specs(me, ai, &store, prompt, spec, peer);
+        let (provider, mut chat, asked) = Self::pair_specs(me, ai, &store, prompt, spec, peer);
+        if let Some(m) = meta {
+            chat.insert("meta".into(), Value::Object(m));
+        }
         if provider.is_none() {
             if let Some(p) = chat.get(PROVIDER_FIELD).and_then(Value::as_str) {
                 if let Err(e) = Self::is_provider(host, p, ai) {
@@ -611,7 +590,7 @@ impl BackendBundle {
     /// on memory `store`. The provider takes the spec but the chat's own fields (`chat_only`:
     /// those the chat's record declares, its request knobs among them): its line on the store and
     /// its key's `get`. The chat takes those and [`BOTH`]: the lines a new chat cell gets
-    /// (`initial-tree.md`) — `$parent` `send`, the store (`copy` included, for its forks), the
+    /// (`initial-tree.md`) — the person's questions on `user`, the store (`copy` included, for its forks), the
     /// system block `prompt` when that view is here, and its provider's verbs — and the caller's
     /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
     /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
@@ -639,10 +618,15 @@ impl BackendBundle {
         // caller's (the caller's win on a clash); the provider's: the store and,
         // when its record names a key here, `get` on the key store
         let mut can = Map::new();
-        can.insert("$parent".to_string(), json!({"call": PARENT_VERBS}));
+        can.insert("user".to_string(), json!({"call": USER_VERBS}));
         can.insert(store.to_string(), json!({"call": STORE_VERBS}));
         if let Some(p) = prompt {
             can.insert(p.to_string(), json!({"call": PROMPT_VERBS}));
+            // the project's system block, named as it is made (`kern/prompt`: stamped on
+            // every chat that names neither a file nor a bridge of its own)
+            if !crate::kern::prompt::names_own(&chat) {
+                chat.extend(crate::kern::prompt::fields());
+            }
         }
         let provider_spec = if alone {
             if let Some(p) = chat.get(PROVIDER_FIELD).and_then(Value::as_str) {
@@ -680,8 +664,8 @@ impl BackendBundle {
         false
     }
 
-    /// `create {record}` — one direct child of this backend agent.
-    async fn create(host: &Host, by: &By, me: &AgentId, child: verbs::ChildRecord, done: Done<Value>) {
+    /// `create {record}` — one direct child of this backend agent; `meta` places its cell.
+    async fn create(host: &Host, by: &By, me: &AgentId, child: verbs::ChildRecord, meta: Option<Map<String, Value>>, done: Done<Value>) {
         let handler = child.handler_module.clone();
         let handler = handler.as_str();
         let want_id = child.id.clone();
@@ -708,13 +692,14 @@ impl BackendBundle {
                 None => format!("ai_{}", hex8()),
             };
             let ai2 = ai.clone();
-            return Self::make_ai(
+            return Self::make_ai_placed(
                 host,
                 by,
                 me,
                 &ai,
                 rec,
                 Map::new(),
+                meta,
                 cps::done(move |r: Result<(), String>| async move {
                     done(match r {
                         Ok(()) => json!({"id": ai2}),
@@ -729,6 +714,9 @@ impl BackendBundle {
         spec.insert("type".into(), json!("create_agent"));
         spec.insert("parent_id".into(), json!(me.0));
         let asked = spec.get("can").cloned();
+        if let Some(m) = meta {
+            spec.insert("meta".into(), Value::Object(m));
+        }
         create_child(host, by, spec, asked, move |r| async move {
             if let Some(e) = r.get("error").and_then(Value::as_str) {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("create: {e}"))).await;
@@ -787,7 +775,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                crate::kern::keys::store(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -847,7 +835,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                crate::kern::keys::store(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -857,9 +845,9 @@ impl BackendBundle {
     fn canvases(host: &Host) -> Value {
         let mut out: Vec<Value> = crate::kern::web::canvases(host)
             .into_iter()
-            .map(|(id, loader)| {
+            .map(|id| {
                 let m = Self::meta_of(host, &id).unwrap_or_default();
-                json!({"id": id, "loader": loader, "main": m.get("main") == Some(&json!(true)),
+                json!({"id": id, "main": m.get("main") == Some(&json!(true)),
                     "name": m.get("display_name").and_then(Value::as_str).unwrap_or(id.strip_prefix("canvas_").unwrap_or(&id))})
             })
             .collect();
@@ -1036,7 +1024,8 @@ impl BackendBundle {
     /// REOPEN a kept dialog in a new cell: the live AI when another cell has it
     /// open (one dialog, several cells), else the same AI re-made here
     /// — its history is in the memory store under its own id.
-    async fn reopen(host: &Host, by: &By, me: &AgentId, a: verbs::Reopen, done: Done<Value>) {
+    /// `meta` places the re-made AI's cell; a live one is where it is.
+    async fn reopen(host: &Host, by: &By, me: &AgentId, a: verbs::Reopen, meta: Option<Map<String, Value>>, done: Done<Value>) {
         let ai = a.id;
         let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
         Self::dialogs_map(
@@ -1071,13 +1060,14 @@ impl BackendBundle {
                     spec.insert("handler_module".into(), hm);
                 }
                 let ai2 = ai.clone();
-                Self::make_ai(
+                Self::make_ai_placed(
                     &h,
                     &by2,
                     &me2,
                     &ai,
                     spec,
                     peer,
+                    meta,
                     cps::done(move |r: Result<(), String>| async move {
                         done(match r {
                             Ok(()) => json!({"id": ai2, "root": ai2, "saved": saved, "name": named, "shared": false}),
@@ -1117,16 +1107,34 @@ impl Handler for BackendBundle {
         &record::RECORD
     }
 
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(CANVAS_RENDERER.to_string())
+    }
+
     async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
         if let verbs::Call::Reflect(_) = call {
             return Ok(Some(json!({
                 "handler_module": HANDLER_MODULE,
-                "sentence": MAN,
+                "sentence": MAN.lines().next().unwrap_or(MAN),
             })));
         }
         let Some(host) = Self::host(kernel) else {
             return Ok(Some(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, "canvas: the kernel has no root")));
         };
+        // BOOT answers at once: the follower starts, and the state check (hydrate) runs
+        // as the canvas, its calls settling later (#795)
+        if let verbs::Call::Boot(_) = call {
+            follow::start(&host, agent_id);
+            // the human's programs, scanned now: the page's first popup does not wait on it
+            tokio::spawn(async {
+                programs().await;
+            });
+            let me = agent_id.clone();
+            fantastic_kernel::spawn_inherit(async move {
+                follow::hydrate(&host, &By::here(), &me).await;
+            });
+            return Ok(Some(json!({"following": true})));
+        }
         // EVERY OTHER VERB answers from a chain of calls (#795): the settle is deferred,
         // and the chain's last step settles it. The identity of this dispatch is captured
         // once ([`By::here`]); each call of the chain is made under it.
@@ -1134,37 +1142,61 @@ impl Handler for BackendBundle {
         let me = agent_id.clone();
         let reply = crate::kern::cps::reply_later(kernel, |done| async move {
             match call {
-                verbs::Call::Reflect(_) => unreachable!("answered above"),
-                verbs::Call::Create(a) => Self::create(&host, &by, &me, a.record, done).await,
-                verbs::Call::Delete(a) => Self::delete(&host, &by, &me, &a.id, done).await,
-                verbs::Call::Presets(_) => Self::presets(&host, done).await,
-                verbs::Call::Spawn(a) => Self::spawn(&host, &by, &me, a, done).await,
-                verbs::Call::Keep(a) => Self::keep(&host, &by, a, done).await,
-                verbs::Call::Rename(a) => Self::rename(&host, &by, a, done).await,
-                verbs::Call::Dialogs(_) => Self::dialogs(&host, &by, done).await,
-                verbs::Call::Reopen(a) => Self::reopen(&host, &by, &me, a, done).await,
-                verbs::Call::NewCanvas(a) => {
-                    crate::kern::web::new_canvas(
-                        &host,
-                        &me.0,
-                        &a.name,
-                        cps::done(move |r: Result<String, String>| async move {
-                            done(match r {
-                                Ok(id) => json!({"id": id}),
-                                Err(e) => fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, e),
-                            })
-                            .await;
-                        }),
-                    )
-                    .await;
-                }
-                verbs::Call::Canvases(_) => done(Self::canvases(&host)).await,
-                verbs::Call::AddMcp(a) => Self::add_mcp(&host, &by, &me, a, done).await,
-                verbs::Call::ConfigureMcp(a) => Self::configure_mcp(&host, &by, a, done).await,
+                verbs::Call::WebCall(a) => page::web_call(&host, &by, &me, a.payload, done).await,
+                call => Self::run(&host, &by, &me, call, None, done).await,
             }
         })
         .await;
         Ok(Some(reply))
+    }
+
+    async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        follow::stop(kernel, agent_id);
+        Ok(())
+    }
+
+    async fn on_shutdown(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        follow::stop(kernel, agent_id);
+        Ok(())
+    }
+}
+
+impl BackendBundle {
+    /// One of the canvas's own verbs, asked directly or through `web_call` ([`page`]);
+    /// `meta` places what `create`, `spawn` and `reopen` make.
+    pub(crate) async fn run(host: &Host, by: &By, me: &AgentId, call: verbs::Call, meta: Option<Map<String, Value>>, done: Done<Value>) {
+        match call {
+            verbs::Call::Reflect(_) | verbs::Call::Boot(_) | verbs::Call::WebCall(_) => {
+                done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, "canvas: not one of its own verbs")).await;
+            }
+            verbs::Call::Create(a) => Self::create(host, by, me, a.record, meta, done).await,
+            verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
+            verbs::Call::Presets(_) => Self::presets(host, done).await,
+            verbs::Call::Spawn(a) => Self::spawn(host, by, me, a, meta, done).await,
+            verbs::Call::Keep(a) => Self::keep(host, by, a, done).await,
+            verbs::Call::Rename(a) => Self::rename(host, by, a, done).await,
+            verbs::Call::Dialogs(_) => Self::dialogs(host, by, done).await,
+            verbs::Call::Reopen(a) => Self::reopen(host, by, me, a, meta, done).await,
+            verbs::Call::NewCanvas(a) => {
+                crate::kern::web::new_canvas(
+                    host,
+                    by,
+                    &me.0,
+                    &a.name,
+                    cps::done(move |r: Result<String, String>| async move {
+                        done(match r {
+                            Ok(id) => json!({"id": id}),
+                            Err(e) => fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, e),
+                        })
+                        .await;
+                    }),
+                )
+                .await;
+            }
+            verbs::Call::Canvases(_) => done(Self::canvases(host)).await,
+            verbs::Call::AddMcp(a) => Self::add_mcp(host, by, me, a, done).await,
+            verbs::Call::ConfigureMcp(a) => Self::configure_mcp(host, by, a, done).await,
+        }
     }
 }
 
@@ -1312,7 +1344,7 @@ pub(crate) mod create_tests {
 
     /// `create` of a `{record}` payload.
     async fn create_rec(h: &Host, me: &AgentId, p: &Value) -> Value {
-        cps::run(|d| BackendBundle::create(h, &By::Operator, me, serde_json::from_value(p["record"].clone()).expect("a child record"), d)).await
+        cps::run(|d| BackendBundle::create(h, &By::Operator, me, serde_json::from_value(p["record"].clone()).expect("a child record"), None, d)).await
     }
 
     /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
@@ -1402,7 +1434,7 @@ pub(crate) mod create_tests {
         assert!(prov.get("provider_id").is_none() && prov.get("context_strategy").is_none(), "the provider holds none of the chat's");
         // the lines, exactly, each in its holder's own record: the chat calls its store and
         // the provider's complete/watch, the provider its store; the store keeps no list
-        assert_eq!(chat["can"], json!({"$parent": {"call": ["send"]}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}}));
+        assert_eq!(chat["can"], json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}}));
         assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
         assert!(record_of(&h, "memory").get("can").is_none(), "the store holds no line");
         // asked again as either handler, it is the same child
@@ -1681,32 +1713,6 @@ pub(crate) mod create_tests {
     }
 
     #[tokio::test]
-    async fn spawn_instance_refuses_a_bad_tui_with_reason_bad_arg() {
-        let (h, dir) = host("bad-tui").await;
-        h.kernel.bundles.register_folder("fakeb", Arc::new(FakeAi("vllm_backend.tools")), json!({}));
-        let bundle = dir.join(".fantastic").join("bundles").join("fakeb");
-        std::fs::create_dir_all(&bundle).unwrap();
-        let doc = |show: &str| {
-            fantastic_kernel::yaml_io::dump(&json!({"record": {"view": {"tui": [
-                {"title": "S", "call": {"verb": "v"}, "show": show}]}}}))
-        };
-        std::fs::write(bundle.join("bundle.yaml"), doc("grid")).unwrap();
-        let state = dir.join(".fantastic");
-        let me = AgentId::from("canvas_root");
-        let out = cps::run(|d| BackendBundle::spawn_instance_in(&h, &By::Operator, &me, "fakeb", Map::new(), &state, d)).await;
-        assert_eq!(out["reason"], "bad_arg", "{out}");
-        let e = out["error"].as_str().unwrap();
-        assert!(e.contains("view.tui[0]") && e.contains("show"), "{e}");
-        // a good declaration spawns, and the instance carries it
-        std::fs::write(bundle.join("bundle.yaml"), doc("kv")).unwrap();
-        let out = cps::run(|d| BackendBundle::spawn_instance_in(&h, &By::Operator, &me, "fakeb", Map::new(), &state, d)).await;
-        assert!(out.get("error").is_none(), "{out}");
-        let id = out["id"].as_str().unwrap().to_string();
-        assert_eq!(record_of(&h, &id)["view"]["tui"][0]["show"], "kv");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
     async fn the_canvas_node_checks_every_call_against_its_declared_verbs() {
         let (h, dir) = host("declared").await;
         let ask = |p: Value| {
@@ -1743,6 +1749,7 @@ pub(crate) mod create_tests {
             (json!({"type": "configure_mcp", "id": "a", "key": 3}), "key"),
             (json!({"type": "configure_mcp", "id": "a", "url": ""}), "url"),
             (json!({"type": "configure_mcp", "id": "a", "url": "  "}), "url"),
+            (json!({"type": "web_call", "payload": "state"}), "payload"),
         ] {
             let r = ask(p.clone()).await;
             assert_eq!(why(&r), (Some("bad_arg".into()), Some(arg.into())), "{p}: {r}");
@@ -1854,8 +1861,8 @@ pub(crate) mod create_tests {
         assert_eq!(chat["can"]["helper_provider"], json!({"call": ["complete", "watch", "capabilities"]}));
         assert!(chat["can"].get("credentials").is_none());
         assert!(chat.get("callable_by").is_none(), "no target keeps a list of callers");
-        // the lines a new chat cell gets: its canvas's `send`, the system block's `read` and `watch`
-        assert_eq!(chat["can"]["$parent"], json!({"call": ["send"]}));
+        // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries", "answer_inquiry"]}));
         assert_eq!(chat["can"]["prompt_file"], json!({"call": ["read", "watch"]}));
         // the lines the ASKER supplied, apart: the caller's (winning a clash) and the peer's
         assert_eq!(

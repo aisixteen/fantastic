@@ -52,8 +52,8 @@ runs:
       files_absent: [.fantastic/messages.yaml, .fantastic/ledger.json, .fantastic/kernel.yaml, .mcp.json, .claude]
 
   # ── 2 · the same directory: no intro, straight to the tree, log grows ──────
-  #       (under `user`, sorted, every node open: canvas_root (canvas_garage,
-  #       canvas_garage_loader, web_loader), credentials, exec, files
+  #       (under `user`, sorted, every node open: canvas_root (canvas_garage),
+  #       credentials, exec, files
   #       (static_files), home, memory, store (prompt_file), web
   #       (canvas_page, canvas_ws, mcp))
   #       …and an agent with no view of its own opens in the DEFAULT view
@@ -99,8 +99,6 @@ runs:
       wait 200
       key down
       key down
-      key down
-      key down
       wait 300
       key enter
       wait 1200
@@ -110,7 +108,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-two down (pinned against the frame, 2026-12-05)
+      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty down (pinned against the frame, 2026-12-05)
       live: {contains: [exec, files, user, "✉ Activity"], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
@@ -233,13 +231,13 @@ runs:
       lock_released: true
 
   # ── 7 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's,
-  #       is screen row 23; the agent list starts after the 9-column kernel list,
+  #       (the tree box's border is row 0: mcp, twenty rows below the kernel's,
+  #       is screen row 21; the agent list starts after the 9-column kernel list,
   #       #871 — pinned against the frame, 2026-12-05)
   - name: mouse
     script: |
       wait 2500
-      click 17 23
+      click 17 21
       wait 800
       shot clicked
       key ctrl-c

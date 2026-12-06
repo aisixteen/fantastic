@@ -10,7 +10,6 @@ maintainer's consent (project convention) — open from a branch/fork for review
 ## Runtime(s) touched
 
 - [ ] rust
-- [ ] ts (frontend)
 - [ ] container
 - [ ] docs only
 
@@ -25,7 +24,7 @@ maintainer's consent (project convention) — open from a branch/fork for review
 
 - [ ] builds
 - [ ] tests pass (`cargo test` / `node --test`)
-- [ ] lint + format clean (`cargo fmt` + `clippy` + `deny` / `tsc`)
+- [ ] lint + format clean (`cargo fmt` + `clippy` + `deny` / `tsgo`)
 
 ## Legal
 

@@ -8,4 +8,3 @@ limits:
   seconds: 600
 env: {}
 duration: 68   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"

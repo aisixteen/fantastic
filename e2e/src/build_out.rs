@@ -7,7 +7,6 @@
 //! * `fantastic` — the CLI product, the binary a release ships (`scripts/build/cli.sh`);
 //! * `screenshot` — the CLI's PTY rig, the shell's e2e driver (never shipped);
 //! * `embedder` — the CLI crate's test-only embedder example (E153);
-//! * `fantastic-home-host` — the home kernel's test-only host (E24);
 //! * `fantastic-tui-<features|none>` — the shell built with exactly the cargo features
 //!   a tui scenario names (`tests/scenario/*/scenario.yaml`).
 //!
@@ -131,8 +130,6 @@ pub fn build(repo: &Path, o: &Opts) -> Result<(), String> {
     copy(&built.join("examples/screenshot"), &out.join("screenshot"))?;
     cargo_build(repo, &target, p, &["-p", "fantastic-tui", "--example", "embedder"])?;
     copy(&built.join("examples/embedder"), &out.join("embedder"))?;
-    cargo_build(repo, &target, p, &["-p", "fantastic-home-kernel", "--features", "host", "--bin", "fantastic-home-host"])?;
-    copy(&built.join("fantastic-home-host"), &out.join("fantastic-home-host"))?;
 
     for features in tui_feature_sets(repo) {
         let name = tui::variant_name(&features);

@@ -1,7 +1,7 @@
 // THE FILE VIEW'S HEADER, as data: the breadcrumb, the line count and the meta line under the
 // name. Pure; no DOM. ONE implementation for both drawings of a file: the canvas previewer
-// imports this module, and the file view's html (`file_view.html`) carries it spliced in
-// (`views.rs` drops each `export ` keyword, nothing else), so the two cannot drift.
+// imports this module, and the file view's renderer (`file_renderer.js`) carries it spliced
+// in (`views.rs` drops each `export ` keyword, nothing else), so the two cannot drift.
 
 /** The extension of a file name, lower case; "" for none or a dotfile. */
 export function extOf(name) {

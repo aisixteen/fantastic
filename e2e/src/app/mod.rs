@@ -2,25 +2,59 @@
 //! `fantastic-e2e` subcommands (they are not suite tests: CI runs them on the app it
 //! just built or installed, on every OS):
 //!
-//! * [`e2e`] — `app-e2e --app <fantastic-app>`: the built app on a throwaway home, end to
-//!   end. Linux drives the window with WebDriver (`tauri-driver`
-//!   over WebKitWebDriver, [`crate::webdriver`]); macOS and Windows launch the app as a
-//!   plain process and ask the home through its socket;
-//! * [`smoke`] — `app-smoke --root <dir> -- <command>`: an INSTALLED app boots its
-//!   kernel and its bundled sidecar starts a canvas (`src/app/e2e/smoke.py`).
+//! * [`e2e`] — `app-e2e --app <fantastic-app>`: the built app on a folder's canvas, end
+//!   to end. Linux drives the window with WebDriver (`tauri-driver` over WebKitWebDriver,
+//!   [`crate::webdriver`]); macOS and Windows launch the app as a plain process and read
+//!   its stderr;
+//! * [`smoke`] — `app-smoke --root <dir> -- <command>`: an INSTALLED app opens a folder's
+//!   canvas.
 //!
-//! What both share: the run-file reader, the process helpers (a zombie is not alive), a
-//! bounded `until`, and the loopback `http_ok`.
+//! The app runs the folder's canvas kernel in its own process (no subprocess, no CLI) and
+//! writes the folder's run file (`<folder>/.fantastic/cli/canvas.yaml`, `{pid, port, url}`)
+//! while it serves. What both drivers share: the run-file reader, the wait for the app's
+//! canvas ([`served`]) and for its stop ([`stopped`]), the process helpers (a zombie is not
+//! alive), a bounded `until`, and the loopback `http_ok`.
 
 pub mod e2e;
 pub mod smoke;
-
-pub use crate::browser::home_live::{canonical, state_of};
 
 use serde_json::{Map, Value};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// `folder`'s canvas run file (`<folder>/.fantastic/cli/canvas.yaml`), or `None`.
+#[must_use]
+pub fn canvas_run(folder: &Path) -> Option<Map<String, Value>> {
+    flat_yaml(&folder.join(".fantastic").join("cli").join("canvas.yaml"))
+}
+
+/// The canvas the app `app_pid` serves for `folder`, within 60 s: its run file names that
+/// pid (the app itself: no subprocess) and its `url` answers 200.
+///
+/// # Errors
+/// No run file naming the app within 60 s, or its url does not answer within 30 s.
+pub async fn served(folder: &Path, app_pid: u32) -> crate::Result<Map<String, Value>> {
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let run = until(&format!("{name}'s run file naming the app {app_pid}"), || async { Ok(canvas_run(folder).filter(|r| r.get("pid").and_then(Value::as_u64) == Some(u64::from(app_pid)))) }, 60.0).await?;
+    let url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    until(&format!("{name}'s canvas {url} answers 200"), || async { Ok(http_ok(&url).await.then_some(())) }, 30.0).await?;
+    Ok(run)
+}
+
+/// The canvas `run` (a run file the app wrote) stopped with the app, within 20 s: its url
+/// no longer answers and, when the quit was orderly, `folder`'s run file is gone.
+///
+/// # Errors
+/// The canvas still answers, or (orderly) the run file is still there.
+pub async fn stopped(folder: &Path, run: &Map<String, Value>, orderly: bool) -> crate::Result<()> {
+    let url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+    until(&format!("the canvas {url} stops with the app"), || async { Ok((!http_ok(&url).await).then_some(())) }, 20.0).await?;
+    if orderly {
+        until("the run file removed at the orderly quit", || async { Ok(canvas_run(folder).is_none().then_some(())) }, 20.0).await?;
+    }
+    Ok(())
+}
 
 /// A flat `key: value` YAML file (a run file), or `None` while it is absent. A value of
 /// digits is a number, a quoted one is unquoted; indented, comment and list lines are skipped.

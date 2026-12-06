@@ -1,5 +1,5 @@
-//! E63 prompt_file — `prompt.md` in the `prompt_file` bridge's own folder
-//! (`.fantastic/agents/user/agents/prompt_file/`), the project's system block:
+//! E63 prompt_file — `prompt.md` in the `prompt_file` view's bridge's folder (`store`,
+//! rooted at the state folder: `.fantastic/prompt.md`), the project's system block:
 //!
 //! a) a fresh project SEEDS it with ai_core's default block as placeholders
 //!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
@@ -50,28 +50,18 @@ fn pairs(passes: &[Request]) -> Vec<(String, String)> {
 }
 
 async fn passes(mock: &Mock, secs: f64, n: usize) -> bool {
-    for _ in 0..((secs * 2.0) as u64) {
-        if seen(mock).len() >= n {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    false
+    // the mock's own arrivals wake the read; `secs` is the guard
+    mock.until(|m| seen(m).len() >= n, Duration::from_secs_f64(secs)).await
 }
 
 /// The index of the first request from `start` on answering `words`.
 async fn pass_of(mock: &Mock, secs: f64, words: &str, start: usize) -> Option<usize> {
-    for _ in 0..((secs * 2.0) as u64) {
-        let hit = {
-            let s = seen(mock);
-            (start..s.len()).find(|i| s[*i].1.contains(words))
-        };
-        if hit.is_some() {
-            return hit;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    None
+    let find = |m: &Mock| {
+        let s = seen(m);
+        (start..s.len()).find(|i| s[*i].1.contains(words))
+    };
+    mock.until(|m| find(m).is_some(), Duration::from_secs_f64(secs)).await;
+    find(mock)
 }
 
 fn head(s: &str, n: usize) -> String {
@@ -80,9 +70,8 @@ fn head(s: &str, n: usize) -> String {
 
 async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
-    let prompt = rig.proj.join(".fantastic/agents/user/agents/prompt_file/prompt.md");
+    let prompt = rig.proj.join(".fantastic/prompt.md");
     let rp = rig.page(1600, 1000, &[]).await?;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
     // a) seeded, the default layout
     let seeded = if prompt.exists() { std::fs::read_to_string(&prompt)? } else { String::new() };
     r.insert("seeded".into(), json!(seeded.starts_with("{self}\n\n{howto}\n\n## Building here\n") && seeded.contains("create_agent")));
@@ -104,9 +93,11 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     let klog = std::fs::read(rig.proj.join(".fantastic").join("cli").join("kernel.log"))?;
     r.insert("records_persist".into(), json!(!String::from_utf8_lossy(&klog).contains("persist through 'prompt_file' failed")));
     // c) an edit is the block on the next pass: the pass that answers "again"
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    // the first pass's chain is over when the chat's header leaves its working phases
+    rp.until(&format!("(()=>{{const d=({})[0]; const p=d?.getElementById('state')?.dataset.phase||''; return !['thinking','streaming','tool_calling'].includes(p);}})()", fantastic_e2e::browser::rig::CHAT_ROOTS), 30.0).await?;
     let before = seen(mock).len();
     std::fs::write(&prompt, format!("{MARK} — you are on a test canvas.\n\n{{self}}\n"))?;
+    // NO EVENT: the kernel's file watcher takes the edit with no notice to the run (it was met by a fixed wait before)
     tokio::time::sleep(Duration::from_millis(1500)).await;
     say(&rp, "again", 0).await?;
     let at = pass_of(mock, secs, "again", before).await;

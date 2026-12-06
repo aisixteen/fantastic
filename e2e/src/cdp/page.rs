@@ -57,6 +57,18 @@ impl Rect {
     }
 }
 
+/// The in-page wait of [`Page::until`]: a function of the guard in ms; it answers at the
+/// next mutation of the document or of any open shadow root, or at the sixth next frame.
+const PAGE_EVENT_JS: &str = "((ms) => new Promise((res) => { const mos = []; let done = false, n = 0; const fin = () => { if (done) return; done = true; mos.forEach((m) => m.disconnect()); res(true); }; const seen = new WeakSet(); const walk = (root) => { if (seen.has(root)) return; seen.add(root); const mo = new MutationObserver(fin); mo.observe(root, {subtree: true, childList: true, attributes: true, characterData: true}); mos.push(mo); for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot); }; walk(document); const tick = () => { if (done) return; if (++n >= 6) fin(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); setTimeout(fin, ms); }))";
+
+/// The in-page wait of [`Page::settled`].
+const SETTLED_JS: &str = "(async () => { const frame = () => new Promise((r) => requestAnimationFrame(r)); await frame(); await frame(); const roots = []; const walk = (root) => { roots.push(root); for (const el of root.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot); }; walk(document); const anims = roots.flatMap((r) => (r.getAnimations ? r.getAnimations() : [])).filter((a) => { const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; return !t || Number.isFinite(t.endTime); }); await Promise.allSettled(anims.map((a) => a.finished)); await frame(); return true; })()";
+
+/// Whether a CDP error says the page's document went away under the call (a navigation).
+fn lost_context(e: &str) -> bool {
+    ["Execution context was destroyed", "Cannot find context", "Inspected target navigated", "Cannot find default execution context"].iter().any(|m| e.contains(m))
+}
+
 /// Python's `{:g}` for a bound in seconds (`10`, `0.5`).
 fn g(x: f64) -> String {
     let s = format!("{x}");
@@ -429,19 +441,35 @@ impl Page {
         Ok(crate::value::truthy(&self.js(expr).await?))
     }
 
-    /// Wait until `expr` is true, at most `timeout` s. A wait that runs out is kept in
-    /// [`Page::misses`] (a probe's pause, `false`, and a beat under a second are not).
+    /// Wait until `expr` is true, at most `timeout` s (the failure guard around the wait).
+    /// The wait itself is the PAGE's own events: after a read that says no, the page is
+    /// asked to answer at its next DOM change (any open shadow root included) or, when
+    /// nothing changes, its sixth next animation frame (state that is no DOM, a value a
+    /// script moved). No timer of the run sits in the path. A wait that runs out is kept
+    /// in [`Page::misses`] (a probe's pause, `false`, and a beat under a second are not).
     ///
     /// # Errors
     /// As [`Page::cdp`].
     pub async fn until(&self, expr: &str, timeout: f64) -> crate::Result<bool> {
         let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-        while Instant::now() < deadline {
-            if self.js_true(expr).await? {
-                return Ok(true);
+        loop {
+            match self.js_true(expr).await {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                // a page that is navigating has no context to read: the next thing Chrome
+                // says (its new document) is the event to read again on
+                Err(e) if lost_context(&e.to_string()) => {}
+                Err(e) => return Err(e),
             }
-            // NO EVENT: CDP has no event for an arbitrary expression turning true; it is read on this grain
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match self.changed(left).await {
+                Ok(()) => {}
+                Err(e) if lost_context(&e.to_string()) => self.next_message(left).await,
+                Err(e) => return Err(e),
+            }
         }
         if expr.trim() == "false" || timeout < 1.0 {
             return Ok(false); // a probe's pause, or one beat of its own polling loop
@@ -455,8 +483,83 @@ impl Page {
             squeeze(expr, 160),
             if at.is_empty() { String::new() } else { format!(" @ {at}") }
         );
+        // a wait that ran out is said at once: it is the one place a test spends its guard
+        println!("  wait ran out: {line}");
         self.shared().misses.push(line);
         Ok(false)
+    }
+
+    /// Resume at the page's next DOM change (the document and every open shadow root under
+    /// it), or its sixth next animation frame; `within` bounds the wait on a page that
+    /// draws nothing.
+    pub async fn changed(&self, within: Duration) -> crate::Result<()> {
+        let ms = within.as_millis().min(20_000);
+        let script = format!("{PAGE_EVENT_JS}({ms})");
+        self.call(
+            "Runtime.evaluate",
+            json!({"expression": script, "returnByValue": true, "awaitPromise": true}),
+            None,
+            Duration::from_secs(REPLY_S) + within.min(Duration::from_secs(20)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Read `pred` (a read the run makes by its own means: a frame's value, a host call)
+    /// again at each change of the page, until it holds or `secs` (the failure guard) run out.
+    ///
+    /// # Errors
+    /// `pred`'s own, or as [`Page::cdp`].
+    pub async fn until_fn<F, Fut>(&self, secs: f64, mut pred: F) -> crate::Result<bool>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = crate::Result<bool>>,
+    {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        loop {
+            if pred().await? {
+                return Ok(true);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            self.changed(left).await?;
+        }
+    }
+
+    /// Resume when the page has SETTLED after an input: two frames drawn, every CSS transition
+    /// and finite animation (the document's and every open shadow root's) finished, then one
+    /// frame more. The transition's own `finished` is the event a hover or a class change
+    /// ends on; an animation that never ends (a loop) is not waited for.
+    ///
+    /// # Errors
+    /// As [`Page::cdp`].
+    pub async fn settled(&self) -> crate::Result<()> {
+        self.js(SETTLED_JS).await?;
+        Ok(())
+    }
+
+    /// Resume after the page has drawn `n` more frames: the one event a test has for "the
+    /// page has had its turn" where nothing says "nothing more will happen" (an absence
+    /// check, a handler that must have run).
+    ///
+    /// # Errors
+    /// As [`Page::cdp`].
+    pub async fn frames(&self, n: u32) -> crate::Result<()> {
+        self.js(&format!("new Promise((r) => {{ let n = 0; const t = () => (++n >= {n} ? r(true) : requestAnimationFrame(t)); requestAnimationFrame(t); }})")).await?;
+        Ok(())
+    }
+
+    /// Take the next message Chrome sends (an event), reading it as a call would; waits at
+    /// most `within`.
+    async fn next_message(&self, within: Duration) {
+        let mut ws = self.ws.lock().await;
+        if let Ok(Some(Ok(Message::Text(t)))) = tokio::time::timeout(within, ws.next()).await {
+            if let Ok(m) = serde_json::from_str::<Value>(&t) {
+                self.observe(&m);
+            }
+        }
     }
 
     /// The page AT `url`, loaded. A navigation the host refused (its server a moment

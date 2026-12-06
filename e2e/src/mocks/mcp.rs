@@ -52,6 +52,8 @@ pub struct Fake {
     pub server: Server,
     /// The key it demands as `Authorization: Bearer`.
     pub key: String,
+    /// Woken at each request it takes: the event a wait on its calls rides.
+    pub arrived: Arc<tokio::sync::Notify>,
 }
 
 fn ok(body: &Value, result: Value) -> Answer {
@@ -190,8 +192,10 @@ impl Fake {
     pub async fn start(key: &str) -> Result<Self> {
         let seen: Arc<Mutex<Vec<(Value, Value)>>> = Arc::default();
         let (s2, key2) = (seen.clone(), key.to_string());
+        let arrived = Arc::new(tokio::sync::Notify::new());
+        let a2 = arrived.clone();
         let server = Server::start(None, move |req: Request, mut conn| -> Handled {
-            let (seen, key) = (s2.clone(), key2.clone());
+            let (seen, key, arrived) = (s2.clone(), key2.clone(), a2.clone());
             Box::pin(async move {
                 if req.method == "GET" {
                     // the 2026-07-28 transport has no GET stream
@@ -201,12 +205,13 @@ impl Fake {
                 let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
                 let h = req.headers_json();
                 seen.lock().expect("seen").push((h.clone(), body.clone()));
+                arrived.notify_waiters();
                 let (status, ctype, payload) = answer(&key, &h, &body);
                 let _ = conn.bytes(status, ctype, &payload, &[]).await;
             })
         })
         .await?;
-        Ok(Self { seen, server, key: key.to_string() })
+        Ok(Self { seen, server, key: key.to_string(), arrived })
     }
 
     pub fn url(&self) -> String {
@@ -215,6 +220,24 @@ impl Fake {
 
     pub fn calls(&self, method: &str) -> Vec<(Value, Value)> {
         self.seen.lock().expect("seen").iter().filter(|(_, b)| b["method"] == method).cloned().collect()
+    }
+
+    /// Resume when it has seen more than `n` calls of `method`: at each request it takes
+    /// (the guard `secs` bounds a miss).
+    pub async fn calls_beyond(&self, method: &str, n: usize, secs: f64) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+        loop {
+            let woken = self.arrived.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if self.calls(method).len() > n {
+                return true;
+            }
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, woken).await.is_err() {
+                return self.calls(method).len() > n;
+            }
+        }
     }
 
     pub fn all(&self) -> Vec<(Value, Value)> {

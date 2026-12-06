@@ -1,6 +1,5 @@
-//! Pieces the export/import and headless probes share (#779 wave 5b): a recorded project
-//! served by `fantastic --headless`, a call on one of its web legs (E138, E139), and the
-//! "nothing was created" read of an import's landing folder (E125, E129).
+//! Pieces the headless probes share (#779 wave 5b): a recorded project
+//! served by `fantastic --headless`, and a call on one of its web legs (E138, E139).
 //!
 //! The headless host is the probe's own child (the rig's `stop` only knows the `canvas` host
 //! it started): [`Headless`] kills its whole group when stopped or dropped.
@@ -60,12 +59,6 @@ impl Headless {
     }
 }
 
-/// A folder that is missing or empty: an import that was refused made nothing under it.
-#[must_use]
-pub fn nothing_in(dir: &std::path::Path) -> bool {
-    std::fs::read_dir(dir).map_or(true, |mut d| d.next().is_none())
-}
-
 /// What the headless run printed: the log after the last [`MARK`].
 #[must_use]
 pub fn after_mark(log: &str) -> &str {
@@ -90,15 +83,6 @@ mod tests {
     fn what_follows_the_last_mark_is_the_headless_run() {
         assert_eq!(after_mark("boot\n=== headless\nserving\n"), "\nserving\n");
         assert_eq!(after_mark("no mark"), "no mark");
-    }
-
-    #[test]
-    fn a_missing_or_empty_folder_holds_nothing() {
-        let d = crate::oslayer::mkdtemp("e2e-unit-nothing-").unwrap();
-        assert!(nothing_in(&d.join("absent")) && nothing_in(&d));
-        std::fs::write(d.join("f"), "x").unwrap();
-        assert!(!nothing_in(&d));
-        let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]

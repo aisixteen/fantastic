@@ -186,8 +186,8 @@ impl SetupBundle {
                 )
                 .await;
             }
-            // The page's call carries the value unmarked (the page kernel has no
-            // secret marks yet): its rows hold it. The onward `set` is marked.
+            // The page's call carries the value unmarked (the page has no secret
+            // marks): its rows hold it. The onward `set` is marked.
             Call::StoreKey(a) => {
                 crate::kern::keys::store(
                     host,

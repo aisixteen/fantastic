@@ -179,6 +179,26 @@ impl OnceLockScheduleCache {
 /// The scheduler bundle.
 pub struct SchedulerBundle;
 
+/// The agent's renderer (an ES module, `export function mount(ctx)`): the jobs, their next
+/// run and last result; it re-reads on a run and on every change (`ctx.agent.on`).
+const RENDERER: &str = include_str!("scheduler_renderer.js");
+
+/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
+pub const WEB_TYPES: [&str; 2] = ["list", "history"];
+
+/// A renderer's `web_call` as the scheduler's own verb ([`WEB_TYPES`]), parsed and checked
+/// as any call to it is; any other type is refused (`unknown_web`).
+fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
+    use fantastic_kernel::verbs::Parse;
+    let ty = w.payload.r#type;
+    if !WEB_TYPES.contains(&ty.as_str()) {
+        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
+    }
+    let mut args = w.payload.rest;
+    args.insert("type".to_string(), Value::String(ty));
+    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
+}
+
 #[async_trait]
 impl Handler for SchedulerBundle {
     type Call = verbs::Call;
@@ -203,6 +223,11 @@ impl Handler for SchedulerBundle {
         &record::RECORD
     }
 
+    /// The jobs drawn (`scheduler_renderer.js`).
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -213,8 +238,14 @@ impl Handler for SchedulerBundle {
         // a verb.
         // WHAT CHANGED, PUBLISHED on the scheduler's own inbox (as `schedule_fired` is, per
         // run): a schedule made (`scheduled`), removed (`unscheduled`), paused or resumed
-        // (`paused` / `resumed`) — its views re-read `list` on these, never on a call's copy
+        // (`paused` / `resumed`) — its renderer re-reads `list` on these, never on a call's copy
         let (reply, changed) = match call {
+            // THE WEB SIDE: each type the renderer asks is the verb it names, its other
+            // fields that verb's arguments, answered by that verb's own handler
+            verbs::Call::WebCall(w) => match web_own(agent_id, w) {
+                Ok(own) => return self.handle(agent_id, own, kernel).await,
+                Err(refused) => (refused, None),
+            },
             verbs::Call::Reflect(_) => (reflect_reply(agent_id, kernel), None),
             verbs::Call::Boot(_) => (boot_reply(agent_id, kernel).await, None),
             verbs::Call::Shutdown(_) => (Value::Null, None),

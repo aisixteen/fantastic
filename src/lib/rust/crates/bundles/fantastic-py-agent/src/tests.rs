@@ -1,7 +1,8 @@
-//! py_agent + folder bundles — python `py_agent/tests/test_py_agent.py`, case for
-//! case: real programs (python, speaking the canonical reference helper).
+//! py_agent — python `py_agent/tests/test_py_agent.py`: real programs (python,
+//! speaking the canonical reference helper), each run by an agent created directly.
 
 use super::*;
+use fantastic_kernel::bundle::Bundle;
 use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Agent, Item};
 use std::time::Duration;
@@ -34,25 +35,42 @@ def slow(p):
 fa.serve({"echo": echo, "die": die, "slow": slow, "chatty": chatty})
 "#;
 
-const NONE: &str = "{type: object, properties: {}, additionalProperties: false}";
+fn none() -> Value {
+    json!({"type": "object", "properties": {}, "additionalProperties": false})
+}
 
-const VERBS: &str = "  echo: {doc: 'Echoes the text. Returns {echo, pid}.', schema: {type: object, properties: {text: {type: string}}, required: [text], additionalProperties: false}}\n  die: {doc: 'The program exits.', schema: {type: object, properties: {}, additionalProperties: false}}\n  slow: {doc: 'Sleeps 30 s.', schema: {type: object, properties: {}, additionalProperties: false}}\n  chatty: {doc: 'Writes 300 kB to stdout.', schema: {type: object, properties: {}, additionalProperties: false}}\n";
+fn verb(doc: &str, schema: Value) -> Value {
+    json!({"doc": doc, "schema": schema})
+}
 
-/// Write `bundles/<name>/` with the helper, `program` and a bundle.yaml.
-fn bundle(tmp: &TempDir, name: &str, program: &str, verbs: &str) -> PathBuf {
-    let folder = tmp.path().join(".fantastic").join("bundles").join(name);
+/// The program's four verbs, as an agent's record declares them.
+fn verbs() -> Value {
+    json!({
+        "echo": verb("Echoes the text. Returns {echo, pid}.", json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false})),
+        "die": verb("The program exits.", none()),
+        "slow": verb("Sleeps 30 s.", none()),
+        "chatty": verb("Writes 300 kB to stdout.", none()),
+    })
+}
+
+/// Write the program's folder `<tmp>/<name>/` with the helper and `program`.
+fn folder_of(tmp: &TempDir, name: &str, program: &str) -> PathBuf {
+    let folder = tmp.path().join(name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("fantastic_agent.py"), HELPER).unwrap();
     std::fs::write(folder.join("agent.py"), program).unwrap();
-    std::fs::write(
-        folder.join("bundle.yaml"),
-        format!(
-            "base: py_agent\nsentence: The {name} agent.\ncommand: [python3, agent.py]\n\
-             record: {{inherit_env: [PATH]}}\nverbs:\n{verbs}"
-        ),
-    )
-    .unwrap();
     folder
+}
+
+/// The record fields that make an agent run `agent.py` in `folder`.
+fn fields(folder: &Path, verbs: Value) -> Value {
+    json!({
+        "command": "python3",
+        "args": ["agent.py"],
+        "folder": folder.to_string_lossy(),
+        "verbs": verbs,
+        "inherit_env": ["PATH"],
+    })
 }
 
 fn kernel_for(tmp: &TempDir) -> Arc<Kernel> {
@@ -72,10 +90,6 @@ fn kernel_for(tmp: &TempDir) -> Arc<Kernel> {
     kernel
 }
 
-fn load(kernel: &Arc<Kernel>, tmp: &TempDir) {
-    fantastic_core::folders::load_bundles(kernel, &tmp.path().join(".fantastic"));
-}
-
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
     fantastic_kernel::test_support::send_settled(kernel, vec![
             Item::new(AgentId::from(target), payload).with_timeout(20.0)
@@ -85,13 +99,16 @@ async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .result
 }
 
-async fn create(kernel: &Arc<Kernel>, hm: &str, id: &str) -> Value {
-    call(
-        kernel,
-        "kernel_state",
-        json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": hm, "id": id}),
-    )
-    .await
+async fn create(kernel: &Arc<Kernel>, id: &str, fields: Value) -> Value {
+    let mut payload = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "id": id});
+    payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    call(kernel, "kernel_state", payload).await
+}
+
+/// An agent running `program` from its own folder, with `verbs`.
+async fn spawn(kernel: &Arc<Kernel>, tmp: &TempDir, id: &str, program: &str, verbs: Value) -> Value {
+    let folder = folder_of(tmp, id, program);
+    create(kernel, id, fields(&folder, verbs)).await
 }
 
 async fn delete(kernel: &Arc<Kernel>, id: &str) {
@@ -119,12 +136,10 @@ async fn gone(pid: i64) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_instance_runs_its_program_and_answers_the_bundles_verbs() {
+async fn an_agent_runs_its_program_and_answers_the_records_verbs() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_echoer", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    let r = create(&kernel, "rs_echoer", "rs_e1").await;
+    let r = spawn(&kernel, &tmp, "rs_e1", ECHO, verbs()).await;
     assert_eq!(r["id"], "rs_e1", "{r}");
     let watcher = AgentId::from("_t_watch");
     let mut rx = kernel.ensure_inbox(&watcher);
@@ -152,21 +167,16 @@ async fn an_instance_runs_its_program_and_answers_the_bundles_verbs() {
         "the program's emit must reach the instance's watchers"
     );
     let rf = call(&kernel, "rs_e1", json!({"type": "reflect"})).await;
-    assert_eq!(rf["base"], "py_agent", "{rf}");
     assert_eq!(rf["program"], "running", "{rf}");
     assert!(rf["security"].as_str().unwrap().contains("OS rights"));
     delete(&kernel, "rs_e1").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn docs_and_the_catalog_read_bundle_yaml() {
+async fn the_records_verbs_are_the_agents_dynamic_verbs() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_documented", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    // the program's verbs are the instance's dynamic verbs: the verb docs of the
-    // AGENT's reflect render them beside the declared `boot` and `shutdown`
-    create(&kernel, "rs_documented", "rs_d1").await;
+    spawn(&kernel, &tmp, "rs_d1", ECHO, verbs()).await;
     let d = call(&kernel, "rs_d1", json!({"type": "reflect", "tier": "oneliners"})).await;
     let echo = d["verbs"]["echo"].as_str().unwrap_or_default();
     assert!(echo.contains("Echoes the text"), "{d}");
@@ -175,38 +185,15 @@ async fn docs_and_the_catalog_read_bundle_yaml() {
         assert!(d["verbs"].get(verb).is_some(), "{verb}: {d}");
     }
     delete(&kernel, "rs_d1").await;
-    let r = call(
-        &kernel,
-        "kernel",
-        json!({"type": "reflect", "tree": "none", "bundles": "all"}),
-    )
-    .await;
-    let row = r["bundles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|b| b["name"] == "rs_documented")
-        .cloned()
-        .unwrap();
-    assert_eq!(row["base"], "py_agent", "{row}");
-    assert_eq!(row["handler_module"], "rs_documented");
-    assert_eq!(row["sentence"], "The rs_documented agent.");
-    assert_eq!(row["folder"], ".fantastic/bundles/rs_documented");
-    assert!(row.get("error").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_program_that_serves_other_verbs_than_declared_stops_saying_so() {
     let tmp = TempDir::new().unwrap();
-    bundle(
-        &tmp,
-        "rs_liar",
-        ECHO,
-        &format!("{VERBS}  extra: {{doc: 'Extra.', schema: {NONE}}}\n"),
-    );
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_liar", "rs_l1").await;
+    let mut v = verbs();
+    v["extra"] = verb("Extra.", none());
+    spawn(&kernel, &tmp, "rs_l1", ECHO, v).await;
     let out = call(&kernel, "rs_l1", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(out["reason"], "transport_closed", "{out}");
     assert!(
@@ -222,10 +209,8 @@ async fn a_program_that_serves_other_verbs_than_declared_stops_saying_so() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_exit_settles_the_call_and_nothing_respawns() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_mortal", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_mortal", "rs_m1").await;
+    spawn(&kernel, &tmp, "rs_m1", ECHO, verbs()).await;
     let out = call(&kernel, "rs_m1", json!({"type": "die"})).await;
     assert_eq!(out["reason"], "transport_closed", "{out}");
     assert!(
@@ -243,7 +228,7 @@ async fn an_exit_settles_the_call_and_nothing_respawns() {
     let again = call(&kernel, "rs_m1", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(again["reason"], "transport_closed");
     assert!(
-        again["hint"].as_str().unwrap().contains("reload_bundle"),
+        again["hint"].as_str().unwrap().contains("nothing respawns"),
         "{again}"
     );
     delete(&kernel, "rs_m1").await;
@@ -253,10 +238,8 @@ async fn an_exit_settles_the_call_and_nothing_respawns() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn shutdown_without_a_reason_stops_the_program() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_noreason", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_noreason", "rs_n1").await;
+    spawn(&kernel, &tmp, "rs_n1", ECHO, verbs()).await;
     let first = call(&kernel, "rs_n1", json!({"type": "echo", "text": "a"})).await;
     assert_eq!(first["echo"], "a", "{first}");
     let a = kernel.resolve_target("rs_n1")
@@ -269,85 +252,10 @@ async fn shutdown_without_a_reason_stops_the_program() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn reload_restarts_the_instance_and_answers_the_inflight_call() {
-    let tmp = TempDir::new().unwrap();
-    let folder = bundle(&tmp, "rs_reloaded", ECHO, VERBS);
-    let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_reloaded", "rs_r1").await;
-    let first = call(&kernel, "rs_r1", json!({"type": "echo", "text": "a"})).await;
-    let k = Arc::clone(&kernel);
-    let pending = tokio::spawn(async move { call(&k, "rs_r1", json!({"type": "slow"})).await });
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    std::fs::write(
-        folder.join("agent.py"),
-        ECHO.replace(
-            r#""echo": p.get("text")"#,
-            r#""echo": "v2:" + p.get("text")"#,
-        ),
-    )
-    .unwrap();
-    // what the root's `reload_bundle` does: re-load, then shutdown + boot each instance
-    assert!(fantastic_core::folders::load_bundle(
-        &kernel,
-        &tmp.path().join(".fantastic"),
-        "rs_reloaded"
-    )
-    .is_none());
-    let a = kernel.resolve_target("rs_r1")
-        .unwrap();
-    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown", "reason": "reloaded"}))
-        .await;
-    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "boot"})).await;
-    let late = pending.await.unwrap();
-    assert_eq!(late["reason"], "transport_closed", "{late}");
-    assert!(
-        late["error"].as_str().unwrap().contains("reloaded"),
-        "{late}"
-    );
-    let second = call(&kernel, "rs_r1", json!({"type": "echo", "text": "a"})).await;
-    assert_eq!(second["echo"], "v2:a", "{second}");
-    assert_ne!(second["pid"], first["pid"]);
-    delete(&kernel, "rs_r1").await;
-}
-
-/// python `test_a_failed_reload_keeps_the_previous_load_running`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_failed_reload_keeps_the_previous_load_running() {
-    let tmp = TempDir::new().unwrap();
-    let folder = bundle(&tmp, "rs_kept", ECHO, VERBS);
-    let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_kept", "rs_kp1").await;
-    let first = call(&kernel, "rs_kp1", json!({"type": "echo", "text": "a"})).await;
-    std::fs::write(folder.join("bundle.yaml"), "base: py_agent\n").unwrap(); // sentence gone
-    let err =
-        fantastic_core::folders::load_bundle(&kernel, &tmp.path().join(".fantastic"), "rs_kept")
-            .expect("refused");
-    assert!(err.contains("sentence"), "{err}");
-    // the live instance runs the previous load, untouched; the catalog keeps it too
-    let again = call(&kernel, "rs_kp1", json!({"type": "echo", "text": "b"})).await;
-    assert_eq!(again, json!({"echo": "b", "pid": first["pid"]}));
-    let row = kernel
-        .bundles
-        .folder_rows()
-        .into_iter()
-        .find(|r| r["name"] == "rs_kept")
-        .unwrap();
-    assert_eq!(row["base"], "py_agent", "{row}");
-    assert!(row.get("error").is_none(), "{row}");
-    // and delete still reaches the program
-    delete(&kernel, "rs_kp1").await;
-    assert!(gone(first["pid"].as_i64().unwrap()).await);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delete_kills_the_program() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_killed", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_killed", "rs_k1").await;
+    spawn(&kernel, &tmp, "rs_k1", ECHO, verbs()).await;
     let pid = call(&kernel, "rs_k1", json!({"type": "echo", "text": "x"})).await["pid"]
         .as_i64()
         .unwrap();
@@ -358,10 +266,8 @@ async fn delete_kills_the_program() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_the_programs_task_kills_the_program() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_cancelled", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_cancelled", "rs_c1").await;
+    spawn(&kernel, &tmp, "rs_c1", ECHO, verbs()).await;
     let pid = call(&kernel, "rs_c1", json!({"type": "echo", "text": "x"})).await["pid"]
         .as_i64()
         .unwrap();
@@ -389,108 +295,70 @@ async fn cancelling_the_programs_task_kills_the_program() {
     delete(&kernel, "rs_c1").await;
 }
 
+/// A create whose program settings do not hold is refused, naming the field.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_folder_that_cannot_load_is_listed_with_its_error() {
+async fn a_record_with_unusable_program_settings_is_refused() {
     let tmp = TempDir::new().unwrap();
-    let cases = [
-        ("nobase", "sentence: x\n", "base: required"),
-        (
-            "badbase",
-            "base: no_such_agent\nsentence: x\n",
-            "known: py_agent",
-        ),
-        (
-            "nocmd",
-            "base: py_agent\nsentence: x\nverbs: {a: 'b'}\n",
-            "command: required",
-        ),
-        (
-            "noverbs",
-            "base: py_agent\nsentence: x\ncommand: [python3, a.py]\n",
-            "verbs: required",
-        ),
-        (
-            "py_agent",
-            "base: py_agent\nsentence: x\n",
-            "built-in bundle",
-        ),
-    ];
-    for (name, yaml, _) in cases {
-        let folder = tmp.path().join(".fantastic").join("bundles").join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("bundle.yaml"), yaml).unwrap();
-    }
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    let r = call(
-        &kernel,
-        "kernel",
-        json!({"type": "reflect", "tree": "none", "bundles": "all"}),
-    )
-    .await;
-    for (name, _, fragment) in cases {
-        let row = r["bundles"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|b| b["name"] == name && b.get("folder").is_some())
-            .cloned()
-            .unwrap_or_else(|| panic!("no row for {name}: {r}"));
-        assert!(
-            row["error"].as_str().unwrap().contains(fragment),
-            "{name}: {row}"
-        );
+    let folder = folder_of(&tmp, "rs_bad", ECHO);
+    let good = fields(&folder, verbs());
+    let cases = [
+        ("command", "command: required"),
+        ("folder", "folder: required"),
+        ("verbs", "verbs: required"),
+    ];
+    for (drop, fragment) in cases {
+        let mut f = good.clone();
+        f.as_object_mut().unwrap().remove(drop);
+        let r = create(&kernel, "rs_b1", f).await;
+        assert_eq!(r["reason"], "invalid_meta", "{drop}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(fragment), "{drop}: {r}");
     }
+    let mut f = good.clone();
+    f["verbs"] = json!({});
+    let r = create(&kernel, "rs_b1", f).await;
+    assert!(r["error"].as_str().unwrap().contains("verbs: required"), "{r}");
+    // a verb the kernel answers (web_call, reflect…) cannot be the program's
+    let mut f = good.clone();
+    f["verbs"] = json!({"web_call": verb("d", json!({"type": "object"}))});
+    let r = create(&kernel, "rs_b1", f).await;
+    assert!(
+        r["error"].as_str().unwrap().contains("web_call")
+            && r["error"].as_str().unwrap().contains("answered by the kernel"),
+        "{r}"
+    );
 }
 
+/// An agent whose record names a renderer may declare no verbs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn py_agent_itself_is_a_base_not_an_agent() {
+async fn a_renderer_agent_may_declare_no_verbs() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
-    let r = create(&kernel, HANDLER_MODULE, "rs_p0").await;
-    assert_eq!(r["reason"], "invalid_meta", "{r}");
-    assert!(r["error"].as_str().unwrap().contains("is a base"), "{r}");
+    let folder = folder_of(&tmp, "rs_pane", ECHO);
+    let mut f = fields(&folder, json!({}));
+    f["renderer"] = json!("renderer.js");
+    let r = create(&kernel, "rs_pn1", f).await;
+    assert_eq!(r["id"], "rs_pn1", "{r}");
+    delete(&kernel, "rs_pn1").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chatty_program_does_not_block_on_its_own_output() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_chatty", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_chatty", "rs_ch1").await;
+    spawn(&kernel, &tmp, "rs_ch1", ECHO, verbs()).await;
     let out = call(&kernel, "rs_ch1", json!({"type": "chatty"})).await;
     assert_eq!(out, json!({"chatted": true}), "{out}");
     delete(&kernel, "rs_ch1").await;
 }
 
-/// A `bundles/<name>` that links OUTSIDE the running dir is refused by the clamp,
-/// never loaded (python reads through `fs`).
-#[tokio::test]
-async fn a_bundle_folder_linking_outside_is_refused() {
-    let tmp = TempDir::new().unwrap();
-    let outside = TempDir::new().unwrap();
-    let real = bundle(&tmp, "rs_escape_src", ECHO, VERBS);
-    let away = outside.path().join("rs_escape");
-    std::fs::rename(&real, &away).unwrap();
-    symlink(&away, tmp.path().join(".fantastic/bundles/rs_escape")).unwrap();
-    let kernel = kernel_for(&tmp);
-    let err =
-        fantastic_core::folders::load_bundle(&kernel, &tmp.path().join(".fantastic"), "rs_escape")
-            .expect("refused");
-    assert!(err.contains("escapes root"), "{err}");
-    assert!(kernel.bundles.get("rs_escape").is_none());
-}
-
-/// A call the program does not serve is refused by the instance's own entry, naming
-/// what it answers; the base answers no program verb.
+/// A call the program does not serve is refused by the agent's own entry, naming
+/// what it answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unknown_verb_is_refused_by_the_entry_and_the_base_has_none() {
+async fn an_unknown_verb_is_refused_by_the_entry() {
     let tmp = TempDir::new().unwrap();
-    bundle(&tmp, "rs_strict", ECHO, VERBS);
     let kernel = kernel_for(&tmp);
-    load(&kernel, &tmp);
-    create(&kernel, "rs_strict", "rs_s1").await;
+    spawn(&kernel, &tmp, "rs_s1", ECHO, verbs()).await;
     let out = call(&kernel, "rs_s1", json!({"type": "frob"})).await;
     assert_eq!(out["reason"], "unhandled", "{out}");
     assert_eq!(out["verb"], "frob", "{out}");
@@ -504,8 +372,166 @@ async fn an_unknown_verb_is_refused_by_the_entry_and_the_base_has_none() {
     let out = call(&kernel, "rs_s1", json!({"type": "shutdown", "reason": 5})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
     assert_eq!(out["arg"], "reason", "{out}");
-    // the base declares the two verbs every folder bundle answers
-    let base = PyAgentBundle;
-    assert_eq!(Handler::verbs(&base).len(), 2);
+    assert_eq!(Handler::verbs(&PyAgentBundle).len(), 3);
     delete(&kernel, "rs_s1").await;
+}
+
+// ─── the web side: web_call and the renderer ────────────────────────
+
+/// A program with a web side: `ping` answers the renderer's payload back.
+const WEB: &str = r#"import fantastic_agent as fa
+
+def echo(p):
+    return {"echo": p.get("text")}
+
+def ping(p):
+    fa.emit({"type": "pinged", "n": p.get("n")})
+    return {"web": p}
+
+fa.serve({"echo": echo}, web={"ping": ping})
+"#;
+
+fn echo_only() -> Value {
+    json!({"echo": verb("Echoes the text. Returns {echo}.", json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false}))})
+}
+
+/// The renderer's `agent.call(payload)` reaches the program as `web_call` and is
+/// answered by its web handler; the verb of the same call shape is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn web_call_reaches_the_program_as_web_call() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_w1", WEB, echo_only()).await;
+    let out = call(
+        &kernel,
+        "rs_w1",
+        json!({"type": "web_call", "payload": {"type": "ping", "n": 7}}),
+    )
+    .await;
+    assert_eq!(out, json!({"web": {"type": "ping", "n": 7}}), "{out}");
+    let echo = call(&kernel, "rs_w1", json!({"type": "echo", "text": "a"})).await;
+    assert_eq!(echo, json!({"echo": "a"}), "{echo}");
+    // the declared shape: a payload with no `type` never reaches the program
+    let bad = call(&kernel, "rs_w1", json!({"type": "web_call", "payload": {"n": 1}})).await;
+    assert!(bad.get("error").is_some(), "{bad}");
+    delete(&kernel, "rs_w1").await;
+}
+
+/// The helper's own refusals: a web type with no handler, and a program that
+/// serves no web side at all, answer `unhandled`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_web_type_answers_unhandled() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    spawn(&kernel, &tmp, "rs_wt1", WEB, echo_only()).await;
+    let out = call(
+        &kernel,
+        "rs_wt1",
+        json!({"type": "web_call", "payload": {"type": "nope"}}),
+    )
+    .await;
+    assert_eq!(
+        out,
+        json!({"error": "no web handler 'nope'", "reason": "unhandled"}),
+        "{out}"
+    );
+    spawn(&kernel, &tmp, "rs_wl1", ECHO, verbs()).await;
+    let out = call(
+        &kernel,
+        "rs_wl1",
+        json!({"type": "web_call", "payload": {"type": "ping"}}),
+    )
+    .await;
+    assert_eq!(
+        out,
+        json!({"error": "no web handler 'ping'", "reason": "unhandled"}),
+        "{out}"
+    );
+    delete(&kernel, "rs_wt1").await;
+    delete(&kernel, "rs_wl1").await;
+}
+
+fn rec(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap()
+}
+
+/// A record naming `folder` (holding a written `renderer.js`) and a renderer.
+fn drawn(tmp: &TempDir, name: &str, renderer: Value) -> (PathBuf, Map<String, Value>) {
+    let folder = folder_of(tmp, name, WEB);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    let record = rec(json!({"folder": folder.to_string_lossy(), "renderer": renderer}));
+    (folder, record)
+}
+
+#[test]
+fn renderer_reads_the_file_the_record_names() {
+    let tmp = TempDir::new().unwrap();
+    let (folder, record) = drawn(&tmp, "rs_rend", json!("renderer.js"));
+    assert_eq!(
+        Handler::renderer(&PyAgentBundle, &record).as_deref(),
+        Some("export function mount(ctx) {}\n")
+    );
+    std::fs::create_dir_all(folder.join("web")).unwrap();
+    std::fs::write(folder.join("web/r.js"), "export const mount = () => {};\n").unwrap();
+    let mut other = record.clone();
+    other.insert("renderer".into(), json!("./web/r.js"));
+    assert_eq!(
+        Handler::renderer(&PyAgentBundle, &other).as_deref(),
+        Some("export const mount = () => {};\n")
+    );
+}
+
+/// An agent's record names the renderer: the registered bundle reads it from the
+/// agent's own record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_draws_the_renderer_its_record_names() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_dr1", WEB);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    let mut f = fields(&folder, echo_only());
+    f["renderer"] = json!("renderer.js");
+    create(&kernel, "rs_dr1", f).await;
+    let record = kernel.resolve_target("rs_dr1").unwrap().record().meta;
+    assert_eq!(record["renderer"], "renderer.js", "{record:?}");
+    let source = kernel.bundles.get(HANDLER_MODULE).unwrap().renderer(&record);
+    assert_eq!(source.as_deref(), Some("export function mount(ctx) {}\n"));
+    delete(&kernel, "rs_dr1").await;
+}
+
+#[test]
+fn renderer_refuses_a_path_outside_the_folder() {
+    let tmp = TempDir::new().unwrap();
+    let (folder, record) = drawn(&tmp, "rs_rout", json!("renderer.js"));
+    let outside = tmp.path().join("secret.js");
+    std::fs::write(&outside, "export function mount() {}\n").unwrap();
+    let abs = outside.to_string_lossy().to_string();
+    for p in ["../secret.js", "web/../../secret.js", abs.as_str(), ""] {
+        let mut r = record.clone();
+        r.insert("renderer".into(), json!(p));
+        assert!(
+            Handler::renderer(&PyAgentBundle, &r).is_none(),
+            "{p} must not be read"
+        );
+    }
+    // a link inside the folder that points out of it
+    symlink(&outside, folder.join("out.js")).unwrap();
+    let mut r = record.clone();
+    r.insert("renderer".into(), json!("out.js"));
+    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
+}
+
+#[test]
+fn no_renderer_field_is_name_only() {
+    let tmp = TempDir::new().unwrap();
+    let (_, record) = drawn(&tmp, "rs_rnone", json!("renderer.js"));
+    let mut r = record.clone();
+    r.remove("renderer");
+    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
+    r.insert("renderer".into(), json!(5));
+    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
+    r.insert("renderer".into(), json!("gone.js"));
+    assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
+    // no folder, no renderer
+    assert!(Handler::renderer(&PyAgentBundle, &rec(json!({"renderer": "renderer.js"}))).is_none());
 }

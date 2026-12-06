@@ -2378,7 +2378,7 @@ fn dispatch(
             }
             // The kernel is the agent of its own verbs: `handle_kernel_verb` parses
             // the call through the shared entry and replies with its refusal.
-            return handle_kernel_verb(&kernel, &target, &payload)
+            return handle_kernel_verb(&kernel, &payload)
                 .await
                 .map(|v| (v, None));
         }

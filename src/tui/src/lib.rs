@@ -36,7 +36,6 @@ mod atomic;
 mod boot;
 mod env;
 mod ev;
-mod import;
 mod kern;
 mod keys;
 mod local;
@@ -72,16 +71,6 @@ use anyhow::Result;
 /// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
 pub use fantastic_kernel;
 pub use fantastic_kernel::BundleRegistry;
-/// The base's one view relay (plain JS, an ES module): a page serves it and loads it to mount views.
-pub use fantastic_canvas_page::VIEW_RELAY_JS;
-/// The html views' skins `(name, token block)` for a product page: light, dark (#698). A page passes one to every view it mounts.
-pub use fantastic_canvas_page::VIEW_SKINS;
-/// THE NODE HARNESS FOR AN HTML VIEW'S WHOLE SCRIPT (`run`, `clocksReadNothing`,
-/// `ownCopiesReadNothing`; a TypeScript ES module node runs as it is): the path of the file
-/// under this crate's manifest directory. A product's view tests import it from the checkout
-/// Cargo pins for this crate — the `fantastic-tui` package's `manifest_path` in `cargo
-/// metadata` — never a copy.
-pub const VIEW_HARNESS: &str = "web/canvas/tests/view_harness.ts";
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
 /// tree (the `user` record and its children) when `.fantastic` is absent and
 /// returns `Ok(true)`; a no-op returning `Ok(false)` once it exists.
@@ -161,7 +150,7 @@ pub fn state_dir_of(args: &[String]) -> Result<std::path::PathBuf, String> {
 
 /// THE LAUNCHER'S PREDICATE. True when `main_with(args, …)` would boot a kernel
 /// in the current directory: the UI (on a terminal), `--headless`, `canvas`, and
-/// an `mcp` with no flag but `--statedir` and `--workdir`. False for the one-shot commands (`send`, `import`,
+/// an `mcp` with no flag but `--statedir` and `--workdir`. False for the one-shot commands (`send`,
 /// `__ctrl_break`), for the readme printed when there is no
 /// terminal and no argument, and for a refused command line (a parse error,
 /// `mcp` with another argument, the UI with no terminal). A launcher calls it before
@@ -180,7 +169,7 @@ fn kernel_mode(args: &[String], stdout_is_terminal: bool, has_tty: &dyn Fn() -> 
     }
     match args.first().map(String::as_str) {
         Some("mcp") => return mcp::flags(&args[1..]).is_ok(),
-        Some("send" | "import" | "__ctrl_break") => return false,
+        Some("send" | "__ctrl_break") => return false,
         _ => {}
     }
     match recipe::parse(args) {
@@ -211,9 +200,6 @@ pub fn main_with(args: Vec<String>, extras: &[Extra], readme_sections: &[&str]) 
     }
     if args.first().map(String::as_str) == Some("send") {
         send::main(&args[1..])
-    }
-    if args.first().map(String::as_str) == Some("import") {
-        import::main(&args[1..])
     }
     // THE STOP HELPER (Windows): a hidden mode the home kernel runs to stop a
     // canvas in another console.

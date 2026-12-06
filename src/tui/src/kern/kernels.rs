@@ -1,9 +1,9 @@
 //! THE KERNEL LIST's agent (`kernels`, #871): this kernel first, then each kernel connected to it
 //! (the kernel's peers, `<guid>|<agent>` addressable) — one of the sidebar's two children
-//! (`kernels` | `agents`), drawn on the web by the html view its `reflect` returns (compiled in,
+//! (`kernels` | `agents`), drawn on the web by its renderer (`kernels_renderer.js`, compiled in,
 //! no record field) and in the TUI by the renderer for its `handler_module` (`ui/kernels.rs`).
 //! THE AGENT IS THE MODEL: its `reflect` carries the list; from its `boot` it publishes
-//! `tree_changed` on its own inbox when a kernel came or went ([`follow`]), and its views read
+//! `tree_changed` on its own inbox when a kernel came or went ([`follow`]), and its renderer reads
 //! the list again on it. Seeded under `sidebar` by `blueprint.yaml`.
 //!
 //! A page tab says `hello` with its identity's guid like a kernel does (its in-tab kernel answers
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "kernels.tools";
@@ -26,14 +26,10 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The kernel list: this kernel first, then each kernel connected to it ({guid, via}), as `kernels` in its reflect and the html view its `reflect` returns. It follows the kernel and publishes tree_changed on its own inbox when a kernel came or went.";
+const MAN: &str = "The kernel list: this kernel first, then each kernel connected to it ({guid, via}), as `kernels` in its reflect, drawn by its renderer. It follows the kernel and publishes tree_changed on its own inbox when a kernel came or went.";
 
-const VIEW: &str = include_str!("kernels_view.html");
-
-/// What the view calls: its OWN agent, its `reflect` (the list) and its events (`watch`).
-fn calls(id: &str) -> Value {
-    json!({ id: ["reflect", "watch"] })
-}
+/// THE RENDERER: the ES module the page mounts in the kernel list's frame.
+const RENDERER: &str = include_str!("kernels_renderer.js");
 
 /// The list: this kernel `{guid, name, here: true}` (its root's guid and name), then each
 /// connected kernel `{guid, via}` — one row per live route, as the root reflect's `peers`.
@@ -74,6 +70,11 @@ impl Handler for KernelsBundle {
         &record::RECORD
     }
 
+    /// Drawn by its renderer, compiled in.
+    fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -92,7 +93,6 @@ impl Handler for KernelsBundle {
                     "handler_module": HANDLER_MODULE,
                     "sentence": MAN,
                     "kernels": rows(kernel),
-                    "view": {"kind": "html", "bytes": VIEW.replace("{{agent}}", id), "calls": calls(id)},
                 })))
             }
         }
@@ -146,14 +146,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reflect_lists_this_kernel_first_and_carries_its_view_and_exactly_its_calls() {
+    async fn reflect_lists_this_kernel_first_and_carries_no_view() {
         let (_kernel, host) = world();
         let r = crate::kern::cps::op(&host, "kernels", json!({"type": "reflect"})).await.result;
         assert_eq!(r["kernels"], json!([{"guid": "g-here", "name": "demo", "here": true}]), "{r}");
-        assert_eq!(r["view"]["kind"], "html");
-        assert!(r["view"]["bytes"].as_str().is_some_and(|b| b.contains("fantastic.watch") && !b.contains("{{agent}}")), "the body is there");
-        assert_eq!(r["view"]["calls"], json!({"kernels": ["reflect", "watch"]}));
+        assert!(r.get("view").is_none(), "the kernel list is drawn by its renderer: {r}");
         assert_eq!(r["sentence"], MAN);
+    }
+
+    /// The kernel list's renderer: an ES module the page mounts, reading its agent's list.
+    #[test]
+    fn renderer_is_declared() {
+        let source = Handler::renderer(&KernelsBundle, &Map::new()).expect("the kernel list has a renderer");
+        assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
+        for kept in ["id=\"strip\"", "ctx.agent.reflect()", "ctx.agent.on", "ctx.bus.post", "select_kernel"] {
+            assert!(source.contains(kept), "the renderer keeps {kept}");
+        }
+        assert!(!source.contains("fantastic."), "no page global: only ctx");
+        assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
     }
 
     #[tokio::test]

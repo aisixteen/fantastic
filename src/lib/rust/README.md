@@ -47,16 +47,16 @@ no foreign-language bindings.
                          │
                          ▼ HTTP + WS frames (text + binary)
    ┌─────────────────────────────────────────────────────────────────────┐
-   │   BROWSER: the ts kernel LIBRARY (src/lib/ts), booted by an app    │
-   │  (the CLI's canvas). No view bundles here — the host serves the     │
-   │  app's page through a file agent and never names the frontend.    │
+   │   BROWSER: a thin client page (the CLI's canvas), one socket to     │
+   │  the host's web_ws leg. No kernel here — the host serves the        │
+   │  page through a file agent and never names the frontend.            │
    └─────────────────────────────────────────────────────────────────────┘
 ```
 
-Host kernels render no UI and ship no view bundles. The frontend is the
-weak-bound ts kernel LIBRARY (`src/lib/ts`), booted in the browser by an app
-(the CLI's canvas, `src/tui/web/canvas`) whose page is served generically via a
-`file` agent — the host never names it.
+Host kernels render no UI. The frontend is a thin client page (the CLI's
+canvas, `src/tui/web/canvas`) with no kernel of its own: it talks to the host
+over one socket, and its page is served generically via a `file` agent — the
+host never names it.
 
 THE KERNEL KEEPS NO CONVERSATION. Every message is a row in a MEMORY STORE agent
 (`fantastic-ram-store`: in RAM, gone with the process; `fantastic-sqlite-store`
@@ -213,7 +213,7 @@ Full-tier-only bundles (subprocess; excluded from the embedded slice):
 | crate                          | role |
 |--------------------------------|------|
 | `fantastic-exec-bridge`        | the process edge — a general-purpose command runner, bound by a regex allowlist (the callers' `can` lines decide who calls it); a terminal is a PTY job (flow control, UTF-8 incremental decode, image-paste); any caller the gate admits drives a job |
-| `fantastic-py-agent`           | the base a folder bundle (`bundles/<name>/bundle.yaml`, `base: py_agent`) extends — runs the folder's program per instance and reaches it only through its declared verbs |
+| `fantastic-py-agent`           | `py_agent.tools` — an agent whose own record (command, args, verbs, renderer, folder) names a program; it runs that program and reaches it only through the declared verbs |
 
 Internal / test crates:
 

@@ -2,12 +2,12 @@
 //!
 //! A `canvas_page` agent is a child of a `web` host.
 //! It serves the canvas app from the binary itself: `canvas.zip` (packed by
-//! `build.rs`, embedded byte-for-byte) plus a one-tag `index.html` that loads the
-//! zip's `bundle.min.js`, `home.html` (the same bundle, booting the Home) and
-//! `list.html` (the example client of the `home` protocol). The host's generic
-//! `GET /<id>/file/<path>` route pipes it, because this agent answers the SOURCE
-//! verb `read_stream` and declares it on its record (`verbs`). Read-only: there
-//! is nothing to write.
+//! `build.rs`, embedded byte-for-byte), whose `bundle.min.js[.map]` is the canvas
+//! page and whose `client.min.js[.map]` is the base thin client (one ESM a product
+//! page imports), plus a one-tag `index.html` that loads `bundle.min.js`. The
+//! host's generic `GET /<id>/file/<path>` route pipes them, because this agent
+//! answers the SOURCE verb `read_stream` and declares it on its record (`verbs`).
+//! Read-only: there is nothing to write.
 //!
 //! Its verbs are declared in [`verbs`] (`reflect` and `docs` render them); its record
 //! in [`record`].
@@ -47,30 +47,7 @@ pub static CANVAS_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/canvas.
 /// agent was given.
 pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title></head>\n<body><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
 
-/// The Home's mount page: the same bundle, told by `data-page="home"` to boot
-/// the Home (`src/tui/web/canvas/src/home.ts`) instead of the canvas.
-pub const HOME_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · home</title></head>\n<body data-page=\"home\"><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
-
-/// The example client of the `home` protocol (`src/tui/web/home/list.html`),
-/// served as `list.html`.
-pub const LIST_HTML: &str = include_str!("../../../web/home/list.html");
-
-/// THE ONE VIEW RELAY (`src/tui/web/page/view_relay.js`), served as `view_relay.js`: the
-/// plain-JS ES module any page of the web host loads to mount a view in a sandboxed iframe
-/// (the canvas bundle imports the same file). A product's page serves it from this const.
-pub const VIEW_RELAY_JS: &str = include_str!("../../../web/page/view_relay.js");
-
-/// THE SKINS OF AN HTML VIEW FOR A PRODUCT PAGE (#698), `(name, token block)`: light and dark. A
-/// view is see-through and declares no colour of its own; the page that mounts it passes the block
-/// of the skin it shows (`mountView({skin})`) and the new one on a change. Written from the skins'
-/// tokens by the canvas (`src/tui/web/canvas/scripts/view_skins.ts`, held to them by its tests).
-pub const VIEW_SKINS: [(&str, &str); 2] = [
-    ("light", include_str!("../../../web/page/view_skins/light.css")),
-    ("dark", include_str!("../../../web/page/view_skins/dark.css")),
-];
-
-/// Every served file, inflated once: the zip's entries plus `index.html`,
-/// `home.html`, `list.html` and `view_relay.js`.
+/// Every served file, inflated once: the zip's entries plus `index.html`.
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
     static FILES: OnceLock<BTreeMap<String, Vec<u8>>> = OnceLock::new();
     FILES.get_or_init(|| {
@@ -87,9 +64,6 @@ fn files() -> &'static BTreeMap<String, Vec<u8>> {
             out.insert(name, bytes);
         }
         out.insert("index.html".into(), INDEX_HTML.as_bytes().to_vec());
-        out.insert("home.html".into(), HOME_HTML.as_bytes().to_vec());
-        out.insert("list.html".into(), LIST_HTML.as_bytes().to_vec());
-        out.insert("view_relay.js".into(), VIEW_RELAY_JS.as_bytes().to_vec());
         out
     })
 }
@@ -192,43 +166,16 @@ mod tests {
     #[test]
     fn the_embedded_page_is_the_pack_and_its_index() {
         let f = files();
-        assert!(f.contains_key("bundle.min.js") && f.contains_key("index.html"));
+        let names: Vec<&str> = f.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            ["bundle.min.js", "bundle.min.js.map", "client.min.js", "client.min.js.map", "index.html"],
+            "the page, the base thin client, their maps and the mount page; nothing else"
+        );
         assert!(f["bundle.min.js"].len() > 500_000, "vendors are inlined");
-    }
-
-    #[test]
-    fn home_html_mounts_the_bundle_as_the_home_and_list_html_is_the_list_page() {
-        let f = files();
-        let home = String::from_utf8_lossy(&f["home.html"]);
-        assert!(home.contains("<body data-page=\"home\">"), "{home}");
-        assert!(home.contains("src=\"bundle.min.js\""), "{home}");
-        let list = String::from_utf8_lossy(&f["list.html"]);
-        assert_eq!(list, LIST_HTML);
-        assert!(list.contains("/home/ws"), "the list page watches home");
-        let (head, body) = read_stream(&rs("home.html", None, None));
-        assert_eq!(head["eof"], json!(true));
-        assert_eq!(body.unwrap(), HOME_HTML.as_bytes());
-        let (head, body) = read_stream(&rs("list.html", None, None));
-        assert_eq!(head["size"], json!(LIST_HTML.len()));
-        assert_eq!(body.unwrap(), LIST_HTML.as_bytes());
-    }
-
-    #[test]
-    fn the_view_skins_are_the_light_and_dark_token_blocks() {
-        let names: Vec<&str> = VIEW_SKINS.iter().map(|(n, _)| *n).collect();
-        assert_eq!(names, ["light", "dark"]);
-        for (name, css) in VIEW_SKINS {
-            assert!(css.starts_with(":root {\n") && css.contains("--fc-color-text-primary:"), "{name}");
-        }
-        assert!(VIEW_SKINS[0].1.contains("--fc-color-page-bg: rgb(237 237 237);"));
-    }
-
-    #[test]
-    fn view_relay_is_served_as_the_one_module_pages_load() {
-        let (head, body) = read_stream(&rs("view_relay.js", None, None));
-        assert_eq!(head["eof"], json!(true));
-        assert_eq!(body.unwrap(), VIEW_RELAY_JS.as_bytes());
-        assert!(VIEW_RELAY_JS.contains("export function mountView"));
+        let (head, body) = read_stream(&rs("client.min.js", None, None));
+        assert_eq!(head["eof"], json!(true), "{head}");
+        assert_eq!(body.unwrap(), f["client.min.js"]);
     }
 
     /// A kernel holding the agent `id` (its bundle is the one under test).

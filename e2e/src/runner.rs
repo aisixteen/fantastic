@@ -38,10 +38,9 @@ pub const LONG_LANES: usize = 2;
 /// The plugs the meter can front, and the variable each reads its endpoint from.
 pub const METERED_ENDPOINT: [(&str, &str); 2] = [("vllm", "VLLM_ENDPOINT"), ("anthropic", "ANTHROPIC_ENDPOINT")];
 /// The prebuilt binaries `E2E_ARTIFACTS` hands a run, and the variable each lands in.
-pub const PREBUILT_BINS: [(&str, &str); 4] = [
+pub const PREBUILT_BINS: [(&str, &str); 3] = [
     ("FANTASTIC_BIN", "fantastic"),
     ("FANTASTIC_TUI_RIG", "screenshot"),
-    ("FANTASTIC_HOME_HOST", "fantastic-home-host"),
     ("FANTASTIC_EMBEDDER", "embedder"),
 ];
 

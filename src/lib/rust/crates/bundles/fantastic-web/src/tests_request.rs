@@ -441,18 +441,26 @@ async fn reflect_carries_the_allowlist_the_ref_name_the_recent_rows_and_the_view
     assert_eq!(rows[0]["host"], json!(format!("127.0.0.1:{port}")));
     assert_eq!(rows[1]["status"], json!(200));
     assert!(!r.to_string().contains(KEY), "{r}");
-    assert_eq!(r["view"]["kind"], json!("html"));
-    assert_eq!(r["view"]["calls"], json!({"w_refl": ["reflect", "watch"]}));
-    let html = r["view"]["bytes"].as_str().unwrap();
-    assert!(
-        html.contains("var AGENT = \"w_refl\"") || html.contains("AGENT = \"w_refl\""),
-        "agent id filled"
-    );
-    assert!(!html.contains("{{agent}}"));
+}
+
+/// THE WEB SIDE: the host declares its renderer, which reads the host's plain
+/// `reflect` (`ctx.agent.reflect`); it asks no web method, so the host answers no
+/// `web_call`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_renderer_is_declared_and_reads_the_plain_reflect() {
+    let src = fantastic_kernel::bundle::Handler::renderer(&crate::WebBundle, &serde_json::Map::new())
+        .expect("a renderer");
+    assert!(src.contains("export function mount(ctx)"));
+    assert!(src.contains("ctx.agent.reflect()"), "{src}");
+    assert!(!src.contains("ctx.agent.call("), "{src}");
+    let port = server().await;
+    let k = world_named("w_web", &[base(port)], &format!("127.0.0.1:{port}")).await;
+    let r = op(&k, "w_web", json!({"type": "web_call", "payload": {"type": "reflect"}})).await.result;
+    assert_eq!(r["reason"], json!("unhandled"), "{r}");
 }
 
 /// THE AGENT PUBLISHES EACH REQUEST IT SERVES (`request_served` on its own inbox), the
-/// failed ones too: the view watching it re-reads `recent_requests` on the event.
+/// failed ones too: the renderer watching it re-reads `recent_requests` on the event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_request_served_is_published_on_the_agents_inbox() {
     let port = server().await;
@@ -473,20 +481,16 @@ async fn each_request_served_is_published_on_the_agents_inbox() {
     assert_eq!(got[1]["status"], Value::Null, "a request that failed is published too: {got:?}");
 }
 
-/// The view's pure parts, run in node when it is installed (they are plain JS).
+/// The renderer's pure parts, run in node when it is installed (they are plain JS).
 #[test]
 fn the_views_pure_parts() {
-    let html = include_str!("request_view.html");
-    let script = html
-        .split("<script>")
-        .nth(1)
-        .and_then(|s| s.split("// pure").nth(1))
-        .expect("pure section");
-    let pure = script.split("(function ()").next().expect("pure end");
+    let js = include_str!("request_renderer.js");
+    let script = js.split("// pure").nth(1).expect("pure section");
+    let pure = script.split("const CSS").next().expect("pure end");
     assert!(pure.contains("function isWrite") && pure.contains("function statusClass"));
     assert!(
-        !html.contains("innerHTML"),
-        "the view writes text nodes only"
+        !js.contains("innerHTML"),
+        "the renderer writes text nodes only"
     );
     let node = std::process::Command::new("node").arg("--version").output();
     if node.map(|o| o.status.success()).unwrap_or(false) {

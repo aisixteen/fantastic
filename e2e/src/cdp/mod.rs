@@ -12,5 +12,5 @@
 pub mod chrome;
 pub mod page;
 
-pub use chrome::{Chrome, DESKTOP_POINTER, MAC_CHROME};
+pub use chrome::{Chrome, DESKTOP_POINTER};
 pub use page::{attach, Page, Rect, EXPR_SHOWN, REPLY_S};

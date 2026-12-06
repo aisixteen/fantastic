@@ -1,0 +1,6 @@
+# the pinned packer and checker, built from source by scripts/esbuild_pack.sh and
+# scripts/tsgo.sh and sha-verified against the committed SHA256SUMS; not tracked.
+esbuild/*/esbuild
+esbuild/*/esbuild.exe
+tsgo/*/tsgo
+tsgo/*/tsgo.exe

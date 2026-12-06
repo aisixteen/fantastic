@@ -1,7 +1,3 @@
 fn main() {
-    tauri_build::try_build(
-        tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(&["pick_folders"])),
-    )
-    .expect("tauri build script");
+    tauri_build::build();
 }
