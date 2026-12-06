@@ -1,6 +1,6 @@
-//! The verbs a py_agent bundle declares (issue #642). `boot`, `shutdown` and
-//! `web_call` are the ones every folder bundle that extends the base answers; the
-//! program's own verbs are the bundle's dynamic verbs, read from its `bundle.yaml`.
+//! The verbs a py_agent declares (issue #642). `boot`, `shutdown` and `web_call`
+//! are the ones every py_agent answers; the program's own verbs are its dynamic
+//! verbs, read from the agent's record.
 //! `reflect` is declared once, in the kernel; so is `web_call`'s shape.
 
 use schemars::JsonSchema;
@@ -14,7 +14,7 @@ pub use fantastic_kernel::declared::web::WebCall;
 #[serde(deny_unknown_fields)]
 pub struct Boot {}
 
-/// Stop the instance's program and answer every call still in flight with the reason; a reload (`reload_bundle`) or the kernel's stop sends it.
+/// Stop the instance's program and answer every call still in flight with the reason; the kernel's stop sends it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Shutdown {

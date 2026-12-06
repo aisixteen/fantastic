@@ -4,7 +4,7 @@ name = "fantastic-py-agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "py_agent: the base a folder bundle with a program extends — the kernel runs the program, the program answers the bundle's verbs over the connector channel."
+description = "py_agent: a program run as an agent — the kernel runs the program, the program answers the verbs the agent's record names over the connector channel."
 
 [dependencies]
 fantastic-bundle = { path = "../../fantastic-bundle" }
@@ -18,6 +18,5 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
-fantastic-core = { path = "../fantastic-core" }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 tempfile = "3"

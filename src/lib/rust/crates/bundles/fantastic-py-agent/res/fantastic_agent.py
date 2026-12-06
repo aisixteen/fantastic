@@ -11,9 +11,8 @@ Copy this file next to the program in its bundle folder:
 
     fa.serve({"search": search})         # says hello with these verbs, then answers calls
 
-THE WEB SIDE: a bundle whose record names a `renderer` (an ES module in the bundle
-folder, `record: {renderer: renderer.js}` in bundle.yaml) is drawn by it in the
-page. The renderer's `ctx.agent.call(payload)` reaches the program as a `web_call`,
+THE WEB SIDE: an agent whose record names a `renderer` (an ES module in its
+`folder`, e.g. `renderer: renderer.js`) is drawn by it in the page. The renderer's `ctx.agent.call(payload)` reaches the program as a `web_call`,
 answered by `web[payload["type"]]`; `ctx.agent.on(fn)` sees every `fa.emit`.
 
     // renderer.js
