@@ -118,3 +118,17 @@ test("a_live_object_stays_in_page", async () => {
   assert.equal(got1[0], node, "handed over in the page by reference");
   assert.deepEqual(got2, [], "it cannot be cloned: no other tab gets it");
 });
+
+test("a listener is told whether the message came from another tab", async () => {
+  const { factory } = channels();
+  const a = new Bus("c", { channel: factory, nonce: "a" });
+  const b = new Bus("c", { channel: factory, nonce: "b" });
+  const heardA: boolean[] = [];
+  const heardB: boolean[] = [];
+  a.on("t", (_d, _f, remote) => heardA.push(remote));
+  b.on("t", (_d, _f, remote) => heardB.push(remote));
+  a.post("t", 1);
+  await flush();
+  assert.deepEqual(heardA, [false]);
+  assert.deepEqual(heardB, [true]);
+});

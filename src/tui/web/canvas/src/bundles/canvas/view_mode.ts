@@ -65,6 +65,37 @@ export function selectedBy(msg: unknown): string | null {
   return m !== null && typeof m === "object" && m["type"] === "select" && typeof m["id"] === "string" && m["id"] !== "" ? m["id"] : null;
 }
 
+/** The key a guest (an agent that is no cell here) is mounted under: never the agent's own, which the page may hold. */
+export const guestKey = (id: string): string => `guest:${id}`;
+
+/**
+ * The agent a bus message selects FOR FIT: a `select` from this page's own list (not another tab's), naming
+ * neither the canvas itself nor an agent the page mounts for itself (`own`, or the list that said it).
+ */
+export function fitSelect(msg: unknown, from: string | null, remote: boolean, own: readonly string[]): string | null {
+  if (remote || from === null) return null;
+  const id = selectedBy(msg);
+  return id === null || id === from || own.includes(id) ? null : id;
+}
+
+/** The zoom of the column: the pane's width over the column's; a wide (desktop) pane never scales it up. */
+export const columnZoom = (paneWidth: number, columnWidth: number, gutter: number, wide: boolean): number => {
+  const z = (paneWidth - 2 * gutter) / columnWidth;
+  return wide ? Math.min(z, 1) : z;
+};
+
+export interface Camera {
+  z: number;
+  ox: number;
+  oy: number;
+}
+
+/** The camera spatial gets back on leaving col: what it held before col, else the plain one. */
+export const cameraAfterCol = (before: Camera | null): Camera => (before !== null ? { ...before } : { z: 1, ox: 0, oy: 0 });
+
+/** The agent fit has picked once `gone` is deleted: none (the first cell shows) when it was the one. */
+export const pickedAfterDelete = (picked: string | null, gone: string): string | null => (picked === gone ? null : picked);
+
 /** The agent fit shows: the one picked, else the first of the canvas's agents (null: there is none). */
 export const fitTarget = (picked: string | null, first: readonly string[]): string | null => picked ?? first[0] ?? null;
 

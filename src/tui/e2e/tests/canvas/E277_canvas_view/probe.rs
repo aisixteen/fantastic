@@ -129,6 +129,15 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
         .await?;
     ok &= chrome.as_bool() == Some(true);
     r.set("3 fit: the first agent fills the pane, no head, no back", ok);
+    // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
+    let full = format!("{}?.querySelector('#full')", agents_list());
+    pg.until(&format!("!!{full}"), 20.0).await?;
+    let fb = pg.js(&box_of(&full)).await?;
+    pg.click_at(n(&fb, "x") + n(&fb, "w") / 2.0, n(&fb, "y") + n(&fb, "h") / 2.0).await?;
+    pg.until(&format!("{full}?.getAttribute('aria-checked') === 'true'"), 10.0).await?;
+    // 10: the list highlights the agent fit shows at start (it was not clicked)
+    let hl = pg.until(&format!("{}?.querySelector('.r.a.sel')?.dataset.id === '{FIRST}'", agents_list()), 20.0).await?;
+    r.set("10 fit: the first agent is highlighted in the list at start", hl);
     // 4: the agents list selects
     let found = pg.until(&format!("!!{}?.querySelector('.r.a[data-id=\"b\"] .main')", agents_list()), 30.0).await?;
     info.insert("agent_rows".into(), pg.js(&format!("[...({}?.querySelectorAll('.r') ?? [])].map(r=>r.className+':'+(r.dataset.id||r.dataset.path||''))", agents_list())).await?);
@@ -139,6 +148,18 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     pg.click_at(n(&row, "x") + n(&row, "w") / 2.0, n(&row, "y") + n(&row, "h") / 2.0).await?;
     let mut ok = fit_fills(pg, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);
+    // 11: the sidebar's own row is no agent to show: the side column stays
+    let sb_row = format!("{}?.querySelector('.r.a[data-id=\"sidebar\"] .main')", agents_list());
+    let mut ok = pg.until(&format!("!!{sb_row}"), 20.0).await?;
+    if ok {
+        let sb = pg.js(&box_of(&sb_row)).await?;
+        pg.click_at(n(&sb, "x") + n(&sb, "w") / 2.0, n(&sb, "y") + n(&sb, "h") / 2.0).await?;
+        ok &= pg.until(&format!("{}?.querySelector('.r.a.sel')?.dataset.id === 'sidebar'", agents_list()), 10.0).await?;
+        pg.settled().await?;
+        ok &= pg.js_true(&format!("!document.getElementById('side')?.hidden && !!{}?.querySelector('.r')", agents_list())).await?;
+        ok &= pg.js(FRAMES).await?.as_str() == Some("b");
+    }
+    r.set("11 fit: a click on the sidebar's own row keeps the side column", ok);
     // 5: a collapsed column refits the agent
     let pane0 = pg.js(&box_of(PANE)).await?;
     ok = toggle(pg, "kernels", "false").await?;
@@ -176,8 +197,14 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     tops.sort_by(f64::total_cmp);
     ok &= tops.windows(2).all(|w| w[1] > w[0]);
     r.set("6 spatial and col draw as before", ok);
+    // 12: on a wide pane col keeps the column at its 400px, centred
+    let (fb, pb) = (pg.js(&box_of(&frame("a"))).await?, pg.js(&box_of(PANE)).await?);
+    r.set("12 col on a wide pane: the column is 400px wide and centred", near(n(&fb, "w"), 400.0) && near(n(&fb, "x") - n(&pb, "x"), (n(&pb, "w") - 400.0) / 2.0));
     // 7 needs the choice kept as something other than col: spatial
     choose(pg, "spatial").await?;
+    // 13: leaving col gives spatial the camera it held before
+    let cam = pg.until("document.querySelector('.canvas-world')?.style.transform === 'translate(0px, 0px) scale(1)'", 10.0).await?;
+    r.set("13 leaving col gives spatial its camera back", cam);
     // 9 comes with the skins on this page
     let light = skin_ok_in_fit(pg, rig, "day", true).await?;
     let dark = skin_ok_in_fit(pg, rig, "dark", false).await?;

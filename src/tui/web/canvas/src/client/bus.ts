@@ -12,7 +12,8 @@
 //   page. A tab drops its own echoes (a per-load nonce).
 // - The kernel never sees the bus; nothing on it persists.
 
-export type BusListener = (data: unknown, from: string | null) => void;
+/** `remote`: the message came from another tab. */
+export type BusListener = (data: unknown, from: string | null, remote: boolean) => void;
 
 /** What the bus needs of a BroadcastChannel (the browser's, or a test's fake). */
 export interface ChannelLike {
@@ -69,7 +70,7 @@ export class Bus {
         const m = e.data as Wire | null;
         if (m === null || typeof m !== "object" || typeof m.topic !== "string") return;
         if (m.nonce === this.nonce) return; // our own echo
-        this.deliver(m.topic, m.data, m.to, m.from);
+        this.deliver(m.topic, m.data, m.to, m.from, true);
       };
     }
   }
@@ -78,7 +79,7 @@ export class Bus {
   post(topic: string, data: unknown, opts: { to?: string; from?: string } = {}): void {
     const to = opts.to ?? null;
     const from = opts.from ?? null;
-    this.deliver(topic, data, to, from);
+    this.deliver(topic, data, to, from, false);
     if (this.chan === null) return;
     try {
       this.chan.postMessage({ nonce: this.nonce, topic, data, to, from } satisfies Wire);
@@ -107,7 +108,7 @@ export class Bus {
     };
   }
 
-  private deliver(topic: string, data: unknown, to: string | null, from: string | null): void {
+  private deliver(topic: string, data: unknown, to: string | null, from: string | null, remote: boolean): void {
     const set = this.topics.get(topic);
     if (set === undefined) return;
     const targets = [...set].filter((e) => to === null || e.owner === to);
@@ -116,7 +117,7 @@ export class Bus {
       for (const e of targets) {
         if (!set.has(e)) continue; // it went off meanwhile
         try {
-          e.fn(data, from);
+          e.fn(data, from, remote);
         } catch (err) {
           console.error(`[bus] a listener of ${topic} threw:`, err);
         }

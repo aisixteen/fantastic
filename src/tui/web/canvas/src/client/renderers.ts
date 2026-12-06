@@ -215,8 +215,8 @@ export class Renderers {
   }
 
   /** Mount agent `id`'s renderer into `host`'s shadow root (made once, kept). */
-  async mount(id: string, host: HTMLElement, o: MountOptions): Promise<void> {
-    await this.mountAs(id, id, host, o);
+  async mount(id: string, host: HTMLElement, o: MountOptions, key: string = id): Promise<void> {
+    await this.mountAs(key, id, host, o);
   }
 
   private async mountAs(key: string, agent: string, host: HTMLElement, o: MountOptions, from: Mounted["from"] = null): Promise<void> {
