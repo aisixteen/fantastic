@@ -94,7 +94,6 @@ fn build_opts() -> BuildOpts {
     BuildOpts {
         limits: limits(),
         canary_wait: 20.0,
-        canary_step: 0.5,
         task: build::TASK.to_string(),
         interpreter: None,
         banner: "scripted".into(),

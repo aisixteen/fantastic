@@ -51,7 +51,6 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::Duration;
 
 /// A new reading the harness lands for the canary. NOT `reading_4.txt`: the model's own plan
 /// writes a self-test reading, and the natural next name IS reading_4; a canary there would
@@ -80,10 +79,8 @@ pub const GRAPH_ASK: &str = " Structure the totalling logic as a STATE GRAPH rat
 pub struct BuildOpts {
     /// Every bound of the drive loop.
     pub limits: Limits,
-    /// How long the CANARY waits for the re-run program to store the new total, seconds.
+    /// The guard on the CANARY's wait (file events) for the re-run program to store the new total, seconds.
     pub canary_wait: f64,
-    /// How often the canary looks, seconds.
-    pub canary_step: f64,
     /// The task text.
     pub task: String,
     /// The interpreter the operator allows (default: the runner's own).
@@ -130,7 +127,6 @@ impl BuildOpts {
         Ok(Self {
             limits: limits_from_env()?,
             canary_wait,
-            canary_step: 3.0,
             task: TASK.to_string(),
             interpreter: None,
             banner: "plan / BUILD a program / prove it runs".into(),
@@ -567,14 +563,9 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
         // live service. No `cwd`: WHERE a command runs is the runner's record.
         let args: Vec<Value> = job["args"].as_array().cloned().unwrap_or_default();
         let reply = start(k, &runner_id, job["command"].as_str().unwrap_or(""), &args).await?;
-        let mut waited = 0.0;
-        while waited < opts.canary_wait && !canary_ok {
-            // NO EVENT: the program writes its value to a file with no notice to the run
-            // (a service never exits, so the job's end is no event for it either)
-            tokio::time::sleep(Duration::from_secs_f64(opts.canary_step)).await;
-            waited += opts.canary_step;
-            canary_ok = find_value(&rig.work, new_total).2;
-        }
+        // the program writes its value to a file under the run dir: the file system's own events end
+        // the wait (a service never exits, so the job's end is no event for it); the wait bound is a guard
+        canary_ok = crate::fswatch::until(&rig.work, || find_value(&rig.work, new_total).2, opts.canary_wait).await;
         if !canary_ok {
             explain_canary(k, &rig.work, &runner_id, &reply).await?;
         }
