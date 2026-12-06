@@ -1,4 +1,4 @@
-# E159 · agent_page — any agent with a renderer opens as a page at its URL
+# E275 · agent_page — any agent with a renderer opens as a page at its URL
 
 Free (`costs: free`, no model). A `ram_store` is made under the canvas (its bundle declares a
 renderer, and it is not a canvas); the page is opened at `?canvas=<its id>` instead of the canvas.

@@ -1,4 +1,4 @@
-//! E159 agent_page — #848 B1: ANY agent whose bundle declares a `renderer` opens as a page at
+//! E275 agent_page — #848 B1: ANY agent whose bundle declares a `renderer` opens as a page at
 //! its URL (`…/canvas_page/file/index.html?canvas=<id>`), not only a canvas.
 //!
 //! A `ram_store` (a renderer, no canvas) is made under the canvas. The page opened on it asks
