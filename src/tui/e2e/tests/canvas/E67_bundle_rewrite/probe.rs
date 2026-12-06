@@ -146,8 +146,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     pg.until(&format!("!{}", drawn_has(&cell, "SCAN-E67-PANEL-ONLY")), 20.0).await?;
     // d) bundled under a new name → a popup tile
     fantastic_e2e::oslayer::copy_tree(&folder, &bundles.join(RELEASE))?;
-    // the load is asked for (`reload_bundle`, as the watcher sends it): its answer is the moment the bundle is known
-    rig.op("kernel", json!({"type": "reload_bundle", "name": RELEASE})).await;
+    // the watcher loads the new folder on its own event; the popup is opened below
     for c in [1, 2] {
         pg.mouse("mousePressed", 900.0, 200.0, c, 0).await?;
         pg.mouse("mouseReleased", 900.0, 200.0, c, 0).await?;
