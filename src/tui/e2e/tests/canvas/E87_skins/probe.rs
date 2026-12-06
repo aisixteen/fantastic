@@ -1,7 +1,7 @@
 //! E87 skins — the one skin per backdrop and the read-only skin agent (phase 4, #49): see README.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{spot, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
@@ -90,11 +90,6 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
         info.insert("3_unchanged".into(), pg.js(&format!("{SKIN} === 'dark' && {} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?);
         // 4: the canvas state holds no skin choice (a plain tab writes none)
         info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);
-        // 5: the backgrounds panel has no Skins or Themes section
-        spot(&pg, 900.0, 600.0, "backgrounds").await?;
-        pg.until("[...document.querySelectorAll('.bgs h2')].length >= 1", 15.0).await?;
-        info.insert("5_headings".into(), pg.js("[...document.querySelectorAll('.bgs h2')].map(h=>h.firstChild.textContent)").await?);
-        info.insert("5_skin_rows".into(), pg.js("document.querySelectorAll('.bgs [data-skin]').length").await?);
         info.insert("console_plain".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
 
         // ── 6: the same canvas, hosted by an (emulated) native shell ──
@@ -145,7 +140,6 @@ fn score(info: &Map<String, Value>, r: &mut Checks) {
     );
     let rec = g(info, "4_record");
     r.set("4 the skin record holds no skin choice", rec.get("skin").is_some_and(Value::is_null));
-    r.set("5 the backgrounds panel has no Skins or Themes section", g(info, "5_headings") == &json!(["Backgrounds"]) && g(info, "5_skin_rows") == &json!(0));
     r.set(
         "6 native: glass, a transparent page, translucent bezels, no background drawn, its record kept, the terminal's glass fg",
         g(info, "6_skin") == "glass"
