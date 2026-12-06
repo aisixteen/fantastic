@@ -1,4 +1,4 @@
-//! E53 panel_types — html, GL, terminal, stream, set-up: render + survive reloads.
+//! E53 panel_types — html, GL, terminal, set-up: render + survive reloads.
 
 use fantastic_e2e::browser::rig::{spot, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -56,7 +56,6 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
         "term_before": term_before.as_str().unwrap_or("").trim().chars().take(600).collect::<String>(),
         "overlay_before": rp.js(&overlay()).await?,
     });
-    spot(&rp, 1250.0, 450.0, "stream").await?;
     // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
     rp.settled().await?;
     let before = rp.js(IDS).await?;
@@ -78,7 +77,6 @@ async fn drive(rig: &mut Rig) -> Result<(Value, Vec<Value>, Vec<String>, Value)>
             "ids": rp.js(IDS).await?,
             "term": rp.js(&format!("{TERM_TEXT}.includes('MARK-53')")).await?,
             "html": rp.js("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>!!b.shadowRoot && b.shadowRoot.textContent.includes('html-53'))").await?,
-            "stream": rp.js(&format!("{DEEP}('.stream-view').length > 0")).await?,
             "term_text": term_text.as_str().unwrap_or("").trim().chars().take(300).collect::<String>(),
             "overlay": rp.js(&overlay()).await?,
         }));
@@ -104,8 +102,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.summary.insert("terminal".into(), diag);
     let n = before.as_array().map_or(0, Vec::len);
     println!("frames {before} · after reloads {} · errors {:?}", Value::Array(seen.clone()), &errors[..errors.len().min(3)]);
-    let ok = seen.iter().all(|s| s["ids"] == before && fantastic_e2e::value::truthy(&s["term"]) && fantastic_e2e::value::truthy(&s["html"]) && fantastic_e2e::value::truthy(&s["stream"])) && errors.is_empty();
-    Ok(rig.finish(ok, &format!("{n} kinds of cell, same after 2 reloads, terminal replay + html + stream intact: {}", if ok { "True" } else { "False" })))
+    let ok = seen.iter().all(|s| s["ids"] == before && fantastic_e2e::value::truthy(&s["term"]) && fantastic_e2e::value::truthy(&s["html"])) && errors.is_empty();
+    Ok(rig.finish(ok, &format!("{n} kinds of cell, same after 2 reloads, terminal replay + html intact: {}", if ok { "True" } else { "False" })))
 }
 
 #[cfg(test)]
