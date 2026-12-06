@@ -636,8 +636,13 @@ impl BackendBundle {
         } else {
             chat.insert(PROVIDER_FIELD.into(), json!(prov));
             can.insert(prov.clone(), json!({"call": PROVIDER_VERBS}));
-            provider.insert("can".into(), json!({store: {"call": STORE_VERBS}}));
-            crate::kern::keys::grant_on_create(&mut provider);
+            let mut prov_can = Map::new();
+            prov_can.insert(store.to_string(), json!({"call": STORE_VERBS}));
+            // the key line is written here, by the creator, when the provider names a key
+            if provider.get("credentials").and_then(Value::as_object).is_some_and(|c| c.get("store").and_then(Value::as_str) == Some(crate::kern::keys::STORE)) {
+                prov_can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
+            }
+            provider.insert("can".into(), Value::Object(prov_can));
             Some(provider)
         };
         let mut asked = peer;
@@ -760,11 +765,11 @@ impl BackendBundle {
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
                 if crate::kern::keys::has(&h, &r) {
                     spec.insert("credentials".into(), json!({"store": crate::kern::keys::STORE, "ref": r}));
+                    // its line on the store, written here by the creator: `create_agent` boots it, and its
+                    // boot already lists the server's tools with the key
+                    spec.insert("can".into(), json!({crate::kern::keys::STORE: {"call": ["get"]}}));
                 }
             }
-            // its line on the store is in its record: `create_agent` boots it, and its
-            // boot already lists the server's tools with the key
-            crate::kern::keys::grant_on_create(&mut spec);
             create_child(&h, &by2, spec, None, move |r| async move {
                 if let Some(e) = r.get("error").and_then(Value::as_str) {
                     return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: {e}"))).await;
@@ -1553,6 +1558,28 @@ pub(crate) mod create_tests {
         let r = ask("keyed", "sub", json!({"handler_module": "fake_store.tools", "id": "c2", "can": {"keys": {"call": ["ping"]}}})).await;
         assert!(r.get("error").is_none(), "{r}");
         assert_eq!(h.kernel.resolve_target("c2").expect("made").record().meta["can"], json!({"keys": {"call": ["ping"]}}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #616: nothing adds the key's `get` for the asker. A spec naming a key, made through the
+    /// generic `create_agent` path with no line, is made with no `credentials` line; and a pair
+    /// whose provider names no key gets none either.
+    #[tokio::test]
+    async fn a_spec_naming_a_key_gets_no_credentials_line_unless_its_creator_writes_it() {
+        let (h, dir) = host("nokeyline").await;
+        let r = cps::op(
+            &h,
+            "kernel",
+            json!({"type": "create_agent", "parent_id": "kernel", "id": "keyed_agent", "handler_module": "fake_store.tools",
+                   "credentials": {"store": "credentials", "ref": "vllm/h"}}),
+        )
+        .await;
+        assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        let rec = record_of(&h, "keyed_agent");
+        assert!(rec.get("can").and_then(|c| c.get("credentials")).is_none(), "{rec:?}");
+        let spec = json!({"handler_module": "vllm_backend.tools", "endpoint": "http://h/v1", "model": "m1"});
+        let (prov, _chat, _asked) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "helper", "memory", None, spec.as_object().unwrap().clone(), Map::new());
+        assert_eq!(prov.expect("a provider")["can"], json!({"memory": {"call": STORE_VERBS}}), "no key named, no line on the key store");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
