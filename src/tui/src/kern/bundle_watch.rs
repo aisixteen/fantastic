@@ -1,39 +1,16 @@
-//! THE DEV WATCHER (owner, 2026-10-08): a change under a host bundle's folder
-//! (`.fantastic/bundles/<name>/`, `tmp/folder_bundles.md`) takes effect AT ONCE.
-//!
-//! - any file of the bundle but its renderer → the kernel's `reload_bundle {name}`:
-//!   `bundle.yaml` re-read and every live instance stopped ABRUPTLY and restarted
-//!   (in-flight calls settle `reloaded`) — the owner's rule for a code change —
-//!   then each instance's declared TUI `view` written again from `bundle.yaml`;
-//! - its RENDERER file (the `record.renderer` its `bundle.yaml` names) → each
-//!   instance gets `update_agent {id, renderer: <its same path>}`: no restart, the
-//!   parent canvas sees `renderer` in the event's `changed` and its tabs swap the
-//!   frame's module in place. The page reads the renderer through the canvas.
-//!
-//! EVENT-DRIVEN (owner 2026-10-08: no idle loops): the lib's `watch_path` on the
-//! root loader's DISCOVERED store (a file_bridge rooted at the state folder)
-//! pushes `changed {path, kind}` from the disk's own events (FSEvents /
-//! inotify). It is not recursive: `bundles` is watched (a folder added or
-//! removed) and so is each bundle's own folder. A burst (an editor's save) is
-//! taken together: after the first event, what else arrives in [`SETTLE`].
-//! Nothing runs while nothing changes.
+//! The host's folder-bundle helpers: the starter bundles a new project bundle is
+//! scaffolded from, and the instances' declared TUI `view` written again from a
+//! bundle's `bundle.yaml` after a spawn. The dev watcher itself is the root
+//! loader's own (`fantastic-core`'s `watch`): a change under `bundles/<name>/`
+//! reloads that bundle, and the kernel's reload carries its record (`view`,
+//! `renderer`) to the instances.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::kern::cps::Done;
 use crate::kern::host::Host;
-
-/// The host's bundle folders, under the store's root (the state folder).
-const BUNDLES: &str = "bundles";
-/// A burst of events (one save) is taken together within this.
-const SETTLE: Duration = Duration::from_millis(150);
-/// The watcher's own inbox (the store's events land here).
-const INBOX: &str = "bundle_watch";
 
 /// The `record` a bundle lays under its instances (`bundle.yaml`).
 fn bundle_record(dir: &Path) -> Option<serde_json::Map<String, Value>> {
@@ -45,12 +22,6 @@ fn bundle_record(dir: &Path) -> Option<serde_json::Map<String, Value>> {
 /// The view a bundle declares for its instances (`record.view` in `bundle.yaml`).
 fn bundle_view(dir: &Path) -> Option<serde_json::Map<String, Value>> {
     bundle_record(dir)?.get("view")?.as_object().cloned()
-}
-
-/// The renderer a bundle names (`record.renderer`, relative to its folder).
-pub fn renderer_file(dir: &Path) -> Option<PathBuf> {
-    let f = bundle_record(dir)?.get("renderer")?.as_str()?.to_string();
-    Some(dir.join(f))
 }
 
 /// The live instances of bundle `name`.
@@ -74,32 +45,6 @@ pub async fn refresh_views(h: &Host, name: &str, dir: &Path, done: Done<Result<(
         Ok(updates) => send_updates(h.clone(), updates.into_iter().collect(), done).await,
         Err(e) => done(Err(e)).await,
     }
-}
-
-/// Tell every instance of bundle `name` its renderer changed: `update_agent {id,
-/// renderer}` with the path it already holds (the bundle's when it holds none), so
-/// the parent canvas redraws the frame. Sent one after another, as [`refresh_views`].
-pub async fn redraw_renderers(h: &Host, name: &str, dir: &Path, done: Done<Result<(), String>>) {
-    send_updates(h.clone(), renderer_updates(h, name, dir).into_iter().collect(), done).await;
-}
-
-/// The `update_agent {id, renderer}` of every instance of bundle `name` that has a
-/// renderer.
-fn renderer_updates(h: &Host, name: &str, dir: &Path) -> Vec<(String, Value)> {
-    let declared = bundle_record(dir).and_then(|r| r.get("renderer").cloned());
-    instances(h, name)
-        .into_iter()
-        .filter_map(|id| {
-            let own = h
-                .kernel
-                .resolve_target(id.as_str())
-                .and_then(|a| a.record().meta.get("renderer").cloned());
-            let path = own
-                .filter(Value::is_string)
-                .or_else(|| declared.clone().filter(Value::is_string))?;
-            Some((id.clone(), json!({"type": "update_agent", "id": id, "renderer": path})))
-        })
-        .collect()
 }
 
 /// The `update_agent` of every instance of bundle `name`, with its id: nothing is sent
@@ -150,239 +95,6 @@ fn send_updates(h: Host, mut updates: std::collections::VecDeque<(String, Value)
         })
         .await;
     })
-}
-
-fn err_of(r: &Value) -> Option<String> {
-    r.get("error").and_then(Value::as_str).map(str::to_string)
-}
-
-/// The new folders whose files were watched BEFORE their bundle loaded (a
-/// spawn arms its folder, then loads it): their own `added` event, however late
-/// it comes (Windows), has nothing left to load — reloading then restarted the
-/// instance made since, mid-call.
-static ARMED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
-
-/// Watch new bundle folder `name`'s files before it is loaded: an edit from now
-/// on is an event, and the folder's own `added` event reloads nothing.
-/// `done` runs when the watch call settled: the folder is loaded after that.
-pub async fn arm(h: &Host, name: &str, done: Done<()>) {
-    // marked first: the folder's event may be handled while the watch is armed
-    ARMED
-        .lock()
-        .expect("armed folders")
-        .insert(name.to_string());
-    match store_of(h) {
-        // THE SHELL'S OWN WATCH (its bundle watcher, as at boot), never the asker's: a
-        // spawn asked through a canvas runs inside the canvas's dispatch, whose lines
-        // do not reach the store. Only the watch runs as the operator, in a task of its
-        // own; `done` runs back under the caller's captured identity.
-        Some(store) => {
-            let back = fantastic_kernel::Inherited::capture();
-            let done = crate::kern::cps::done(move |()| async move { back.scope(done(())).await });
-            let (h, path) = (h.clone(), format!("{BUNDLES}/{name}"));
-            tokio::spawn(fantastic_kernel::send::as_operator(async move { watch_path(&h, &store, &path, done).await }));
-        }
-        None => done(()).await,
-    }
-}
-
-/// The root loader's discovered store: the one that reports the bundle folders.
-fn store_of(h: &Host) -> Option<fantastic_kernel::AgentId> {
-    fantastic_kernel::persistence::find_store(&h.kernel)
-}
-
-/// Watch `path` on the store; a refusal is logged when the call settles, then `done` runs.
-async fn watch_path(h: &Host, store: &fantastic_kernel::AgentId, path: &str, done: Done<()>) {
-    let path = path.to_string();
-    h.operator_then(&store.0, json!({"type": "watch_path", "path": path}), move |out| async move {
-        if let Some(e) = err_of(&out.result) {
-            tracing::warn!("bundle watch {path}: {e}");
-        }
-        done(()).await;
-    })
-    .await;
-}
-
-/// [`watch_path`] with nothing to do after it.
-async fn watch_only(h: &Host, store: &fantastic_kernel::AgentId, path: &str) {
-    watch_path(h, store, path, crate::kern::cps::done(|()| async {})).await;
-}
-
-/// The bundle a changed path belongs to, and whether it is the bundle's folder
-/// itself (added / removed) rather than a file in it.
-fn bundle_of(path: &str) -> Option<(String, bool)> {
-    let rest = path
-        .trim_start_matches("./")
-        .strip_prefix(BUNDLES)?
-        .trim_start_matches('/');
-    let mut parts = rest.split('/');
-    let name = parts.next().filter(|n| !n.is_empty())?.to_string();
-    Some((name, parts.next().is_none()))
-}
-
-/// Watch `<state>/bundles/` for the life of the process — on the disk's events,
-/// through the root loader's discovered store.
-pub fn spawn(h: Arc<Host>, store_dir: PathBuf) {
-    let root = store_dir.join("bundles");
-    tokio::spawn(async move {
-        if let Err(e) = std::fs::create_dir_all(&root) {
-            tracing::warn!("{}: {e}", root.display());
-            return;
-        }
-        let Some(store) = store_of(&h) else {
-            tracing::warn!("bundle watch: the root loader has no store");
-            return;
-        };
-        let inbox = fantastic_kernel::AgentId::from(INBOX);
-        let rx = h.kernel.ensure_inbox(&inbox);
-        // the shell is the in-process operator
-        if let Some(denial) = fantastic_kernel::send::as_operator(h.kernel.watch(&store, inbox.clone())).await {
-            tracing::warn!("bundle watch: {denial}");
-            return;
-        }
-        watch_only(&h, &store, BUNDLES).await;
-        for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-            if e.path().is_dir() {
-                if let Some(n) = e.file_name().to_str() {
-                    watch_only(&h, &store, &format!("{BUNDLES}/{n}")).await;
-                }
-            }
-        }
-        Pump { h: (*h).clone(), root, store, rx }.run().await;
-    });
-}
-
-/// The watcher's loop, one burst at a time: the next burst is waited for (an inbox
-/// event) only after this one's reloads and view writes settled, so two saves never
-/// reorder. Nothing waits for a settle: each step is the continuation of the one before.
-struct Pump {
-    h: Host,
-    root: PathBuf,
-    store: fantastic_kernel::AgentId,
-    rx: fantastic_kernel::inbox::InboxReceiver,
-}
-
-impl Pump {
-    fn run(self) -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async move {
-            let mut me = self;
-            let Some(first) = me.rx.recv().await else { return };
-            let (h, root, store) = (me.h.clone(), me.root.clone(), me.store.clone());
-            // the burst: this event and every one within SETTLE
-            let mut items = vec![first];
-            tokio::time::sleep(SETTLE).await;
-            while let Some(more) = me.rx.try_recv() {
-                items.push(more);
-            }
-            let mut code: BTreeSet<String> = BTreeSet::new();
-            let mut drawn: BTreeSet<String> = BTreeSet::new();
-            for it in &items {
-                let p = &it.payload;
-                if p.get("type").and_then(Value::as_str) != Some("changed") {
-                    continue;
-                }
-                let Some((name, is_folder)) =
-                    p.get("path").and_then(Value::as_str).and_then(bundle_of)
-                else {
-                    continue;
-                };
-                let dir = root.join(&name);
-                if !dir.is_dir() {
-                    if is_folder {
-                        // made again later, it is a new folder
-                        ARMED.lock().expect("armed folders").remove(&name);
-                    }
-                    continue; // removed: nothing to load
-                }
-                if is_folder {
-                    // a NEW bundle: watch its files too, and load it — unless it
-                    // was armed before its load (`arm`)
-                    if !ARMED.lock().expect("armed folders").contains(&name) {
-                        watch_only(&h, &store, &format!("{BUNDLES}/{name}")).await;
-                        code.insert(name);
-                    }
-                    continue;
-                }
-                let file = p.get("path").and_then(Value::as_str).unwrap_or("");
-                // python's own bytecode cache, written when an instance FIRST runs
-                // its code: not an edit — taken as one, it restarted every instance
-                // right after placing (and dropped the frame's first click)
-                if Path::new(file)
-                    .file_name()
-                    .is_some_and(|f| f == "__pycache__")
-                {
-                    continue;
-                }
-                let is_renderer = renderer_file(&dir)
-                    .is_some_and(|v| v.file_name() == Path::new(file).file_name());
-                if is_renderer {
-                    drawn.insert(name)
-                } else {
-                    code.insert(name)
-                };
-            }
-            // a folder with no `bundle.yaml` yet is one being written, not a
-            // bundle: nothing to load (its `bundle.yaml` arriving is the event)
-            code.retain(|name| root.join(name).join("bundle.yaml").is_file());
-            drawn.retain(|name| root.join(name).join("bundle.yaml").is_file());
-            let reloads: std::collections::VecDeque<String> = code.iter().cloned().collect();
-            me.reload(reloads, drawn.into_iter().collect()).await;
-        })
-    }
-
-    /// Every changed bundle is reloaded and its instances get its declared view
-    /// again, then — a save that touches the code AND the renderer at once (an agent
-    /// rewriting the bundle) reloads the code and THEN redraws — each bundle whose
-    /// renderer changed has its frames redrawn.
-    fn reload(self, mut names: std::collections::VecDeque<String>, redraws: std::collections::VecDeque<String>) -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async move {
-            let Some(name) = names.pop_front() else {
-                return self.redraw(redraws).await;
-            };
-            let h = self.h.clone();
-            h.operator_then("kernel", json!({"type": "reload_bundle", "name": name}), move |out| async move {
-                if let Some(e) = err_of(&out.result) {
-                    tracing::warn!("bundle {name}: reload: {e}");
-                }
-                let (h, dir) = (self.h.clone(), self.root.join(&name));
-                refresh_views(
-                    &h,
-                    &name.clone(),
-                    &dir,
-                    crate::kern::cps::done(move |r: Result<(), String>| async move {
-                        if let Err(e) = r {
-                            tracing::warn!("bundle {name}: its view: {e}");
-                        }
-                        self.reload(names, redraws).await;
-                    }),
-                )
-                .await;
-            })
-            .await;
-        })
-    }
-
-    fn redraw(self, mut names: std::collections::VecDeque<String>) -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async move {
-            let Some(name) = names.pop_front() else {
-                return self.run().await;
-            };
-            let h = self.h.clone();
-            let dir = self.root.join(&name);
-            redraw_renderers(
-                &h,
-                &name.clone(),
-                &dir,
-                crate::kern::cps::done(move |r: Result<(), String>| async move {
-                    if let Err(e) = r {
-                        tracing::warn!("bundle {name}: its renderer: {e}");
-                    }
-                    self.redraw(names).await;
-                }),
-            )
-            .await;
-        })
-    }
 }
 
 /// The starter bundles the CLI ships (the double-click's "python agent"): files
@@ -442,6 +154,7 @@ pub fn scaffold(store: &Path, kind: &str, name: &str) -> Result<PathBuf, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use async_trait::async_trait;
     use fantastic_kernel::bundle::{BundleError, Handler};
     use fantastic_kernel::{Agent, Kernel};
@@ -568,58 +281,6 @@ mod tests {
         assert_eq!(view_of(&h)["tui"], tui("other"));
     }
 
-    #[tokio::test]
-    async fn a_renderer_edit_tells_each_instance_its_renderer() {
-        let (h, dir) = world("renderer", &json!({}), None).await;
-        assert_eq!(
-            renderer_updates(&h, "board", &dir),
-            vec![(
-                "board_1".to_string(),
-                json!({"type": "update_agent", "id": "board_1", "renderer": "renderer.js"})
-            )]
-        );
-        crate::kern::cps::run(|d| redraw_renderers(&h, "board", &dir, d)).await.unwrap();
-        let rec = h.kernel.resolve_target("board_1").unwrap().record().meta.clone();
-        assert_eq!(rec["renderer"], "renderer.js", "{rec:?}");
-    }
-
-    #[tokio::test]
-    async fn an_instance_keeps_its_own_renderer_path_on_a_redraw() {
-        let (h, dir) = world("own-renderer", &json!({}), None).await;
-        let r = crate::kern::cps::op(
-            &h,
-            "kernel",
-            json!({"type": "update_agent", "id": "board_1", "renderer": "alt.js"}),
-        )
-        .await
-        .result;
-        assert!(r.get("error").is_none(), "{r}");
-        assert_eq!(renderer_updates(&h, "board", &dir)[0].1["renderer"], "alt.js");
-        // a bundle that names no renderer, and an instance that holds none: nothing sent
-        std::fs::write(dir.join("bundle.yaml"), "base: py_agent\nsentence: s\n").unwrap();
-        let r = crate::kern::cps::op(
-            &h,
-            "kernel",
-            json!({"type": "update_agent", "id": "board_1", "renderer": null}),
-        )
-        .await
-        .result;
-        assert!(r.get("error").is_none(), "{r}");
-        assert!(renderer_updates(&h, "board", &dir).is_empty());
-    }
-
-    #[test]
-    fn renderer_file_is_the_bundles_record_renderer() {
-        let dir = std::env::temp_dir().join(format!("fc-bw-{}-rfile", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        write_bundle(&dir, &json!({}));
-        assert_eq!(renderer_file(&dir), Some(dir.join("renderer.js")));
-        std::fs::write(dir.join("bundle.yaml"), "base: py_agent\nsentence: s\n").unwrap();
-        assert_eq!(renderer_file(&dir), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[test]
     fn the_python_starter_loads_as_a_folder_bundle() {
         let dir = std::env::temp_dir().join(format!("fc-bw-{}-starter", std::process::id()));
@@ -635,18 +296,6 @@ mod tests {
         let source = b.renderer(&record).expect("the starter has a renderer");
         assert!(source.contains("export function mount(ctx)"), "{source}");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn bundle_of_reads_paths_relative_to_the_store() {
-        assert_eq!(
-            bundle_of("bundles/board/renderer.js"),
-            Some(("board".to_string(), false))
-        );
-        assert_eq!(
-            bundle_of("bundles/board"),
-            Some(("board".to_string(), true))
-        );
     }
 
     #[tokio::test]

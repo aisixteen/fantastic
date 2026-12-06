@@ -485,7 +485,7 @@ impl BackendBundle {
     /// state folder's `bundles/py_<hex>/` (the folder name IS the handler), the kernel
     /// told to load it (`reload_bundle`), one instance made under `canvas_root`,
     /// its view written from the bundle's view file. Editing the folder then takes
-    /// effect at once (`kern/bundle_watch`).
+    /// effect at once (the root loader's watch of `bundles/`).
     async fn spawn_bundle(
         host: &Host,
         by: &By,
@@ -504,49 +504,37 @@ impl BackendBundle {
             Ok(d) => d,
             Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: {e}"))).await,
         };
-        // its files watched BEFORE it loads: an edit from now on reloads it, and
-        // the folder's own (late) event does not restart the instance made below
-        let (h, by2, me, name2) = (host.clone(), by.clone(), me.clone(), name.clone());
-        crate::kern::bundle_watch::arm(
-            host,
-            &name,
-            cps::done(move |()| async move {
-                let (h2, by3, me2, name3) = (h.clone(), by2.clone(), me.clone(), name2.clone());
-                {
-                    let id = format!("{name3}_1");
-                    let mut spec = stamp;
-                    for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me2.0)), ("id", json!(id)), ("handler_module", json!(name3))] {
-                        spec.insert(k.into(), v);
+        let (h2, by3, me2, name3) = (host.clone(), by.clone(), me.clone(), name.clone());
+        let id = format!("{name3}_1");
+        let mut spec = stamp;
+        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me2.0)), ("id", json!(id)), ("handler_module", json!(name3))] {
+            spec.insert(k.into(), v);
+        }
+        let asked = spec.get("can").cloned();
+        spec.remove("meta");
+        if let Some(m) = meta {
+            spec.insert("meta".into(), Value::Object(m));
+        }
+        let (h3, name4, id2) = (h2.clone(), name3.clone(), id.clone());
+        create_child(&h2, &by3, spec, asked, move |r| async move {
+            if let Some(e) = r.get("error").and_then(Value::as_str) {
+                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name4}`: {e}"))).await;
+            }
+            let folder = dir.display().to_string();
+            let (name5, id3, dir2) = (name4.clone(), id2.clone(), dir.clone());
+            crate::kern::bundle_watch::refresh_views(
+                &h3,
+                &name4,
+                &dir2,
+                cps::done(move |r: Result<(), String>| async move {
+                    if let Err(e) = r {
+                        return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id3}`'s view: {e}"))).await;
                     }
-                    let asked = spec.get("can").cloned();
-                    spec.remove("meta");
-                    if let Some(m) = meta {
-                        spec.insert("meta".into(), Value::Object(m));
-                    }
-                    let (h3, name4, id2) = (h2.clone(), name3.clone(), id.clone());
-                    create_child(&h2, &by3, spec, asked, move |r| async move {
-                        if let Some(e) = r.get("error").and_then(Value::as_str) {
-                            return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: an instance of `{name4}`: {e}"))).await;
-                        }
-                        let folder = dir.display().to_string();
-                        let (name5, id3, dir2) = (name4.clone(), id2.clone(), dir.clone());
-                        crate::kern::bundle_watch::refresh_views(
-                            &h3,
-                            &name4,
-                            &dir2,
-                            cps::done(move |r: Result<(), String>| async move {
-                                if let Err(e) = r {
-                                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: `{id3}`'s view: {e}"))).await;
-                                }
-                                done(json!({"id": id2, "root": id2, "bundle": name5, "folder": folder, "kind": "bundle"})).await;
-                            }),
-                        )
-                        .await;
-                    })
-                    .await;
-                }
-            }),
-        )
+                    done(json!({"id": id2, "root": id2, "bundle": name5, "folder": folder, "kind": "bundle"})).await;
+                }),
+            )
+            .await;
+        })
         .await;
     }
 
