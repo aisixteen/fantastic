@@ -1062,8 +1062,8 @@ pub async fn open_tree(pg: &Page, x: f64, y: f64) -> crate::Result<Option<String
     if !pg.until(&format!("{frames}.length > {before}"), 10.0).await? {
         return Ok(None);
     }
-    // its root is listed from the host (async): ready once `.fantastic` shows
-    if !pg.until(&format!("{frames}.some(f=>!!f.querySelector('.frame-body').shadowRoot.querySelector('.files-view .ft-row[data-path=\".fantastic\"]'))"), 15.0).await? {
+    // its root is listed from the host (async): ready once a row of the project shows (the files agent never lists `.fantastic`)
+    if !pg.until(&format!("{frames}.some(f=>!!f.querySelector('.frame-body').shadowRoot.querySelector('.files-view .ft-row[data-path]'))"), 15.0).await? {
         return Ok(None);
     }
     Ok(pg.js(&format!("{frames}.pop().dataset.id")).await?.as_str().map(str::to_string))
