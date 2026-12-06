@@ -203,7 +203,10 @@ async fn a_model_that_sees_gets_the_image_in_every_request_and_recall_carries_it
         back["messages"][0]["content"].as_str().unwrap().contains(&note),
         "{back}"
     );
-    assert_eq!(back[crate::route::RECALL_IMAGES_KEY]["parts"].as_array().map(Vec::len), Some(1), "{back}");
+    // the answer is the row and nothing else: the parts are no key of it (#868)
+    let keys: Vec<&String> = back.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["messages", "total", "truncated"], "{back}");
+    assert!(!back.to_string().contains("\"ref\""), "no image part in the answer: {back}");
     // the requests' parts name the form
     let all: String = rows(&kernel, &chat)
         .await

@@ -634,14 +634,12 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
         {
             m["thinking"] = t.clone();
         }
-        // AN IMAGE ROW comes back with its image in a NEW reply row (#868): the parts ride
-        // beside the result for the route to attach to that row; nothing already sent changes
-        let mut carried = None;
+        // AN IMAGE ROW comes back with its image in a NEW reply row (#868): the route puts
+        // the parts on that row ([`crate::route`]); the answer says only how many there are
         if let Some(parts) = crate::images::parts_of(row) {
             let seen = crate::images::can(&agent_meta(agent_id, kernel), crate::images::NEEDS);
             let n = parts.len().to_string();
             let how = if seen {
-                carried = Some((parts.clone(), row["attributes"]["image"].clone()));
                 crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HERE, &[("n", &n)])
             } else {
                 crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HIDDEN, &[("n", &n)])
@@ -653,11 +651,7 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
                 format!("{text}\n[{how}]")
             });
         }
-        let mut reply = json!({"messages": [m], "total": 1, "truncated": false});
-        if let Some((parts, info)) = carried {
-            reply[crate::route::RECALL_IMAGES_KEY] = json!({"parts": parts, "info": info});
-        }
-        return reply;
+        return json!({"messages": [m], "total": 1, "truncated": false});
     }
     let q = args.query.as_deref().map(str::to_lowercase);
     let limit = args.limit as usize;

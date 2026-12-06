@@ -65,9 +65,6 @@ pub fn no_payload_error(target: &str) -> String {
     )
 }
 
-/// The key a `recall` of an image row carries its image parts under, beside its result.
-pub(crate) const RECALL_IMAGES_KEY: &str = "images_to_attach";
-
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
 /// itself, how often its work was stopped) when the routing decided it: a reply that
 /// crosses its next boot answers a call the previous incarnation made, and one that
@@ -1209,21 +1206,32 @@ impl Reply {
     /// THE CALL SETTLED: the reply is rendered and delivered to its `reply_to` as one
     /// message — an exec `start`'s when its job exited (#795). An ack of a message to an
     /// AI is stored without a wake (Q2). The call is no longer owed.
-    async fn take(&self, kernel: &Arc<Kernel>, mut out: fantastic_kernel::Outcome) {
+    async fn take(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome) {
+        // THE IMAGES OF A RECALLED ROW go on the reply row (#868): read from the row, never
+        // carried in the answer the model or a caller sees
+        if let Some(id) = self.image_recall(&out) {
+            let (this, k, me) = (self.clone(), Arc::clone(kernel), self.batch.self_id.clone());
+            crate::steps::whole(&me, kernel, (this, out), move |(this, out), rows| async move {
+                let attached = rows.ok().and_then(|rows| images_of_row(&this.batch.self_id, &k, &rows, id));
+                this.settle(&k, out, attached).await;
+            })
+            .await;
+            return;
+        }
+        self.settle(kernel, out, None).await;
+    }
+
+    /// The row id of a settled `recall` this agent made of its own rows (by id).
+    fn image_recall(&self, out: &fantastic_kernel::Outcome) -> Option<i64> {
+        let o = self.owed.as_ref()?;
+        (o.verb == "recall" && o.target == self.batch.self_id.as_str() && out.status == Status::Completed)
+            .then(|| self.sent.1.get("id").and_then(Value::as_i64))
+            .flatten()
+    }
+
+    /// The reply is rendered and delivered, with the images of the row it recalled.
+    async fn settle(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome, attached: Option<crate::images::Attached>) {
         let me = &self.batch.self_id;
-        // THE IMAGES OF A RECALLED ROW ride beside the result: they are no text of the reply,
-        // they go on the reply row (#868)
-        let attached = out
-            .result
-            .as_object_mut()
-            .and_then(|m| m.remove(RECALL_IMAGES_KEY))
-            .filter(|_| self.owed.as_ref().is_some_and(|o| o.target == me.as_str()))
-            .and_then(|v| {
-                Some(crate::images::Attached {
-                    parts: v.get("parts")?.as_array()?.clone(),
-                    info: v.get("info").and_then(Value::as_array).cloned().unwrap_or_default(),
-                })
-            });
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
@@ -1284,6 +1292,19 @@ impl Reply {
         }
         body
     }
+}
+
+/// The images of row `id` among `rows`, for the reply row of its `recall`: none when the
+/// row has none or the chat's model is not shown images.
+fn images_of_row(me: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], id: i64) -> Option<crate::images::Attached> {
+    if !crate::images::can(&crate::helpers::agent_meta(me, kernel), crate::images::NEEDS) {
+        return None;
+    }
+    let row = rows.iter().find(|r| r.get("id").and_then(Value::as_i64) == Some(id))?;
+    Some(crate::images::Attached {
+        parts: crate::images::parts_of(row)?.clone(),
+        info: row["attributes"]["image"].as_array().cloned().unwrap_or_default(),
+    })
 }
 
 /// The route's default deadline for a call to an agent, in seconds. PRECEDENCE:
