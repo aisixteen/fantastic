@@ -365,10 +365,9 @@ async fn chat_knobs(kernel: &Arc<Kernel>, backend: &AgentId, knobs: Value) {
 }
 
 #[tokio::test]
-async fn sends_temperature_default_and_override() {
-    // The backend ALWAYS sends `options.temperature` to ollama (ollama's own
-    // default 0.8 is wrong for an agentic backend). Default = DEFAULT_TEMPERATURE
-    // (0.3); the chat's `temperature` knob overrides it (#632).
+async fn sends_no_temperature_unless_the_chat_names_one() {
+    // No client default (owner 2026-12-02): a chat that names no `temperature`
+    // sends none and the server's own applies; the chat's knob is sent as named (#632).
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let body = ndjson_body(&[json!({"message": {"content": "ok"}, "done": true})]);
@@ -380,11 +379,11 @@ async fn sends_temperature_default_and_override() {
     let (kernel, backend) = mk_kernel(&tmp, "temp", &server.uri()).await;
     let _rx = rebind_backend_inbox(&kernel, &backend);
 
-    // default: the request carries 0.3.
+    // default: the request carries no temperature.
     let _ = send_once(&kernel, &backend, "c").await;
     let reqs = server.received_requests().await.unwrap();
     let sent: Value = serde_json::from_slice(&reqs[0].body).unwrap();
-    assert_eq!(sent["options"]["temperature"], json!(DEFAULT_TEMPERATURE));
+    assert!(sent["options"].get("temperature").is_none(), "{sent}");
 
     // the chat's knob: the next request carries it.
     chat_knobs(&kernel, &backend, json!({"temperature": 0.15})).await;
@@ -575,7 +574,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
     let p = OllamaProvider {
         endpoint: "http://127.0.0.1:1/api/chat".to_string(),
         model: "test-model".to_string(),
-        temperature: 0.3,
+        temperature: None,
         num_ctx: None,
         num_predict: None,
         think: None,
@@ -601,7 +600,7 @@ async fn an_empty_model_fails_loud_in_chat() {
         let p = OllamaProvider {
             endpoint: "http://127.0.0.1:1/api/chat".to_string(),
             model: m,
-            temperature: 0.3,
+            temperature: None,
             num_ctx: None,
             num_predict: None,
             think: None,
@@ -1149,7 +1148,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
         let p = OllamaProvider {
             endpoint: server.uri(),
             model: "test-model".to_string(),
-            temperature: 0.3,
+            temperature: None,
             num_ctx: None,
             num_predict: None,
             think: None,

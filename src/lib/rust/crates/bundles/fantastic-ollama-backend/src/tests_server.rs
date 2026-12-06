@@ -253,7 +253,7 @@ async fn the_key_rides_the_chat_only_when_set() {
         let p = OllamaProvider {
             endpoint: srv.uri(),
             model: "m".into(),
-            temperature: 0.3,
+            temperature: None,
             num_ctx: None,
             num_predict: None,
             think: None,

@@ -32,9 +32,9 @@ pub enum Kernel {
     /// ([`build_product`]), then `bin` (repo-relative or absolute; `.exe` added on
     /// Windows) is the kernel every probe spawns.
     Product {
-        /// The build command, e.g. `["cargo", "build", "--bin", "fantastic_team"]`.
+        /// The build command, e.g. `["cargo", "build", "--bin", "<product>"]`.
         build: Vec<String>,
-        /// The binary it leaves, e.g. `target/debug/fantastic_team`.
+        /// The binary it leaves, e.g. `target/debug/<product>`.
         bin: PathBuf,
     },
 }
