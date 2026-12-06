@@ -321,9 +321,8 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
 /// THE system block a pass uses, as `decl` writes it — the one choice
 /// `assemble_messages` builds the pass on and `context_recall` sizes the body budget
 /// against, so the two never drift (python `_system_content`). PRECEDENCE:
-/// the per-call argument (this delivery) > the record's own `system_prompt` (read
-/// LIVE, so an `update_agent` lands on the next pass — a main pass, a
-/// self-delivery, a pass woken by a reply) > the file the record's
+/// the per-call argument (this delivery) > the record's own `system_prompt` (read when the
+/// block is built, once per run (#868): an `update_agent` lands when the chat restarts) > the file the record's
 /// `system_prompt_file` names ([`crate::prompt_file`]) > the default block.
 /// Whichever prompt is in force has its placeholders filled; none is ever
 /// appended to another.
@@ -527,7 +526,19 @@ pub(crate) fn assemble_read(
     } else {
         store.first().and_then(Env::of)
     };
-    let pieces = system_pieces(self_id, kernel, env, me)?;
+    // THE SYSTEM BLOCK IS FIXED FOR THE RUN (#868, owner 2026-12-06): built once, at the first
+    // request, and replayed byte for byte; a record edit lands when the chat restarts
+    let pieces = {
+        let mut fixed = state.system_block.lock().expect("system_block poisoned");
+        match fixed.as_ref() {
+            Some(p) => p.clone(),
+            None => {
+                let built = system_pieces(self_id, kernel, env, me)?;
+                *fixed = Some(built.clone());
+                built
+            }
+        }
+    };
     let mut messages = vec![json!({"role": "system", "sys": pieces})];
     // THE VIEW ARRAY IS THE STATE. When a projection (or a recall) has written
     // one, the body is exactly what it chose — each listed row at its recorded

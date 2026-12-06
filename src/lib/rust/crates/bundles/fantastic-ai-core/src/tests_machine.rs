@@ -519,7 +519,6 @@ async fn s11_a_restart_with_a_changed_system_prompt_rewrites_the_system_block_on
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "#868: a record edit of `system_prompt` in a live chat (no restart) rewrites the system block (message 0) of the very next request; owner 2026-12-06: the block is fixed for the chat's run and an edit takes effect on restart"]
 async fn s12_a_live_system_prompt_edit_does_not_change_the_running_chat() {
     let rig = Rig::new("mc_live_edit", None, done_answer()).await;
     rig.say("one").await;
