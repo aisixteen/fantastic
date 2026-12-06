@@ -1,4 +1,5 @@
-import { connect } from "./index.ts";
+import { agentUrl, connect, openAgentPage } from "./index.ts";
+import type { PageServices } from "./index.ts";
 import { mountCanvas, stateOf } from "../bundles/canvas/canvas.ts";
 import { readShell } from "../bundles/shell.ts";
 import { bootSkin, installSkin } from "../bundles/skin/apply.ts";
@@ -7,6 +8,13 @@ import { tok } from "../bundles/skin/css.ts";
 // THE CANVAS PAGE'S BOOT: `…/canvas_page/file/index.html?canvas=<id>` opens ONE
 // canvas (no `?canvas`: `canvas_root`). One socket to it, its `state`, its DOM;
 // then its own events keep the page. No picker, no list, no Home.
+//
+// The id may name ANY agent whose bundle declares a `renderer`: a canvas (its `reflect`
+// says `canvas.tools`) is drawn as the canvas; any other is drawn by its own renderer,
+// full page (`openAgentPage`), and `ctx.page.open(id)` opens another agent at its URL.
+
+/** The canvas bundle's `handler_module`: the one agent this page draws itself. */
+const CANVAS_BUNDLE = "canvas.tools";
 
 /** The canvas a page URL's query opens: `?canvas=<id>`, else `canvas_root`. */
 export function canvasFromQuery(search: string): string {
@@ -23,6 +31,11 @@ function refused(why: string): void {
   document.body.replaceChildren(box);
 }
 
+/** A page service only the canvas page hosts. */
+function nope(name: string): never {
+  throw new Error(`ctx.page.${name}: this page draws one agent; the canvas page hosts it`);
+}
+
 export async function boot(): Promise<void> {
   // THE SKIN FIRST: the shell's backdrop and its stock skin, before anything awaits;
   // a malformed shell flag is said in place of the canvas
@@ -36,14 +49,31 @@ export async function boot(): Promise<void> {
   installSkin(first.name, first.skin);
   const canvas = canvasFromQuery(location.search);
   const { ws, bus } = connect(canvas);
+  // THE PAGE HOST'S OWN OPEN: an agent is opened at its URL (a path has no meaning here)
+  const open = (target: string | { path: string }): void => {
+    if (typeof target !== "string") throw new Error(`this page opens agents by id; no mounter took {path: ${JSON.stringify(target.path)}}`);
+    location.assign(agentUrl(location, target));
+  };
   let state: ReturnType<typeof stateOf>;
   try {
+    const here = (await ws.reflect(canvas)) as Record<string, unknown> | null;
+    if (here !== null && typeof here === "object" && here["handler_module"] !== CANVAS_BUNDLE && typeof here["error"] !== "string") {
+      const services: PageServices = {
+        terminal: () => nope("terminal"),
+        gl: () => nope("gl"),
+        files: () => nope("files"),
+        preview: () => nope("preview"),
+        skin: first.skin.text,
+      };
+      await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, open });
+      return;
+    }
     state = stateOf(await ws.call(canvas, { type: "state" }), canvas);
   } catch (e) {
     refused((e as Error).message);
     return;
   }
-  await mountCanvas({ ws, bus, canvas, mount: document.body, state });
+  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open });
 }
 
 if (typeof document !== "undefined" && typeof location !== "undefined") void boot();

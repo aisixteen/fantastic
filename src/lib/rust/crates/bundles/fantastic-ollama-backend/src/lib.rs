@@ -53,12 +53,6 @@ const BACKEND: &str = "ollama_backend";
 
 pub mod server;
 
-/// Default sampling temperature sent to ollama (the calling chat's `temperature`
-/// knob overrides it, #632). ollama's own default is 0.8 (creative) — wrong for an
-/// agentic backend whose output is tool-calls + code. Mirrors the python
-/// canonical default (0.3 — precise, with a touch of variety).
-pub const DEFAULT_TEMPERATURE: f64 = 0.3;
-
 /// Per-backend config: cli round-trip routing, parallel tool dispatch.
 const CFG: BackendConfig = BackendConfig {
     name: "ollama_backend",
@@ -75,7 +69,8 @@ const CFG: BackendConfig = BackendConfig {
 struct OllamaProvider {
     endpoint: String,
     model: String,
-    temperature: f64,
+    /// The calling chat's `temperature` knob (#632); `None` sends none, so the server's own default applies.
+    temperature: Option<f64>,
     /// ollama context window (`num_ctx`). ollama's RUNTIME default is a small
     /// 4096 regardless of what the model supports (gemma4:12b, e.g., supports
     /// 262144) — an agentic loop's context (docs + history) overflows that and
@@ -143,7 +138,9 @@ impl Provider for OllamaProvider {
             ));
         }
         let mut options = serde_json::Map::new();
-        options.insert("temperature".to_string(), json!(self.temperature));
+        if let Some(t) = self.temperature {
+            options.insert("temperature".to_string(), json!(t));
+        }
         if let Some(n) = self.num_ctx {
             options.insert("num_ctx".to_string(), json!(n));
         }
@@ -548,11 +545,9 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(out)
 }
 
-/// The sampling temperature: the pass's (the calling chat's knob), else [`DEFAULT_TEMPERATURE`].
-fn temperature_of(meta: &Map<String, Value>) -> f64 {
-    meta.get("temperature")
-        .and_then(Value::as_f64)
-        .unwrap_or(DEFAULT_TEMPERATURE)
+/// The sampling temperature: the pass's (the calling chat's knob), else none (the server's default).
+fn temperature_of(meta: &Map<String, Value>) -> Option<f64> {
+    meta.get("temperature").and_then(Value::as_f64)
 }
 
 /// A pass's output bound (`num_predict`): the pass's `max_tokens` (the calling chat's

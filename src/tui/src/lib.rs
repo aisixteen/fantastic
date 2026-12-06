@@ -80,6 +80,8 @@ pub use fantastic_kernel::BundleRegistry;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
+/// The renderer of an agent (its bundle's, for its record): a host finds a child's renderer with it.
+pub use kern::backend::renderer_of;
 
 /// BOOT ONE STATE FOLDER IN THIS PROCESS: the stock registry plus `extras`, the kernel's start, the
 /// folder's recorded agents booted and the grant watch started: the same boot the modes run

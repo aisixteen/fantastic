@@ -352,10 +352,10 @@ mod tests {
     #[test]
     fn a_copied_marker_and_a_recall_are_told_apart() {
         let re = copied();
-        for bad in ["[2026-11-29 12:00] ok", "  <folded id=3/>", "[thought 4]", "{\"folded\": 1}", "<tool_response>x"] {
+        for bad in ["  <folded id=3/>", "[thought 4]", "{\"folded\": 1}", "<tool_response>x"] {
             assert!(re.is_match(bad), "{bad}");
         }
-        for good in ["ok", "The token is zk_1", "[x] fine"] {
+        for good in ["[2026-11-29 12:00] ok", "ok", "The token is zk_1", "[x] fine"] {
             assert!(!re.is_match(good), "{good}");
         }
         let c = r#"I will recall. {"name":"send","arguments":{"routing":{"target_id":"ai"},"payload":{"type":"recall","id":42}}}"#;

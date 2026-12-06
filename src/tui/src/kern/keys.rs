@@ -14,7 +14,7 @@
 //! - An AI agent NAMES its ref on its record (`credentials: {store, ref}`) and
 //!   its backend reads it before every request: a stored or rotated key is live
 //!   on the next call, with no restart. Reading it takes the agent's own line
-//!   `credentials: {call: [get]}` — in the garage, the line its `create` line forces.
+//!   `credentials: {call: [get]}` — written by whoever creates it (nothing adds it for them).
 //! - The refs (metadata only — host, field names) are also remembered in the
 //!   user's home, so every project's store knows the keys already stored there.
 
@@ -274,21 +274,6 @@ pub fn attach(h: &Host, module: &str, rec: &mut Map<String, Value>) -> Result<()
 /// Whether a key is stored under `r`.
 pub fn has(h: &Host, r: &str) -> bool {
     store_meta(h).is_some_and(|m| refs_of(&m).contains_key(r))
-}
-
-/// A create spec naming a key in this store: its `can` gains the line
-/// `credentials: {call: [get]}` (the agent's own line to read its key).
-pub fn grant_on_create(spec: &mut Map<String, Value>) {
-    let named = spec
-        .get("credentials")
-        .and_then(Value::as_object)
-        .is_some_and(|c| c.get("store").and_then(Value::as_str) == Some(STORE));
-    if !named {
-        return;
-    }
-    if let Some(Value::Object(can)) = spec.get_mut("can") {
-        can.insert(STORE.into(), json!({"call": ["get"]}));
-    }
 }
 
 #[cfg(test)]

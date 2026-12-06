@@ -13,7 +13,7 @@
 
 ## Another repo's harness (#848)
 
-A product over base's kernel (fantastic_team) runs its suite with this lib, copying nothing:
+A product over base's kernel runs its suite with this lib, copying nothing:
 
 - its `build.rs` (`fantastic-e2e` as a build-dependency) calls
   `fantastic_e2e::probe_registry::write(&repo, &["e2e/tests"])`, and its `main.rs`
