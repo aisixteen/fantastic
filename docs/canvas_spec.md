@@ -75,6 +75,7 @@
 
 - **Any agent with a renderer is a page (#848 B1).** The page opened at `?canvas=<id>` draws that agent's renderer full page when `<id>` is not a canvas, over the socket `/<id>/ws`. The source comes from the nearest ancestor that answers `renderer {id}` (the canvas, for the agents under it; an embedder's page agent, for its children, through the public `renderer_of`), else from the agent itself.
 - **Opening.** `ctx.page.open(id | {path})` goes to the mounter that mounted the frame (`ctx.page.mount(id, el, {open})`); a mount with no `open` passes it to the next mounter up; past the last, to the page host, which opens an agent at its URL.
+- **No canvas (#848 B6).** A product that wants no canvas leaves it out of its own blueprint, through the existing `seed_dir_with`; base adds nothing for it.
 
 ### 5. Canvas page
 
