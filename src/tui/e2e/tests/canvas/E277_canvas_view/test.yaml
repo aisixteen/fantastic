@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: canvas_view
+group: canvas
+title: "the canvas view switch fit | col | spatial (#905): fit by default, the first agent fills the pane, the agents list selects, a hidden column refits it; the choice survives a reload; col and spatial draw as before; portrait width forces col; both skins draw"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 120
+env: {}
