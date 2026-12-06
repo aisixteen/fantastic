@@ -411,11 +411,15 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         kernel,
         client_id,
     };
+    // EVERY STRATEGY LANDS AT `LOW` of the body budget (#868, owner 2026-12-07), so the
+    // request after a compaction is well under TRIGGER and extends it until the prompt
+    // grows to the trigger again; strip and fold take `LOW` themselves
+    let low = (body_budget as f64 * crate::constants::LOW) as i64;
     let mut proj = match strat_name.as_str() {
-        "truncate" => truncate(&body, body_budget, &size),
+        "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, recent, body_budget, pass)?,
+        _ => compact(&body, recent, low, pass)?,
     };
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(

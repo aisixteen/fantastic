@@ -557,6 +557,25 @@ async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_ea
     }
 }
 
+/// A window that stays full compacts once, lands at `LOW`, and the requests after it extend
+/// each other byte for byte until the trigger is reached again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s14_a_compaction_lands_at_low_and_the_requests_after_it_extend_until_the_next() {
+    let rig = Rig::new("mc_low", Some(12_000), done_answer()).await;
+    for n in 0..45 {
+        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+    }
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert!(at.len() >= 2, "a full window compacts more than once in 45 turns: {at:?}");
+    // each compaction lands low: the requests between two of them extend each other, and
+    // the next compaction comes several requests later, not on the very next one
+    assert!(at.windows(2).all(|w| w[1] - w[0] >= 3), "compactions {at:?} are not adjacent");
+    for k in at {
+        assert!(text_of(&reqs[k][1]).starts_with("[context-notice]"), "request {k}: {}", text_of(&reqs[k][1]));
+    }
+}
+
 // ─── PR2: the owner's example, end to end ───────────────────────────────────
 
 /// THE OWNER'S EXAMPLE over three passes. A person asks the chat to read `big.txt` (over
