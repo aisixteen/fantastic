@@ -1,0 +1,614 @@
+//! THE CONTEXT STATE MACHINE (#868), PR1: the byte-for-byte property, over a chat driven
+//! through scripted passes (no model, the crate's scripted provider).
+//!
+//! The property: between planned transitions (compaction, clear, a restart with a changed
+//! record or system prompt) every request of a chat extends the previous request byte for
+//! byte: the messages of request k are the first messages of request k+1, each equal as JSON
+//! (the provider's `cache_mark` flag aside: it moves by design and never changes the bytes).
+//!
+//! A scenario that fails on today's main is `#[ignore = "#868: <case>"]` with the exact
+//! case; each is the work item of a later PR, which removes the `ignore`.
+
+use super::*;
+use crate::constants::AUTOFOLD_AT;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const RECALL_TASK: &str = "You are rebuilding your own working context";
+
+// ─── the harness ────────────────────────────────────────────────────────────
+
+/// A request without the provider's cache flag.
+fn bare(msgs: &[Value]) -> Vec<Value> {
+    msgs.iter()
+        .map(|m| {
+            let mut m = m.clone();
+            if let Some(o) = m.as_object_mut() {
+                o.remove("cache_mark");
+            }
+            m
+        })
+        .collect()
+}
+
+fn text_of(m: &Value) -> &str {
+    m["content"].as_str().unwrap_or("")
+}
+
+/// A task request (a summary, a recall's choice), not a chat request: the chat's own
+/// requests are the ones the property is about.
+fn is_task(msgs: &[Value]) -> bool {
+    let first = msgs.first().map_or("", text_of);
+    first.starts_with("Summarize the conversation excerpt")
+        || first.contains("FOLD this finished piece of work")
+        || msgs.last().map_or("", text_of).trim_start().starts_with(RECALL_TASK)
+}
+
+/// What the chat's provider was handed for its own passes, in order.
+fn chat_requests(s: &MockScript) -> Vec<Vec<Value>> {
+    s.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| !is_task(m))
+        .map(|m| bare(m))
+        .collect()
+}
+
+/// `None` when `prev` is a prefix of `next`; else where it is not: the message, its role,
+/// the first differing byte of its JSON and a few bytes either side.
+fn first_difference(prev: &[Value], next: &[Value]) -> Option<String> {
+    for (i, p) in prev.iter().enumerate() {
+        let Some(n) = next.get(i) else {
+            return Some(format!("message {i} ({}) is gone: the next request holds {} messages", p["role"], next.len()));
+        };
+        if n == p {
+            continue;
+        }
+        let (a, b) = (serde_json::to_string(p).unwrap(), serde_json::to_string(n).unwrap());
+        let at = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+        let snip = |s: &str| -> String {
+            let from = (0..=at.saturating_sub(40)).rev().find(|k| s.is_char_boundary(*k)).unwrap_or(0);
+            let to = (at + 60..=s.len()).find(|k| s.is_char_boundary(*k)).unwrap_or(s.len());
+            s[from..to].to_string()
+        };
+        return Some(format!(
+            "message {i} ({}) differs at byte {at} of its JSON: was `{}` now `{}` [row opens `{}`]",
+            p["role"],
+            snip(&a),
+            snip(&b),
+            text_of(p).chars().take(50).collect::<String>().replace('\n', "\\n"),
+        ));
+    }
+    None
+}
+
+/// Every place a request of the chat does not extend the one before it: `(k, what)` for
+/// request `k` against `k - 1`.
+fn breaks(reqs: &[Vec<Value>]) -> Vec<(usize, String)> {
+    (1..reqs.len())
+        .filter_map(|k| first_difference(&reqs[k - 1], &reqs[k]).map(|d| (k, d)))
+        .collect()
+}
+
+/// The property, with no planned transition: no request breaks, from request `from` on.
+fn assert_append_only(s: &MockScript, from: usize) -> Vec<Vec<Value>> {
+    let reqs = chat_requests(s);
+    let broken: Vec<_> = breaks(&reqs).into_iter().filter(|(k, _)| *k >= from).collect();
+    assert!(
+        broken.is_empty(),
+        "of {} chat requests, these do not extend the one before: {broken:#?}",
+        reqs.len()
+    );
+    reqs
+}
+
+/// The id of the newest `<folded id="N"` marker in a request.
+fn folded_id(msgs: &[Value]) -> Option<i64> {
+    msgs.iter().rev().find_map(|m| {
+        let t = text_of(m);
+        let at = t.rfind("<folded id=\"")? + "<folded id=\"".len();
+        t[at..].split('"').next()?.parse().ok()
+    })
+}
+
+/// The id of the newest `<image id="N"` anchor in a request.
+fn image_id(msgs: &[Value]) -> Option<i64> {
+    msgs.iter().rev().find_map(|m| {
+        let t = text_of(m);
+        let at = t.rfind("<image id=\"")? + "<image id=\"".len();
+        t[at..].split('"').next()?.parse().ok()
+    })
+}
+
+fn recall_of(agent: &AgentId, id: i64) -> String {
+    call_envelope(agent.as_str(), json!({"type": "recall", "id": id}), None)
+}
+
+/// A reply with a body just over [`AUTOFOLD_AT`] tokens.
+fn large_reply(pid: i64) -> String {
+    format!("[reply to {pid} · notes read]\nhead line\n{}", "x".repeat(AUTOFOLD_AT * 4 + 4))
+}
+
+/// The chat's answer to its n-th request, given the request.
+type Answer = Box<dyn Fn(usize, &[Value]) -> String + Send + Sync>;
+
+/// One chat on the scripted provider. Its chat requests are answered by `answer` (with the
+/// request's index among the chat's own); a summary task is answered `SUMMARY-<n>`, a
+/// recall's choice with no expansion.
+struct Rig {
+    _tmp: TempDir,
+    kernel: Arc<Kernel>,
+    agent: AgentId,
+    s: Arc<MockScript>,
+}
+
+impl Rig {
+    async fn new(tag: &str, window: Option<i64>, answer: Answer) -> Rig {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, agent) = mk_kernel(&tmp, tag).await;
+        let rig = Rig { _tmp: tmp, kernel, agent: agent.clone(), s: script(&agent, Vec::new(), Duration::ZERO) };
+        if let Some(w) = window {
+            rig.update(json!({"context_window": w, "output_reserve": 0})).await;
+        }
+        let chats = AtomicUsize::new(0);
+        let sums = AtomicUsize::new(0);
+        *rig.s.responder.lock().unwrap() = Some(Box::new(move |msgs: &[Value]| {
+            if msgs.last().map_or("", text_of).trim_start().starts_with(RECALL_TASK) {
+                return Some(r#"{"expand": [], "why": "fine"}"#.to_string());
+            }
+            if is_task(msgs) {
+                return Some(format!("SUMMARY-{}", sums.fetch_add(1, Ordering::SeqCst) + 1));
+            }
+            Some(answer(chats.fetch_add(1, Ordering::SeqCst), msgs))
+        }));
+        rig
+    }
+
+    async fn update(&self, fields: Value) {
+        let mut p = json!({"type": "update_agent", "id": self.agent.as_str()});
+        for (k, v) in fields.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let r = self.verb_on(&AgentId::from("kernel_state"), p).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+
+    async fn verb_on(&self, to: &AgentId, payload: Value) -> Value {
+        crate::tests::settled(&self.kernel, fantastic_kernel::test_support::send_settled(&self.kernel, vec![Item::new(to.clone(), payload)]))
+            .await
+            .remove(0)
+            .result
+    }
+
+    async fn verb(&self, payload: Value) -> Value {
+        self.verb_on(&self.agent, payload).await
+    }
+
+    /// One message to the chat, then wait until every agent is quiet.
+    async fn say(&self, text: &str) {
+        let r = self.verb(json!({"type": "send", "text": text, "client_id": "probe"})).await;
+        assert!(r.get("error").is_none(), "{r}");
+        assert!(crate::tests::settle(&self.kernel).await, "the agents never went quiet");
+    }
+
+    async fn rows(&self) -> Vec<Value> {
+        self.verb(json!({"type": "rows"})).await["rows"].as_array().cloned().unwrap_or_default()
+    }
+
+    fn chats(&self) -> Vec<Vec<Value>> {
+        chat_requests(&self.s)
+    }
+}
+
+fn done(n: usize) -> String {
+    format!("Noted {n}.\n{DONE}")
+}
+
+fn done_answer() -> Answer {
+    Box::new(|n, _| done(n))
+}
+
+// ─── the harness itself ─────────────────────────────────────────────────────
+
+#[test]
+fn the_check_names_the_message_and_the_first_differing_byte() {
+    let a = vec![json!({"role": "system", "content": "S"}), json!({"role": "user", "content": "one two three"})];
+    let mut b = a.clone();
+    b.push(json!({"role": "assistant", "content": "ok"}));
+    assert_eq!(first_difference(&a, &b), None, "an append is an extension");
+    let mut c = b.clone();
+    c[1] = json!({"role": "user", "content": "one TWO three"});
+    let d = first_difference(&a, &c).expect("a rewrite is seen");
+    assert!(d.starts_with("message 1 (\"user\") differs at byte"), "{d}");
+    assert!(d.contains("one two three") && d.contains("one TWO three"), "{d}");
+    assert!(first_difference(&b, &a).is_some_and(|d| d.contains("is gone")), "a shorter request is a break");
+}
+
+// ─── the scenarios that hold on main ────────────────────────────────────────
+
+/// S1 plain turns: three exchanges.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s1_plain_turns_each_request_extends_the_last() {
+    let rig = Rig::new("mc_plain", None, done_answer()).await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 3, "one chat request per turn");
+}
+
+/// S2 a large reply folded from its first send, with its summary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s2_a_large_reply_is_folded_from_its_first_send_and_stays_so() {
+    let rig = Rig::new("mc_large", Some(1_000_000), done_answer()).await;
+    rig.say("go").await;
+    rig.say(&large_reply(9)).await;
+    rig.say("again").await;
+    rig.say("and again").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let first = serde_json::to_string(&reqs[1]).unwrap();
+    assert!(first.contains("SUMMARY-1") && !first.contains(&"x".repeat(1000)), "folded in the request that first holds it");
+}
+
+/// S3 a recall arrives as a NEW row, whole, and is not refolded; the folded row is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s3_a_recall_arrives_as_a_new_row_and_is_never_refolded() {
+    let agent_id = Arc::new(std::sync::Mutex::new(None::<AgentId>));
+    let a2 = Arc::clone(&agent_id);
+    let recalled = AtomicUsize::new(0);
+    let rig = Rig::new(
+        "mc_recall",
+        Some(1_000_000),
+        Box::new(move |n, msgs| match folded_id(msgs) {
+            Some(id) if recalled.fetch_add(1, Ordering::SeqCst) == 0 => {
+                recall_of(a2.lock().unwrap().as_ref().unwrap(), id)
+            }
+            _ => done(n),
+        }),
+    )
+    .await;
+    *agent_id.lock().unwrap() = Some(rig.agent.clone());
+    rig.say(&large_reply(9)).await;
+    rig.say("next").await;
+    rig.say("and next").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    assert!(last.contains(&"x".repeat(1000)), "the recall reply is whole in the last request");
+    assert!(last.contains("SUMMARY-1"), "and the folded row still carries its summary");
+}
+
+/// S4 thinking rows: each answer thinks; the thoughts are markers from the next request on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s4_thinking_rows_stay_as_they_were_sent() {
+    let rig = Rig::new(
+        "mc_think",
+        None,
+        Box::new(|n, _| format!("<think>PLAN-{n}</think>Answer {n}.\n{DONE}")),
+    )
+    .await;
+    for t in ["one", "two", "three", "four"] {
+        rig.say(t).await;
+    }
+    let reqs = assert_append_only(&rig.s, 1);
+    let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    assert!(last.contains("<thought id="), "{last}");
+    assert!(!last.contains("PLAN-0"), "a thought never rides in the clear: {last}");
+}
+
+/// S5 failed attempts and re-asks: a call-less answer is re-asked inside its pass; a pass
+/// that gives up leaves its attempts behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
+    // turn 1: prose, re-asked once, then a call; turn 2: a call; turn 3: prose until the
+    // harness gives up; turn 4: a call
+    let give_up = 1 + crate::constants::CALL_RETRIES;
+    let rig = Rig::new(
+        "mc_attempt",
+        None,
+        Box::new(move |n, _| if n == 0 || (3..3 + give_up).contains(&n) { "just prose, no call".to_string() } else { done(n) }),
+    )
+    .await;
+    for t in ["one", "two", "three", "four"] {
+        rig.say(t).await;
+    }
+    let reqs = assert_append_only(&rig.s, 1);
+    assert!(reqs.len() > 5, "re-asks are requests of their own: {}", reqs.len());
+    assert!(rig.rows().await.iter().any(|r| r["kind"] == json!("attempt")), "attempts are stored rows");
+}
+
+/// A send that does not wait for the chat to go quiet (a held pass would never).
+async fn raw_send(rig: &Rig, text: &str) -> Value {
+    fantastic_kernel::test_support::send_settled(&rig.kernel, vec![Item::new(rig.agent.clone(), json!({"type": "send", "text": text, "client_id": "t"}))])
+        .await
+        .remove(0)
+        .result
+}
+
+/// S6 a message arriving in the middle of a pass follows the pass's answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
+    let rig = Rig::new(
+        "mc_mid",
+        None,
+        Box::new(|n, _| if n == 2 { "prose with no call".to_string() } else { done(n) }),
+    )
+    .await;
+    rig.say("one").await;
+    rig.say("two").await;
+    let gate = rig.s.hold_next();
+    let sent = raw_send(&rig, "three").await;
+    assert_eq!(sent["accepted"], json!(true), "{sent}");
+    assert!(until_passes(&rig.s, 3).await, "the pass never started");
+    for text in ["arrival-a", "arrival-b"] {
+        let r = raw_send(&rig, text).await;
+        assert_eq!(r["accepted"], json!(true), "{r}");
+    }
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    rig.say("four").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let all = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    assert!(all.contains("arrival-a") && all.contains("arrival-b"), "{all}");
+}
+
+/// S7 two large replies in one batch: each is folded from its first send.
+async fn two_large_batch(tag: &str) -> Rig {
+    let own = Arc::new(std::sync::Mutex::new(String::new()));
+    let o2 = Arc::clone(&own);
+    let rig = Rig::new(
+        tag,
+        Some(1_000_000),
+        Box::new(move |n, _| {
+            if n == 0 {
+                let leg = o2.lock().unwrap().clone();
+                format!(
+                    "{}\n{}",
+                    call_envelope(&leg, json!({"type": "read", "path": "alpha.txt"}), Some("self")),
+                    call_envelope(&leg, json!({"type": "read", "path": "beta.txt"}), Some("self")),
+                )
+            } else {
+                done(n)
+            }
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = format!("ff_{}", rig.agent);
+    let root = rig._tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("alpha.txt"), "a".repeat(AUTOFOLD_AT * 4 + 400)).unwrap();
+    std::fs::write(root.join("beta.txt"), "b".repeat(AUTOFOLD_AT * 4 + 400)).unwrap();
+    rig.say("read both").await;
+    rig.say("again").await;
+    rig.say("and again").await;
+    rig
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s7_two_large_replies_in_one_batch_each_fold_from_the_first_send() {
+    let rig = two_large_batch("mc_two").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let seen = serde_json::to_string(&reqs[1]).unwrap();
+    assert!(!seen.contains(&"a".repeat(1000)) && !seen.contains(&"b".repeat(1000)), "both folded on first send");
+    let counts: Vec<usize> = reqs.iter().map(|r| serde_json::to_string(r).unwrap().matches("<folded id=").count()).collect();
+    assert_eq!(counts.last(), Some(&2), "{counts:?} {:?}", reqs.iter().map(|r| r.iter().map(|m| text_of(m).chars().take(60).collect::<String>()).collect::<Vec<_>>()).collect::<Vec<_>>());
+}
+
+/// Each reply of the batch has its own id in its tag, and is folded, summarised and kept on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s7b_two_large_replies_of_one_batch_each_keep_their_own_summary() {
+    let rig = two_large_batch("mc_two_sum").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let folds: Vec<String> = reqs.last().unwrap().iter().map(|m| text_of(m).to_string()).filter(|t| t.contains("<folded id=")).collect();
+    assert_eq!(folds.len(), 2, "{folds:#?}");
+    let tag = |t: &str| t.split(" · ").next().unwrap().to_string();
+    assert_ne!(tag(&folds[0]), tag(&folds[1]), "each reply names its own id: {folds:#?}");
+    assert!(folds[0].ends_with("SUMMARY-1") && folds[1].ends_with("SUMMARY-2"), "one summary for each fold: {folds:#?}");
+}
+
+// ─── images ─────────────────────────────────────────────────────────────────
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, ((x * y) % 256) as u8]));
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+/// A chat whose model sees images, with `pic.png` in its folder; it recalls the image of its
+/// request 2 (the one after the anchor stands), answers the rest.
+async fn image_chat(tag: &str, recall: bool) -> Rig {
+    let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
+    let o2 = Arc::clone(&own);
+    let recalled = AtomicUsize::new(0);
+    let rig = Rig::new(
+        tag,
+        None,
+        Box::new(move |n, msgs| match image_id(msgs) {
+            Some(id) if recall && recalled.fetch_add(1, Ordering::SeqCst) == 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id),
+            _ => done(n),
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = Some(rig.agent.clone());
+    rig.update(json!({
+        "file_bridge_id": format!("ff_{}", rig.agent),
+        "provider_capabilities": {"provider": "x", "model": "test-model",
+            "capabilities": {"images": true, "max_images": 5, "max_bytes": 5_000_000, "max_pixels": 1_150_000}},
+    }))
+    .await;
+    let dir = rig._tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pic.png"), png(64, 48)).unwrap();
+    let r = rig.verb(json!({"type": "send", "text": "look", "images": [{"path": "pic.png"}], "client_id": "probe"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(crate::tests::settle(&rig.kernel).await);
+    rig.say("and now").await;
+    rig.say("and then").await;
+    rig.say("last").await;
+    rig
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "#868: an image row is sent whole in request 0 (the `look` message carries an `images` part) and as text plus an `<image id=.. />` anchor from request 1: message 1 differs from byte 30 of its JSON; owner 2026-12-06: nothing already sent changes"]
+async fn s8_an_image_row_never_changes_once_the_request_that_sent_it_is_sent() {
+    let rig = image_chat("mc_img", false).await;
+    assert_append_only(&rig.s, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "#868: the model's `recall` of an image puts the OLD row back whole in its place: request 2 message 1 (`look`) regains its `images` part and loses the anchor, request 3 anchors it again (RAM `recalled_images`); owner 2026-12-06: the image comes back in a NEW reply row at the end, nothing already sent changes"]
+async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
+    // from the request after the anchor stands: the recall's reply is a new row at the end
+    let rig = image_chat("mc_img_recall", true).await;
+    assert_append_only(&rig.s, 2);
+}
+
+// ─── planned transitions ────────────────────────────────────────────────────
+
+/// A clear is a planned rewrite: the break is at the clear and nowhere else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s9_a_clear_is_a_planned_break_and_the_requests_after_it_extend_each_other() {
+    let rig = Rig::new("mc_clear", None, done_answer()).await;
+    rig.say("one").await;
+    rig.say("two").await;
+    let r = rig.verb(json!({"type": "context_clear", "why": "next"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    rig.say("three").await;
+    rig.say("four").await;
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![2], "the one break is the request after the clear: {:#?}", breaks(&reqs));
+}
+
+/// A `context_fold` is a planned rewrite: only its request breaks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s10_a_context_fold_is_a_planned_break_and_the_requests_after_it_extend_each_other() {
+    let rig = Rig::new("mc_fold", None, done_answer()).await;
+    rig.say("one").await;
+    rig.say("two").await;
+    let rows = rig.rows().await;
+    let ids: Vec<i64> = rows.iter().filter(|r| r["kind"].is_null() && ["user", "assistant"].contains(&r["role"].as_str().unwrap_or(""))).filter_map(|r| r["id"].as_i64()).collect();
+    let r = rig.verb(json!({"type": "context_fold", "from": ids[0], "to": ids[1], "summary": "the first exchange"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    rig.say("three").await;
+    rig.say("four").await;
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![2], "the one break is the request after the fold: {:#?}", breaks(&reqs));
+}
+
+/// A restart with a changed system prompt is a planned rewrite of the system block only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s11_a_restart_with_a_changed_system_prompt_rewrites_the_system_block_only() {
+    let rig = Rig::new("mc_restart", None, done_answer()).await;
+    rig.say("one").await;
+    rig.say("two").await;
+    rig.update(json!({"system_prompt": "You are the changed role."})).await;
+    // a restart: the chat's RAM is gone, its records stay
+    crate::state::drop_state(&rig.agent);
+    rig.say("three").await;
+    rig.say("four").await;
+    let reqs = rig.chats();
+    let broke = breaks(&reqs);
+    assert_eq!(broke.iter().map(|(k, _)| *k).collect::<Vec<_>>(), vec![2], "{broke:#?}");
+    assert!(broke[0].1.starts_with("message 0 (\"system\")"), "only the system block differs: {broke:#?}");
+    assert_eq!(first_difference(&reqs[1][1..], &reqs[2][1..]), None, "the rest of the history is as sent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "#868: a record edit of `system_prompt` in a live chat (no restart) rewrites the system block (message 0) of the very next request; owner 2026-12-06: the block is fixed for the chat's run and an edit takes effect on restart"]
+async fn s12_a_live_system_prompt_edit_does_not_change_the_running_chat() {
+    let rig = Rig::new("mc_live_edit", None, done_answer()).await;
+    rig.say("one").await;
+    rig.update(json!({"system_prompt": "You are the changed role."})).await;
+    rig.say("two").await;
+    rig.say("three").await;
+    assert_append_only(&rig.s, 1);
+}
+
+/// A compaction the window forces: its request is the one planned break.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "#868: the compacting request 3 shows `[context-notice] Your conversation exceeded the window..` (with the summary) as message 1 and drops `one`; request 4 breaks again: message 1 is `one` back, the notice is gone (it was shown in that one request only, not stored as a row)"]
+async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_each_other() {
+    let rig = Rig::new("mc_compact", Some(8000), done_answer()).await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    // one message that takes the prompt over TRIGGER of the window, then small turns
+    rig.say(&format!("a long paste: {}", "padding words go here ".repeat(1000))).await;
+    for t in ["five", "six", "seven", "eight", "nine"] {
+        rig.say(t).await;
+    }
+    let rows = rig.rows().await;
+    assert!(rows.iter().any(|r| r["kind"] == json!("view")), "the window forced a compaction");
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    // the compacting request (3) is the planned break; the next one extends it
+    assert_eq!(at, vec![3], "{:#?}", breaks(&reqs));
+}
+
+// ─── PR2: the owner's example, end to end ───────────────────────────────────
+
+/// THE OWNER'S EXAMPLE over three passes. A person asks the chat to read `big.txt` (over
+/// `AUTOFOLD_AT`); the model thinks and reads. The reply arrives and is folded from its first
+/// send, with its summary. The model thinks and `recall`s it: the body arrives as a NEW row,
+/// whole, never refolded. Each request extends the last; the thoughts stay markers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_thinking() {
+    let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
+    let o2 = Arc::clone(&own);
+    let rig = Rig::new(
+        "mc_owner",
+        Some(1_000_000),
+        Box::new(move |n, msgs| {
+            let me = o2.lock().unwrap().clone().unwrap();
+            match n {
+                0 => format!(
+                    "<think>PLAN-ONE</think>Reading it.\n{}",
+                    call_envelope(&format!("ff_{me}"), json!({"type": "read", "path": "big.txt"}), Some("self"))
+                ),
+                1 => format!("<think>PLAN-TWO</think>I need the body.\n{}", recall_of(&me, folded_id(msgs).unwrap_or_else(|| panic!("the fold: {}", text_of(msgs.last().unwrap()).chars().take(700).collect::<String>())))),
+                _ => format!("<think>PLAN-THREE</think>Done.\n{DONE}"),
+            }
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = Some(rig.agent.clone());
+    let root = rig._tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&root).unwrap();
+    let body: String = (0..9000).map(|i| format!("seg{i:05} ")).collect();
+    std::fs::write(root.join("big.txt"), &body).unwrap();
+    rig.say("read big.txt").await;
+
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 3, "three passes");
+    let (r1, r2, r3) = (&reqs[0], &reqs[1], &reqs[2]);
+    // the text of each request, past the system block
+    let flat = |r: &[Value]| serde_json::to_string(&r[1..]).unwrap();
+    let (t1, t2, t3) = (flat(r1), flat(r2), flat(r3));
+    assert!(!t1.contains("<folded"), "pass 1 holds no reply yet");
+
+    // pass 2: the large reply is folded from its first send, carrying its summary; no body
+    let fold_id = folded_id(r2).expect("pass 2 folds the large reply");
+    let leg = format!("ff_{}", rig.agent);
+    let fold = json_text(&format!("<folded id=\"{fold_id}\" verb=\"read\" from=\"{leg}\" tokens=\""));
+    assert!(t2.contains(&fold), "{t2}");
+    assert!(t2.contains(&format!("SUMMARY-1")), "the fold carries its summary: {t2}");
+    assert!(t2.contains(&json_text(&default_unfold(rig.agent.as_str(), fold_id))), "and the unfold call: {t2}");
+    assert!(!t2.contains("seg03500"), "the body was never sent in pass 2");
+
+    // pass 3: the recall arrives as a new row, whole; the fold row is as it was sent
+    assert!(t3.contains("seg00000") && t3.contains("seg08999"), "the recall reply carries the whole body");
+    assert_eq!(t3.matches("seg03500").count(), 1, "once: the body is in the recall row only");
+    assert_eq!(t3.matches(&fold).count(), 1, "the fold is still the one row, not refolded");
+    assert_eq!(folded_id(r3), Some(fold_id), "no second fold: the recall row is not folded");
+
+    // the thoughts are markers, the same bytes in both requests
+    assert!(!t2.contains("PLAN-") && !t3.contains("PLAN-"), "thinking never rides in the clear");
+    assert_eq!(t2.matches("<thought id=").count(), 1, "pass 2 holds the first thought");
+    assert_eq!(t3.matches("<thought id=").count(), 2, "pass 3 holds both");
+    assert_eq!(r2[..], r3[..r2.len()], "request 2 is a prefix of request 3, byte for byte");
+}
