@@ -28,7 +28,7 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
         ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
         ("kernels", Some("sidebar"), none.clone()),
         ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),

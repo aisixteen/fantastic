@@ -596,11 +596,11 @@ mod blueprint_grant_tests {
     fn the_main_canvas_holds_only_reflect_on_the_root() {
         let k = blueprint_kernel();
         // the line is the canvas's own, held to hand down to a team instantiated in it
-        // (non-elevating). The root is outside `user`'s tree, so `user` (its parent) must also hold
-        // the line as the cap before the gate lets the call through: that line is not seeded
-        // (owner decision pending), and the gate is not asserted here.
+        // (non-elevating). The root is outside `user`'s tree, so `user` (its parent) holds
+        // the line as the cap too: the gate lets the reflect through.
         let can = k.resolve_target("canvas_root").unwrap().record().meta["can"].clone();
         assert_eq!(can[ROOT], serde_json::json!({"call": ["reflect"]}), "{can}");
+        assert!(may(&k, "canvas_root", "reflect", ROOT), "the line is live: the gate passes the reflect");
         for verb in ["kernel_stop", "create_agent", "update_agent", "delete_agent", "list", "send"] {
             assert!(!may(&k, "canvas_root", verb, ROOT), "no {verb}");
         }
