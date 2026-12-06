@@ -21,32 +21,26 @@ fn dumps_list(v: &[String]) -> String {
 }
 
 /// The lines every panel's program holds: it calls `dev` AS itself (a renderer reaches
-/// only its own agent).
+/// only its own agent). No `watch`: a job's end comes back as a message to its starter.
 fn dev_line() -> Value {
-    json!({"can": {"dev": {"call": ["start", "stop", "status", "watch", "reflect"]}}})
+    json!({"can": {"dev": {"call": ["start", "stop", "tail", "status", "reflect"]}}})
 }
 
-/// The verbs `dev`'s events arrive as, once a panel's program watches it.
-const VERBS: &str = "progress: {doc: \"A line `dev` printed (its event).\", schema: {type: object}}
-job_done: {doc: \"A `dev` job ended (its event).\", schema: {type: object}}";
+/// The verb a job's exit arrives as (#839): `send`, the starter's own message `[exec job N ended] {…}`.
+const VERBS: &str = "send: {doc: \"A job this agent started ended (exec's message to its starter).\", schema: {type: object}}";
 
-/// EVERY panel's program: `attach` watches `dev` (its events come back as `progress` /
-/// `job_done` and are emitted to the renderer); `build`, `run` and `stop` call `dev` as
-/// this agent.
+/// EVERY panel's program: `build`, `run` and `stop` call `dev` as this agent (`start` acks
+/// with the job id); the job's exit comes back later as ONE `send` message to this agent
+/// (`[exec job N ended] {job_id, status, exit_code, lines}`), which `ended` emits to the
+/// renderer as `job_done` with the lines `tail` reads from the job's log. Nothing watches and nothing polls.
 fn program(port: u16) -> String {
     let (build, run) = (build_argv(), run_argv(port));
     format!(
-        "import fantastic_agent as fa
+        "import json
+import fantastic_agent as fa
 
 BUILD = {}
 RUN = {}
-attached = []
-
-
-def attach(p):
-    if not attached:
-        attached.append(fa.send(\"dev\", {{\"type\": \"watch\", \"watcher\": fa.SELF_ID}}))
-    return {{\"attached\": True}}
 
 
 def build(p):
@@ -61,11 +55,15 @@ def stop(p):
     return fa.send(\"dev\", {{\"type\": \"stop\", \"job_id\": p.get(\"job_id\")}})
 
 
-def relay(p):
-    fa.emit(p)
+def ended(p):
+    text = p.get(\"text\", \"\")
+    r = json.loads(text[text.index(\"{{\"):])
+    t = fa.send(\"dev\", {{\"type\": \"tail\", \"job_id\": r[\"job_id\"], \"lines\": 200}})
+    fa.emit({{\"type\": \"job_done\", \"job_id\": r[\"job_id\"], \"exit_code\": r.get(\"exit_code\"), \"lines\": [l[\"line\"] for l in t.get(\"lines\", [])]}})
+    return {{\"ok\": True}}
 
 
-fa.serve({{\"progress\": relay, \"job_done\": relay}}, web={{\"attach\": attach, \"build\": build, \"run\": run, \"stop\": stop}})
+fa.serve({{\"send\": ended}}, web={{\"build\": build, \"run\": run, \"stop\": stop}})
 ",
         dumps_list(&build),
         dumps_list(&run)
@@ -73,54 +71,46 @@ fa.serve({{\"progress\": relay, \"job_done\": relay}}, web={{\"attach\": attach,
 }
 
 /// The controls: Build, Run, Stop through its own agent; the others told over the page bus.
+/// A job's `job_done` (its exit message, with its last lines) is routed to the log of that job.
 const CONTROLS: &str = r#"export function mount(ctx) {
   ctx.body.innerHTML = '<h3>Controls</h3><button id="b">Build</button> <button id="r">Run</button> <button id="s">Stop</button>';
   const $ = (id) => ctx.root.getElementById(id);
-  let runJob = null;
-  ctx.agent.call({type: 'attach'});
-  $('b').onclick = async () => { const r = await ctx.agent.call({type: 'build'}); ctx.bus.post('buildlog', {type: 'job', job_id: r && r.job_id}); ctx.bus.post('status', {type: 'state', s: 'building'}); };
-  $('r').onclick = async () => { const r = await ctx.agent.call({type: 'run'}); runJob = r && r.job_id; ctx.bus.post('runlog', {type: 'job', job_id: runJob}); ctx.bus.post('status', {type: 'state', s: 'running', job: runJob}); };
+  let buildJob = null; let runJob = null; let running = false;
+  $('b').onclick = async () => { const r = await ctx.agent.call({type: 'build'}); buildJob = r && r.job_id; ctx.bus.post('buildlog', {type: 'job', job_id: buildJob}); ctx.bus.post('status', {type: 'state', s: 'building'}); };
+  $('r').onclick = async () => { const r = await ctx.agent.call({type: 'run'}); runJob = r && r.job_id; running = true; ctx.bus.post('runlog', {type: 'job', job_id: runJob}); ctx.bus.post('status', {type: 'state', s: 'running', job: runJob}); ctx.bus.post('app', {type: 'reload'}); };
   $('s').onclick = async () => { if (runJob !== null) await ctx.agent.call({type: 'stop', job_id: runJob}); };
-  // the app is shown the moment the server says it listens — not on a guessed delay
-  return ctx.agent.on((ev) => { if (ev && ev.type === 'progress' && ev.job_id === runJob && /^Serving HTTP/.test(ev.line)) ctx.bus.post('app', {type: 'reload'}); });
+  return ctx.agent.on((ev) => { if (!ev || ev.type !== 'job_done') return;
+    // a short job can end before its starting call has answered: every log keeps every job's exit by id
+    ctx.bus.post('buildlog', {...ev, type: 'done'}); ctx.bus.post('runlog', {...ev, type: 'done'});
+    if (ev.job_id === buildJob && !running) ctx.bus.post('status', {type: 'state', s: 'built'});
+    if (ev.job_id === runJob) { running = false; ctx.bus.post('status', {type: 'state', s: 'stopped'}); } });
 }
 "#;
 
-/// A log: each job's lines kept as they come (a job's first line can land before the
-/// controls name the job to this panel).
+/// A log: each job's lines kept as its exit message brings them (the exit can land before
+/// the controls name the job to this panel).
 fn log(id: &str, title: &str) -> String {
     format!(
         r#"export function mount(ctx) {{
   ctx.body.innerHTML = '<h3>{title}</h3><pre id="l"></pre>';
   let job = null; const lines = {{}};
   const show = () => {{ ctx.root.getElementById('l').textContent = job === null ? '' : (lines[job] || ''); }};
-  ctx.agent.call({{type: 'attach'}});
-  const offBus = ctx.bus.on('{id}', (p) => {{ if (p && p.type === 'job') {{ job = p.job_id; show(); }} }});
-  const offAgent = ctx.agent.on((ev) => {{ if (!ev || ev.job_id === undefined) return; const k = ev.job_id;
-    if (ev.type === 'progress') lines[k] = (lines[k] || '') + ev.line + '\n'; else if (ev.type === 'job_done') lines[k] = (lines[k] || '') + '[exit ' + ev.exit_code + ']\n'; else return;
-    if (k === job) show(); }});
-  return () => {{ offBus(); offAgent(); }};
+  return ctx.bus.on('{id}', (p) => {{ if (!p) return;
+    if (p.type === 'job') {{ job = p.job_id; show(); }}
+    else if (p.type === 'done') {{ lines[p.job_id] = p.lines.map((l) => l + '\n').join('') + '[exit ' + p.exit_code + ']\n'; if (p.job_id === job) show(); }} }});
 }}
 "#
     )
 }
 
-/// The status: the run's OWN job (a build's events can land after the run started — its
-/// exit, late on Windows, read as the run stopping).
+/// The status: what the controls say over the bus.
 const STATUS: &str = r#"export function mount(ctx) {
   ctx.body.innerHTML = '<h3>Status</h3><p id="s">idle</p>';
-  const s = () => ctx.root.getElementById('s');
-  let run = null;
-  ctx.agent.call({type: 'attach'});
-  const offBus = ctx.bus.on('status', (p) => { if (p && p.type === 'state') { s().textContent = p.s; if (p.job !== undefined) run = p.job; } });
-  const offAgent = ctx.agent.on((ev) => { if (!ev) return;
-    if (ev.type === 'progress' && /^built:/.test(ev.line) && ev.job_id !== run && s().textContent !== 'running') s().textContent = 'built';
-    if (ev.type === 'job_done' && ev.job_id === run && s().textContent === 'running') s().textContent = 'stopped'; });
-  return () => { offBus(); offAgent(); };
+  return ctx.bus.on('status', (p) => { if (p && p.type === 'state') ctx.root.getElementById('s').textContent = p.s; });
 }
 "#;
 
-/// The app: the served page, reloaded when the controls say it listens.
+/// The app: the served page, reloaded when the controls say Run was clicked.
 fn app(port: u16) -> String {
     format!(
         r#"export function mount(ctx) {{
@@ -194,10 +184,11 @@ mod tests {
         let s = surface(4321);
         assert_eq!(s.len(), 5);
         assert!(s[0].js.contains("ctx.agent.call({type: 'build'})") && s[0].js.contains("ctx.bus.post('app', {type: 'reload'})"));
-        assert!(s[1].js.contains("ctx.bus.on('buildlog',") && s[1].js.contains("+ '\\n'"));
+        assert!(s[1].js.contains("ctx.bus.on('buildlog',") && s[1].js.contains("'\\n'"));
         assert!(s[4].js.contains("127.0.0.1:4321/?"));
         let prog = program(4321);
-        assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && prog.contains("\"watcher\": fa.SELF_ID"));
+        assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && !prog.contains("watch"));
+        assert!(prog.contains("fa.serve({\"send\": ended}"));
         assert!(prog.contains("RUN = [") && prog.contains(", \"-u\", \"serve.py\", \"4321\"]"));
         assert_eq!(dev_line()["can"]["dev"]["call"][0], "start");
         assert_eq!(dumps_list(&["a".into(), "b".into()]), r#"["a", "b"]"#);
