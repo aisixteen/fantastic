@@ -1,4 +1,5 @@
-command: [python3, agent.py]
+command: python3
+args: [agent.py]
 verbs:
   hello: {doc: "Greet by name. Returns {greeting}.", schema: {type: object, properties: {name: {type: string}}, additionalProperties: false}}
   count: {doc: "Adds one to this agent's counter and returns {count}; emits {type: count, count}.", schema: {type: object, properties: {}, additionalProperties: false}}

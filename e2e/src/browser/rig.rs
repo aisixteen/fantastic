@@ -194,7 +194,8 @@ pub fn panel_settings(name: &str, folder: &Path, verbs_yaml: &str) -> crate::Res
         return Err(format!("panel {name}: verbs_yaml is no mapping").into());
     }
     Ok(json!({
-        "command": [py(), "agent.py"],
+        "command": py(),
+        "args": ["agent.py"],
         "verbs": verbs,
         "renderer": "renderer.js",
         "folder": folder.display().to_string(),
@@ -1367,7 +1368,7 @@ mod tests {
     fn a_panel_is_a_py_agent_with_its_renderer() {
         let y = panel_settings("kick", Path::new("/x/kick"), "hit: {doc: 'Hit.', schema: {type: object}}\n").unwrap();
         assert_eq!(y["renderer"], "renderer.js");
-        assert_eq!(y["command"][1], "agent.py");
+        assert_eq!(y["args"][0], "agent.py");
         assert_eq!(y["folder"], "/x/kick");
         assert!(y["verbs"]["hit"].is_object());
         let none = panel_settings("p", Path::new("/x/p"), "").unwrap();

@@ -75,7 +75,7 @@ fn write_program(repo: &Path, work: &Path, docword: &str) -> Result<Value> {
         folder.join("agent.py"),
         "import fantastic_agent as fa\n\ndef survey(p):\n    return {'ok': True}\n\nfa.serve({'survey': survey})\n",
     )?;
-    Ok(json!({"command": [fantastic_e2e::kernel_fx::pyexec::python()?, "agent.py"],
+    Ok(json!({"command": fantastic_e2e::kernel_fx::pyexec::python()?, "args": ["agent.py"],
               "verbs": {VERB: {"doc": doc(docword), "schema": {"type": "object", "properties": {}}}},
               "folder": folder.display().to_string()}))
 }

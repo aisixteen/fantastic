@@ -62,7 +62,8 @@ mod tests {
         let fields = scaffold(&dir, "python_agent", "py_1").unwrap();
         let folder = dir.join("programs").join("py_1");
         assert_eq!(fields["folder"], folder.display().to_string());
-        assert_eq!(fields["command"], serde_json::json!(["python3", "agent.py"]));
+        assert_eq!(fields["command"], "python3");
+        assert_eq!(fields["args"], serde_json::json!(["agent.py"]));
         assert!(fields["verbs"]["hello"]["doc"].is_string());
         assert_eq!(fields["renderer"], "renderer.js");
         assert!(!folder.join("bundle.yaml").exists());
