@@ -638,6 +638,14 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
             assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
         }
+        // the sidebar and its lists, beside the canvas: drawn by their own renderers (#904)
+        for target in ["sidebar", "kernels", "agents"] {
+            for verb in ["web_call", "reflect", "watch"] {
+                assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
+            }
+            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
+            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
+        }
         // nothing outside the canvases
         for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");

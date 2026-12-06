@@ -7,7 +7,10 @@ import { tint, tok } from "../skin/css.ts";
 export const CANVAS_CSS = `
   html, body { margin: 0; padding: 0; height: 100%; background: ${tok("color.page.bg")}; color: ${tok("color.page.text")}; font-family: ${tok("font.family.sans")}; overflow: hidden; }
   #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; display: block; }
-  #canvas { position: relative; width: 100%; height: 100vh; overflow: hidden; z-index: 1; }
+  #page { position: relative; display: flex; flex-direction: row; width: 100%; height: 100vh; z-index: 1; }
+  #side { flex: 0 0 auto; height: 100vh; overflow: hidden; border-right: 1px solid ${tint("color.ink", 10)}; background: ${tok("color.surface.bezel")}; }
+  #side[hidden] { display: none; }
+  #canvas { position: relative; flex: 1 1 0; min-width: 0; height: 100vh; overflow: hidden; z-index: 1; }
   .canvas-world { position: absolute; inset: 0; transform-origin: 0 0; }
   /* its own layer only while it pans / zooms (canvas.ts moving) */
   #canvas.moving .canvas-world { will-change: transform; }

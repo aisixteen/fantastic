@@ -41,9 +41,10 @@ const RENDERER: &str = include_str!("agents_renderer.js");
 /// publishes, never on a timer.
 pub const WEB_TYPES: [&str; 6] = ["tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
 
-/// Where a renderer's `web_call` of type `ty` goes on, as the agent list: `(target, payload)`;
+/// Where a renderer's `web_call` of type `ty` goes on, as the agent list: `(target, payload)` (`root`:
+/// the kernel's own root, which `tree` and `chats` read);
 /// `Err` is the refusal (an unknown type, a field the type does not take, a missing `path`).
-fn web_target(me: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
+fn web_target(me: &AgentId, root: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
     let takes: &[&str] = match ty {
         "list" | "watch_path" | "unwatch_path" => &["path"],
         "tree" | "chats" | "inquiries" => &[],
@@ -55,8 +56,8 @@ fn web_target(me: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(Agen
         return Err(r);
     }
     Ok(match ty {
-        "tree" => (AgentId::from("kernel"), json!({"type": "reflect", "detail": "full"})),
-        "chats" => (AgentId::from("kernel"), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})),
+        "tree" => (root.clone(), json!({"type": "reflect", "detail": "full"})),
+        "chats" => (root.clone(), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})),
         "inquiries" => (AgentId::from(follow::PERSON), json!({"type": "inquiries"})),
         _ => {
             let Some(path) = args.get("path").and_then(Value::as_str) else {
@@ -166,7 +167,9 @@ impl Handler for AgentsBundle {
             // settle answers (#795)
             verbs::Call::WebCall(w) => {
                 let ty = w.payload.r#type;
-                let (target, payload) = match web_target(agent_id, &ty, &w.payload.rest) {
+                // the kernel's own root, by its id (a real kernel's is not `kernel`)
+                let root = kernel.root().map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
+                let (target, payload) = match web_target(agent_id, &root, &ty, &w.payload.rest) {
                     Ok(t) => t,
                     Err(refused) => return Ok(Some(refused)),
                 };

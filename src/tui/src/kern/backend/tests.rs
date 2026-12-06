@@ -79,6 +79,8 @@ fn lines(node: &str) -> Value {
     json!({
         node: {"create": {"who": ["*"], "what": "*"}},
         "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
+        // an agent outside the canvas that its page may draw (the sidebar's lists, #904)
+        "side": {"call": ["reflect"]},
     })
 }
 
@@ -449,8 +451,9 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
     assert!(r["source"].as_str().is_some_and(|s| s.contains("index.html?canvas=")), "{r}");
     let r = web(&h, MAIN, json!({"type": "renderer", "id": MAIN})).await;
     assert_eq!(r["reason"], "bad_arg", "the page draws the canvas itself: {r}");
+    // OTHER is outside this canvas and the canvas holds no `reflect` on it: refused
     let r = web(&h, MAIN, json!({"type": "renderer", "id": OTHER})).await;
-    assert_eq!(r["reason"], "not_found", "not under this canvas: {r}");
+    assert!(r.get("error").is_some() && r.get("source").is_none(), "an agent the canvas may not reflect is refused: {r}");
     // a create through the page, placed by its meta, and the state says it has a renderer
     let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "made"}, "meta": {"x": 7, "y": 8}})).await;
     assert_eq!(r.get("error"), None, "{r}");
@@ -459,6 +462,23 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
     let s = web(&h, MAIN, json!({"type": "state"})).await;
     let made = s["cells"].as_array().unwrap().iter().find(|c| c["id"] == "made").cloned().unwrap_or_default();
     assert_eq!(made["has_renderer"], true, "{s}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An agent outside the canvas is served when the asker may `reflect` it, refused when not (#904).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_call_renderer_serves_an_agent_outside_the_canvas_the_asker_may_reflect() {
+    let (h, dir) = world("web-renderer-outside").await;
+    for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
+        let r = make(&h, crate::env::HUMAN, id, hm, json!({})).await;
+        assert!(r.get("error").is_none(), "{r:?}");
+    }
+    // MAIN holds `reflect` on `side`: its renderer is served
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": "side"})).await;
+    assert_eq!(r, json!({"id": "side", "source": PAINTED_SOURCE}), "{r}");
+    // MAIN holds no line on `hidden`: refused, and no source is given
+    let r = web(&h, MAIN, json!({"type": "renderer", "id": "hidden"})).await;
+    assert!(r.get("error").is_some() && r.get("source").is_none(), "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

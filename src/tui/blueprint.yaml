@@ -31,7 +31,7 @@
 #       ├── exec                   exec_bridge — operator power
 #       ├── home                   the user's home store (~/.fantastic)
 #       ├── web                    web host; holds every line its legs hold (the cap)
-#       │   ├── canvas_ws          the page's leg: web_call, reflect, watch on canvas_root
+#       │   ├── canvas_ws          the page's leg: web_call, reflect, watch on canvas_root and the sidebar
 #       │   ├── canvas_page        the canvas page
 #       │   └── mcp                the coding CLI's leg
 #       │       └── mcp_config     file_bridge for .mcp.json
@@ -73,17 +73,21 @@ agents:
   # kernel from its boot and publishes each change on its own inbox.
   - id: sidebar
     handler_module: sidebar.tools
-    # the cap for the agent list's line below: the files agent is outside this tree
+    # the cap for the agent list's lines below: the files agent is outside this tree, and the
+    # agent list reads the kernel tree (the root, its parent)
     can:
       files: {call: [reflect]}
+      "@root": {call: [reflect]}
     agents:
       - id: kernels
         handler_module: kernels.tools
       - id: agents
         handler_module: agents.tools
-        # the project's name: the files agent's root, from its reflect
+        # the project's name: the files agent's root, from its reflect; the agent tree and
+        # the chats it draws: the kernel's reflect (`tree`, `chats`)
         can:
           files: {call: [reflect]}
+          "@root": {call: [reflect]}
 
   - id: user
     handler_module: user.tools
@@ -93,6 +97,11 @@ agents:
       # the kernel tree, read only: the cap for the line the main canvas holds on the root
       # (the root is outside `user`'s tree; a line is live only when its parent holds it too)
       "@root": {call: [reflect]}
+      # the sidebar's lists, outside `user`'s tree: the cap for the page leg's lines on them
+      # (the canvas's `renderer` serves what the leg may `reflect`, #904)
+      sidebar: {call: [web_call, reflect, watch]}
+      kernels: {call: [web_call, reflect, watch]}
+      agents: {call: [web_call, reflect, watch]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -172,6 +181,10 @@ agents:
           # the cap of canvas_ws's `web_call`, `reflect` and `watch` on `user`'s tree (a
           # create line gives nothing on `canvas_root` itself)
           user: {call: [web_call, reflect, watch]}
+          # the cap of canvas_ws's lines on the sidebar and its lists (outside `user`'s tree, #904)
+          sidebar: {call: [web_call, reflect, watch]}
+          kernels: {call: [web_call, reflect, watch]}
+          agents: {call: [web_call, reflect, watch]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -183,6 +196,10 @@ agents:
             ingress_rule: allow_all_ingress
             can:
               canvas_root: {call: [web_call, reflect, watch]}
+              # the sidebar beside the canvas: its lists draw by their own renderers (#904)
+              sidebar: {call: [web_call, reflect, watch]}
+              kernels: {call: [web_call, reflect, watch]}
+              agents: {call: [web_call, reflect, watch]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page

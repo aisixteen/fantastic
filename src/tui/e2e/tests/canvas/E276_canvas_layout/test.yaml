@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: canvas_layout
+group: canvas
+title: "the canvas page is kernels | agents | canvas: the two lists draw by their own renderers, each column collapses and expands on its own, the canvas takes the width they free, in the light and the dark skin (#904)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 120
+env: {}

@@ -403,6 +403,11 @@ function wantedWatches(filesOn, open) {
   if (!filesOn) return [];
   return [ROOT].concat(Object.keys(open).filter(function (p) { return open[p]; })).sort();
 }
+// the folder that holds `path` (the project's root for a top-level entry)
+function parentOf(path) {
+  var i = String(path).lastIndexOf("/");
+  return i < 0 ? ROOT : path.slice(0, i);
+}
 // the folder to read again when an entry came or went (`files_changed {path, change}`): the
 // one that holds it, when the view lists it
 function changedDirs(ev, lists) {
