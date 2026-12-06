@@ -18,6 +18,11 @@ fn folder(name: &str) -> std::path::PathBuf {
     d
 }
 
+/// The line the page's leg holds on what it draws: `web_call`, `reflect` and `watch`.
+fn page_call() -> Value {
+    json!({"call": ["web_call", "reflect", "watch"]})
+}
+
 /// `id → (parent, can)` as the tree is meant to be.
 fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let star = json!({"create": {"who": ["*"], "what": "*"}});
@@ -25,10 +30,10 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
     let rows: Vec<(&str, Option<&str>, Value)> = vec![
         (DEFAULT_ROOT_ID, None, none.clone()),
         ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
-        ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}})),
+        ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
         ("kernels", Some("sidebar"), none.clone()),
-        ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
+        ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
+        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
         ("store", Some("user"), none.clone()),
         ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
         ("memory", Some("user"), none.clone()),
@@ -44,10 +49,13 @@ fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
                 "canvas_root": star.clone(),
                 "static_files": {"call": ["read", "list", "read_stream"]},
                 "user": {"call": ["web_call", "reflect", "watch"]},
+                "sidebar": page_call(),
+                "kernels": page_call(),
+                "agents": page_call(),
             }),
         ),
         // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-        ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
+        ("canvas_ws", Some("web"), json!({"canvas_root": page_call(), "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
         ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
         (
             "mcp",

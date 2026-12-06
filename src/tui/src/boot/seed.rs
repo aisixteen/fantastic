@@ -318,6 +318,11 @@ mod tests {
         out
     }
 
+    /// The line the page's leg holds on what it draws: `web_call`, `reflect` and `watch`.
+    fn page_call() -> Value {
+        json!({"call": ["web_call", "reflect", "watch"]})
+    }
+
     #[test]
     fn the_seeded_tree_and_its_lines_are_the_initial_tree() {
         let p = sandbox("initial");
@@ -326,10 +331,14 @@ mod tests {
         let none = Value::Null;
         let expect: Vec<(&str, Option<&str>, Value)> = vec![
             ("kernel_memory", None, none.clone()),
-            ("sidebar", None, json!({"files": {"call": ["reflect"]}})),
+            ("sidebar", None, json!({"files": {"call": ["reflect"]}, ROOT_ID: {"call": ["reflect"]}})),
             ("kernels", Some("sidebar"), none.clone()),
-            ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}})),
-            (USER, None, json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}})),
+            ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}, ROOT_ID: {"call": ["reflect"]}})),
+            (
+                USER,
+                None,
+                json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()}),
+            ),
             ("store", Some(USER), none.clone()),
             ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
             ("memory", Some(USER), none.clone()),
@@ -345,10 +354,13 @@ mod tests {
                     "canvas_root": star.clone(),
                     "static_files": {"call": ["read", "list", "read_stream"]},
                     "user": {"call": ["web_call", "reflect", "watch"]},
+                    "sidebar": page_call(),
+                    "kernels": page_call(),
+                    "agents": page_call(),
                 }),
             ),
             // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-            ("canvas_ws", Some("web"), json!({"canvas_root": {"call": ["web_call", "reflect", "watch"]}})),
+            ("canvas_ws", Some("web"), json!({"canvas_root": page_call(), "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
             ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
             (
                 "mcp",
@@ -461,7 +473,10 @@ mod tests {
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
         // the key line
-        assert_eq!(u["can"], json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}}));
+        assert_eq!(
+            u["can"],
+            json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
