@@ -819,6 +819,7 @@ impl BackendBundle {
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
                 if crate::kern::keys::has(&h, &r) {
                     upd["credentials"] = json!({"store": crate::kern::keys::STORE, "ref": r});
+                    // the configure call writes this line because it changes the agent's key
                     let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
                     can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
                     upd["can"] = Value::Object(can);
