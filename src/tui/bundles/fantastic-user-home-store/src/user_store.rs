@@ -841,7 +841,7 @@ mod tests {
         let (on, on_id) = fantastic(&s, Some("g-1"), json!({SWITCH: true, NAME: "left"}));
         call(&s, &on, &on_id, json!({"type": "boot"})).await;
         let other = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("other"));
-        let (ko, ido) = fantastic(&s, Some("g-2"), json!({SWITCH: true}));
+        let (ko, ido) = fantastic(&other, Some("g-2"), json!({SWITCH: true}));
         call(&other, &ko, &ido, json!({"type": "boot"})).await;
         let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: false}));
         assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, json!({"unstored": true}));
@@ -882,14 +882,15 @@ mod tests {
         let r = call(&s, &k, &id, json!({"type": SWITCH, "value": "yes"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("value")), "{r}");
         let none = UserStore::new(Err("neither FANTASTIC_HOME nor HOME is set".into()), here);
-        assert_eq!(call(&none, &k, &id, json!({"type": SWITCH, "value": true})).await["reason"], NOT_FOUND);
+        let (kz, idz) = fantastic(&none, Some("g-1"), json!({}));
+        assert_eq!(call(&none, &kz, &idz, json!({"type": SWITCH, "value": true})).await["reason"], NOT_FOUND);
         let (kn, idn) = fantastic(&s, None, json!({}));
         let r = call(&s, &kn, &idn, json!({"type": SWITCH, "value": true})).await;
         assert!(r["error"].as_str().unwrap().contains("guid"), "{r}");
         assert!(!h.exists());
         assert!(!meta(&k, &id).contains_key(SWITCH) && !meta(&kn, &idn).contains_key(SWITCH), "the records untouched");
         // a boot with the switch on and no home answers the refusal
-        let (k2, id2) = fantastic(&s, Some("g-2"), json!({SWITCH: true}));
+        let (k2, id2) = fantastic(&none, Some("g-2"), json!({SWITCH: true}));
         assert_eq!(call(&none, &k2, &id2, json!({"type": "boot"})).await["reason"], NOT_FOUND);
     }
 
