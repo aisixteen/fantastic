@@ -95,26 +95,6 @@ async fn a_meta_bundle_extends_a_meta_bundle_the_nearest_field_wins() {
 }
 
 #[tokio::test]
-async fn a_reload_rewrites_the_inherited_fields_and_keeps_an_instances_own() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = kernel_with_bundles(&tmp, &[("notes", NOTES)]).await;
-    create(&kernel, json!({"id": "i1", "handler_module": "notes"})).await;
-    create(&kernel, json!({"id": "i2", "handler_module": "notes", "root": "mine"})).await;
-    write_bundle(
-        &tmp,
-        "notes",
-        "base: file_bridge.tools\nsentence: A notes folder.\nrecord:\n  root: notes2\n  allow: ['.']\n",
-    );
-    let r = root_reflect(&kernel, json!({"type": "reload_bundle", "name": "notes"})).await;
-    assert_eq!(r["reloaded"], json!("notes"), "{r}");
-    let (m1, m2) = (meta(&kernel, "i1"), meta(&kernel, "i2"));
-    assert_eq!(m1["root"], json!("notes2"), "an inherited field takes the new value");
-    assert!(!m1.contains_key("readonly"), "a field the bundle dropped goes");
-    assert_eq!(m2["root"], json!("mine"), "the instance's own field stays");
-    assert_eq!(r["instances"], json!(["i1", "i2"]), "{r}");
-}
-
-#[tokio::test]
 async fn a_meta_bundle_is_refused_naming_the_field() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_with_bundles(

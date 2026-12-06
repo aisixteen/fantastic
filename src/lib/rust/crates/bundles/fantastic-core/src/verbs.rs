@@ -83,24 +83,6 @@ pub struct LoadBlob {
     pub name: String,
 }
 
-/// Re-read `bundles/<name>/bundle.yaml` (a new folder loads) and restart every live instance of it, abruptly — an in-flight call is answered with an error naming the reload. Returns {reloaded, instances}. The root answers it.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReloadBundle {
-    /// A folder under `.fantastic/bundles/`: letters, digits, `_` and `-`, starting with a letter or `_`.
-    #[schemars(regex(pattern = r"^[A-Za-z_][A-Za-z0-9_-]*$"))]
-    pub name: String,
-}
-
-/// The folder bundles under this loader's root AS TEXT — {bundles:[{name, folder, text?, error?}]}, each `bundles/<name>/bundle.yaml` raw (`error` when it has none). For a kernel that loads its own folders through this loader (a page kernel's proxy_loader); this loader parses nothing.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReadBundles {
-    /// One folder only (letters, digits, `_` and `-`, starting with a letter or `_`); absent, all of them.
-    #[schemars(regex(pattern = r"^[A-Za-z_][A-Za-z0-9_-]*$"))]
-    pub name: Option<String>,
-}
-
 fantastic_kernel::verbs! {
     "boot" => Boot,
     "shutdown" => Shutdown,
@@ -109,6 +91,4 @@ fantastic_kernel::verbs! {
     "forget_record" => ForgetRecord,
     "persist_blob" => PersistBlob,
     "load_blob" => LoadBlob,
-    "reload_bundle" => ReloadBundle,
-    "read_bundles" => ReadBundles,
 }

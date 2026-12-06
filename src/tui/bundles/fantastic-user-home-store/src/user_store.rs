@@ -576,8 +576,10 @@ mod tests {
 
     /// One fantastic: a root carrying `guid` (`None`: no guid) and a `user_store`
     /// whose record is `meta` — what a boot hydrates from disk.
-    fn fantastic(guid: Option<&str>, meta: Value) -> (Arc<Kernel>, AgentId) {
-        let k = Arc::new(Kernel::new());
+    fn fantastic(store: &UserStore, guid: Option<&str>, meta: Value) -> (Arc<Kernel>, AgentId) {
+        let mut k = Kernel::new();
+        k.bundles.register(HANDLER_MODULE, store.clone());
+        let k = Arc::new(k);
         let root = agent("kernel_state", None, None, guid.map_or(json!({}), |g| json!({"guid": g})));
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
@@ -590,7 +592,6 @@ mod tests {
         // THROUGH A DISPATCH, `s` the agent's bundle: the call is checked against the
         // declared verbs, its own record writes are its own calls, and a verb that
         // defers until its write settled answers then (#795)
-        k.bundles.register_folder(HANDLER_MODULE, Arc::new(s.clone()), json!({}));
         fantastic_kernel::test_support::send_settled(k, vec![fantastic_kernel::Item::new(id.clone(), p)]).await.remove(0).result
     }
 
@@ -613,7 +614,7 @@ mod tests {
     async fn off_by_default_a_boot_writes_nothing() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, Value::Null);
         assert!(!h.exists(), "an off boot creates nothing in the home");
         let r = call(&s, &k, &id, json!({"type": "reflect"})).await;
@@ -630,7 +631,7 @@ mod tests {
         // `here` is a state folder: the stored location exists while it is a directory
         let here = h.parent().unwrap().join("proj");
         let s = UserStore::new(Ok(h.clone()), here.clone());
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         assert_eq!(r[SWITCH], true, "{r}");
         let l = call(&s, &k, &id, json!({"type": "list"})).await;
@@ -667,7 +668,7 @@ mod tests {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
         // a restart: the record comes back from disk with the switch on and a name
-        let (k, id) = fantastic(Some("g-1"), json!({SWITCH: true, NAME: "work"}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true, NAME: "work"}));
         let r = call(&s, &k, &id, json!({"type": "boot"})).await;
         assert_eq!(r["stored"]["folder"], "work", "{r}");
         let first = info(&h, "work").expect("written on boot, under its name");
@@ -685,7 +686,7 @@ mod tests {
     async fn naming_renames_the_folder_and_null_gives_the_guid_back() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         let stored_at = info(&h, "g-1").unwrap()["stored_at"].clone();
         let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "my-app"})).await;
@@ -708,7 +709,7 @@ mod tests {
     async fn naming_while_off_only_records_the_name_switching_on_uses_it() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "later"})).await;
         assert_eq!(r, json!({"name": "later", "folder": "later"}));
         assert!(!h.exists(), "off: nothing written");
@@ -719,10 +720,10 @@ mod tests {
     #[tokio::test]
     async fn a_bad_or_taken_name_is_refused_and_nothing_moves() {
         let h = home();
-        let (ka, a) = fantastic(Some("g-a"), json!({}));
-        let (kb, b) = fantastic(Some("g-b"), json!({}));
         let sa = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("a"));
         let sb = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("b"));
+        let (ka, a) = fantastic(&sa, Some("g-a"), json!({}));
+        let (kb, b) = fantastic(&sb, Some("g-b"), json!({}));
         call(&sa, &ka, &a, json!({"type": SWITCH, "value": true})).await;
         call(&sb, &kb, &b, json!({"type": SWITCH, "value": true})).await;
         call(&sb, &kb, &b, json!({"type": "name_home_folder", "name": "bee"})).await;
@@ -745,7 +746,7 @@ mod tests {
     async fn the_folder_is_found_by_its_guid_not_its_name() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({SWITCH: true}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true}));
         call(&s, &k, &id, json!({"type": "boot"})).await;
         // renamed by hand: the next write finds it by guid and puts it back
         fs::rename(fantastics_dir(&h).join("g-1"), fantastics_dir(&h).join("moved")).unwrap();
@@ -757,7 +758,7 @@ mod tests {
     async fn the_canvas_is_the_runs_and_written_with_the_switch_on() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let url = "http://127.0.0.1:8123/canvas_page/file/index.html";
         assert_eq!(call(&s, &k, &id, json!({"type": "set_canvas", "url": url})).await, json!({"canvas": url}));
         assert!(!h.exists(), "off: kept for the run, nothing written");
@@ -780,11 +781,11 @@ mod tests {
     #[tokio::test]
     async fn unstore_removes_anothers_folder_never_this_ones_nor_a_full_one() {
         let h = home();
-        let (ka, a) = fantastic(Some("g-a"), json!({}));
         let sa = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("a"));
+        let (ka, a) = fantastic(&sa, Some("g-a"), json!({}));
         for g in ["g-b", "g-c", "g-d"] {
-            let (k, id) = fantastic(Some(g), json!({}));
             let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join(g));
+            let (k, id) = fantastic(&s, Some(g), json!({}));
             call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         }
         call(&sa, &ka, &a, json!({"type": SWITCH, "value": true})).await;
@@ -809,7 +810,7 @@ mod tests {
     async fn a_clean_stop_nulls_pid_and_canvas_and_the_next_boot_fills_them() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({SWITCH: true}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true}));
         call(&s, &k, &id, json!({"type": "set_canvas", "url": "http://127.0.0.1:9/canvas_page/file/index.html"})).await;
         let before = info(&h, "g-1").unwrap();
         assert!(before["pid"].is_u64() && before["canvas"].is_string());
@@ -827,7 +828,7 @@ mod tests {
         fs::remove_dir_all(fantastics_dir(&h).join("g-1")).unwrap();
         assert_eq!(call(&s, &k, &id, json!({"type": "shutdown"})).await, json!({"stopped": false}));
         assert!(folders(&h).is_empty());
-        let (ko, ido) = fantastic(Some("g-2"), json!({}));
+        let (ko, ido) = fantastic(&s, Some("g-2"), json!({}));
         assert_eq!(call(&s, &ko, &ido, json!({"type": "shutdown"})).await, json!({"stopped": false}));
         assert!(folders(&h).is_empty());
     }
@@ -837,12 +838,12 @@ mod tests {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
         // the record says off, but a folder of this guid is in the home
-        let (on, on_id) = fantastic(Some("g-1"), json!({SWITCH: true, NAME: "left"}));
+        let (on, on_id) = fantastic(&s, Some("g-1"), json!({SWITCH: true, NAME: "left"}));
         call(&s, &on, &on_id, json!({"type": "boot"})).await;
         let other = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("other"));
-        let (ko, ido) = fantastic(Some("g-2"), json!({SWITCH: true}));
+        let (ko, ido) = fantastic(&s, Some("g-2"), json!({SWITCH: true}));
         call(&other, &ko, &ido, json!({"type": "boot"})).await;
-        let (k, id) = fantastic(Some("g-1"), json!({SWITCH: false}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: false}));
         assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, json!({"unstored": true}));
         assert_eq!(folders(&h), vec!["g-2"], "only this guid's folder goes");
         assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, Value::Null, "nothing left: touches nothing");
@@ -852,7 +853,7 @@ mod tests {
     async fn a_home_write_that_fails_puts_the_switch_and_the_name_back() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         // the fantastics dir exists, private, but cannot be written into
         crate::private_dirs(&h, &fantastics_dir(&h)).unwrap();
         let ro = |mode| crate::sys::set_mode(&fantastics_dir(&h), mode).unwrap();
@@ -875,20 +876,20 @@ mod tests {
         let h = home();
         let here = h.parent().unwrap().join("proj");
         let s = UserStore::new(Ok(h.clone()), here.clone());
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": SWITCH})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("value")), "{r}");
         let r = call(&s, &k, &id, json!({"type": SWITCH, "value": "yes"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("value")), "{r}");
         let none = UserStore::new(Err("neither FANTASTIC_HOME nor HOME is set".into()), here);
         assert_eq!(call(&none, &k, &id, json!({"type": SWITCH, "value": true})).await["reason"], NOT_FOUND);
-        let (kn, idn) = fantastic(None, json!({}));
+        let (kn, idn) = fantastic(&s, None, json!({}));
         let r = call(&s, &kn, &idn, json!({"type": SWITCH, "value": true})).await;
         assert!(r["error"].as_str().unwrap().contains("guid"), "{r}");
         assert!(!h.exists());
         assert!(!meta(&k, &id).contains_key(SWITCH) && !meta(&kn, &idn).contains_key(SWITCH), "the records untouched");
         // a boot with the switch on and no home answers the refusal
-        let (k2, id2) = fantastic(Some("g-2"), json!({SWITCH: true}));
+        let (k2, id2) = fantastic(&s, Some("g-2"), json!({SWITCH: true}));
         assert_eq!(call(&none, &k2, &id2, json!({"type": "boot"})).await["reason"], NOT_FOUND);
     }
 
@@ -896,7 +897,7 @@ mod tests {
     async fn the_switch_and_the_name_persist_as_updated_record_events() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let tap = Arc::clone(&seen);
         k.add_state_subscriber(Arc::new(move |ev: &Value, _| tap.lock().unwrap().push(ev.clone())));
@@ -910,7 +911,7 @@ mod tests {
     async fn the_entry_refuses_what_the_declaration_does_not_name() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         // an unknown verb answers the list; an unknown argument is named; a missing one too
         let r = call(&s, &k, &id, json!({"type": "nope"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
@@ -981,7 +982,7 @@ mod tests {
     async fn reflect_has_no_view() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": "reflect"})).await;
         assert!(r.get("view").is_none(), "{r}");
     }
@@ -994,7 +995,7 @@ mod tests {
     async fn web_call_list_answers_like_list() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let direct = call(&s, &k, &id, json!({"type": "list"})).await;
         let via = call(&s, &k, &id, web(json!({"type": "list"}))).await;
         assert_eq!(via, direct);
@@ -1005,7 +1006,7 @@ mod tests {
     async fn web_call_refuses_the_writers_of_the_registry() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         for p in [json!({"type": SWITCH, "value": true}), json!({"type": "name_home_folder", "name": "mine"}), json!({"type": "unstore", "guid": "g-none"}), json!({"type": "unstore_others"})] {
             let r = call(&s, &k, &id, web(p.clone())).await;
             assert_eq!(r["reason"], "unhandled", "{p}: {r}");
@@ -1018,7 +1019,7 @@ mod tests {
     async fn web_call_unknown_type_is_refused() {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(Some("g-1"), json!({}));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         for ty in ["boot", "shutdown", "set_canvas", "persist_record", "load_tree", "reflect", "web_call"] {
             let r = call(&s, &k, &id, web(json!({"type": ty}))).await;
             assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
