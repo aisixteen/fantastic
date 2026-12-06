@@ -360,14 +360,44 @@ async fn k_send(k: &HostKernel, target: &str, payload: Value) -> Result<Value> {
     Ok(if r.is_object() { r } else { json!({"_reply": r}) })
 }
 
-/// Every record `rest` sees, by id (whole for its own tree).
+/// Every record `rest` sees, by id (whole for its own tree). A `reflect` of a py_agent
+/// shows the program's run (folder, program, security), not the record's settings
+/// (`command`, `args`, `verbs`): those are read from the agent's own `agent.yaml` in the
+/// state tree: `command`, `args` and `verbs` replace the reflect's, the rest is added where the reflect has no such key.
 async fn agents(k: &HostKernel) -> Result<Map<String, Value>> {
+    let on_disk = records_on_disk(&k.workdir);
     let mut out = Map::new();
     for id in wire::agent_ids(k).await? {
-        let rec = wire::record(k, &id).await?;
+        let mut rec = wire::record(k, &id).await?;
+        if let (Some(m), Some(Value::Object(disk))) = (rec.as_object_mut(), on_disk.get(&id)) {
+            for (key, v) in disk {
+                // a reflect lists a py_agent's verbs by name: the record's `verbs` are `{doc, schema}`
+                if matches!(key.as_str(), "command" | "args" | "verbs") {
+                    m.insert(key.clone(), v.clone());
+                } else {
+                    m.entry(key.clone()).or_insert_with(|| v.clone());
+                }
+            }
+        }
         out.insert(id, rec);
     }
     Ok(out)
+}
+
+/// The `agent.yaml` records under the state tree of `workdir`, by id.
+fn records_on_disk(workdir: &std::path::Path) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    for p in crate::oslayer::walk(&workdir.join(".fantastic")) {
+        if p.file_name().is_none_or(|n| n != "agent.yaml") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        let Ok(rec) = serde_yaml::from_str::<Value>(&text) else { continue };
+        if let Some(id) = rec["id"].as_str() {
+            out.insert(id.to_string(), rec);
+        }
+    }
+    out
 }
 
 async fn verbs_of(k: &HostKernel, of: &str) -> Result<BTreeSet<String>> {
@@ -1001,5 +1031,15 @@ mod tests {
         assert_eq!((p["type"].as_str(), p["handler_module"].as_str(), p["parent_id"].as_str()), (Some("create_agent"), Some("py_agent.tools"), Some("ai")));
         assert_eq!((p["command"].as_str(), p["folder"].as_str()), (Some("python3"), Some(".fantastic/bundles/sha_tool")));
         assert!(p["verbs"]["sha256"]["doc"].is_string() && p["verbs"]["sha256"]["schema"].is_object());
+    }
+    #[test]
+    fn a_py_agent_record_is_read_from_its_yaml_on_disk() {
+        let d = crate::oslayer::mkdtemp("nt-unit").unwrap();
+        let f = d.join(".fantastic/agents/ai/agents/sha");
+        std::fs::create_dir_all(&f).unwrap();
+        std::fs::write(f.join("agent.yaml"), "id: sha\nhandler_module: py_agent.tools\ncommand: python3\nargs: [agent.py]\nfolder: x\nverbs:\n  v: {doc: d, schema: {type: object}}\n").unwrap();
+        let recs = records_on_disk(&d);
+        assert!(is_py_agent(&recs["sha"]));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
