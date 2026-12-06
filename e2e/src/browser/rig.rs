@@ -276,10 +276,24 @@ impl Rig {
     /// # Errors
     /// The test.yaml is unreadable, or the artifacts dir cannot be made.
     pub fn new(test_dir: &Path, live: bool) -> crate::Result<Self> {
+        Self::made(test_dir, live, "")
+    }
+
+    /// [`Rig::new`] for the pass in the page's own default view, `fit` (#905): its artifacts beside the first's, as `<id>_fit`.
+    ///
+    /// # Errors
+    /// As [`Rig::new`].
+    pub fn new_fit(test_dir: &Path, live: bool) -> crate::Result<Self> {
+        let mut rig = Self::made(test_dir, live, "_fit")?;
+        rig.view = None;
+        Ok(rig)
+    }
+
+    fn made(test_dir: &Path, live: bool, suffix: &str) -> crate::Result<Self> {
         let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(test_dir.join("test.yaml"))?)?;
         let id = spec["id"].as_str().ok_or("test.yaml has no id")?.to_string();
         let stamp = env("CANVAS_E2E_STAMP").unwrap_or_else(oslayer::stamp);
-        let art = crate::repo_root().join("src").join("tui").join("e2e").join("runs").join(stamp).join(&id);
+        let art = crate::repo_root().join("src").join("tui").join("e2e").join("runs").join(stamp).join(format!("{id}{suffix}"));
         if art.exists() {
             std::fs::remove_dir_all(&art)?;
         }

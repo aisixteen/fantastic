@@ -34,6 +34,16 @@ impl Outcome {
         }
     }
 
+    /// Two passes of one probe (the spatial canvas, then the page's default fit): a pass only when both are.
+    #[must_use]
+    pub fn with_fit(self, fit: Self) -> Self {
+        let note = |o: &Self| match o {
+            Self::Pass(n) | Self::Fail(n) | Self::Skip(n) => n.clone(),
+        };
+        let ok = matches!(self, Self::Pass(_)) && matches!(fit, Self::Pass(_));
+        Self::of(ok, format!("spatial: {} · fit: {}", note(&self), note(&fit)))
+    }
+
     /// The line the probe process prints (with the blank line before a verdict).
     #[must_use]
     pub fn line(&self) -> String {
