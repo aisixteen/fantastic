@@ -317,6 +317,11 @@ function pinRows(root, chats, folded, status, asks, files, project, opts) {
   var at = rows.length > 0 ? 1 : 0;
   return rows.slice(0, at).concat(under, rows.slice(at));
 }
+// the agent a host showing nothing is told to show: the first agent row of the list, the kernel's root left out
+function firstAgentRow(rows, rootId) {
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].id !== rootId) return rows[i].id;
+  return "";
+}
 // how many agents below `n` have an open question
 function asksUnder(n, asks) {
   var c = 0;
@@ -458,7 +463,7 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
 
   var ME = ctx.id;
-  var st = { filesRoot: "", toolsOpen: false, full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "" };
+  var st = { filesRoot: "", toolsOpen: false, full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false };
   var watching = {};
   var $ = function (id) { return ctx.root.getElementById(id); };
   // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
@@ -578,6 +583,11 @@ export function mount(ctx) {
       if (row.kind === "file") host.appendChild(fileRow(row, base));
       else { if (row.id === FILES_ID) base = row.depth; host.appendChild(agentRow(row)); }
     });
+    // the host showed nothing (it said `restore {selected: ""}`): the first agent row is selected, as a click would
+    if (st.first && !searching) {
+      var pick = firstAgentRow(rows, st.tree.id);
+      if (pick !== "") { st.first = false; select(pick); }
+    }
     if (searching && st.filesOn && st.lists[ROOT] === undefined) host.appendChild(el("div", "note", "reading the files…"));
   }
   function projectRow(row) {
@@ -702,6 +712,8 @@ export function mount(ctx) {
     var r = restoredState(m.state);
     // the host names the agent it shows (fit): highlighted, nothing else of the kept state touched
     if (r.selected) { st.selected = r.selected; st.selPath = ""; }
+    // `selected: ""` (the key present, empty): the host has nothing to show, the list picks its first agent
+    else if (m.state && m.state.selected === "" && !st.selected) st.first = true;
     if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.toolsOpen = r.toolsOpen; st.full = r.full; }
     paint(); syncFiles();
   });

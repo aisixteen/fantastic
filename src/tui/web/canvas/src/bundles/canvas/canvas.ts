@@ -616,12 +616,18 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     else if (!remote && from !== null && (m as { type?: unknown } | null)?.type === "ready") told = "", tellList(from);
   });
   // THE LIST HIGHLIGHTS WHAT FIT SHOWS when it was not clicked (at start, after a stale pick): the list's own `restore`
+  const NOTHING = "\u0000";
   let told = "";
   let listId: string | null = null;
   const tellList = (to: string | null = listId): void => {
     if (to === null) return;
     listId = to;
-    if (fitFrame === null || fitPicked !== null) return;
+    if (fitPicked !== null) return;
+    // fit has nothing to show (a canvas with no cell): the list is told so, and selects its first agent
+    if (fitFrame === null) {
+      if (vs.shown(innerWidth) === "fit" && told !== NOTHING) bus.post(SIDEBAR_TOPIC, { type: "restore", to, state: { selected: "" } }), (told = NOTHING);
+      return;
+    }
     const id = fitFrame.dataset["id"] ?? "";
     if (id === "" || id === told) return;
     told = id;
