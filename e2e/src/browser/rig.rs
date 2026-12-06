@@ -182,25 +182,24 @@ pub fn split_place(rec: &Value) -> (Map<String, Value>, Option<Value>) {
     (out, (!meta.is_empty()).then_some(Value::Object(meta)))
 }
 
-/// The `bundle.yaml` of a seeded panel: a `py_agent` folder bundle whose renderer is
-/// `renderer.js`, its program `agent.py` under the test's interpreter, its `verbs` the
-/// YAML mapping `verbs_yaml` (empty = none).
+/// The py_agent settings of a seeded panel, for its program folder `folder`: the program
+/// `agent.py` under the test's interpreter (`command`), its `verbs` the YAML mapping
+/// `verbs_yaml` (empty = none), its `renderer` `renderer.js`, and the PATH it inherits.
 ///
 /// # Errors
 /// `verbs_yaml` is not a YAML mapping.
-pub fn panel_bundle_yaml(name: &str, verbs_yaml: &str) -> crate::Result<String> {
+pub fn panel_settings(name: &str, folder: &Path, verbs_yaml: &str) -> crate::Result<Value> {
     let verbs: Value = if verbs_yaml.trim().is_empty() { json!({}) } else { serde_yaml::from_str(verbs_yaml)? };
     if !verbs.is_object() {
         return Err(format!("panel {name}: verbs_yaml is no mapping").into());
     }
-    let doc = json!({
-        "base": "py_agent",
-        "sentence": format!("The {name} panel."),
+    Ok(json!({
         "command": [py(), "agent.py"],
         "verbs": verbs,
-        "record": {"inherit_env": ["PATH"], "renderer": "renderer.js"},
-    });
-    Ok(serde_yaml::to_string(&doc)?)
+        "renderer": "renderer.js",
+        "folder": folder.display().to_string(),
+        "inherit_env": ["PATH"],
+    }))
 }
 
 /// A record with extra fields merged over.
@@ -677,43 +676,42 @@ impl Rig {
         self.op_ok(id, super::term_probe::start_payload(argv, 80, 24)).await
     }
 
-    /// Seed a PANEL: the folder bundle `.fantastic/bundles/<name>/` (`base: py_agent`, its
-    /// renderer `renderer.js`, its program `agent.py`, its `verbs` from `verbs_yaml`, the
-    /// helper `fantastic_agent.py`), then an instance `id` of it placed on the main canvas at
-    /// `rect` (`[x, y, w, h]`), its display name `name`, with `web` merged into its record
-    /// (the lines its web handlers call with). The instance is created with `create_agent`,
-    /// which loads the new folder itself.
+    /// Seed a PANEL: its program folder (`renderer.js`, `agent.py`, the helper
+    /// `fantastic_agent.py`; see [`Rig::panel_folder`]), then a `py_agent` agent `id` placed on
+    /// the main canvas at `rect` (`[x, y, w, h]`), its display name `name`, its settings
+    /// (`command`, `verbs` from `verbs_yaml`, `renderer`, `folder`) on its own record, with
+    /// `web` merged into it (the lines its web handlers call with).
     ///
     /// # Errors
     /// A file cannot be written or the create was refused.
     #[allow(clippy::too_many_arguments)]
     pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
-        self.panel_bundle(name, renderer_js, verbs_yaml, program_py)?;
-        let rec = with(json!({"id": id, "handler_module": name, "display_name": name}), web.clone());
+        let rec = self.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
         self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await
     }
 
-    /// Write the panel bundle `.fantastic/bundles/<name>/` (see [`Rig::panel`]); a file
-    /// whose text is already the same is left alone (no reload for nothing).
+    /// The `py_agent` record of panel `id` (see [`Rig::panel`]), its program files written.
     ///
     /// # Errors
     /// A file cannot be written, the helper not read, or `verbs_yaml` is no mapping.
-    pub fn panel_bundle(&self, name: &str, renderer_js: &str, verbs_yaml: &str, program_py: &str) -> crate::Result<PathBuf> {
-        let d = self.state().join("bundles").join(name);
+    pub fn panel_record(&self, id: &str, name: &str, renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
+        let d = self.panel_folder(name);
         std::fs::create_dir_all(&d)?;
         let helper = std::fs::read_to_string(crate::repo_root().join(PY_HELPER))?;
-        for (f, text) in [
-            ("fantastic_agent.py", helper),
-            ("agent.py", program_py.to_string()),
-            ("renderer.js", renderer_js.to_string()),
-            ("bundle.yaml", panel_bundle_yaml(name, verbs_yaml)?),
-        ] {
+        for (f, text) in [("fantastic_agent.py", helper), ("agent.py", program_py.to_string()), ("renderer.js", renderer_js.to_string())] {
             let p = d.join(f);
             if std::fs::read_to_string(&p).ok().as_deref() != Some(text.as_str()) {
                 std::fs::write(&p, text)?;
             }
         }
-        Ok(d)
+        let rec = with(json!({"id": id, "handler_module": "py_agent.tools", "display_name": name}), panel_settings(name, &d, verbs_yaml)?);
+        Ok(with(rec, web.clone()))
+    }
+
+    /// The program folder of panel `name` (see [`Rig::panel`]): where its files are written.
+    #[must_use]
+    pub fn panel_folder(&self, name: &str) -> PathBuf {
+        self.proj.join("panels").join(name)
     }
 
     // ── the canvas's own web side (what the page calls) ─────────────────────
@@ -1366,15 +1364,15 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_bundle_is_a_py_agent_with_its_renderer() {
-        let y: Value = serde_yaml::from_str(&panel_bundle_yaml("kick", "hit: {doc: 'Hit.', schema: {type: object}}\n").unwrap()).unwrap();
-        assert_eq!(y["base"], "py_agent");
-        assert_eq!(y["record"]["renderer"], "renderer.js");
+    fn a_panel_is_a_py_agent_with_its_renderer() {
+        let y = panel_settings("kick", Path::new("/x/kick"), "hit: {doc: 'Hit.', schema: {type: object}}\n").unwrap();
+        assert_eq!(y["renderer"], "renderer.js");
         assert_eq!(y["command"][1], "agent.py");
+        assert_eq!(y["folder"], "/x/kick");
         assert!(y["verbs"]["hit"].is_object());
-        let none: Value = serde_yaml::from_str(&panel_bundle_yaml("p", "").unwrap()).unwrap();
+        let none = panel_settings("p", Path::new("/x/p"), "").unwrap();
         assert_eq!(none["verbs"], json!({}));
-        assert!(panel_bundle_yaml("p", "- a\n").is_err());
+        assert!(panel_settings("p", Path::new("/x/p"), "- a\n").is_err());
     }
 
     #[test]

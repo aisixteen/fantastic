@@ -24,8 +24,8 @@
 //!   3. the builder rewrites it with the line kept, then `done`; a tick completes on `H`
 //!      with the key again.
 
-use fantastic_e2e::agentic::new_tool::call;
 use fantastic_e2e::ai::connect::CHAT_MODULE;
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::ai::wire::{self, HOME};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::fixtures::{provider, token_hex};
@@ -42,6 +42,16 @@ use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "subai_key_twin", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// A `send` call of `verb` to `target` carrying `args`.
+fn call(target: &str, verb: &str, args: &[(&str, Value)]) -> String {
+    let mut payload = Map::new();
+    payload.insert("type".into(), json!(verb));
+    for (k, v) in args {
+        payload.insert((*k).to_string(), v.clone());
+    }
+    send_text(target, &Value::Object(payload))
+}
 
 const AI: &str = "ai";
 const AI_PROV: &str = "ai_prov";

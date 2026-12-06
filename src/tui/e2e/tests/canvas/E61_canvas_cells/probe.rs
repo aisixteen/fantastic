@@ -203,11 +203,10 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let g1 = rig.canvas_state("canvas_root").await?["canvas"].clone();
     let g2 = rig.canvas_state(PEER).await?["canvas"].clone();
     r.insert("peer_own_records".into(), json!(rig.host_record(PEER).is_some() && truthy(&g1) && truthy(&g2) && g1 != g2));
-    // f) a py_agent bundle with a renderer, an instance made on the peer (no `meta`: the
-    // canvas places it in free space); the create loads the new folder
-    rig.panel_bundle("card", CARD_JS, "", CARD_PY)?;
-    // the create loads the new folder itself
-    let made = rig.op("kernel", json!({"type": "create_agent", "parent_id": PEER, "id": "card_1", "handler_module": "card"})).await;
+    // f) a py_agent agent with a renderer, made on the peer (no `meta`: the canvas places
+    // it in free space); its settings are on its own record
+    let rec = rig.panel_record("card_1", "card", CARD_JS, "", CARD_PY, &json!({}))?;
+    let made = rig.seed(PEER, &rec).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
     info.insert("card".into(), made);
     second(rig, r, info).await
 }

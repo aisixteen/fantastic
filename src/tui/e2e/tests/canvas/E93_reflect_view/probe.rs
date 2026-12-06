@@ -61,7 +61,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("2 it is placed", placed.get("w").is_some());
         info.insert("placed".into(), placed);
         r.set("3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
-        std::fs::write(rig.proj.join(".fantastic/bundles").join(BUNDLE).join(TWO), renderer("from reflect two"))?;
+        std::fs::write(rig.panel_folder(BUNDLE).join(TWO), renderer("from reflect two"))?;
         let upd = rig.op("kernel", json!({"type": "update_agent", "id": ID, "renderer": TWO})).await;
         info.insert("update".into(), upd);
         r.set("4 a changed view redraws the cell", drawn(&pg, "from reflect two", 30.0).await?);

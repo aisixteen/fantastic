@@ -308,8 +308,7 @@ pub async fn run(env: &Env, bk: &Backend, req: Required) -> Result<Outcome> {
     Ok(play(env, bk, &opts).await?.outcome)
 }
 
-/// The test against the plug `bk`: the master's run, watched, then scored. A scripted
-/// model validates it (`harness/agentic_new_tool`).
+/// The test against the plug `bk`: the master's run, watched, then scored.
 ///
 /// # Errors
 /// A setup step that fails (no verdict).
