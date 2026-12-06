@@ -1,21 +1,31 @@
-//! The fields a py_agent instance's record carries, beside the ones every record has
-//! (issue #642). A bundle's `bundle.yaml` `record:` lays its own defaults under each
-//! instance, and the program reads them, so the record is OPEN: any field is
-//! accepted.
+//! The fields a py_agent agent's record carries, beside the ones every record has
+//! (issue #642): the program's settings live on the agent's own record. The record
+//! stays open: the program may read other fields of its own.
 //!
-//! `renderer` (no declaration needed, the record is open): the path, relative to
-//! the bundle folder, of the ES module the page mounts for the instance
-//! (`export function mount(ctx)`), e.g. `bundle.yaml` `record: {renderer:
-//! renderer.js}`. A path outside the folder (absolute, or with `..`) or a missing
-//! file is no renderer: the canvas then shows the agent's name.
+//! `renderer`: the path, relative to `folder`, of the ES module the page mounts for
+//! the agent (`export function mount(ctx)`). A path outside the folder (absolute,
+//! or with `..`) or a missing file is no renderer: the canvas then shows the
+//! agent's name.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// The record fields the base itself reads (the record is open: the program's own fields ride it).
+/// The program's settings, and what its environment is made of (the record is open).
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Record {
+    /// The program: one word (a path, or a name found on PATH); never a shell line.
+    #[schemars(length(min = 1))]
+    pub command: Option<String>,
+    /// The program's arguments.
+    pub args: Option<Vec<String>>,
+    /// The program's verbs: verb → `{doc, schema}` (`{}` only with a `renderer`).
+    pub verbs: Option<Map<String, Value>>,
+    /// The ES module the page mounts, relative to `folder`.
+    pub renderer: Option<String>,
+    /// The program's folder: its working directory, and where `renderer` is read.
+    #[schemars(length(min = 1))]
+    pub folder: Option<String>,
     /// Names of the kernel's environment variables the program gets (`["*"]` = every one); it gets nothing else.
     pub inherit_env: Option<Vec<String>>,
     /// Environment variables set for the program, over what it inherits.
