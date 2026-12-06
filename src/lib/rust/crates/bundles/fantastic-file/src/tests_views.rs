@@ -833,3 +833,35 @@ async fn web_call_unknown_type_is_refused() {
 fn a_path_cannot_end_the_script() {
     assert_eq!(crate::views::js_string("a</script>\"b"), "\"a\\u003c/script>\\\"b\"");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
+    std::fs::write(served(&tmp).join("b.txt"), "b\n").unwrap();
+    let v = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let w = |ty: &str, p: &str| json!({"type": "web_call", "payload": {"type": ty, "path": p}});
+    let held = call(&k, &v, w("watch_path", "a.txt")).await;
+    assert_eq!(held["paths"], json!(["a.txt"]), "{held}");
+    // the AI moves the view to b.txt; the page takes b.txt, then lets a.txt go
+    let up = call(&k, "kernel_state", json!({"type": "update_agent", "id": v, "path": "b.txt"})).await;
+    assert_eq!(up["updated"], true, "{up}");
+    let both = call(&k, &v, w("watch_path", "b.txt")).await;
+    assert_eq!(both["paths"], json!(["a.txt", "b.txt"]), "{both}");
+    let one = call(&k, &v, w("unwatch_path", "a.txt")).await;
+    assert!(one.get("error").is_none(), "the old path's release was refused: {one}");
+    assert_eq!(one["paths"], json!(["b.txt"]), "{one}");
+    // deleting the view releases what it still holds
+    let del = call(&k, "kernel_state", json!({"type": "delete_agent", "id": v})).await;
+    assert_eq!(del["deleted"], true, "{del}");
+    let mut left = json!(null);
+    for _ in 0..200 {
+        left = call(&k, "fb", json!({"type": "unwatch_path", "path": "sentinel"})).await["paths"].clone();
+        if left == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(left, json!([]), "the deleted view still holds {left}");
+}

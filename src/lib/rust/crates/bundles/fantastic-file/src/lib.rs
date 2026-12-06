@@ -107,8 +107,24 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
         Call::List(a) => Some(a.path.as_deref().unwrap_or_default()),
         Call::ReadStream(a) => Some(&a.path),
         Call::WatchPath(a) => Some(&a.path),
-        Call::UnwatchPath(a) => Some(&a.path),
+        // `unwatch_path` drops only the caller's OWN hold, whatever the path: a view
+        // retargeted by `update_agent` lets go of its old path (the gate would refuse it)
         _ => None,
+    }
+}
+
+impl FileBundle {
+    /// Let go of every watch `view` holds on its bridge.
+    fn release_holds(&self, kernel: &Arc<Kernel>, view: &AgentId) {
+        let Some(bridge) = kernel
+            .resolve_target(view.as_str())
+            .and_then(|a| a.record().meta.get("bridge").and_then(Value::as_str).map(str::to_string))
+        else {
+            return;
+        };
+        let Some(b) = kernel.resolve_target(&bridge) else { return };
+        let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else { return };
+        self.watch.release_holder(&AgentId::from(bridge.as_str()), &view.0, &root, kernel);
     }
 }
 
@@ -289,6 +305,8 @@ impl Handler for FileBundle {
             .is_some_and(|a| a.record().meta.get("view").is_some());
         if is_view {
             views::stop(kernel, &self.views, agent_id).await;
+            // every hold the view took on its bridge (a retargeted view holds more than its relay's path)
+            self.release_holds(kernel, agent_id);
             return Ok(());
         }
         self.text.drop_slots(&agent_id.0);
