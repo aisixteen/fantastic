@@ -1210,10 +1210,32 @@ impl Reply {
         // THE IMAGES OF A RECALLED ROW go on the reply row (#868): read from the row, never
         // carried in the answer the model or a caller sees
         if let Some(id) = self.image_recall(&out) {
-            let (this, k, me) = (self.clone(), Arc::clone(kernel), self.batch.self_id.clone());
+            let me = self.batch.self_id.clone();
+            // the row is in the head the chat holds: read there, the store is not asked; a
+            // row older than the head (before a clear) is read from the store whole
+            if let Some(head) = crate::memory::cached_head(&me, kernel) {
+                if head.iter().any(|r| r.get("id").and_then(Value::as_i64) == Some(id)) {
+                    let attached = images_of_row(&me, kernel, &head, id);
+                    return self.settle(kernel, out, attached).await;
+                }
+            }
+            let (this, k) = (self.clone(), Arc::clone(kernel));
             crate::steps::whole(&me, kernel, (this, out), move |(this, out), rows| async move {
-                let attached = rows.ok().and_then(|rows| images_of_row(&this.batch.self_id, &k, &rows, id));
-                this.settle(&k, out, attached).await;
+                match rows {
+                    Ok(rows) => {
+                        let attached = images_of_row(&this.batch.self_id, &k, &rows, id);
+                        this.settle(&k, out, attached).await;
+                    }
+                    // the reply says so: it never says the images are in the message
+                    Err(e) => {
+                        let text = crate::model_format::fill(
+                            crate::model_format::texts::RECALL_IMAGES_FAILED,
+                            &[("id", &id.to_string()), ("error", &e.0)],
+                        );
+                        let failed = fantastic_kernel::Outcome::new(out.pid, Status::Errored, json!({"error": text}));
+                        this.settle(&k, failed, None).await;
+                    }
+                }
             })
             .await;
             return;
@@ -1296,7 +1318,7 @@ impl Reply {
 
 /// The images of row `id` among `rows`, for the reply row of its `recall`: none when the
 /// row has none or the chat's model is not shown images.
-fn images_of_row(me: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], id: i64) -> Option<crate::images::Attached> {
+pub(crate) fn images_of_row(me: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], id: i64) -> Option<crate::images::Attached> {
     if !crate::images::can(&crate::helpers::agent_meta(me, kernel), crate::images::NEEDS) {
         return None;
     }

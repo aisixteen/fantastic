@@ -133,6 +133,9 @@ pub(crate) fn quote(s: &str) -> String {
 pub(crate) const RECALL_IMAGES_HERE: &str = include_str!("res/texts/recall_images_here.txt");
 /// The same, for a model that is not shown images: `{n}`.
 pub(crate) const RECALL_IMAGES_HIDDEN: &str = include_str!("res/texts/recall_images_hidden.txt");
+/// What the reply of a recall of an image row says when the store refused the read of the
+/// row's images: `{id}`, `{error}`.
+pub(crate) const RECALL_IMAGES_FAILED: &str = include_str!("res/texts/recall_images_failed.txt");
 /// Why a pass was cut, in the cut marker's head (`[model stopped generating]`).
 pub(crate) const CUT_WHY: &str = include_str!("res/texts/cut_why.txt");
 /// The line that names a call as not sent: `{name}`, `{to}`.

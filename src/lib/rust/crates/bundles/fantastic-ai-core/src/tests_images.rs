@@ -680,3 +680,17 @@ struct NoLive;
 impl crate::provider::Live for NoLive {
     async fn token(&self, _t: &str) {}
 }
+
+#[test]
+fn the_failed_image_recall_text_names_the_row_and_the_error_and_not_the_message() {
+    let t = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_FAILED, &[("id", "42"), ("error", "store down")]);
+    assert!(t.contains("42") && t.contains("store down"), "{t}");
+    assert!(!t.contains("are in this message"), "{t}");
+}
+
+#[test]
+fn a_row_without_images_attaches_nothing() {
+    let kernel = Arc::new(Kernel::new());
+    let rows = vec![json!({"id": 7, "role": "user", "content": "plain"})];
+    assert!(crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none());
+}
