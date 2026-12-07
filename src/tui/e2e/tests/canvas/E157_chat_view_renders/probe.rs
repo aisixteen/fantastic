@@ -76,7 +76,7 @@ async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Val
             "canvas_root",
             "canvas_root",
             json!({"type": "create", "record": {"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict", "can": {"user": {"call": ["inquiry", "inquiries", "answer_inquiry"]}}},
+                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict", "can": {"user": {"call": ["inquiry", "inquiries"]}}},
                 "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}),
         )
         .await?;
