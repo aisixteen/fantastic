@@ -206,7 +206,6 @@ Bundles that compile under either tier:
 | `fantastic-anthropic-backend`  | Anthropic's Messages API (`anthropic_backend.tools`) — streamed, no native tools; the key from a credential_store ref, sent as `x-api-key` |
 | `fantastic-mcp-client`         | ONE remote MCP server as an agent (`mcp_client.tools`) — each server tool is a verb of the agent, documented per instance; static key from a credential_store ref |
 | `fantastic-foundation-models-backend` | Apple's on-device Foundation Models system model — links the swift `FantasticFMCore` through its C ABI (`FantasticFMBridge`) on macOS; refuses naming the platform everywhere else (see below) |
-| `fantastic-cli-bundle`         | the `cli` render sink (token/done/say/error/status/context to stdout) |
 
 Full-tier-only bundles (subprocess; excluded from the embedded slice):
 
@@ -252,7 +251,6 @@ rust/
 │       ├── fantastic-anthropic-backend/   Anthropic Messages API (thin binding over ai-core)
 │       ├── fantastic-mcp-client/          a remote MCP server as an agent
 │       ├── fantastic-foundation-models-backend/  Apple on-device model (swift FMCore via C ABI)
-│       ├── fantastic-cli-bundle/          the cli render sink
 │       ├── fantastic-exec-bridge/         command runner + PTY jobs (full-tier only)
 │       ├── fantastic-py-agent/            folder-bundle program base (full-tier only)
 │       └── fantastic-scenario-probes/     e2e fixture agents (test-only feature)

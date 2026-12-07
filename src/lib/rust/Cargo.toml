@@ -32,7 +32,6 @@ members = [
     "crates/bundles/fantastic-anthropic-backend",
     "crates/bundles/fantastic-vllm-backend",
     "crates/bundles/fantastic-foundation-models-backend",
-    "crates/bundles/fantastic-cli-bundle",
     "crates/bundles/fantastic-scenario-probes",
     "crates/bundles/fantastic-exec-bridge",
 ]

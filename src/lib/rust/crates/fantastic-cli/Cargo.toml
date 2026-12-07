@@ -38,7 +38,6 @@ fantastic-mcp-client = { path = "../bundles/fantastic-mcp-client" }
 # subprocess, no dlopen at run time, so the sandboxed tier may carry it; on every
 # other target nothing is linked and a send is refused naming the platform.
 fantastic-foundation-models-backend = { path = "../bundles/fantastic-foundation-models-backend" }
-fantastic-cli-bundle = { path = "../bundles/fantastic-cli-bundle" }
 # TEST-ONLY fixture agents the shared e2e scenarios name. OPTIONAL and
 # off by default — a production binary carries none of it.
 fantastic-scenario-probes = { path = "../bundles/fantastic-scenario-probes", optional = true }

@@ -84,12 +84,6 @@ fn register_default_bundles() -> BundleRegistry {
         fantastic_mail::HANDLER_MODULE,
         fantastic_mail::MailBundle::default(),
     );
-    // The render sink AI backends stream their reply to. Without it that
-    // stream had nowhere to land on rust.
-    reg.register(
-        fantastic_cli_bundle::HANDLER_MODULE,
-        fantastic_cli_bundle::CliBundle,
-    );
     // TEST-ONLY. The shared e2e scenarios declare stateful fixture roles
     // (`dispenser`, `flaky_plant`, `purchase_desk`) that python and js register
     // in process. A compiled kernel can only run what is compiled in, and the

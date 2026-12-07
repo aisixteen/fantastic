@@ -1,23 +1,21 @@
 //! Event routing + the status phase machine.
 //!
-//! Per the LLM contract, stream events go to the originating caller ONLY. There
-//! is ONE rule for how (python `_to_caller`): the `cli` caller round-trips
-//! through the `cli` agent so its handler prints to stdout, and every other
-//! caller gets the event on the BACKEND's inbox tagged with its `client_id` —
-//! the browser's WS subscription mirrors that inbox and filters to its own id.
-//! No fan-out: cli does not see browser tokens, and vice versa.
+//! Per the LLM contract, stream events go to the originating caller ONLY, by ONE
+//! rule: every event lands on the BACKEND's inbox tagged with its `client_id`, and
+//! each view watching the agent (the browser's WS subscription, the terminal) filters
+//! to its own id. No fan-out to other agents, and no agent is found by a fixed id.
 
 use crate::helpers::now_secs;
 use crate::state::BackendState;
 use crate::stream_parts::{Part, PartEvent, PartSplitter};
-use fantastic_kernel::{AgentId, Item, Kernel};
+use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Route a streaming event to the originating caller's inbox — python
-/// `_to_caller`, the ONE rule.
+/// Route a streaming event to the originating caller: the agent's own inbox,
+/// tagged with the caller's `client_id` (the ONE rule).
 pub async fn to_caller(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: &str, mut ev: Value) {
     if let Value::Object(ref mut obj) = ev {
         obj.insert("client_id".to_string(), json!(client_id));
@@ -28,59 +26,7 @@ pub async fn to_caller(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: &str,
     // with `client_id`, whoever made the call, so every view watching the agent
     // (the web's bytes, the terminal's) follows the same state. A synthetic client
     // id has no Agent and no watcher set: a watcher subscribes to the AGENT.
-    if client_id == fantastic_kernel::inquiry::default_client_id() {
-        // the terminal keeps its own feed through the `cli` agent as well
-        feed_cli(kernel, ev.clone()).await;
-    }
     kernel.emit(self_id, ev).await;
-}
-
-/// The events on their way to the `cli` agent, in order, and whether one is out.
-#[derive(Default)]
-struct CliFeed {
-    queue: std::sync::Mutex<(bool, std::collections::VecDeque<Value>)>,
-}
-
-/// THE TERMINAL'S FEED, IN ORDER (#795): each event for the `cli` caller is a call to the
-/// `cli` agent, sent once the one before it settled (its continuation sends the next),
-/// so the terminal prints them in the order they happened and nothing waits.
-async fn feed_cli(kernel: &Arc<Kernel>, ev: Value) {
-    let feed = kernel.extension::<CliFeed>("ai_core.cli_feed");
-    {
-        let mut q = feed.queue.lock().expect("cli feed poisoned");
-        q.1.push_back(ev);
-        if q.0 {
-            return;
-        }
-        q.0 = true;
-    }
-    send_next(Arc::clone(kernel), feed).await;
-}
-
-/// Send the oldest queued event to the `cli` agent; its settle sends the next.
-fn send_next(kernel: Arc<Kernel>, feed: Arc<CliFeed>) -> futures_util::future::BoxFuture<'static, ()> {
-    Box::pin(async move {
-        loop {
-            let ev = {
-                let mut q = feed.queue.lock().expect("cli feed poisoned");
-                match q.1.pop_front() {
-                    Some(ev) => ev,
-                    None => {
-                        q.0 = false;
-                        return;
-                    }
-                }
-            };
-            let (k, f) = (Arc::clone(&kernel), Arc::clone(&feed));
-            let ack = kernel
-                .call(Item::new(AgentId::from("cli"), ev), move |_| send_next(k, f))
-                .await;
-            if ack.status == fantastic_kernel::Status::Accepted {
-                return;
-            }
-            // refused at launch (no `cli` agent here): the next one goes now
-        }
-    })
 }
 
 /// Broadcast a structured `status` event AND update the current entry's

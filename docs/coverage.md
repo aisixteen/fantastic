@@ -150,7 +150,6 @@ Not yet measured. No `cargo llvm-cov` run has been recorded; the numbers will be
 | Rust `fantastic-ai-core` | not yet measured | not yet measured |
 | Rust `fantastic-anthropic-backend` | not yet measured | not yet measured |
 | Rust `fantastic-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-cli-bundle` | not yet measured | not yet measured |
 | Rust `fantastic-core` | not yet measured | not yet measured |
 | Rust `fantastic-credential-store` | not yet measured | not yet measured |
 | Rust `fantastic-exec-bridge` | not yet measured | not yet measured |

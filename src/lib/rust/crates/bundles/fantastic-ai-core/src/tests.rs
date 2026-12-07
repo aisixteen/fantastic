@@ -4313,131 +4313,30 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
     );
 }
 
-/// ONE caller route, python's `_to_caller`: `client_id == 'cli'` is
-/// DISPATCHED to the `cli` agent (so its handler prints to stdout), everyone
-/// else is emitted on the backend's own inbox. Rust selected between the two
-/// with a per-backend `CallerRoute` knob python does not have, so three of the
-/// four backends never reached the `cli` handler at all.
+/// The default client (`cli`) is not special: its events land on the agent's own
+/// inbox like any client's, and nothing is sent to an agent that happens to be
+/// called `cli` (#920: no agent is found by a fixed id).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_cli_caller_round_trips_through_the_cli_agent() {
-    /// Stands in for the real `cli` bundle: records what it was handed.
-    struct CliSink(Arc<std::sync::Mutex<Vec<Value>>>, Arc<tokio::sync::Notify>);
-    /// The one verb the cli sink answers: a streamed token, with where it came from.
-    #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-    struct Token {
-        client_id: String,
-        source: String,
-        /// The event's place in a run of them; the first of a run is slow to print.
-        n: Option<u64>,
-    }
-    fantastic_kernel::verbs! { "token" => Token }
-    #[async_trait]
-    impl Handler for CliSink {
-        type Call = Call;
-        fn name(&self) -> &str {
-            "cli"
-        }
-        fn man(&self) -> &'static str {
-            "A stand-in for the cli bundle: it records the tokens it is handed."
-        }
-        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-            VERBS
-        }
-        fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            dynamic_verbs(a)
-        }
-        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-            &crate::tests_decl::any::RECORD
-        }
-        async fn handle(
-            &self,
-            _agent_id: &AgentId,
-            call: Call,
-            _kernel: &Arc<Kernel>,
-        ) -> Result<Reply, BundleError> {
-            if let Call::Token(t) = call {
-                if t.n == Some(0) {
-                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                }
-                self.0
-                    .lock()
-                    .expect("sink poisoned")
-                    .push(serde_json::to_value(&t).expect("a token"));
-                self.1.notify_waiters();
-            }
-            Ok(None)
-        }
-    }
-
+async fn the_default_client_is_emitted_on_the_agent_like_any_other() {
     let tmp = TempDir::new().unwrap();
-    let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink_noted = Arc::new(tokio::sync::Notify::new());
-    let sink = CliSink(Arc::clone(&seen), Arc::clone(&sink_noted));
-    let kernel = base_kernel(&tmp, move |k| k.bundles.register("cli.sink", sink)).await;
-    let backend_id = id_for(&tmp, "evt_cli");
-    let file_id = format!("ff_{backend_id}");
-    add_file_bridge(&kernel, &file_id, &tmp.path().join(".fantastic")).await;
-    let backend = add_backend(&kernel, &backend_id, &file_id).await;
+    let (kernel, backend) = mk_kernel(&tmp, "evt_cli").await;
     let mut agent_rx = rebind_backend_inbox(&kernel, &backend);
+    let cli = AgentId::from(fantastic_kernel::inquiry::default_client_id().as_str());
+    let mut cli_rx = kernel.ensure_inbox(&cli);
 
-    // The backend already holds its line `cli: {call: [*]}`; `cli` keeps no list.
-    let cli_meta = Map::new();
-    let cli = Agent::new(
-        AgentId::from("cli"),
-        Some("cli.sink".to_string()),
-        kernel.root().map(|r| r.id.clone()),
-        cli_meta,
-        tmp.path().join(".fantastic"),
-        false,
-    );
-    fantastic_kernel::test_support::adopt(&kernel, Arc::clone(&cli));
-
-    // the event is the backend's own send, made in its dispatch
-    fantastic_kernel::test_support::as_agent(
-        backend.clone(),
-        crate::events::to_caller(&kernel, &backend, "cli", json!({"type": "token"})),
-    )
+    fantastic_kernel::send::as_operator(crate::events::to_caller(
+        &kernel,
+        &backend,
+        cli.as_str(),
+        json!({"type": "token", "delta": "x"}),
+    ))
     .await;
-    // the event is a call to the `cli` agent (#795): it lands once that call ran
-    until_noted("the cli sink was handed the event", &sink_noted, || !seen.lock().expect("sink poisoned").is_empty()).await;
-    let handed = seen.lock().expect("sink poisoned").clone();
-    assert_eq!(handed.len(), 1, "the cli handler must run: {handed:?}");
-    assert_eq!(handed[0]["client_id"], json!("cli"));
-    assert_eq!(handed[0]["source"], json!(backend.as_str()));
-    // one model: the same event also lands on the agent's own inbox, for every view watching it
-    let mirrored = agent_rx
-        .try_recv()
-        .expect("a cli event is emitted on the agent too")
-        .payload;
-    assert_eq!(mirrored["client_id"], json!("cli"));
 
-    // …and a NON-cli caller still lands on the agent's own inbox.
-    fantastic_kernel::test_support::as_agent(
-        backend.clone(),
-        crate::events::to_caller(&kernel, &backend, "browser_tok", json!({"type": "token"})),
-    )
-    .await;
-    let ev = agent_rx.try_recv().expect("the browser event").payload;
-    assert_eq!(ev["client_id"], json!("browser_tok"));
-    assert_eq!(seen.lock().expect("sink poisoned").len(), 1);
-
-    // A RUN OF EVENTS reaches the terminal IN ORDER, and nothing waits for it: each is
-    // sent once the one before it settled, so the slow first one is still printing when
-    // the run has been handed over
-    for n in 0..5u64 {
-        fantastic_kernel::test_support::as_agent(
-            backend.clone(),
-            crate::events::to_caller(&kernel, &backend, "cli", json!({"type": "token", "n": n})),
-        )
-        .await;
-    }
-    assert!(
-        seen.lock().expect("sink poisoned").len() < 6,
-        "the run waited for the terminal to print"
-    );
-    until_noted("the cli sink was handed the run", &sink_noted, || seen.lock().expect("sink poisoned").len() == 6).await;
-    let order: Vec<Value> = seen.lock().expect("sink poisoned")[1..].iter().map(|t| t["n"].clone()).collect();
-    assert_eq!(order, (0..5u64).map(|n| json!(n)).collect::<Vec<_>>(), "the terminal's feed is out of order");
+    let ev = agent_rx.try_recv().expect("the event lands on the agent").into_payload();
+    assert_eq!(ev["client_id"], json!(cli.as_str()), "{ev}");
+    assert_eq!(ev["source"], json!(backend.as_str()));
+    assert!(agent_rx.try_recv().is_none(), "one event, once");
+    assert!(cli_rx.try_recv().is_none(), "nothing goes to an agent named after the client");
 }
 
 // ─────────────────────────────────────────────────────────────────

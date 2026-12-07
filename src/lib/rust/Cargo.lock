@@ -950,7 +950,6 @@ dependencies = [
  "fantastic-anthropic-backend",
  "fantastic-bridge",
  "fantastic-bundle",
- "fantastic-cli-bundle",
  "fantastic-core",
  "fantastic-credential-store",
  "fantastic-exec-bridge",
@@ -977,20 +976,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fantastic-cli-bundle"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fantastic-bundle",
- "fantastic-core",
- "fantastic-kernel",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
