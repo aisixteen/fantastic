@@ -1208,11 +1208,13 @@ async fn a_minted_id_takes_the_who_prefix() {
 async fn an_uninstalled_bundle_and_a_bundle_outside_what_answer_the_same() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk_v9_kernel(&tmp);
+    // a line outside the maker's own tree (in it, position creates any bundle)
+    op_create(&k, "kernel", "pen", "counting.tools", json!({})).await;
     op_create(&k, "kernel", "maker", "counting.tools", json!({
-        "maker": create_line(json!(["*"]), json!({"counting.tools": {}})),
+        "pen": create_line(json!(["*"]), json!({"counting.tools": {}})),
     }))
     .await;
-    let mk = |hm: &str| json!({"type": "create_agent", "parent_id": "maker", "handler_module": hm, "id": "c1"});
+    let mk = |hm: &str| json!({"type": "create_agent", "parent_id": "pen", "handler_module": hm, "id": "c1"});
     // the same refusal, naming only the bundle asked for: an agent is never told
     // which bundles are installed beyond its lines
     let uninstalled = send_as(&k, "maker", "kernel", mk("ghost.tools")).await;

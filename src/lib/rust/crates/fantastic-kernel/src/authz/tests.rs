@@ -341,7 +341,7 @@ fn set_can(k: &Kernel, id: &str, can: Value) {
 }
 
 #[test]
-fn position_reaches_own_tree_at_call_level_only() {
+fn position_reaches_own_tree_to_call_and_create_only() {
     let k = v9();
     // team_1 holds no line in its own tree: position alone
     assert!(ok(&k, "team_1", &call("anything"), "team_1"));
@@ -350,8 +350,30 @@ fn position_reaches_own_tree_at_call_level_only() {
     assert!(!ok(&k, "team_1", &upd("description"), "t1_w1"));
     assert!(!ok(&k, "team_1", &upd("can"), "t1_lead"));
     assert!(!ok(&k, "team_1", &Act::Delete, "t1_w1"));
-    assert!(!ok(&k, "team_1", &crt("worker", "t1_w9"), "t1_lead"));
-    assert!(!ok(&k, "team_1", &crt("worker", "t1_w9"), "team_1"));
+    // it creates under itself and anywhere in its tree, any bundle, any id
+    assert!(ok(&k, "team_1", &crt("worker", "t1_w9"), "team_1"));
+    assert!(ok(&k, "team_1", &crt("worker", "t1_w9"), "t1_lead"));
+    assert!(ok(&k, "t1_lead", &crt("", "x"), "t1_lead"));
+    // outside its tree a create still needs a line: its parent, a sibling
+    assert!(!ok(&k, "t1_lead", &crt("worker", "t1_w9"), "team_1"));
+    assert!(!ok(&k, "t1_w1", &crt("worker", "t1_w9"), "t1_w2"));
+    // position is never held: it hands out no create line
+    assert!(!k.cedar_written(&aid("team_1"), &crt("worker", "t1_w9"), &aid("team_1")));
+}
+
+/// A create in one's own tree passes the capped gate with no line (every ancestor's tree
+/// holds the new agent's parent); outside it, a written line is capped by the ancestors.
+#[test]
+fn an_own_tree_create_passes_the_cap_and_an_outside_one_stays_capped() {
+    let k = v9();
+    let ag = |id: &str| k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    let new = crt("worker", "t1_w9");
+    assert!(k.capped_on(&aid("t1_lead"), &new, &ag("t1_lead"), Basis::Whole));
+    assert!(k.capped_on(&aid("team_1"), &new, &ag("t1_w1"), Basis::Whole));
+    // a stale create line outside its tree: its own set allows it, its ancestor does not
+    set_can_stale(&k, "t1_lead", json!({"canvas_root": {"create": {"who": ["*"], "what": "*"}}}));
+    assert!(ok(&k, "t1_lead", &new, "canvas_root"));
+    assert!(!k.capped_on(&aid("t1_lead"), &new, &ag("canvas_root"), Basis::Whole));
 }
 
 #[test]
@@ -428,23 +450,21 @@ fn parent_key_names_only_the_parent_at_call_level() {
 #[test]
 fn who_prefix_matches_one_trailing_star() {
     let k = v9();
-    // t1_lead: t1_lead {create: {who: ["t1_w*"], what: {worker: {}}}}
-    assert!(ok(&k, "t1_lead", &crt("worker", "t1_w3"), "t1_lead"));
-    assert!(ok(&k, "t1_lead", &crt("worker", "t1_w"), "t1_lead"));
-    assert!(ok(&k, "t1_lead", &crt("worker", "t1_w3_x"), "t1_lead"));
-    assert!(!ok(&k, "t1_lead", &crt("worker", "x_w3"), "t1_lead"));
-    assert!(!ok(&k, "t1_lead", &crt("worker", "t1_x3"), "t1_lead"));
-    assert!(!ok(&k, "t1_lead", &crt("exec_bridge", "t1_w4"), "t1_lead"));
-    assert!(!ok(&k, "t1_lead", &crt("worker", "t1_w3"), "team_1"));
+    // a create line outside the holder's own tree (in it, position creates anything):
+    // t1_tasks, t1_lead's sibling, on t1_lead
+    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}));
+    assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w3"), "t1_lead"));
+    assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w"), "t1_lead"));
+    assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w3_x"), "t1_lead"));
+    assert!(!ok(&k, "t1_tasks", &crt("worker", "x_w3"), "t1_lead"));
+    assert!(!ok(&k, "t1_tasks", &crt("worker", "t1_x3"), "t1_lead"));
+    assert!(!ok(&k, "t1_tasks", &crt("exec_bridge", "t1_w4"), "t1_lead"));
+    assert!(!ok(&k, "t1_tasks", &crt("worker", "t1_w3"), "team_1"));
     // a literal id matches itself only
-    set_can(
-        &k,
-        "t1_lead",
-        json!({"t1_lead": {"create": {"who": ["t1_w1"], "what": {"worker": {}}}}}),
-    );
-    assert!(ok(&k, "t1_lead", &Act::Delete, "t1_w1"));
-    assert!(!ok(&k, "t1_lead", &Act::Delete, "t1_w2"));
-    assert!(!ok(&k, "t1_lead", &crt("worker", "t1_w10"), "t1_lead"));
+    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w1"], "what": {"worker": {}}}}}));
+    assert!(ok(&k, "t1_tasks", &Act::Delete, "t1_w1"));
+    assert!(!ok(&k, "t1_tasks", &Act::Delete, "t1_w2"));
+    assert!(!ok(&k, "t1_tasks", &crt("worker", "t1_w10"), "t1_lead"));
 }
 
 #[test]
@@ -508,19 +528,9 @@ fn a_create_line_creates_anywhere_in_its_targets_tree() {
     assert!(ok(&k, "canvas_ws", &crt("chat", "cell_1"), "team_1"));
     assert!(!ok(&k, "canvas_ws", &crt("chat", "cell_1"), "user"));
     assert!(!ok(&k, "canvas_ws", &crt("chat", "cell_1"), "files"));
-    // canvas_root's own create line reaches into the garage too, for its bundles only
-    assert!(ok(
-        &k,
-        "canvas_root",
-        &crt("chat", "cell_2"),
-        "canvas_garage"
-    ));
-    assert!(!ok(
-        &k,
-        "canvas_root",
-        &crt("exec_bridge", "exec_2"),
-        "canvas_garage"
-    ));
+    // canvas_root creates in its own tree (the garage) by position, any bundle
+    assert!(ok(&k, "canvas_root", &crt("chat", "cell_2"), "canvas_garage"));
+    assert!(ok(&k, "canvas_root", &crt("exec_bridge", "exec_2"), "canvas_garage"));
 }
 
 #[test]
@@ -808,13 +818,14 @@ fn held(k: &Kernel, caller: &str, target: &str) -> Held {
 #[test]
 fn cap_skips_an_ancestor_whose_tree_holds_the_target() {
     let k = v9();
-    // t1_lead creates under itself: team_1 holds no create line, but its tree
-    // holds the target, so it is skipped
-    assert!(!ok(&k, "team_1", &crt("worker", "t1_w3"), "t1_lead"));
-    assert!(allowed(&k, "t1_lead", &crt("worker", "t1_w3"), "t1_lead"));
+    // t1_tasks creates under t1_lead by its line: team_1 holds no create line, but its
+    // tree holds the target, so it is skipped
+    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}));
+    assert!(!k.cedar_written(&aid("team_1"), &crt("worker", "t1_w3"), &aid("t1_lead")));
+    assert!(allowed(&k, "t1_tasks", &crt("worker", "t1_w3"), "t1_lead"));
     // canvas_ws creates under canvas_root: web caps it (its tree does not hold
     // canvas_root, its line does), user is skipped (its tree holds canvas_root)
-    assert!(!ok(&k, "user", &crt("chat", "cell_1"), "canvas_root"));
+    assert!(!k.cedar_written(&aid("user"), &crt("chat", "cell_1"), &aid("canvas_root")));
     assert!(allowed(
         &k,
         "canvas_ws",
