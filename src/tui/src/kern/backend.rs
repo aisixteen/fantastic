@@ -2029,6 +2029,13 @@ pub(crate) mod create_tests {
         let r = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::presets(&h, &By::Operator, &me, d))).await;
         assert!(r["executables"].is_object(), "the person's `path` answer: {r}");
         assert_eq!(r["records"]["terminal"]["handler_module"], json!("exec_bridge.tools"));
+        // a canvas holding no `path` line: the rest of the presets, and no programs
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::env::HUMAN, json!({"call": ["inquiry"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["load_tree"]}));
+        let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
+        let r = fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item])).await.remove(0).result;
+        assert_eq!(r["executables"], Value::Null, "{r}");
+        assert_eq!(r["sidebar"], json!("sidebar"), "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
