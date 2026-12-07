@@ -2391,3 +2391,43 @@ async fn a_deleted_ids_lines_are_gone_and_a_new_agent_of_that_id_inherits_none()
     op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
     assert!(!k.may_call(&AgentId::from("w"), "reflect", &AgentId::from("svc")), "the new svc is reached by no old line");
 }
+
+/// A NARROWED LINE TAKES ITS CHILDREN'S WITH IT (#918): when `hub` loses its
+/// line on `svc`, the line its child holds on `svc` goes in the same write (one
+/// `updated` event each), and its other lines stay.
+#[tokio::test]
+async fn a_narrowed_line_removes_the_child_lines_over_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "other", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "hub", "counting.tools",
+        json!({"svc": {"call": ["reflect"]}, "other": {"call": ["reflect"]}})).await;
+    op_create(&k, "hub", "kid", "counting.tools",
+        json!({"svc": {"call": ["reflect"]}, "other": {"call": ["reflect"]}})).await;
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let tap = Arc::clone(&seen);
+    k.add_state_subscriber(Arc::new(move |ev: &Value, _| tap.lock().unwrap().push(ev.clone())));
+    let r = op_send(&k, json!({"type": "update_agent", "id": "hub", "can": {"other": {"call": ["reflect"]}}})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(meta_of(&k, "kid")["can"], json!({"other": {"call": ["reflect"]}}), "the kid's line on svc went with hub's");
+    let kid_updated = seen.lock().unwrap().iter().any(|ev| ev["agent_id"] == "kid" && ev["kind"] == "updated");
+    assert!(kid_updated, "the removal is an update of the kid");
+}
+
+/// LIVE AT THE WRITE (#918): a `can` write that leaves a line dead — over the
+/// parent's cap, or naming no agent — is refused, the operator's included, so the
+/// next load never refuses the folder.
+#[tokio::test]
+async fn a_can_write_leaving_a_line_dead_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
+    op_create(&k, "hub", "kid", "counting.tools", Value::Null).await;
+    let r = op_send(&k, json!({"type": "update_agent", "id": "kid", "can": {"svc": {"call": ["reflect"]}}})).await;
+    assert_eq!(r["reason"], "not_allowed", "over hub's cap: {r}");
+    let r = op_send(&k, json!({"type": "update_agent", "id": "hub", "can": {"nobody": {"call": ["reflect"]}}})).await;
+    assert_eq!(r["reason"], "not_allowed", "names no agent: {r}");
+    assert!(meta_of(&k, "kid").get("can").is_none() && meta_of(&k, "hub").get("can").is_none());
+}

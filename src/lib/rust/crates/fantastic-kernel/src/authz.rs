@@ -1,8 +1,8 @@
 //! Call security — the grant model (v9, #754).
 //!
 //! - **One field.** An agent's grants are one record field, `can`: lines, each a
-//!   target (a literal local agent id, or `$parent`) and the one level held there
-//!   — `call: [verbs]`, `update: [fields]` (which includes calling every verb) or
+//!   target (a literal local agent id, or `$parent`) and a level held there
+//!   (one per target, or `call` and `create` together) — `call: [verbs]`, `update: [fields]` (which includes calling every verb) or
 //!   `create: {who, what}` (creating agents of `what`'s bundles with ids matching
 //!   `who` under the target, and updating, calling and deleting the agents
 //!   strictly under it that it selects). `*` means everything in any slot; a
