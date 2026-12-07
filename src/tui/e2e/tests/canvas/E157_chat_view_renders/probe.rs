@@ -68,15 +68,15 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
 }
 
 /// The chat is made as the canvas makes every AI (the canvas's `create`, here its `web_call`
-/// as the page sends it: a provider and its chat, the chat holding the `user` lines it asks
-/// with), placed by the create's `meta`; its frame draws the chat bundle's renderer.
+/// as the page sends it: a provider and its chat; the canvas hands the chat the `user` lines
+/// it asks with), placed by the create's `meta`; its frame draws the chat bundle's renderer.
 async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
     let made = rig
         .web_call(
             "canvas_root",
             "canvas_root",
             json!({"type": "create", "record": {"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict", "can": {"user": {"call": ["inquiry", "inquiries"]}}},
+                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"},
                 "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}),
         )
         .await?;

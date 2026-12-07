@@ -6,8 +6,8 @@
 //! b) a file made on disk appears in the open folder, without a reload;
 //! c) a file changed on disk updates the pinned preview;
 //! d) a file removed on disk leaves the tree;
-//! e) a click on a Markdown row of the tree points the follower, which renders the
-//!    Markdown it selects (the tree keeps its own selection);
+//! e) (an AI's select, `update_agent {id: <follower>, path}`, has no page route: the
+//!    bundle's unit test covers it, `a_retargeted_view_lets_go_of_its_old_path…`);
 //! f) the tree's agent rows are what its canvas reflects of itself (`$parent`): the
 //!    `files` agent has its row and badge, and a click on it makes the follower show the
 //!    live agent;
@@ -118,11 +118,6 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         // 5 removed on disk, gone from the tree
         std::fs::remove_file(src.join("new.txt"))?;
         r.set("5 a deleted file leaves the tree", pg.until(&format!("!{}", row("src/new.txt")), 15.0).await?);
-        // 6 a click on a Markdown row points the follower at the file
-        pg.js(&format!("{}.querySelector('.tw').click()", row("docs"))).await?;
-        r.set("6b opening docs lists its Markdown", pg.until(&format!("!!{}", row("docs/a.md")), 15.0).await?);
-        pg.js(&format!("{}.click()", row("docs/a.md"))).await?;
-        r.set("6c the follower renders the Markdown", pg.until(&format!("{}?.querySelector('.pv-md h1')?.textContent === 'Title'", root(FOLLOW)), 15.0).await?);
         // 7 an agent row: the canvas's own reflect lists `files`
         let agent_row = format!("{}?.querySelector('.ft-row.agent[data-agent=\"files\"]')", root(TREE));
         r.set("7a the tree lists the canvas's agents (its reflect)", pg.until(&format!("!!{agent_row}"), 20.0).await?);

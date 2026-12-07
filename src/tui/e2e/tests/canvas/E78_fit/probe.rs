@@ -178,7 +178,7 @@ mod tests {
         assert!(js.starts_with("export function mount(ctx)"));
         assert!(js.contains("ctx.fit(") && js.contains("type: 'fitted'"));
         assert!(js.contains("padding = '8px'"));
-        assert!(PROGRAM.contains("web={\"fitted\": got}"));
+        assert!(PROGRAM.contains("web={\"fit\": fit, \"last\": fitted, \"fitted\": got}"));
         assert!(VERBS.contains("fit:") && VERBS.contains("fitted:"));
     }
 }
