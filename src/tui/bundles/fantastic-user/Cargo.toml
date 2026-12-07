@@ -9,12 +9,10 @@ description = "`user` — the one human, as an agent (`user.tools`): every call 
 # Outside `src/lib`, like the MCP leg: only the kernel's public surface.
 [dependencies]
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
-fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
 async-trait = "0.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 schemars = { version = "0.8", features = ["preserve_order"] }
-serde_yaml = "0.9"
 tokio = { version = "1.40", features = ["sync", "time", "process", "rt"] }
 
 [dev-dependencies]

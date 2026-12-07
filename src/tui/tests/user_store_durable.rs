@@ -81,7 +81,7 @@ async fn the_switch_and_the_name_are_on_disk_when_the_verbs_answer() {
     let kernel = std::sync::Arc::clone(&booted.kernel);
     fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
-            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"kernel_memory"}),
+            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"kernel_memory","store_id":"store"}),
         )])
         .await;
     let out = kernel.start(false).await;

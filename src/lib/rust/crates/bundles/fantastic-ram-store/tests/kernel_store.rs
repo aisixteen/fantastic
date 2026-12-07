@@ -349,10 +349,6 @@ async fn the_flush_never_loops() {
     let rows = kernel_rows(&k).await;
     // the dumps above are operator reads — calls like any other — so the count may
     // grow by THEIR rows; what must not appear is a flush that only carries flushes
-    let by_id: HashMap<i64, &Value> = rows
-        .iter()
-        .map(|r| (r["id"].as_i64().unwrap(), r))
-        .collect();
     assert!(rows.len() >= n1);
 }
 

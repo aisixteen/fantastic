@@ -608,7 +608,8 @@ fn root_meta_is_the_guid_and_the_store() {
         kernel.flush_records().await;
     });
     let meta = kernel.root().unwrap().meta.read().unwrap().clone();
-    let keys: Vec<&str> = meta.keys().map(String::as_str).collect();
+    let mut keys: Vec<&str> = meta.keys().map(String::as_str).collect();
+    keys.sort_unstable();
     // the guid, and the store the test wired (`store_id`)
     assert_eq!(keys, vec!["guid", "store_id"], "{keys:?}");
     shutdown(&tmp.path().join(".fantastic")).unwrap();

@@ -219,10 +219,7 @@ mod tests {
             let at = AgentId::from(at);
             async move { fantastic_kernel::send::as_operator(kernel.emit(&at, p)).await }
         };
-        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
-            let got = rx.try_recv().map(|m| m.payload);
-            got
-        };
+        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| rx.try_recv().map(|m| m.payload);
         // an agent that came, a chat that moved: the agent list's, not this one's
         kernel.publish_state(json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;

@@ -72,7 +72,7 @@ async fn boot(dir: &std::path::Path) -> std::sync::Arc<Kernel> {
     let kernel = std::sync::Arc::clone(&booted.kernel);
     fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
-            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"memory"}),
+            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"memory","store_id":"store"}),
         )])
         .await;
     assert_eq!(kernel.start(false).await["started"], json!(true));

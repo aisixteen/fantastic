@@ -2470,7 +2470,7 @@ async fn an_agents_can_write_leaving_a_line_dead_is_refused() {
     assert!(meta_of(&k, "r").get("can").is_none());
     let r = op_send(&k, give(json!({"svc": {"call": ["ping"]}}))).await;
     assert_eq!(r["updated"], true, "{r}");
-    assert!(meta_of(&k, "r").get("can").map_or(true, |c| c == &json!({})), "the operator's line is trimmed");
+    assert!(meta_of(&k, "r").get("can").is_none_or(|c| c == &json!({})), "the operator's line is trimmed");
 }
 
 /// THE OPERATOR IS TRIMMED, NOT REFUSED (#918): its create of a child holding a line

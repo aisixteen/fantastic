@@ -112,15 +112,6 @@ fn folded_id(msgs: &[Value]) -> Option<i64> {
     })
 }
 
-/// The id of the newest `<image id="N"` anchor in a request.
-fn image_id(msgs: &[Value]) -> Option<i64> {
-    msgs.iter().rev().find_map(|m| {
-        let t = text_of(m);
-        let at = t.rfind("<image id=\"")? + "<image id=\"".len();
-        t[at..].split('"').next()?.parse().ok()
-    })
-}
-
 fn recall_of(agent: &AgentId, id: i64) -> String {
     call_envelope(agent.as_str(), json!({"type": "recall", "id": id}), None)
 }
@@ -821,7 +812,7 @@ async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_t
     let leg = format!("ff_{}", rig.agent);
     let fold = json_text(&format!("<folded id=\"{fold_id}\" verb=\"read\" from=\"{leg}\" tokens=\""));
     assert!(t2.contains(&fold), "{t2}");
-    assert!(t2.contains(&format!("SUMMARY-1")), "the fold carries its summary: {t2}");
+    assert!(t2.contains("SUMMARY-1"), "the fold carries its summary: {t2}");
     assert!(t2.contains(&json_text(&default_unfold(rig.agent.as_str(), fold_id))), "and the unfold call: {t2}");
     assert!(!t2.contains("seg03500"), "the body was never sent in pass 2");
 

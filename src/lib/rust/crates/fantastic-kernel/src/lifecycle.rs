@@ -719,7 +719,7 @@ pub(crate) async fn create_agent(
     };
     kernel
         .fanout_each(
-            &parent,
+            parent,
             "emit",
             event(identity.clone()),
             |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {

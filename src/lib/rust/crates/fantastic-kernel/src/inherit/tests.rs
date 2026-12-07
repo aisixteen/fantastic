@@ -1,7 +1,7 @@
 //! Unit tests for [`crate::inherit`].
 
 use super::*;
-use crate::agent::{Agent, AgentId};
+use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use std::sync::Arc;
 use serde_json::json;

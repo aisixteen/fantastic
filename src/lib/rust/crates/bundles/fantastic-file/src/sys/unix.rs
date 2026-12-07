@@ -77,17 +77,20 @@ fn current_uid() -> u32 {
 // ── the private-file fixtures (`crate::test_support`) ───────────────────────
 
 /// `chmod(path, mode)`.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     std::fs::set_permissions(path, Permissions::from_mode(mode))
 }
 
 /// The permission bits of `path`, followed (`S_IMODE` of `stat`).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mode_of(path: &Path) -> io::Result<u32> {
     Ok(std::fs::metadata(path)?.mode() & 0o7777)
 }
 
 /// The uid a file this process creates is owned by, as [`open_private`]
 /// reports it.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn own_uid() -> u32 {
     current_uid()
 }

@@ -198,7 +198,7 @@ async fn wire(k: &Arc<Kernel>, dir: &Path, probes: &[&str]) {
     create(k, json!({
         "id": "ai", "handler_module": "ai_chat.tools", "provider_id": "canned_p", "model": "canned",
         "context_window": 32768, "memory_store_id": "memory",
-        "can": {"memory": {"call": ["*"]}, "cli": {"call": ["*"]}, "canned_p": {"call": ["complete", "watch"]}},
+        "can": {"memory": {"call": ["*"]}, "canned_p": {"call": ["complete", "watch"]}},
     }))
     .await;
     let out = k.start(false).await;

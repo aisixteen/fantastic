@@ -505,7 +505,7 @@ async fn tell_parent_updated(
             &parent,
             "emit",
             event(identity.clone()),
-            |r| match kernel.record_cut_for(Some(r), &target, rec.clone()) {
+            |r| match kernel.record_cut_for(Some(r), target, rec.clone()) {
                 None => crate::send::Cut::Skip,
                 Some(cut) if cut == identity => crate::send::Cut::Same,
                 Some(cut) => crate::send::Cut::Own(event(cut)),

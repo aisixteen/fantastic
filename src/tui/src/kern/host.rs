@@ -1467,6 +1467,8 @@ mod tests {
         )
         .await;
         assert_eq!(store["id"], "store", "{store}");
+        let named = send(&k, "kernel", json!({"type": "update_agent", "id": root, "store_id": "store"})).await;
+        assert!(named.get("error").is_none(), "{named}");
         send(&k, "kernel", json!({"type": "boot"})).await;
         let made = send(
             &k,

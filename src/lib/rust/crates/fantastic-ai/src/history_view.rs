@@ -626,10 +626,6 @@ mod tests {
         vec![user, json!({"role": "assistant", "id": 6, "content": "ok"})]
     }
 
-    fn arriving(content: &str) -> Value {
-        json!({"role": "user", "content": content})
-    }
-
 
     #[test]
     fn a_kept_summary_stands_for_the_body_when_it_folds() {
