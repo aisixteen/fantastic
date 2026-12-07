@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 /// The event the kernel list publishes on its own inbox (the agent list's name for a change of
 /// what it lists: one word for the views of both).
-pub const TREE_CHANGED: &str = crate::kern::agents::follow::TREE_CHANGED;
+pub const TREE_CHANGED: &str = fantastic_agents::follow::TREE_CHANGED;
 
 /// The events of other agents that say a connected kernel came or went.
 pub const KERNEL_EMITS: [&str; 4] = ["peer_connected", "socket_closed", "bridge_up", "bridge_down"];

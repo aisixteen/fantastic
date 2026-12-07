@@ -63,6 +63,10 @@ fantastic-bridge = { path = "../lib/rust/crates/bundles/fantastic-bridge" }
 # kernel's public API only. Compile-time linked; `src/lib` is not edited.
 fantastic-web-mcp = { path = "bundles/fantastic-web-mcp" }
 fantastic-user = { path = "bundles/fantastic-user" }
+# THE SIDEBAR'S THREE AGENTS (#871): the column and its two lists, bundles of their own.
+fantastic-agents = { path = "bundles/fantastic-agents" }
+fantastic-kernels = { path = "bundles/fantastic-kernels" }
+fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
 fantastic-sqlite-store = { path = "../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-ram-store = { path = "../lib/rust/crates/bundles/fantastic-ram-store" }
 # `scheduler.tools` (#507): interval calls an agent can schedule; registered like the stores.

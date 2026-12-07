@@ -108,7 +108,7 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         })
     };
     let (k2, me2) = (Arc::clone(&k), me.clone());
-    let reply = crate::kern::cps::reply_later(kernel, |done| async move {
+    let reply = reply_later(kernel, |done| async move {
         files_root(&k.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
     })
     .await;
@@ -117,6 +117,28 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     } else {
         reply
     }
+}
+
+/// A handler's answer from a flow: it DEFERS its settle, starts `flow` with the `done` that
+/// settles it, and returns at once. Outside a dispatch there is nothing to defer: the
+/// refusal is the answer.
+async fn reply_later<F, Fut>(kernel: &Arc<Kernel>, flow: F) -> Value
+where
+    F: FnOnce(Box<dyn FnOnce(Value) -> futures_util::future::BoxFuture<'static, ()> + Send>) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let d = match kernel.defer() {
+        Ok(d) => d,
+        Err(refused) => return refused,
+    };
+    let k = Arc::clone(kernel);
+    flow(Box::new(move |reply: Value| {
+        Box::pin(async move {
+            k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
+        })
+    }))
+    .await;
+    Value::Null
 }
 
 /// The bundle.
@@ -175,7 +197,7 @@ impl Handler for AgentsBundle {
                 };
                 let k = Arc::clone(kernel);
                 Ok(Some(
-                    crate::kern::cps::reply_later(kernel, |done| async move {
+                    reply_later(kernel, |done| async move {
                         k.call_then(Item::new(target, payload), move |out| async move { done(out.result).await }).await;
                     })
                     .await,
@@ -200,11 +222,18 @@ impl Handler for AgentsBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::host::Host;
+
+    /// A test call as the operator: the settle's reply.
+    async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
+            .await
+            .remove(0)
+            .result
+    }
 
     /// A kernel whose agent `agents` runs this bundle: its `reflect` defers its settle (#795),
     /// so it is asked through a dispatch, as the operator, and its settle is the answer.
-    fn world() -> (Arc<Kernel>, Host) {
+    fn world() -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, AgentsBundle);
         let kernel = Arc::new(kernel);
@@ -212,17 +241,16 @@ mod tests {
         let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, Default::default(), std::path::PathBuf::new(), false);
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
-        let host = Host { kernel: Arc::clone(&kernel), cfg: crate::env::ClientCfg::here(), root: "root".to_string() };
-        (kernel, host)
+        kernel
     }
 
-    async fn reflect(host: &Host) -> Value {
-        crate::kern::cps::op(host, "agents", json!({"type": "reflect"})).await.result
+    async fn reflect(host: &Arc<Kernel>) -> Value {
+        op(host, "agents", json!({"type": "reflect"})).await
     }
 
     #[tokio::test]
     async fn the_agent_list_answers_reflect_and_refuses_the_rest_by_declaration() {
-        let (kernel, host) = world();
+        let kernel = world();
         fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
             AgentId::from("agents"),
             Some(HANDLER_MODULE.to_string()),
@@ -248,7 +276,7 @@ mod tests {
             let r = ask(json!({"type": v, "zzz_unknown": 1})).await.unwrap();
             assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
         }
-        let r = reflect(&host).await;
+        let r = reflect(&kernel).await;
         assert_eq!(r["sentence"], MAN, "{r}");
     }
 
@@ -270,17 +298,16 @@ mod tests {
         );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
-        let host = Host { kernel: Arc::clone(&kernel), cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        let made = crate::kern::cps::op(&host, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "agents", "handler_module": HANDLER_MODULE})).await.result;
+        let made = op(&kernel, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "agents", "handler_module": HANDLER_MODULE})).await;
         assert!(made.get("error").is_none(), "{made}");
-        let r = crate::kern::cps::op(&host, "kernel", json!({"type": "reflect", "tree": "all"})).await.result;
+        let r = op(&kernel, "kernel", json!({"type": "reflect", "tree": "all"})).await;
         let found = r["tree"]["children"].as_array().and_then(|c| c.iter().find(|n| n["id"] == "agents")).cloned();
         assert_eq!(found.and_then(|n| n["sentence"].as_str().map(str::to_string)).as_deref(), Some(MAN), "{r}");
     }
 
     #[tokio::test]
     async fn reflect_has_no_view() {
-        let (kernel, host) = world();
+        let kernel = world();
         fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
             AgentId::from("agents"),
             Some(HANDLER_MODULE.to_string()),
@@ -289,7 +316,7 @@ mod tests {
             std::path::PathBuf::new(),
             false,
         ));
-        let r = reflect(&host).await;
+        let r = reflect(&kernel).await;
         assert!(r.get("view").is_none(), "the agent list is drawn by its renderer: {r}");
         assert_eq!(r["phases"], json!({}), "no chat has moved");
         assert_eq!(r["line_summaries"], json!({}), "no chat has written a line");
@@ -315,8 +342,8 @@ mod tests {
 
     /// A kernel whose `agents` holds the lines its renderer's reads go on under: the root's
     /// reflect, the person's questions, the files agent's listing and watches.
-    fn web_world() -> (Arc<Kernel>, Host) {
-        let (kernel, host) = world();
+    fn web_world() -> Arc<Kernel> {
+        let kernel = world();
         for id in ["files", "user"] {
             agent(&kernel, id);
         }
@@ -335,27 +362,27 @@ mod tests {
             std::path::PathBuf::new(),
             false,
         ));
-        (kernel, host)
+        kernel
     }
 
-    async fn web(host: &Host, payload: Value) -> Value {
-        crate::kern::cps::op(host, "agents", json!({"type": "web_call", "payload": payload})).await.result
+    async fn web(host: &Arc<Kernel>, payload: Value) -> Value {
+        op(host, "agents", json!({"type": "web_call", "payload": payload})).await
     }
 
     #[tokio::test]
     async fn web_call_unknown_type_is_refused() {
-        let (_kernel, host) = web_world();
-        let r = web(&host, json!({"type": "launch"})).await;
+        let kernel = web_world();
+        let r = web(&kernel, json!({"type": "launch"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
         for ty in WEB_TYPES {
             assert!(r["hint"].as_str().unwrap_or_default().contains(ty), "the hint lists {ty}: {r}");
         }
         // a field a type does not take, a listing with no path
-        let r = web(&host, json!({"type": "tree", "detail": "ids"})).await;
+        let r = web(&kernel, json!({"type": "tree", "detail": "ids"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
-        let r = web(&host, json!({"type": "reflect"})).await;
+        let r = web(&kernel, json!({"type": "reflect"})).await;
         assert_eq!(r["reason"], "unhandled", "its reflect is the plain one: {r}");
-        let r = web(&host, json!({"type": "list"})).await;
+        let r = web(&kernel, json!({"type": "list"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
     }
 
@@ -374,10 +401,10 @@ mod tests {
 
     #[tokio::test]
     async fn web_call_tree_and_chats_answer_like_the_kernels_reflect() {
-        let (kernel, host) = web_world();
-        let tree = web(&host, json!({"type": "tree"})).await;
+        let kernel = web_world();
+        let tree = web(&kernel, json!({"type": "tree"})).await;
         assert_eq!(tree, as_agents(&kernel, "kernel", json!({"type": "reflect", "detail": "full"})).await);
-        let chats = web(&host, json!({"type": "chats"})).await;
+        let chats = web(&kernel, json!({"type": "chats"})).await;
         assert_eq!(
             chats,
             as_agents(&kernel, "kernel", json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})).await
@@ -386,19 +413,19 @@ mod tests {
 
     #[tokio::test]
     async fn web_call_inquiries_answers_like_users_inquiries() {
-        let (kernel, host) = web_world();
+        let kernel = web_world();
         assert_eq!(
-            web(&host, json!({"type": "inquiries"})).await,
+            web(&kernel, json!({"type": "inquiries"})).await,
             as_agents(&kernel, "user", json!({"type": "inquiries"})).await
         );
     }
 
     #[tokio::test]
     async fn web_call_list_watch_path_unwatch_path_answer_like_the_files_verbs() {
-        let (kernel, host) = web_world();
+        let kernel = web_world();
         for ty in ["list", "watch_path", "unwatch_path"] {
             assert_eq!(
-                web(&host, json!({"type": ty, "path": "."})).await,
+                web(&kernel, json!({"type": ty, "path": "."})).await,
                 as_agents(&kernel, "files", json!({"type": ty, "path": "."})).await,
                 "{ty}"
             );
@@ -438,7 +465,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_its_boot_the_agent_list_publishes_what_its_tree_shows_on_its_own_inbox() {
-        let (kernel, host) = world();
+        let kernel = world();
         for id in ["agents", "c1", "files", "user", "web"] {
             agent(&kernel, id);
         }
@@ -465,7 +492,7 @@ mod tests {
         // a chat's call moved: its phase, kept for the view's first read
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "thinking"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "thinking"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "thinking"}));
 
         // a chat wrote a line: passed on with the tree state, kept for the view's first read
         emit("c1", json!({"type": "line_summary_changed", "source": "c1", "text": "reading the spec", "ts": 12.5})).await;
@@ -474,7 +501,7 @@ mod tests {
             json!({"type": "line_summary_changed", "agent": "c1", "text": "reading the spec", "ts": 12.5})
         );
         assert_eq!(
-            reflect(&host).await["line_summaries"],
+            reflect(&kernel).await["line_summaries"],
             json!({"c1": {"text": "reading the spec", "ts": 12.5}})
         );
 
@@ -497,14 +524,14 @@ mod tests {
         // the call ended: its end is the chat's last phase, kept until the next call
         emit("c1", json!({"type": "status", "source": "c1", "phase": "failed"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "failed"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "failed"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "failed"}));
         emit("c1", json!({"type": "status", "source": "c1", "phase": "paused"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "paused"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "paused"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "paused"}));
         // resumed with nothing held: the chat is at rest
         emit("c1", json!({"type": "status", "source": "c1", "phase": "idle"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "idle"}));
-        assert_eq!(reflect(&host).await["phases"], json!({}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({}));
         assert!(quiet(&mut rx), "nothing else was published");
 
         // deleted: it follows no more

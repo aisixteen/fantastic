@@ -1,0 +1,21 @@
+[package]
+name = "fantastic-kernels"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "`kernels.tools` — the kernel list of the sidebar: this kernel first, then each connected kernel."
+
+[dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1.40", features = ["sync", "time", "rt"] }
+fantastic-agents = { path = "../fantastic-agents" }
+
+[dev-dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
+fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }
