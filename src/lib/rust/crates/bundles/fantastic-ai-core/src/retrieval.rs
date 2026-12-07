@@ -1228,10 +1228,12 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
             folds = f;
         }
     }
-    let view: Vec<Value> = fold_render(&rows)
-        .into_iter()
-        .filter(|r| row_id(r).is_some())
-        .collect();
+    let view: Vec<Value> = recalls_first(
+        fold_render(&rows)
+            .into_iter()
+            .filter(|r| row_id(r).is_some())
+            .collect(),
+    );
     if view.is_empty() {
         return Ok(RecallPlan::Answer(
             json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": "no addressable rows", "degraded": false}),
@@ -1443,6 +1445,31 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
     })
 }
 
+/// THE RECALL ROWS COME FIRST in the span of messages between two answers (#868, owner
+/// 2026-12-07: the order is written once, here, never re-sorted per request): a `recall`
+/// row is stored after the messages its pass reads, and the view lists it before them, so a
+/// request ends with the messages and its prefix stays the same from pass to pass.
+fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
+    let is_recall = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("recall");
+    let mut out = Vec::with_capacity(rows.len());
+    let mut span: Vec<Value> = Vec::new();
+    let flush = |span: &mut Vec<Value>, out: &mut Vec<Value>| {
+        let (recalls, rest): (Vec<Value>, Vec<Value>) = std::mem::take(span).into_iter().partition(is_recall);
+        out.extend(recalls);
+        out.extend(rest);
+    };
+    for r in rows {
+        if r.get("role").and_then(Value::as_str) == Some("assistant") {
+            flush(&mut span, &mut out);
+            out.push(r);
+        } else {
+            span.push(r);
+        }
+    }
+    flush(&mut span, &mut out);
+    out
+}
+
 /// A recall's end, as steps: its view row written with its folds (one append), then the
 /// decision row; RAM scratch dropped and the caller told of a fold; `next` gets the reply.
 async fn written<R, F, Fut>(at: Recall, plan: Result<RecallPlan, crate::assembly::BlockFail>, rec: R, next: F)
@@ -1461,28 +1488,31 @@ where
     let folded = folds.len();
     let (agent_id, kernel) = (at.agent_id.clone(), Arc::clone(&at.kernel));
     let w = why.clone();
-    crate::steps::save_view(&agent_id, &kernel, &folds, &ids, body_budget, &w, (at, rec, next), move |(at, rec, next), r| async move {
+    // THE DECISION IS A ROW — the next reload reads why the last recall chose as it did. It is
+    // written in its FINAL ORDER, with the view row in one append (#868, owner 2026-12-07):
+    // listed before the messages the pass reads, which were stored before it, so no request
+    // re-sorts it
+    let rid = kernel.mint_id();
+    let row = json!({
+        "role": "user",
+        "id": rid,
+        "parent": Value::Null,
+        "kind": "recall",
+        "title": why,
+        "content": format!(
+            "[recall {rid} · kept {} rows, {} in full] {why}{live_txt}",
+            kept, expanded
+        ),
+    });
+    let mut ids = ids;
+    ids.insert(kept, json!({"id": rid, "res": "full"}));
+    let mut rows_out = folds;
+    rows_out.push(row);
+    crate::steps::save_view(&agent_id, &kernel, &rows_out, &ids, body_budget, &w, (at, rec, next), move |(at, rec, next), r| async move {
         if let Err(e) = r {
             return next(rec, Err(crate::assembly::BlockFail::Store(e))).await;
         }
-        // the decision is a ROW — the next reload reads why the last recall chose as it did
-        let (agent_id, kernel) = (at.agent_id.clone(), Arc::clone(&at.kernel));
-        let rid = kernel.mint_id();
-        let row = json!({
-            "role": "user",
-            "id": rid,
-            "parent": Value::Null,
-            "kind": "recall",
-            "title": why,
-            "content": format!(
-                "[recall {rid} · kept {} rows, {} in full] {why}{live_txt}",
-                kept, expanded
-            ),
-        });
-        crate::steps::append(&agent_id, &kernel, &[row], (at, rec, next), move |(at, rec, next), r| async move {
-            if let Err(e) = r {
-                return next(rec, Err(crate::assembly::BlockFail::Store(e))).await;
-            }
+        {
             let (agent_id, kernel) = (&at.agent_id, &at.kernel);
             // RAM is scratch, reconstructible by definition; the store is never cleared.
             let st = crate::state::state_for(agent_id);
@@ -1526,8 +1556,7 @@ where
                 })),
             )
             .await;
-        })
-        .await;
+        }
     })
     .await;
 }

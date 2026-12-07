@@ -318,9 +318,9 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
     format!("You are `{}`. {}", self_id, render_reflect(&me))
 }
 
-/// THE system block a pass uses, as `decl` writes it — the one choice
-/// `assemble_messages` builds the pass on and `context_recall` sizes the body budget
-/// against, so the two never drift (python `_system_content`). PRECEDENCE:
+/// THE system block a pass uses, as `decl` writes it: the block the run fixed at its first
+/// request when there is one (`context_recall` sizes the body budget against what the
+/// passes are sent), else built as below (python `_system_content`). PRECEDENCE:
 /// the per-call argument (this delivery) > the record's own `system_prompt` (read when the
 /// block is built, once per run (#868): an `update_agent` lands when the chat restarts) > the file the record's
 /// `system_prompt_file` names ([`crate::prompt_file`]) > the default block.
@@ -340,6 +340,12 @@ pub(crate) fn system_content(
     me: &Value,
     store: &[Value],
 ) -> Result<String, BlockFail> {
+    // the block the run fixed at its first request, when there is one (#868): what a pass is
+    // sent is what a recall sizes against
+    let fixed = crate::state::state_for(self_id).system_block.lock().expect("system_block poisoned").clone();
+    if let Some(pieces) = fixed {
+        return Ok(crate::model_format::map::system(decl, &pieces));
+    }
     let env = store.first().and_then(Env::of);
     Ok(crate::model_format::map::system(
         decl,
@@ -779,7 +785,7 @@ pub fn listed_entries(
 /// rows leave the view with it.
 pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rendered> {
     let Some(entries) = listed else {
-        return recall_first(store, rows_from(store, 0));
+        return rows_from(store, 0);
     };
     let mut out: Vec<Rendered> = entries
         .iter()
@@ -789,34 +795,32 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
             msg: crate::view::apply_res(&store[e.idx], &e.res),
         })
         .collect();
-    let newest = entries.iter().map(|e| e.idx).max().unwrap_or(0);
-    out.extend(rows_from(store, newest + 1));
-    recall_first(store, out)
-}
-
-/// THE MESSAGES A PASS READS COME LAST (#795): they are stored when they arrive, so the
-/// `recall` row the pass's owed recall writes lands after them. Between two answers,
-/// each `recall` row is shown before the other rows, on every request alike, so the
-/// request ends with the messages and its prefix stays the same from pass to pass.
-fn recall_first(store: &[Value], rows: Vec<Rendered>) -> Vec<Rendered> {
-    let is = |r: &Rendered, kind: &str| store[r.idx].get("kind").and_then(Value::as_str) == Some(kind);
-    let mut out = Vec::with_capacity(rows.len());
-    let mut span: Vec<Rendered> = Vec::new();
-    let flush = |span: &mut Vec<Rendered>, out: &mut Vec<Rendered>| {
-        let (recalls, rest): (Vec<Rendered>, Vec<Rendered>) =
-            std::mem::take(span).into_iter().partition(|r| is(r, "recall"));
-        out.extend(recalls);
-        out.extend(rest);
-    };
-    for r in rows {
-        if store[r.idx].get("role").and_then(Value::as_str) == Some("assistant") {
-            flush(&mut span, &mut out);
-            out.push(r);
-        } else {
-            span.push(r);
-        }
-    }
-    flush(&mut span, &mut out);
+    // THE NEWEST ROW THE VIEW KEPT is the newest of the ORIGINAL rows it lists: the notice, the
+    // recall row and the fold rows a projection wrote were appended after everything stored then, so a
+    // message stored while its summary was asked sits before them and is no row the view
+    // dropped. Every row after that newest and not listed follows the listed ones.
+    let view_made = |i: usize| matches!(store[i].get("kind").and_then(Value::as_str), Some("compaction" | "fold" | "recall"));
+    // a listed fold stands for its members: they are no rows the view dropped either
+    let by_id: HashMap<i64, usize> = store
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.get("id").and_then(Value::as_i64).map(|id| (id, i)))
+        .collect();
+    let members = entries
+        .iter()
+        .filter_map(|e| store[e.idx].get("refs").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|id| by_id.get(&id.as_i64()?).copied());
+    let newest = entries
+        .iter()
+        .filter(|e| !view_made(e.idx))
+        .map(|e| e.idx)
+        .chain(members)
+        .max()
+        .or_else(|| entries.iter().map(|e| e.idx).max())
+        .unwrap_or(0);
+    let listed: std::collections::HashSet<usize> = entries.iter().map(|e| e.idx).collect();
+    out.extend(rows_from(store, newest + 1).into_iter().filter(|r| !listed.contains(&r.idx)));
     out
 }
 
@@ -832,6 +836,47 @@ fn rows_from(store: &[Value], from: usize) -> Vec<Rendered> {
             msg: row.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests_history_after_view {
+    use super::*;
+
+    /// A message stored while a compaction's summary was asked sits BEFORE the notice row the
+    /// compaction appended: the view lists the notice (the newest stored row) and keeps no
+    /// row of the arrival, yet the arrival is no row the view dropped (#868).
+    #[test]
+    fn a_row_stored_before_the_notice_and_not_listed_follows_the_listed_rows() {
+        let store = vec![
+            json!({"id": 1, "role": "user", "content": "old"}),
+            json!({"id": 2, "role": "assistant", "content": "kept"}),
+            json!({"id": 3, "role": "user", "content": "ARRIVAL"}),
+            json!({"id": 4, "kind": "compaction", "role": "user", "content": "[context-notice]"}),
+            json!({"id": 5, "role": "user", "content": "after"}),
+        ];
+        let view = json!({"ids": [{"id": 4, "res": "full"}, {"id": 2, "res": "full"}]});
+        let listed = listed_entries(&store, view.as_object()).unwrap();
+        let ids: Vec<usize> = render_history(&store, Some(&listed)).iter().map(|r| r.idx).collect();
+        assert_eq!(ids, vec![3, 1, 2, 4], "notice, kept, then the arrival and the row after: {ids:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests_fixed_block {
+    use super::*;
+    use crate::model_format::map::{SysBody, SysPiece};
+
+    /// A recall sizes the body against the block the passes are sent: once the run has
+    /// fixed its block, `system_content` is that block, whatever the record says now.
+    #[test]
+    fn the_block_a_recall_sizes_against_is_the_fixed_one() {
+        let id = AgentId::from("fixed_block_probe");
+        let kernel = Arc::new(Kernel::new());
+        let fixed = vec![SysPiece { part: "system_text".to_string(), body: SysBody::Text("FIXED BLOCK".to_string()) }];
+        *crate::state::state_for(&id).system_block.lock().unwrap() = Some(fixed);
+        let got = system_content(&id, &kernel, crate::model_format::of(crate::model_format::DEFAULT), &json!({}), &[]).unwrap();
+        assert_eq!(got, "FIXED BLOCK");
+    }
 }
 
 #[cfg(test)]

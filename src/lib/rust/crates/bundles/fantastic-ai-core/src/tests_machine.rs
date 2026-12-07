@@ -576,6 +576,125 @@ async fn s14_a_compaction_lands_at_low_and_the_requests_after_it_extend_until_th
     }
 }
 
+/// The messages of a request that are a compaction notice.
+fn notices(req: &[Value]) -> usize {
+    req.iter().filter(|m| text_of(m).starts_with("[context-notice]")).count()
+}
+
+/// S16 a second compaction replaces the first notice (one notice in every request) and its
+/// summary covers the first's; a clear starts a thread with none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s16_a_second_compaction_replaces_and_covers_the_first_notice_and_a_clear_drops_it() {
+    let rig = Rig::new("mc_chain", Some(12_000), done_answer()).await;
+    for n in 0..45 {
+        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+    }
+    let reqs = rig.chats();
+    assert!(breaks(&reqs).len() >= 2, "two compactions: {:?}", breaks(&reqs).iter().map(|(k, _)| *k).collect::<Vec<_>>());
+    for (k, r) in reqs.iter().enumerate() {
+        assert!(notices(r) <= 1, "request {k} holds {} notices", notices(r));
+    }
+    // the summary of the second compaction was asked over the first notice (SUMMARY-1)
+    let all = rig.s.requests.lock().unwrap().clone();
+    let covers = all.iter().filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt")).any(|m| text_of(&m[1]).contains("SUMMARY-1"));
+    assert!(covers, "no later summary was asked over the first one");
+    // a clear: the new thread carries no notice
+    let r = rig.verb(json!({"type": "context_clear", "why": "next"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let before = rig.chats().len();
+    for t in ["after one", "after two", "after three"] {
+        rig.say(t).await;
+    }
+    let reqs = rig.chats();
+    for (k, r) in reqs.iter().enumerate().skip(before) {
+        assert_eq!(notices(r), 0, "request {k} after the clear still carries a notice");
+    }
+}
+
+/// S17 a model switch keeps the block the run fixed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s17_a_model_switch_keeps_the_fixed_system_block() {
+    let rig = Rig::new("mc_switch", None, done_answer()).await;
+    rig.say("one").await;
+    rig.update(json!({"model": "another-model"})).await;
+    rig.say("two").await;
+    rig.say("three").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 3);
+}
+
+/// S18 `truncate` lands at `LOW` like the others: it truncates once and the requests after it
+/// extend each other until the trigger is reached again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s18_truncate_lands_at_low_and_the_requests_after_it_extend_until_the_next() {
+    let rig = Rig::new("mc_trunc", Some(12_000), done_answer()).await;
+    rig.update(json!({"context_strategy": "truncate"})).await;
+    for n in 0..45 {
+        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+    }
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert!(at.len() >= 2, "a full window truncates more than once in 45 turns: {at:?}");
+    assert!(at.windows(2).all(|w| w[1] - w[0] >= 3), "truncations {at:?} are not adjacent");
+}
+
+/// S19 a recall writes its row in the order it keeps: before the messages stored while it ran,
+/// and every request after it extends the one before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s19_a_recall_row_is_written_in_its_final_order_before_the_messages_that_were_unread() {
+    let rig = Rig::new("mc_recall_order", None, done_answer()).await;
+    rig.say("one").await;
+    rig.say("two").await;
+    let gate = rig.s.hold_next();
+    let sent = raw_send(&rig, "three").await;
+    assert_eq!(sent["accepted"], json!(true), "{sent}");
+    assert!(until_passes(&rig.s, 3).await, "the pass never started");
+    let r = raw_send(&rig, "arrival-a").await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    let out = rig.verb(json!({"type": "context_recall"})).await;
+    assert!(out.get("error").is_none(), "{out}");
+    rig.say("four").await;
+    rig.say("five").await;
+    let reqs = rig.chats();
+    let last = reqs.last().unwrap();
+    let at = |needle: &str| last.iter().position(|m| text_of(m).contains(needle)).unwrap_or_else(|| panic!("{needle} is not in the last request"));
+    assert!(at("[recall") < at("four"), "the recall row is listed where it was written, before the later messages");
+    let from = reqs.len() - 2;
+    assert!(breaks(&reqs).iter().all(|(k, _)| *k < from), "the requests after the recall extend each other: {:#?}", breaks(&reqs));
+}
+
+/// S15 a message stored while a compaction's summary is asked is in every later request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s15_an_arrival_during_a_compactions_summary_wait_is_in_every_later_request() {
+    let rig = Rig::new("mc_wait", Some(10_000), done_answer()).await;
+    // enough turns before the paste that the compaction has rows to summarise
+    for n in 0..10 {
+        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(40))).await;
+    }
+    // the paste takes the prompt over TRIGGER: its pass asks a summary first, held here
+    let before_paste = rig.s.passes_served();
+    let gate = rig.s.hold_next();
+    let sent = raw_send(&rig, &format!("a long paste: {}", "padding words go here ".repeat(1000))).await;
+    assert_eq!(sent["accepted"], json!(true), "{sent}");
+    let before = before_paste;
+    assert!(until_passes(&rig.s, before + 1).await, "the summary was never asked: {before} served");
+    assert!(is_task(rig.s.requests.lock().unwrap().last().unwrap()), "the held request is the summary's");
+    let r = raw_send(&rig, "ARRIVAL-DURING-WAIT").await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    rig.say("later one").await;
+    rig.say("later two").await;
+    let reqs = rig.chats();
+    let at = reqs.iter().position(|r| serde_json::to_string(r).unwrap().contains("ARRIVAL-DURING-WAIT")).expect("the arrival was never sent");
+    assert!(at + 2 < reqs.len(), "requests after the arrival: {at} of {}", reqs.len());
+    for (k, r) in reqs.iter().enumerate().skip(at) {
+        assert!(serde_json::to_string(r).unwrap().contains("ARRIVAL-DURING-WAIT"), "request {k} lost the arrival");
+    }
+}
+
 // ─── PR2: the owner's example, end to end ───────────────────────────────────
 
 /// THE OWNER'S EXAMPLE over three passes. A person asks the chat to read `big.txt` (over
