@@ -8,9 +8,9 @@
 //!
 //! ONCE LOADED, A BUNDLE IS AN AGENT LIKE ANY OTHER: the pass is the loader's own
 //! sends, checked against its own lines, whoever booted it (its create, a restart,
-//! a `boot` verb). So a loader builds only what its record's `can` allows — a
-//! create line on itself for its roster, and in writing every line the manifest
-//! hands out — and an agent-created loader holds only what its creator could give.
+//! a `boot` verb). Its roster sits in its own tree, so position creates it with no
+//! create line; every line the manifest hands out it must hold in writing — and an
+//! agent-created loader holds only what its creator could give.
 //!
 //! After boot the roster is CLOSED: deny-all means a roster agent cannot
 //! `create_agent`, so the manifest IS the roster. Idempotent by id (a reboot

@@ -850,10 +850,10 @@ async fn the_boot_after_load_is_the_same_pass_as_at_create() {
     assert!(kernel.exists("memory"), "the hydration re-created the roster");
 }
 
-/// A loader whose record holds no create line on itself builds nothing, whoever made
-/// it: its sends are checked as its own lines.
+/// A loader whose record holds no create line still builds its roster: the roster
+/// sits in its own tree, and position creates there.
 #[tokio::test]
-async fn a_loader_without_a_create_line_builds_nothing() {
+async fn a_loader_without_a_create_line_builds_its_roster_by_position() {
     let kernel = mk_kernel();
     let (_fixture, path) = write_manifest("agents:\n  - id: memory\n    handler_module: mock.tools\n");
     let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -868,8 +868,8 @@ async fn a_loader_without_a_create_line_builds_nothing() {
         .remove(0)
         .result;
     assert_eq!(rec["id"], json!("static_loader"), "{rec}");
-    assert!(!kernel.exists("memory"));
-    let r = boot_loader(&kernel, "static_loader").await;
-    assert_eq!(r["booted"], json!(false), "{r}");
-    assert!(!kernel.exists("memory"));
+    assert_eq!(
+        record(&kernel, "memory").parent_id.as_deref(),
+        Some("static_loader")
+    );
 }
