@@ -1426,8 +1426,15 @@ pub(crate) mod create_tests {
         let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
         for spec in [
             json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
-            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools"}),
-            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE}),
+            // the key store each trust area names (#918)
+            json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
+            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools",
+                   "credential_store_id": "creds"}),
+            // the canvas holds the lines its agents are given, as the blueprint's does:
+            // a line over its cap is trimmed at the write (#918)
+            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
+                   "credential_store_id": "creds",
+                   "can": {"memory": {"call": STORE_VERBS}, crate::env::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
         ] {
             let mut payload = spec.as_object().unwrap().clone();
             payload.insert("type".into(), json!("create_agent"));
@@ -1692,7 +1699,8 @@ pub(crate) mod create_tests {
     async fn a_chat_asked_for_names_its_provider_and_holds_its_line_on_it() {
         let (h, dir) = host("chat-only").await;
         let me = AgentId::from("canvas_root");
-        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "prov", "handler_module": "vllm_backend.tools"}))
+        // in the canvas's tree: a line on it is live by position (#918)
+        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "prov", "handler_module": "vllm_backend.tools"}))
             .await;
         assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
         let out = create_rec(
@@ -1851,7 +1859,7 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn an_ai_naming_a_store_of_its_own_holds_its_line_on_that_store() {
         let (h, dir) = host("own").await;
-        cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "own_store", "handler_module": fantastic_core::HANDLER_MODULE}))
+        cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "own_store", "handler_module": fantastic_core::HANDLER_MODULE}))
             .await;
         let out = create_rec(
             &h,

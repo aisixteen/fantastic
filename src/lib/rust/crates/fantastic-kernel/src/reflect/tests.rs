@@ -1461,8 +1461,9 @@ async fn reflect_at_create_level_adds_creatable_bundles_with_schemas() {
 #[tokio::test]
 async fn a_creator_reads_the_catalog_on_its_own_reflect_and_none_on_the_root() {
     let kernel = v9_kernel();
-    // the line on the root, held by the creator and by each ancestor that caps it
-    for holder in ["canvas_garage", "canvas_root", "user"] {
+    // the line on the root, held by each ancestor that caps it and by the creator
+    // (ancestors first: a line written over a narrower ancestor is trimmed)
+    for holder in ["user", "canvas_root", "canvas_garage"] {
         crate::test_support::grant(
             &kernel,
             holder,
@@ -1515,15 +1516,16 @@ async fn a_hidden_node_is_omitted_and_its_visible_children_lifted_with_their_rea
     let chat1 = handler_child(&kernel, "chat1", "chat", &garage, json!({}));
     let canvas1 = handler_child(&kernel, "canvas1", "canvas", &chat1, json!({}));
     handler_child(&kernel, "chat2", "chat", &canvas1, json!({}));
+    // the caps first: a line written on a cap trims the lines below it
+    for cap in ["team_1", "t1_lead"] {
+        crate::test_support::grant(&kernel, cap, "canvas_garage", json!({"call": ["ping"]}));
+    }
     crate::test_support::grant(
         &kernel,
         "t1_w1",
         "canvas_garage",
         json!({"create": {"who": ["*"], "what": {"chat": {}}}}),
     );
-    for cap in ["t1_lead", "team_1"] {
-        crate::test_support::grant(&kernel, cap, "canvas_garage", json!({"call": ["ping"]}));
-    }
     assert_eq!(
         kernel.held(&AgentId::from("t1_w1"), &AgentId::from("canvas1")),
         Held::Nothing

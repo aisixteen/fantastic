@@ -591,7 +591,8 @@ pub(crate) async fn create_agent(
     // LIVE AT BIRTH (#918): every line of the new agent, forced ones included, is
     // live under its parent — what a load would refuse is never written. An agent's
     // create with a dead line is refused; the operator stays ungated, and the new
-    // agent is born without the dead lines (trimmed as a narrowed line trims).
+    // agent is born without its lines over the parent's cap (trimmed as a narrowed
+    // line trims).
     if let Some(can) = meta.get("can").cloned() {
         if caller.is_some() {
             if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, None) {
@@ -600,7 +601,7 @@ pub(crate) async fn create_agent(
                 return r;
             }
         } else {
-            meta.insert("can".to_string(), crate::authz::glue::live_part(kernel, &id, Some(&parent.id), &can));
+            meta.insert("can".to_string(), crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can));
         }
     }
 

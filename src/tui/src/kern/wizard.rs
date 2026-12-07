@@ -251,10 +251,19 @@ mod tests {
         let root = agent("kernel_state", None, None);
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
-        fantastic_kernel::test_support::register(
-            &k,
-            agent(crate::env::HUMAN, None, Some("kernel_state")),
+        // the person's agent names its key store (#918)
+        fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
+        let mut named = Map::new();
+        named.insert(crate::kern::keys::STORE_FIELD.into(), json!("creds"));
+        let human = Agent::new(
+            AgentId::from(crate::env::HUMAN),
+            None,
+            Some(AgentId::from("kernel_state")),
+            named,
+            dir.to_path_buf(),
+            false,
         );
+        fantastic_kernel::test_support::register(&k, human);
         fantastic_kernel::test_support::register(
             &k,
             agent(
