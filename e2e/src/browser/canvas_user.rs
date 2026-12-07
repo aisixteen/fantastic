@@ -1,11 +1,11 @@
 //! Run the canvas user scenario (E21) — headless Chromes over CDP, no model
 //! 
 //!
-//! One host, ONE user: a tab opens the canvas, a popup cell is a child of the canvas, and
-//! `user around` finds it from the canvas's children and their placement.
+//! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas
+//! (`user around` is fantastic-user's unit check, `around_answers_the_cells_of_a_canvas_near_a_point_nearest_first`).
 
 use super::builds;
-use super::canvas::{cell_sel, leg_call, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
+use super::canvas::{cell_sel, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
@@ -198,14 +198,6 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
             bad.push(format!("no cell on disk: {:?}", members(&cwd, CANVAS)));
         }
         results.push(("tab-gets-in".into(), bad));
-
-        // `around` is the host's, from the canvas's children and their placement
-        let mut bad = Vec::new();
-        let r = leg_call(&cwd, "user", json!({"type": "around", "x": 0, "y": 0, "radius": 5000})).await;
-        if r["members"].as_array().is_none_or(Vec::is_empty) {
-            bad.push(format!("around on the root view found nothing: {r}"));
-        }
-        results.push(("around-from-records".into(), bad));
 
         for l in a.logs() {
             if l.contains("EXC") {

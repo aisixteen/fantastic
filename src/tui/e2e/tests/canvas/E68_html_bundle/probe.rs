@@ -39,7 +39,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let cell = pg.js(&format!("{STARTER}?.dataset.id")).await?.as_str().unwrap_or("").to_string();
     info.insert("cell".into(), json!(cell));
     r.push(("created".into(), ok && pg.until(&has(&cell, "python agent"), 10.0).await?));
-    // b) and c) are parked: `update_agent {renderer}` has no page route
+    // b) and c), an edit's redraw and its renderer given back, are unit checks (README)
     info.insert("page_errors".into(), json!(pg.logs().into_iter().take(5).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
