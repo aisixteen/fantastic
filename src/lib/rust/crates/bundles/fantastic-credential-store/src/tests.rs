@@ -229,7 +229,7 @@ async fn the_file_is_pythons_bytes() {
     )
     .unwrap();
     set_mode(f.file(), 0o600).unwrap();
-    let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "h.example"}), None).await;
     assert_eq!(got.result["fields"], json!({"api_key": "sk-from-python"}));
 }
 
