@@ -46,8 +46,9 @@
 //! the operator's and only `update_agent` writes or removes it:
 //! `set` stores the value of a DECLARED ref, never creates one and
 //! takes no `host` (an undeclared ref answers "no such ref", to the operator too;
-//! a `host` on the call is refused); `forget` drops the value and keeps the
-//! declaration. Any caller the kernel's call gate admits may `set`, `get` and
+//! a `host` on the call is refused); `get` REQUIRES the `host` the value is sent
+//! to and reads nothing for a host the ref is not bound to; `forget` drops the
+//! value and keeps the declaration. Any caller the kernel's call gate admits may `set`, `get` and
 //! `forget` a declared ref — there are no per-ref access lists. `fields` on a ref
 //! are the stored value's NAMES: `set` writes them, `forget` drops them.
 //!
@@ -777,16 +778,16 @@ impl CredentialStoreBundle {
         let Some(entry) = refs.get(r).filter(|v| !v.is_null()).map(entry_map) else {
             return Ok(no_such_ref(r));
         };
-        if let Some(asked) = &args.host {
-            let want = host(Some(&json!(asked)));
-            let declared = hosts(entry.get("host"));
-            if !want.as_ref().is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w))) {
-                return Ok(host_mismatch(
-                    r,
-                    entry.get("host").unwrap_or(&Value::Null),
-                    want.as_deref(),
-                ));
-            }
+        // THE HOST IS REQUIRED (#918): a read names where the value goes, and is
+        // refused unless the ref is bound to it
+        let want = host(Some(&json!(args.host)));
+        let declared = hosts(entry.get("host"));
+        if !want.as_ref().is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w))) {
+            return Ok(host_mismatch(
+                r,
+                entry.get("host").unwrap_or(&Value::Null),
+                want.as_deref(),
+            ));
         }
         let backend = self.backend(id, &rec)?;
         let mut fields = backend.get(r)?;

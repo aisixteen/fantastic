@@ -31,7 +31,7 @@ pub struct Set {
     pub fields: BTreeMap<String, String>,
 }
 
-/// The credential: {ref, host, fields:{name: value}}. Send the value ONLY to `host`.
+/// The credential: {ref, host, fields:{name: value}}, read only for the `host` named (required). Send the value ONLY there.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Get {
@@ -40,7 +40,8 @@ pub struct Get {
     #[schemars(length(min = 1))]
     pub ref_name: String,
     /// Where you will send it — refused unless the ref is bound to it.
-    pub host: Option<String>,
+    #[schemars(length(min = 1))]
+    pub host: String,
 }
 
 /// The declared refs — metadata only: {refs:[{ref, host, fields:[names]}]}. Never a value.

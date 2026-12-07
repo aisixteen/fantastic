@@ -845,7 +845,7 @@ async fn a_reply_secret_from_a_is_secret_in_bs_records() {
         let out =
             fantastic_kernel::test_support::send_settled(&p.kb, vec![Item::new(
                 p.remote("creds"),
-                json!({"type": "get", "ref": REF}),
+                json!({"type": "get", "ref": REF, "host": "api.example.com"}),
             )
             .with_id("b-get-1")])
                 .await
