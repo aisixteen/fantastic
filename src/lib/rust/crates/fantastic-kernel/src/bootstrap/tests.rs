@@ -587,10 +587,10 @@ fn root_is_the_kernel_state_loader_and_the_seed_is_the_constructed_record() {
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// The root's meta is `guid` alone — APPENDED by the loader's boot; nothing is
-/// stamped.
+/// The root's meta is `guid` — APPENDED by the loader's boot — beside the
+/// `store_id` the test wired; nothing else is stamped.
 #[test]
-fn root_meta_is_the_guid_alone() {
+fn root_meta_is_the_guid_and_the_store() {
     let tmp = TempDir::new().unwrap();
     let store_root = tmp.path().join(".fantastic");
     let mut reg = with_loader(BundleRegistry::new());
@@ -609,7 +609,8 @@ fn root_meta_is_the_guid_alone() {
     });
     let meta = kernel.root().unwrap().meta.read().unwrap().clone();
     let keys: Vec<&str> = meta.keys().map(String::as_str).collect();
-    assert_eq!(keys, vec!["guid"], "{keys:?}");
+    // the guid, and the store the test wired (`store_id`)
+    assert_eq!(keys, vec!["guid", "store_id"], "{keys:?}");
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
@@ -828,7 +829,7 @@ fn daemon_keeps_lock_records_and_store_in_the_state_dir_given() {
                     "handler_module": "file_bridge.tools", "allow": ["."],
                     "id": "store", "root": ".",
                 }),
-            )])
+            ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
             .await;
         assert_eq!(
             crate::persistence::find_store(&kernel),

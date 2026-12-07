@@ -157,7 +157,7 @@ async fn wire(kernel: &Arc<Kernel>, store_root: &Path, desk: &str) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
+        ), Item::new(AgentId::from("kernel"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await;
     let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),

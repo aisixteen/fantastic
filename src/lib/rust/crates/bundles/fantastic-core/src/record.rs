@@ -16,6 +16,10 @@ pub struct Record {
     /// On the root: `true` keeps a bare `fantastic-cli` run alive as a daemon serving its
     /// agents until stopped; absent or `false`, it boots nothing and exits.
     pub daemon: Option<bool>,
+    /// The `file_bridge` in its own tree that persists its records (its `root` is the
+    /// loader's folder); absent, its records stay in RAM.
+    #[schemars(length(min = 1))]
+    pub store_id: Option<String>,
 }
 
 fantastic_kernel::record!(Record, open);

@@ -63,8 +63,13 @@
 # named-call dedup, dead letters from a stop and the ledger history (this run
 # only); ids stay unique (the counter is in the root record). The ledger is capped
 # at 100 000 calls (the shell sets it, `kern/host::LEDGER_CAP`).
+#
+# `store_id`: the file_bridge that persists the kernel's records (`user/store`, rooted
+# at the state folder). Without it the records stay in RAM and nothing survives a
+# restart.
 root:
   memory_store_id: kernel_memory
+  store_id: store
 
 agents:
   # THE KERNEL'S STORE — RAM only. The kernel writes as the operator; the shell
@@ -79,6 +84,8 @@ agents:
   # kernel from its boot and publishes each change on its own inbox.
   - id: sidebar
     handler_module: sidebar.tools
+    # its children, left to right
+    parts: [kernels, agents]
     # the cap for the agent list's lines below: the files agent and the person are outside
     # this tree, and the agent list reads the kernel tree (the root, its parent)
     can:
@@ -112,8 +119,8 @@ agents:
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
-      # store wired — messages stay in RAM" and nothing survives a restart. It is
-      # found by position and must exist before the root boots.
+      # store wired — messages stay in RAM" and nothing survives a restart. The
+      # root's `store_id` names it, and it must exist before the root boots.
       - id: store
         handler_module: file_bridge.tools
         root: "@state"

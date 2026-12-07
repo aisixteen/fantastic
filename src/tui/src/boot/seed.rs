@@ -422,6 +422,8 @@ mod tests {
         let f = root_fields().unwrap();
         // the KERNEL'S store is RAM; the AI store is the sqlite file
         assert_eq!(f["memory_store_id"], json!("kernel_memory"));
+        // the records' store is named, not looked for
+        assert_eq!(f["store_id"], json!("store"));
         let list = entries(BLUEPRINT).unwrap();
         let km = list.iter().find(|e| e["id"] == json!("kernel_memory")).expect("the kernel's store is a root child");
         assert_eq!(km["handler_module"], json!(fantastic_ram_store::HANDLER_MODULE));

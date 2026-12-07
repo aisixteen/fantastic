@@ -1,7 +1,8 @@
 //! THE PROJECT'S SYSTEM BLOCK: `prompt.md`, in the state folder (owner 2026-10-08:
 //! "bundled default, seeded, then replace if defined, no appends").
 //!
-//! - SEEDED when missing, at every boot, with [`DEFAULT`] — ai_core's own block
+//! - SEEDED when missing, at every boot, through the persistence bridge (the root's
+//!   `store_id`), with [`DEFAULT`] — ai_core's own block
 //!   written in its placeholders (`{self}\n\n{howto}`, ai_core's
 //!   default), then the CLI's building rules — until the human edits it. A
 //!   human, or a coding CLI reading the folder, sees and changes it.
@@ -24,9 +25,6 @@ use crate::kern::host::Host;
 pub const FILE: &str = "prompt.md";
 /// The file view every AI reads it through.
 pub const BRIDGE: &str = "prompt_file";
-/// The persistence bridge the view is a view of (the blueprint's `store`): the seed is written
-/// through it, as the operator; the view itself holds no `write` line.
-const STORE: &str = "store";
 /// What a fresh project's file holds: ai_core's default block, as placeholders,
 /// then the CLI's building rules (owner 2026-10-16: agents through `create_agent`,
 /// a new bundle only when the user asks, `fit` an html cell after placing it).
@@ -36,17 +34,18 @@ fn err_of(r: &Value) -> Option<String> {
     r.get("error").and_then(Value::as_str).map(str::to_string)
 }
 
-/// Seed the file when it is missing: the view is READ (a call), and only a read refused as
-/// `not_found` writes [`DEFAULT`] through the `store` bridge (a second call); any other refusal
-/// is logged and the file is left as it is. Both calls are the operator's, and each is answered
-/// in its own continuation: nothing waits, and a trouble is logged when its call settles. The
-/// view not being in the tree is the one answer at once.
+/// Seed the file when it is missing: it is READ through the persistence bridge (the root's
+/// `store_id`, a call), and only a read refused as `not_found` writes [`DEFAULT`] through the
+/// same bridge (a second call); any other refusal is logged and the file is left as it is. Both
+/// calls are the operator's, and each is answered in its own continuation: nothing waits, and a
+/// trouble is logged when its call settles. A root naming no store is the one answer at once.
 pub async fn ensure(h: &Host) -> Result<(), String> {
-    if !h.kernel.exists(BRIDGE) {
-        return Err(format!("the prompt view `{BRIDGE}` is not in the tree"));
-    }
+    let Some(store) = h.store_id() else {
+        return Err("the root names no `store_id`: the prompt file has no bridge".to_string());
+    };
     let host = h.clone();
-    h.operator_then(BRIDGE, json!({"type": "read"}), move |out| async move {
+    let store2 = store.clone();
+    h.operator_then(&store, json!({"type": "read", "path": FILE}), move |out| async move {
         let Some(e) = err_of(&out.result) else {
             return;
         };
@@ -54,7 +53,7 @@ pub async fn ensure(h: &Host) -> Result<(), String> {
             tracing::warn!("{FILE}: {e}");
             return;
         }
-        host.operator_then(STORE, json!({"type": "write", "path": FILE, "bytes": DEFAULT}), |out| async move {
+        host.operator_then(&store2, json!({"type": "write", "path": FILE, "bytes": DEFAULT}), |out| async move {
             if let Some(e) = err_of(&out.result) {
                 tracing::warn!("{FILE}: {e}");
             }

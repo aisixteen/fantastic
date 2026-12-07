@@ -2,17 +2,14 @@
 //!
 //! What it says about the tree is READ with calls (the root's `reflect`, the MCP config
 //! bridge's `reflect`), and the file is WRITTEN with a call to the persistence bridge's `write`
-//! (`STORE`, the blueprint's file_bridge over the state folder): the shell touches no file.
-//! Every call is the operator's, answered in its continuation; nothing waits.
+//! (the root's `store_id`): the shell touches no file. Every call is the operator's, answered
+//! in its continuation; nothing waits.
 
 use std::path::Path;
 
 use serde_json::{json, Value};
 
 use crate::kern::host::Host;
-
-/// The persistence bridge: the blueprint's file_bridge rooted at the state folder.
-const STORE: &str = "store";
 
 /// `- <id> (<handler_module>) <display name>` for each child of node `id` in the reflected
 /// `tree`, sorted.
@@ -79,41 +76,40 @@ fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> St
 
 /// (Re)write `<state>/readme.md` from the live values, on every boot: the two folders, the
 /// state layout, where `prompt.md` and `.mcp.json` are, how to reach the running kernel, and
-/// the main agents. The calls run on their own task; a trouble is logged when its call settles.
-pub fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
-    if !h.kernel.exists(STORE) {
-        return Err(format!("the readme's bridge `{STORE}` is not in the tree"));
-    }
-    let (h, state, work) = (h.clone(), state.to_path_buf(), work.to_path_buf());
-    tokio::spawn(async move {
-        let host = h.clone();
-        h.operator_then("kernel", json!({"type": "reflect", "tree": "all", "detail": "full"}), move |out| async move {
-            let tree = out.result["tree"].clone();
-            let bridge = crate::kern::mcp_config::BRIDGE;
-            let host2 = host.clone();
-            let write = move |mcp: String| async move {
-                let body = body_of(&tree, host2.root.as_str(), &mcp, &state, &work);
-                host2
-                    .operator_then(STORE, json!({"type": "write", "path": "readme.md", "bytes": body}), |out| async move {
-                        if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                            tracing::warn!("readme.md: {e}");
-                        }
-                    })
-                    .await;
-            };
-            if !host.kernel.exists(bridge) {
-                return write(format!("(the `{bridge}` agent is missing)")).await;
-            }
-            host.operator_then(bridge, json!({"type": "reflect", "tree": "none"}), move |out| async move {
-                let mcp = out.result["root"]
-                    .as_str()
-                    .map_or_else(|| format!("(the `{bridge}` agent has no root)"), |d| Path::new(d).join(crate::kern::mcp_config::FILE).display().to_string());
-                write(mcp).await;
-            })
-            .await;
+/// the main agents. Each call is answered in its continuation; a trouble is logged when its
+/// call settles. A root naming no store is the one answer at once.
+pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
+    let Some(store) = h.store_id() else {
+        return Err("the root names no `store_id`: the readme has no bridge".to_string());
+    };
+    let (state, work) = (state.to_path_buf(), work.to_path_buf());
+    let host = h.clone();
+    h.operator_then(&h.root, json!({"type": "reflect", "tree": "all", "detail": "full"}), move |out| async move {
+        let tree = out.result["tree"].clone();
+        let bridge = crate::kern::mcp_config::BRIDGE;
+        let host2 = host.clone();
+        let write = move |mcp: String| async move {
+            let body = body_of(&tree, host2.root.as_str(), &mcp, &state, &work);
+            host2
+                .operator_then(&store, json!({"type": "write", "path": "readme.md", "bytes": body}), |out| async move {
+                    if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+                        tracing::warn!("readme.md: {e}");
+                    }
+                })
+                .await;
+        };
+        if !host.kernel.exists(bridge) {
+            return write(format!("(the `{bridge}` agent is missing)")).await;
+        }
+        host.operator_then(bridge, json!({"type": "reflect", "tree": "none"}), move |out| async move {
+            let mcp = out.result["root"]
+                .as_str()
+                .map_or_else(|| format!("(the `{bridge}` agent has no root)"), |d| Path::new(d).join(crate::kern::mcp_config::FILE).display().to_string());
+            write(mcp).await;
         })
         .await;
-    });
+    })
+    .await;
     Ok(())
 }
 

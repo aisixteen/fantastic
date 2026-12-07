@@ -179,7 +179,7 @@ async fn mk_probed(
                     "id": format!("ff_{sch_id}"),
                     "root": tmp.path().join(".fantastic").to_string_lossy(),
                 }),
-            )])
+            ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": format!("ff_{sch_id}")}))])
             .await
             .remove(0)
             .result;

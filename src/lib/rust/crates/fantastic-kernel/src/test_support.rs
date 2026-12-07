@@ -527,7 +527,7 @@ pub async fn wire_fake_store(kernel: &Arc<Kernel>, store_root: &Path) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )],
+        ), crate::outcome::Item::new("kernel", json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))],
     )
     .await;
 }

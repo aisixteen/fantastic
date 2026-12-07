@@ -110,11 +110,21 @@ fn reflect_bundles_all_lists_catalog() {
 }
 
 /// Wire the persistence provider: a `file_bridge` store rooted at the loader's
-/// own `.fantastic`. Persistence is now
+/// own `.fantastic`, which the root's `store_id` names. Persistence is
 /// provider-routed — without a store, records stay in RAM (lost on a one-shot's
-/// exit). The store persists ITSELF through itself, so it survives to the next
-/// one-shot, after which other agents persist through it.
+/// exit). The root record naming it is written first (a one-shot has no store to
+/// persist it through yet); the store then persists ITSELF through itself, so it
+/// survives to the next one-shot, after which other agents persist through it.
 fn create_store(dir: &std::path::Path) {
+    let root = dir.join(".fantastic/agent.yaml");
+    if !root.exists() {
+        std::fs::create_dir_all(dir.join(".fantastic")).unwrap();
+        std::fs::write(
+            &root,
+            "{\"id\": \"kernel_state\", \"handler_module\": \"kernel_state.tools\", \"store_id\": \"store\"}",
+        )
+        .unwrap();
+    }
     let out = Command::new(fantastic_bin())
         .args([
             "kernel_state",

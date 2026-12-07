@@ -113,7 +113,7 @@ pub async fn persist_blob(
         Ok(v) => v,
         Err(e) => return Ok(e),
     };
-    // The loader writing to its OWN discovered store is persistence bookkeeping —
+    // The loader writing to its OWN named store is persistence bookkeeping —
     // a side effect of this already-authorized verb, not the loader reaching out
     // as an agent — so the store's handler runs directly, like create_agent's boot.
     let reply = super::store_write(

@@ -483,7 +483,7 @@ impl Host {
         // the state folder's readme, rewritten from the live values
         match (host.kernel.state_dir(), host.kernel.work_dir()) {
             (Ok(state), Ok(work)) => {
-                if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work) {
+                if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work).await {
                     notes.push(e);
                 }
             }
@@ -644,6 +644,13 @@ impl Host {
             .into_iter()
             .filter_map(|v| serde_json::from_value(v).ok())
             .collect()
+    }
+
+    /// The persistence bridge: the agent the root's `store_id` names (the blueprint's
+    /// file_bridge over the state folder), if any.
+    #[must_use]
+    pub fn store_id(&self) -> Option<String> {
+        self.kernel.root()?.record().meta.get("store_id").and_then(Value::as_str).map(str::to_string)
     }
 
     /// The whole tree, built from the kernel's own agent index. `handler_module`

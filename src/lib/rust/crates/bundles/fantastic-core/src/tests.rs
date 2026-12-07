@@ -416,6 +416,9 @@ async fn make_store(kernel: &Arc<Kernel>, extra: serde_json::Value) {
     }
     let r = root_reflect(kernel, create).await;
     assert_eq!(r["id"], json!("store"), "{r}");
+    // the root names it: the one way a loader has a store
+    let r = root_reflect(kernel, json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"})).await;
+    assert!(r.get("error").is_none(), "{r}");
 }
 
 async fn boot_root(kernel: &Arc<Kernel>) {
@@ -428,7 +431,7 @@ async fn persistence_of(kernel: &Arc<Kernel>) -> serde_json::Value {
     root_reflect(kernel, json!({"type": "reflect", "tree": "none"})).await["persistence"].clone()
 }
 
-/// A discovered store whose `allow` does not expose the records is reported at
+/// The named store whose `allow` does not expose the records is reported at
 /// boot: no provider, and `persistence.error` names the store and the paths.
 #[tokio::test]
 async fn a_store_that_does_not_expose_the_records_is_loud_at_boot() {

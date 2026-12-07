@@ -289,6 +289,7 @@ impl HostKernel {
             let mut root: Value = serde_yaml::from_str(&std::fs::read_to_string(&root_file)?)?;
             if let Some(m) = root.as_object_mut() {
                 m.insert("memory_store_id".into(), json!(MEMORY));
+                m.insert("store_id".into(), json!(RECORDS));
             }
             std::fs::write(&root_file, dump_yaml(&root)?)?;
             std::fs::create_dir_all(&mem_dir)?;

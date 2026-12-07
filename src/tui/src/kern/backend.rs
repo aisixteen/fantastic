@@ -350,7 +350,6 @@ impl BackendBundle {
     }
 
     async fn presets(host: &Host, done: Done<Value>) {
-        let h = host.clone();
         crate::kern::saved::shelf(
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
