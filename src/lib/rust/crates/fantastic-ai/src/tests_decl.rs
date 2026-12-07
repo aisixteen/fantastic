@@ -43,7 +43,7 @@ pub fn refused_at_the_write(meta: &serde_json::Map<String, serde_json::Value>) -
         "ai_chat",
         meta,
         &fantastic_kernel::declared::record::RECORD,
-        &crate::chat_bundle::RECORD,
+        &crate::chat::RECORD,
     )
     .err()
     .map(|refused| fantastic_kernel::refusal::error_text(&refused).unwrap_or_default())

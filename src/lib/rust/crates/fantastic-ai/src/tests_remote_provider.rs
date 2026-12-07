@@ -252,7 +252,7 @@ fn a_chats_budget_not_below_its_max_tokens_is_refused_on_the_merged_record() {
         "ai_chat",
         &o(json!({"reasoning_effort": "high"})),
         &fantastic_kernel::declared::record::RECORD,
-        &crate::chat_bundle::RECORD,
+        &crate::chat::RECORD,
     );
     assert!(r.is_err_and(|e| e.to_string().contains("reasoning_effort")));
 }

@@ -22,5 +22,6 @@ rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 futures-util = "0.3"
 tempfile = "3"

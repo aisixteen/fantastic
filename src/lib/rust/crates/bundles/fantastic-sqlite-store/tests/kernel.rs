@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_ai_core::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
+use fantastic_ai::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::{BundleError, BundleRegistry, Handler, Reply};
 use fantastic_kernel::test_support::{register_fake_store, register_root_loader, wire_fake_store};
@@ -89,7 +89,7 @@ struct CannedProvider;
 
 #[async_trait]
 impl Handler for CannedProvider {
-    type Call = fantastic_ai_core::declared::provider::Call;
+    type Call = fantastic_ai::declared::provider::Call;
     fn name(&self) -> &str {
         "canned_provider.tools"
     }
@@ -97,23 +97,23 @@ impl Handler for CannedProvider {
         "A test stand-in provider."
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        fantastic_ai_core::declared::provider::VERBS
+        fantastic_ai::declared::provider::VERBS
     }
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_ai_core::declared::provider::dynamic_verbs(agent)
+        fantastic_ai::declared::provider::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
     async fn handle(&self, id: &AgentId, call: Self::Call, k: &Arc<Kernel>) -> Result<Reply, BundleError> {
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             id,
             call,
             k,
             None,
             None,
             |_, _| Arc::new(Canned) as Arc<dyn Provider>,
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || json!({"id": id.0, "sentence": "canned provider"}),
         )
         .await

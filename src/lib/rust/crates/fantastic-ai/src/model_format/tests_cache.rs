@@ -1414,8 +1414,8 @@ async fn chat_kernel(tmp: &tempfile::TempDir, meta: &str) -> Arc<fantastic_kerne
     let meta = meta.to_string();
     crate::tests::base_kernel(tmp, move |k| {
         k.bundles.register(
-            crate::chat_bundle::HANDLER_MODULE,
-            crate::chat_bundle::AiChatBundle,
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
         );
         k.bundles
             .register_meta_yaml(&meta, RECORD_YAML)

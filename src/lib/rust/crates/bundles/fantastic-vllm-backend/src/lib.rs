@@ -29,21 +29,21 @@
 //! - THE KEY, when the door needs one (an HTTPS door in front of a GPU server
 //!   takes `Authorization: Bearer <key>`). Read before EACH
 //!   request from the record's `credentials` ref in a credential store
-//!   (`fantastic_ai_core::credentials`), never the environment or the record; a
+//!   (`fantastic_ai::credentials`), never the environment or the record; a
 //!   record with no `credentials` sends no header at all, so a local vLLM
 //!   started without `--api-key` keeps working. A 401 or 403 says to name
 //!   `credentials`.
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell, Stalled,
     Unconfigured,
 };
-use fantastic_ai_core::constants::default_max_tokens;
-use fantastic_ai_core::record::Credentials;
-use fantastic_ai_core::think::{decode_openai_delta, ThinkWrap};
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::constants::default_max_tokens;
+use fantastic_ai::record::Credentials;
+use fantastic_ai::think::{decode_openai_delta, ThinkWrap};
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -67,7 +67,7 @@ const CFG: BackendConfig = BackendConfig {
     name: NAME,
     // A server's window is the record's to name (`context_window`); the kernel
     // cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ─── sampling ───────────────────────────────────────────────────────────────
@@ -171,7 +171,7 @@ impl SessionTable {
                     // python raises its own `KvSlotsFull(RuntimeError)`, and a
                     // raise renders as `<class name>: <message>`.
                     kind: "KvSlotsFull",
-                    class: fantastic_ai_core::provider::ErrorClass::Pass,
+                    class: fantastic_ai::provider::ErrorClass::Pass,
                 });
             }
             if !self.live.is_empty() {
@@ -223,7 +223,7 @@ fn monotonic() -> f64 {
 
 /// python `str(m.get("content", ""))`.
 fn content_text(m: &Value) -> String {
-    m.get("content").map(fantastic_ai_core::helpers::shown).unwrap_or_default()
+    m.get("content").map(fantastic_ai::helpers::shown).unwrap_or_default()
 }
 
 fn role(m: &Value) -> Option<&str> {
@@ -272,7 +272,7 @@ pub fn prompt_bound(messages: &[Value]) -> i64 {
         .map(|m| {
             let role = m
                 .get("role")
-                .map(fantastic_ai_core::helpers::shown)
+                .map(fantastic_ai::helpers::shown)
                 .unwrap_or_default();
             let content = match m.get("content") {
                 Some(Value::String(s)) => s.len(),
@@ -300,7 +300,7 @@ pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
         .map(|m| {
             let mut m = m.clone();
             if let Some(o) = m.as_object_mut() {
-                o.remove(fantastic_ai_core::caching::CACHE_MARK);
+                o.remove(fantastic_ai::caching::CACHE_MARK);
             }
             m
         });
@@ -867,10 +867,10 @@ impl SseState {
         let obj: Value = serde_json::from_str(data).map_err(|e| ProviderError {
             message: e.to_string(),
             kind: "JSONDecodeError",
-            class: fantastic_ai_core::provider::ErrorClass::Pass,
+            class: fantastic_ai::provider::ErrorClass::Pass,
         })?;
         // `usage.prompt_tokens` and a `length` finish → `max_tokens`
-        fantastic_ai_core::think::note_openai_usage(&obj, &self.report);
+        fantastic_ai::think::note_openai_usage(&obj, &self.report);
         if let Some(u) = obj.get("usage").filter(|u| u.is_object()) {
             let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
             let mut counts = self.usage.lock().expect("usage poisoned");
@@ -1000,8 +1000,8 @@ fn read_clock_of(meta: &Map<String, Value>, read_timeout: f64) -> f64 {
 }
 
 /// How this backend reads its key: optional (a keyless local server).
-const KEYS: fantastic_ai_core::remote_provider::Keys =
-    fantastic_ai_core::remote_provider::Keys { backend: NAME, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys =
+    fantastic_ai::remote_provider::Keys { backend: NAME, required: false };
 
 /// [`build_provider`] from a record (`complete` lays the pass's `model` over the agent's)
 /// and the key read for the pass.
@@ -1175,7 +1175,7 @@ pub struct VllmRecord {
     #[schemars(schema_with = "read_timeout_seconds", default = "default_read_timeout")]
     pub read_timeout: Option<f64>,
     /// The read clock on the answer stream: seconds with no byte from the server (headers included) before the pass is judged stalled; default read_timeout.
-    #[schemars(schema_with = "fantastic_ai_core::record::positive_seconds")]
+    #[schemars(schema_with = "fantastic_ai::record::positive_seconds")]
     #[serde(default)]
     pub stream_idle_seconds: Option<f64>,
     /// The door's key, when it wants one — absent = no Authorization header.
@@ -1185,7 +1185,7 @@ pub struct VllmRecord {
     /// The models this provider lists.
     pub models: Option<Vec<String>>,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
 }
 
 fn default_kv_ttl() -> Option<f64> {
@@ -1193,7 +1193,7 @@ fn default_kv_ttl() -> Option<f64> {
 }
 
 fn kv_ttl_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(KV_TTL)
+    fantastic_ai::record::positive_seconds_of(KV_TTL)
 }
 
 fn default_connect_timeout() -> Option<f64> {
@@ -1201,7 +1201,7 @@ fn default_connect_timeout() -> Option<f64> {
 }
 
 fn connect_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(CONNECT_TIMEOUT)
+    fantastic_ai::record::positive_seconds_of(CONNECT_TIMEOUT)
 }
 
 fn default_read_timeout() -> Option<f64> {
@@ -1209,7 +1209,7 @@ fn default_read_timeout() -> Option<f64> {
 }
 
 fn read_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(READ_TIMEOUT)
+    fantastic_ai::record::positive_seconds_of(READ_TIMEOUT)
 }
 
 fantastic_kernel::record!(VllmRecord);
@@ -1224,7 +1224,7 @@ pub struct UsageVerb {
 
 mod declared {
     use super::UsageVerb;
-    use fantastic_ai_core::declared::{Boot, Complete, Models, SetDefaultModel};
+    use fantastic_ai::declared::{Boot, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
         "boot" => Boot,
@@ -1289,43 +1289,43 @@ impl Handler for VllmBundle {
                 // (with the key read for it, a step); a server that does not answer
                 // refuses the verb, naming the field.
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-                let prepare: fantastic_ai_core::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
+                let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
                     Box::pin(async move {
                         server::resolve(&id, &k, key.as_ref())
                             .await
-                            .map(|write| fantastic_ai_core::remote_provider::Prepared { args, write })
+                            .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
                     })
                 });
                 let id = agent_id.clone();
-                fantastic_ai_core::remote_provider::complete_verb(
+                fantastic_ai::remote_provider::complete_verb(
                     agent_id,
                     a,
                     kernel,
                     Some(KEYS),
                     Some(prepare),
                     move |m, key| build_provider_with(&id, m, key),
-                    fantastic_ai_core::steps::deferred(kernel),
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null
             }
             Call::Models(_) => {
-                fantastic_ai_core::remote_provider::models_verb(
+                fantastic_ai::remote_provider::models_verb(
                     agent_id,
                     kernel,
                     Some(KEYS),
-                    fantastic_ai_core::remote_provider::NO_LIVE,
-                    fantastic_ai_core::steps::deferred(kernel),
+                    fantastic_ai::remote_provider::NO_LIVE,
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null
             }
             Call::SetDefaultModel(a) => {
-                fantastic_ai_core::remote_provider::set_default_verb(
+                fantastic_ai::remote_provider::set_default_verb(
                     agent_id,
                     &a,
                     kernel,
-                    fantastic_ai_core::steps::deferred(kernel),
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null

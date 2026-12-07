@@ -9,7 +9,7 @@
 //!
 //! - the key is read before EACH request from the record's `credentials: {store,
 //!   ref}` — a ref in a `credential_store`, sent only to the ref's host
-//!   (`fantastic_ai_core::credentials`) — never from the environment or the
+//!   (`fantastic_ai::credentials`) — never from the environment or the
 //!   record. `credentials` is REQUIRED; a refused read fails the pass, naming
 //!   the store and the ref. No key-storage verb, no sidecar.
 //! - NO guessed host and NO guessed model: `endpoint` (the full `…/v1/responses`
@@ -26,14 +26,14 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::record::{Credentials, ProviderRecord};
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::declared::provider;
+use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
@@ -83,7 +83,7 @@ const CFG: BackendConfig = BackendConfig {
     name: "responses_backend",
     // A server's window is the record's to name (`context_window`); the kernel
     // cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ── HTTP client cache (the key rides each request, never the client) ─
@@ -364,7 +364,7 @@ struct SseState {
     /// `kinds`. The one fact that tells "the model wrote a native call" from "the
     /// connection died before any content". A missing type appends `None`.
     kinds: Vec<Value>,
-    wrap: fantastic_ai_core::think::ThinkWrap,
+    wrap: fantastic_ai::think::ThinkWrap,
     report: ReportCell,
     /// A BOUNDED side call (`max_tokens` given): stopping at the bound is an
     /// ANSWER, not a fault — the caller reads `stop_reason`.
@@ -378,7 +378,7 @@ impl SseState {
             final_response: None,
             stop: false,
             kinds: Vec::new(),
-            wrap: fantastic_ai_core::think::ThinkWrap::new(),
+            wrap: fantastic_ai::think::ThinkWrap::new(),
             report,
             bounded,
         }
@@ -521,10 +521,10 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|r| r.get("error"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            return Err(format!("responses stream failed: {}", fantastic_ai_core::helpers::shown(&err)));
+            return Err(format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)));
         }
         "error" => {
-            return Err(format!("responses stream error: {}", fantastic_ai_core::helpers::shown(&obj)));
+            return Err(format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)));
         }
         _ => {} // created / in_progress / *.done / content_part.* — ignored
     }
@@ -663,9 +663,9 @@ pub struct ResponsesRecord {
     pub model: Option<String>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Runner params merged verbatim into the request body.
     pub sampling: Option<Map<String, Value>>,
     /// The credential store and ref holding the key, read at each request.
@@ -714,17 +714,17 @@ impl Handler for ResponsesBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai_core::remote_provider::Keys { backend: BACKEND, required: true }),
+            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: true }),
             None,
             {
                 let id = agent_id.clone();
                 move |m, key| build_provider_with(&id, m, key)
             },
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
         .await

@@ -117,8 +117,8 @@ pub(crate) fn bound_of(meta: &Map<String, Value>) -> usize {
             .and_then(|n| usize::try_from(n).ok())
     };
     // a null field matches the declared type `integer | null`: it is the default too
-    bytes(crate::chat_bundle::RECORD.get(meta, BOUND_FIELD))
-        .or_else(|| bytes(crate::chat_bundle::RECORD.get(&Map::new(), BOUND_FIELD)))
+    bytes(crate::chat::RECORD.get(meta, BOUND_FIELD))
+        .or_else(|| bytes(crate::chat::RECORD.get(&Map::new(), BOUND_FIELD)))
         .expect("render_cache_bytes declares its default")
 }
 

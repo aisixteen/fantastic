@@ -4,51 +4,18 @@ name = "fantastic-ai-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared reflect-driven LLM-agent machinery (state, verbs, agentic loop, prompt assembly, events, history) behind a Provider seam. Backends supply only their Provider + a thin Bundle."
+description = "The ai_chat.tools bundle: registers the AI chat of fantastic-ai and ships its renderer."
 
 [dependencies]
-# text helpers (`py_strip`, `py_repr`, ...)
-fantastic-bundle = { path = "../../fantastic-bundle" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
-serde = { workspace = true }
-schemars = { workspace = true }
 tokio = { workspace = true }
-futures-util = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `secrets` module.
-libc = { workspace = true }
-# A request part's content hash.
-sha2 = "0.10"
-# The fold's MECHANICAL INDEX — python's `_PATH` / `_IDENT` patterns.
-regex = "1"
-# A model's own call form, read from its raw text (#854): the parser per model family.
-# `Tool` is the type its streaming parsers take their allowed names as: the version
-# `tool-parser` itself requires, so the two never differ.
-tool-parser = "=1.11.0"
-openai-protocol = "=1.18.0"
-# The dialect layer renders a model's calls with its OWN chat template (src/dialect/templates).
-minijinja = { version = "=2.24.0", features = ["json", "loop_controls", "builtins"] }
-minijinja-contrib = { version = "=2.24.0", features = ["pycompat"] }
-# Decode and downscale an attached image to the model's limits (#622).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [features]
-# the test fixtures a dependent crate's tests build on (`remote_provider::pair_chat`);
-# nothing ships them
-test-support = ["fantastic-kernel/test-support"]
+# the test fixtures a dependent crate's tests build on (`pair_chat`); nothing ships them
+test-support = ["fantastic-kernel/test-support", "fantastic-ai/test-support"]
 
 [dev-dependencies]
-fantastic-credential-store = { path = "../fantastic-credential-store", features = ["test-support"] }
-fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }
-# A restart over a durable store: the trace rows survive it (#766, E6).
-fantastic-sqlite-store = { path = "../fantastic-sqlite-store" }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
-fantastic-file = { path = "../fantastic-file" }
-# Every AI agent keeps its conversation in a memory store; the tests wire one.
-# A backend reads its key from a credential store; the reader's tests wire one.
-fantastic-exec-bridge = { path = "../fantastic-exec-bridge" }
-# The author tests allowlist a REAL interpreter — the test acting as operator.
-which = "6"
-tempfile = "3"
-tokio = { workspace = true, features = ["test-util", "macros"] }

@@ -6,7 +6,7 @@
 //! and a full streamed `send`.
 
 use super::*;
-use fantastic_ai_core::credentials::{CredentialError, KeySource};
+use fantastic_ai::credentials::{CredentialError, KeySource};
 use fantastic_credential_store::test_support as creds;
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
@@ -14,14 +14,14 @@ use std::time::Duration;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -100,7 +100,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
         max_tokens,
         sampling,
         report: ReportCell::default(),
-        stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     }
 }
 
@@ -201,7 +201,7 @@ async fn a_503_is_a_transport_failure_and_a_401_is_not() {
 /// model no retry mends, a 5xx is the link, a 400 is this request's own failure.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -435,7 +435,7 @@ const KEY_REF: &str = "openai";
 
 /// Store (or rotate) the agent's key, bound to the host of its endpoint.
 async fn set_key(kernel: &Arc<Kernel>, tmp: &tempfile::TempDir, id: &AgentId, key: &str) {
-    let endpoint = fantastic_ai_core::helpers::agent_meta(id, kernel)["endpoint"]
+    let endpoint = fantastic_ai::helpers::agent_meta(id, kernel)["endpoint"]
         .as_str()
         .unwrap_or_default()
         .to_string();
@@ -579,7 +579,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
     // the reply is the answer: thinking never leaves the agent (ai-core's
     // business, not this provider's)
     assert_eq!(r["accepted"], json!(true), "{r}");
-    assert!(fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
     assert_eq!(last_answer(&kernel, &id).await, "hello {\"name\":\"done\",\"arguments\":{}}");
 }
 
@@ -758,7 +758,7 @@ async fn send_once(kernel: &Arc<Kernel>, id: &AgentId) -> Value {
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     assert!(
-        fantastic_ai_core::state::settle(kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     ack

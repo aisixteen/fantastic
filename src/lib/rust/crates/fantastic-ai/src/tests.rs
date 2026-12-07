@@ -7961,8 +7961,8 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     let kernel = base_kernel(&tmp, |k| {
         k.bundles.register("echo_provider.tools", EchoProvider);
         k.bundles.register(
-            crate::chat_bundle::HANDLER_MODULE,
-            crate::chat_bundle::AiChatBundle,
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
         );
     })
     .await;
@@ -8081,8 +8081,8 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
     let kernel = base_kernel(&tmp, |k| {
         k.bundles.register("echo_provider.tools", EchoProvider);
         k.bundles.register(
-            crate::chat_bundle::HANDLER_MODULE,
-            crate::chat_bundle::AiChatBundle,
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
         );
     })
     .await;
@@ -8144,8 +8144,8 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
     let kernel = base_kernel(&tmp, |k| {
         k.bundles.register("echo_provider.tools", EchoProvider);
         k.bundles.register(
-            crate::chat_bundle::HANDLER_MODULE,
-            crate::chat_bundle::AiChatBundle,
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
         );
     })
     .await;
@@ -8212,8 +8212,8 @@ async fn reflect_has_no_view() {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| {
         k.bundles.register(
-            crate::chat_bundle::HANDLER_MODULE,
-            crate::chat_bundle::AiChatBundle,
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
         );
     })
     .await;
@@ -8234,20 +8234,6 @@ async fn reflect_has_no_view() {
     assert!(refl.get("view").is_none(), "the chat is drawn by its renderer: {refl}");
 }
 
-/// The chat's renderer: an ES module the page mounts, keeping the DOM the twins read.
-#[test]
-fn renderer_is_declared() {
-    let source = fantastic_kernel::bundle::Handler::renderer(&crate::chat_bundle::AiChatBundle, &Map::new())
-        .expect("the chat has a renderer");
-    assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-    for kept in ["id=\"dialog\"", "\"msg\"", "\"who \"", "\"inq\"", "\"tools\"", "ctx.agent.call", "ctx.agent.reflect()", "ctx.agent.on", "ctx.page.mount"] {
-        assert!(source.contains(kept), "the renderer keeps {kept}");
-    }
-    assert!(!source.contains("fantastic."), "no page global: only ctx");
-    assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
-    // the mock chat of the tests has none: only the real bundle draws
-    assert!(fantastic_kernel::bundle::Handler::renderer(&MockBundle { cfg: CFG }, &Map::new()).is_none());
-}
 
 #[tokio::test]
 async fn a_provider_completes_on_its_default_model_field_and_lists_and_sets_it() {

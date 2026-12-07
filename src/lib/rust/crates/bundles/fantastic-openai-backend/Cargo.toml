@@ -7,7 +7,7 @@ license.workspace = true
 description = "OpenAI-compatible /chat/completions provider (llama.cpp, any OpenAI-wire server) — RAW text, no native tools."
 
 [dependencies]
-fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }

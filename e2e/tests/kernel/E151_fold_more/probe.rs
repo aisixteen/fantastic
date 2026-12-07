@@ -28,7 +28,7 @@
 //!      recall reply refolds.
 //!      `history` is NOT covered here: its reply is a digest paged to what fits inline (the
 //!      `fit_reply` cap, about 25,000 tokens), so reaching 16,000 tokens takes about 450 rows,
-//!      over 200 scripted exchanges; the verb-blind rule is the one the `fantastic-ai-core`
+//!      over 200 scripted exchanges; the verb-blind rule is the one the `fantastic-ai`
 //!      unit `a_large_reply_is_whole_the_pass_it_arrives_and_an_anchor_from_the_next` holds.
 //!   N  `caching: none`, the raw mode: no fold, no anchor, no cache mark. The large read reply,
 //!      and a recall reply after it, stay whole in every later request, and the store is as it

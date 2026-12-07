@@ -190,7 +190,7 @@ pub fn done_text() -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Cases the kernel's own reader holds (`fantastic-ai-core/src/dialect`,
+    //! Cases the kernel's own reader holds (`fantastic-ai/src/dialect`,
     //! `tool_parse/from_call.rs`): what the dispatcher reads, this reads.
     use super::*;
 

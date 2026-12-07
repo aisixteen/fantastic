@@ -5,7 +5,7 @@
 //! agentic loop (incl. RAW tool-call parsing), status phase machine, and history
 //! persistence all live in ai-core.
 //!
-//! See `fantastic_ai_core`'s module header for the canonical LLM backend
+//! See `fantastic_ai`'s module header for the canonical LLM backend
 //! contract (verbs + events).
 //!
 //! ### HTTP
@@ -15,7 +15,7 @@
 //! BOTH text channels are read: a reasoning model streams its deliberation as
 //! `thinking` and only its conclusion as `content`, so reading `content` alone
 //! reports the whole pass as an empty completion. The deliberation is wrapped in
-//! `<think>…</think>` once per pass (see `fantastic_ai_core::think`). NO `tools`
+//! `<think>…</think>` once per pass (see `fantastic_ai::think`). NO `tools`
 //! array is sent and NO `tool_calls` are read — tool-calling is RAW
 //! prompt-and-parse owned by ai-core (the model writes its calls
 //! in the content text).
@@ -23,16 +23,16 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_ai_core::constants::DEFAULT_PASS_TOKENS;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::record::{Credentials, ProviderRecord};
-use fantastic_ai_core::think::ThinkWrap;
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::declared::provider;
+use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::think::ThinkWrap;
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
@@ -46,7 +46,7 @@ use std::time::Duration;
 pub const HANDLER_MODULE: &str = "ollama_backend.tools";
 
 /// Hard ceiling per `send` (mirrors Python's `SEND_TIMEOUT`).
-pub const SEND_TIMEOUT_SECS: f64 = fantastic_ai_core::SEND_TIMEOUT_SECS;
+pub const SEND_TIMEOUT_SECS: f64 = fantastic_ai::SEND_TIMEOUT_SECS;
 
 /// The name a required-field refusal carries.
 const BACKEND: &str = "ollama_backend";
@@ -58,7 +58,7 @@ const CFG: BackendConfig = BackendConfig {
     name: "ollama_backend",
     // A server's window is the record's to name (`num_ctx` / `context_window`);
     // the kernel cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ── ollama provider (NDJSON transport) ──────────────────────────────
@@ -156,7 +156,7 @@ impl Provider for OllamaProvider {
             .map(|m| {
                 let mut m = m.clone();
                 if let Some(o) = m.as_object_mut() {
-                    o.remove(fantastic_ai_core::caching::CACHE_MARK);
+                    o.remove(fantastic_ai::caching::CACHE_MARK);
                 }
                 m
             })
@@ -204,7 +204,7 @@ impl Provider for OllamaProvider {
                 message: format!("{error} (status code: {code})"),
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
-                class: fantastic_ai_core::provider::http_class(code),
+                class: fantastic_ai::provider::http_class(code),
             });
         }
 
@@ -358,7 +358,7 @@ fn note_usage(chunk: &Value, report: &ReportCell) {
 /// reads the text the model produced; it does not let the provider decide which
 /// of its fields counts as output. (Non-string / explicit `null` normalizes to
 /// empty — protocol shape, not bug masking.) The reasoning is WRAPPED once, so
-/// ai-core can parse it but not persist it (`fantastic_ai_core::think`): opened
+/// ai-core can parse it but not persist it (`fantastic_ai::think`): opened
 /// on the first thinking chunk, closed when content starts or the stream ends —
 /// not per chunk, or the text would be a confetti of tags.
 fn decode_chunk_into(
@@ -406,9 +406,9 @@ pub struct OllamaRecord {
     pub think: Option<bool>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// A door's key, when the server sits behind one — absent = no header.
     pub credentials: Option<Credentials>,
     /// The memory store agent that keeps this agent's settings (e.g. a ram_store).
@@ -457,22 +457,22 @@ impl Handler for OllamaBackendBundle {
         // key read for it, a step); a server that does not answer refuses the verb,
         // naming it.
         let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-        let prepare: fantastic_ai_core::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
+        let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
             Box::pin(async move {
                 server::resolve(&id, &k, key.as_ref())
                     .await
-                    .map(|write| fantastic_ai_core::remote_provider::Prepared { args, write })
+                    .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
             })
         });
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai_core::remote_provider::Keys { backend: BACKEND, required: false }),
+            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false }),
             Some(prepare),
             build_provider_with,
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
         .await

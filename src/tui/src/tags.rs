@@ -268,10 +268,10 @@ pub fn body_of(content: &str) -> String {
     let mut out = String::new();
     let mut at = 0usize;
     let prose = |out: &mut String, t: &str| out.push_str(&without_think(t));
-    for f in fantastic_ai_core::dialect::scan(rest) {
+    for f in fantastic_ai::dialect::scan(rest) {
         prose(&mut out, &rest[at..f.start]);
         let name = match &f.body {
-            fantastic_ai_core::dialect::Body::Call(c) => c.name.clone(),
+            fantastic_ai::dialect::Body::Call(c) => c.name.clone(),
             _ => "call".to_string(),
         };
         if !out.is_empty() && !out.ends_with('\n') {
@@ -283,7 +283,7 @@ pub fn body_of(content: &str) -> String {
         if rest[at..].starts_with('\n') {
             at += 1;
         }
-        if matches!(f.body, fantastic_ai_core::dialect::Body::Open) {
+        if matches!(f.body, fantastic_ai::dialect::Body::Open) {
             // a call cut off: nothing after it is a message
             at = rest.len();
         }

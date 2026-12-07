@@ -10,8 +10,8 @@
 //! not the entry's own maximum), for that pass, and kept in this process for the next
 //! pass on the same model.
 
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::helpers;
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::helpers;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
@@ -289,7 +289,7 @@ pub async fn resolve(
             let reason = if e.field == "credentials" {
                 fantastic_kernel::refusal::UNAUTHORIZED
             } else {
-                fantastic_ai_core::provider::read_reason(e.status)
+                fantastic_ai::provider::read_reason(e.status)
             };
             let mut r = refusal(reason, e.message);
             with(&mut r, "arg", json!(e.field));

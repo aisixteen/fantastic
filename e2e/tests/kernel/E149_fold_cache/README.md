@@ -27,7 +27,7 @@ caching none) runs on a scripted vllm plug.
   ephemeral on the last block of a row, and on the system block); where a body that will fold arrives whole the mark sits on
   the message before it, and where nothing will fold the last message is marked.
 
-Shape sources. Rust: `fantastic-ai-core/src/history_view.rs` (`docs_dropped` :126-133,
+Shape sources. Rust: `fantastic-ai/src/history_view.rs` (`docs_dropped` :126-133,
 `drop_read_docs` :202-245, autofold :522-603), `caching.rs` (`mark` :182-219),
 `retrieval.rs:83-238` (grep), `verbs.rs:60,741`; vllm plug `fantastic-vllm-backend/src/
 lib.rs:309-326`.

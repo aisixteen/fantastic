@@ -196,7 +196,7 @@ async fn chat_on_thinker(tmp: &TempDir, id: &str, extra: Value, provider: Value)
     let chat = format!("chat_{id}");
     let kernel = base_kernel(tmp, |k| {
         k.bundles.register("thinker.tools", ThinkerProvider);
-        k.bundles.register(crate::chat_bundle::HANDLER_MODULE, crate::chat_bundle::AiChatBundle);
+        k.bundles.register(crate::chat::test_chat::HANDLER_MODULE, crate::chat::test_chat::TestChat);
     })
     .await;
     let mut p = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "thinker.tools", "id": id});

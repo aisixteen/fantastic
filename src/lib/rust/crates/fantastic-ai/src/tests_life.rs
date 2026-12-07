@@ -268,7 +268,7 @@ async fn echo_chat(kernel: &Arc<Kernel>, chat: &str, prov: &str, model: &str) ->
 async fn echo_kernel(tmp: &TempDir) -> Arc<Kernel> {
     base_kernel(tmp, |k| {
         k.bundles.register("echo_provider.tools", EchoProvider);
-        k.bundles.register(crate::chat_bundle::HANDLER_MODULE, crate::chat_bundle::AiChatBundle);
+        k.bundles.register(crate::chat::test_chat::HANDLER_MODULE, crate::chat::test_chat::TestChat);
     })
     .await
 }

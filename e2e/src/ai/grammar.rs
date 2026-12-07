@@ -1,7 +1,7 @@
 //! THE CALL FORM, as the kernel reads a model's text: `{json}`, pure JSON
 //! (`{"name": …, "arguments": {"routing": …, "payload": …}}`), and the thinking that is
 //! not an answer. A reader of its own: the harness never links the product (a copy of
-//! the dialect layer's default form, `fantastic-ai-core/src/dialect`).
+//! the dialect layer's default form, `fantastic-ai/src/dialect`).
 //!
 //! Offsets are BYTE offsets throughout; a blanked span keeps its bytes' length, so a
 //! position in the masked text is a position in the answer.

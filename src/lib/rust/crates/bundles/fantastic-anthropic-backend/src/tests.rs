@@ -1,21 +1,21 @@
 //! anthropic_backend — python `tests/test_anthropic_backend.py`, case for case.
 
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::credentials::CredentialError;
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -121,7 +121,7 @@ fn provider(endpoint: &str, key: Arc<dyn KeySource>) -> AnthropicProvider {
     provider_idle(
         endpoint,
         key,
-        fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     )
 }
 
@@ -351,9 +351,9 @@ fn stream_idle_seconds_defaults_and_is_validated() {
         m.insert("stream_idle_seconds".to_string(), v);
         m
     };
-    let default = fantastic_ai_core::provider::stream_idle_of(&Map::new());
+    let default = fantastic_ai::provider::stream_idle_of(&Map::new());
     assert_eq!(default, Duration::from_secs(60));
-    let set = fantastic_ai_core::provider::stream_idle_of(&meta(json!(2.5)));
+    let set = fantastic_ai::provider::stream_idle_of(&meta(json!(2.5)));
     assert_eq!(set, Duration::from_millis(2500));
     for bad in [json!(0), json!(-1), json!("soon"), json!(true)] {
         let m = meta(bad.clone());
@@ -590,7 +590,7 @@ async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .unwrap_or("")
         .to_string();
     let to = if verb != "boot"
-        && fantastic_ai_core::declared::chat::VERBS.iter().any(|v| v.name == verb)
+        && fantastic_ai::declared::chat::VERBS.iter().any(|v| v.name == verb)
     {
         pair_chat(kernel, &AgentId::from(target)).await
     } else {
@@ -848,7 +848,7 @@ async fn a_stream_that_never_stops_is_cut_by_the_bound_long_before_the_send_time
     assert!(e.contains("cut at max_tokens=1000000"), "{e}");
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
     assert!(
-        started.elapsed().as_secs_f64() < fantastic_ai_core::constants::SEND_TIMEOUT_SECS / 10.0,
+        started.elapsed().as_secs_f64() < fantastic_ai::constants::SEND_TIMEOUT_SECS / 10.0,
         "took {:?}",
         started.elapsed()
     );
@@ -1794,7 +1794,7 @@ async fn a_stalled_api_stream_ends_the_pass_with_an_error_row() {
     .await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert!(
-        fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     server.abort();
@@ -2061,7 +2061,7 @@ async fn pass(kernel: &Arc<Kernel>, id: &str) {
         pass.insert("max_tokens".into(), json!(8000));
         let endpoint = pass.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        fantastic_ai_core::credentials::key_reader(&AgentId::from(id), kernel, NAME, false)
+        fantastic_ai::credentials::key_reader(&AgentId::from(id), kernel, NAME, false)
             .key(&endpoint, tx, |tx, key| async move {
                 let _ = tx.send(key);
             })
@@ -2963,7 +2963,7 @@ async fn a_complete_that_errors_releases_its_images() {
 fn an_entry_whose_complete_never_comes_is_dropped_after_the_request_timeout() {
     let old = Instant::now()
         .checked_sub(Duration::from_secs_f64(
-            fantastic_ai_core::constants::SEND_TIMEOUT_SECS + 1.0,
+            fantastic_ai::constants::SEND_TIMEOUT_SECS + 1.0,
         ))
         .expect("an instant that far back");
     stash()
@@ -3021,7 +3021,7 @@ async fn the_paired_chat_may_ask_its_providers_capabilities() {
 /// model no retry mends, a 5xx (529 included) is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -3049,14 +3049,14 @@ async fn a_refused_key_on_the_read_is_permanent() {
             .unwrap_err();
         assert_eq!(e.status, Some(code));
         assert_eq!(
-            fantastic_ai_core::provider::read_reason(e.status),
+            fantastic_ai::provider::read_reason(e.status),
             fantastic_kernel::refusal::UNAUTHORIZED
         );
     }
     let (_srv, ep) = models(503, json!({})).await;
     let e = server::read(&rec(json!({"endpoint": ep})), &NoKey).await.unwrap_err();
     assert_eq!(
-        fantastic_ai_core::provider::read_reason(e.status),
+        fantastic_ai::provider::read_reason(e.status),
         fantastic_kernel::refusal::TRANSPORT_ERROR
     );
 }

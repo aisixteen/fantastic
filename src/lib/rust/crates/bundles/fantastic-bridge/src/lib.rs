@@ -591,7 +591,7 @@ fn password_reader(
 ) -> transport::relay::PasswordReader {
     // The shared read: the store read, its host pin and its texts live in ai_core.
     let reader =
-        fantastic_ai_core::credentials::key_reader(self_id, kernel, "relay_connector", true);
+        fantastic_ai::credentials::key_reader(self_id, kernel, "relay_connector", true);
     let url = relay_url.to_string();
     Arc::new(move |next: transport::relay::PasswordNext| {
         let (reader, url) = (reader.clone(), url.clone());
@@ -765,7 +765,7 @@ async fn boot_call(family: Family, agent_id: &AgentId, kernel: &Arc<Kernel>, rec
     match family {
         Family::Ws => Some(boot_ws(agent_id, kernel, HashSet::new()).await),
         Family::Relay => {
-            let settle = fantastic_ai_core::steps::deferred(kernel);
+            let settle = fantastic_ai::steps::deferred(kernel);
             boot_relay(
                 agent_id,
                 kernel,

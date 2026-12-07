@@ -12,8 +12,8 @@
 use super::binary_steps::{create, op, serve, tag, until};
 use super::*;
 use async_trait::async_trait;
-use fantastic_ai_core::agent_loop::BackendConfig;
-use fantastic_ai_core::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
+use fantastic_ai::agent_loop::BackendConfig;
+use fantastic_ai::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
 use fantastic_bridge::transport::{BridgeTransport, Frame};
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::{BundleError, BundleRegistry, Reply};
@@ -98,7 +98,7 @@ impl Provider for Canned {
 
 const CFG: BackendConfig = BackendConfig {
     name: "canned_ai",
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 /// The real ai_core verb table over [`Canned`].
@@ -106,7 +106,7 @@ struct CannedAi;
 
 #[async_trait]
 impl fantastic_kernel::Handler for CannedAi {
-    type Call = fantastic_ai_core::declared::chat::Call;
+    type Call = fantastic_ai::declared::chat::Call;
     fn name(&self) -> &str {
         "canned_ai.tools"
     }
@@ -114,10 +114,10 @@ impl fantastic_kernel::Handler for CannedAi {
         "A test stand-in: the AI chat verbs over a scripted model."
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        fantastic_ai_core::declared::chat::VERBS
+        fantastic_ai::declared::chat::VERBS
     }
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_ai_core::declared::chat::dynamic_verbs(agent)
+        fantastic_ai::declared::chat::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -129,7 +129,7 @@ impl fantastic_kernel::Handler for CannedAi {
         k: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         let reflect = || json!({"id": id.0, "sentence": "canned AI", "verbs": {"send": ""}});
-        let out = fantastic_ai_core::verbs::handle(
+        let out = fantastic_ai::verbs::handle(
             id,
             call,
             k,
@@ -141,7 +141,7 @@ impl fantastic_kernel::Handler for CannedAi {
         Ok(Some(out))
     }
     async fn on_delete(&self, id: &AgentId, k: &Arc<Kernel>) -> Result<(), BundleError> {
-        fantastic_ai_core::verbs::on_delete(id, k).await;
+        fantastic_ai::verbs::on_delete(id, k).await;
         Ok(())
     }
 }
@@ -558,7 +558,7 @@ fn drain(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
 /// Every agent of `k` quiet: the passes its sends started have ended.
 async fn settle(k: &Arc<Kernel>) {
     assert!(
-        fantastic_ai_core::state::settle(k, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(k, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
 }

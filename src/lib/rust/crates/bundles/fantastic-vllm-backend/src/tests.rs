@@ -9,22 +9,22 @@
 //! off while the live set stays under the server's KV ceiling.
 
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::credentials::CredentialError;
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -1246,7 +1246,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         .remove(0)
         .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
-    assert!(fantastic_ai_core::state::settle(&kernel, std::time::Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, std::time::Duration::from_secs(20)).await);
     let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat, json!({"type": "rows"}))])
         .await
         .remove(0)
@@ -1284,7 +1284,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     // the chat names no budget: its pass carries ai-core's default (#782)
     assert_eq!(
         mine,
-        json!(fantastic_ai_core::constants::DEFAULT_THINKING_BUDGET),
+        json!(fantastic_ai::constants::DEFAULT_THINKING_BUDGET),
         "the pass recorded what it sent"
     );
     assert_eq!(
@@ -1485,7 +1485,7 @@ async fn a_503_is_a_transport_error() {
 /// or an unknown model no retry mends, a 5xx is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),

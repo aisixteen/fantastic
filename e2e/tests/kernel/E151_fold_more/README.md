@@ -16,7 +16,7 @@ fold check asserts both halves: whole in the request that carries it, the marker
   `list` reply (350 entries) fold to `<folded id="ID" verb="{verb}" from="{agent}" …/>`, recall by id gives
   them whole, the recall reply refolds, the store row stays whole. `history` is covered by a unit
   instead: its reply is a digest cut to what fits inline (about 25,000 tokens), so 16,000 tokens
-  need about 450 rows; the rule is verb-blind (`fantastic-ai-core` `tests_autofold.rs`).
+  need about 450 rows; the rule is verb-blind (`fantastic-ai` `tests_autofold.rs`).
 - N (`caching: none`): nothing folds, no `<folded`/`<thought` marker and no unfold call, no cache mark; the read reply and a recall
   reply stay whole in every later request.
 - U: the person's `context_fold` over the two rows of one pass (a given summary): a fold row, a

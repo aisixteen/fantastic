@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 /// The event types the agent list publishes on its own inbox.
 pub const TREE_CHANGED: &str = "tree_changed";
 pub const STATUS_CHANGED: &str = "status_changed";
-pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai_core::line_summary::EVENT;
+pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai::line_summary::EVENT;
 pub const INQUIRIES_CHANGED: &str = "inquiries_changed";
 pub const FILES_CHANGED: &str = "files_changed";
 
