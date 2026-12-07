@@ -36,17 +36,22 @@ fn err_of(r: &Value) -> Option<String> {
     r.get("error").and_then(Value::as_str).map(str::to_string)
 }
 
-/// Seed the file when it is missing: the view is READ (a call), and a read that fails writes
-/// [`DEFAULT`] through the `store` bridge (a second call). Both are the operator's, and each is
-/// answered in its own continuation: nothing waits, and a trouble is logged when its call
-/// settles. The view not being in the tree is the one answer at once.
+/// Seed the file when it is missing: the view is READ (a call), and only a read refused as
+/// `not_found` writes [`DEFAULT`] through the `store` bridge (a second call); any other refusal
+/// is logged and the file is left as it is. Both calls are the operator's, and each is answered
+/// in its own continuation: nothing waits, and a trouble is logged when its call settles. The
+/// view not being in the tree is the one answer at once.
 pub async fn ensure(h: &Host) -> Result<(), String> {
     if !h.kernel.exists(BRIDGE) {
         return Err(format!("the prompt view `{BRIDGE}` is not in the tree"));
     }
     let host = h.clone();
     h.operator_then(BRIDGE, json!({"type": "read"}), move |out| async move {
-        if err_of(&out.result).is_none() {
+        let Some(e) = err_of(&out.result) else {
+            return;
+        };
+        if !is_missing(&out.result) {
+            tracing::warn!("{FILE}: {e}");
             return;
         }
         host.operator_then(STORE, json!({"type": "write", "path": FILE, "bytes": DEFAULT}), |out| async move {
@@ -58,6 +63,11 @@ pub async fn ensure(h: &Host) -> Result<(), String> {
     })
     .await;
     Ok(())
+}
+
+/// Is a refusal the file being missing (`not_found`), the one case the seed answers?
+fn is_missing(r: &Value) -> bool {
+    r.get("reason").and_then(Value::as_str) == Some(fantastic_kernel::refusal::NOT_FOUND)
 }
 
 /// Does a chat's record name a file, or a bridge, of its own (left as it is)?
@@ -75,6 +85,13 @@ pub fn fields() -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_file_is_seeded() {
+        assert!(is_missing(&json!({"error": "file 'prompt.md' not found", "reason": "not_found"})));
+        assert!(!is_missing(&json!({"error": "denied", "reason": "transport_error"})));
+        assert!(!is_missing(&json!({"error": "no reason"})));
+    }
 
     #[test]
     fn a_chat_that_names_a_file_or_a_bridge_keeps_its_own() {
