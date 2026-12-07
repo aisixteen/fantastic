@@ -1172,6 +1172,16 @@ async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
     }
     assert!(bound > 0, "reflect must report the bound port, not the 0 asked for");
     wait_until_port_accepts(bound as u16).await;
+    // the host writes the port it got to its own record, from the bind
+    let mut held = 0;
+    for _ in 0..100 {
+        held = read_port(&AgentId::from(web_id), &kernel).map_or(0, u64::from);
+        if held == bound {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(held, bound, "the record's port is the bound one");
     stop(&kernel, web_id).await;
 }
 

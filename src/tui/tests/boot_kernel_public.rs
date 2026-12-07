@@ -85,7 +85,7 @@ async fn accepts(port: u16) -> bool {
 
 /// The port the running kernel's `web` record holds.
 fn recorded_port(k: &Arc<Kernel>) -> Option<u64> {
-    k.resolve_target("web")?.record().meta.get("port").and_then(Value::as_u64)
+    k.resolve_target("web")?.record().meta.get("port").and_then(Value::as_u64).filter(|p| *p > 0)
 }
 
 /// Nothing beside the stock tree, whose `web` carries no port.
