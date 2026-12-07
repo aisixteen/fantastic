@@ -1,7 +1,6 @@
 //! THE SHELL'S CALL INTO A RUNNING KERNEL, test side (#795): one MCP session on the
-//! kernel's channel (the user-only socket `<state>/cli/mcp.sock`; on Windows the
-//! user-only pipe the host names after its `cli` folder), spoken the way
-//! `fantastic send` speaks it.
+//! kernel's channel (the user-only socket [`channel`] names after the state folder;
+//! a pipe of that name on Windows), spoken the way `fantastic send` speaks it.
 //!
 //! EVERYTHING ASYNC: the `send` tool answers only the ACK (`{pid, status: accepted}`).
 //! The result comes later as the session's notification `notifications/settle`, params
@@ -24,23 +23,77 @@ use super::client::SETTLE;
 trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
 
-/// The kernel's MCP channel in `cli` (the host's `local::address`).
-#[cfg(unix)]
-async fn connect(cli: &Path) -> std::io::Result<Box<dyn Duplex>> {
-    Ok(Box::new(tokio::net::UnixStream::connect(cli.join("mcp.sock")).await?))
-}
-
-/// The kernel's MCP channel in `cli` (the host's `local::address`: the pipe named
-/// after the FNV-1a hash of the lowercased `cli` path).
-#[cfg(windows)]
-async fn connect(cli: &Path) -> std::io::Result<Box<dyn Duplex>> {
+/// The channel `name` (`mcp.sock`, `tui.sock`) of the kernel on `state`, as the host's
+/// `local::address` names it: `fantastic-<FNV-1a of the state folder's canonical path,
+/// lowercased>-<name>`, in [`channel_folder`] (a pipe of that name on Windows). Ask it
+/// again once the host made the state folder: the name is of its real path.
+#[must_use]
+pub fn channel(state: &Path, name: &str) -> std::path::PathBuf {
+    let canonical = std::fs::canonicalize(state).unwrap_or_else(|_| state.to_path_buf());
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in cli.to_string_lossy().to_lowercase().bytes() {
+    for b in canonical.to_string_lossy().to_lowercase().bytes() {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    let name = format!(r"\\.\pipe\fantastic-{h:016x}-mcp.sock");
-    Ok(Box::new(tokio::net::windows::named_pipe::ClientOptions::new().open(name)?))
+    let file = format!("fantastic-{h:016x}-{name}");
+    #[cfg(unix)]
+    {
+        channel_folder().join(file)
+    }
+    #[cfg(windows)]
+    {
+        std::path::PathBuf::from(format!(r"\\.\pipe\{file}"))
+    }
+}
+
+/// This user's channel folder: `fantastic-<uid>` under `$XDG_RUNTIME_DIR`, else
+/// `$TMPDIR`, else `/tmp`, as the host's `local` picks it.
+#[cfg(unix)]
+#[must_use]
+pub fn channel_folder() -> std::path::PathBuf {
+    let base = ["XDG_RUNTIME_DIR", "TMPDIR"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_absolute() && p.is_dir())
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
+    // SAFETY: getuid has no preconditions and cannot fail
+    let uid = unsafe { libc::getuid() };
+    base.join(format!("fantastic-{uid}"))
+}
+
+/// Where a channel of `state` appears, to watch for it: this user's channel folder
+/// (made, `0o700`, when missing), or `state` on Windows (a pipe is no file).
+///
+/// # Errors
+/// The folder cannot be made.
+pub fn channel_watch(state: &Path) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        let _ = state;
+        let folder = channel_folder();
+        if !folder.is_dir() {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        }
+        Ok(folder)
+    }
+    #[cfg(windows)]
+    {
+        Ok(state.to_path_buf())
+    }
+}
+
+/// The kernel's MCP channel on `state`.
+#[cfg(unix)]
+async fn connect(state: &Path) -> std::io::Result<Box<dyn Duplex>> {
+    Ok(Box::new(tokio::net::UnixStream::connect(channel(state, "mcp.sock")).await?))
+}
+
+/// The kernel's MCP channel on `state`.
+#[cfg(windows)]
+async fn connect(state: &Path) -> std::io::Result<Box<dyn Duplex>> {
+    Ok(Box::new(tokio::net::windows::named_pipe::ClientOptions::new().open(channel(state, "mcp.sock"))?))
 }
 
 /// One MCP client session; the deadline bounds every read (a hang guard, it fails).
@@ -60,7 +113,7 @@ impl Session {
     /// A refused connection, or a write that fails.
     pub async fn open(state: &Path, timeout: f64) -> crate::Result<Self> {
         let bound = Duration::from_secs_f64(timeout);
-        let sock = tokio::time::timeout(bound, connect(&state.join("cli")))
+        let sock = tokio::time::timeout(bound, connect(state))
             .await
             .map_err(|_| "connecting to the kernel's channel timed out")??;
         let mut s = Self { sock, buf: Vec::new(), deadline: Instant::now() + bound, next_id: 2, early: Vec::new() };
@@ -192,7 +245,10 @@ mod tests {
     async fn a_call_is_an_ack_then_a_settle() {
         let dir = crate::oslayer::mkdtemp("e2e-unit-session-").unwrap();
         std::fs::create_dir_all(dir.join("cli")).unwrap();
-        let lis = tokio::net::UnixListener::bind(dir.join("cli/mcp.sock")).unwrap();
+        std::fs::create_dir_all(channel_folder()).unwrap();
+        let at = channel(&dir, "mcp.sock");
+        let _ = std::fs::remove_file(&at);
+        let lis = tokio::net::UnixListener::bind(&at).unwrap();
         let srv = tokio::spawn(async move {
             let (s, _) = lis.accept().await.unwrap();
             let mut lines = BufReader::new(s).lines();

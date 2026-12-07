@@ -2,7 +2,7 @@
 //! directory, from a shell (owner, 2026-10-01: credentials decision 2).
 //!
 //! - ATTACH-ONLY: it speaks MCP once over the running kernel's MCP channel
-//!   (the user-only socket `<state>/cli/mcp.sock`), as the `mcp` leg; no
+//!   (the user-only socket named by the state folder, `local`), as the `mcp` leg; no
 //!   live kernel → it fails loud and starts nothing. `--statedir DIR` names the
 //!   kernel's state folder, else it is `<current dir>/.fantastic`.
 //! - `$env:NAME`: a string value that is exactly `$env:NAME`, anywhere in the

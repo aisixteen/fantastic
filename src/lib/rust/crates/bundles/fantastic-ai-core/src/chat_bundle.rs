@@ -107,7 +107,7 @@ impl Handler for AiChatBundle {
 
     /// Drawn by its renderer, compiled in (no record field holds it).
     fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
-        Some(CHAT_RENDERER.to_string())
+        Some(CHAT_RENDERER.replace("__PERSON__", crate::web::PERSON))
     }
 
     fn validate_meta(

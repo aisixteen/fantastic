@@ -38,7 +38,7 @@ mod env;
 mod ev;
 mod kern;
 mod keys;
-mod local;
+pub mod local;
 mod mcp;
 mod panel;
 mod presence;

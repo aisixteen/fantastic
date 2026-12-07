@@ -91,34 +91,6 @@ async fn web_call_inquiries_answers_like_users_inquiries_for_this_chat() {
 }
 
 #[tokio::test]
-async fn web_call_answer_inquiry_answers_like_users_answer_inquiry() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = mk_kernel(&tmp, "web_ans").await;
-    let r = web(&kernel, &chat, json!({"type": "answer_inquiry", "re": 7, "answer": "yes"})).await;
-    let direct = as_agent(&kernel, &chat, crate::web::PERSON, json!({"type": "answer_inquiry", "re": 7, "answer": "yes"})).await;
-    assert_eq!(r, direct, "sent on as the chat");
-    let missing = web(&kernel, &chat, json!({"type": "answer_inquiry", "re": 7})).await;
-    assert_eq!((missing["reason"].as_str(), missing["arg"].as_str()), (Some("missing_arg"), Some("answer")), "{missing}");
-    let extra = web(&kernel, &chat, json!({"type": "answer_inquiry", "re": 7, "answer": "y", "asker": "x"})).await;
-    assert_eq!((extra["reason"].as_str(), extra["arg"].as_str()), (Some("bad_arg"), Some("asker")), "{extra}");
-}
-
-/// The chat's own model never answers the question it asked the person.
-#[tokio::test]
-async fn web_call_answer_inquiry_from_the_chat_itself_is_refused() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = mk_kernel(&tmp, "web_self").await;
-    let r = as_agent(
-        &kernel,
-        &chat,
-        chat.as_str(),
-        json!({"type": "web_call", "payload": {"type": "answer_inquiry", "re": 1, "answer": "yes"}}),
-    )
-    .await;
-    assert_eq!(r["reason"], json!("unauthorized"), "{r}");
-}
-
-#[tokio::test]
 async fn web_call_unknown_type_is_refused() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) = mk_kernel(&tmp, "web_unknown").await;

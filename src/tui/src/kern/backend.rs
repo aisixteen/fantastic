@@ -312,9 +312,10 @@ const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_st
 /// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
 const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
-/// What a chat calls on `user`: the person's questions and their answers. The canvas hands
-/// them out from its own line on `user` (round 3, owner).
-const USER_VERBS: [&str; 3] = ["inquiry", "inquiries", "answer_inquiry"];
+/// What a chat calls on `user`: the questions it asks the person. The canvas hands them out
+/// from its own line on `user` (round 3, owner); the answers are the person's alone, sent
+/// by the page's leg (#918).
+const USER_VERBS: [&str; 2] = ["inquiry", "inquiries"];
 
 /// What a chat calls on the project's system block (the `prompt_file` view): the
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
@@ -1900,7 +1901,7 @@ pub(crate) mod create_tests {
         assert!(chat["can"].get("credentials").is_none());
         assert!(chat.get("callable_by").is_none(), "no target keeps a list of callers");
         // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
-        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries", "answer_inquiry"]}));
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries"]}), "a chat never answers a question");
         assert_eq!(chat["can"]["prompt_file"], json!({"call": ["read", "watch"]}));
         // the lines the ASKER supplied, apart: the caller's (winning a clash) and the peer's
         assert_eq!(

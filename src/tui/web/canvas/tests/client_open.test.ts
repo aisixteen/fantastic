@@ -35,6 +35,7 @@ function rig(modules: Record<string, (ctx: RendererCtx) => void>, open?: (t: Ope
     call: async (_t, p) => ({ id: p["id"], source: String(p["id"]) }),
     reflect: async (t) => ({ id: t }),
     watch: () => () => {},
+    answer: async () => ({}),
   };
   const services: PageServices = { terminal: () => () => {}, gl: () => () => {}, files: () => () => {}, preview: () => () => {}, skin: "" };
   return new Renderers({ calls, bus: new Bus("p", { channel: () => null }), canvas: "p", services, load: async (src) => ({ mount: modules[src]! }), ...(open !== undefined ? { open } : {}) });
@@ -109,6 +110,7 @@ function tree(parents: Record<string, string | null>, answers: Record<string, st
       return (answers[t] ?? []).includes(String(p["id"])) ? { id: p["id"], source: "x" } : { error: "no", reason: "unknown_web" };
     },
     watch: () => () => {},
+    answer: async () => ({}),
   };
   return { calls, asked };
 }
@@ -138,6 +140,7 @@ test("a_parent_the_page_may_call_but_not_reflect_still_hosts_the_renderer", asyn
       return t === "p" && p["id"] === "x" ? { id: "x", source: "s" } : { error: "no", reason: "unknown_web" };
     },
     watch: () => () => {},
+    answer: async () => ({}),
   };
   assert.equal(await rendererHost(calls, "x"), "p");
   assert.deepEqual(asked, ["p"]);

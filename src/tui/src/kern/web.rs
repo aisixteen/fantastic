@@ -630,13 +630,18 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_hands_its_chats_the_persons_questions() {
+    fn the_main_canvas_hands_its_chats_the_persons_questions_and_only_the_page_answers() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "answer_inquiry"] {
+        for verb in ["inquiry", "inquiries"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
-        for verb in ["send"] {
+        for verb in ["answer_inquiry", "send"] {
             assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
+        }
+        // the person answers through the page's leg (#918), nothing else on `user`
+        assert!(may(&k, "canvas_ws", "answer_inquiry", "user"));
+        for verb in ["inquiry", "inquiries", "web_call", "reflect"] {
+            assert!(!may(&k, "canvas_ws", verb, "user"), "no {verb}");
         }
     }
 
@@ -647,9 +652,9 @@ mod blueprint_grant_tests {
             for verb in ["web_call", "reflect", "watch"] {
                 assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
             }
-            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
-            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
         }
+        // the canvas itself: its calls only
+        assert!(!may(&k, "canvas_ws", "send", "canvas_root"), "nothing else on the canvas");
         // the sidebar and its lists, beside the canvas: drawn by their own renderers (#904)
         for target in ["sidebar", "kernels", "agents"] {
             for verb in ["web_call", "reflect", "watch"] {
@@ -660,6 +665,7 @@ mod blueprint_grant_tests {
         }
         // nothing outside the canvases
         for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+            assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
             assert!(!may(&k, "canvas_ws", "watch", target), "watch on {target}");

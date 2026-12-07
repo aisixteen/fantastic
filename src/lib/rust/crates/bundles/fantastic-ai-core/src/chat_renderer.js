@@ -3,8 +3,9 @@
 // in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reads the chat's plain
 // `reflect` (`ctx.agent.reflect`) and reaches the chat otherwise only through the chat's
 // `web_call` (`ctx.agent.call`): the chat's own verbs (history, rows, status, send, stop,
-// context_clear) and the questions it asked the person (inquiries, answer_inquiry), which the
-// chat sends on to `user` as itself. It hears the chat's events with `ctx.agent.on`.
+// context_clear) and the questions it asked the person (inquiries), which the
+// chat sends on to `user` as itself. The person's answer is the page's own call on `user`
+// (`ctx.page.answer`), never the chat's. It hears the chat's events with `ctx.agent.on`.
 // An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
 
 var STYLE = `
@@ -466,6 +467,8 @@ export function mount(ctx) {
   ctx.body.innerHTML = MARKUP;
 
   var AGENT = ctx.id;
+  // the agent holding the questions asked of the person (ai-core's `web::PERSON`)
+  var PERSON = "__PERSON__";
   var me = "web_" + Math.random().toString(36).slice(2, 10);
   var $ = function (id) { return ctx.root.getElementById(id); };
   var dialog = $("dialog"), queue = $("queue"), text = $("text");
@@ -736,7 +739,8 @@ export function mount(ctx) {
       // kept over a redraw from the moment it is sent: the call it wakes can redraw before the answer returns
       if (answered.indexOf(card) < 0) answered.push(card);
       heldRe[re] = true;
-      call({ type: "answer_inquiry", re: re, answer: answer }).then(function (r) {
+      // the person answers: the page's own call on the person's agent, never through the chat
+      ctx.page.answer(PERSON, re, answer).then(function (r) {
         if (r && typeof r.error === "string") { st.textContent = "✕ " + r.error; lock(false); answered.splice(answered.indexOf(card), 1); delete heldRe[re]; return; }
         card.classList.add("answered");
         row.textContent = "";
