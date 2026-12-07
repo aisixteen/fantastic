@@ -290,6 +290,7 @@ impl HostKernel {
             if let Some(m) = root.as_object_mut() {
                 m.insert("memory_store_id".into(), json!(MEMORY));
                 m.insert("store_id".into(), json!(RECORDS));
+                m.insert("web_id".into(), json!("web"));
             }
             std::fs::write(&root_file, dump_yaml(&root)?)?;
             std::fs::create_dir_all(&mem_dir)?;
