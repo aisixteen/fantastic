@@ -1332,7 +1332,6 @@ dependencies = [
  "fantastic-canvas-page",
  "fantastic-core",
  "fantastic-credential-store",
- "fantastic-exec",
  "fantastic-exec-bridge",
  "fantastic-file",
  "fantastic-foundation-models-backend",

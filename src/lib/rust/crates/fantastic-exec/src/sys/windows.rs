@@ -134,6 +134,13 @@ pub const SHELL_VAR: &str = "COMSPEC";
 /// same line as `shell: true`.
 pub const LOGIN_ARGS: &[&str] = &[];
 
+/// A Windows console has no foreground process group: no table, and the last-command
+/// watch ([`crate::last_cmd`]) sees none.
+#[must_use]
+pub fn process_table() -> Option<String> {
+    None
+}
+
 // ── the PATH grammar ──
 
 /// The separator between `PATH` entries (`os.pathsep`).

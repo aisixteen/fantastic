@@ -21,6 +21,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 pub mod jobs;
+pub mod last_cmd;
 pub mod mail;
 pub mod monitor;
 pub mod pty;

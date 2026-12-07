@@ -117,12 +117,5 @@ fn failed(pid: u32, step: &str) -> ! {
     std::process::exit(1)
 }
 
-/// None: a Windows console (a ConPTY too) has no foreground process group — no
-/// job control — so there is no row that says which command a shell launched,
-/// and the last-command watch (`kern/term_watch`) sees none.
-pub(crate) fn process_table() -> Option<String> {
-    None
-}
-
 /// systemd's readiness message: there is no systemd here.
 pub(crate) fn notify_ready() {}

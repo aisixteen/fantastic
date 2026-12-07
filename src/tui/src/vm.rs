@@ -226,8 +226,6 @@ async fn run(
                     crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
-                    // each terminal's last launched command (`kern/term_watch`)
-                    crate::kern::term_watch::spawn(Arc::clone(&h));
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
                     if let Some(urls) = urls {
                         boot.say(&format!("fantastic: the canvas: {}", urls.canvas));

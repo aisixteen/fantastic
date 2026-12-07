@@ -22,7 +22,6 @@ pub mod setup;
 pub use fantastic_sidebar as sidebar;
 pub mod saved;
 pub mod wizard;
-pub mod term_watch;
 pub mod user_store;
 pub mod terminal;
 pub mod web;

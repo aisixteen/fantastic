@@ -874,7 +874,52 @@ async fn start_job(
         )
         .await;
     filed.go();
+    if pty_state.is_some() && args == sys::LOGIN_ARGS {
+        watch_last_cmd(kernel, agent_id, job_id);
+    }
     Ok((job_id, pty_state.is_some()))
+}
+
+/// How often a login terminal's foreground is looked at.
+const LAST_CMD_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// THE LAST LAUNCHED COMMAND of a login-shell terminal (`$SHELL -l` on a PTY): once a
+/// second, while the job lives, the command its shell runs in the foreground
+/// ([`fantastic_exec::last_cmd`]). A new one is written on this agent's own record
+/// (`last_cmd`, it survives a restart) and emitted on it (`{type: "last_cmd", cmd}`): the
+/// terminal cell shows it, and after a restart offers to run it again. The watch is the
+/// agent's own task, so the write is its own; it ends with the job, or at once where the
+/// OS has no process table.
+fn watch_last_cmd(kernel: &Arc<Kernel>, agent_id: &AgentId, job_id: TaskId) {
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
+    kernel.spawn_task(agent_id, "last_cmd", async move {
+        // the pid of the last command seen, so one long run is one launch
+        let mut seen: Option<u32> = None;
+        loop {
+            tokio::time::sleep(LAST_CMD_TICK).await;
+            let shell = jobs::jobs(&k).lock().get(&(me.clone(), job_id)).filter(|j| jobs::alive(j)).map(|j| j.pid);
+            let Some(shell) = shell else { return };
+            let Some(out) = tokio::task::spawn_blocking(sys::process_table).await.ok().flatten() else { return };
+            let procs = fantastic_exec::last_cmd::parse_ps(&out);
+            let Some(fg) = fantastic_exec::last_cmd::foreground_child(&procs, shell) else { continue };
+            if seen == Some(fg.pid) {
+                continue;
+            }
+            seen = Some(fg.pid);
+            let cmd = fg.args.clone();
+            let mut patch = Map::new();
+            patch.insert("last_cmd".to_string(), json!(cmd));
+            let (k2, who) = (Arc::clone(&k), me.clone());
+            k.write_own(&me, patch, move |r| async move {
+                if fantastic_kernel::is_refused(&r) {
+                    eprintln!("  [exec_bridge] {who}: last_cmd not written: {r}");
+                    return;
+                }
+                k2.emit(&who, json!({"type": "last_cmd", "cmd": cmd})).await;
+            })
+            .await;
+        }
+    });
 }
 
 /// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A

@@ -1,6 +1,6 @@
 // A terminal's LAST LAUNCHED COMMAND, and NOTHING STARTS ON ITS OWN (owner
-// 2026-10-12). The host saves what the shell last ran on the exec agent
-// (`last_cmd`, emitted as `{type: "last_cmd", cmd}`, `kern/term_watch`); the cell
+// 2026-10-12). The exec agent saves what its shell last ran on its own record
+// (`last_cmd`, emitted as `{type: "last_cmd", cmd}`); the cell
 // shows it. A cell's program — its login shell, or claude / codex / any program
 // it was placed with — starts when the human places the cell; after that, with no
 // live job (a restart, a reload after it exited) it waits STOPPED, an overlay
