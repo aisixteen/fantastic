@@ -972,6 +972,7 @@ mod tests {
             ..leaf("sidebar")
         };
         app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
+        app.records = crate::ui::sidebar::records_with("sidebar", &["agents"]);
         app.reflow();
         app.focus = Focus::Composer;
         let a = crate::ui::frame::areas(&app, app.screen);

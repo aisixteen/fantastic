@@ -1,14 +1,12 @@
 //! THE SIDEBAR's agent (`sidebar`, #871): the left column as a CONTAINER of its children — the
 //! kernel list (`kernels`) beside the agent list (`agents`), each an agent of its own type with
-//! its own renderer. It holds its children BY THE TREE (they sit under it, `blueprint.yaml` seeds
-//! them), so it names no id. Left to right: the kernel list, then the agent list, then any other
-//! child in the kernel's child order ([`rank`]); the kernel's child order alone is not the layout,
-//! since a restart rebuilds it from the disk walk (alphabetical).
+//! its own renderer. Its children sit under it in the tree (`blueprint.yaml` seeds them); its
+//! record's `parts` names them left to right, since the kernel's child order is not the layout
+//! (a restart rebuilds it from the disk walk, alphabetical). A child it does not name is not drawn.
 //!
 //! On the web its renderer (`sidebar_renderer.js`, compiled in) mounts each child's own renderer
-//! side by side, in the order its `reflect` gives as `parts` (the children's ids, ranked). In the
-//! TUI the left pane draws it: each child by the renderer for its `handler_module`
-//! (`ui/frame.rs`).
+//! side by side, in the order its `reflect` gives as `parts`. In the TUI the left pane draws it in
+//! the same order: each child by the renderer for its `handler_module` (`ui/sidebar.rs`).
 
 use std::sync::Arc;
 
@@ -20,31 +18,26 @@ use serde_json::{json, Map, Value};
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "sidebar.tools";
 
-/// A child's place, left to right: the kernel list, then the agent list, then the rest
-/// (kernels | agents | content, #871). Sort by it with a stable sort.
-#[must_use]
-pub fn rank(handler_module: Option<&str>) -> u8 {
-    match handler_module {
-        Some(fantastic_kernels::HANDLER_MODULE) => 0,
-        Some(fantastic_agents::HANDLER_MODULE) => 1,
-        _ => 2,
-    }
-}
-
 pub mod record;
 pub mod verbs;
 
 /// What the bundle is for: its one short man text.
-const MAN: &str = "The sidebar: its children (the kernel list, then the agent list), side by side. Its `reflect` names them, in that order, as `parts`.";
+const MAN: &str = "The sidebar: its children (the kernel list, the agent list), side by side, in the order its record's `parts` names them. Its `reflect` gives that order as `parts`.";
 
 /// THE RENDERER: the ES module the page mounts in the sidebar's frame.
 const RENDERER: &str = include_str!("sidebar_renderer.js");
 
-/// The ids of the sidebar's children, left to right ([`rank`]).
+/// The ids of the sidebar's children, left to right: its record's `parts`, each one that is
+/// its child.
 fn parts(agent_id: &AgentId, kernel: &Kernel) -> Vec<String> {
-    let mut children = kernel.resolve_target(agent_id.as_str()).map(|a| a.child_ids()).unwrap_or_default();
-    children.sort_by_key(|c| rank(kernel.resolve_target(c.as_str()).and_then(|a| a.handler_module.clone()).as_deref()));
-    children.iter().map(|c| c.as_str().to_string()).collect()
+    let Some(me) = kernel.resolve_target(agent_id.as_str()) else { return Vec::new() };
+    let named = me.record().meta.get("parts").and_then(Value::as_array).cloned().unwrap_or_default();
+    named
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|id| me.has_child(&AgentId::from(*id)))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The bundle.
@@ -104,9 +97,9 @@ mod tests {
             .result
     }
 
-    /// A root, `sidebar` under it, and its children `agents` then `kernels` (the disk walk's
-    /// alphabetical order): the parts still list the kernel list first.
-    fn world() -> Arc<Kernel> {
+    /// A root, `sidebar` under it with `parts` on its record, and its children `agents` then
+    /// `kernels` (the disk walk's alphabetical order).
+    fn world(parts: Value) -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
         kernel.bundles.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
@@ -120,11 +113,15 @@ mod tests {
             ("agents", fantastic_agents::HANDLER_MODULE, "sidebar"),
             ("kernels", fantastic_kernels::HANDLER_MODULE, "sidebar"),
         ] {
+            let mut meta = Map::new();
+            if id == "sidebar" && !parts.is_null() {
+                meta.insert("parts".to_string(), parts.clone());
+            }
             fantastic_kernel::test_support::adopt(&kernel, fantastic_kernel::Agent::new(
                 AgentId::from(id),
                 Some(hm.to_string()),
                 Some(AgentId::from(parent)),
-                Default::default(),
+                meta,
                 std::path::PathBuf::new(),
                 false,
             ));
@@ -133,12 +130,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reflect_names_its_children_in_order_and_carries_no_view() {
-        let kernel = world();
+    async fn reflect_names_its_children_in_its_records_order_and_carries_no_view() {
+        let kernel = world(json!(["kernels", "agents"]));
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(r["sentence"], MAN, "{r}");
-        assert_eq!(r["parts"], json!(["kernels", "agents"]), "the kernel list first: {r}");
+        assert_eq!(r["parts"], json!(["kernels", "agents"]), "the record's order: {r}");
         assert!(r.get("view").is_none(), "the sidebar is drawn by its renderer: {r}");
+        let kernel = world(json!(["agents", "kernels"]));
+        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
+        assert_eq!(r["parts"], json!(["agents", "kernels"]), "no order by type: {r}");
+    }
+
+    #[tokio::test]
+    async fn a_child_it_does_not_name_and_an_id_that_is_not_its_child_are_not_parts() {
+        let kernel = world(json!(["agents", "root"]));
+        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
+        assert_eq!(r["parts"], json!(["agents"]), "{r}");
+        let kernel = world(Value::Null);
+        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
+        assert_eq!(r["parts"], json!([]), "no parts named, none drawn: {r}");
     }
 
     /// The sidebar's renderer: an ES module the page mounts, putting each child's renderer in a part.

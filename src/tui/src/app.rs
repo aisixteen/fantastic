@@ -342,7 +342,7 @@ impl App {
 
     /// The left pane: the tree's sidebar agent's children it draws (`ui/sidebar.rs`), in order.
     pub fn side_parts(&self) -> Vec<crate::ui::sidebar::Part> {
-        crate::ui::sidebar::parts(self.tree.as_ref())
+        crate::ui::sidebar::parts(self.tree.as_ref(), &self.records)
     }
 
     /// The width of one part of the left pane: the kernel list's column, or the agent list in

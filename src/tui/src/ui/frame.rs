@@ -530,6 +530,7 @@ pub(crate) mod tests {
     pub(crate) fn app() -> App {
         let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
         app.tree = Some(seeded());
+        app.records = crate::ui::sidebar::records_with("sidebar", &["kernels", "agents"]);
         app
     }
 
