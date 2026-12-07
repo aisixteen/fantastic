@@ -28,6 +28,8 @@ pub const FRAME: &str = "frame";
 pub const REDRAW: &str = "redraw";
 pub const DROP: &str = "drop";
 pub const CANVAS: &str = "canvas";
+/// The human's programs, after a `presets` answer: `{type, executables}`.
+pub const PRESETS: &str = "presets";
 
 /// THE COMPILED RENDERER each cell was last described with, as a hash, by agent id: a
 /// bundle's renderer made from its record (a file view's, from its `path`) changes when
@@ -47,7 +49,9 @@ fn hash_of(src: &str) -> u64 {
     h.finish()
 }
 
-/// Did `id`'s compiled renderer change since its cell was last described? Records the new one.
+/// Did `id`'s renderer appear or change since this canvas last read it? Records the new one.
+/// A renderer an agent writes late (a py_agent's program, written at its first boot) is one
+/// that appears: its cell is drawn again.
 fn compiled_changed(kernel: &Kernel, id: &str) -> bool {
     let Some(src) = kernel.renderer_of(id) else {
         return false;
@@ -55,7 +59,7 @@ fn compiled_changed(kernel: &Kernel, id: &str) -> bool {
     let now = hash_of(&src);
     let d = drawn(kernel);
     let mut all = d.0.lock().expect("canvas drawn poisoned");
-    all.insert(id.to_string(), now).is_some_and(|was| was != now)
+    all.insert(id.to_string(), now) != Some(now)
 }
 
 /// Each canvas's follower on this kernel.

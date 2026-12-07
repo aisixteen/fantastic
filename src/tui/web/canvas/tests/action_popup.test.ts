@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COLS, codingAgents, exactLine, layout, move, tiles } from "../src/bundles/canvas/action_popup.ts";
+import { COLS, codingAgents, exactLine, layout, move, tiles, withPrograms } from "../src/bundles/canvas/action_popup.ts";
 import type { Presets } from "../src/bundles/canvas/action_popup.ts";
 
 const P: Presets = {};
@@ -68,4 +68,18 @@ test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, r
   assert.equal(exactLine(["/opt/my tools/codex", "--x"]), "'/opt/my tools/codex' --x");
   assert.ok(new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/b.c"));
   assert.ok(!new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/bxc"));
+});
+
+test("withPrograms: the programs that come after the presets answer fill in the coding tiles; none keeps the presets", () => {
+  const records = { terminal: { handler_module: "exec_bridge.tools" }, file: { handler_module: "file_bridge.tools" } };
+  const got = withPrograms({ records, sidebar: "sidebar" }, { claude: "/usr/bin/claude", ls: "/bin/ls" });
+  assert.deepEqual(got, { records, sidebar: "sidebar", coding: [{ name: "claude", path: "/usr/bin/claude" }] });
+  assert.deepEqual(tiles("claude", got).map((x) => x.pick), [{ kind: "coding", name: "claude", path: "/usr/bin/claude" }]);
+  // nothing came yet, or not an object: the presets as they are
+  const p = { sidebar: "sidebar" };
+  assert.equal(withPrograms(p, undefined), p);
+  assert.equal(withPrograms(p, ["claude"]), p);
+  assert.equal(withPrograms(null, null), null);
+  // the presets refused (null): the programs alone
+  assert.deepEqual(withPrograms(null, { codex: "/x/codex" }), { coding: [{ name: "codex", path: "/x/codex" }] });
 });

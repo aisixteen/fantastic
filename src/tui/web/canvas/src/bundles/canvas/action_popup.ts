@@ -43,9 +43,17 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
 ];
 
 /** The coding agents among the human's programs on PATH (`{name: full path}`, the
- *  canvas's `presets` `executables`), in [`CODING_AGENTS`] order. Pure. */
+ *  canvas's `presets` event `executables`), in [`CODING_AGENTS`] order. Pure. */
 export function codingAgents(exes: Record<string, unknown>): Array<{ name: string; path: string }> {
   return CODING_AGENTS.filter((a) => typeof exes[a.name] === "string").map((a) => ({ name: a.name, path: exes[a.name] as string }));
+}
+
+/** `p` with the coding agents among `exes` (the human's programs, which come after the
+ *  canvas's `presets` answer, as its `presets` event); `p` as it is when `exes` is no
+ *  `{name: full path}` object. Pure. */
+export function withPrograms(p: Presets | null, exes: unknown): Presets | null {
+  if (exes === null || typeof exes !== "object" || Array.isArray(exes)) return p;
+  return { ...(p ?? {}), coding: codingAgents(exes as Record<string, unknown>) };
 }
 
 /** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
@@ -228,6 +236,8 @@ export function openActionPopup(opts: {
   screenX: number;
   screenY: number;
   presets: Presets | null;
+  /** the human's programs, when they come after the popup opened: the coding tiles fill in */
+  programs?: Promise<unknown>;
   /** the popup's title (the selector agent's record) */
   title: string;
   onPick: (p: Pick) => void;
@@ -301,8 +311,14 @@ export function openActionPopup(opts: {
     close();
     opts.onPick(t.pick);
   };
+  let presets = opts.presets;
+  void opts.programs?.then((exes) => {
+    if (done) return;
+    presets = withPrograms(presets, exes);
+    render();
+  });
   const render = (): void => {
-    current = tiles(input.value, opts.presets);
+    current = tiles(input.value, presets);
     sel = Math.min(sel, Math.max(0, current.length - 1));
     const parts: HTMLElement[] = [];
     let i = 0;

@@ -1,6 +1,6 @@
 import { DEFAULT_BG_SOURCE } from "./default_bg.ts";
 import { CANVAS_CSS } from "./styles.ts";
-import { codingAgents, exactLine, openActionPopup } from "./action_popup.ts";
+import { exactLine, openActionPopup, withPrograms } from "./action_popup.ts";
 import type { Pick, Presets } from "./action_popup.ts";
 import { onMac } from "./viewer.ts";
 import { createGlHost } from "./gl_host.ts";
@@ -502,18 +502,22 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
 
   // THE CANVAS'S PRESETS (its `presets` verb): the records a pick or a drop makes, the
-  // sidebar's id, the coding agents on PATH. Asked when needed; the page holds none of its own.
+  // sidebar's id. Asked when needed; the page holds none of its own. The human's programs
+  // (the coding agents on PATH) come after each answer, as the canvas's `presets` event:
+  // nothing waits on them.
   const presets = async (): Promise<Presets | null> => {
     const r = (await ws.call(CANVAS, { type: "presets" })) as Record<string, unknown> | null;
     if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
     const rec = r["records"] as Record<string, unknown> | undefined;
     const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
     return {
-      ...(obj(r["executables"]) ? { coding: codingAgents(r["executables"]) } : {}),
       ...(obj(rec) && obj(rec["terminal"]) && obj(rec["file"]) ? { records: { terminal: rec["terminal"], file: rec["file"] } } : {}),
       ...(typeof r["sidebar"] === "string" ? { sidebar: r["sidebar"] } : {}),
     };
   };
+  /** the human's programs the canvas last said (its `presets` event), and the popups waiting for the next */
+  let programs: unknown = undefined;
+  const programsWaiting = new Set<(exes: unknown) => void>();
   /** the sidebar's id, once the presets named it */
   let sidebar: string | null = null;
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
@@ -940,6 +944,11 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       case "redraw":
         if (typeof p["id"] === "string") void renderers.redraw(p["id"]);
         return;
+      case "presets":
+        programs = p["executables"];
+        for (const w of programsWaiting) w(programs);
+        programsWaiting.clear();
+        return;
       case "drop":
         if (typeof p["id"] !== "string") return;
         cells.delete(p["id"]);
@@ -1052,7 +1061,9 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     openActionPopup({
       screenX: sx,
       screenY: sy,
-      presets: got,
+      presets: withPrograms(got, programs),
+      // the answer just asked brings the programs again: the coding tiles fill in when they land
+      programs: new Promise((r) => programsWaiting.add(r)),
       title: "add to the canvas",
       onMove: (nx: number, ny: number): void => {
         w = screenToWorld(nx, ny);
