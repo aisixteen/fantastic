@@ -2439,3 +2439,53 @@ async fn a_narrowed_line_trims_a_grandchild_and_keeps_a_line_that_fits() {
     assert!(updated("kid") && updated("grand"), "each removal is an update");
     assert!(!updated("fit"), "the line that fits is not touched");
 }
+
+/// LIVE AT THE WRITE (#918), AN AGENT WRITER: a `can` write that leaves a line dead
+/// (over the parent's cap, or naming no agent) is refused, and nothing changes.
+#[tokio::test]
+async fn an_agents_can_write_leaving_a_line_dead_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
+    op_create(&k, "hub", "kid", "counting.tools", Value::Null).await;
+    let as_hub = |p: Value| {
+        let k = Arc::clone(&k);
+        crate::test_support::as_agent(AgentId::from("hub"), async move {
+            crate::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel"), p)]).await.remove(0).result
+        })
+    };
+    let r = as_hub(json!({"type": "update_agent", "id": "kid", "can": {"svc": {"call": ["reflect"]}}})).await;
+    assert!(r.get("error").is_some(), "over hub's cap: {r}");
+    let r = as_hub(json!({"type": "update_agent", "id": "kid", "can": {"nobody": {"call": ["reflect"]}}})).await;
+    assert!(r.get("error").is_some(), "names no agent: {r}");
+    assert!(meta_of(&k, "kid").get("can").is_none());
+}
+
+/// THE OPERATOR IS TRIMMED, NOT REFUSED (#918): its create of a child holding a line
+/// the parent lacks lands, and the child is born without that line; its `can` write
+/// lands without the dead lines. Nothing written fails the next load.
+#[tokio::test]
+async fn the_operators_dead_lines_are_trimmed_and_the_folder_still_loads() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "other", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "hub", "counting.tools", json!({"other": {"call": ["reflect"]}})).await;
+    op_create(&k, "hub", "kid", "counting.tools",
+        json!({"svc": {"call": ["reflect"]}, "other": {"call": ["reflect"]}, "nobody": {"call": ["reflect"]}})).await;
+    assert_eq!(meta_of(&k, "kid")["can"], json!({"other": {"call": ["reflect"]}}), "born without the dead lines");
+    let r = op_send(&k, json!({"type": "update_agent", "id": "kid", "can": {"svc": {"call": ["reflect"]}, "other": {"call": ["reflect", "watch"]}}})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert!(meta_of(&k, "kid").get("can").is_some_and(|c| c.get("svc").is_none()), "the write lands without the dead line: {:?}", meta_of(&k, "kid"));
+    // every record as written loads under the strict check
+    let records: Vec<serde_json::Map<String, Value>> = k
+        .agent_ids()
+        .into_iter()
+        .filter_map(|id| k.resolve_target(id.as_str()))
+        .map(|a| serde_json::to_value(a.record()).unwrap().as_object().cloned().unwrap())
+        .collect();
+    let tmp2 = tempfile::TempDir::new().unwrap();
+    let fresh = mk_v9_kernel(&tmp2);
+    fresh.load_records(records).expect("the trimmed records load");
+}

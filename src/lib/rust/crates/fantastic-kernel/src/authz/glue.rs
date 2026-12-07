@@ -304,6 +304,32 @@ pub(crate) fn check_live(
     Ok(())
 }
 
+/// THE LIVE PART of `can`, held by `holder` under `parent` (#918): each level on each
+/// target judged alone ([`check_live`]); a dead one (over the parent's cap, or naming
+/// no agent) is dropped, and a target left with none goes. What the operator's write
+/// keeps, so nothing it writes fails the next load.
+pub(crate) fn live_part(kernel: &Kernel, holder: &str, parent: Option<&AgentId>, can: &Value) -> Value {
+    let Some(map) = can.as_object() else { return can.clone() };
+    let mut out = Map::new();
+    for (t, entry) in map {
+        let Some(levels) = entry.as_object() else {
+            out.insert(t.clone(), entry.clone());
+            continue;
+        };
+        let mut kept = Map::new();
+        for (level, slot) in levels {
+            let one = json!({ t.clone(): { level.clone(): slot.clone() } });
+            if check_live(kernel, holder, parent, &one, None).is_ok() {
+                kept.insert(level.clone(), slot.clone());
+            }
+        }
+        if !kept.is_empty() {
+            out.insert(t.clone(), Value::Object(kept));
+        }
+    }
+    Value::Object(out)
+}
+
 /// A NARROWED LINE TAKES ITS CHILDREN'S WITH IT (#918): after `holder`'s `can`
 /// changed, every agent below it loses the lines that are no longer live under
 /// its parent ([`check_live`]), parents first, each removal its own `can` edit
