@@ -15,8 +15,11 @@ use serde_json::{Map, Value};
 /// The fields a starter may set on the agent's record.
 const SETS: [&str; 4] = ["command", "args", "verbs", "renderer"];
 
+/// A starter's files: each its name and its text.
+type Files = &'static [(&'static str, &'static str)];
+
 /// The starters py_agent ships: each its name, its program settings, and its files.
-const STARTERS: &[(&str, &str, &[(&str, &str)])] = &[(
+const STARTERS: &[(&str, &str, Files)] = &[(
     "python_agent",
     include_str!("../res/starters/python_agent/record.json"),
     &[
@@ -27,7 +30,7 @@ const STARTERS: &[(&str, &str, &[(&str, &str)])] = &[(
 )];
 
 /// Starter `name`'s settings and files, or the refusal naming the starters there are.
-fn find(name: &str) -> Result<(&'static str, &'static [(&'static str, &'static str)]), String> {
+fn find(name: &str) -> Result<(&'static str, Files), String> {
     STARTERS.iter().find(|(n, _, _)| *n == name).map(|(_, r, f)| (*r, *f)).ok_or_else(|| {
         format!(
             "starter: no starter `{name}` — the starters are {}",
