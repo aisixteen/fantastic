@@ -82,14 +82,15 @@ impl Opts {
 
 const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai [vllm|ollama|openai|responses|anthropic …]] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
 
-fn port_of(v: &str, flag: &str) -> Result<u16, String> {
+/// `--port` (or `flag`): a port number 1..65535; the error names `flag` and the value.
+pub fn port_of(v: &str, flag: &str) -> Result<u16, String> {
     v.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| format!("{flag} must be 1..65535, got `{v}`"))
 }
 
 /// `--host`: an IP address literal (`127.0.0.1`, `0.0.0.0`, `::1`). A name is
 /// refused: the Host guard compares the bind address, and a name would need its
 /// own resolution to mean anything.
-fn bind_of(v: &str) -> Result<String, String> {
+pub fn bind_of(v: &str) -> Result<String, String> {
     v.parse::<std::net::IpAddr>().map(|_| v.to_string()).map_err(|_| format!("--host must be an IP address, got `{v}`"))
 }
 
