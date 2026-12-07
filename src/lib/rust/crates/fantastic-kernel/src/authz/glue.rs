@@ -250,6 +250,60 @@ fn hands_out(
     Ok(())
 }
 
+/// THE LIVE CHECK (#918): is every line of `can`, held by an agent `holder` under
+/// `parent`, live? A line is live when every ancestor of its holder allows it (the
+/// cap). An ancestor whose tree holds the line's target never caps it, so a line on
+/// `$parent` or on an id inside the parent's tree is live by position. Any other
+/// line must be one the PARENT could hand out by the writer check (its own written
+/// lines, tree-wide for a line on a literal id, capped by its own ancestors): the
+/// parent is the nearest ancestor that caps it, and its own cap is checked on it.
+///
+/// `known` is every id the record set holds: a line naming an id not in it names no
+/// agent and is refused; one naming a record that is not in the tree (a bundle this
+/// runtime does not run) holds nothing and is not judged. `None`: the live tree is
+/// the record set.
+///
+/// `Err` names the record and the line.
+pub(crate) fn check_live(
+    kernel: &Kernel,
+    holder: &str,
+    parent: Option<&AgentId>,
+    can: &Value,
+    known: Option<&std::collections::HashSet<String>>,
+) -> Result<(), String> {
+    let lines = lines_of(can);
+    for line in &lines {
+        let Target::Id(t) = &line.target else { continue };
+        let tid = AgentId::from(t.as_str());
+        let here = kernel.agents.contains_key(&tid);
+        let named = here || known.is_some_and(|k| k.contains(t.as_str()));
+        if !named {
+            return Err(format!(
+                "record {}: can[{}] names no agent",
+                repr(holder),
+                repr(t)
+            ));
+        }
+        let Some(p) = parent else { continue };
+        if !here || kernel.in_tree(&tid, p) {
+            continue;
+        }
+        if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
+            let why = if refused == crate::refusal::unknown_agent(t) {
+                format!("{} holds no line on {}", repr(p.as_str()), repr(t))
+            } else {
+                crate::refusal::error_text(&refused).unwrap_or_default()
+            };
+            return Err(format!(
+                "record {}: can[{}] is over its parent's cap — {why}",
+                repr(holder),
+                repr(t)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The writer and each ancestor of it whose tree does not hold `t`: the agents
 /// whose create lines make up the capped hold on `t`.
 fn capped_holders(kernel: &Kernel, writer: &AgentId, t: &AgentId) -> Vec<AgentId> {

@@ -1331,28 +1331,6 @@ async fn a_verb_acting_for_an_asker_is_checked_as_the_asker() {
     }
 }
 
-/// A deleted id's lines stay: other agents' lines on an id reach whoever is
-/// created under it next (ids may be reused).
-#[tokio::test]
-async fn a_deleted_ids_lines_stay_and_reach_a_reused_id() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = mk_v9_kernel(&tmp);
-    op_create(&k, "kernel", "vault", "asker.tools", Value::Null).await;
-    op_create(&k, "kernel", "reader", "counting.tools", json!({"vault": {"call": ["zap"]}})).await;
-    let r = crate::test_support::send_settled(&k, vec![Item::new(
-            AgentId::from("kernel"),
-            json!({"type": "delete_agent", "id": "vault"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(r["deleted"], true, "{r}");
-    assert_eq!(meta_of(&k, "reader")["can"], json!({"vault": {"call": ["zap"]}}));
-    // the id comes back: the line reaches the new agent
-    op_create(&k, "kernel", "vault", "asker.tools", Value::Null).await;
-    assert!(k.may_call(&AgentId::from("reader"), "zap", &AgentId::from("vault")));
-}
-
 /// A `can` line outside the legal shape is refused at WRITE time, at create and at
 /// update: a declared-shape miss names the field (`bad_arg`), a line the shape
 /// check refuses is `invalid_meta`.
@@ -1587,7 +1565,7 @@ async fn a_parent_line_never_justifies_a_line_on_the_parents_id() {
     assert!(!k.may_call(&AgentId::from("r"), "send", &AgentId::from("pk")));
     // a written line on p's tree holds it
     let w = AgentId::from("w");
-    let added = k.edit_can(&w, None, |c, _| {
+    let added = k.edit_can(&w, |c, _| {
         c.insert("p".to_string(), json!({"call": ["send"]}));
         Ok(true)
     });
@@ -1629,7 +1607,7 @@ async fn a_selecting_create_line_never_justifies_a_line_on_a_selected_agent() {
     // the same with `who: *` on some bundles
     let w = AgentId::from("w");
     let set = |line: Value| {
-        k.edit_can(&w, None, move |c, _| {
+        k.edit_can(&w, move |c, _| {
             c.insert("hub".to_string(), line);
             Ok(true)
         })
@@ -1753,12 +1731,23 @@ async fn a_forced_can_in_what_is_checked_as_grant_lines_once_when_written() {
     let r = send_as(&k, "w", "kernel", give(held.clone())).await;
     assert_eq!(r["updated"], true, "{r}");
     assert_eq!(meta_of(&k, "r")["can"], held);
-    // checked once: the writer losing its line does not undo the written one, and a
-    // create through it is not checked again
+    // checked once as a hand-out: the writer losing its line does not undo the
+    // written one. A create through it is checked LIVE AT BIRTH (#918): the forced
+    // line must be held by the new agent's parent, the cap of its lines
     let w = AgentId::from("w");
-    assert_eq!(k.edit_can(&w, None, |c, _| Ok(c.remove("svc").is_some())), Ok(true));
-    let r = send_as(&k, "r", "kernel", json!({"type": "create_agent", "parent_id": "hub",
-        "handler_module": "chatlike", "id": "c1"})).await;
+    assert_eq!(k.edit_can(&w, |c, _| Ok(c.remove("svc").is_some())), Ok(true));
+    let c1 = json!({"type": "create_agent", "parent_id": "hub", "handler_module": "chatlike", "id": "c1"});
+    let r = send_as(&k, "r", "kernel", c1.clone()).await;
+    assert_eq!(r["reason"], "not_allowed", "{r}");
+    assert!(r["error"].as_str().is_some_and(|e| e.contains("over its parent's cap")), "{r}");
+    assert!(!k.exists("c1"));
+    let hub = AgentId::from("hub");
+    let held = k.edit_can(&hub, |c, _| {
+        c.insert("svc".to_string(), json!({"call": ["get"]}));
+        Ok(true)
+    });
+    assert_eq!(held, Ok(true));
+    let r = send_as(&k, "r", "kernel", c1).await;
     assert_eq!(r["id"], "c1", "{r}");
     assert_eq!(meta_of(&k, "c1")["can"], json!({"svc": {"call": ["get"]}}));
 }
@@ -1863,18 +1852,6 @@ async fn a_refused_write_on_an_unheld_id_is_the_unknown_answer() {
     // a recipient the writer holds nothing on: the unknown answer for it
     let r = send_as(&k, "w2", "kernel", give(json!({"hub": {"call": ["x"]}}))).await;
     assert_eq!(r, crate::refusal::unknown_agent("r"));
-    // the same through `edit_can`
-    let text = |id: &str| crate::refusal::error_text(&crate::refusal::unknown_agent(id));
-    let r = AgentId::from("r");
-    let add = |t: &'static str| {
-        move |c: &mut Map<String, Value>, _: &Map<String, Value>| -> Result<bool, String> {
-            c.insert(t.to_string(), json!({"call": ["x"]}));
-            Ok(true)
-        }
-    };
-    assert_eq!(k.edit_can(&r, Some(&AgentId::from("w2")), add("hub")).err(), text("r"));
-    assert_eq!(k.edit_can(&r, Some(&AgentId::from("w")), add("svc")).err(), text("svc"));
-    assert_eq!(k.edit_can(&r, Some(&AgentId::from("w")), add("ghost")).err(), text("ghost"));
     assert!(meta_of(&k, "r").get("can").is_none());
 }
 
@@ -1891,7 +1868,7 @@ async fn the_operator_writes_any_first_lines() {
     let r = op_send(&k, json!({"type": "update_agent", "id": "a",
         "can": {"ghost2": {"update": ["*"]}}})).await;
     assert_eq!(r["updated"], true, "{r}");
-    let added = k.edit_can(&AgentId::from("a"), None, |c, _| {
+    let added = k.edit_can(&AgentId::from("a"), |c, _| {
         c.insert("ghost3".to_string(), json!({"call": ["x"]}));
         Ok(true)
     });
@@ -2393,4 +2370,24 @@ async fn meta_is_never_a_record_field() {
     let r = op_send(&k, json!({"type": "update_agent", "id": "c", "meta": "x"})).await;
     assert!(r.get("error").is_some(), "{r}");
     assert!(meta_of(&k, "c").get("meta").is_none());
+}
+
+/// A deleted agent's id leaves every record's lines (#918): made again later, it
+/// is reached by no old line.
+#[tokio::test]
+async fn a_deleted_ids_lines_are_gone_and_a_new_agent_of_that_id_inherits_none() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "svc", "svc_kid", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "other", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "w", "counting.tools",
+        json!({"svc": {"call": ["reflect"]}, "svc_kid": {"call": ["reflect"]}, "other": {"call": ["reflect"]}})).await;
+    let r = send_as(&k, "w", "svc", json!({"type": "reflect"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = op_send(&k, json!({"type": "delete_agent", "id": "svc"})).await;
+    assert_eq!(r["deleted"], true, "{r}");
+    assert_eq!(meta_of(&k, "w")["can"], json!({"other": {"call": ["reflect"]}}), "the lines on svc and its subtree are gone");
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    assert!(!k.may_call(&AgentId::from("w"), "reflect", &AgentId::from("svc")), "the new svc is reached by no old line");
 }

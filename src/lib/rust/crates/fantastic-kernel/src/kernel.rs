@@ -346,28 +346,19 @@ impl Kernel {
         Some(rec)
     }
 
-    /// Edit agent `id`'s `can`: `edit` gets the `can` map (empty when absent) and
-    /// the record, and answers whether it changed it (or refuses). The write-time
-    /// checks run on the edited `can`: its legal shape
-    /// ([`crate::lifecycle::bad_can`]), the common record's shape and the bundle's
-    /// `validate_meta`. A change publishes `updated` with `changed: ["can"]`, which
-    /// drives the root loader's persist.
+    /// Edit agent `id`'s `can` as the operator (the shell, the cold boot, the
+    /// kernel's own bookkeeping): `edit` gets the `can` map (empty when absent) and
+    /// the record, and answers whether it changed it (or refuses). It runs as ONE
+    /// step under the record's lock. The write-time checks run on the edited `can`:
+    /// its legal shape ([`crate::lifecycle::bad_can`]), the common record's shape
+    /// and the bundle's `validate_meta`. A change publishes `updated` with
+    /// `changed: ["can"]`, which drives the root loader's persist. An agent's own
+    /// write of a `can` is `update_agent` (`send::kernel_verbs`), never this.
     ///
-    /// `caller` is the writer. `None` is the operator (the shell, the cold boot,
-    /// `test_support`): the edit runs as ONE step under the
-    /// record's lock and writes any lines. An agent writer (`Some`) must hold
-    /// `update can` on `id`, and every line the edit adds or widens must be held by
-    /// the writer's own written lines, cap included (rule 7,
-    /// [`crate::authz::glue`]). That check reads other records, so it runs on a
-    /// copy with no lock held; the copy is written only when the stored `can` is
-    /// still the one it was made from.
-    ///
-    /// `Err` when there is no such agent or a check refuses; to an agent writer,
-    /// an id it holds nothing on answers as the unknown answer's text.
+    /// `Err` when there is no such agent or a check refuses.
     pub(crate) fn edit_can(
         &self,
         id: &AgentId,
-        caller: Option<&AgentId>,
         edit: impl FnOnce(
             &mut serde_json::Map<String, Value>,
             &serde_json::Map<String, Value>,
@@ -375,10 +366,7 @@ impl Kernel {
     ) -> Result<bool, String> {
         let text = |r: &Value| crate::refusal::error_text(r).unwrap_or_default();
         let Some(agent) = self.agents.get(id).map(|e| Arc::clone(&e)) else {
-            return Err(match caller {
-                Some(_) => text(&crate::refusal::unknown_agent(id.as_str())),
-                None => "no such agent".to_string(),
-            });
+            return Err("no such agent".to_string());
         };
         let handler = agent.handler_module.clone();
         // the same write-time checks update_agent makes, on the edited `can`
@@ -402,49 +390,13 @@ impl Kernel {
             }
             Ok(())
         };
-        let changed = match caller {
-            None => agent.edit_can(|can, meta| {
-                if !edit(can, meta)? {
-                    return Ok(false);
-                }
-                judge(can, meta)?;
-                Ok(true)
-            })?,
-            Some(writer) => {
-                let (old, meta) = {
-                    let m = agent.meta.read().expect("meta lock poisoned");
-                    let old = m
-                        .get("can")
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default();
-                    (old, m.clone())
-                };
-                let mut new = old.clone();
-                if !edit(&mut new, &meta)? {
-                    return Ok(false);
-                }
-                judge(&new, &meta)?;
-                crate::authz::glue::check_can_edit(
-                    self,
-                    writer,
-                    id,
-                    &Value::Object(old.clone()),
-                    &Value::Object(new.clone()),
-                )
-                .map_err(|r| text(&r))?;
-                agent.edit_can(|can, _| {
-                    if *can != old {
-                        return Err(format!(
-                            "edit_can: the can of {} changed during the edit — edit it again",
-                            fantastic_bundle::py_repr(id.as_str())
-                        ));
-                    }
-                    *can = new;
-                    Ok(true)
-                })?
+        let changed = agent.edit_can(|can, meta| {
+            if !edit(can, meta)? {
+                return Ok(false);
             }
-        };
+            judge(can, meta)?;
+            Ok(true)
+        })?;
         if changed {
             self.grants_can_changed(id);
             let mut ev = serde_json::Map::new();
@@ -1152,9 +1104,10 @@ impl Kernel {
     /// no-op, the live tree untouched), then the children-dir name off the root
     /// record, then the tree rebuilt.
     ///
-    /// Crate-private: the tree it builds carries every record's `can` unchecked,
-    /// so only the kernel's own bring-up ([`crate::bootstrap`]) and the tests'
-    /// `load` call it.
+    /// Every line is checked live under its holder's parent once the tree is
+    /// built ([`crate::authz::glue::check_live`]); a dead line, or one naming no
+    /// record, refuses the load. Crate-private: only the kernel's own bring-up
+    /// ([`crate::bootstrap`]) and the tests' `load` call it.
     pub(crate) fn load_records(&self, records: Vec<Map<String, Value>>) -> KernelResult<()> {
         validate_records(&records)?;
         let mut agents: Vec<crate::agent::AgentRecord> = Vec::with_capacity(records.len());
@@ -1300,6 +1253,34 @@ impl Kernel {
                 "could not resolve {} agents during load (cycle?)",
                 pending.len()
             )));
+        }
+        // THE LOAD CHECK (#918): every line of every record is live under its
+        // parent (the cap), and names an agent of the document. A record that fails
+        // refuses the load, naming the record and the line; the half-built tree goes.
+        let known: std::collections::HashSet<String> =
+            state.agents.iter().map(|r| r.id.clone()).collect();
+        for a in by_id.values() {
+            let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
+            let Some(can) = can else { continue };
+            if let Err(why) = crate::authz::glue::check_live(
+                self,
+                a.id.as_str(),
+                a.parent_id.as_ref(),
+                &can,
+                Some(&known),
+            ) {
+                self.grants_clear();
+                self.agent_order
+                    .write()
+                    .expect("agent order poisoned")
+                    .clear();
+                for e in self.inboxes.iter() {
+                    e.value().close();
+                }
+                self.inboxes.clear();
+                self.root.store(None);
+                return Err(KernelError::InvalidSnapshot(why));
+            }
         }
         if let Some(root) = state.agents.iter().find(|r| r.parent_id.is_none()) {
             self.restore_counter(&root.meta);

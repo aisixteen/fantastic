@@ -315,7 +315,7 @@ fn ok(k: &Kernel, principal: &str, act: &Act, resource: &str) -> bool {
 
 /// Replace `id`'s whole `can`.
 fn set_can(k: &Kernel, id: &str, can: Value) {
-    k.edit_can(&aid(id), None, |c, _| {
+    k.edit_can(&aid(id), |c, _| {
         *c = can.as_object().cloned().unwrap_or_default();
         Ok(true)
     })

@@ -87,3 +87,63 @@ fn an_orphan_chain_is_refused() {
         .unwrap_err();
     assert!(format!("{err:?}").contains("unreachable"));
 }
+
+/// THE LOAD CHECK (#918): a line is live only when every ancestor of its holder
+/// holds it (the cap). A record whose line its parent does not hold is refused at
+/// load, naming the record and the line.
+#[test]
+fn a_child_line_over_its_parents_cap_is_refused_at_load() {
+    let (_t, kernel) = mk();
+    let err = kernel
+        .load(state(json!([
+            {"id": "root", "parent_id": null, "meta": {}},
+            {"id": "x", "parent_id": "root", "meta": {}},
+            {"id": "g", "parent_id": "root", "can": {"x": {"call": ["ping"]}}},
+            {"id": "p", "parent_id": "g", "meta": {}},
+            {"id": "c", "parent_id": "p", "can": {"x": {"call": ["ping"]}}}
+        ])))
+        .unwrap_err();
+    let msg = format!("{err}");
+    assert!(msg.contains("record 'c'") && msg.contains("can['x']"), "{msg}");
+    assert!(msg.contains("over its parent's cap") && msg.contains("'p' holds no line on 'x'"), "{msg}");
+}
+
+#[test]
+fn a_line_every_ancestor_holds_loads() {
+    let (_t, kernel) = mk();
+    kernel
+        .load(state(json!([
+            {"id": "root", "parent_id": null, "meta": {}},
+            {"id": "x", "parent_id": "root", "meta": {}},
+            {"id": "g", "parent_id": "root", "can": {"x": {"call": ["ping", "pong"]}}},
+            {"id": "p", "parent_id": "g", "can": {"x": {"call": ["ping"]}}},
+            {"id": "c", "parent_id": "p", "can": {"x": {"call": ["ping"]}, "$parent": {"call": ["ping"]}}},
+            {"id": "k", "parent_id": "p", "can": {"c": {"call": ["ping"]}}}
+        ])))
+        .expect("every line is held by every ancestor, or inside the parent's tree");
+    // a wider verb than the parent holds is refused
+    let err = kernel
+        .load(state(json!([
+            {"id": "root", "parent_id": null, "meta": {}},
+            {"id": "x", "parent_id": "root", "meta": {}},
+            {"id": "p", "parent_id": "root", "can": {"x": {"call": ["ping"]}}},
+            {"id": "c", "parent_id": "p", "can": {"x": {"call": ["ping", "pong"]}}}
+        ])))
+        .unwrap_err();
+    let msg = format!("{err}");
+    assert!(msg.contains("record 'c'") && msg.contains("'pong'"), "{msg}");
+}
+
+/// A line naming an id the document does not hold is refused at load (#918).
+#[test]
+fn a_line_naming_no_record_is_refused_at_load() {
+    let (_t, kernel) = mk();
+    let err = kernel
+        .load(state(json!([
+            {"id": "root", "parent_id": null, "meta": {}},
+            {"id": "a", "parent_id": "root", "can": {"ghost": {"call": ["ping"]}}}
+        ])))
+        .unwrap_err();
+    let msg = format!("{err}");
+    assert!(msg.contains("record 'a'") && msg.contains("can['ghost'] names no agent"), "{msg}");
+}
