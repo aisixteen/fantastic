@@ -1,0 +1,21 @@
+[package]
+name = "fantastic-sidebar"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "`sidebar.tools` — the left column: a container of the kernel list and the agent list."
+
+[dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+fantastic-agents = { path = "../fantastic-agents" }
+fantastic-kernels = { path = "../fantastic-kernels" }
+
+[dev-dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
+fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

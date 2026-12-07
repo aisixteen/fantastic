@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "removed"})), Some(Change::Tree));
         assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "updated", "changed": ["next_id"]})), None, "a record write by the kernel is no tree change");
         assert_eq!(change_of(&emit("kernel", json!({"type": "agent_updated", "id": "c1"}))), Some(Change::Tree));
-        for ty in crate::kern::kernels::follow::KERNEL_EMITS {
+        for ty in ["peer_connected", "socket_closed", "bridge_up", "bridge_down"] {
             assert_eq!(change_of(&emit("web", json!({"type": ty, "guid": "g"}))), None, "{ty}: the kernels agent's");
         }
         assert_eq!(

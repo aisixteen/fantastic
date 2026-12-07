@@ -25,8 +25,8 @@ pub const HANDLER_MODULE: &str = "sidebar.tools";
 #[must_use]
 pub fn rank(handler_module: Option<&str>) -> u8 {
     match handler_module {
-        Some(crate::kern::kernels::HANDLER_MODULE) => 0,
-        Some(crate::kern::agents::HANDLER_MODULE) => 1,
+        Some(fantastic_kernels::HANDLER_MODULE) => 0,
+        Some(fantastic_agents::HANDLER_MODULE) => 1,
         _ => 2,
     }
 }
@@ -98,23 +98,31 @@ impl Handler for SidebarBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::host::Host;
+    use fantastic_kernel::Item;
+
+    /// A test call as the operator: the settle's reply.
+    async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
+            .await
+            .remove(0)
+            .result
+    }
 
     /// A root, `sidebar` under it, and its children `agents` then `kernels` (the disk walk's
     /// alphabetical order): the parts still list the kernel list first.
-    fn world() -> (Arc<Kernel>, Host) {
+    fn world() -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
-        kernel.bundles.register(crate::kern::kernels::HANDLER_MODULE, crate::kern::kernels::KernelsBundle);
-        kernel.bundles.register(crate::kern::agents::HANDLER_MODULE, crate::kern::agents::AgentsBundle);
+        kernel.bundles.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
+        kernel.bundles.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
         let kernel = Arc::new(kernel);
         let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, Default::default(), std::path::PathBuf::new(), false);
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
         for (id, hm, parent) in [
             ("sidebar", HANDLER_MODULE, "root"),
-            ("agents", crate::kern::agents::HANDLER_MODULE, "sidebar"),
-            ("kernels", crate::kern::kernels::HANDLER_MODULE, "sidebar"),
+            ("agents", fantastic_agents::HANDLER_MODULE, "sidebar"),
+            ("kernels", fantastic_kernels::HANDLER_MODULE, "sidebar"),
         ] {
             fantastic_kernel::test_support::adopt(&kernel, fantastic_kernel::Agent::new(
                 AgentId::from(id),
@@ -125,14 +133,13 @@ mod tests {
                 false,
             ));
         }
-        let host = Host { kernel: Arc::clone(&kernel), cfg: crate::env::ClientCfg::here(), root: "root".to_string() };
-        (kernel, host)
+        kernel
     }
 
     #[tokio::test]
     async fn reflect_names_its_children_in_order_and_carries_no_view() {
-        let (_kernel, host) = world();
-        let r = crate::kern::cps::op(&host, "sidebar", json!({"type": "reflect"})).await.result;
+        let kernel = world();
+        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(r["sentence"], MAN, "{r}");
         assert_eq!(r["parts"], json!(["kernels", "agents"]), "the kernel list first: {r}");
         assert!(r.get("view").is_none(), "the sidebar is drawn by its renderer: {r}");
