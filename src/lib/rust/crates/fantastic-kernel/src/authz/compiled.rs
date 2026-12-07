@@ -787,11 +787,15 @@ impl Kernel {
         let mine = || {
             (target == caller || slot.node.chain.contains(caller)) && self.local(caller)
         };
+        // strictly below the caller: position updates (never a structure field) and deletes
+        let below = || target != caller && slot.node.chain.contains(caller) && self.local(caller);
         let e = || slot.by.get(caller);
         Some(match act {
             Act::Call(v) => mine() || e().is_some_and(|e| e.call.get(v)),
-            Act::Update(f) => e().is_some_and(|e| e.update.get(f)),
-            Act::Delete => e().is_some_and(|e| e.delete),
+            Act::Update(f) => {
+                (below() && !STRUCTURE.contains(&f.as_str())) || e().is_some_and(|e| e.update.get(f))
+            }
+            Act::Delete => below() || e().is_some_and(|e| e.delete),
             Act::Create { .. } => return None,
         })
     }
