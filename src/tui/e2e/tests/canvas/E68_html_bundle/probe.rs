@@ -14,14 +14,6 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "html_bundle", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const BODY_A: &str = "<div style='font:20px system-ui;color:#cde;padding:14px'>HTML-E68-A</div>";
-/// The renderer file (b) writes into the panel's program folder.
-const EDITED: &str = "card.js";
-/// A renderer that draws `body` into its frame body.
-fn renderer_js(body: &str) -> String {
-    format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", q(body))
-}
-
 fn q(s: &str) -> String {
     serde_json::to_string(s).expect("a string is JSON")
 }
@@ -41,22 +33,13 @@ const STARTER: &str = "[...document.querySelectorAll('.agent-frame')].find(f=>(f
 
 async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
-    let programs = rig.state().join("programs");
     // a) created from the popup
     spot(&pg, 300.0, 260.0, "python agent").await?;
     let ok = pg.until(&format!("!!{STARTER}"), 20.0).await?;
     let cell = pg.js(&format!("{STARTER}?.dataset.id")).await?.as_str().unwrap_or("").to_string();
     info.insert("cell".into(), json!(cell));
     r.push(("created".into(), ok && pg.until(&has(&cell, "python agent"), 10.0).await?));
-    // b) edited through the host, as a coding agent's send: its record names a new renderer
-    // in its program folder, `programs/<id>/`
-    let folder = programs.join(&cell);
-    std::fs::write(folder.join(EDITED), renderer_js(BODY_A))?;
-    info.insert("update_agent".into(), rig.op("kernel", json!({"type": "update_agent", "id": cell, "renderer": EDITED})).await);
-    r.push(("edited".into(), pg.until(&has(&cell, "HTML-E68-A"), 15.0).await?));
-    // c) the canvas gives back the renderer
-    let got = rig.web_call("canvas_root", "canvas_root", json!({"type": "renderer", "id": cell})).await?;
-    r.push(("body_round_trips".into(), got.is_object() && got["source"].as_str().is_some_and(|s| s.contains(BODY_A))));
+    // b) and c) are parked: `update_agent {renderer}` has no page route
     info.insert("page_errors".into(), json!(pg.logs().into_iter().take(5).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
@@ -85,11 +68,6 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_renderer_draws_the_body() {
-        assert!(renderer_js(BODY_A).contains(&q(BODY_A)));
-    }
 
     #[test]
     fn the_cell_probe_names_its_frame() {

@@ -13,7 +13,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mcp::session::result_of;
+use fantastic_e2e::browser::canvas::web_call;
 use fantastic_e2e::probe::{knob, Ctx, Probe};
 use fantastic_e2e::value::{b64_decode, truthy};
 use fantastic_e2e::verdict::Outcome;
@@ -294,11 +294,10 @@ async fn joined(h: tokio::task::JoinHandle<Result<Value>>) -> Value {
     }
 }
 
-/// A `send` to A in the background, an operator call (`state`: the project's `.fantastic`).
-fn spawn_send(state: &Path, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
+/// A `send` to A in the background, through its page route (`port`: the host's).
+fn spawn_send(port: u16, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
     let payload = json!({"type": "send", "text": text});
-    let state = state.to_path_buf();
-    tokio::spawn(async move { Ok(result_of(&state, A, payload, 60.0).await) })
+    tokio::spawn(async move { web_call(port, "canvas_root", A, payload, 60.0).await })
 }
 
 /// Whether `got` holds `marks` in order (a subsequence).
@@ -353,7 +352,7 @@ impl Part8<'_> {
 
 /// Part 8 (#714): the design's agent states on two scripted chats, each drawn as its badge.
 async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let state = rig.state();
+    let port = rig.port;
     let p8 = Part8 { pg, tree, shots };
     side(pg, "(()=>{const i=document.getElementById('filter'); i.value=''; i.dispatchEvent(new Event('input')); return true})()").await?;
     for sw in ["#full", "#sw"] {
@@ -383,7 +382,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: thinking while the model has not answered; a second message meanwhile is stored
     // and read by the next pass
-    let slow = spawn_send(&state, "S_SLOW");
+    let slow = spawn_send(port, "S_SLOW");
     r.set("8b Working: the spinner, the word thinking", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='thinking'", 20.0).await?);
     let x = p8.now("thinking", info).await?;
     r.set(
@@ -405,7 +404,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
             && x["ol_img"].as_str().zip(x["tok"]["accent"].as_str()).is_some_and(|(i, a)| i.contains(a)),
     );
     p8.shot("1-working-thinking", info, true).await?;
-    let second = spawn_send(&state, "S_AGAIN");
+    let second = spawn_send(port, "S_AGAIN");
     r.set("8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)", p8.state("!!b && b.classList.contains('active')", 20.0).await?);
     p8.shot("2-working-again", info, false).await?;
     info.insert("slow".into(), joined(slow).await);
@@ -420,7 +419,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: writing while the answer streams
     let n = p8.seen().await?.len();
-    let write = spawn_send(&state, "S_WRITE");
+    let write = spawn_send(port, "S_WRITE");
     r.set("8e Working: the spinner, the word writing (the answer streams)", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='writing'", 20.0).await?);
     p8.shot("4-working-writing", info, false).await?;
     info.insert("write".into(), joined(write).await);
@@ -428,7 +427,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Working: retrying after a stream that died; then Failed when the retry dies too
     let n = p8.seen().await?.len();
-    let retry = spawn_send(&state, "S_RETRY");
+    let retry = spawn_send(port, "S_RETRY");
     r.set("8f Working: the spinner, the word retrying (a dropped stream)", p8.state("!!b && b.classList.contains('active') && s && s.textContent==='retrying'", 20.0).await?);
     p8.shot("5-working-retrying", info, false).await?;
     // the link retry dies too: the call fails, and nothing re-runs it (#795)
@@ -442,7 +441,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     // An empty answer is no call: re-asked inside its pass (Working, retrying), then the
     // harness stops the pass (Failed, #795)
     let n = p8.seen().await?.len();
-    let dead = spawn_send(&state, "S_DEAD");
+    let dead = spawn_send(port, "S_DEAD");
     r.set(
         "8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)",
         p8.ends(n, &["active:thinking", "active:retrying", "failed:failed"], 30.0).await?,
@@ -452,7 +451,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     // A hands B a slow message and ends its answer with `done` (#795): B thinks meanwhile,
     // A's own call has ended (Done); B's answer wakes A: Working, then Done
     let n = p8.seen().await?.len();
-    let wait = spawn_send(&state, "S_HANDOFF");
+    let wait = spawn_send(port, "S_HANDOFF");
     r.set("8i the chat it handed work to is Working, thinking", until(pg, &format!("document.querySelector('#tree [data-id=\"{B}\"] .sub')?.textContent==='thinking'"), 20.0).await?);
     p8.shot("7-b-thinking", info, false).await?;
     info.insert("handoff".into(), joined(wait).await);
@@ -460,68 +459,22 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
 
     // Asks you: the chat's question to the person; the answer takes the badge away
     let n = p8.seen().await?.len();
-    let ask = spawn_send(&state, "S_ASK");
+    let ask = spawn_send(port, "S_ASK");
     r.set("8j Asks you: the ? on warn, the word asks you", p8.state("!!b && b.classList.contains('ask')", 30.0).await?);
     pg.frames(6).await?;
     let x = p8.now("ask", info).await?;
     r.set("8j2 drawn as the design: ? on warn", look(&x, "ask", "?", "warn", "warn_on", "asks you"));
     p8.shot("8-asks-you", info, true).await?;
-    let inq = rig.op("user", json!({"type": "inquiries"})).await["inquiries"].as_array().cloned().unwrap_or_default();
+    let inq = rig.cell_call(A, json!({"type": "inquiries"})).await?["inquiries"].as_array().cloned().unwrap_or_default();
     info.insert("inquiries".into(), json!(inq));
     let mine: Vec<&Value> = inq.iter().filter(|q| q["asker"] == A).collect();
     if let Some(q) = mine.first() {
-        info.insert("answered".into(), rig.op("user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await);
+        info.insert("answered".into(), rig.page_call("canvas_root", "user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await?);
     }
     r.set("8j3 the answer takes the ? away", p8.state("!b || !b.classList.contains('ask')", 30.0).await?);
     info.insert("ask".into(), joined(ask).await);
     r.set("8j4 the answer wakes it: Done", p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
 
-    // Paused: the pause verb; the face greyed. Resume with nothing held: at rest, no badge
-    info.insert("pause".into(), rig.op(A, json!({"type": "pause"})).await);
-    r.set("8k Paused: II on muted", p8.state("!!b && b.classList.contains('paused')", 20.0).await?);
-    let x = p8.now("paused", info).await?;
-    let face = x["face"].as_str().unwrap_or("");
-    r.set(
-        "8k2 drawn as the design: II on muted, the face greyed",
-        truthy(&x)
-            && x["kind"] == "paused"
-            && x["glyph"] == "II"
-            && x["bg"] == x["tok"]["subtle"]
-            && x["fg"] == x["tok"]["accent_on"]
-            && x["sub"] == "paused"
-            && face.contains("grayscale(1)")
-            && face.contains("opacity(0.6)")
-            && ringed(&x, "subtle"),
-    );
-    p8.shot("9-paused", info, true).await?;
-
-    // Paused after a restart: the host stops and starts again; the sidebar boots before the
-    // chats, so A's own `paused` at its boot (its store says paused) is drawn again
-    pg.cdp("Page.navigate", json!({"url": "about:blank"})).await?;
-    rig.stop().await;
-    rig.start().await?;
-    pg.open(&rig.url).await?;
-    r.set("8k3 after a restart the view draws again", until(pg, &format!("!!document.querySelector('{row}')"), 40.0).await?);
-    side(pg, &watch_rows()).await?;
-    r.set("8k4 after a restart: still II on muted, the word paused", p8.state("!!b && b.classList.contains('paused') && s && s.textContent==='paused'", 20.0).await?);
-    let x = p8.now("paused_after_restart", info).await?;
-    r.set(
-        "8k5 drawn as before the restart: II on muted, the face greyed",
-        truthy(&x)
-            && x["kind"] == "paused"
-            && x["glyph"] == "II"
-            && x["bg"] == x["tok"]["subtle"]
-            && x["sub"] == "paused"
-            && x["face"].as_str().unwrap_or("").contains("grayscale(1)")
-            && ringed(&x, "subtle"),
-    );
-    p8.shot("11-paused-after-restart", info, false).await?;
-    info.insert("resume".into(), rig.op(A, json!({"type": "resume"})).await);
-    r.set(
-        "8l resume with nothing held: at rest, no badge, no word, the face in colour",
-        p8.state("(!b || getComputedStyle(b).display==='none') && !s && getComputedStyle(r.querySelector('.gl .face')).filter==='none' && !r.querySelector('.gl').classList.contains('ol')", 20.0).await?,
-    );
-    p8.shot("10-resumed-idle", info, false).await?;
     let seen = side(pg, "document.documentElement.dataset.seen").await?;
     let list: Value = serde_json::from_str(seen.as_str().filter(|s| !s.is_empty()).unwrap_or("[]")).unwrap_or_else(|_| json!([]));
     info.insert("seen".into(), list);

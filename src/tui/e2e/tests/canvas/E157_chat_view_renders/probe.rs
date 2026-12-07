@@ -132,7 +132,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
             && !strings(&got["user"]).iter().any(|m| m.contains("[reply to"))
             && strings(&got["agent"]).iter().any(|m| m.contains("Both calls are back")),
     );
-    let hist = rig.op("chat_e157", json!({"type": "history"})).await;
+    let hist = rig.cell_call("chat_e157", json!({"type": "history"})).await?;
     let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["role"], x["kind"], x["head"]])).collect();
     info.insert("history".into(), json!(rows));
     let errs = page_errors(&pg.logs());

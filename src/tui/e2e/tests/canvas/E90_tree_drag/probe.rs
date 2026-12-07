@@ -95,7 +95,7 @@ fn term_text(cid: &str) -> String {
 
 /// A ticking terminal: ONE exec agent, the frame's id (no grant fields: the canvas reaches
 /// its subtree), placed with `meta`, its ticker started on a terminal by the operator.
-async fn terminal(rig: &Rig, cid: &str, x: i64, y: i64) -> Result<Value> {
+async fn terminal(rig: &mut Rig, cid: &str, x: i64, y: i64) -> Result<Value> {
     let (rec, argv) = term_cell(cid, "ticker.py", [x, y, 420, 240]);
     rig.seed(CANVAS, &rec).await?;
     rig.start_term(cid, &argv).await
@@ -223,8 +223,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         rig.init(&[with(tree.clone(), json!({"x": 40, "y": 60, "w": 320, "h": 640}))], &[], false).await?;
         // the page sees only the canvas: the project's `files` agent is placed inside it
         rig.adopt(&["files"]).await?;
-        info.insert("start_a".into(), terminal(&rig, CELL_A, 420, 60).await?);
-        info.insert("start_b".into(), terminal(&rig, CELL_B, 420, 340).await?);
+        info.insert("start_a".into(), terminal(&mut rig, CELL_A, 420, 60).await?);
+        info.insert("start_b".into(), terminal(&mut rig, CELL_B, 420, 340).await?);
         run(&mut rig, &mut r, &mut info, &mut reveal_log).await
     }
     .await;

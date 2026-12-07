@@ -4,7 +4,8 @@
 //! `{type: fit, max_width?}`; its renderer hears it (`ctx.agent.on`), calls the page's
 //! `ctx.fit({max_width?})` (the page measures the body and sends the canvas `move` with
 //! the new w/h) and reports what it got back through `ctx.agent.call({type: fitted, …})`,
-//! which the agent keeps for its `fitted` verb.
+//! which the agent keeps for its `fitted` verb. The probe asks through the page: the
+//! program's web verbs `fit` and `last` (the same handlers) by the canvas's `web_call`.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
@@ -27,7 +28,7 @@ last = {}\n\
 def fit(p):\n    global last\n    last = {}\n    fa.emit({\"type\": \"fit\", **({\"max_width\": p[\"max_width\"]} if \"max_width\" in p else {})})\n    return {\"asked\": True}\n\
 def fitted(p):\n    return last\n\
 def got(p):\n    global last\n    last = {k: p.get(k) for k in (\"width\", \"height\", \"overflowed\")}\n    return {\"ok\": True}\n\
-fa.serve({\"fit\": fit, \"fitted\": fitted}, web={\"fitted\": got})\n";
+fa.serve({\"fit\": fit, \"fitted\": fitted}, web={\"fit\": fit, \"last\": fitted, \"fitted\": got})\n";
 
 /// The renderer: draws `html` with the 8 px margin a page body has, and fits on its agent's ask.
 fn renderer(html: &str) -> String {
@@ -51,9 +52,9 @@ fn num(v: &Value, k: &str, default: f64) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(default)
 }
 
+/// What the page sends: the panel's own web verbs (`fit`, `last`) through the canvas's `web_call`.
 async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
-    // the ack, then the result from the session's settle notification (#795)
-    rig.op(target, payload).await
+    rig.cell_call(target, payload).await.unwrap_or_else(|e| json!({"error": e.to_string()}))
 }
 
 /// Ask the panel to fit, then its report once the renderer sent it (`{}` when it never did):
@@ -66,7 +67,7 @@ async fn fit(rig: &Rig, pg: &Page, cid: &str, payload: Value) -> Value {
     let report = std::sync::Mutex::new(json!({}));
     let _ = pg
         .until_fn(10.0, || async {
-            let got = send(rig, cid, json!({"type": "fitted"})).await;
+            let got = send(rig, cid, json!({"type": "last"})).await;
             let done = got.get("width").is_some_and(|w| !w.is_null());
             if done {
                 *report.lock().expect("lock") = got;

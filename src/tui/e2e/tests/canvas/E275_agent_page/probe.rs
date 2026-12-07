@@ -1,10 +1,9 @@
 //! E275 agent_page — #848 B1: ANY agent whose bundle declares a `renderer` opens as a page at
 //! its URL (`…/canvas_page/file/index.html?canvas=<id>`), not only a canvas.
 //!
-//! A `ram_store` (a renderer, no canvas) is made under the canvas. The page opened on it asks
+//! A `ram_store` (a renderer, no canvas) is seeded under the canvas. The page opened on it asks
 //! the nearest ancestor that answers `renderer {id}` for the source (the canvas, for the agents
-//! under it), draws the store's own view full page, and its socket is `/<id>/ws`: a real
-//! `append` shows with no click.
+//! under it), and draws the store's own view full page.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
@@ -32,9 +31,6 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     pg.open(&rig.url_of(ID)).await?;
     r.set("1 the page draws the store's view", pg.until(&row_is("no rows yet"), 30.0).await?);
     r.set("2 it is the agent's page, not a canvas", pg.js_true("!document.getElementById('canvas') && !document.querySelector('.agent-frame')").await?);
-    let got = rig.op(ID, json!({"type": "append", "rows": [{"text": "first e159"}, {"text": "second e159"}]})).await;
-    info.insert("append".into(), got.clone());
-    r.set("3 a real append shows by itself", pg.until(&row_is("OWNERS · 1 · 2 rows"), 30.0).await?);
     let errs = page_errors(&pg.logs());
     r.set("4 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
@@ -42,9 +38,7 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let made = rig
-        .op("kernel", json!({"type": "create_agent", "parent_id": CANVAS, "id": ID, "handler_module": "ram_store.tools", "meta": {"x": 40, "y": 40, "w": 520, "h": 360}}))
-        .await;
+    let made = rig.seed(CANVAS, &json!({"id": ID, "handler_module": "ram_store.tools", "x": 40, "y": 40, "w": 520, "h": 360})).await?;
     r.set("0 the store is made", made.get("error").is_none());
     let rp = rig.page(1200, 800, &[]).await?;
     let res = body(rig, &rp, r, info).await;

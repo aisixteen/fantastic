@@ -1,7 +1,7 @@
 //! E91 system_views — the six system agents' cells (#55), on any OS.
 //!
-//! The agents are made by hand with their real handler modules, each a child of the
-//! canvas (`canvas_root`) created with `meta` (the canvas places it; the canvas reaches its
+//! The agents are seeded records with their real handler modules, each a child of the
+//! canvas (`canvas_root`) with its place (x/y/w/h; the canvas reaches its
 //! children by position: no grant fields); each frame draws the bundle's renderer
 //! (`fantastic-system-agents/src/renderers/<id>.js`) in the frame body's shadow root, its
 //! controls the agent's own `web_call` (`ctx.agent.call`). The OS ports are Linux's, so a
@@ -152,29 +152,22 @@ fn js(s: &str) -> String {
 }
 
 async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<String>)>, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let mut refused: BTreeMap<String, Value> = BTreeMap::new();
-    for (i, a) in IDS.iter().enumerate() {
-        let (module, _) = &facts[*a];
-        let (x, y) = (40 + 520 * (i % 3), 40 + 420 * (i / 3));
-        let made = rig
-            .op("kernel", json!({"type": "create_agent", "parent_id": CANVAS, "id": a, "handler_module": module, "display_name": a, "meta": {"x": x, "y": y, "w": 500, "h": 400}}))
-            .await;
-        // an agent the kernel refused to make has no cell: what waits on its cell fails at once
-        // (nothing waits on an effect whose cause never happened)
-        if made.get("error").is_some() {
-            refused.insert(a.to_string(), made.clone());
-        }
-        r.set(&format!("0 {a} is made"), made.get("error").is_none());
-    }
-    info.insert("refused".into(), json!(refused));
     let places = rig.rects(CANVAS).await?;
+    // an agent the host refused to load has no cell: what waits on its cell fails at once
+    // (nothing waits on an effect whose cause never happened)
+    let mut refused: BTreeMap<String, Value> = BTreeMap::new();
     for a in IDS {
+        if !places.contains_key(a) {
+            refused.insert(a.to_string(), json!({"error": "no cell on the canvas"}));
+        }
+        r.set(&format!("0 {a} is made"), places.contains_key(a));
         r.set(&format!("0 {a} is placed"), places.get(a).is_some_and(|p| p.get("w").is_some()));
     }
+    info.insert("refused".into(), json!(refused));
     // whether the real agent is a refusal here: only then is a control driven
     let mut real = BTreeMap::new();
     for a in IDS {
-        real.insert(a, rig.op(a, json!({"type": "state"})).await);
+        real.insert(a, rig.cell_call(a, json!({"type": "state"})).await?);
     }
     info.insert("real_available".into(), json!(IDS.iter().map(|a| (a.to_string(), real[a]["available"].clone())).collect::<Map<_, _>>()));
 
@@ -285,7 +278,15 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    let cells: Vec<Value> = IDS
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (x, y) = (40 + 520 * (i % 3), 40 + 420 * (i / 3));
+            json!({"id": a, "handler_module": facts[*a].0, "display_name": a, "x": x, "y": y, "w": 500, "h": 400})
+        })
+        .collect();
+    rig.init(&cells, &[], false).await?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = async {
         let rp = rig.page(1700, 900, &[]).await?;

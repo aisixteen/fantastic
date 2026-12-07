@@ -6,8 +6,8 @@
 //! b) a file made on disk appears in the open folder, without a reload;
 //! c) a file changed on disk updates the pinned preview;
 //! d) a file removed on disk leaves the tree;
-//! e) an AI-style select (the AI's `update_agent {id: <follower>, path}`) points the
-//!    follower, which renders the Markdown it selects (the tree keeps its own selection);
+//! e) a click on a Markdown row of the tree points the follower, which renders the
+//!    Markdown it selects (the tree keeps its own selection);
 //! f) the tree's agent rows are what its canvas reflects of itself (`$parent`): the
 //!    `files` agent has its row and badge, and a click on it makes the follower show the
 //!    live agent;
@@ -43,6 +43,8 @@ const PIN: &str = "prev_pin";
 const FOLLOW: &str = "prev_follow";
 const LEAKS: [&str; 6] = ["", ".", "src", "docs", "src/one.txt", "docs/a.md"];
 const CANVAS: &str = "canvas_root";
+/// A hidden folder view whose page route reads the bridge's held paths (the tree views go).
+const SENTINEL: &str = "view_e89_sentinel";
 
 /// A file_bridge VIEW agent (`view: file|folder` over `files`) for the canvas: its
 /// renderer is the tree or the previewer; its `can` line reaches the bridge.
@@ -89,9 +91,10 @@ fn row(path: &str) -> String {
     format!("{}?.querySelector('.ft-row[data-path=\"{path}\"]')", root(TREE))
 }
 
-/// The paths the bridge holds, read through an `unwatch_path` of a path nobody holds.
+/// The paths the bridge holds, read through an `unwatch_path` of a path nobody holds, sent
+/// by the sentinel view's page route.
 async fn held_paths(rig: &Rig) -> Result<Vec<String>> {
-    let u = rig.op("files", json!({"type": "unwatch_path", "path": "e89_sentinel"})).await;
+    let u = rig.cell_call(SENTINEL, json!({"type": "unwatch_path", "path": "e89_sentinel"})).await?;
     Ok(u["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect())
 }
 
@@ -115,11 +118,10 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         // 5 removed on disk, gone from the tree
         std::fs::remove_file(src.join("new.txt"))?;
         r.set("5 a deleted file leaves the tree", pg.until(&format!("!{}", row("src/new.txt")), 15.0).await?);
-        // 6 an AI-style select
-        // the AI points the follower at the file
-        let a = rig.op("kernel", json!({"type": "update_agent", "id": FOLLOW, "path": "docs/a.md"})).await;
-        r.set("6a select replies selected", a["updated"] == true && a["agent"]["path"] == "docs/a.md");
-        info.insert("6_select".into(), a);
+        // 6 a click on a Markdown row points the follower at the file
+        pg.js(&format!("{}.querySelector('.tw').click()", row("docs"))).await?;
+        r.set("6b opening docs lists its Markdown", pg.until(&format!("!!{}", row("docs/a.md")), 15.0).await?);
+        pg.js(&format!("{}.click()", row("docs/a.md"))).await?;
         r.set("6c the follower renders the Markdown", pg.until(&format!("{}?.querySelector('.pv-md h1')?.textContent === 'Title'", root(FOLLOW)), 15.0).await?);
         // 7 an agent row: the canvas's own reflect lists `files`
         let agent_row = format!("{}?.querySelector('.ft-row.agent[data-agent=\"files\"]')", root(TREE));
@@ -225,6 +227,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         rig.init(&cells, &[], false).await?;
         // the page sees only the canvas: the project's `files` agent is placed inside it
         rig.adopt(&["files"]).await?;
+        // the sentinel view stays hidden: it only carries the page route that reads the held paths
+        rig.seed(CANVAS, &cell_rec(SENTINEL, "folder", "e89_sentinel")).await?;
+        rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;

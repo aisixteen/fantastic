@@ -124,7 +124,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let cell = pg.js(&format!("{FRAMES}.find(f=>{READ_TERM}.includes('{MARK}'))?.dataset.id")).await?;
     // the terminal's frame IS its exec agent: what it runs is that agent's job
     let backend = cell.as_str().unwrap_or("").to_string();
-    let status = rig.op(&backend, json!({"type": "status"})).await;
+    let status = rig.cell_call(&backend, json!({"type": "status"})).await?;
     info.insert("coding_jobs".into(), json!(job_lines(&status)));
     r.insert("coding_cell".into(), json!(job_lines(&status).contains(&json!([fake.to_string_lossy()]))));
     // the exact line: ONE pattern, the shell-joined argv (a Windows path is

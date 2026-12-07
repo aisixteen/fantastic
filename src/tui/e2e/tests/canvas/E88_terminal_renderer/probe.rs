@@ -238,10 +238,10 @@ impl Scene<'_> {
     /// Through each exec agent (its live PTY job's `write`), as E65 does: operator calls.
     async fn stream(&self, i: usize) -> Result<bool> {
         let bid = format!("cell_load{i:04}");
-        let st = self.rig.op(&bid, json!({"type": "status"})).await;
+        let st = self.rig.cell_call(&bid, json!({"type": "status"})).await?;
         let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| truthy(&j["pty"]) && j["status"] == "running")).map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Ok(false) };
-        let w = self.rig.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
+        let w = self.rig.cell_call(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
         Ok(w.get("error").is_none())
     }
 
@@ -424,12 +424,23 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let linux = cfg!(target_os = "linux");
     let t0 = Instant::now();
     let res: Result<()> = async {
-        rig.init(&[], &[], false).await?;
-        for (rec, [x, y, w, h]) in &terms {
-            rig.place(CANVAS, rec, *x, *y, *w, *h).await?;
+        // all terminals seeded in one load, with their geometry
+        let cells: Vec<Value> = terms
+            .iter()
+            .map(|(rec, [x, y, w, h])| {
+                let mut c = rec.clone();
+                c["x"] = json!(x);
+                c["y"] = json!(y);
+                c["w"] = json!(w);
+                c["h"] = json!(h);
+                c
+            })
+            .collect();
+        rig.init(&cells, &[], false).await?;
+        for (rec, _) in &terms {
             let id = rec["id"].as_str().unwrap_or("");
             // the login shell on a terminal: `stream` types the ticker into it
-            let started = rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+            let started = rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
             info.insert(format!("start_{id}"), started);
         }
         let pg = rig.page(1400, 900, &[]).await?;

@@ -5,16 +5,16 @@ itself, `$parent`), and a read-only previewer that follows its selection or is p
 to a path. Seeded: three file_bridge VIEW agents under the canvas (`bridge: files`,
 placed with `meta`), each drawn by its renderer in its frame's shadow root: a folder
 view of `.` (`tree_e89`), a file view pinned to `src/one.txt` (`prev_pin`) and a file
-view the AI points elsewhere (`prev_follow`); `src/one.txt` ("one") and `docs/a.md` on
-disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
+view that follows the tree's selection (`prev_follow`); `src/one.txt` ("one") and `docs/a.md` on
+disk.
 
 1. the tree lists `src` and `docs`, never `.fantastic`;
 2. a click on `src`'s triangle lists it;
 3. `src/new.txt` written on disk appears in the open folder, no reload;
 4. `src/one.txt` rewritten ("two") shows in the pinned preview's `.pv-code`;
 5. `src/new.txt` removed: its row goes;
-6. `update_agent {id: prev_follow, path: docs/a.md}` replies `updated` and the
-   follower renders an `h1`;
+6. a click on `docs`'s triangle lists `docs/a.md`; a click on its row makes the
+   follower render an `h1`;
 7. the tree's agent rows are its canvas's reflect: `files` has its row with a badge;
 9. (no editing: the canvas holds no `write`; 8 and 9 are gone)
    the filter field ("one.txt") narrows the loaded tree and hides `docs`;

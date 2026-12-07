@@ -172,10 +172,14 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
-        rig.init(&[], &[], false).await?;
+        let mut term = terminal();
+        term["x"] = json!(520);
+        term["y"] = json!(120);
+        term["w"] = json!(360);
+        term["h"] = json!(220);
+        rig.init(&[term], &[], false).await?;
         rig.panel("a", "e87_a", [120, 120, 320, 200], PANEL, "", IDLE, &json!({})).await?;
-        rig.place(CANVAS, &terminal(), 520, 120, 360, 220).await?;
-        let start = rig.op(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+        let start = rig.cell_call(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         info.insert("start".into(), start);
         // the background's source is the canvas's state: check 6 reads it back
         info.insert("bg_set".into(), rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
