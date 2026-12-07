@@ -44,7 +44,7 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{refusal_hint, with, MISSING_ARG};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use fantastic_kernel::{AgentId, Kernel, TaskId};
+use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
@@ -1005,8 +1005,10 @@ struct AnthropicProvider {
     stream_idle: Duration,
     /// Prompt tokens above which a request is billed at the long-context prices.
     long_context_tokens: Option<i64>,
-    /// The file each request appends one JSON usage line to.
-    usage_log: Option<std::path::PathBuf>,
+    /// The path each request appends one JSON usage line to, on the file bridge.
+    usage_log: Option<String>,
+    /// The file_bridge the usage log is appended through.
+    file_bridge_id: Option<String>,
     /// The agent id, written into each usage line.
     agent_id: String,
     /// The chat that sent this `complete` (the `rid`'s prefix); its counts go to `by_agent`.
@@ -1158,6 +1160,7 @@ impl Provider for AnthropicProvider {
             StreamLog {
                 long_context_tokens: self.long_context_tokens,
                 path: self.usage_log.clone(),
+                file_bridge_id: self.file_bridge_id.clone(),
                 agent_id: self.agent_id.clone(),
                 model: self.model.clone(),
                 caller: self.caller.clone(),
@@ -1190,6 +1193,7 @@ fn consume_sse(
             billed_out: 0,
             stopped: false,
             stored: false,
+            line_due: false,
             endpoint,
             main_pass_max,
             cur_model: log.model.clone(),
@@ -1206,6 +1210,10 @@ fn consume_sse(
                 if st.store_due(finished) {
                     st.stored = true;
                     st.store_total().await;
+                }
+                if st.line_due {
+                    st.line_due = false;
+                    st.append_usage_line().await;
                 }
                 if let Some(ev) = pending.pop_front() {
                     return Some((ev, (inner, st, pending, finished)));
@@ -1261,7 +1269,10 @@ fn consume_sse(
 /// Where a request's usage line goes: the threshold, the file, the agent and model.
 struct StreamLog {
     long_context_tokens: Option<i64>,
-    path: Option<std::path::PathBuf>,
+    /// The usage log's path on the file bridge.
+    path: Option<String>,
+    /// The file_bridge the usage log is appended through.
+    file_bridge_id: Option<String>,
     agent_id: String,
     model: String,
     /// The chat that sent the `complete`, when it names itself in the `rid`.
@@ -1313,6 +1324,8 @@ struct SseState {
     stopped: bool,
     /// The running total is already in the params store for this request.
     stored: bool,
+    /// This request's usage line is not yet appended to the log.
+    line_due: bool,
     endpoint: String,
     /// `Some(bound)` on a MAIN pass, where a cut is a failure.
     main_pass_max: Option<i64>,
@@ -1440,7 +1453,7 @@ impl SseState {
             }
             "message_stop" => {
                 self.stopped = true;
-                self.write_usage_line();
+                self.line_due = true;
             }
             "error" => {
                 let err = &evt["error"];
@@ -1498,10 +1511,16 @@ impl SseState {
         .await;
     }
 
-    /// Append this request's own counts as one JSON line to the usage log. A write
-    /// error does not fail the pass: it is kept in `Usage` and reported.
-    fn write_usage_line(&self) {
+    /// Append this request's own counts as one JSON line to the usage log: a file_bridge
+    /// `append`, a call whose settle is not waited for (#935). A refusal, or a record
+    /// with no `file_bridge_id`, does not fail the pass: it is kept in `Usage` and reported.
+    async fn append_usage_line(&self) {
         let Some(path) = &self.log.path else {
+            return;
+        };
+        let Some(bridge) = &self.log.file_bridge_id else {
+            self.usage.lock().expect("usage poisoned").log_error =
+                Some(format!("{path}: usage_log is set and the record has no file_bridge_id"));
             return;
         };
         let ts = std::time::SystemTime::now()
@@ -1518,18 +1537,21 @@ impl SseState {
             (USAGE_KEYS[3]): self.cur.output,
             "long_context": self.cur.long,
         });
-        let result = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut f| {
-                use std::io::Write;
-                writeln!(f, "{line}")
-            });
-        if let Err(e) = result {
-            self.usage.lock().expect("usage poisoned").log_error =
-                Some(format!("{}: {e}", path.display()));
-        }
+        let item = Item::new(
+            AgentId::from(bridge.as_str()),
+            json!({"type": "append", "path": path, "bytes": format!("{line}\n")}),
+        );
+        let (usage, path) = (Arc::clone(&self.usage), path.clone());
+        self.log
+            .kernel
+            .call_then(item, move |out| async move {
+                if out.status != Status::Completed || out.result.get("error").is_some_and(|e| !e.is_null()) {
+                    let why = fantastic_kernel::refusal::error_text(&out.result)
+                        .unwrap_or_else(|| out.status.as_str().to_string());
+                    usage.lock().expect("usage poisoned").log_error = Some(format!("{path}: {why}"));
+                }
+            })
+            .await;
     }
 
     fn end(&mut self, out: &mut VecDeque<Result<ProviderEvent, ProviderError>>) {
@@ -1627,7 +1649,12 @@ fn build_provider_with(
                 .get("usage_log")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(std::path::PathBuf::from),
+                .map(String::from),
+            file_bridge_id: meta
+                .get("file_bridge_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
             agent_id: agent_id.as_str().to_string(),
             caller,
             images,
@@ -1923,9 +1950,12 @@ pub struct AnthropicRecord {
     /// Prompt tokens above which a request is billed at the long-context prices.
     #[schemars(range(min = 1))]
     pub long_context_tokens: Option<i64>,
-    /// A file every request appends one JSON usage line to.
+    /// A path on the file_bridge every request appends one JSON usage line to.
     #[schemars(length(min = 1))]
     pub usage_log: Option<String>,
+    /// The file_bridge `usage_log` is appended through; the agent's `can` holds `append` on it.
+    #[schemars(length(min = 1))]
+    pub file_bridge_id: Option<String>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
     pub clock: fantastic_ai::record::StreamClock,

@@ -1139,6 +1139,52 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
         .result;
 }
 
+/// A host whose record asks for port `0` binds the port the OS gives and reports it on
+/// `reflect`, so nobody probes for a free port first.
+#[tokio::test]
+async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp, false, false);
+    let web_id = "web_port_zero";
+    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "create_agent", "parent_id": "kernel",
+                   "handler_module": HANDLER_MODULE, "id": web_id, "port": 0}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(made["id"], web_id, "{made}");
+    let mut bound = 0;
+    for _ in 0..100 {
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+                AgentId::from(web_id),
+                json!({"type": "reflect"}),
+            )])
+            .await
+            .remove(0)
+            .result;
+        bound = r["port"].as_u64().unwrap_or(0);
+        if bound > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(bound > 0, "reflect must report the bound port, not the 0 asked for");
+    wait_until_port_accepts(bound as u16).await;
+    // the host writes the port it got to its own record, from the bind
+    let mut held = 0;
+    for _ in 0..100 {
+        held = read_port(&AgentId::from(web_id), &kernel).map_or(0, u64::from);
+        if held == bound {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(held, bound, "the record's port is the bound one");
+    stop(&kernel, web_id).await;
+}
+
 /// A REST leg with its lines dispatches, reflect routes included.
 #[tokio::test]
 async fn open_rest_leg_dispatches_including_the_reflect_routes() {
@@ -1965,7 +2011,6 @@ fn the_record_declaration_refuses_an_empty_host_or_bind_and_a_text_port() {
         ("host", json!("")),
         ("bind", json!("")),
         ("port", json!("8080")),
-        ("port", json!(0)),
     ] {
         let mut meta = Map::new();
         meta.insert(field.into(), bad.clone());
@@ -3512,7 +3557,6 @@ async fn the_hosts_record_is_checked_by_its_declaration() {
     for (field, value) in [
         ("colour", json!("red")),
         ("port", json!("8080")),
-        ("port", json!(0)),
         ("allowed_origins", json!("https://ui.example")),
         ("host", json!("")),
     ] {

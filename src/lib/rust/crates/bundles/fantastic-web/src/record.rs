@@ -6,8 +6,7 @@ use schemars::JsonSchema;
 /// The fields a web host's record carries.
 #[derive(Debug, JsonSchema)]
 pub struct Record {
-    /// The TCP port to listen on; required to boot (no default).
-    #[schemars(range(min = 1))]
+    /// The TCP port to listen on; required to boot (no default). `0` asks the OS for a free one, and `reflect` reports the port it got.
     pub port: Option<u16>,
     /// The name the Host/Origin guard knows this host by; loopback when absent.
     #[schemars(length(min = 1))]

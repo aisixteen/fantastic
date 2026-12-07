@@ -81,7 +81,7 @@ pub use boot::seed::{seed_dir, seed_dir_with};
 /// The web host's address helpers, for a host that serves the canvas page itself: a free
 /// loopback port for a first run that names none, whether a bind address is a wildcard, and the
 /// authority a browser dials for it.
-pub use kern::web::{canvas_authority, free_port, is_wildcard};
+pub use kern::web::{canvas_authority, is_wildcard};
 /// The `--port` and `--host` value parsers of fantastic's command line, for a host that takes the
 /// same flags.
 pub use recipe::{bind_of, port_of};

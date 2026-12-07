@@ -91,8 +91,8 @@ pub(crate) struct ServerHandle {
     pub task: Option<JoinHandle<()>>,
     /// The live ordered route table; mount/unmount swap entries in place.
     pub table: Arc<AsyncRwLock<RouteTable>>,
-    /// The port the record asked for (the CONFIGURED port is reported, never the
-    /// bound one).
+    /// The port the record asked for; once the listener binds, the port it got (they differ
+    /// when the record asked for `0`).
     pub port: u16,
     /// The bind address, read off the record when the handle is built: what the listener binds and what
     /// the boot announcement names.
@@ -234,14 +234,15 @@ impl Handler for WebBundle {
 /// Identity + port + running flag + the live surfaces, the
 /// browser-facing route CONTRACT and the computed `browser_reachable` property.
 async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-    let port = read_port(agent_id, kernel);
-    let (running, surfaces) = {
+    let (running, surfaces, bound) = {
         let handle = SERVERS.lock();
         match handle.get(agent_id) {
-            Some(h) => (true, Some(Arc::clone(&h.table))),
-            None => (false, None),
+            Some(h) => (true, Some(Arc::clone(&h.table)), h.task.is_some().then_some(h.port)),
+            None => (false, None, None),
         }
     };
+    // the port the listener holds, else the one the record asks for
+    let port = bound.or_else(|| read_port(agent_id, kernel));
     let mut surface_map = Map::new();
     if let Some(table) = surfaces {
         let table = table.read().await;
@@ -464,30 +465,31 @@ impl Booting {
 }
 
 /// Mount each child's surface, ONE AFTER THE OTHER (each `get_routes` is a call whose
-/// settle mounts it), THEN start serving, then announce the URL to `cli`.
+/// settle mounts it), THEN start serving, THEN (when the listener bound a port the record does
+/// not hold: the record asked for `0`) write the bound port to the record's own `port`, and
+/// only then settle the boot. So the boot's settle, the message its asker is waiting for, says
+/// the record holds the port the listener has; nothing polls for it.
 fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let Some(child) = b.todo.pop_front() else {
-            start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await;
-            // Announce OURSELVES to the cli renderer (the boot-event convention): the
-            // web host owns its port, so it tells the terminal where to attach — the
-            // renderer never reaches in for it. No cli (non-tty) ⇒ nobody is told; the
-            // bound port is on this agent's reflect. The URL names the BOUND host — a
-            // host bound to a LAN address does not answer at 127.0.0.1.
-            let line = format!(
-                "listening on http://{}:{}/ · rest/ws are children (reflect kernel for ids)",
-                b.host, b.port
-            );
-            let _ack = b
-                .kernel
-                .send(vec![Item::new(
-                    AgentId::from("cli"),
-                    json!({"type": "say", "source": "web", "text": line}),
-                )
-                .with_reply_to(fantastic_kernel::ReplyTo::Row)])
-                .await;
-            let surfaces = b.table.read().await.child_ids();
-            return b.end(Ok(json!({"running": true, "surfaces": surfaces})));
+            let bound = start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await;
+            let port = bound.unwrap_or(b.port);
+            if bound.is_some() && read_port(&b.agent_id, &b.kernel) != Some(port) {
+                let mut patch = Map::new();
+                patch.insert("port".into(), json!(port));
+                let (kernel, id) = (Arc::clone(&b.kernel), b.agent_id.clone());
+                kernel
+                    .write_own(&id, patch, move |written| async move {
+                        if fantastic_kernel::is_refused(&written) {
+                            eprintln!("webapp {} :{port} its port was not recorded: {written}", b.agent_id);
+                        }
+                        announce_and_end(b, port).await;
+                    })
+                    .await;
+                return;
+            }
+            announce_and_end(b, port).await;
+            return;
         };
         let (kernel, table) = (Arc::clone(&b.kernel), Arc::clone(&b.table));
         mount_surface(table, &kernel, child, move |r| async move {
@@ -501,23 +503,46 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
     })
 }
 
+/// Announce OURSELVES to the cli renderer (the boot-event convention): the web host owns
+/// its port, so it tells the terminal where to attach — the renderer never reaches in for it.
+/// No cli (non-tty) ⇒ nobody is told; the bound port is on this agent's reflect. The URL
+/// names the BOUND host — a host bound to a LAN address does not answer at 127.0.0.1. Then
+/// the boot settles.
+async fn announce_and_end(b: Booting, port: u16) {
+    let line = format!(
+        "listening on http://{}:{}/ · rest/ws are children (reflect kernel for ids)",
+        b.host, port
+    );
+    let _ack = b
+        .kernel
+        .send(vec![Item::new(
+            AgentId::from("cli"),
+            json!({"type": "say", "source": "web", "text": line}),
+        )
+        .with_reply_to(fantastic_kernel::ReplyTo::Row)])
+        .await;
+    let surfaces = b.table.read().await.child_ids();
+    b.end(Ok(json!({"running": true, "surfaces": surfaces})));
+}
+
 /// Schedule the serve loop for an already-built,
 /// already-route-mounted handle. Idempotent. A bind failure is LOGGED, never
 /// raised: an exit out of the serve task would otherwise take
-/// the whole kernel down with one bad webapp.
+/// the whole kernel down with one bad webapp. Returns the port the listener bound (the OS
+/// picks it when `port` is `0`), and holds it on the handle for `reflect`.
 async fn start_serving(
     agent_id: &AgentId,
     state: &AppState,
     table: &Arc<AsyncRwLock<RouteTable>>,
     host: &str,
     port: u16,
-) {
+) -> Option<u16> {
     if SERVERS
         .lock()
         .get(agent_id)
         .is_some_and(|h| h.task.is_some())
     {
-        return;
+        return None;
     }
     let listener = match tokio::net::TcpListener::bind((host, port)).await {
         Ok(l) => l,
@@ -525,9 +550,10 @@ async fn start_serving(
             // A bind failure goes to bare stderr.
             eprintln!("webapp {agent_id} :{port} serve failed: {e}");
             SERVERS.lock().remove(agent_id);
-            return;
+            return None;
         }
     };
+    let port = listener.local_addr().map_or(port, |a| a.port());
     let dynamic = DynamicRouter {
         state: state.clone(),
         table: Arc::clone(table),
@@ -542,7 +568,9 @@ async fn start_serving(
     });
     if let Some(h) = SERVERS.lock().get_mut(agent_id) {
         h.task = Some(task);
+        h.port = port;
     }
+    Some(port)
 }
 
 /// Stop the server — `{stopped:bool}`.
@@ -673,7 +701,7 @@ async fn mount_surface<F, Fut>(
         .await;
 }
 
-/// The record's `port` (declared `u16`, at least 1); absent means not set.
+/// The record's `port` (declared `u16`; `0` asks the OS for one); absent means not set.
 fn read_port(agent_id: &AgentId, kernel: &Kernel) -> Option<u16> {
     let agent = kernel.resolve_target(agent_id.as_str())?;
     let meta = agent.record().meta;
