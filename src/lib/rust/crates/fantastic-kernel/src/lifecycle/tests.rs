@@ -1392,13 +1392,14 @@ async fn op_send(kernel: &Arc<Kernel>, payload: Value) -> Value {
         .result
 }
 
-/// A rooted kernel with `hub` and `svc`, a writer `w` whose create line on `hub`
+/// A rooted kernel with `hub` (calling `svc`) and `svc`, a writer `w` whose create line on `hub`
 /// selects `chatlike` with `what` (so `can: "*"` in it lets `w` write the `can` of
 /// the `chatlike` agents under `hub`), plus `extra` lines, and one such recipient
 /// `r` under `hub`.
 async fn writer_kernel(tmp: &tempfile::TempDir, what: Value, extra: Value) -> Arc<Kernel> {
     let k = mk_v9_kernel(tmp);
-    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
+    // hub's line on svc: a line of r's there is live under hub (#918)
+    op_create(&k, "kernel", "hub", "counting.tools", json!({"svc": {"call": ["*"]}})).await;
     op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
     let mut can = json!({"hub": create_line(json!(["*"]), json!({"chatlike": what}))});
     if let (Some(c), Value::Object(e)) = (can.as_object_mut(), extra) {
@@ -1526,8 +1527,11 @@ async fn an_update_line_needs_every_verb_held_even_with_no_fields() {
     assert_eq!(r["reason"], "not_allowed", "{r}");
     assert!(!k.exists("r2"));
     // every verb held: the empty update goes, a field it does not hold does not
+    // (hub, the cap, updates svc)
     let tmp = tempfile::TempDir::new().unwrap();
     let k = writer_kernel(&tmp, json!({"can": "*"}), json!({"svc": {"call": ["*"]}})).await;
+    let r = op_send(&k, json!({"type": "update_agent", "id": "hub", "can": {"svc": {"update": ["*"]}}})).await;
+    assert_eq!(r["updated"], true, "{r}");
     let r = send_as(&k, "w", "kernel", give(json!({"svc": {"update": []}}))).await;
     assert_eq!(r["updated"], true, "{r}");
     let r = send_as(&k, "w", "kernel", give(json!({"svc": {"update": ["description"]}}))).await;
@@ -1542,7 +1546,8 @@ async fn a_parent_line_never_justifies_a_line_on_the_parents_id() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk_v9_kernel(&tmp);
     let chats = create_line(json!(["*"]), json!({"chatlike": {"can": "*"}}));
-    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
+    // hub's line on p: a line of r's on p is live under hub (#918)
+    op_create(&k, "kernel", "hub", "counting.tools", json!({"p": {"call": ["*"]}})).await;
     op_create(&k, "kernel", "p", "counting.tools", json!({"hub": chats.clone()})).await;
     op_create(&k, "p", "pk", "counting.tools", Value::Null).await;
     op_create(&k, "p", "w", "counting.tools", json!({
@@ -1736,12 +1741,13 @@ async fn a_forced_can_in_what_is_checked_as_grant_lines_once_when_written() {
     // line must be held by the new agent's parent, the cap of its lines
     let w = AgentId::from("w");
     assert_eq!(k.edit_can(&w, |c, _| Ok(c.remove("svc").is_some())), Ok(true));
+    let hub = AgentId::from("hub");
+    assert_eq!(k.edit_can(&hub, |c, _| Ok(c.remove("svc").is_some())), Ok(true));
     let c1 = json!({"type": "create_agent", "parent_id": "hub", "handler_module": "chatlike", "id": "c1"});
     let r = send_as(&k, "r", "kernel", c1.clone()).await;
     assert_eq!(r["reason"], "not_allowed", "{r}");
     assert!(r["error"].as_str().is_some_and(|e| e.contains("over its parent's cap")), "{r}");
     assert!(!k.exists("c1"));
-    let hub = AgentId::from("hub");
     let held = k.edit_can(&hub, |c, _| {
         c.insert("svc".to_string(), json!({"call": ["get"]}));
         Ok(true)

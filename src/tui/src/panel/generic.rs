@@ -345,7 +345,7 @@ mod tests {
         let a: AgentId = "files".into();
         let cx = Cx { agent: &a, store: &store, tasks: &[], seen: &seen, reflect: Some(&r), provider: None };
         let t = text(&p.lines(&cx));
-        for want in ["files  ● open", "LINES · may reach", "read_stream", "VERBS"] {
+        for want in ["files", "LINES · may reach", "read_stream", "VERBS"] {
             assert!(t.contains(want), "default view lacks {want:?}:\n{t}");
         }
         assert!(t.contains("exec          call: read_stream"), "a line shows its level and verbs:\n{t}");

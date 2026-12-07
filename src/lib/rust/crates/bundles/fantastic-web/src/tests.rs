@@ -56,17 +56,28 @@ fn mk_kernel(tmp: &TempDir, register_ws: bool, register_rest: bool) -> Arc<Kerne
 
 /// THE CAP (rule 6): a leg's line on a target outside the host's tree works only
 /// as far as the host's own lines give there. The host takes every line its legs
-/// hold (`$parent` names the host itself, which needs none).
+/// hold (`$parent` names the host itself, which needs none). Each write of the
+/// host's lines drops the legs' lines it leaves over the cap (#918), so the legs'
+/// lines are written again once the host holds them all.
 pub(super) fn host_holds_legs_lines(kernel: &Arc<Kernel>, web_id: &str) {
     let Some(web) = kernel.resolve_target(web_id) else { return };
+    let mut legs: Vec<(String, Map<String, Value>)> = Vec::new();
     for leg in web.child_ids() {
         let Some(a) = kernel.resolve_target(leg.as_str()) else { continue };
         let rec = a.record();
         let Some(lines) = rec.meta.get("can").and_then(Value::as_object) else { continue };
+        legs.push((leg.as_str().to_string(), lines.clone()));
+    }
+    for (_, lines) in &legs {
         for (target, line) in lines {
             if target != "$parent" {
                 fantastic_kernel::test_support::grant(kernel, web_id, target, line.clone());
             }
+        }
+    }
+    for (leg, lines) in legs {
+        for (target, line) in lines {
+            fantastic_kernel::test_support::grant(kernel, &leg, &target, line);
         }
     }
 }
