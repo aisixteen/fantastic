@@ -20,6 +20,10 @@ pub struct Record {
     /// loader's folder); absent, its records stay in RAM.
     #[schemars(length(min = 1))]
     pub store_id: Option<String>,
+    /// The web host that serves the tree's pages (an agent id): the one HTTP/WS listener a
+    /// shell sets `--port`/`--host` on before it boots.
+    #[schemars(length(min = 1))]
+    pub web_id: Option<String>,
 }
 
 fantastic_kernel::record!(Record, open);

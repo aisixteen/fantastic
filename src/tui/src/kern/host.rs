@@ -51,8 +51,6 @@ use crate::kern::model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Tas
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
 pub const LEDGER_CAP: usize = 100_000;
 
-/// The one shared persistent AI store's id (the blueprint's).
-pub const AI_STORE: &str = "memory";
 
 /// The kernel, plus who this terminal is when it speaks. Cheap to clone: a flow's
 /// continuations each hold one.
@@ -316,18 +314,29 @@ async fn set_web_bind(kernel: &Arc<Kernel>, id: &AgentId, addr: &str, notes: &mu
     }
 }
 
-/// The bundles whose boot taps the kernel's state stream (the sidebar's two lists): booted
-/// first.
-const TAPS_FIRST: [&str; 2] = [fantastic_agents::HANDLER_MODULE, fantastic_kernels::HANDLER_MODULE];
+/// The web host the root names (`web_id`), when it is in the tree.
+pub(crate) fn web_id(kernel: &Kernel) -> Option<String> {
+    let id = kernel.root()?.record().meta.get("web_id")?.as_str()?.to_string();
+    kernel.exists(&id).then_some(id)
+}
 
-/// The order the shell boots the tree in: every agent list and kernel list first (its boot
-/// taps the kernel's state stream, so a chat's status said at its own boot — `paused` from
-/// its store — is one it sees), then everyone else in registration order.
+/// The agents a sidebar draws (`parts`, on every record that names them): booted first.
+fn parts_of(kernel: &Kernel) -> Vec<String> {
+    kernel
+        .agent_ids()
+        .into_iter()
+        .filter_map(|id| kernel.resolve_target(id.as_str()))
+        .flat_map(|a| a.record().meta.get("parts").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The order the shell boots the tree in: the sidebar's parts first, the agent and kernel
+/// lists (their boot taps the kernel's state stream, so a chat's status said at its own boot
+/// — `paused` from its store — is one they see), then everyone else in registration order.
 pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
-    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| {
-        kernel.resolve_target(id.as_str())
-            .is_some_and(|a| a.handler_module.as_deref().is_some_and(|m| TAPS_FIRST.contains(&m)))
-    });
+    let parts = parts_of(kernel);
+    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| parts.contains(&id.0));
     first.extend(rest);
     first
 }
@@ -339,14 +348,14 @@ pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
 /// goes on.
 async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u16>, web_bind: Option<&str>) -> Vec<String> {
     let mut notes = Vec::new();
-    // the `web` hosts, by handler: read off the tree (no call)
-    let web: Vec<String> = agents_of(kernel, &[fantastic_web::HANDLER_MODULE]);
+    // the web host the root names (`web_id`)
+    let web = web_id(kernel);
     for id in boot_order(kernel) {
         if done.contains(&id.0) {
             continue;
         }
         let declares_boot = kernel.advertises(&id, "boot").await;
-        if web.contains(&id.0) {
+        if web.as_deref() == Some(id.as_str()) {
             // No `--port` and none recorded (a `web` seeded without one): a free port is
             // picked once and recorded, as the first `canvas` does; later runs reuse it.
             let recorded = kernel.resolve_target(id.as_str())
@@ -509,18 +518,6 @@ impl Host {
             .root()
             .and_then(|r| r.record().meta.get("memory_store_id")?.as_str().map(str::to_string))
             .ok_or_else(|| "the root names no `memory_store_id`".to_string())
-    }
-
-    /// THE AI STORE — the one shared persistent store every AI agent this shell
-    /// creates keeps its conversation in (and the kept dialogs): `memory`, the
-    /// blueprint's sqlite store. Rows are keyed `<guid>|<agent>`, so agents
-    /// never mix.
-    pub fn ai_store(&self) -> Result<String, String> {
-        if self.kernel.exists(AI_STORE) {
-            Ok(AI_STORE.to_string())
-        } else {
-            Err(format!("the AI store `{AI_STORE}` is not in the tree"))
-        }
     }
 
     /// The AI agents in the tree: the agents of the five backends and `ai_chat.tools`, and
@@ -751,7 +748,7 @@ pub async fn boot_all(
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
     let host = Arc::new(Host::boot(paths, extras, web_port, web_bind).await.map_err(|e| format!("{e}"))?);
-    let has_web = !agents_of(&host.kernel, &[fantastic_web::HANDLER_MODULE]).is_empty();
+    let has_web = web_id(&host.kernel).is_some();
     if asked && !canvas && !has_web {
         stop(&host.kernel).await;
         return Err("--port/--host: the folder has no `web` record to set them on".into());
@@ -816,17 +813,38 @@ mod tests {
             ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
             ("user", "user.tools", Some("kernel_state")),
         ] {
+            // the sidebar names its parts; nothing is picked by its handler
+            let meta = if id == "sidebar" { serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))]) } else { Default::default() };
             fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
                 AgentId::from(id),
                 Some(hm.to_string()),
                 parent.map(AgentId::from),
-                Default::default(),
+                meta,
                 std::path::PathBuf::new(),
                 false,
             ));
         }
         let order: Vec<String> = boot_order(&kernel).into_iter().map(|a| a.0).collect();
         assert_eq!(order, ["kernels", "agents", "kernel_state", "canvas_root", "c1", "sidebar", "user"]);
+    }
+
+    /// The web host is the one the root names, and only while it is in the tree.
+    #[test]
+    fn the_web_host_is_the_one_the_root_names() {
+        let kernel = Kernel::new();
+        let root_with = |meta: serde_json::Map<String, Value>| {
+            fantastic_kernel::Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".into()), None, meta, std::path::PathBuf::new(), false)
+        };
+        let root = root_with(serde_json::Map::from_iter([("web_id".to_string(), json!("front"))]));
+        fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
+        kernel.set_root(root);
+        assert_eq!(web_id(&kernel), None, "named but not in the tree");
+        for (id, hm) in [("front", "web.tools"), ("web", "web.tools")] {
+            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
+                AgentId::from(id), Some(hm.to_string()), Some(AgentId::from("kernel_state")), Default::default(), std::path::PathBuf::new(), false,
+            ));
+        }
+        assert_eq!(web_id(&kernel).as_deref(), Some("front"), "the named one, not any web host");
     }
 
     #[test]
@@ -1055,6 +1073,9 @@ mod tests {
         )
         .await;
         assert_eq!(made["id"], id, "{made}");
+        // the root names it: the shell's one web host
+        let named = send(k, "kernel", json!({"type": "update_agent", "id": root, "web_id": id})).await;
+        assert!(named.get("error").is_none(), "{named}");
         // create_agent boots it; stop it, so a boot is what brings it back (as after a rehydrate)
         send(k, id, json!({"type": "stop"})).await;
     }
