@@ -1232,8 +1232,8 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 // ── read loop ───────────────────────────────────────────────────────
 
 /// Serve ONE inbound `call` frame — `{type:'call', id, target, payload}` — and
-/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG `leg`: this runs in
-/// a task the leg's own read loop spawned, so the gate judges the leg.
+/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG: this runs in a task
+/// the leg's own read loop spawned, so the kernel's `can` check judges the leg.
 ///
 /// NOTHING WAITS (#795): the local call goes out through [`Kernel::call`] and its
 /// settle — a message to the leg — ships the reply frame. `open` holds the frame
@@ -1249,7 +1249,6 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 /// locks first): a watcher never sees a call's reply overtake the events the
 /// call produced.
 async fn serve_inbound_call(
-    leg: AgentId,
     state: Arc<BridgeState>,
     kernel: Arc<Kernel>,
     frame: Value,
@@ -1596,7 +1595,6 @@ async fn read_loop(
                 let call_kernel = Arc::clone(&kernel);
                 calls.retain(|h| !h.is_finished());
                 calls.push(fantastic_kernel::spawn_inherit(serve_inbound_call(
-                    agent_id.clone(),
                     call_state,
                     call_kernel,
                     frame,
