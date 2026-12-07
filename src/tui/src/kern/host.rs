@@ -1433,7 +1433,7 @@ mod tests {
             "kernel",
             json!({"type": "create_agent", "parent_id": root_b, "id": b_id,
                    "handler_module": "ws_bridge.tools", "transport": "memory", "peer_id": "A",
-                   "ingress_rule": "allow_all_ingress", "can": {"far": {"call": ["*"]}}}),
+                   "can": {"far": {"call": ["*"]}}}),
         )
         .await;
         assert_eq!(made["id"], json!(b_id), "{made}");

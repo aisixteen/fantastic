@@ -19,8 +19,7 @@
 //! closed), and the host's watches of that guid are asked for again on the new
 //! one. A page is no kernel: a `hello` without `leg` is refused.
 
-use super::{error_frame, gate_leg, Envelope, send_envelope, Out, INBOUND_PAYLOAD_KEY};
-use fantastic_io_bridge::authorizer::Decision;
+use super::{error_frame, send_envelope, Out, INBOUND_PAYLOAD_KEY};
 use fantastic_kernel::refusal::{bad, refusal, TRANSPORT_ERROR};
 use fantastic_kernel::{AgentId, Kernel, PeerAnswer, PeerRoute};
 use serde_json::{json, Value};
@@ -210,9 +209,8 @@ impl PeerLink {
 
     /// `hello {guid, leg}` — make this connection the dialing kernel's address.
     /// Python `_on_hello`: the guid and the `leg` are checked first (a malformed
-    /// one, or a missing `leg` — a page is no kernel — is answered even on a
-    /// sealed leg), then the leg's gate (a sealed leg carries no peer, and says
-    /// nothing — the calls it refuses teach), then the pin. The hello REPLACES
+    /// one, or a missing `leg` — a page is no kernel — is answered), then the
+    /// pin. The hello REPLACES
     /// the guid's older leg connection, and the host's watches of that guid are
     /// asked for again on this one.
     pub(super) async fn hello(
@@ -221,7 +219,6 @@ impl PeerLink {
         leg: &AgentId,
         out: &tokio::sync::mpsc::UnboundedSender<Out>,
         frame: &Value,
-        env: &Envelope,
         fid: &Value,
     ) {
         let guid = frame
@@ -249,9 +246,6 @@ impl PeerLink {
                 return;
             }
         };
-        if !matches!(gate_leg(kernel, leg, "hello", env), Decision::Allow) {
-            return;
-        }
         if let Some((pinned, _)) = &self.pinned {
             if pinned != guid {
                 let r = bad(

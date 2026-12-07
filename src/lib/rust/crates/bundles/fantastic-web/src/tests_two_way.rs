@@ -1,7 +1,7 @@
 //! THE TWO-WAY KERNEL BRIDGE (issue #476): kernel A's `ws_bridge` dials kernel
 //! B's `web_ws` and says `hello {guid, leg}`; from then on B calls A's agents as
-//! `<A guid>|<agent>` and watches them, gated by A's leg (its `ingress_rule`, then
-//! its own `can` lines on A's agents). The twin of python
+//! `<A guid>|<agent>` and watches them, gated by A's leg (its own
+//! `can` lines on A's agents). The twin of python
 //! `web_ws/tests/test_two_way.py`.
 //!
 //! Every case runs on BOTH transports: `memory` (A's leg on an in-process half
@@ -345,9 +345,8 @@ struct Pair {
 }
 
 /// Stage B (a web with an open `web_ws` leg) and A (`probe`, the scripted AI
-/// `ai`, a credential store `creds`, and the leg). `open` opens the leg's ingress;
-/// `granted` gives the leg its own line on every agent above.
-async fn pair(wire: Wire, open: bool, granted: bool) -> Pair {
+/// `ai`, a credential store `creds`, and the leg). `granted` gives the leg its own line on every agent above.
+async fn pair(wire: Wire, granted: bool) -> Pair {
     let held = Arc::new(tokio::sync::Notify::new());
     let t = tag();
     let kb = kernel("B-g", &held).await;
@@ -356,8 +355,6 @@ async fn pair(wire: Wire, open: bool, granted: bool) -> Pair {
         &kb,
         &b_web,
         &[json!({"handler_module": "web_ws.tools", "id": b_ws,
-
-                 "ingress_rule": "allow_all_ingress",
                  "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
     )
     .await;
@@ -397,9 +394,6 @@ async fn pair(wire: Wire, open: bool, granted: bool) -> Pair {
             rec["host"] = json!("[::1]");
             rec["port"] = json!(port);
         }
-    }
-    if open {
-        rec["ingress_rule"] = json!("allow_all_ingress");
     }
     if granted {
         rec["can"] = json!({
@@ -492,13 +486,6 @@ impl Pair {
     /// B calls `agent` on A, as B's operator.
     async fn call(&self, agent: &str, payload: Value) -> Outcome {
         op(&self.kb, self.remote(agent).as_str(), payload).await
-    }
-
-    /// Patch one of the leg's own fields (never `can`: lines go through [`Self::line`]).
-    fn patch_leg(&self, key: &str, value: Value) {
-        let mut m = Map::new();
-        m.insert(key.to_string(), value);
-        fantastic_kernel::test_support::update(&self.ka, &AgentId::from(self.leg.as_str()), m);
     }
 
     /// The leg's own line on A's agent `agent`, set to `level`.
@@ -645,7 +632,7 @@ async fn next_of(ws: &mut TestWs, ftype: &str) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hello_makes_a_kernel_leg_and_a_plain_client_stays_a_client() {
     for wire in WIRES {
-        let p = pair(wire, true, true).await;
+        let p = pair(wire, true).await;
         assert_eq!(
             p.kb.peer_rows(),
             json!([{"guid": A, "via": p.b_ws}]),
@@ -675,19 +662,11 @@ async fn hello_makes_a_kernel_leg_and_a_plain_client_stays_a_client() {
 // ─── calls B → A, gated as A's leg ───────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_call_from_b_is_gated_by_the_legs_seal_and_lines() {
+async fn a_call_from_b_is_gated_by_the_legs_lines() {
     for wire in WIRES {
-        let p = pair(wire, false, false).await;
+        let p = pair(wire, false).await;
         let echo = json!({"type": "echo", "text": "x"});
-        // sealed by default: the seal's denial
-        let sealed = p.call("probe", echo.clone()).await.result;
-        assert_eq!(
-            sealed,
-            json!({"error": "edge sealed by policy", "reason": "unauthorized"}),
-            "{wire:?}: {sealed}"
-        );
-        // opened, but no line: the leg may not call the probe (the unknown answer)
-        p.patch_leg("ingress_rule", json!("allow_all_ingress"));
+        // no line: the leg may not call the probe (the unknown answer)
         let ungranted = p.call("probe", echo.clone()).await.result;
         assert_eq!(
             ungranted["reason"],
@@ -696,16 +675,8 @@ async fn a_call_from_b_is_gated_by_the_legs_seal_and_lines() {
         );
         // the leg's own line: it runs
         p.line("probe", json!({"call": ["*"]}));
-        let ok = p.call("probe", echo.clone()).await.result;
+        let ok = p.call("probe", echo).await.result;
         assert_eq!(ok, json!({"echo": "x"}), "{wire:?}");
-        // sealed again: refused again, live
-        p.patch_leg("ingress_rule", json!("deny_ingress"));
-        let resealed = p.call("probe", echo).await.result;
-        assert_eq!(
-            resealed["reason"],
-            json!("unauthorized"),
-            "{wire:?}: {resealed}"
-        );
         p.stop().await;
     }
 }
@@ -715,7 +686,7 @@ async fn a_call_from_b_is_gated_by_the_legs_seal_and_lines() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn b_watches_an_ai_on_a_and_gets_its_stream_until_unwatch_or_drop() {
     for wire in WIRES {
-        let p = pair(wire, true, true).await;
+        let p = pair(wire, true).await;
         let target = p.remote("ai");
         let w = AgentId::from("watcher");
         let mut rx = p.kb.ensure_inbox(&w);
@@ -768,7 +739,7 @@ async fn b_watches_an_ai_on_a_and_gets_its_stream_until_unwatch_or_drop() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_watch_from_b_is_gated_by_the_legs_watch_line() {
     for wire in WIRES {
-        let p = pair(wire, true, false).await;
+        let p = pair(wire, false).await;
         let target = p.remote("ai");
         let w = AgentId::from("watcher");
         let mut rx = p.kb.ensure_inbox(&w);
@@ -829,7 +800,7 @@ async fn everything_kept(k: &Arc<Kernel>, events: &Mutex<Vec<Value>>) -> String 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_reply_secret_from_a_is_secret_in_bs_records() {
     for wire in WIRES {
-        let p = pair(wire, true, true).await;
+        let p = pair(wire, true).await;
         let set = op(
             &p.ka,
             &p.n("creds"),
@@ -871,7 +842,7 @@ async fn a_reply_secret_from_a_is_secret_in_bs_records() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dropped_link_fails_calls_fast_and_a_redial_resumes_the_watch() {
     for wire in WIRES {
-        let p = pair(wire, true, true).await;
+        let p = pair(wire, true).await;
         let target = p.remote("ai");
         let w = AgentId::from("watcher");
         let mut rx = p.kb.ensure_inbox(&w);
@@ -932,7 +903,7 @@ async fn a_dropped_link_fails_calls_fast_and_a_redial_resumes_the_watch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_second_hello_for_the_guid_replaces_the_first_connection() {
     for wire in WIRES {
-        let p = pair(wire, true, true).await;
+        let p = pair(wire, true).await;
         if let Link::Ws(t) = &p.link {
             t.set_up(false); // the leg's own redial would replace `newer` in pass
         }

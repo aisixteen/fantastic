@@ -139,7 +139,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let mut proc = start(rig, &example, &argv, &cwd, &rig.art.join("embedder.log"))?;
     let res: Result<()> = async {
         let want: Vec<&str> = STOCK.iter().copied().chain([EXTRA]).collect();
-        let up = until(&state, || has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("mcp.yaml").is_file(), 60.0, &mut proc).await;
+        let up = until(&state, || has_all(&state, &want) && state.join("lock.yaml").is_file() && state.join("cli").join("mcp.sock").exists(), 60.0, &mut proc).await;
         r.set("c1 the stock tree and the embedder's record are in the state folder; the kernel runs on it", up);
         let mut listed: Vec<String> = Vec::new();
         if up {

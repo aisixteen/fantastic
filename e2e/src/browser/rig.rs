@@ -488,8 +488,8 @@ impl Rig {
         self.port = url.split_once("://").map_or("", |(_, r)| r).split('/').next().unwrap_or("").rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(self.port); // what the host really serves on
         self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
-        let mcp = self.proj.join(".fantastic").join("cli").join("mcp.yaml");
-        // the MCP channel is a file the host writes once it listens: its creation is the event
+        let mcp = self.proj.join(".fantastic").join("cli").join("mcp.sock");
+        // the MCP channel is a socket file the host binds once it listens: its creation is the event
         let fantastic_dir = self.proj.join(".fantastic");
         let opened = tokio::select! {
             ok = crate::fswatch::until(&fantastic_dir, || mcp.exists(), 120.0) => ok,
@@ -620,7 +620,7 @@ impl Rig {
     }
 
     // ── the operator: the shell's own channel (`fantastic send`) ─────────────
-    /// ONE operator call (the `send` tool on `.fantastic/cli/mcp.yaml`): the settled
+    /// ONE operator call (the `send` tool on `.fantastic/cli/mcp.sock`): the settled
     /// result, or `{error}`.
     pub async fn op(&self, target: &str, payload: Value) -> Value {
         crate::mcp::session::result_of(&self.state(), target, payload, OP_SECS).await

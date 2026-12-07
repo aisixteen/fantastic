@@ -81,8 +81,7 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
         json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web_id,
                "port": port}),
         // the catch-all leg sorts (and mounts) FIRST
-        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws",
-               "ingress_rule": "allow_all_ingress"}),
+        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws"}),
         json!({"parent_id": web_id, "handler_module": "literal_leg.tools", "id": "z_literal"}),
     ] {
         let mut p = json!({"type": "create_agent"});
@@ -184,10 +183,8 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
     for rec in [
         json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web_id,
                "port": port}),
-        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws",
-               "ingress_rule": "allow_all_ingress"}),
-        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "route": "/z_page_ws/ws", "id": "z_page_ws",
-               "ingress_rule": "allow_all_ingress"}),
+        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws"}),
+        json!({"parent_id": web_id, "handler_module": "web_ws.tools", "route": "/z_page_ws/ws", "id": "z_page_ws"}),
     ] {
         let mut p = json!({"type": "create_agent"});
         for (k, v) in rec.as_object().unwrap() {

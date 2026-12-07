@@ -1,6 +1,7 @@
 //! THE SHELL'S CALL INTO A RUNNING KERNEL, test side (#795): one MCP session on the
-//! kernel's channel (`<state>/cli/mcp.yaml`: a loopback port and the token a
-//! connection opens with), spoken the way `fantastic send` speaks it.
+//! kernel's channel (the user-only socket `<state>/cli/mcp.sock`; on Windows the
+//! user-only pipe the host names after its `cli` folder), spoken the way
+//! `fantastic send` speaks it.
 //!
 //! EVERYTHING ASYNC: the `send` tool answers only the ACK (`{pid, status: accepted}`).
 //! The result comes later as the session's notification `notifications/settle`, params
@@ -15,14 +16,36 @@
 use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::client::SETTLE;
 
+/// A channel connection: bytes both ways.
+trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
+
+/// The kernel's MCP channel in `cli` (the host's `local::address`).
+#[cfg(unix)]
+async fn connect(cli: &Path) -> std::io::Result<Box<dyn Duplex>> {
+    Ok(Box::new(tokio::net::UnixStream::connect(cli.join("mcp.sock")).await?))
+}
+
+/// The kernel's MCP channel in `cli` (the host's `local::address`: the pipe named
+/// after the FNV-1a hash of the lowercased `cli` path).
+#[cfg(windows)]
+async fn connect(cli: &Path) -> std::io::Result<Box<dyn Duplex>> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in cli.to_string_lossy().to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let name = format!(r"\\.\pipe\fantastic-{h:016x}-mcp.sock");
+    Ok(Box::new(tokio::net::windows::named_pipe::ClientOptions::new().open(name)?))
+}
+
 /// One MCP client session; the deadline bounds every read (a hang guard, it fails).
 pub struct Session {
-    sock: TcpStream,
+    sock: Box<dyn Duplex>,
     buf: Vec<u8>,
     deadline: Instant,
     next_id: u64,
@@ -34,16 +57,12 @@ impl Session {
     /// Open the session on the state folder's channel and `initialize` it.
     ///
     /// # Errors
-    /// An unreadable channel file, a refused connection, or a write that fails.
+    /// A refused connection, or a write that fails.
     pub async fn open(state: &Path, timeout: f64) -> crate::Result<Self> {
-        let ep = super::disk::read_yaml(&state.join("cli").join("mcp.yaml"))?;
-        let port = ep["port"].as_u64().ok_or("mcp.yaml has no port")?;
-        let token = ep["token"].as_str().map_or_else(|| ep["token"].to_string(), str::to_string);
         let bound = Duration::from_secs_f64(timeout);
-        let mut sock = tokio::time::timeout(bound, TcpStream::connect(("127.0.0.1", u16::try_from(port)?)))
+        let sock = tokio::time::timeout(bound, connect(&state.join("cli")))
             .await
             .map_err(|_| "connecting to the kernel's channel timed out")??;
-        sock.write_all(token.as_bytes()).await?;
         let mut s = Self { sock, buf: Vec::new(), deadline: Instant::now() + bound, next_id: 2, early: Vec::new() };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                         "params": {"protocolVersion": "2025-11-25", "capabilities": {},
@@ -165,22 +184,17 @@ pub async fn result_of(state: &Path, target: &str, payload: Value, timeout: f64)
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, BufReader};
-    use tokio::net::TcpListener;
 
-    /// A fake kernel channel: reads the token, answers `tools/call` with an ack and,
-    /// BEFORE the ack, a settle for another call (read early), then the settle.
+    /// A fake kernel channel: answers `tools/call` with an ack and, BEFORE the ack,
+    /// a settle for another call (read early), then the settle.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_call_is_an_ack_then_a_settle() {
         let dir = crate::oslayer::mkdtemp("e2e-unit-session-").unwrap();
         std::fs::create_dir_all(dir.join("cli")).unwrap();
-        let lis = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = lis.local_addr().unwrap().port();
-        std::fs::write(dir.join("cli/mcp.yaml"), format!("port: {port}\ntoken: tok-1\n")).unwrap();
+        let lis = tokio::net::UnixListener::bind(dir.join("cli/mcp.sock")).unwrap();
         let srv = tokio::spawn(async move {
-            let (mut s, _) = lis.accept().await.unwrap();
-            let mut tok = [0u8; 5];
-            s.read_exact(&mut tok).await.unwrap();
-            assert_eq!(&tok, b"tok-1");
+            let (s, _) = lis.accept().await.unwrap();
             let mut lines = BufReader::new(s).lines();
             while let Some(line) = lines.next_line().await.unwrap() {
                 let m: Value = serde_json::from_str(&line).unwrap();

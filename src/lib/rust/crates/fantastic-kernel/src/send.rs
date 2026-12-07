@@ -1937,9 +1937,6 @@ impl Kernel {
     /// [`Self::state_watch_snapshot`]). An OPERATOR tap (no sender inside an
     /// origin scope) is the origin root of trust and stays ungated, as with send
     /// and watch; with no origin scope at all it is refused.
-    ///
-    /// An ingress rule answers "may this client reach this leg"; it says nothing
-    /// about what the client may then READ.
     pub fn authorize_state_watch(&self, watcher: &AgentId, node: &AgentId) -> Option<Value> {
         if origin_scope().is_none() {
             return Some(crate::refusal::unknown_agent(node.as_str()));

@@ -8,7 +8,7 @@
 //! `src/target/debug/fantastic` used.
 //!
 //! * [`client`] — the stdio client (2025-11-25), every read bounded;
-//! * [`session`] — a session on a RUNNING kernel's channel (`<state>/cli/mcp.yaml`);
+//! * [`session`] — a session on a RUNNING kernel's channel (`<state>/cli/mcp.sock`);
 //! * [`disk`] — the memory store, records and owner-only dirs the scripted runners read.
 
 pub mod client;
@@ -493,7 +493,7 @@ async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> cr
                 .kill_on_drop(true);
             oslayer::group_tokio(&mut cmd);
             let mut h = cmd.spawn()?;
-            let sock = state_of(run, cwd).join("cli").join("mcp.yaml");
+            let sock = state_of(run, cwd).join("cli").join("mcp.sock");
             wait_for(&sock, &mut h).await;
             if !sock.exists() {
                 let rel = sock.strip_prefix(cwd).unwrap_or(&sock).display().to_string();

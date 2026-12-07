@@ -193,7 +193,6 @@ agents:
           # renderer's `agent.on` are the agent's emits.
           - id: canvas_ws
             handler_module: web_ws.tools
-            ingress_rule: allow_all_ingress
             can:
               canvas_root: {call: [web_call, reflect, watch]}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)

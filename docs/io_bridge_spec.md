@@ -1,5 +1,9 @@
 # io_bridge — Sealed Edges & the Channel Model (current state)
 
+> **Superseded (#917):** the ingress/egress/password rules, `token_env` and the
+> `auth_token` envelope field described below are deleted. A wire leg's inbound
+> call is the leg's own, fenced by its `can` lines alone. Kept for the record.
+
 Branch `kernel_auth` · greenfield (no back-compat, single author).
 
 This is the **state-of-the-IO-layer** doc: what shipped in the io_bridge collapse,

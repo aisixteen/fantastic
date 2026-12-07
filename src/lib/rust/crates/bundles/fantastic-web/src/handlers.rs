@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock as AsyncRwLock;
 
-/// Header carrying a caller-chosen execution id on a REST POST. Mirrors
-/// `X-Fantastic-Auth`: dispatch metadata rides the carrier, never the body.
+/// Header carrying a caller-chosen execution id on a REST POST: dispatch
+/// metadata rides the carrier, never the body.
 const EXEC_ID_HEADER: &str = "x-fantastic-execution-id";
 /// `secret` marks — comma-separated paths into the body, shown as `[secret]`.
 const SECRET_HEADER: &str = "x-fantastic-secret";
@@ -28,9 +28,6 @@ const SECRET_HEADER: &str = "x-fantastic-secret";
 /// rest of the envelope is JSON on `X-Fantastic-Payload`, and the one
 /// bytes-valued field is named by `X-Fantastic-Bytes-Field` (default `bytes`).
 const OCTET_CT: &str = "application/octet-stream";
-/// The INGRESS credential on the http modality — the http envelope is the
-/// request HEADER, so the dispatched payload never carries the token.
-const AUTH_HEADER: &str = "x-fantastic-auth";
 const PAYLOAD_HEADER: &str = "x-fantastic-payload";
 /// Header naming the one bytes-valued field on an octet request/reply.
 const BYTES_FIELD_HEADER: &str = "x-fantastic-bytes-field";
@@ -145,12 +142,12 @@ async fn run(
         }
         Handler::RestReflectRoot(owner) => {
             let q = query.to_string();
-            rest_reflect(state, owner, "kernel".to_string(), q, req.headers().clone()).await
+            rest_reflect(state, owner, "kernel".to_string(), q).await
         }
         Handler::RestReflectTarget(owner) => {
             let target = caps.first().cloned().unwrap_or_default();
             let q = query.to_string();
-            rest_reflect(state, owner, target, q, req.headers().clone()).await
+            rest_reflect(state, owner, target, q).await
         }
         Handler::Ws(leg) => ws_upgrade(state, leg, caps, req).await,
     }
@@ -338,14 +335,10 @@ fn too_large() -> Response {
     )
 }
 
-/// GATE FIRST, THEN THE BODY. A POST is judged by the
-/// leg's ingress rule on what the request says up front — its target and its
-/// `X-Fantastic-Auth` credential — and only an admitted request's body is read,
-/// at most [`MAX_BODY`] bytes (io_bridge's `MAX_FRAME`); a larger body is refused
-/// 413, loud, with nothing past the bound read (a declared `Content-Length` over
-/// it is refused unread). Reading and parsing the whole body before the gate
-/// would let a client the leg is about to refuse make the kernel buffer any
-/// amount of data. Python `_rest_call`.
+/// THE BODY, BOUNDED. At most [`MAX_BODY`] bytes are read (io_bridge's
+/// `MAX_FRAME`); a larger body is refused 413, loud, with nothing past the bound
+/// read (a declared `Content-Length` over it is refused unread). The call is then
+/// sent as the leg, and the leg's `can` lines judge it. Python `_rest_call`.
 async fn rest_post(
     state: AppState,
     owner: AgentId,
@@ -361,12 +354,6 @@ async fn rest_post(
         .filter(|v| !v.is_empty())
         .map(|v| v.split(',').map(|m| m.trim().to_string()).collect());
     let content_type = header_str(header::CONTENT_TYPE.as_str()).unwrap_or_default();
-    let auth_token = header_str(AUTH_HEADER);
-    // THE GATE FIRST, on what the request says before its body: the target and
-    // the `X-Fantastic-Auth` credential. A refused client's body is never read.
-    if let Some(denial) = rest_gate(&state, &owner, &target_id, "", auth_token.as_deref()) {
-        return denial;
-    }
     // python `declared.isdigit()` — a Content-Length that is not plain digits
     // declares nothing
     let declared = header_str(header::CONTENT_LENGTH.as_str())
@@ -538,15 +525,8 @@ async fn rest_reflect(
     owner: AgentId,
     target_id: String,
     query: String,
-    headers: HeaderMap,
 ) -> Response {
     let payload = routes::reflect_payload(&query);
-    let token = headers
-        .get(AUTH_HEADER)
-        .map(|v| routes::latin1(v.as_bytes()));
-    if let Some(denial) = rest_gate(&state, &owner, &target_id, "reflect", token.as_deref()) {
-        return denial;
-    }
     let target = AgentId::from(target_id.as_str());
     // A BROWSER'S GET, like the file proxy's chunk (`read_chunk`): the hand-in acks,
     // and its settle is the HTTP response the browser reads — the one HTTP boundary
@@ -667,7 +647,7 @@ fn decode_utf32(b: &[u8], big_endian: bool) -> Option<String> {
 // ─── shared REST pieces ─────────────────────────────────────────────
 
 /// A dispatched reply is 200 even when it carries `{error}` (python parity);
-/// only the INGRESS gate and a malformed request are 4xx, and a `None` reply
+/// only a malformed or oversized request is 4xx, and a `None` reply
 /// is `204`.
 pub(crate) fn json_reply(reply: Value) -> Response {
     if reply.is_null() {
@@ -688,43 +668,6 @@ fn json_error(status: StatusCode, message: &str) -> Response {
         Some("application/json"),
         json!({"error": message}).to_string().into_bytes(),
     )
-}
-
-/// The INGRESS gate on a REST leg — python parity (`web_rest/tools.py::_gate`).
-/// A leg carrying NO `ingress_rule` is SEALED, like every other io leg, and the
-/// denial names the true cause instead of an egress refusal.
-fn rest_gate(
-    state: &AppState,
-    owner: &AgentId,
-    target: &str,
-    verb: &str,
-    token: Option<&str>,
-) -> Option<Response> {
-    use fantastic_io_bridge::authorizer::{ingress, Action, Decision, Rules};
-
-    let rules = match state.kernel.resolve_target(owner.as_str()) {
-        Some(a) => Rules::of(&a.record().meta).unwrap_or_default(),
-        // No record for the mounting leg ⇒ nothing granted it anything. Sealed.
-        None => Rules::default(),
-    };
-    let decision = ingress::resolve(&rules).authorize(&Action {
-        kind: "call",
-        target,
-        verb,
-        token,
-    });
-    match decision {
-        Decision::Allow => None,
-        Decision::Deny(denial) => {
-            let body = denial.to_refusal();
-            Some(routes::respond(
-                StatusCode::FORBIDDEN,
-                &[],
-                Some("application/json"),
-                body.to_string().into_bytes(),
-            ))
-        }
-    }
 }
 
 // ─── the WS upgrade ─────────────────────────────────────────────────

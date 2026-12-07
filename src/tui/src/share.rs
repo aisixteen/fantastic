@@ -5,7 +5,7 @@
 //! focus, scroll, panels, the composer, the seen set — and every frame it
 //! renders goes to every attached View. A second `fantastic` in the directory
 //! is a THIN CLIENT: it keeps no state, sends its keys and its size up
-//! the loopback channel named in `<state>/cli/tui.yaml` (`local`), and paints the frames that come down. Connecting
+//! the user-only channel `<state>/cli/tui.sock` (`local`), and paints the frames that come down. Connecting
 //! restores the exact picture; all attached terminals move in lockstep.
 //!
 //! VIEWS: every View gets the frame laid out for IT (`vm::Frames`, keyed by
@@ -116,7 +116,7 @@ fn greeting(has_view: bool, pid: u32) -> Vec<Down> {
 }
 
 /// Serve the shared view's channel into `cli`. The caller holds the state folder's
-/// lock, so an endpoint file already there is stale (`local::bind` replaces it).
+/// lock, so a socket file already there is stale (`local::bind` replaces it).
 pub fn listen(
     input: mpsc::Sender<VmIn>,
     frames: watch::Receiver<Option<Arc<Frames>>>,
@@ -124,7 +124,7 @@ pub fn listen(
     cli: &std::path::Path,
 ) -> Result<Arc<Share>, String> {
     let l = crate::local::bind(cli, crate::local::TUI)
-        .map_err(|e| format!("could not open the TUI channel `{}`: {e}", cli.join(crate::local::TUI).display()))?;
+        .map_err(|e| format!("could not open the TUI channel `{}`: {e}", crate::local::address(cli, crate::local::TUI).display()))?;
     let share = Arc::new(Share::default());
     let s = Arc::clone(&share);
     tokio::spawn(async move {
@@ -138,14 +138,14 @@ pub fn listen(
     Ok(share)
 }
 
-/// Remove the endpoint file, after the ViewModel has stopped.
+/// Remove the channel's socket file, after the ViewModel has stopped.
 pub fn close(cli: &std::path::Path) {
     crate::local::close(cli, crate::local::TUI);
 }
 
 async fn serve(
     id: ViewId,
-    stream: tokio::net::TcpStream,
+    stream: crate::local::Stream,
     input: mpsc::Sender<VmIn>,
     mut frames: watch::Receiver<Option<Arc<Frames>>>,
     mut bye: oneshot::Receiver<String>,
@@ -222,7 +222,7 @@ pub async fn attach(paths: &Paths, pid: u32) -> Result<()> {
     let stream = crate::local::connect(&paths.cli, crate::local::TUI).await.with_context(|| {
         format!(
             "a kernel (pid {pid}) runs on this state folder, but its terminal UI channel `{}` does not answer (is it `fantastic mcp`?)",
-            paths.cli.join(crate::local::TUI).display()
+            crate::local::address(&paths.cli, crate::local::TUI).display()
         )
     })?;
     let (mut r, mut w) = stream.into_split();
