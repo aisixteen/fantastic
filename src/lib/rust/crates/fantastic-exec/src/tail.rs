@@ -3,7 +3,6 @@
 //! reads the live line ring: the last lines, or the lines matching a regex, each
 //! `{n, stream, line}` (a `grep` hit: `{line, stream, text}`, the matched text and
 //! its line number). A PTY job's one stream is its ring, split into lines.
-//! Python `exec_bridge.tools._tail` / `_grep`.
 
 use crate::jobs::{self, Job};
 use crate::{JobRef, Stream};
@@ -17,7 +16,7 @@ use serde_json::{json, Value};
 pub const LINE_RING: usize = 256 * 1024;
 
 /// Append one printed line to a pipe job's ring, dropping the oldest past
-/// [`LINE_RING`]. Python `_line_ring_add`.
+/// [`LINE_RING`].
 pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
     job.line_ring
         .push_back((n, stream.to_string(), line.to_string()));
@@ -32,7 +31,7 @@ pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
 }
 
 /// The output a job has printed so far, oldest first, and how many earlier lines
-/// the ring already dropped. Python `_job_lines`.
+/// the ring already dropped.
 fn job_lines(job: &Job, stream: &str) -> (Vec<(u64, String, String)>, u64) {
     if let Some(pty) = &job.pty {
         let text = pty.ring_text();

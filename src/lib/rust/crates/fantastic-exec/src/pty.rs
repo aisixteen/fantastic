@@ -1,6 +1,6 @@
 //! PTY jobs — a terminal is a JOB of exec_bridge (terminal_backend merged in).
 //!
-//! Mirror of python `exec_bridge.tools`'s PTY section. `start pty={cols,rows}`
+//! `start pty={cols,rows}`
 //! spawns through the same gate and the same spawner ([`crate::spawn::spawn_pty`]);
 //! the job streams `output` events and is driven with `write` / `resize` / `ack` /
 //! `output` / `paste_image`. terminal_backend's robustness, ported onto the job
@@ -22,7 +22,7 @@ use crate::jobs;
 use crate::sys;
 use crate::{JobRef, Mime};
 
-/// The scrollback ring a re-attaching client replays (python `PTY_RING`).
+/// The scrollback ring a re-attaching client replays.
 pub const PTY_RING: usize = 256 * 1024;
 /// Pause the reader past this many unacked chars (VSCode's constant).
 pub const HIGH_WATERMARK: usize = 100_000;
@@ -100,7 +100,7 @@ impl Pty {
     }
 }
 
-/// THE JOB'S TASK for a PTY job (python `_pty_pump`). It owns the reader — reading
+/// THE JOB'S TASK for a PTY job. It owns the reader — reading
 /// HERE, never in a verb's dispatch, keeps every `output` emit in the job's own
 /// context — pauses it past the high-water mark until an `ack` wakes it, and ends
 /// at EOF with `job_done`.
@@ -218,8 +218,7 @@ async fn write_all(pty: &Pty, data: &[u8]) -> std::io::Result<usize> {
     Ok(written)
 }
 
-/// `(pty, None)` for a live PTY job this agent owns, or the refusal (python
-/// `_pty_job`).
+/// `(pty, None)` for a live PTY job this agent owns, or the refusal.
 fn pty_job(verb: &str, kernel: &Kernel, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value> {
     let table = jobs::jobs(kernel);
     let g = table.lock();
@@ -349,7 +348,7 @@ pub fn output_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, max_bytes: Op
     if let Some(mb) = max_bytes {
         let mb = usize::try_from(mb).unwrap_or(usize::MAX);
         if mb < text.len() {
-            // python slices the BYTES and decodes with errors="ignore": a char cut
+            // the BYTES are sliced and a char cut
             // at the front is dropped, never shown as litter.
             let mut start = text.len() - mb;
             while start < text.len() && !text.is_char_boundary(start) {
@@ -367,7 +366,7 @@ pub fn output_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, max_bytes: Op
 }
 
 /// `paste_image` on the TEXT channel: there are no bytes to paste — the job is
-/// checked first, as python's handler does, then `data` refuses.
+/// checked first, then `data` refuses.
 pub fn paste_image_text(kernel: &Kernel, owner: &AgentId, job_id: i64) -> Value {
     match pty_job("paste_image", kernel, owner, &JobRef::of(job_id)) {
         Ok(_) => bad("paste_image", "data", "raw bytes"),

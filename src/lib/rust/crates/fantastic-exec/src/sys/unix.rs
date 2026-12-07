@@ -61,13 +61,13 @@ pub fn ctrl_stream(end: CtrlEnd) -> std::io::Result<CtrlStream> {
     CtrlStream::from_std(end)
 }
 
-// ── what every child's environment holds (python `OS_ENV`) ────────────
+// ── what every child's environment holds ────────────
 
 /// The variables the OS needs in every process it starts, passed down whatever
 /// the record's `inherit_env` says: none on unix.
 pub const OS_ENV: &[&str] = &[];
 
-// ── the child's own shell (python `SHELL_VAR` / `LOGIN_ARGS`) ─────────
+// ── the child's own shell ─────────
 
 /// The child env var that names its shell: the login shell the account runs.
 pub const SHELL_VAR: &str = "SHELL";
@@ -75,7 +75,7 @@ pub const SHELL_VAR: &str = "SHELL";
 /// What makes that shell a LOGIN shell — the tail `shell: "login"` permits.
 pub const LOGIN_ARGS: &[&str] = &["-l"];
 
-// ── the PATH grammar (python `proc.resolve`) ────────────────────────
+// ── the PATH grammar ────────────────────────
 
 /// The separator between `PATH` entries (`os.pathsep`).
 pub const PATH_LIST_SEP: char = ':';
@@ -109,7 +109,7 @@ pub fn is_executable(full: &Path) -> bool {
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), keeping the control socket end `ctrl` open at its own
 /// number, leading a new session. A pipe job's stdout/stderr are piped (stdin is
-/// the kernel's, as python's `create_subprocess_exec` leaves it); a PTY job's
+/// the kernel's); a PTY job's
 /// three are the slave, its controlling terminal.
 pub fn spawn(
     program: &Path,
@@ -179,7 +179,7 @@ fn child_setup(cmd: &mut tokio::process::Command, ctrl_fd: i32, is_pty: bool) {
 }
 
 /// Every pid the OS lists right now — `proc_listallpids` on macOS, `/proc` on
-/// Linux (python `proc._all_pids`). Picked by target, statically.
+/// Linux. Picked by target, statically.
 fn all_pids() -> Vec<i32> {
     #[cfg(target_os = "macos")]
     {
@@ -217,14 +217,13 @@ pub fn kill_session(leader: i32) -> bool {
     unsafe { libc::kill(leader, libc::SIGKILL) == 0 }
 }
 
-/// Interrupt a job: SIGINT to its own process (python
-/// `proc.send_signal(SIGINT)`) — a PTY job's too; its terminal is not involved.
+/// Interrupt a job: SIGINT to its own process — a PTY job's too; its terminal is not involved.
 /// Returns whether it was delivered.
 pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGINT).is_ok()
 }
 
-/// python's `Process.returncode`: the exit status, or `-N` when a signal killed it.
+/// The exit status, or `-N` when a signal killed it.
 pub fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
     s.code().or_else(|| s.signal().map(|n| -n))
@@ -235,7 +234,7 @@ pub const KILLED_EXIT_CODE: i32 = -libc::SIGKILL;
 
 /// Whether a failed [`spawn`] failed on its working directory rather than its
 /// program. `chdir` and `execve` both answer `ENOENT`, so the cwd is blamed only
-/// when it is in fact missing (CPython's `noexec:chdir` names it).
+/// when it is in fact missing.
 pub fn cwd_failed(e: &std::io::Error, cwd: &str) -> bool {
     e.kind() == std::io::ErrorKind::NotFound && !Path::new(cwd).is_dir()
 }
@@ -370,7 +369,7 @@ fn write_fd(fd: &OwnedFd, data: &[u8]) -> std::io::Result<usize> {
     }
 }
 
-/// python `tempfile.mkdtemp(prefix=…)` — a 0700 dir in the system temp dir.
+/// A 0700 dir in the system temp dir.
 pub fn mkdtemp(prefix: &str) -> std::io::Result<PathBuf> {
     let template = std::env::temp_dir().join(format!("{prefix}XXXXXXXX"));
     let mut bytes = template.to_string_lossy().into_owned().into_bytes();
@@ -384,7 +383,7 @@ pub fn mkdtemp(prefix: &str) -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(String::from_utf8_lossy(&bytes).to_string()))
 }
 
-// ── test fixtures (python's tests use the same shell scripts) ───────
+// ── test fixtures (shell scripts) ───────
 
 /// TEST ONLY: the members of `leader`'s job other than the leader — its SESSION.
 #[cfg(any(test, feature = "test-support"))]

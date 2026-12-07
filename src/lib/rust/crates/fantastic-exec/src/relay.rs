@@ -11,7 +11,7 @@
 //! the fd raw, never base64. A raw fd has no WS text/binary frame kind, hence the byte.
 //! A kind-B `send` carries its request body beside the payload (`Item::with_binary`); a
 //! kind-T one carries none. EVERY reply that holds bytes goes back kind B, whatever
-//! the send's kind — python's relay `encode_frame`s each reply dict, with no list of
+//! the send's kind — each reply that holds bytes is framed so, with no list of
 //! verbs, so a kind-T `read_stream` gets its chunk raw at `["data", "bytes"]`.
 //!
 //! | child → parent | parent → child |
@@ -96,7 +96,7 @@ async fn write_frame(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, kind: u8, rest
 
 /// Frame one JSON value onto the socket (kind `T`).
 async fn push(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, v: &Value) {
-    // python's `encode_frame` text half — `json.dumps(v, default=str)`, so the
+    // the text half of a frame, in the one JSON spelling the connector reads: the
     // separators and the `\uXXXX` escapes match byte for byte.
     let body = fantastic_io_bridge::codec::encode_frame(v).into_bytes();
     write_frame(wr, b'T', &body).await;
@@ -104,8 +104,8 @@ async fn push(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, v: &Value) {
 
 /// Frame an envelope + raw body onto the socket (kind `B`): `body.path` is the
 /// slot's steps from the envelope root, written as `_binary_path`, and the head
-/// holds `null` there in python's position (in place when the slot exists,
-/// appended when not — python's `encode_frame` nulls the bytes where they sat).
+/// holds `null` there in its position (in place when the slot exists,
+/// appended when not).
 async fn push_binary(
     wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>,
     mut envelope: Value,
@@ -122,14 +122,13 @@ async fn push_binary(
 
 /// Decode one child frame → `(envelope, raw body at its steps from the envelope
 /// root)`. Kind `T`: JSON, no body. Kind `B`: the io_bridge binary frame —
-/// python's `decode_frame`: `_binary_path` popped and the slot checked (the
+/// `_binary_path` is popped and the slot checked (the
 /// envelope keeps `null` there), the body beside it, since a `Value` cannot hold
 /// bytes; a frame that names no slot places no body. `None` for a malformed frame
-/// (a path that names no slot included — python's decode raises and the frame is
-/// skipped), a non-object envelope or an unknown kind.
+/// (a path that names no slot included — the frame is skipped), a non-object envelope or an unknown kind.
 fn unframe(body: &[u8]) -> Option<(Value, Option<Blob>)> {
     match body.first()? {
-        // STRICT: python `_unframe` → `strict_loads`.
+        // STRICT JSON.
         b'T' => fantastic_io_bridge::codec::loads_slice(&body[1..])
             .ok()
             .map(|v| (v, None)),
@@ -145,8 +144,8 @@ fn unframe(body: &[u8]) -> Option<(Value, Option<Blob>)> {
 }
 
 /// The body a frame carries INSIDE its `payload`, at its steps there — the
-/// payload python's `m.get("payload")` hands the kernel holds it; anywhere else
-/// it is not part of the payload.
+/// payload handed to the kernel holds it; anywhere else it is not part of the
+/// payload.
 fn payload_body(blob: Option<Blob>) -> Option<Blob> {
     blob?.under("payload")
 }
@@ -175,8 +174,7 @@ async fn push_item(
 /// accepts). A relay whose agent takes no mail is given one that answers `false`.
 pub type MailCheck = fn(&AgentId, &Value) -> bool;
 
-/// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain — python's
-/// `release`. The `inboxes` removal matters: a leaked row means `emit`'s
+/// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain. The `inboxes` removal matters: a leaked row means `emit`'s
 /// auto-vivify path keeps `try_send`ing into a channel nobody drains, forever.
 async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
     kernel.unwatch(src, &sub.proxy).await;
@@ -188,7 +186,7 @@ async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
 /// it. The job's own telemetry echoes back through the owner's watcher fanout, and
 /// the fanout mirrors every call made to the leg BEFORE any handler runs: only a
 /// call of a verb the program declared, which the agent's own entry accepts, is
-/// mail (python `_inbox_framer`). A call no `can` line permits never reaches the
+/// mail. A call no `can` line permits never reaches the
 /// fanout — the kernel refused it first.
 pub fn drain_verdict(p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
     is_mail(owner, p).then(|| json!({"op": "inbox", "payload": p}))
@@ -206,7 +204,7 @@ async fn push_reply(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, rid: Value, out
         None => push(wr, &env).await,
         Some(body) => {
             // A chunk rides raw at `["data", …its slot]` — `["data", "bytes"]` for a
-            // `read_stream` (python's reply dict holds it there natively).
+            // `read_stream` (a reply holds it there natively).
             let at = Blob::new(body.nested_in("data"), body.bytes);
             push_binary(wr, env, &at).await;
         }
@@ -287,7 +285,7 @@ pub async fn serve(
                     .filter(|v| !v.is_null())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                // RELAYED UNTOUCHED, as python's `_serve_ctrl` relays it: one
+                // RELAYED UNTOUCHED: one
                 // `kernel.send([{target, payload}])`, no tag added, nothing refused
                 // here — the kernel's gate is the only judge. This loop is a task
                 // the runner's own `start` spawned, so the send is THE RUNNER'S:
@@ -322,7 +320,7 @@ pub async fn serve(
                     .cloned()
                     .unwrap_or_else(|| json!({}));
                 // a payload holding bytes is emitted WHOLE: watchers get the body
-                // at its path, as python's `kernel.emit` hands them the dict
+                // at its path
                 let item = match payload_body(framed) {
                     Some(b) => fantastic_kernel::inbox::InboxItem::binary(payload, b),
                     None => fantastic_kernel::inbox::InboxItem::text(payload),

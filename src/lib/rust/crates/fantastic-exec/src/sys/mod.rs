@@ -12,15 +12,15 @@
 //!   and answers a [`Child`]: its pid, its pipes, `wait`/`try_wait`. A job is a
 //!   CONTAINER — everything it launches stays in it — and [`kill_session`] kills
 //!   the whole container by the job's pid; [`interrupt`] is the polite Ctrl-C.
-//!   [`exit_code`] is python's `returncode` of what `wait` answers
+//!   [`exit_code`] is the exit code of what `wait` answers
 //!   ([`KILLED_EXIT_CODE`] for a killed job), and [`cwd_failed`] tells a spawn
 //!   that failed on its directory from one that failed on its program;
 //! - **a terminal** — [`open_pty`] answers the kernel's [`PtyMaster`] (async
 //!   read / write, `resize`) and the [`PtySlave`] a job is spawned on;
 //! - **the PATH grammar** — [`PATH_LIST_SEP`], [`names_a_file`], [`exe_names`],
-//!   [`is_executable`] and [`not_found`] are the OS's halves of python's
-//!   `proc.resolve`;
-//! - [`mkdtemp`] — python `tempfile.mkdtemp`, owner-only.
+//!   [`is_executable`] and [`not_found`] are the OS's halves of resolving
+//!   a command;
+//! - [`mkdtemp`] — a private temp dir, owner-only.
 
 #[cfg(unix)]
 mod unix;

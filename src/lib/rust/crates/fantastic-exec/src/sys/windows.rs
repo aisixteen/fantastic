@@ -116,14 +116,14 @@ pub fn ctrl_stream(end: CtrlEnd) -> io::Result<CtrlStream> {
     CtrlStream::from_std(end)
 }
 
-// ── what every child's environment holds (python `OS_ENV`) ────────────
+// ── what every child's environment holds ────────────
 
 /// The variables the OS needs in every process it starts, passed down whatever
 /// the record's `inherit_env` says: `SYSTEMROOT` — without it a child cannot
 /// start Winsock, so it could not open the control socket (or any socket) at all.
 pub const OS_ENV: &[&str] = &["SYSTEMROOT"];
 
-// ── the child's own shell (python `SHELL_VAR` / `LOGIN_ARGS`) ─────────
+// ── the child's own shell ─────────
 
 /// The child env var that names its shell: `COMSPEC`, the command interpreter
 /// every Windows environment names (`SHELL` is a unix convention, unset here).
@@ -134,12 +134,12 @@ pub const SHELL_VAR: &str = "COMSPEC";
 /// same line as `shell: true`.
 pub const LOGIN_ARGS: &[&str] = &[];
 
-// ── the PATH grammar (python `proc.resolve`, `shutil.which` on Windows) ──
+// ── the PATH grammar ──
 
 /// The separator between `PATH` entries (`os.pathsep`).
 pub const PATH_LIST_SEP: char = ';';
 
-/// python `shutil._WIN_DEFAULT_PATHEXT`: what `which` tries when `PATHEXT` is unset.
+/// What a lookup tries when `PATHEXT` is unset.
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC";
 
 /// A command naming a file — run as written, never searched: one with a `/` or `\`.
@@ -147,11 +147,10 @@ pub fn names_a_file(command: &str) -> bool {
     command.contains(['/', '\\'])
 }
 
-/// The file names a bare command may be found under in a `PATH` dir — python
-/// 3.11 `shutil.which`: the name as written when it already ends in a `PATHEXT`
-/// extension, else the name with each extension appended (`python` is
-/// `python.COM`, `python.EXE`, …). `PATHEXT` is read from the kernel's own
-/// environment, as `which` reads `os.environ`: which extensions are executable is
+/// The file names a bare command may be found under in a `PATH` dir — the name as written when it already ends in a `PATHEXT`
+/// extension, else the name with each extension appended (`tool` is
+/// `tool.COM`, `tool.EXE`, …). `PATHEXT` is read from the kernel's own
+/// environment: which extensions are executable is
 /// the OS's judgement, as `access(X_OK)` is on unix — not the child's `PATH`.
 pub fn exe_names(command: &str) -> Vec<String> {
     let source = std::env::var("PATHEXT")
@@ -170,13 +169,13 @@ pub fn exe_names(command: &str) -> Vec<String> {
 }
 
 /// The error a PATH search that found nothing answers (`ERROR_FILE_NOT_FOUND`,
-/// python's `ENOENT`).
+/// `ENOENT`).
 pub fn not_found() -> io::Error {
     io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32)
 }
 
 /// Whether `full` is a file this process may run — any regular file: Windows has
-/// no execute bit (python's `os.access(X_OK)` is existence there).
+/// no execute bit (a file's existence is all there is to test).
 pub fn is_executable(full: &Path) -> bool {
     full.is_file()
 }
@@ -184,8 +183,8 @@ pub fn is_executable(full: &Path) -> bool {
 // ── jobs ────────────────────────────────────────────────────────────
 
 /// The exit code a job [`kill_session`] killed reports: what `TerminateJobObject`
-/// gives every process in it — 1, python's `Popen.kill()` (`TerminateProcess(h,
-/// 1)`). Windows has no signal numbers to negate.
+/// gives every process in it — 1, as `TerminateProcess(h,
+/// 1)` does. Windows has no signal numbers to negate.
 pub const KILLED_EXIT_CODE: i32 = 1;
 
 /// A spawned job — the part of tokio's `Child` this crate (and `py_agent`) uses,
@@ -263,8 +262,7 @@ fn job_table() -> MutexGuard<'static, HashMap<u32, OwnedHandle>> {
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), letting it inherit the control socket end `ctrl` — and
 /// nothing else of this process — inside its own Job Object. A pipe job's
-/// stdout/stderr are pipes (stdin is the kernel's, as python's
-/// `create_subprocess_exec` leaves it) and it leads its own process group; a PTY
+/// stdout/stderr are pipes (stdin is the kernel's) and it leads its own process group; a PTY
 /// job runs on the slave's pseudoconsole.
 pub fn spawn(
     program: &Path,
@@ -550,9 +548,9 @@ impl Drop for AttrList {
     }
 }
 
-/// python `subprocess.list2cmdline`: argv as ONE command line, quoted the way the
-/// MS C runtime splits it back — what `CreateProcessW` takes, and what python's
-/// `create_subprocess_exec` builds on Windows.
+/// argv as ONE command line, quoted the way the
+/// MS C runtime splits it back — what `CreateProcessW` takes, and what a
+/// process spawn builds.
 fn list2cmdline(argv: &[&str]) -> String {
     let mut out = String::new();
     for arg in argv {
@@ -598,7 +596,7 @@ fn list2cmdline(argv: &[&str]) -> String {
 fn env_block(env: &[(String, String)]) -> io::Result<Vec<u16>> {
     let mut vars: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for (k, v) in env {
-        // python `_winapi`: an empty name, or an `=` past the first character (a
+        // an empty name, or an `=` past the first character (a
         // leading one is a drive's cwd, `=C:`), names no variable.
         if k.is_empty() || k.chars().skip(1).any(|c| c == '=') {
             return Err(io::Error::new(
@@ -663,7 +661,7 @@ pub fn kill_session(leader: i32) -> bool {
 /// A pipe job: CTRL_BREAK_EVENT to its process group (it leads one,
 /// `CREATE_NEW_PROCESS_GROUP`). Windows cannot address a CTRL_C_EVENT to one
 /// group — it reaches every process on the console or none — so the break is the
-/// one interrupt a single job can be sent (python sees it as `SIGBREAK`). It
+/// one interrupt a single job can be sent. It
 /// reaches the job only through a console the kernel shares with it.
 pub fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
     match pty {
@@ -673,7 +671,7 @@ pub fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
     }
 }
 
-/// python's `Process.returncode`: the process exit code (Windows has no signal
+/// The process exit code (Windows has no signal
 /// deaths to report as `-N`).
 pub fn exit_code(s: ExitStatus) -> Option<i32> {
     s.code()
@@ -688,7 +686,7 @@ pub fn cwd_failed(e: &io::Error, _cwd: &str) -> bool {
 
 // ── pipes ───────────────────────────────────────────────────────────
 
-/// What a pipe-reading thread hands over per message (python's pipe granularity).
+/// What a pipe-reading thread hands over per message.
 const PIPE_CHUNK: usize = 64 * 1024;
 /// How many chunks may wait unread before the thread stops reading the pipe.
 const PIPE_CHUNKS: usize = 4;
@@ -971,12 +969,12 @@ impl PtyMaster {
 
 // ── the pasted-image dir ────────────────────────────────────────────
 
-/// python `tempfile.TMP_MAX`: how many names `mkdtemp` tries.
+/// How many names `mkdtemp` tries.
 const TMP_MAX: usize = 10_000;
 
-/// python `tempfile.mkdtemp(prefix=…)` — a PRIVATE dir (the `0700` contract: owned
+/// A PRIVATE dir (the `0700` contract: owned
 /// by this user, a protected DACL granting only this user) in the system temp dir,
-/// named `prefix` + 8 characters of python's `_RandomNameSequence` alphabet.
+/// named `prefix` + 8 random characters.
 pub fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
     let sd = OwnerOnly::new()?;
     let sa = SECURITY_ATTRIBUTES {
@@ -1002,7 +1000,7 @@ pub fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
     Err(last)
 }
 
-/// 8 characters of python's `tempfile._RandomNameSequence` alphabet.
+/// 8 random characters.
 fn random_name() -> String {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
     let mut buf = [0u8; 8];
@@ -1210,7 +1208,7 @@ pub fn print_env_job() -> (String, Vec<String>) {
 }
 
 /// TEST ONLY: the errno a spawn into a missing `cwd` fails with —
-/// `ERROR_DIRECTORY`, python's `ENOTDIR`.
+/// `ERROR_DIRECTORY`.
 #[cfg(any(test, feature = "test-support"))]
 pub const MISSING_CWD_ERRNO: i32 = 20;
 
@@ -1218,9 +1216,9 @@ pub const MISSING_CWD_ERRNO: i32 = 20;
 mod tests {
     use super::*;
 
-    /// Twins of python's `subprocess.list2cmdline` outputs.
+    /// The command lines the C runtime splits back.
     #[test]
-    fn list2cmdline_quotes_like_python() {
+    fn list2cmdline_quotes_for_the_c_runtime() {
         let cases: [(&[&str], &str); 6] = [
             (&["a b c", "d", "e"], r#""a b c" d e"#),
             (&[r#"ab"c"#, "\\", "d"], r#"ab\"c \ d"#),

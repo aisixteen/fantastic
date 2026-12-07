@@ -1,5 +1,5 @@
-//! Process edge of the io family — rust mirror of the canonical python
-//! `io/exec_bridge` (which is canonical; on disagreement this crate is wrong).
+//! Process edge of the io family — the exec bridge bundle. The machinery it drives
+//! (job table, PTY jobs, relay, monitors) is the `fantastic-exec` library.
 //!
 //! Who may call the bridge is the kernel's `can` lines alone (and the ancestor
 //! cap); the bridge itself is bound by a **regex command ALLOWLIST**:
@@ -28,7 +28,7 @@
 //! SIGKILLs the real process).
 //!
 //! **NOT a sandbox.** An allowlisted command is a NAMED command, with all of that
-//! command's reach — a python it permits still has `open()`, `socket`,
+//! command's reach — an interpreter it permits still has `open()`, `socket`,
 //! `subprocess`. The allowlist buys exactly one property: the OPERATOR chose WHICH
 //! commands may run, and a program cannot pick a different one. Anything stronger
 //! needs an OS mechanism (`sandbox-exec`, a separate uid, a container) and is
@@ -47,7 +47,7 @@ use async_trait::async_trait;
 use fantastic_bundle::{io_error_str, py_repr, py_repr_value};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    bad, refusal, refusal_hint, with, MISSING_ARG, NOT_FOUND, TRANSPORT_ERROR,
+    bad, refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_ERROR,
     UNAUTHORIZED, UNHANDLED,
 };
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
@@ -58,7 +58,7 @@ use std::sync::Arc;
 /// The child-side connector (`connector.py` beside this file).
 ///
 /// It is pure-stdlib Python (`os, json, socket, struct, threading, queue, sys`) with
-/// zero dependency on the python kernel. A program that wants a `kernel` global
+/// no other dependency. A program that wants a `kernel` global
 /// INCLUDES this text in its own source (it is a library the program bundles, not
 /// something the bridge prepends). That makes the wire identical by construction rather
 /// than by discipline: `[4-byte BE length | kind | rest]` (T = JSON, B = the io_bridge
@@ -69,7 +69,7 @@ pub const CONNECTOR_SRC: &str = include_str!("connector.py");
 /// `handler_module` key under which this bundle registers.
 pub const HANDLER_MODULE: &str = "exec_bridge.tools";
 
-// ── the command gate: a REGEX allowlist (py `_allowed_patterns` / `_command_permitted`) ──
+// ── the command gate: a REGEX allowlist ──
 
 /// This leg's `allowed` — regexes a command line must fullmatch to run. Empty ⇒ the
 /// leg runs nothing (a legal state: wired but given nothing to run, refusing loudly).
@@ -80,24 +80,24 @@ pub fn allowed_patterns(meta: &Map<String, Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Compile one `allowed` pattern in PYTHON's `re` dialect.
+/// Compile one `allowed` pattern in a backtracking dialect.
 ///
-/// `fancy-regex`, not `regex`: python's engine is a backtracker, so an operator's
+/// `fancy-regex`, not `regex`: a backtracking engine is what the operator's
 /// allowlist may legitimately use `(?P<name>…)`, `(?P=name)`, a backreference or
 /// lookaround — every one of which `regex` rejects at compile time, turning a
-/// working python policy into a leg that permits nothing.
+/// working policy into a leg that permits nothing.
 fn compile_pattern(pat: &str) -> Result<fancy_regex::Regex, fancy_regex::Error> {
     fancy_regex::Regex::new(pat)
 }
 
 /// Appended to an allowlist refusal when `command` holds several words and `args`
-/// is empty — py `COMMAND_ONE_PROGRAM`, the same bytes in every runtime.
+/// is empty.
 pub const COMMAND_ONE_PROGRAM: &str = " — `command` is ONE program and is quoted as one word; put its arguments in `args` (a list), e.g. command=python3 args=[\"-c\", \"print(1)\"]";
 
 /// `None` when `line` fullmatches an allowed pattern; else the refusal text.
 ///
 /// The FULL command line (command + args, shell-joined) is matched, ANCHORED — the
-/// rust equivalent of python's `re.fullmatch(pat, line, re.DOTALL)` is
+/// full match of the line, dot matching newlines, is
 /// `\A(?s:PAT)\z`: `\A`/`\z` pin both ends so `echo.*` cannot smuggle
 /// `echo; rm -rf /` past a prefix, and `(?s)` makes `.` span newlines (an argv
 /// element may legitimately contain them). An empty allowlist runs nothing.
@@ -123,8 +123,7 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
             }
         }
     }
-    // py `f"…: {line!r} — this leg permits: {pats}"`: the line is repr'd, the list
-    // printed as python prints a `list[str]`.
+    // the line is quoted and the list printed as a list of strings.
     Some(format!(
         "exec_bridge: command not allowed: {} — this leg permits: {}",
         py_repr(line),
@@ -132,7 +131,7 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
     ))
 }
 
-/// Shell-join argv the way python's `shlex.join` does — POSIX quoting, so the joined
+/// Shell-join argv — POSIX quoting, so the joined
 /// line the allowlist matches is the same one a shell would see. A token with only
 /// shell-safe characters is passed through; anything else is single-quoted with inner
 /// `'` escaped as `'"'"'`; an empty token becomes `''`.
@@ -143,7 +142,7 @@ pub fn shlex_join(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// One token, quoted per python's `shlex.quote`. Safe set is `[\w@%+=:,./-]`
+/// One token, quoted as a POSIX shell quotes it. Safe set is `[\w@%+=:,./-]`
 /// (ASCII word chars plus `@%+=:,./-`); anything else forces single-quoting.
 fn shlex_quote(s: &str) -> String {
     if s.is_empty() {
@@ -163,7 +162,7 @@ fn shlex_quote(s: &str) -> String {
     }
 }
 
-// ── the child's own shell (py `SHELL_VAR` / `_shell_tail` / `_shell_permits`) ──
+// ── the child's own shell ──
 //
 // A PTY `start` that names no `command` runs the CHILD's `$SHELL`: a client with
 // no environment of its own (a browser page) cannot name the shell, but the
@@ -191,7 +190,7 @@ pub const SHELL_VAR: &str = sys::SHELL_VAR;
 
 /// The argv the record's `shell` permits AFTER `$SHELL`, or `None` when the record
 /// permits no shell line. Only JSON `true` and the string `"login"` count — a `1`
-/// is not `true` (python compares `True` by identity for the same reason).
+/// is not `true`.
 pub fn shell_tail(meta: &Map<String, Value>) -> Option<Vec<String>> {
     match meta.get("shell") {
         Some(Value::Bool(true)) => Some(vec![]),
@@ -289,8 +288,8 @@ impl Handler for ExecBridgeBundle {
         Some(RENDERER.to_string())
     }
 
-    /// Refuse a write this bundle cannot honour, at the WRITE, next to the typo
-    /// (py-canonical `validate_meta`): what the declared record cannot say, `allowed`
+    /// Refuse a write this bundle cannot honour, at the WRITE, next to the typo:
+    /// what the declared record cannot say, `allowed`
     /// as compilable regexes.
     fn validate_meta(
         &self,
@@ -435,7 +434,7 @@ impl Handler for ExecBridgeBundle {
 
     /// A task of this agent is being cancelled — SIGKILL its subprocess FIRST.
     /// A job's child is spawned with `kill_on_drop(false)`, so dropping the
-    /// future would leave a live `python` process with no parent and no owner:
+    /// future would leave a live process with no parent and no owner:
     /// an orphan. Aborting a future frees no OS resource; this hook does.
     ///
     /// TASK-SCOPED. `cancel <task_id>` must kill THAT job, not every child of the
@@ -443,8 +442,8 @@ impl Handler for ExecBridgeBundle {
     /// cancelling one must not take out the other.
     ///
     /// The kernel runs every `on_cancel` in the subtree BEFORE aborting any future,
-    /// so the OS process dies before its pump is dropped. Cancelling an
-    /// `asyncio`-style task frees no real resource; this is the half that does.
+    /// so the OS process dies before its pump is dropped. Aborting a
+    /// task frees no OS resource; this is the half that does.
     async fn on_cancel(
         &self,
         agent_id: &AgentId,
@@ -477,7 +476,7 @@ fn snapshot_meta(agent_id: &AgentId, kernel: &Kernel) -> Map<String, Value> {
 
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let meta = snapshot_meta(agent_id, kernel);
-    // py `rec.get("cwd")` — the record's, reported as written; null when unset.
+    // the record's, reported as written; null when unset.
     let cwd_val = meta.get("cwd").cloned().unwrap_or(Value::Null);
     // Liveness = the OS process has not exited — ONE definition (`jobs::alive`).
     let running = jobs::jobs(kernel)
@@ -627,7 +626,7 @@ async fn start_job(
                 // permits: `$SHELL` under `shell: true`, its login line under
                 // `shell: "login"` (`-l`; nothing on Windows) — a client asks for
                 // "the shell" without knowing which OS, or which flag, makes it a
-                // login shell (py `raw_args = _shell_tail(rec) or []`).
+                // login shell.
                 if args.is_empty() {
                     args = shell_tail(&meta).unwrap_or_default();
                 }
@@ -676,7 +675,7 @@ async fn start_job(
             // Say what `shell` DOES permit, so a caller that passed extra args (or
             // a pipe job) learns why the shell permission did not cover it. The
             // value is JSON (`true`/`"login"`), the wire's own spelling, so every
-            // runtime prints the same bytes; the line is python's repr of the
+            // runtime prints the same bytes; the line is the quoted
             // shell-joined argv, `'$SHELL'` when the child has none.
             let shell = child_var(&env, SHELL_VAR)
                 .filter(|s| !s.is_empty())
@@ -759,10 +758,8 @@ async fn start_job(
             return Err(v);
         }
         Err(e) => {
-            // py `f"exec_bridge: spawn failed: {e}"` over the OSError
-            // `create_subprocess_exec` raises — `[Errno 2] No such file or
-            // directory: 'nope'`, the COMMAND as the filename. A MISSING `cwd` is
-            // named instead, as CPython names it (its `noexec:chdir` path): a leg
+            // The spawn error names the COMMAND as the filename (`No such file or
+            // directory: 'nope'`). A MISSING `cwd` is named instead: a leg
             // whose cwd does not exist answering `No such file or directory:
             // 'python3'` would send the model hunting an interpreter that is there.
             let culprit = if sys::cwd_failed(&e, &cwd) {
@@ -798,7 +795,7 @@ async fn start_job(
     let stop = Arc::new(tokio::sync::Notify::new());
 
     // THE PUMP IS THE JOB'S TASK, and the job's id IS that task's id — minted by
-    // the kernel's one counter when the pump is forked (python `_start`). One number
+    // the kernel's one counter when the pump is forked. One number
     // names the job everywhere: `status`/`stop`/`write` take it as `job_id`, `ps`
     // lists it, `cancel task_id=` kills it. (A random hex id would not survive a
     // model's `<job_id>04203581</job_id>`: coerced into an int or an infinite
@@ -824,7 +821,7 @@ async fn start_job(
     };
     // REGISTERED: the relay outlives this `start` dispatch and issues a send per
     // frame the program writes, so it belongs in `ps` and within reach of
-    // `cancel` like the pump above. Forked AFTER the pump, as python does, so the
+    // `cancel` like the pump above. Forked AFTER the pump, so the
     // job's id is the lower of the two.
     let ctrl_task = kernel.spawn_task(
         agent_id,
@@ -992,7 +989,7 @@ fn reply_at_exit(
 
 /// `clear` — forget this agent's FINISHED rows: one named job, or every one.
 ///
-/// A NAMED job follows the bare form's rule (python `_clear`): a row
+/// A NAMED job follows the bare form's rule: a row
 /// still `running` or `stopping` is refused. That row is the only handle `stop`,
 /// `cancel`, `delete` and shutdown kill its process through — dropped, the process
 /// would outlive all four. `clear` is also the one caller that wants the label rather
@@ -1027,7 +1024,7 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
         .collect();
     let n = doomed.len();
     for id in doomed {
-        // ORDER-PRESERVING: python's dict keeps the surviving rows in start order.
+        // ORDER-PRESERVING: the surviving rows keep their start order.
         g.shift_remove(&id);
     }
     json!({ "cleared": n })

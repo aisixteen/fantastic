@@ -12,18 +12,17 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// asyncio's `StreamReader` default buffer bound. python reads every pipe through
-/// one, so a line longer than this is not truncated — `readline` RAISES, and the
-/// pump reports the raise as the job's stderr.
-const LINE_LIMIT: usize = 16 * 1024 * 1024; // python raises asyncio's 64 KiB default to this
+/// The longest line a pipe is read as. A line longer than this is not truncated: the
+/// read RAISES, and the pump reports the raise as the job's stderr.
+const LINE_LIMIT: usize = 16 * 1024 * 1024; 
 
-/// The text `asyncio.StreamReader.readline` raises past [`LINE_LIMIT`], verbatim.
+/// The text a read raises past [`LINE_LIMIT`], verbatim.
 const LINE_LIMIT_ERROR: &str = "Separator is not found, and chunk exceed the limit";
 
 /// One in-flight (or finished) program.
 ///
 /// Keyed in [`jobs`] by its id — which IS the kernel TASK id of its pump, minted
-/// by the one counter when `start` forks it (python `_start`). The row carries no
+/// by the one counter when `start` forks it. The row carries no
 /// second copy of that number: the key is the job's id in `status`, its row in
 /// `ps`, and what `cancel task_id=` names.
 pub struct Job {
@@ -72,7 +71,7 @@ pub struct Job {
     pub line_ring_dropped: u64,
     /// The terminal of a PTY job (`start pty={cols,rows}`); `None` for a pipe job.
     pub pty: Option<Arc<crate::pty::Pty>>,
-    /// Set when the pump told this job's monitors it ended (python
+    /// Set when the pump told this job's monitors it ended
     /// `monitors_closed`). `monitor` refuses the job from then on, even while its
     /// process still reads alive — a monitor filed after the end would never end.
     pub monitors_closed: bool,
@@ -200,7 +199,7 @@ pub fn jobs(kernel: &Kernel) -> Arc<Jobs> {
     kernel.extension::<Jobs>("exec.jobs")
 }
 
-/// THE definition of a live job: its OS process has not exited (py `_alive`).
+/// THE definition of a live job: its OS process has not exited.
 ///
 /// ONE definition for everything that asks — mail, reflect's count,
 /// `stop`/`interrupt`, `teardown`. The status STRING lags reality (a killed-but-
@@ -211,7 +210,7 @@ pub fn alive(j: &Job) -> bool {
     j.exit_code.is_none()
 }
 
-/// Any live process of this owner (py `_has_running_job`).
+/// Any live process of this owner.
 pub fn has_running_job(kernel: &Kernel, owner: &AgentId) -> bool {
     jobs(kernel).lock().values().any(|j| &j.owner == owner && alive(j))
 }
@@ -266,25 +265,25 @@ async fn drain_to_eof<R: tokio::io::AsyncRead + Unpin>(rd: &mut BufReader<R>) {
 
 /// The pump's own line counter, shared by the job's two pipes.
 ///
-/// It lives HERE and not on the job row because python's counter lives on the dict
-/// the pump closed over.
+/// It lives HERE and not on the job row because the counter belongs to the pump that
+/// reads both pipes, not to the row.
 #[derive(Default)]
 struct Counter {
     n: u64,
 }
 
-/// One pipe read into lines, python's way.
+/// One pipe read into lines.
 ///
-/// Chunk-by-chunk, not a line iterator: python's `raw` KEEPS its newline and is
+/// Chunk-by-chunk, not a line iterator: the raw chunk KEEPS its newline and is
 /// appended verbatim to the collected text, a lone `\r` is data (only `\n` is
 /// stripped for `line`/`last_line`), and a final line with no newline is collected
 /// with no newline added. Invalid UTF-8 is REPLACED, not dropped, and the pipe keeps
 /// draining past it.
 ///
-/// The buffer is [`LINE_LIMIT`]-sized on purpose: asyncio re-scans for the separator
-/// once per transport read and raises only when a scan finds MORE than the limit
-/// buffered with no separator — so the read granularity is part of where the raise
-/// falls, and a 64 KiB granularity is what a pipe gives python. `Err(())` is that
+/// The buffer is [`LINE_LIMIT`]-sized on purpose: the buffer is re-scanned for the separator
+/// once per transport read and the read raises only when a scan finds MORE than the
+/// limit buffered with no separator — so the read granularity is part of where the raise
+/// falls, and a 64 KiB granularity is what a pipe gives. `Err(())` is that
 /// raise, which the pump turns into the `[pump error]` stderr.
 async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: R,
@@ -318,8 +317,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
                 break;
             }
             if raw.len() > LINE_LIMIT {
-                // The raise. KEEP DRAINING the pipe, discarding: python's transport
-                // goes on feeding the (now cleared) StreamReader buffer that nobody
+                // The raise. KEEP DRAINING the pipe, discarding: a read that stops
+                // while the child goes on writing blocks it: nobody
                 // reads, and a pipe left unread blocks the child's next write, so
                 // the process never exits and `wait()` never returns.
                 drain_to_eof(&mut rd).await;
@@ -366,8 +365,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
 /// The job's id is the pump's own task id, so it exists only after `spawn_task` has
 /// forked the pump — and a forked task may already be running on another worker by
 /// then. `start` files the row FIRST, announces the job, and only then hands the id
-/// over ([`Filed`]), so the pump never looks for a row that is not there yet (python's
-/// `ready`) and never emits before `job_started`.
+/// over ([`Filed`]), so the pump never looks for a row that is not there yet and never emits before `job_started`.
 ///
 /// On EVERY way out of the pump — a return, an abort at an await point, or a cancel
 /// that lands before the pump ever RAN (the kernel's task body takes a pending
@@ -376,8 +374,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
 /// the real outcome itself ([`Ready::disarm`]), finalises the row. Without it the row
 /// kept the label [`teardown`] left on it — `stopping`, with `exit_code: None` —
 /// forever, and `clear` refuses `stopping` rows BY DESIGN, so the row was immortal and
-/// the job could never be forgotten. Python's pump catches `CancelledError` and
-/// finalises to `stopped`; this guard is the same guarantee, spelled as a `Drop`.
+/// the job could never be forgotten. A cancelled pump must finalise the row to
+/// `stopped`; this guard is that guarantee, spelled as a `Drop`.
 /// It lives in the pump's ARGUMENTS, never in its body: a body that never ran made
 /// no guard.
 pub struct Ready {
@@ -526,13 +524,13 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
             }
         }
     );
-    // py `except Exception as e: fault = f"[pump error] {e}"`: a raise from EITHER
+    // a raise from EITHER
     // pipe is the job's `error`.
     let fault = match (ro, re) {
         (Ok(()), Ok(())) => None,
         _ => Some(format!("[pump error] {LINE_LIMIT_ERROR}")),
     };
-    // py `code = await process.wait()`: a signal death is `-signal`, not `None`.
+    // a signal death is `-signal`, not `None`.
     let code = child.wait().await.ok().and_then(exit_code);
     ready.disarm();
     let (lines, last_line) = {
@@ -562,7 +560,7 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
     kernel.emit(&owner, done).await;
 }
 
-/// python's `Process.returncode`: the exit status, or `-N` when a signal killed it.
+/// The exit status, or `-N` when a signal killed it.
 ///
 /// `ExitStatus::code()` answers `None` for a signal death, which read as "still
 /// running" everywhere liveness is `exit_code.is_none()` and lost the cause of death
@@ -579,7 +577,7 @@ pub fn kill(j: &Job) -> bool {
     crate::spawn::kill_session(j.pid as i32)
 }
 
-/// Interrupt one job — its Ctrl-C (python `proc.send_signal(SIGINT)`): SIGINT to
+/// Interrupt one job — its Ctrl-C: SIGINT to
 /// its process on unix; on Windows a Ctrl-C typed at a PTY job's console, a
 /// CTRL_BREAK to a pipe job's process group. Returns whether it was delivered.
 pub fn interrupt(j: &Job) -> bool {

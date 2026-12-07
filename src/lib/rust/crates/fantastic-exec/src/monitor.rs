@@ -1,9 +1,8 @@
 //! MONITORS — a filter on a running job's OUTPUT that tells an
 //! agent when something it watches for appears: how a long run is stopped EARLY.
-//! Python `exec_bridge/_monitor.py`, rule for rule.
 //!
 //! A job's output already flows through this bridge line by line, so a monitor POLLS
-//! NOTHING: each line is matched as it arrives (`match`, a regex in python's `re`
+//! NOTHING: each line is matched as it arrives (`match`, a regex in a backtracking
 //! dialect, searched; absent = every line), and a match is SENT to `notify` as a message.
 //! `every` throttles delivery — the first match goes at once, later ones are gathered
 //! and delivered at most once per `every` seconds — and a timer exists only while
@@ -21,7 +20,7 @@
 //!
 //! A DELIVERY THE TARGET REFUSES (the call gate: `unauthorized`, `not_allowed`;
 //! no such agent: `unknown_agent`; no such verb: `unhandled`) ENDS the monitor — never a silent drop. The refusal is LOUD
-//! three ways: a python `logger.warning` line naming monitor, job, target and
+//! three ways: a warning line naming monitor, job, target and
 //! refusal; a `monitor_dead` event on this bridge's inbox (its watchers see it); and
 //! the dead monitor stays in `monitors` with `status: "dead"` and the refusal as
 //! `error` until `unmonitor` clears it.
@@ -343,7 +342,7 @@ impl Judge {
     }
 }
 
-/// The monitor just died of a refused delivery: say so — python `_refused`, a
+/// The monitor just died of a refused delivery: say so — a
 /// stderr warning and a `monitor_dead` event on the bridge's inbox. The gate
 /// decision stands; only the silence is removed.
 async fn refused(
@@ -377,8 +376,7 @@ async fn refused(
 /// Lines a test reads back instead of stderr — `None` sends them to stderr.
 pub static LOG_SINK: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
-/// One python `logging.lastResort` line (no handler is configured anywhere, so a
-/// `logger.warning` prints the BARE message to stderr).
+/// One warning line: the BARE message on stderr, unless a test reads it back.
 fn log_line(msg: String) {
     let mut g = LOG_SINK
         .lock()
