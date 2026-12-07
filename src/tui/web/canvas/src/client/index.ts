@@ -1,4 +1,4 @@
-// THE ONE BASE THIN CLIENT (canvas_spec §4): the canvas page and every product
+// THE ONE BASE THIN CLIENT: the canvas page and every product
 // page (team's) use it, packed alone as `client.min.js`. It holds no agents, no
 // handlers, no records, no grants and no routing of its own: one socket to the
 // page's canvas (`ws.ts`), the page bus (`bus.ts`) and the renderer mount

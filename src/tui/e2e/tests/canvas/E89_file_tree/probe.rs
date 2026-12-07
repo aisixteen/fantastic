@@ -18,7 +18,7 @@
 //! l) deleting those exempted views releases their relays (#157): check 10 exempts
 //!    their paths, so this one proves the exemption is not a leak; no page error.
 //!
-//! Thin client (canvas spec): the three cells are file_bridge VIEW agents (`view:
+//! Thin client: the three cells are file_bridge VIEW agents (`view:
 //! folder|file`, `bridge: files`) placed under the canvas with `meta`; each draws with its
 //! bundle's renderer in its frame body's shadow root. A cell closes with the canvas's
 //! `web_call hide` (the view agent stays, as a view outlived its cell). The canvas holds

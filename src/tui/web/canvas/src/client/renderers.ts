@@ -1,6 +1,6 @@
 import type { Bus, ScopedBus } from "./bus.ts";
 
-// THE RENDERER MOUNT (canvas_spec §3-4, waves §1.5). An agent's view is its
+// THE RENDERER MOUNT. An agent's view is its
 // bundle's `renderer`: a plain ES module the page loads from the canvas's
 // `renderer` reply (a Blob URL `import()`), mounted into a SHADOW ROOT on the
 // frame body, so its ids and CSS never clash with the page or another frame.
