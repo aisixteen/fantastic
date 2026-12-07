@@ -493,8 +493,8 @@ impl Host {
         for n in notes {
             tracing::warn!("{n}");
         }
-        // The credential store's backend, as the user's key mode says (none until chosen).
-        crate::kern::keys::ensure_store(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
+        // Every credential store's backend, as the user's key mode says (none until chosen).
+        crate::kern::keys::ensure_stores(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
             if let Err(e) = r {
                 tracing::warn!("{e}");
             }
@@ -1426,7 +1426,7 @@ mod tests {
             "kernel",
             json!({"type": "create_agent", "parent_id": root_b, "id": b_id,
                    "handler_module": "ws_bridge.tools", "transport": "memory", "peer_id": "A",
-                   "ingress_rule": "allow_all_ingress", "can": {"far": {"call": ["*"]}}}),
+                   "can": {"far": {"call": ["*"]}}}),
         )
         .await;
         assert_eq!(made["id"], json!(b_id), "{made}");

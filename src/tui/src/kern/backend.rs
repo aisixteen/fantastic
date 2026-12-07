@@ -108,7 +108,8 @@ async fn programs() -> Value {
 
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
 /// as. The shell's own calls (the root AI, the saved set-ups) are the operator's. A verb
-/// that acts for an asker is checked as the asker, rule 5 included (gm rule 7, Q39):
+/// that acts for an asker — the page's leg among them, judged by its own lines like any
+/// other — is checked as the asker, rule 5 included (gm rule 7, Q39):
 ///
 /// - its CREATES are the canvas node's own, checked as the asker too
 ///   ([`create_child`]): the asker's lines must allow the child as asked, and the canvas
@@ -127,10 +128,6 @@ pub(crate) enum By {
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
     Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
-    /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
-    /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
-    /// the work under its own `can` lines (spec §5).
-    Own { agent: fantastic_kernel::Inherited },
 }
 
 impl By {
@@ -143,24 +140,11 @@ impl By {
         matches!(self, By::Asker { .. })
     }
 
-    /// The same dispatch, acting as the canvas node itself ([`By::Own`]) when its asker is
-    /// the page's leg (`canvas_ws`, [`super::web::CANVAS_WS_ID`]): what a page asks is the
-    /// canvas's own work (spec §5). Any other asker (another holder of `web_call`, the
-    /// operator) stays itself, so the asker checks judge it, never the canvas.
-    pub(crate) fn for_page(&self) -> Self {
-        match self {
-            By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
-                By::Own { agent: agent.clone() }
-            }
-            other => other.clone(),
-        }
-    }
-
     /// `work` under the running agent's own identity (nothing for the operator).
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } => agent.clone().scope(work).await,
         }
     }
 
@@ -173,7 +157,7 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 
@@ -186,7 +170,7 @@ impl By {
     {
         match self {
             By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -199,20 +183,39 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
-            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 }
 
-/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). From the page's leg
-/// ([`By::Own`]: the person at the page) or the shell it is the shell's store, as the
-/// set-up wizard's ([`crate::kern::keys::store_as_shell`]); any other asker's store runs
-/// in the canvas's dispatch, under its own lines (which do not reach the key store).
-async fn store_key(host: &Host, by: &By, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`), stored in `store`
+/// ([`key_store`]). ONLY THE SHELL STORES KEYS (owner, #917): the asker passed the gate
+/// to the verb, and its key is written by the shell's own store flow, as the set-up
+/// wizard's ([`crate::kern::keys::store_as_shell`]). No asker holds a line on a key
+/// store, so none can read a key back.
+async fn store_key(host: &Host, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    crate::kern::keys::store_as_shell(host, store, module, endpoint, key, done).await;
+}
+
+/// THE KEY STORE OF A FLOW AT canvas node `me` (#918): the one its asker names
+/// (`credential_store_id`, its own or its nearest ancestor's: the page leg's web host,
+/// the coding CLI's leg), else, for the operator, the one the canvas names.
+pub(crate) fn key_store(host: &Host, by: &By, me: &AgentId) -> Result<String, String> {
     match by {
-        By::Operator | By::Own { .. } => crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await,
-        By::Asker { .. } => crate::kern::keys::store(host, module, endpoint, key, done).await,
+        By::Asker { asker: Some(a), .. } if a.id().is_some() => {
+            crate::kern::keys::store_for(host, a.id().expect("an asking agent").as_str())
+        }
+        _ => crate::kern::keys::store_for(host, me.as_str()),
     }
+}
+
+/// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
+/// create the canvas node then sends as itself; the operator's passes. `Ok` carries the
+/// id to make.
+pub(crate) async fn asker_may_create(host: &Host, by: &By, parent: &AgentId, record: &Map<String, Value>) -> Result<String, Value> {
+    if !by.is_asker() {
+        return Ok(record.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
+    }
+    by.within(async { host.kernel.check_asker_create(parent, record) }).await.map(|ok| ok.id)
 }
 
 /// Send `payload` to the root as `by`; `then` gets the reply. For [`By::Asker`]: as the asker.
@@ -321,9 +324,10 @@ const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_st
 /// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
 const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
-/// What a chat calls on `user`: the person's questions and their answers. The canvas hands
-/// them out from its own line on `user` (round 3, owner).
-const USER_VERBS: [&str; 3] = ["inquiry", "inquiries", "answer_inquiry"];
+/// What a chat calls on `user`: the questions it asks the person. The canvas hands them out
+/// from its own line on `user` (round 3, owner); the answers are the person's alone, sent
+/// by the page's leg (#918).
+const USER_VERBS: [&str; 2] = ["inquiry", "inquiries"];
 
 /// What a chat calls on the project's system block (the `prompt_file` view): the
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
@@ -530,7 +534,11 @@ impl BackendBundle {
             },
         };
         if !alone {
-            if let Err(e) = crate::kern::keys::attach(host, &handler, &mut spec) {
+            let keys = match key_store(host, by, me) {
+                Ok(k) => k,
+                Err(e) => return done(Err(e)).await,
+            };
+            if let Err(e) = crate::kern::keys::attach(host, &keys, &handler, &mut spec) {
                 return done(Err(e)).await;
             }
         }
@@ -640,9 +648,10 @@ impl BackendBundle {
             can.insert(prov.clone(), json!({"call": PROVIDER_VERBS}));
             let mut prov_can = Map::new();
             prov_can.insert(store.to_string(), json!({"call": STORE_VERBS}));
-            // the key line is written here, by the creator, when the provider names a key
-            if provider.get("credentials").and_then(Value::as_object).is_some_and(|c| c.get("store").and_then(Value::as_str) == Some(crate::kern::keys::STORE)) {
-                prov_can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
+            // the key line is written here, by the creator, on the store the provider's
+            // `credentials` names
+            if let Some(keys) = provider.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str) {
+                prov_can.insert(keys.into(), json!({"call": ["get"]}));
             }
             provider.insert("can".into(), Value::Object(prov_can));
             Some(provider)
@@ -747,9 +756,13 @@ impl BackendBundle {
     /// host; the agent made under this node naming it, holding its line `get` on the store.
     async fn add_mcp(host: &Host, by: &By, me: &AgentId, a: verbs::AddMcp, done: Done<Value>) {
         const MCP: &str = fantastic_mcp_client::HANDLER_MODULE;
+        let keys = match key_store(host, by, me) {
+            Ok(k) => k,
+            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: {e}"))).await,
+        };
         let url = a.url;
         let stored_url = url.clone();
-        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
+        let (h, by2, me2, keys2) = (host.clone(), by.clone(), me.clone(), keys.clone());
         let after_key = move |r: Result<(), String>| async move {
             if let Err(e) = r {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: the key: {e}"))).await;
@@ -765,11 +778,11 @@ impl BackendBundle {
             spec.insert("url".into(), json!(url));
             spec.insert("can".into(), json!({}));
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &r) {
-                    spec.insert("credentials".into(), json!({"store": crate::kern::keys::STORE, "ref": r}));
+                if crate::kern::keys::has(&h, &keys2, &r) {
+                    spec.insert("credentials".into(), json!({"store": keys2, "ref": r}));
                     // its line on the store, written here by the creator: `create_agent` boots it, and its
                     // boot already lists the server's tools with the key
-                    spec.insert("can".into(), json!({crate::kern::keys::STORE: {"call": ["get"]}}));
+                    spec.insert("can".into(), json!({keys2.clone(): {"call": ["get"]}}));
                 }
             }
             create_child(&h, &by2, spec, None, move |r| async move {
@@ -782,7 +795,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -808,42 +821,65 @@ impl BackendBundle {
                 None => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {id:?} records no url"))).await,
             },
         };
+        // the MCP agent's canvas: the node it sits under
+        let at = host.kernel.resolve_target(id.as_str()).and_then(|a| a.parent_id.clone()).unwrap_or_else(|| AgentId::from(id.as_str()));
+        let keys = match key_store(host, by, &at) {
+            Ok(k) => k,
+            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await,
+        };
         let stored_url = url.clone();
-        let (h, by2) = (host.clone(), by.clone());
+        let (h, by2, keys2) = (host.clone(), by.clone(), keys.clone());
         let after_key = move |r: Result<(), String>| async move {
             if let Err(e) = r {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: the key: {e}"))).await;
             }
             let mut upd = json!({"type": "update_agent", "id": id, "url": url});
-            // the key for the url's host, when one is stored — named, with its line `get`
+            // the key for the url's host, when one is stored — named; its line `get` is the
+            // canvas's own hand-out (it holds the line; the asker holds none on the store)
+            let mut key_line = None;
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &r) {
-                    upd["credentials"] = json!({"store": crate::kern::keys::STORE, "ref": r});
-                    // the configure call writes this line because it changes the agent's key
+                if crate::kern::keys::has(&h, &keys2, &r) {
+                    upd["credentials"] = json!({"store": keys2, "ref": r});
                     let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
-                    can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
-                    upd["can"] = Value::Object(can);
+                    can.insert(keys2.clone(), json!({"call": ["get"]}));
+                    key_line = Some(json!({"type": "update_agent", "id": id, "can": can}));
                 }
             }
             let (h2, by3) = (h.clone(), by2.clone());
-            to_kernel(&h, &by2, upd, move |r| async move {
-                if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await;
-                }
-                // the reconnect is the asker's too: it updated the agent, it boots it
-                by3.asker(&h2, &id.clone(), json!({"type": "boot"}), move |b| async move {
+            // the reconnect is the asker's too: it updated the agent, it boots it
+            let reboot = move |done: Done<Value>| async move {
+                let (h5, by5) = (h2.clone(), by3.clone());
+                by5.asker(&h5, &id.clone(), json!({"type": "boot"}), move |b| async move {
                     if let Some(e) = b.result.get("error").and_then(Value::as_str) {
                         return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: reconnecting: {e}"))).await;
                     }
                     done(json!({"id": id, "url": url})).await;
                 })
                 .await;
+            };
+            let (h4, by4) = (h.clone(), by2.clone());
+            to_kernel(&h, &by2, upd, move |r| async move {
+                if let Some(e) = r.get("error").and_then(Value::as_str) {
+                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await;
+                }
+                match key_line {
+                    None => reboot(done).await,
+                    Some(line) => {
+                        by4.own(&h4, "kernel", line, move |out| async move {
+                            if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+                                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: the key line: {e}"))).await;
+                            }
+                            reboot(done).await;
+                        })
+                        .await;
+                    }
+                }
             })
             .await;
         };
         match a.key {
             Some(key) => {
-                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -1390,8 +1426,15 @@ pub(crate) mod create_tests {
         let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
         for spec in [
             json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
-            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools"}),
-            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE}),
+            // the key store each trust area names (#918)
+            json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
+            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools",
+                   "credential_store_id": "creds"}),
+            // the canvas holds the lines its agents are given, as the blueprint's does:
+            // a line over its cap is trimmed at the write (#918)
+            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
+                   "credential_store_id": "creds",
+                   "can": {"memory": {"call": STORE_VERBS}, crate::env::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
         ] {
             let mut payload = spec.as_object().unwrap().clone();
             payload.insert("type".into(), json!("create_agent"));
@@ -1656,7 +1699,8 @@ pub(crate) mod create_tests {
     async fn a_chat_asked_for_names_its_provider_and_holds_its_line_on_it() {
         let (h, dir) = host("chat-only").await;
         let me = AgentId::from("canvas_root");
-        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "prov", "handler_module": "vllm_backend.tools"}))
+        // in the canvas's tree: a line on it is live by position (#918)
+        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "prov", "handler_module": "vllm_backend.tools"}))
             .await;
         assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
         let out = create_rec(
@@ -1815,7 +1859,7 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn an_ai_naming_a_store_of_its_own_holds_its_line_on_that_store() {
         let (h, dir) = host("own").await;
-        cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "own_store", "handler_module": fantastic_core::HANDLER_MODULE}))
+        cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "own_store", "handler_module": fantastic_core::HANDLER_MODULE}))
             .await;
         let out = create_rec(
             &h,
@@ -1892,7 +1936,7 @@ pub(crate) mod create_tests {
         assert!(chat["can"].get("credentials").is_none());
         assert!(chat.get("callable_by").is_none(), "no target keeps a list of callers");
         // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
-        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries", "answer_inquiry"]}));
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries"]}), "a chat never answers a question");
         assert_eq!(chat["can"]["prompt_file"], json!({"call": ["read", "watch"]}));
         // the lines the ASKER supplied, apart: the caller's (winning a clash) and the peer's
         assert_eq!(

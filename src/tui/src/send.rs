@@ -2,7 +2,7 @@
 //! directory, from a shell (owner, 2026-10-01: credentials decision 2).
 //!
 //! - ATTACH-ONLY: it speaks MCP once over the running kernel's MCP channel
-//!   (`<state>/cli/mcp.yaml`: a loopback port and a token), as the `mcp` leg; no
+//!   (the user-only socket named by the state folder, `local`), as the `mcp` leg; no
 //!   live kernel → it fails loud and starts nothing. `--statedir DIR` names the
 //!   kernel's state folder, else it is `<current dir>/.fantastic`.
 //! - `$env:NAME`: a string value that is exactly `$env:NAME`, anywhere in the
@@ -129,15 +129,15 @@ pub(crate) async fn call(item: Value, cli: &Path) -> Result<Value, String> {
 
 /// One MCP client session on the kernel's channel.
 struct Session {
-    lines: tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
-    w: tokio::net::tcp::OwnedWriteHalf,
+    lines: tokio::io::Lines<BufReader<tokio::io::ReadHalf<crate::local::Stream>>>,
+    w: tokio::io::WriteHalf<crate::local::Stream>,
 }
 
 impl Session {
     async fn open(cli: &Path) -> Result<Self, String> {
         let sock = crate::local::connect(cli, MCP)
             .await
-            .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", cli.join(MCP).display()))?;
+            .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", crate::local::address(cli, MCP).display()))?;
         let (r, w) = sock.into_split();
         let mut s = Self { lines: BufReader::new(r).lines(), w };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -214,24 +214,14 @@ mod tests {
         assert_eq!(item["payload"]["k"], "x $env:KEY");
     }
 
-    /// A fake kernel channel in `cli`: it takes the token, answers the `send` tool with
-    /// its ack and pushes the settle after it.
+    /// A fake kernel channel in `cli`: it answers the `send` tool with its ack and
+    /// pushes the settle after it.
     async fn fake_channel(cli: &Path) {
-        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::fs::create_dir_all(cli).unwrap();
-        std::fs::write(
-            cli.join(MCP),
-            format!("pid: {}\nport: {port}\ntoken: tok\n", std::process::id()),
-        )
-        .unwrap();
+        let l = crate::local::bind(cli, MCP).unwrap();
         tokio::spawn(async move {
-            let (s, _) = l.accept().await.unwrap();
+            let s = l.accept().await.unwrap();
             let (r, mut w) = s.into_split();
-            let mut r = BufReader::new(r);
-            let mut tok = [0u8; 3];
-            tokio::io::AsyncReadExt::read_exact(&mut r, &mut tok).await.unwrap();
-            let mut lines = r.lines();
+            let mut lines = BufReader::new(r).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let m: Value = serde_json::from_str(&line).unwrap();
                 if m["method"] != "tools/call" {

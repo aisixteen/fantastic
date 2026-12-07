@@ -3,14 +3,9 @@
 
 use schemars::JsonSchema;
 
-/// The fields a web_rest leg's record carries.
+/// The fields a web_rest leg's record carries: none of its own (its `can` lines
+/// are what it may reach).
 #[derive(Debug, JsonSchema)]
-pub struct Record {
-    /// Who may reach this leg; absent, the leg is sealed.
-    pub ingress_rule: Option<fantastic_io_bridge::authorizer::IngressName>,
-    /// The env var the `password_ingress` rule reads the group token from.
-    #[schemars(length(min = 1))]
-    pub token_env: Option<String>,
-}
+pub struct Record {}
 
 fantastic_kernel::record!(Record);

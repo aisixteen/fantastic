@@ -119,9 +119,6 @@ async fn renderer_reply(host: &Host, id: String, done: Done<Value>) {
 
 /// ANSWER ONE `web_call` of the canvas `me`.
 pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, done: Done<Value>) {
-    // what the page's leg asks is the canvas's own work; any other asker stays itself
-    let orig = by;
-    let by = &by.for_page();
     let ty = payload.r#type;
     let rest = payload.rest;
     macro_rules! take {
@@ -150,7 +147,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
                 return renderer_reply(host, a.id, done).await;
             }
             let (h, id) = (host.clone(), a.id.clone());
-            orig.asker(host, &a.id, json!({"type": "reflect"}), move |out| async move {
+            by.asker(host, &a.id, json!({"type": "reflect"}), move |out| async move {
                 if out.result.get("error").is_some() {
                     return done(out.result).await;
                 }
@@ -172,8 +169,9 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
                 return done(r).await;
             }
             let lock = if a.on { json!(true) } else { Value::Null };
+            // the lock is the asker's change of the cell, judged by its lines
             let p = json!({"type": "update_agent", "id": a.id, "delete_lock": lock});
-            by.own(host, "kernel", p, move |out| async move { done(out.result).await }).await;
+            by.asker(host, "kernel", p, move |out| async move { done(out.result).await }).await;
         }
         "hide" | "show" | "min" | "max" | "pin" | "unpin" => {
             let a = take!(Id);
@@ -228,7 +226,8 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             if let Err(r) = child(host, me, &ty, &a.id) {
                 return done(r).await;
             }
-            by.own(host, "kernel", json!({"type": "delete_agent", "id": a.id}), move |out| async move { done(out.result).await }).await;
+            // the asker's delete, judged by its lines
+            by.asker(host, "kernel", json!({"type": "delete_agent", "id": a.id}), move |out| async move { done(out.result).await }).await;
         }
         t if VERB_TYPES.contains(&t) => {
             let mut p = rest;

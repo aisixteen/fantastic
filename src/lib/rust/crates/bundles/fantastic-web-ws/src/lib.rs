@@ -52,7 +52,7 @@ async fn serve(
     kernel: &Arc<Kernel>,
 ) -> (Reply, Option<Blob>) {
     match call {
-        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id, kernel)), None),
+        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id)), None),
         verbs::Call::GetRoutes(_) => (
             Some(json!({
                 "routes": [{
@@ -138,23 +138,10 @@ fn mount_path(agent_id: &AgentId, kernel: &Kernel) -> String {
 
 /// `reflect` — identity, what the leg is for and its auth posture; the path it
 /// mounts is `get_routes`' alone.
-fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
+fn reflect_reply(agent_id: &AgentId) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(agent_id.as_str()));
     out.insert("sentence".into(), json!(MAN));
-    // The leg is a CHANNEL — surface its auth posture so discovery-through-denial
-    // has something to discover (the door + the pointer to how to open it).
-    let meta = kernel.resolve_target(agent_id.as_str())
-        .map(|a| a.record().meta.clone())
-        .unwrap_or_default();
-    if let Some(posture) = fantastic_io_bridge::authorizer::Rules::of(&meta)
-        .unwrap_or_default()
-        .describe()
-        .as_object() {
-        for (k, v) in posture {
-            out.insert(k.clone(), v.clone());
-        }
-    }
     Value::Object(out)
 }
 

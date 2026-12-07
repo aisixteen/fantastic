@@ -24,18 +24,13 @@ async fn watched_agent(kernel: &Arc<Kernel>, tmp: &TempDir, leg: &str, grant: bo
     let r = call(kernel, "kernel", rec).await;
     assert_eq!(r["id"], json!("files"), "{r}");
     if grant {
-        let g = call(
-            kernel,
-            "kernel",
-            json!({"type": "update_agent", "id": leg,
-                   "can": {"kernel_state": {"call": ["*"]}, "files": {"call": ["*"]}}}),
-        )
-        .await;
-        assert!(g.get("error").is_none(), "grant the leg: {g}");
-        // and its host, which caps it
+        let lines = json!({"kernel_state": {"call": ["*"]}, "files": {"call": ["*"]}});
+        // its host first, which caps it
         if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
-            super::host_holds_legs_lines(kernel, host.as_str());
+            super::host_holds(kernel, host.as_str(), lines.clone());
         }
+        let g = call(kernel, "kernel", json!({"type": "update_agent", "id": leg, "can": lines})).await;
+        assert!(g.get("error").is_none(), "grant the leg: {g}");
     }
 }
 

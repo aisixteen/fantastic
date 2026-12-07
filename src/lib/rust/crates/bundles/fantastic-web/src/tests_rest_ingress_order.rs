@@ -1,14 +1,8 @@
-//! web_rest judges a request BEFORE it reads the body, and bounds the body — the
-//! twin of python `web_rest/tests/test_web_rest_ingress_order.py`.
+//! web_rest bounds the request body — the twin of python
+//! `web_rest/tests/test_web_rest_ingress_order.py`.
 //!
-//! The rule judges the request on what it says up front (its target and its
-//! `X-Fantastic-Auth` credential), and only an admitted request's body is read —
-//! at most `MAX_BODY` bytes (16 MiB, io_bridge's `MAX_FRAME`: the one frame cap
-//! every wire leg holds); past it the request is refused, loud, 413. Buffering
-//! and parsing the body first would let a sealed or password-gated leg make the
-//! kernel hold any amount of data from a client it is about to refuse.
-//!
-//! A non-ASCII credential is a plain 403 at this leg.
+//! The body is read at most `MAX_BODY` bytes (16 MiB, io_bridge's `MAX_FRAME`: the
+//! one frame cap every wire leg holds); past it the request is refused, loud, 413.
 //!
 //! Over a RAW socket: what is asserted is that the answer comes while the client
 //! still holds the rest of its body back — a leg that read first would wait for it.
@@ -16,31 +10,21 @@
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const SEALED_ERROR: &str = "edge sealed by policy";
-const TOKEN_ENV: &str = "FANTASTIC_GROUP_TOKEN_WEB_REST_ORDER";
-
-/// A web host on `port` with ONE rest leg `leg` carrying `ingress` (`None` =
-/// sealed), granted the root.
+/// A web host on `port` with ONE rest leg `leg`, granted the root.
 async fn host(
     tmp: &TempDir,
     port: u16,
     web_id: &str,
     leg: &str,
-    ingress: Option<Value>,
 ) -> Arc<Kernel> {
     let kernel = mk_kernel(tmp, false, true);
-    let mut rest = json!({"type": "create_agent", "parent_id": web_id,
+    let rest = json!({"type": "create_agent", "parent_id": web_id,
                           "handler_module": "web_rest.tools", "id": leg,
                           "can": {"kernel_state": {"call": ["*"]}}});
-    if let Some(rule) = ingress {
-        if rule == json!("password_ingress") {
-            rest["token_env"] = json!(TOKEN_ENV);
-        }
-        rest["ingress_rule"] = rule;
-    }
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": port,
+               "can": {"kernel_state": {"call": ["*"]}}}),
         rest,
     ] {
         let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
@@ -158,67 +142,6 @@ fn too_large(n: usize) -> Value {
     })
 }
 
-#[tokio::test]
-async fn a_sealed_leg_refuses_before_reading_the_body() {
-    let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = host(&tmp, port, "web_order_sealed", "rs", None).await;
-    let got = post_holding_back(
-        port,
-        "/rs/kernel_state",
-        &[],
-        1_000_000,
-        &b"{not json at all ".repeat(64),
-    )
-    .await;
-    let (status, body) = got.expect("the sealed leg answered without the body");
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["error"], SEALED_ERROR, "{body}");
-    stop(&kernel, "web_order_sealed").await;
-}
-
-#[tokio::test]
-async fn a_wrong_credential_is_refused_before_reading_the_body() {
-    std::env::set_var(TOKEN_ENV, "grp");
-    let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = host(
-        &tmp,
-        port,
-        "web_order_pw",
-        "pw",
-        Some(json!("password_ingress")),
-    )
-    .await;
-    let reflect = br#"{"type": "reflect"}"#;
-    // `été` as latin-1 bytes, and `päss` as utf-8
-    for token in [&b"nope"[..], &[0xe9, b't', 0xe9][..], "päss".as_bytes()] {
-        let got = post_holding_back(
-            port,
-            "/pw/kernel_state",
-            &[("x-fantastic-auth", token)],
-            reflect.len() + 1_000_000,
-            reflect,
-        )
-        .await;
-        let (status, out) = got.expect("refused without the body");
-        assert_eq!(status, 403, "{token:?} {out}");
-        assert_eq!(out["reason"], "unauthorized", "{token:?} {out}");
-    }
-    let mut settles = super::RestSettles::new(&kernel, "pw").await;
-    let (status, out) = post_whole(
-        port,
-        "/pw/kernel_state",
-        &[("x-fantastic-auth", b"grp")],
-        reflect,
-    )
-    .await;
-    assert_eq!(status, 200, "{out}");
-    let (out, _) = settles.of(&out).await;
-    assert_eq!(out["id"], "kernel_state", "{out}");
-    stop(&kernel, "web_order_pw").await;
-}
-
 #[test]
 fn the_body_bound_is_the_one_frame_cap() {
     assert_eq!(
@@ -237,7 +160,6 @@ async fn a_declared_oversize_body_is_refused_unread() {
         port,
         "web_order_big",
         "ro",
-        Some(json!("allow_all_ingress")),
     )
     .await;
     let max = crate::handlers::MAX_BODY;
@@ -257,7 +179,6 @@ async fn an_undeclared_oversize_body_stops_at_the_bound() {
         port,
         "web_order_chunked",
         "ro",
-        Some(json!("allow_all_ingress")),
     )
     .await;
     let max = crate::handlers::MAX_BODY;

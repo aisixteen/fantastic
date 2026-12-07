@@ -175,8 +175,8 @@ Bundles linked in every build:
 | `fantastic-static-loader`      | declarative YAML roster loader — hydrates the declared agents at boot as kernel bookkeeping (the root's `create_agent` run directly) |
 | `fantastic-file`               | filesystem-as-agent (the fs edge of the io family; the callers' `can` lines decide who calls it, deny-all `allow` list) + text editing with versions |
 | `fantastic-web`                | axum HTTP host — rendering routes; mounts child call surfaces; the file route hands each fetch to the host (`fetch_file`), which reads AS ITSELF |
-| `fantastic-web-ws`             | WS verb channel (mounted onto a parent web); sealed to its WS clients by default (`ingress_rule`; never judges an in-kernel caller); an admitted frame is handed to the leg and sent onward AS THE LEG |
-| `fantastic-web-rest`           | REST verb channel (mounted onto a parent web); sealed to its HTTP clients by default (`ingress_rule`; never judges an in-kernel caller); the gate runs BEFORE the body is read, and a body past 16 MiB (io_bridge `MAX_FRAME`) is a 413; an admitted call is handed to the leg and sent onward AS THE LEG |
+| `fantastic-web-ws`             | WS verb channel (mounted onto a parent web); a frame is handed to the leg and sent onward AS THE LEG, fenced by the leg's own lines |
+| `fantastic-web-rest`           | REST verb channel (mounted onto a parent web); a body past 16 MiB (io_bridge `MAX_FRAME`) is a 413; a call is handed to the leg and sent onward AS THE LEG, fenced by the leg's own lines |
 | `fantastic-scheduler`          | recurring tasks on a tokio tick; a schedule fires AS THE SCHEDULER (its `can` lines decide), and every caller the gate admits sees and drives every schedule |
 | `fantastic-bridge`             | cross-kernel bridge — two bundles, `ws_bridge.tools` and `relay_connector.tools` — WS-only, asymmetric (memory / WS); an inbound `call` frame is served AS THE LEG (its `can` lines); a leg's rules are read off its record per frame; a relay leg reads its password from a credential_store ref before every dial |
 | `fantastic-ollama-backend`     | local LLM via ollama |

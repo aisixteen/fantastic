@@ -1,8 +1,10 @@
-//! One `can` line: a target and the one level held on it (grant model v9, #754).
+//! One `can` line: a target and a level held on it (grant model v9, #754).
 //!
 //! A record's `can` is `{target: {call: [verbs]} | {update: [fields]} |
-//! {create: {who: [ids], what: "*" | {bundle: {field: value}}}}}`. A target is a
-//! literal local agent id or `$parent`, and holds exactly one level. `*` means
+//! {create: {who: [ids], what: "*" | {bundle: {field: value}}}} |
+//! {call: [verbs], create: {…}}}`. A target is a literal local agent id or
+//! `$parent`. It holds one level, or `call` and `create` together (two lines on
+//! one target, each checked as alone); `update` is always alone. `*` means
 //! everything in any slot (verbs, fields, ids, bundles); a target is never a
 //! wildcard. Peer targets (`<guid>|<agent>`, `<guid>|*`) are parked.
 
@@ -29,7 +31,7 @@ pub enum What {
     Bundles(BTreeMap<String, Map<String, Value>>),
 }
 
-/// The one level a line holds on its target. `update` includes `call`, and
+/// The level a line holds on its target. `update` includes `call`, and
 /// `create` includes `update`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Level {
@@ -52,7 +54,7 @@ pub enum Level {
 pub struct Line {
     /// The agent the line is about.
     pub target: Target,
-    /// The one level held on it.
+    /// The level held on it.
     pub level: Level,
 }
 
@@ -157,23 +159,29 @@ fn what(target: &str, v: &Value) -> Result<What, String> {
     Ok(What::Bundles(out))
 }
 
-/// The one level key of a target's entry.
-fn level(target: &str, v: &Value) -> Result<Level, String> {
+/// The levels of a target's entry: one of call, update, create, or call and
+/// create together.
+fn levels(target: &str, v: &Value) -> Result<Vec<Level>, String> {
     let Some(entry) = v.as_object() else {
         return Err(format!(
             "can[{}] is not a map holding one of call, update, create",
             repr(target)
         ));
     };
-    if entry.len() != 1 {
+    let pair = entry.len() == 2 && entry.contains_key("call") && entry.contains_key("create");
+    if entry.len() != 1 && !pair {
         return Err(format!(
-            "can[{}] holds {} levels — a target holds exactly one of call, update, create",
+            "can[{}] holds {} levels — a target holds one of call, update, create, or call and create together",
             repr(target),
             entry.len()
         ));
     }
-    let (key, slot) = entry.iter().next().expect("one entry");
-    let lvl = match key.as_str() {
+    entry.iter().map(|(key, slot)| level(target, key, slot)).collect()
+}
+
+/// One level key of a target's entry and its slot.
+fn level(target: &str, key: &str, slot: &Value) -> Result<Level, String> {
+    let lvl = match key {
         "call" => Level::Call(names(target, "call", slot)?),
         "update" => Level::Update(names(target, "update", slot)?),
         "create" => {
@@ -253,14 +261,15 @@ pub fn parse_can(v: &Value) -> Result<Vec<Line>, String> {
     let mut lines = Vec::with_capacity(map.len());
     for (key, entry) in map {
         let target = target(key)?;
-        let level = level(key, entry)?;
-        if target == Target::Parent && !matches!(level, Level::Call(_)) {
-            return Err(format!(
-                "can[{}] holds update or create — $parent takes call only",
-                repr(key)
-            ));
+        for level in levels(key, entry)? {
+            if target == Target::Parent && !matches!(level, Level::Call(_)) {
+                return Err(format!(
+                    "can[{}] holds update or create — $parent takes call only",
+                    repr(key)
+                ));
+            }
+            lines.push(Line { target: target.clone(), level });
         }
-        lines.push(Line { target, level });
     }
     Ok(lines)
 }

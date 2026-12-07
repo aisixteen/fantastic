@@ -10,16 +10,12 @@
 //! Routes mounted:
 //!
 //! - `POST /<self_id>/{target_id}` body=payload → kernel.send → JSON;
-//!   headers `X-Fantastic-Auth` (credential), `X-Fantastic-Execution-Id` (the
-//!   item `id`); handed to this leg (`inbound_call`), which sends it onward AS
+//!   header `X-Fantastic-Execution-Id` (the item `id`); handed to this leg (`inbound_call`), which sends it onward AS
 //!   ITSELF
 //! - `GET  /<self_id>/_reflect` → kernel.reflect (root tree)
 //! - `GET  /<self_id>/_reflect/{target_id}` → reflect on a specific agent
 //!
-//! GATE FIRST, THEN THE BODY. A POST is judged by the
-//! leg's ingress rule on what the request says up front — its target and its
-//! `X-Fantastic-Auth` credential — and only an admitted request's body is read,
-//! at most 16 MiB (io_bridge's `MAX_FRAME`, the one frame cap every wire leg
+//! THE BODY, BOUNDED. A POST's body is read at most 16 MiB (io_bridge's `MAX_FRAME`, the one frame cap every wire leg
 //! holds); a larger body is refused 413, loud, with nothing past the bound read (a
 //! declared `Content-Length` over it is refused unread). Implemented by the
 //! parent web's router (`fantastic-web`'s `rest_post`).
@@ -42,7 +38,7 @@ use std::sync::Arc;
 pub const HANDLER_MODULE: &str = "web_rest.tools";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The REST call surface of a web host: POST /<id>/<target> sends the body onward as this leg, gated as the leg; GET /<id>/_reflect[/<target>] reflects. Sealed to HTTP clients by default (its ingress_rule); the token rides the X-Fantastic-Auth header.";
+const MAN: &str = "The REST call surface of a web host: POST /<id>/<target> sends the body onward as this leg, gated as the leg by its own lines; GET /<id>/_reflect[/<target>] reflects.";
 
 /// The REST verb-channel bundle.
 pub struct WebRestBundle;
@@ -55,7 +51,7 @@ async fn serve(
     kernel: &Arc<Kernel>,
 ) -> (Reply, Option<Blob>) {
     match call {
-        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id, kernel)), None),
+        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id)), None),
         verbs::Call::GetRoutes(_) => (Some(get_routes(agent_id)), None),
         verbs::Call::InboundCall(a) => match fantastic_web_ws::inbound::call(a, body, kernel).await {
             Some((v, b)) => (Some(v), b),
@@ -113,23 +109,10 @@ impl Handler for WebRestBundle {
 
 /// `reflect` — identity, what the leg is for and its auth posture; the routes it
 /// mounts are `get_routes`' alone.
-fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
+fn reflect_reply(agent_id: &AgentId) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(agent_id.as_str()));
     out.insert("sentence".into(), json!(MAN));
-    // The REST face is a CHANNEL — surface its auth posture so a denied client
-    // can find the door (discovery-through-denial).
-    let meta = kernel.resolve_target(agent_id.as_str())
-        .map(|a| a.record().meta.clone())
-        .unwrap_or_default();
-    if let Some(posture) = fantastic_io_bridge::authorizer::Rules::of(&meta)
-        .unwrap_or_default()
-        .describe()
-        .as_object() {
-        for (k, v) in posture {
-            out.insert(k.clone(), v.clone());
-        }
-    }
     Value::Object(out)
 }
 

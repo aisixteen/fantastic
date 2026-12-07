@@ -788,10 +788,11 @@ async fn add_backend_on(kernel: &Arc<Kernel>, id: &str, file_id: &str, module: &
     for (k, v) in memory {
         create[k] = v;
     }
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
+    let made = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
         .await
         .remove(0)
         .result;
+    assert_eq!(made["id"], json!(id), "{made}");
     // its boot reads are steps (#795): a message sent while they run is stored and read
     // back by them, so a test's first send waits for THIS agent's boot to end
     let me = AgentId::from(id);

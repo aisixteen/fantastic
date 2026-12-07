@@ -4,8 +4,8 @@
 //! ```text
 //!   <home>/user/keys/              0700
 //!   ├── mode                       0600   "plain" | "secure"
-//!   ├── refs.json                  0600   {ref: host} — the keys stored, NO values
-//!   └── credentials.yaml           0600   the PLAIN mode's values
+//!   ├── refs.json                  0600   {store: {ref: host}} — the keys stored, NO values
+//!   └── <store id>.yaml            0600   the PLAIN mode's values, one file per key store
 //! ```
 //!
 //! The keys themselves live in the kernel's CREDENTIAL STORE (the
@@ -13,9 +13,9 @@
 //! host, written and read only with secret marks, never in a record, a row or
 //! the environment. The mode decides that store's BACKEND ([`Mode::store`]):
 //!
-//! - PLAIN — one private file, `keys/credentials.yaml` (0600): no keychain,
-//!   no prompts, readable by anything running as the user;
-//! - SECURE — the platform keychain, one item per ref.
+//! - PLAIN — one private file per key store, `keys/<store id>.yaml` (0600): no
+//!   keychain, no prompts, readable by anything running as the user;
+//! - SECURE — the platform keychain, one item per store and ref.
 //!
 //! Changing the mode with keys already stored is refused by the caller (the
 //! values would stay behind in the old backend).
@@ -59,17 +59,15 @@ impl Mode {
             _ => None,
         }
     }
-    /// The credential store's record fields for this mode, under `home`.
-    pub fn store(self, home: &std::path::Path) -> Value {
+    /// The record fields of credential store `store` for this mode, under `home`.
+    pub fn store(self, home: &std::path::Path, store: &str) -> Value {
         match self {
-            Mode::Plain => json!({"backend": "file", "file": keys_dir(home).join(CREDENTIALS).display().to_string()}),
+            Mode::Plain => json!({"backend": "file", "file": keys_dir(home).join(format!("{store}.yaml")).display().to_string()}),
             Mode::Secure => json!({"backend": "keychain", "keychain_namespace": KEYCHAIN_NAMESPACE}),
         }
     }
 }
 
-/// The plain mode's file, in the keys dir.
-pub const CREDENTIALS: &str = "credentials.yaml";
 
 /// The key-mode choice over the keys dir.
 pub struct Secrets {
@@ -120,30 +118,61 @@ impl Secrets {
         let dir = self.dir().map(|d| d.display().to_string()).unwrap_or_else(|e| e);
         match mode {
             None => "not chosen — pick plain or secure before storing a key".to_string(),
-            Some(Mode::Plain) => format!("plain text in {dir}/{CREDENTIALS} (0600)"),
+            Some(Mode::Plain) => format!("plain text in {dir}, one 0600 file per key store"),
             Some(Mode::Secure) => format!("the keychain (namespace {KEYCHAIN_NAMESPACE}, one item per key)"),
         }
     }
 
-    /// The refs stored so far (`ref → host`) — metadata only, so a new
-    /// project's credential store knows the keys this home already holds.
-    pub fn refs(&self) -> Result<Vec<(String, String)>, String> {
+    /// Every ref stored so far, by key store: `store → ref → host` — metadata only,
+    /// so a new project's credential store knows the keys this home already holds in
+    /// a store of that id. A value is kept per store, so a ref is remembered per store.
+    /// A `refs.json` of any other shape is refused, naming the file.
+    fn all_refs(&self) -> Result<serde_json::Map<String, Value>, String> {
         let dir = self.dir()?;
         if !dir.exists() {
-            return Ok(Vec::new());
+            return Ok(serde_json::Map::new());
         }
-        let Some(b) = read_private(&dir.join(REFS)).map_err(msg)? else { return Ok(Vec::new()) };
+        let Some(b) = read_private(&dir.join(REFS)).map_err(msg)? else { return Ok(serde_json::Map::new()) };
         let v: Value = serde_json::from_slice(&b).map_err(|e| format!("secrets: {REFS}: {e}"))?;
-        Ok(v.as_object()
+        let Value::Object(all) = v else { return Err(format!("secrets: {REFS} is not a map of key store to refs")) };
+        for (store, refs) in &all {
+            let ok = refs.as_object().is_some_and(|m| m.values().all(Value::is_string));
+            if !ok {
+                return Err(format!("secrets: {REFS}: {store:?} is not a map of ref to host"));
+            }
+        }
+        Ok(all)
+    }
+
+    /// The refs stored so far in key store `store` (`ref → host`), sorted by ref.
+    pub fn refs(&self, store: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self
+            .all_refs()?
+            .get(store)
+            .and_then(Value::as_object)
             .map(|m| m.iter().map(|(k, h)| (k.clone(), h.as_str().unwrap_or("").to_string())).collect())
             .unwrap_or_default())
     }
 
-    /// Remember that a key is stored under `r`, bound to `host`.
-    pub fn remember_ref(&self, r: &str, host: &str) -> Result<(), String> {
+    /// Every ref stored so far: `(store, ref, host)`, sorted by store, then ref.
+    pub fn every_ref(&self) -> Result<Vec<(String, String, String)>, String> {
+        let mut out = Vec::new();
+        for (store, refs) in self.all_refs()? {
+            for (r, h) in refs.as_object().into_iter().flatten() {
+                out.push((store.clone(), r.clone(), h.as_str().unwrap_or("").to_string()));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remember that a key is stored in key store `store` under `r`, bound to `host`.
+    pub fn remember_ref(&self, store: &str, r: &str, host: &str) -> Result<(), String> {
         let dir = self.dir()?;
-        let mut all: serde_json::Map<String, Value> = self.refs()?.into_iter().map(|(k, h)| (k, json!(h))).collect();
-        all.insert(r.to_string(), json!(host));
+        let mut all = self.all_refs()?;
+        let refs = all.entry(store.to_string()).or_insert_with(|| json!({}));
+        if let Some(m) = refs.as_object_mut() {
+            m.insert(r.to_string(), json!(host));
+        }
         let body = serde_json::to_vec_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
         write_private(&dir.join(REFS), &body).map_err(msg)
     }
@@ -187,9 +216,18 @@ mod tests {
         assert_eq!(s.mode().unwrap(), Some(Mode::Plain));
         s.set_mode(Mode::Secure).unwrap();
         assert_eq!(s.mode().unwrap(), Some(Mode::Secure));
-        assert!(s.refs().unwrap().is_empty());
-        s.remember_ref("vllm/box:8000", "box:8000").unwrap();
-        assert_eq!(s.refs().unwrap(), vec![("vllm/box:8000".to_string(), "box:8000".to_string())]);
+        assert!(s.refs("cli_credentials").unwrap().is_empty());
+        s.remember_ref("cli_credentials", "vllm/box:8000", "box:8000").unwrap();
+        assert_eq!(s.refs("cli_credentials").unwrap(), vec![("vllm/box:8000".to_string(), "box:8000".to_string())]);
+        // a ref is remembered per store: the other store knows nothing of it
+        assert!(s.refs("page_credentials").unwrap().is_empty());
+        assert_eq!(
+            s.every_ref().unwrap(),
+            vec![("cli_credentials".to_string(), "vllm/box:8000".to_string(), "box:8000".to_string())]
+        );
+        // a refs file of another shape is refused, naming it
+        fs::write(h.join("user/keys/refs.json"), br#"{"vllm/box:8000": "box:8000"}"#).unwrap();
+        assert!(s.refs("cli_credentials").unwrap_err().contains("refs.json"));
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -209,9 +247,10 @@ mod tests {
     #[test]
     fn each_mode_names_its_credential_store_backend() {
         let h = PathBuf::from("/h");
-        // `/h/user/keys/credentials.yaml`, in this OS's separators
-        let file = ["user", "keys", CREDENTIALS].iter().fold(h.clone(), |p, c| p.join(c));
-        assert_eq!(Mode::Plain.store(&h), json!({"backend": "file", "file": file.display().to_string()}));
-        assert_eq!(Mode::Secure.store(&h)["backend"], "keychain");
+        // `/h/user/keys/page_credentials.yaml`, in this OS's separators: one file per store
+        let file = ["user", "keys", "page_credentials.yaml"].iter().fold(h.clone(), |p, c| p.join(c));
+        assert_eq!(Mode::Plain.store(&h, "page_credentials"), json!({"backend": "file", "file": file.display().to_string()}));
+        assert_ne!(Mode::Plain.store(&h, "cli_credentials"), Mode::Plain.store(&h, "page_credentials"));
+        assert_eq!(Mode::Secure.store(&h, "page_credentials")["backend"], "keychain");
     }
 }

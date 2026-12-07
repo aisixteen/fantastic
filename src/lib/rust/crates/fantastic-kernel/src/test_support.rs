@@ -611,7 +611,7 @@ pub fn grant(kernel: &Arc<Kernel>, holder: &str, target: &str, level: Value) {
         .resolve_target(holder)
         .unwrap_or_else(|| panic!("grant: no agent {holder}"));
     kernel
-        .edit_can(&agent.id, None, |can, _| {
+        .edit_can(&agent.id, |can, _| {
             can.insert(target.to_string(), level);
             Ok(true)
         })
@@ -628,7 +628,7 @@ pub fn revoke(kernel: &Arc<Kernel>, holder: &str, target: &str) -> bool {
         .resolve_target(holder)
         .unwrap_or_else(|| panic!("revoke: no agent {holder}"));
     kernel
-        .edit_can(&agent.id, None, |can, _| Ok(can.remove(target).is_some()))
+        .edit_can(&agent.id, |can, _| Ok(can.remove(target).is_some()))
         .unwrap_or_else(|e| panic!("revoke: {holder} -> {target}: {e}"))
 }
 

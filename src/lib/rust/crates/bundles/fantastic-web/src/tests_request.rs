@@ -126,7 +126,8 @@ async fn world_named(web: &str, allow: &[String], bound_host: &str) -> Arc<Kerne
     let made = create(
         &k,
         json!({"handler_module": HANDLER_MODULE, "id": web, "port": free_port(),
-               "request_allow": allow, "can": {"creds": {"call": ["*"]}}}),
+               "request_allow": allow, "credential_store_id": "creds",
+               "can": {"creds": {"call": ["*"]}}}),
     )
     .await;
     assert_eq!(made["id"], json!(web), "{made}");

@@ -19,6 +19,9 @@ pub struct Record {
     pub allowed_origins: Option<Vec<String>>,
     /// The hosts `request` may call, each `scheme://host[:port]` (a leading `*.` on the host admits its subdomains); absent or empty = no outbound call.
     pub request_allow: Option<Vec<String>>,
+    /// The credential store `request` reads a host's key from (an agent id); absent = no key is read.
+    #[schemars(length(min = 1))]
+    pub credential_store_id: Option<String>,
 }
 
 fantastic_kernel::record!(Record);

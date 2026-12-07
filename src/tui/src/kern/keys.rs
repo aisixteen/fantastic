@@ -1,11 +1,17 @@
 //! PROVIDER KEYS — in the kernel's CREDENTIAL STORE, never the environment
 //! (owner, 2026-10-01: keys only through `credential_store`; no restarts).
 //!
-//! - ONE store agent, `credentials`, under `user` (the blueprint's record, outside
-//!   the user space). Its BACKEND is the user's key mode
-//!   (`fantastic_user_home_store::secrets`): plain → one 0600 file in the user's
-//!   home, secure → the keychain, set on the record at boot. No mode chosen = no
-//!   backend, and a key cannot be stored until one is.
+//! - ONE STORE PER TRUST AREA (#918), each a blueprint record under `user`, beside
+//!   the user space: `page_credentials` for the page (its leg, the main canvas,
+//!   the canvas's set-up cell) and `cli_credentials` for the shell's set-up wizard
+//!   and the coding CLI's leg. Which store a flow uses is NAMED, never found: the
+//!   `credential_store_id` of the asker or of the agent the flow runs at, or of its
+//!   nearest ancestor naming one ([`store_for`]). A value is kept per store: a key
+//!   stored for the page is not one the shell's agents read.
+//! - Each store's BACKEND is the user's key mode
+//!   (`fantastic_user_home_store::secrets`): plain → one 0600 file per store in the
+//!   user's home, secure → the keychain, set on every store's record at boot. No
+//!   mode chosen = no backend, and a key cannot be stored until one is.
 //! - A key is a REF, `<provider>/<host>` (`responses/api.openai.com`), bound to
 //!   the endpoint's host: the store refuses to hand it out for any other host.
 //!   The ref is DECLARED on the store's record (`update_agent` on its `refs`),
@@ -14,7 +20,7 @@
 //! - An AI agent NAMES its ref on its record (`credentials: {store, ref}`) and
 //!   its backend reads it before every request: a stored or rotated key is live
 //!   on the next call, with no restart. Reading it takes the agent's own line
-//!   `credentials: {call: [get]}` — written by whoever creates it (nothing adds it for them).
+//!   `<store>: {call: [get]}` — written by whoever creates it (nothing adds it for them).
 //! - The refs (metadata only — host, field names) are also remembered in the
 //!   user's home, so every project's store knows the keys already stored there.
 
@@ -25,8 +31,12 @@ use serde_json::{json, Map, Value};
 use crate::kern::cps::Done;
 use crate::kern::host::Host;
 
-/// The credential store's id.
-pub const STORE: &str = "credentials";
+/// The record field naming the credential store a holder's flows use (an agent
+/// id), as `memory_store_id` names a memory store.
+pub const STORE_FIELD: &str = "credential_store_id";
+/// The agent whose `credential_store_id` the shell's own flows (the terminal's
+/// set-up wizard) use: the person's agent.
+pub const SHELL_HOLDER: &str = "user";
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
 
@@ -56,24 +66,84 @@ pub fn ref_for(module: &str, endpoint: &str) -> Result<String, String> {
     Ok(format!("{provider}/{host}"))
 }
 
-fn store_meta(h: &Host) -> Option<Map<String, Value>> {
-    h.kernel.resolve_target(STORE).map(|a| a.record().meta.clone())
+fn store_meta(h: &Host, store: &str) -> Option<Map<String, Value>> {
+    h.kernel.resolve_target(store).map(|a| a.record().meta.clone())
+}
+
+/// The credential store the flows of `holder` use: the `credential_store_id` of
+/// `holder` or of its nearest ancestor naming one (a sub-canvas uses its canvas's,
+/// a page leg its web host's). `Err` when none names one, or the one named is not in
+/// the tree.
+pub fn store_for(h: &Host, holder: &str) -> Result<String, String> {
+    let mut cur = h.kernel.resolve_target(holder);
+    while let Some(a) = cur {
+        let named = a.record().meta.get(STORE_FIELD).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(s) = named {
+            if !h.kernel.exists(&s) {
+                return Err(format!("the credential store `{s}` that `{}` names is not in the tree", a.id.0));
+            }
+            return Ok(s);
+        }
+        cur = a.parent_id.as_ref().and_then(|p| h.kernel.resolve_target(p.as_str()));
+    }
+    Err(format!("`{holder}` names no credential store (`{STORE_FIELD}`), nor does an agent above it"))
+}
+
+/// Every credential store a record names in `credential_store_id`, sorted, once each.
+fn named_stores(h: &Host) -> Vec<String> {
+    let mut out: Vec<String> = h
+        .kernel
+        .agent_ids()
+        .into_iter()
+        .filter_map(|id| h.kernel.resolve_target(id.as_str()))
+        .filter_map(|a| a.record().meta.get(STORE_FIELD).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn refs_of(meta: &Map<String, Value>) -> Map<String, Value> {
     meta.get("refs").and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
+/// Every credential store a record names ([`STORE_FIELD`]), each as
+/// [`ensure_store`] sets it, one after another; `done` gets the first refusal, or `Ok`.
+pub async fn ensure_stores(h: &Host, done: Done<Result<(), String>>) {
+    let mut left = named_stores(h);
+    left.reverse();
+    ensure_each(h.clone(), left, done).await;
+}
+
+fn ensure_each(h: Host, mut left: Vec<String>, done: Done<Result<(), String>>) -> futures_util::future::BoxFuture<'static, ()> {
+    Box::pin(async move {
+        let Some(store) = left.pop() else { return done(Ok(())).await };
+        let h2 = h.clone();
+        ensure_store(
+            &h,
+            &store,
+            crate::kern::cps::done(move |r: Result<(), String>| async move {
+                match r {
+                    Ok(()) => ensure_each(h2, left, done).await,
+                    Err(e) => done(Err(e)).await,
+                }
+            }),
+        )
+        .await;
+    })
+}
+
 /// The store's record, as the user's key mode says: its backend set to the
 /// mode's, and every ref the user's home remembers made known to it. With no
 /// mode chosen there is nothing to set. The store itself is the blueprint's. The
 /// `update_agent` is a call (#795): `done` gets the answer with its settle.
-pub async fn ensure_store(h: &Host, done: Done<Result<(), String>>) {
-    match store_update(h) {
+pub async fn ensure_store(h: &Host, store: &str, done: Done<Result<(), String>>) {
+    let store = store.to_string();
+    match store_update(h, &store) {
         Ok(Some(payload)) => {
             h.operator_then("kernel", payload, move |out| async move {
                 done(match out.result.get("error").and_then(Value::as_str) {
-                    Some(e) => Err(format!("the credential store: {e}")),
+                    Some(e) => Err(format!("the credential store {store}: {e}")),
                     None => Ok(()),
                 })
                 .await;
@@ -86,14 +156,14 @@ pub async fn ensure_store(h: &Host, done: Done<Result<(), String>>) {
 }
 
 /// The `update_agent` that sets the store's record as the key mode says; `None` with no mode.
-fn store_update(h: &Host) -> Result<Option<Value>, String> {
+fn store_update(h: &Host, store: &str) -> Result<Option<Value>, String> {
     let s = secrets();
     let Some(m) = s.mode()? else { return Ok(None) };
     // the store's `file` must be ABSOLUTE; a relative FANTASTIC_HOME is made so here
     let home = std::path::absolute(s.home()?).map_err(|e| format!("the user's home: {e}"))?;
-    let mut fields = m.store(&home).as_object().cloned().unwrap_or_default();
-    let mut refs = store_meta(h).map(|m| refs_of(&m)).unwrap_or_default();
-    for (r, host) in s.refs()? {
+    let mut fields = m.store(&home, store).as_object().cloned().unwrap_or_default();
+    let mut refs = store_meta(h, store).map(|m| refs_of(&m)).unwrap_or_default();
+    for (r, host) in s.refs(store)? {
         let e = refs.entry(r).or_insert_with(|| json!({}));
         if let Some(o) = e.as_object_mut() {
             o.entry("host").or_insert(json!(host));
@@ -101,10 +171,10 @@ fn store_update(h: &Host) -> Result<Option<Value>, String> {
         }
     }
     fields.insert("refs".into(), Value::Object(refs));
-    if store_meta(h).is_none() {
-        return Err(format!("the credential store `{STORE}` is not in the tree"));
+    if store_meta(h, store).is_none() {
+        return Err(format!("the credential store `{store}` is not in the tree"));
     }
-    let mut payload = json!({"type": "update_agent", "id": STORE});
+    let mut payload = json!({"type": "update_agent", "id": store});
     payload.as_object_mut().expect("an object").extend(fields);
     Ok(Some(payload))
 }
@@ -118,7 +188,7 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
         Err(e) => return done(Err(e)).await,
     };
     if now.is_some_and(|n| n != m) {
-        match s.refs() {
+        match s.every_ref() {
             Ok(refs) if !refs.is_empty() => {
                 return done(Err(format!(
                     "{} key(s) are kept {} — they cannot move to another mode; forget them first",
@@ -134,7 +204,7 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
     if let Err(e) = s.set_mode(m) {
         return done(Err(e)).await;
     }
-    ensure_store(
+    ensure_stores(
         h,
         crate::kern::cps::done(move |r: Result<(), String>| async move {
             done(r.map(|()| secrets().describe(Some(m)))).await;
@@ -145,15 +215,15 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
 
 /// Declare ref `r` bound to `host` on the store's record, keeping every other
 /// ref: `refs` is written whole, by the operator.
-async fn declare(h: &Host, r: &str, host: &str, done: Done<Result<(), String>>) {
-    let mut refs = store_meta(h).map(|m| refs_of(&m)).unwrap_or_default();
+async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(), String>>) {
+    let mut refs = store_meta(h, store).map(|m| refs_of(&m)).unwrap_or_default();
     let e = refs.entry(r.to_string()).or_insert_with(|| json!({}));
     if let Some(o) = e.as_object_mut() {
         o.insert("host".into(), json!(host));
         o.entry("fields").or_insert(json!([FIELD]));
     }
     let r = r.to_string();
-    h.operator_then("kernel", json!({"type": "update_agent", "id": STORE, "refs": refs}), move |out| async move {
+    h.operator_then("kernel", json!({"type": "update_agent", "id": store, "refs": refs}), move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
             Some(e) => Err(format!("the key's ref {r} could not be declared: {e}")),
             None => Ok(()),
@@ -163,13 +233,13 @@ async fn declare(h: &Host, r: &str, host: &str, done: Done<Result<(), String>>) 
     .await;
 }
 
-/// Store `secret` as the key for `module` at `endpoint`; `done` gets the ref. Three calls in a
-/// chain, each sent when the one before settled: the store's record, the ref's declaration
-/// (`set` never creates one), the value.
+/// Store `secret` in `store` as the key for `module` at `endpoint`; `done` gets the ref. Three
+/// calls in a chain, each sent when the one before settled: the store's record, the ref's
+/// declaration (`set` never creates one), the value.
 ///
 /// It runs in the caller's scope: inside an agent's dispatch its calls are that agent's,
 /// checked against its own lines. [`store_as_shell`] is the shell's own store.
-pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}
@@ -180,9 +250,10 @@ pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: D
         Ok(r) => r,
         Err(e) => return done(Err(e)).await,
     };
-    let (h2, secret, endpoint) = (h.clone(), secret.to_string(), endpoint.to_string());
+    let (h2, secret, endpoint, store) = (h.clone(), secret.to_string(), endpoint.to_string(), store.to_string());
     ensure_store(
         h,
+        &store.clone(),
         crate::kern::cps::done(move |res: Result<(), String>| async move {
             if let Err(e) = res {
                 return done(Err(e)).await;
@@ -191,22 +262,23 @@ pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: D
             let h3 = h2.clone();
             declare(
                 &h2,
+                &store.clone(),
                 &r.clone(),
                 &host.clone(),
                 crate::kern::cps::done(move |res: Result<(), String>| async move {
                     if let Err(e) = res {
                         return done(Err(e)).await;
                     }
-                    let (remember, hostname) = (r.clone(), host);
+                    let (remember, hostname, kept) = (r.clone(), host, store.clone());
                     h3.operator_secret_then(
-                        STORE,
+                        &store,
                         json!({"type": "set", "ref": r, "fields": {FIELD: secret}}),
                         &["fields.api_key"],
                         move |out| async move {
                             if let Some(e) = out.result.get("error").and_then(Value::as_str) {
                                 return done(Err(format!("the key was not stored: {e}"))).await;
                             }
-                            done(secrets().remember_ref(&remember, &hostname).map(|()| remember)).await;
+                            done(secrets().remember_ref(&kept, &remember, &hostname).map(|()| remember)).await;
                         },
                     )
                     .await;
@@ -222,17 +294,22 @@ pub async fn store(h: &Host, module: &str, endpoint: &str, secret: &str, done: D
 /// agent's dispatch (a canvas page's `add_mcp`/`configure_mcp`, the canvas's own work):
 /// only the store's calls run as the operator, in a task of their own; `done` runs back
 /// under the caller's captured identity, so nothing after the store acts as the operator.
-pub async fn store_as_shell(h: &Host, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+pub async fn store_as_shell(h: &Host, store_id: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let back = fantastic_kernel::Inherited::capture();
     let done = crate::kern::cps::done(move |r: Result<String, String>| async move { back.scope(done(r)).await });
-    let (h, module, endpoint, secret) = (h.clone(), module.to_string(), endpoint.to_string(), secret.to_string());
-    tokio::spawn(fantastic_kernel::send::as_operator(async move { store(&h, &module, &endpoint, &secret, done).await }));
+    let (h, store_id, module, endpoint, secret) = (h.clone(), store_id.to_string(), module.to_string(), endpoint.to_string(), secret.to_string());
+    tokio::spawn(fantastic_kernel::send::as_operator(async move { store(&h, &store_id, &module, &endpoint, &secret, done).await }));
 }
 
-/// Every key the user's home remembers: `(ref, host)` — metadata only, never
-/// a value (the set-up wizard's "saved keys").
-pub fn stored() -> Result<Vec<(String, String)>, String> {
-    secrets().refs()
+/// Every key the user's home remembers in key store `store`: `(ref, host)` —
+/// metadata only, never a value (the set-up wizard's "saved keys").
+pub fn stored(store: &str) -> Result<Vec<(String, String)>, String> {
+    secrets().refs(store)
+}
+
+/// [`stored`] for the shell's own key store ([`SHELL_HOLDER`]'s).
+pub fn shell_stored(h: &Host) -> Result<Vec<(String, String)>, String> {
+    store_for(h, SHELL_HOLDER).and_then(|s| stored(&s))
 }
 
 /// Whether `module`'s records take a key: `Some(required)` when its record
@@ -250,19 +327,22 @@ pub fn keyed(h: &Host, module: &str) -> Option<bool> {
         })
 }
 
-/// Name, on a record about to be created, the key it needs: the ref for its
-/// handler at its endpoint, when one is stored. A backend that REQUIRES a key
-/// with none stored is refused here, naming the ref. A record that already
-/// names `credentials` is left as it is.
-pub fn attach(h: &Host, module: &str, rec: &mut Map<String, Value>) -> Result<(), String> {
-    if rec.contains_key("credentials") {
+/// Name, on a record about to be created, the key it needs in `store`: the ref for
+/// its handler at its endpoint, when one is stored there. A backend that REQUIRES a
+/// key with none stored is refused here, naming the ref. A record that already names
+/// `credentials` in `store` is left as it is; one naming another store (a saved
+/// set-up made in another trust area) is named again, in `store`.
+pub fn attach(h: &Host, store: &str, module: &str, rec: &mut Map<String, Value>) -> Result<(), String> {
+    let named = rec.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str);
+    if named == Some(store) {
         return Ok(());
     }
+    rec.remove("credentials");
     let Some(required) = keyed(h, module) else { return Ok(()) };
     let endpoint = rec.get("endpoint").and_then(Value::as_str).unwrap_or("");
     match ref_for(module, endpoint) {
-        Ok(r) if has(h, &r) => {
-            rec.insert("credentials".into(), json!({"store": STORE, "ref": r}));
+        Ok(r) if has(h, store, &r) => {
+            rec.insert("credentials".into(), json!({"store": store, "ref": r}));
             Ok(())
         }
         Ok(r) if required => Err(format!("no key stored for {r} — store one first (k on the set-up page)")),
@@ -271,9 +351,9 @@ pub fn attach(h: &Host, module: &str, rec: &mut Map<String, Value>) -> Result<()
     }
 }
 
-/// Whether a key is stored under `r`.
-pub fn has(h: &Host, r: &str) -> bool {
-    store_meta(h).is_some_and(|m| refs_of(&m).contains_key(r))
+/// Whether a key is declared under `r` in `store`.
+pub fn has(h: &Host, store: &str, r: &str) -> bool {
+    store_meta(h, store).is_some_and(|m| refs_of(&m).contains_key(r))
 }
 
 #[cfg(test)]

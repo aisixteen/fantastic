@@ -55,8 +55,19 @@ fn mk_kernel(tmp: &TempDir, register_ws: bool, register_rest: bool) -> Arc<Kerne
 }
 
 /// THE CAP (rule 6): a leg's line on a target outside the host's tree works only
-/// as far as the host's own lines give there. The host takes every line its legs
-/// hold (`$parent` names the host itself, which needs none).
+/// as far as the host's own lines give there, and a line the operator writes over
+/// the host's cap is trimmed. So the host takes each line of `can` (`$parent` names
+/// the host itself, which needs none) BEFORE its leg is given it.
+pub(super) fn host_holds(kernel: &Arc<Kernel>, web_id: &str, can: Value) {
+    for (target, line) in can.as_object().cloned().unwrap_or_default() {
+        if target != "$parent" {
+            fantastic_kernel::test_support::grant(kernel, web_id, &target, line);
+        }
+    }
+}
+
+/// The host's copy of its legs' lines, written after them (a line the host did not
+/// hold when the leg was made was trimmed: use [`host_holds`] first for those).
 pub(super) fn host_holds_legs_lines(kernel: &Arc<Kernel>, web_id: &str) {
     let Some(web) = kernel.resolve_target(web_id) else { return };
     for leg in web.child_ids() {
@@ -167,15 +178,13 @@ async fn web_with_ws_child_serves_ws() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": web_id,
                 "handler_module": "web_ws.tools",
                 "id": "wws_child",
-                // A WS frame runs as the LEG, and a leg with no
-                // `ingress_rule` is SEALED. An open face says so.
-                "ingress_rule": "allow_all_ingress",
                 // A line's target is a LITERAL id or `$parent` — `"*"` is
                 // never a target, only a verb wildcard.
                 "can": {"$parent": {"call": ["watch"]}, "kernel_state": {"call": ["*"]}},
@@ -241,6 +250,7 @@ async fn web_with_rest_child_serves_rest() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
@@ -249,11 +259,8 @@ async fn web_with_rest_child_serves_rest() {
                 "handler_module": "web_rest.tools",
                 "id": rest_id,
                 // Deny-all: an inbound relay dispatches browser calls into the
-                // kernel AS ITSELF — ingress_rule says WHO may call in, its `can`
-                // says WHERE into the kernel it lands. This test POSTs to `kernel_state`.
-                // The leg SEALS without an explicit rule (403 before dispatch),
-                // so open it here as a browser-facing dev leg would be.
-                "ingress_rule": "allow_all_ingress",
+                // kernel AS ITSELF — its `can` says WHERE into the kernel it
+                // lands. This test POSTs to `kernel_state`.
                 "can": {"kernel_state": {"call": ["*"]}},
             }),
         )])
@@ -332,10 +339,9 @@ async fn web_with_rest_child_serves_rest() {
 // second, incompatible dialect nothing else on the wire spoke. A big upload is
 // a big binary frame, or a `write_stream` per offset.
 
-/// Stage a web + web_ws on `port`. `open_leg` writes
-/// `ingress_rule: allow_all_ingress` onto the web_ws child — WITHOUT it the leg
-/// is SEALED and every frame is denied or dropped, which is what a bare
-/// leg means everywhere else in this kernel.
+/// Stage a web + web_ws on `port`. `open_leg` gives the web_ws child its own
+/// lines — WITHOUT them every frame it is handed is refused by the kernel, which
+/// is what a bare leg means everywhere else in this kernel.
 async fn stage_web_with_ws_leg(
     tmp: &TempDir,
     port: u16,
@@ -362,12 +368,10 @@ async fn stage_web_with_ws_leg(
         "id": format!("{web_id}_ws"),
     });
     if open_leg {
-        ws_rec["ingress_rule"] = json!("allow_all_ingress");
-        // The leg is the SENDER of every frame now, so it needs its own lines
-        // as well as an open ingress rule — the two gates are independent and
-        // both have to be wired by an operator. A line's target is a LITERAL id,
-        // never `"*"`.
+        // The leg is the SENDER of every frame now, so it needs its own lines,
+        // wired by an operator. A line's target is a LITERAL id, never `"*"`.
         ws_rec["can"] = json!({"kernel_state": {"call": ["*"]}, "$parent": {"call": ["*"]}});
+        host_holds(&kernel, web_id, ws_rec["can"].clone());
     }
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), ws_rec)])
         .await
@@ -576,18 +580,19 @@ async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "create file_bridge: {r}");
+    let lines = json!({"kernel_state": {"call": ["*"]}, id: {"call": ["*"]}});
+    // its host first, which caps it
+    if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
+        host_holds(kernel, host.as_str(), lines.clone());
+    }
     let g = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),
-            json!({"type": "update_agent", "id": leg, "can": {"kernel_state": {"call": ["*"]}, id: {"call": ["*"]}}}),
+            json!({"type": "update_agent", "id": leg, "can": lines}),
         )])
         .await
         .remove(0)
         .result;
     assert!(g.get("error").is_none(), "grant the leg: {g}");
-    // and its host, which caps it
-    if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
-        host_holds_legs_lines(kernel, host.as_str());
-    }
 }
 
 /// A binary frame is an ordinary envelope plus a body at
@@ -800,61 +805,9 @@ async fn malformed_frames_answer_the_frame_error_and_keep_the_socket() {
     stop(&kernel, web_id).await;
 }
 
-/// A SEALED leg (no `ingress_rule`) denies a `call` AND TEACHES, skips the
-/// connect-time auto-watch entirely, and drops `emit`/`watch`/`state_subscribe`
-/// in silence — no frame runs as the operator, and the sealed socket receives
-/// none of the host's term events.
-#[tokio::test]
-async fn sealed_leg_denies_the_call_and_leaks_no_telemetry() {
-    use tokio_tungstenite::tungstenite::Message as TMessage;
-    let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let web_id = "web_sealed_ws";
-    let kernel = stage_web_with_ws_leg(&tmp, port, web_id, false).await;
-    let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
-    let (mut ws, _) = tokio_tungstenite::connect_async(&url)
-        .await
-        .expect("ws connect");
-
-    let frame =
-        json!({"type": "call", "target": "kernel", "id": "c1", "payload": {"type": "reflect"}});
-    {
-        use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
-    }
-    let (reply, _, _) = ws_answer(&mut ws, &json!("c1")).await;
-    assert_eq!(reply["type"], "reply");
-    assert_eq!(reply["data"]["reason"], "unauthorized", "{reply}");
-    assert_eq!(reply["data"]["error"], "edge sealed by policy", "{reply}");
-    assert!(reply["data"]["tree"].is_null(), "the reflect must NOT run");
-
-    // NO AUTO-WATCH: an event on the host reaches nobody.
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from(web_id),
-            json!({"type": "output", "data": "x"}),
-        ))
-        .await;
-    let (t, b) = drain_frames(&mut ws, 400).await;
-    assert!(
-        !t.iter().any(|f| f["type"] == "event") && b.is_empty(),
-        "a sealed leg auto-watched and leaked: {t:?}"
-    );
-
-    // `state_subscribe` is dropped, snapshot included.
-    let sub = json!({"type": "state_subscribe", "id": "s1"});
-    let (t, _) = round_trip(&mut ws, TMessage::Text(sub.to_string())).await;
-    assert!(
-        !t.iter().any(|f| f["type"] == "state_snapshot"),
-        "a sealed leg answered a state snapshot: {t:?}"
-    );
-
-    stop(&kernel, web_id).await;
-}
-
 /// An open leg DOES auto-watch the host, and every frame runs as the LEG,
 /// not as the operator — so an agent that does not accept the leg is refused
-/// over the socket even though the leg's own ingress rule is open.
+/// over the socket.
 #[tokio::test]
 async fn open_leg_autowatches_and_calls_run_as_the_leg() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
@@ -1095,12 +1048,12 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
         .remove(0)
         .result;
     // web_rest child — may reach the file_bridge (egress side).
+    host_holds(&kernel, web_id, json!({fb_id: {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": web_id,
                 "handler_module": "web_rest.tools", "id": rest_id,
-                "ingress_rule": "allow_all_ingress",
                 "can": {fb_id: {"call": ["*"]}},
             }),
         )])
@@ -1186,91 +1139,7 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
         .result;
 }
 
-/// A SEALED REST leg answers its HTTP client 403 — it does not serve, and it does
-/// not blame the wrong side.
-///
-/// A leg carrying NO `ingress_rule` is sealed, as everywhere else in the io
-/// family: it serves no unauthenticated request, and its refusal names the true
-/// cause (this leg is sealed), never an EGRESS one ("wr_sealed may not call
-/// \"reflect\" on …").
-#[tokio::test]
-async fn sealed_rest_leg_answers_403_and_names_the_seal() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp, false, true);
-    let port = free_port();
-    let web_id = "web_sealed_rest";
-    let rest_id = "wr_sealed";
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({"type": "create_agent", "parent_id": "kernel",
-                   "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    // NO ingress_rule — the sealed-by-default leg. Its `can` is wide open, so a
-    // 200 here could only mean the ingress gate never ran.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel"),
-            json!({"type": "create_agent", "parent_id": web_id,
-                   "handler_module": "web_rest.tools", "id": rest_id,
-                   "can": {"kernel_state": {"call": ["*"]}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
-
-    let client = reqwest::Client::new();
-    // POST — the dispatch route.
-    let resp = client
-        .post(format!("http://127.0.0.1:{port}/{rest_id}/kernel_state"))
-        .header("Content-Type", "application/json")
-        .body(r#"{"type": "list_agents"}"#)
-        .send()
-        .await
-        .expect("http post");
-    assert_eq!(resp.status().as_u16(), 403, "a sealed leg must not serve");
-    let body: Value = resp.json().await.expect("body json");
-    assert_eq!(body["reason"], "unauthorized", "body: {body}");
-    assert_eq!(body["error"], "edge sealed by policy", "the 403 names the seal: {body}");
-    assert!(
-        body["agents"].is_null(),
-        "the tree leaked past the gate: {body}"
-    );
-
-    // GET /_reflect and GET /_reflect/<target> — the same seal.
-    for path in [
-        format!("http://127.0.0.1:{port}/{rest_id}/_reflect"),
-        format!("http://127.0.0.1:{port}/{rest_id}/_reflect/kernel_state"),
-    ] {
-        let r = client.get(&path).send().await.expect("http get");
-        assert_eq!(r.status().as_u16(), 403, "{path} served past the seal");
-        let b: Value = r.json().await.expect("body json");
-        assert_eq!(b["reason"], "unauthorized", "{path}: {b}");
-    }
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-}
-
-/// The other side of the same gate: an OPEN leg dispatches, reflect routes
-/// included — so the seal above is the rule refusing, not the route breaking.
+/// A REST leg with its lines dispatches, reflect routes included.
 #[tokio::test]
 async fn open_rest_leg_dispatches_including_the_reflect_routes() {
     let tmp = TempDir::new().unwrap();
@@ -1287,11 +1156,11 @@ async fn open_rest_leg_dispatches_including_the_reflect_routes() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": web_id,
                    "handler_module": "web_rest.tools", "id": rest_id,
-                   "ingress_rule": "allow_all_ingress",
                    "can": {"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}}),
         )])
         .await
@@ -1425,11 +1294,11 @@ async fn stage_host(
                "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
         json!({"type": "create_agent", "parent_id": "kernel_state",
                "handler_module": "file_bridge.tools", "allow": ["."], "id": fb_id, "root": "served"}),
+        json!({"type": "update_agent", "id": web_id, "can": {"$parent": {"call": ["*"]},
+               "kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": web_id,
                "handler_module": "web_rest.tools", "id": rest_id,
-               "ingress_rule": "allow_all_ingress",
                "can": {"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
-        json!({"type": "update_agent", "id": web_id, "can": {"$parent": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
     ] {
         let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
             .await
@@ -2342,8 +2211,7 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": web_id,
-                   "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_hot",
-                   "ingress_rule": "allow_all_ingress"}),
+                   "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_hot"}),
         )])
         .await
         .remove(0)
@@ -2564,8 +2432,7 @@ async fn client_close_is_echoed_with_its_code() {
         json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
         json!({"type": "create_agent", "parent_id": web_id,
-               "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_close",
-               "ingress_rule": "allow_all_ingress"}),
+               "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_close"}),
     ] {
         let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
             .await

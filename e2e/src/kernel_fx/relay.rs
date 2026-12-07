@@ -17,6 +17,17 @@ async fn send(k: &HostKernel, target: &str, payload: Value) -> Result<Value> {
     Ok(k.send_timeout(target, payload, Duration::from_secs(60)).await?.data)
 }
 
+/// The leg's lines: its credential store, and — when `serving` — the `fb` it serves
+/// to the other kernel. Without the `fb` line a tunneled call to `fb` is refused.
+#[must_use]
+pub fn lines(serving: bool) -> serde_json::Value {
+    if serving {
+        json!({"creds": {"call": ["get"]}, "fb": {"call": ["*"]}})
+    } else {
+        json!({"creds": {"call": ["get"]}})
+    }
+}
+
 /// Put the relay's password ref on `creds` (bound to the relay's `127.0.0.1:<relay_port>`, the value read
 /// from the env var `pw_var`), create the `relay_connector` leg `rly` under `rest` as the guid `me` with
 /// partner `other` (its own `can` lines: `get` on `creds`, every verb on `fb`), and boot it.
@@ -35,7 +46,7 @@ pub async fn attach_leg(k: &HostKernel, relay_port: u16, me: &str, other: &str, 
     let create = json!({"type": "create_agent", "parent_id": "rest", "handler_module": "relay_connector.tools", "id": LEG,
         "relay_url": format!("ws://127.0.0.1:{relay_port}"), "guid": me, "partner_guid": other,
         "credentials": {"store": "creds", "ref": "relay"}, "heartbeat": 0, "reconnect": 1,
-        "ingress_rule": "allow_all_ingress", "can": {"creds": {"call": ["get"]}, "fb": {"call": ["*"]}}});
+        "can": lines(true)});
     let rec = send(k, &k.root_id.clone(), create).await?;
     c.need(rec["id"] == LEG, format!(":{} create {LEG} ({me}): {}", k.port, short(&rec, 240)));
     let b = send(k, LEG, json!({"type": "boot"})).await?;

@@ -412,6 +412,25 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         }
         _ => None,
     };
+    // LIVE AT THE WRITE (#918): an agent's write that leaves a line dead (over
+    // the parent's cap, or naming no agent) is refused. The operator stays
+    // ungated: its write lands without its lines over the parent's cap (trimmed
+    // as a narrowed line trims), so nothing it writes fails the next load.
+    let mut patch = patch;
+    if let Some(new) = patch.get("can").cloned() {
+        if origin.is_some() {
+            if let Err(why) =
+                crate::authz::glue::check_live(kernel, id.as_str(), target.parent_id.as_ref(), &new, None)
+            {
+                let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
+                crate::refusal::with(&mut r, "arg", json!("can"));
+                return r;
+            }
+        } else {
+            let live = crate::authz::glue::within_cap(kernel, id.as_str(), target.parent_id.as_ref(), &new);
+            patch.insert("can".to_string(), live);
+        }
+    }
     let rec = match checked_can {
         Some(old) => match target.update_meta_if_can(patch, &old) {
             Some(rec) => rec,
@@ -431,6 +450,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     };
     if can_written {
         kernel.grants_can_changed(&target.id);
+        crate::authz::glue::prune_below(kernel, &target.id);
     }
     // NO INLINE PERSIST: the `updated` event published below is what the root
     // loader's `persist_writer` turns into the merge-write.

@@ -132,7 +132,7 @@ fn edit_can_publishes_one_updated_event_only_when_something_changed() {
         }
     }));
     kernel
-        .edit_can(&id, None, |cb, _| {
+        .edit_can(&id, |cb, _| {
             cb.insert("v".to_string(), json!({"call": ["*"]}));
             Ok(true)
         })
@@ -143,7 +143,7 @@ fn edit_can_publishes_one_updated_event_only_when_something_changed() {
         assert_eq!(evs[0]["agent_id"], "evt");
         assert_eq!(evs[0]["changed"], json!(["can"]));
     }
-    kernel.edit_can(&id, None, |_, _| Ok(false)).unwrap();
+    kernel.edit_can(&id, |_, _| Ok(false)).unwrap();
     assert_eq!(
         events.lock().unwrap().len(),
         1,
@@ -171,14 +171,19 @@ fn edit_can_persists_every_line_across_a_restart() {
             crate::test_support::wire_fake_store(&kernel, &store_root).await;
             let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":"child_m"}))])
                 .await.remove(0).result;
+            // the agents its lines name (a line naming no agent refuses the next load)
+            for v in ["view_a", "view_b"] {
+                let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":v}))])
+                    .await.remove(0).result;
+            }
             let id = AgentId::from("child_m");
             // settle the create's own write, so only the edits can make the record dirty again
             kernel.flush_records().await;
-            let _ = kernel.edit_can(&id, None, |cb, _| {
+            let _ = kernel.edit_can(&id, |cb, _| {
                 cb.insert("view_a".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             });
-            let _ = kernel.edit_can(&id, None, |cb, _| {
+            let _ = kernel.edit_can(&id, |cb, _| {
                 cb.insert("view_b".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             });
@@ -255,13 +260,13 @@ async fn concurrent_edit_can_keeps_every_line() {
         let (a, b) = (Arc::clone(&kernel), Arc::clone(&kernel));
         let (ida, idb) = (id.clone(), id.clone());
         let ta = tokio::spawn(async move {
-            a.edit_can(&ida, None, |cb, _| {
+            a.edit_can(&ida, |cb, _| {
                 cb.insert("view_a".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             })
         });
         let tb = tokio::spawn(async move {
-            b.edit_can(&idb, None, |cb, _| {
+            b.edit_can(&idb, |cb, _| {
                 cb.insert("view_b".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             })
@@ -312,6 +317,11 @@ fn concurrent_edit_can_persists_every_line_across_a_restart() {
                 let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":format!("child_{round}")}))])
                     .await.remove(0).result;
             }
+            // the agents its lines name (a line naming no agent refuses the next load)
+            for v in ["view_a", "view_b"] {
+                let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":v}))])
+                    .await.remove(0).result;
+            }
             // settle the creates' own writes, so only the edits can make the records dirty again
             kernel.flush_records().await;
             for round in 0..ROUNDS {
@@ -323,7 +333,7 @@ fn concurrent_edit_can_persists_every_line_across_a_restart() {
                     let id = AgentId::from(format!("child_{round}").as_str());
                     handles.push(tokio::spawn(async move {
                         b.wait();
-                        k.edit_can(&id, None, |cb, _| {
+                        k.edit_can(&id, |cb, _| {
                             cb.insert(key.to_string(), json!({"call": ["*"]}));
                             Ok(true)
                         })
@@ -379,7 +389,7 @@ fn edit_can_holds_the_record_lock_while_it_edits() {
         .map(|e| Arc::clone(&e))
         .unwrap();
     let mut held = false;
-    let r = kernel.edit_can(&AgentId::from("locked"), None, |cb, _| {
+    let r = kernel.edit_can(&AgentId::from("locked"), |cb, _| {
         // a reader or writer from outside would block here: the record is locked for the edit
         held = agent.meta.try_read().is_err();
         cb.insert("view_a".to_string(), json!({"call": ["*"]}));
@@ -408,7 +418,7 @@ fn a_can_edit_the_write_time_checks_refuse_writes_nothing() {
         .meta
         .get("can")
         .cloned();
-    let refused = kernel.edit_can(&AgentId::from("guarded"), None, |cb, _| {
+    let refused = kernel.edit_can(&AgentId::from("guarded"), |cb, _| {
         cb.insert("x".to_string(), json!(5));
         Ok(true)
     });

@@ -333,13 +333,11 @@ impl HostKernel {
         std::fs::write(
             w.join("agents/web/agents/ws/agent.yaml"),
             dump_yaml(&json!({"id": "ws", "handler_module": "web_ws.tools", "parent_id": "web",
-                              "ingress_rule": "allow_all_ingress",
                               "can": with(&reach, &[(root, verbs(&watch)), ("rest", lines::all())])}))?,
         )?;
         std::fs::write(
             rest_dir.join("agent.yaml"),
             dump_yaml(&json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
-                              "ingress_rule": "allow_all_ingress",
                               "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}))?,
         )?;
         Ok(port)

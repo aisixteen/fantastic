@@ -113,6 +113,18 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     if h.kernel.exists(&node) {
         return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
+    // an asker's new canvas is checked as the asker first: its lines must create a
+    // `canvas.tools` here; then the parent makes it as itself
+    let asked: Map<String, Value> = [
+        ("id".to_string(), json!(node)),
+        ("handler_module".to_string(), json!(crate::kern::backend::HANDLER_MODULE)),
+        ("main".to_string(), json!(false)),
+    ]
+    .into_iter()
+    .collect();
+    if let Err(refused) = crate::kern::backend::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
+        return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
+    }
     // a line on the new canvas itself names an id that is not there yet, so no writer holds
     // it at the create (non-elevating: the writer must hold every line it hands out): the
     // create is made bare, and its one line is written when the parent's create line
@@ -618,13 +630,18 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_hands_its_chats_the_persons_questions() {
+    fn the_main_canvas_hands_its_chats_the_persons_questions_and_only_the_page_answers() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "answer_inquiry"] {
+        for verb in ["inquiry", "inquiries"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
-        for verb in ["send"] {
+        for verb in ["answer_inquiry", "send"] {
             assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
+        }
+        // the person answers through the page's leg (#918), nothing else on `user`
+        assert!(may(&k, "canvas_ws", "answer_inquiry", "user"));
+        for verb in ["inquiry", "inquiries", "web_call", "reflect"] {
+            assert!(!may(&k, "canvas_ws", verb, "user"), "no {verb}");
         }
     }
 
@@ -635,9 +652,9 @@ mod blueprint_grant_tests {
             for verb in ["web_call", "reflect", "watch"] {
                 assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
             }
-            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
-            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
         }
+        // the canvas itself: its calls only
+        assert!(!may(&k, "canvas_ws", "send", "canvas_root"), "nothing else on the canvas");
         // the sidebar and its lists, beside the canvas: drawn by their own renderers (#904)
         for target in ["sidebar", "kernels", "agents"] {
             for verb in ["web_call", "reflect", "watch"] {
@@ -647,7 +664,8 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
         }
         // nothing outside the canvases
-        for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+        for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
+            assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
             assert!(!may(&k, "canvas_ws", "watch", target), "watch on {target}");

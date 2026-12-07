@@ -1,121 +1,295 @@
-//! THE LOCAL CHANNELS (MCP, the shared terminal view), the same on every OS: a
-//! loopback TCP port, found through an endpoint file in `<state>/cli/`.
+//! THE LOCAL CHANNELS (MCP, the shared terminal view): a channel only this user
+//! can open, named by its state folder and its name.
 //!
-//! No socket files. The file `{pid, port, token}` is written whole, once the
-//! listener is bound, and PRIVATE from its first byte (`0o600`): it holds a
-//! TOKEN a connection must open with. Any local user can reach a loopback port;
-//! only this user can read the file. A connection that does not open with the
-//! token is dropped. Removing the file is closing. A client reads the file,
-//! refuses it when its pid is gone (a stale file), connects and sends the token.
+//! - **Unix:** a Unix socket `fantastic-<hash>-<name>`, mode `0o600`, in this user's
+//!   own folder `fantastic-<uid>` (mode `0o700`, its owner checked) under
+//!   `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`. A short folder keeps every state
+//!   path within a socket address's length. Only this user can connect; no token, no
+//!   port.
+//! - **Windows:** a named pipe `\\.\pipe\fantastic-<hash>-<name>` whose security
+//!   descriptor grants its owner alone, refusing remote clients.
+//!
+//! `<hash>` is FNV-1a of the state folder's canonical path, lowercased: the kernel
+//! and every client of the same state folder name the same channel.
+//!
+//! A socket file whose listener is gone is STALE: `bind` replaces it, and
+//! `connect` says so. Closing removes the socket file.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
-use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf, ReadHalf, WriteHalf};
 
-/// The MCP endpoint's file, in `<state>/cli/`.
-pub(crate) const MCP: &str = "mcp.yaml";
-/// The shared terminal view's endpoint file, in `<state>/cli/`.
-pub(crate) const TUI: &str = "tui.yaml";
+/// The MCP channel's name.
+pub const MCP: &str = "mcp.sock";
+/// The shared terminal view's channel name.
+pub const TUI: &str = "tui.sock";
 
-/// How long a new connection has to send the token before it is dropped, so a
-/// stranger that connects and says nothing holds up the next client no longer.
-const TOKEN_WAIT: Duration = Duration::from_secs(2);
+/// Anything a channel connection is: bytes both ways.
+trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
 
-/// What the endpoint file says.
-#[derive(Serialize, Deserialize)]
-struct Endpoint {
-    pid: u32,
-    port: u16,
-    token: String,
+/// One connection on a local channel, either end.
+pub(crate) struct Stream(Box<dyn Duplex>);
+
+impl Stream {
+    /// Its read and write halves.
+    pub(crate) fn into_split(self) -> (ReadHalf<Stream>, WriteHalf<Stream>) {
+        tokio::io::split(self)
+    }
 }
 
-/// The listener: a loopback port, and the token its connections open with.
-pub(crate) struct Listener {
-    tcp: TcpListener,
-    token: String,
+impl AsyncRead for Stream {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0).poll_read(cx, buf)
+    }
 }
 
-/// Serve a channel: listen on a free loopback port, then write `<cli>/<name>`
-/// (`{pid, port, token}`), private before its first byte and whole or not at all.
+impl AsyncWrite for Stream {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.0).poll_shutdown(cx)
+    }
+}
+
+/// Where the channel `name` of `cli` (`<state>/cli`) lives: its socket file (Unix) or
+/// its pipe name (Windows).
+pub fn address(cli: &Path, name: &str) -> PathBuf {
+    sys::address(cli, name)
+}
+
+/// The channel's file name: `fantastic-<hash of the state folder>-<name>`.
+fn channel_name(cli: &Path, name: &str) -> String {
+    let state = cli.parent().unwrap_or(cli);
+    let canonical = std::fs::canonicalize(state).unwrap_or_else(|_| state.to_path_buf());
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in canonical.to_string_lossy().to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fantastic-{h:016x}-{name}")
+}
+
+/// Serve the channel `name` in `cli`; a stale socket file is replaced, a live one
+/// (another process serves it) refuses.
 pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
-    let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    l.set_nonblocking(true)?;
-    let tcp = TcpListener::from_std(l)?;
-    let token = fantastic_kernel::lifecycle::token_hex(16);
-    let ep = Endpoint {
-        pid: std::process::id(),
-        port: tcp.local_addr()?.port(),
-        token: token.clone(),
-    };
-    let text = serde_yaml::to_string(&ep).map_err(io::Error::other)?;
-    std::fs::create_dir_all(cli)?;
-    fantastic_file::fs::write_bytes(cli, name, text.as_bytes(), true, Some(0o600))
-        .map_err(io::Error::other)?;
-    Ok(Listener { tcp, token })
+    sys::bind(cli, name)
 }
 
-impl Listener {
-    /// The next connection that opened with the token; any other is dropped
-    /// unanswered.
-    pub(crate) async fn accept(&self) -> io::Result<TcpStream> {
+/// Connect to the channel `name` in `cli`. A socket file with no listener is
+/// reported stale.
+pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
+    sys::connect(cli, name).await
+}
+
+/// Close a channel: remove its socket file.
+pub(crate) fn close(cli: &Path, name: &str) {
+    sys::close(cli, name);
+}
+
+pub(crate) use sys::Listener;
+
+#[cfg(unix)]
+mod sys {
+    use super::{channel_name, Duplex, Stream};
+    use std::io;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::{Path, PathBuf};
+    use tokio::net::{UnixListener, UnixStream};
+
+    /// This user's own folder for channels: `fantastic-<uid>` under
+    /// `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`.
+    fn folder() -> PathBuf {
+        let base = ["XDG_RUNTIME_DIR", "TMPDIR"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .find(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        // SAFETY: getuid has no preconditions and cannot fail
+        let uid = unsafe { libc::getuid() };
+        base.join(format!("fantastic-{uid}"))
+    }
+
+    /// Make this user's folder (mode `0o700`), refusing one another user owns or
+    /// others may enter.
+    fn own_folder() -> io::Result<PathBuf> {
+        let dir = folder();
+        match std::fs::create_dir(&dir) {
+            Ok(()) => std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", dir.display()))),
+        }
+        let m = std::fs::symlink_metadata(&dir)?;
+        // SAFETY: getuid has no preconditions and cannot fail
+        let uid = unsafe { libc::getuid() };
+        if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not this user's own folder (mode 0700)", dir.display()),
+            ));
+        }
+        Ok(dir)
+    }
+
+    pub(crate) fn address(cli: &Path, name: &str) -> PathBuf {
+        folder().join(channel_name(cli, name))
+    }
+
+    /// The listener: a user-only Unix socket.
+    pub(crate) struct Listener {
+        unix: UnixListener,
+    }
+
+    impl Listener {
+        /// The next connection.
+        pub(crate) async fn accept(&self) -> io::Result<Stream> {
+            let (s, _) = self.unix.accept().await?;
+            Ok(Stream(Box::new(s) as Box<dyn Duplex>))
+        }
+    }
+
+    pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
+        let path = own_folder()?.join(channel_name(cli, name));
+        if std::fs::symlink_metadata(&path).is_ok() {
+            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    format!("{} is served by a running process", path.display()),
+                ));
+            }
+            // stale: its listener is gone
+            std::fs::remove_file(&path)?;
+        }
+        let unix = UnixListener::bind(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(Listener { unix })
+    }
+
+    pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
+        let path = address(cli, name);
+        match UnixStream::connect(&path).await {
+            Ok(s) => Ok(Stream(Box::new(s) as Box<dyn Duplex>)),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("stale: nothing listens on {}", path.display()),
+            )),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(crate) fn close(cli: &Path, name: &str) {
+        let _ = std::fs::remove_file(address(cli, name));
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+    use super::{channel_name, Duplex, Stream};
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_PIPE_BUSY};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+
+    /// The owner alone, full access; no inherited entries.
+    const OWNER_ONLY: &str = "D:P(A;;GA;;;OW)";
+
+    /// The pipe name: the channel's name under the pipe namespace.
+    pub(crate) fn address(cli: &Path, name: &str) -> PathBuf {
+        PathBuf::from(format!(r"\\.\pipe\{}", channel_name(cli, name)))
+    }
+
+    /// A pipe instance that only its owner may open.
+    fn instance(addr: &Path, first: bool) -> io::Result<NamedPipeServer> {
+        let sddl: Vec<u16> = OWNER_ONLY.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated SDDL string and an out pointer the call fills
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut())
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        // SAFETY: `sa` and the descriptor it points at live through the call
+        let made = unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(first)
+                .reject_remote_clients(true)
+                .create_with_security_attributes_raw(addr, (&mut sa as *mut SECURITY_ATTRIBUTES).cast())
+        };
+        // SAFETY: the descriptor was allocated by the conversion above
+        unsafe { LocalFree(sd) };
+        made
+    }
+
+    /// The listener: the next pipe instance, waiting for its client.
+    pub(crate) struct Listener {
+        addr: PathBuf,
+        next: tokio::sync::Mutex<NamedPipeServer>,
+    }
+
+    impl Listener {
+        /// The next connection; a fresh instance takes its place.
+        pub(crate) async fn accept(&self) -> io::Result<Stream> {
+            let mut next = self.next.lock().await;
+            next.connect().await?;
+            let fresh = instance(&self.addr, false)?;
+            let connected = std::mem::replace(&mut *next, fresh);
+            Ok(Stream(Box::new(connected) as Box<dyn Duplex>))
+        }
+    }
+
+    pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
+        let addr = address(cli, name);
+        let first = instance(&addr, true)?;
+        Ok(Listener { addr, next: tokio::sync::Mutex::new(first) })
+    }
+
+    pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
+        let addr = address(cli, name);
         loop {
-            let (mut s, _peer) = self.tcp.accept().await?;
-            let mut got = vec![0u8; self.token.len()];
-            let sent = tokio::time::timeout(TOKEN_WAIT, s.read_exact(&mut got)).await;
-            // small frames: no Nagle delay
-            if matches!(sent, Ok(Ok(_)))
-                && same(&got, self.token.as_bytes())
-                && s.set_nodelay(true).is_ok()
-            {
-                return Ok(s);
+            match ClientOptions::new().open(&addr) {
+                Ok(c) => return Ok(Stream(Box::new(c) as Box<dyn Duplex>)),
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(io::ErrorKind::NotFound, format!("stale: nothing listens on {}", addr.display())));
+                }
+                Err(e) => return Err(e),
             }
         }
     }
+
+    pub(crate) fn close(_cli: &Path, _name: &str) {}
 }
 
-/// Equal, in a time that does not tell where they differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
-}
-
-/// Connect to the channel `<cli>/<name>`: the port its file names, opened with
-/// the file's token. A file whose pid is gone is stale and refused.
-pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<TcpStream> {
-    let file = cli.join(name);
-    let text = std::fs::read_to_string(&file)?;
-    let ep: Endpoint = serde_yaml::from_str(&text).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} names no pid, port and token", file.display()),
-        )
-    })?;
-    if !fantastic_kernel::lock::pid_alive(ep.pid) {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("stale: pid {} is gone", ep.pid),
-        ));
-    }
-    let mut s = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, ep.port))).await?;
-    s.set_nodelay(true)?;
-    s.write_all(ep.token.as_bytes()).await?;
-    Ok(s)
-}
-
-/// Close a channel: remove its endpoint file.
-pub(crate) fn close(cli: &Path, name: &str) {
-    let _ = std::fs::remove_file(cli.join(name));
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn scratch(tag: &str) -> std::path::PathBuf {
+    fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("fc-local-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -123,100 +297,86 @@ mod tests {
     }
 
     fn rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    fn mode(p: &Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
     #[test]
-    fn the_endpoint_file_is_private_and_names_pid_port_token() {
-        let cli = scratch("file").join("cli");
-        rt().block_on(async {
-            let _l = bind(&cli, "x.yaml").unwrap();
-            let ep: Endpoint =
-                serde_yaml::from_str(&std::fs::read_to_string(cli.join("x.yaml")).unwrap())
-                    .unwrap();
-            assert_eq!(ep.pid, std::process::id());
-            assert!(ep.port > 0);
-            assert_eq!(ep.token.len(), 32);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(cli.join("x.yaml"))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777;
-                assert_eq!(mode, 0o600);
-            }
-        });
-        close(&cli, "x.yaml");
-        assert!(!cli.join("x.yaml").exists());
-    }
-
-    #[test]
-    fn a_wrong_or_missing_token_is_dropped() {
-        let cli = scratch("bad").join("cli");
-        rt().block_on(async {
-            let l = bind(&cli, "x.yaml").unwrap();
-            let ep: Endpoint =
-                serde_yaml::from_str(&std::fs::read_to_string(cli.join("x.yaml")).unwrap())
-                    .unwrap();
-            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, ep.port));
-            // a wrong token of the right length: dropped, the reader gets EOF
-            let mut bad = TcpStream::connect(addr).await.unwrap();
-            bad.write_all("0".repeat(ep.token.len()).as_bytes())
-                .await
-                .unwrap();
-            // a stranger that says nothing
-            let mut mute = TcpStream::connect(addr).await.unwrap();
-            let accepted = tokio::time::timeout(Duration::from_secs(5), l.accept()).await;
-            assert!(
-                accepted.is_err(),
-                "no stream is returned for a bad or missing token"
-            );
-            let mut buf = [0u8; 1];
-            assert_eq!(
-                bad.read(&mut buf).await.unwrap_or(0),
-                0,
-                "the wrong token gets EOF"
-            );
-            assert_eq!(
-                mute.read(&mut buf).await.unwrap_or(0),
-                0,
-                "the silent one gets EOF"
-            );
-        });
-    }
-
-    #[test]
-    fn a_dead_pid_is_reported_stale() {
-        let cli = scratch("stale");
-        let ep = Endpoint {
-            pid: 2147483646,
-            port: 1,
-            token: "t".into(),
-        };
-        std::fs::write(cli.join("x.yaml"), serde_yaml::to_string(&ep).unwrap()).unwrap();
-        let e = rt().block_on(connect(&cli, "x.yaml")).unwrap_err();
-        assert!(e.to_string().contains("stale"), "{e}");
-    }
-
-    #[test]
-    fn a_good_token_round_trips() {
+    fn a_connection_round_trips() {
         let cli = scratch("good").join("cli");
         rt().block_on(async {
-            let l = bind(&cli, "x.yaml").unwrap();
-            let mut c = connect(&cli, "x.yaml").await.unwrap();
-            let mut s = l.accept().await.unwrap();
-            c.write_all(b"ping").await.unwrap();
+            let l = bind(&cli, "x.sock").unwrap();
+            let c = connect(&cli, "x.sock").await.unwrap();
+            let s = l.accept().await.unwrap();
+            let (mut cr, mut cw) = c.into_split();
+            let (mut sr, mut sw) = s.into_split();
+            cw.write_all(b"ping").await.unwrap();
             let mut got = [0u8; 4];
-            s.read_exact(&mut got).await.unwrap();
+            sr.read_exact(&mut got).await.unwrap();
             assert_eq!(&got, b"ping");
-            s.write_all(b"pong").await.unwrap();
-            c.read_exact(&mut got).await.unwrap();
+            sw.write_all(b"pong").await.unwrap();
+            cr.read_exact(&mut got).await.unwrap();
             assert_eq!(&got, b"pong");
         });
+        close(&cli, "x.sock");
+        assert!(!address(&cli, "x.sock").exists());
+    }
+
+    /// Only this user may open it: the socket is `0o600` and its folder `0o700`, so
+    /// another user's connect is refused by the file system.
+    #[test]
+    fn the_socket_and_its_folder_are_this_users_alone() {
+        let cli = scratch("mode").join("cli");
+        rt().block_on(async {
+            let _l = bind(&cli, "x.sock").unwrap();
+            let at = address(&cli, "x.sock");
+            assert_eq!(mode(&at), 0o600);
+            assert_eq!(mode(at.parent().unwrap()), 0o700);
+        });
+        close(&cli, "x.sock");
+    }
+
+    /// A state folder of any length has a channel: its address is short.
+    #[test]
+    fn a_deep_state_folder_still_binds() {
+        let deep = scratch("deep").join("d".repeat(90)).join("e".repeat(90)).join("state");
+        std::fs::create_dir_all(&deep).unwrap();
+        let cli = deep.join("cli");
+        rt().block_on(async {
+            let l = bind(&cli, "x.sock").unwrap();
+            let _c = connect(&cli, "x.sock").await.unwrap();
+            let _s = l.accept().await.unwrap();
+        });
+        close(&cli, "x.sock");
+    }
+
+    #[test]
+    fn a_stale_socket_is_reported_and_replaced() {
+        let cli = scratch("stale").join("cli");
+        rt().block_on(async {
+            let l = bind(&cli, "x.sock").unwrap();
+            drop(l);
+            assert!(address(&cli, "x.sock").exists(), "the file outlives its listener");
+            let e = connect(&cli, "x.sock").await.err().expect("nothing listens");
+            assert!(e.to_string().contains("stale"), "{e}");
+            let l = bind(&cli, "x.sock").expect("a stale file is replaced");
+            let c = connect(&cli, "x.sock").await;
+            assert!(c.is_ok());
+            let _s = l.accept().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_live_socket_is_not_taken_over() {
+        let cli = scratch("live").join("cli");
+        rt().block_on(async {
+            let _l = bind(&cli, "x.sock").unwrap();
+            let e = bind(&cli, "x.sock").err().expect("another process serves it");
+            assert_eq!(e.kind(), io::ErrorKind::AddrInUse, "{e}");
+        });
+        close(&cli, "x.sock");
     }
 }
