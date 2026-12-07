@@ -243,7 +243,7 @@ async fn store(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
 
 /// The next prompt as the model reads it.
 async fn prompt(kernel: &Arc<Kernel>, agent: &AgentId) -> String {
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let (msgs, _) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -277,7 +277,7 @@ async fn project(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     let provider: Arc<dyn Provider> = Arc::new(MockProvider {
         script: script_for(agent),
     });
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let (messages, store_len) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -382,7 +382,7 @@ async fn folds_survive_a_projection_over_the_view_array() {
         closed(&kernel, &backend, t, 2000).await;
     }
     project(&kernel, &backend).await;
-    let source = crate::state::state_for(&backend)
+    let source = crate::state::state_for(&kernel, &backend)
         .view_source
         .lock()
         .unwrap()

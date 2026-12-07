@@ -311,7 +311,7 @@ async fn reported_read_is_not_kept() {
         conv(&refs(&rows_n(1, 10, 40)), "then"),
     ];
     // the same passes with no report: what the chat predicts from its bytes alone
-    let (control, control_state) = qwen_pass(Canned::new("ok"), "c15_control");
+    let (control, control_state) = qwen_pass(Canned::new("ok"));
     *control_state.last_send_secs.lock().unwrap() = Some(crate::helpers::now_secs());
     let want: Vec<(usize, usize)> = views
         .iter()
@@ -323,9 +323,8 @@ async fn reported_read_is_not_kept() {
     assert!(want[1].0 > 0 && want[1].1 == want[1].0, "{want:?}");
 
     for reported in [1_i64, 1_000_000] {
-        let chat = format!("c15_{reported}");
         let provider = Canned::new("ok");
-        let (pass, state) = qwen_pass(provider.clone(), &chat);
+        let (pass, state) = qwen_pass(provider.clone());
         *state.last_send_secs.lock().unwrap() = Some(crate::helpers::now_secs());
         assert_eq!(pass_view(&pass, &views[0]).kept, want[0].0);
 
@@ -372,7 +371,5 @@ async fn reported_read_is_not_kept() {
         // the next pass predicts from the links alone, as with no report
         let next = pass_view(&pass, &views[2]);
         assert_eq!((next.kept, next.kept_endpoint), want[2]);
-        crate::state::drop_state(&fantastic_kernel::AgentId::from(chat.as_str()));
     }
-    crate::state::drop_state(&fantastic_kernel::AgentId::from("c15_control"));
 }

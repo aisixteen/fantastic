@@ -45,7 +45,7 @@ async fn assembled(
     let mut row = json!({"role": "user", "content": "next", "id": kernel.mint_id()});
     stamp.apply(&mut row);
     save(kernel, agent, &[row]).await;
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -525,7 +525,7 @@ async fn the_env_block_reads_the_first_row_of_the_thread() {
     )
     .await;
     // the block is fixed for a run (#868): the clear's date shows after a restart
-    crate::state::drop_state(&agent);
+    crate::state::drop_state(&kernel, &agent);
     let cleared = assembled(&kernel, &agent, &stamp_at(T2 + 2 * 86_400)).await;
     assert!(
         env_line(&block(&cleared)).contains("2026-11-24 (UTC+00:00)"),

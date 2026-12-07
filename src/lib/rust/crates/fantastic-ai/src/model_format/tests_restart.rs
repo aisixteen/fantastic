@@ -137,7 +137,7 @@ pub(super) async fn site(dir: &Path, chat: &str, fields: Value, ids_from: Option
     create["can"] = Value::Object(can);
     let r = operator(&kernel, "kernel_state", create).await;
     assert!(r.get("error").is_none(), "create {chat}: {r}");
-    booted(&AgentId::from(chat)).await;
+    booted(&kernel, &AgentId::from(chat)).await;
     Site {
         kernel,
         agent: AgentId::from(chat),
@@ -157,7 +157,7 @@ impl Site {
     /// included; only the chat's state slot is released. The id bound.
     fn crash<F>(self, pass: F) -> Option<i64> {
         std::mem::forget(pass);
-        crate::state::drop_state(&self.agent);
+        crate::state::drop_state(&self.kernel, &self.agent);
         Some(self.kernel.rows.id_reserved())
     }
 }
@@ -209,8 +209,8 @@ fn same_rows(pre: &[Value], now: &[Value], what: &str) {
 }
 
 /// The kept chain of `kind` in the chat's cache.
-fn chain(agent: &AgentId, kind: &str) -> Vec<Hash> {
-    crate::state::state_for(agent)
+fn chain(kernel: &Kernel, agent: &AgentId, kind: &str) -> Vec<Hash> {
+    crate::state::state_for(kernel, agent)
         .render_cache
         .chain(kind)
         .unwrap_or_else(|| panic!("no kept chain of {kind}"))
@@ -258,8 +258,8 @@ fn with_ids(msgs: &[Value]) -> usize {
 }
 
 /// A fresh state's cache holds nothing: `(entries, chains, pins)`.
-fn empty_cache(agent: &AgentId) -> (usize, usize, usize) {
-    let s = crate::state::state_for(agent).render_cache.stats();
+fn empty_cache(kernel: &Kernel, agent: &AgentId) -> (usize, usize, usize) {
+    let s = crate::state::state_for(kernel, agent).render_cache.stats();
     (s.entries, s.chains, s.pins)
 }
 
@@ -399,11 +399,11 @@ async fn clean_restart_cold_then_warm() {
             answered(&s.kernel, &s.agent, &p, &format!("{chat}_{i}")).await;
         }
         let pre = last(&p);
-        let pre_links = chain(&s.agent, kind);
+        let pre_links = chain(&s.kernel, &s.agent, kind);
         let ids = s.stop();
 
         let s = site(tmp.path(), &chat, fields, ids).await;
-        assert_eq!(empty_cache(&s.agent), (0, 0, 0), "{kind}");
+        assert_eq!(empty_cache(&s.kernel, &s.agent), (0, 0, 0), "{kind}");
         let p = Scripted::new(model, vec![]);
         answered(&s.kernel, &s.agent, &p, &format!("{chat}_after")).await;
         // every stored row the pass showed: the system message and the arriving one aside
@@ -416,7 +416,7 @@ async fn clean_restart_cold_then_warm() {
         let now = last(&p);
         same_rows(&pre, &now, kind);
         let k = pre.len() - 1;
-        assert_eq!(chain(&s.agent, kind)[..k], pre_links[..k], "{kind}: links");
+        assert_eq!(chain(&s.kernel, &s.agent, kind)[..k], pre_links[..k], "{kind}: links");
 
         answered(&s.kernel, &s.agent, &p, &format!("{chat}_after2")).await;
         let warm = render_row(&s, &format!("{chat}_after2")).await;
@@ -621,7 +621,7 @@ async fn replayed(kernel: &Arc<Kernel>, name: &str, fields: &Value, rows: &[Valu
     }
     append_raw(kernel, &a, rows).await;
     let msgs = assembled(kernel, &a).await;
-    crate::state::drop_state(&a);
+    crate::state::drop_state(kernel, &a);
     unowned(&msgs[1..])
 }
 
@@ -767,7 +767,7 @@ async fn crash_mid_fold() {
             Some(folded.as_slice()),
         )
         .await;
-        crate::state::drop_state(&a);
+        crate::state::drop_state(&kernel, &a);
     }
 
     // the fold strategy and the strip strategy, at a projection
@@ -812,7 +812,7 @@ async fn crash_mid_fold() {
             None,
         )
         .await;
-        crate::state::drop_state(&a);
+        crate::state::drop_state(&kernel, &a);
     }
 
     // a summary cut off at its bound is not kept as a whole one
@@ -847,7 +847,7 @@ async fn crash_mid_fold() {
             );
         }
     }
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // RS6
@@ -947,7 +947,7 @@ async fn partial_rows_recover() {
         let text = Value::Array(sent).to_string();
         if name == "rs6_view" {
             assert_eq!(
-                crate::state::state_for(&b)
+                crate::state::state_for(&kernel, &b)
                     .view_source
                     .lock()
                     .unwrap()
@@ -956,7 +956,7 @@ async fn partial_rows_recover() {
             );
         }
         assert!(!text.is_empty());
-        crate::state::drop_state(&b);
+        crate::state::drop_state(&kernel, &b);
     }
 
     // a real fold writes its fold row and its view row together (RS5): the two are the
@@ -995,7 +995,7 @@ async fn partial_rows_recover() {
     );
     let cut = replayed(&kernel, "rs6_cut", &json!({}), &before).await;
     assert_eq!(cut, unfolded, "the store cut before the fold's append");
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // ─── RS7 ─────────────────────────────────────────────────────────────────────
@@ -1214,7 +1214,7 @@ async fn restart_after_same_type_switch() {
     p.set_model(QWEN);
     answered(&s.kernel, &s.agent, &p, "rs9_2").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "qwen3");
+    let pre_links = chain(&s.kernel, &s.agent, "qwen3");
     let ids = s.stop();
 
     let s = site(tmp.path(), tag, json!({"model": QWEN}), ids).await;
@@ -1232,7 +1232,7 @@ async fn restart_after_same_type_switch() {
     let now = last(&p);
     same_rows(&pre, &now, tag);
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "qwen3")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.kernel, &s.agent, "qwen3")[..k], pre_links[..k]);
     s.stop();
 }
 
@@ -1329,7 +1329,7 @@ async fn rs13_child(role: &str) {
     let events = names(&traces_of(&s.kernel, &s.agent, "rs13_child").await);
     write_json(
         &dir.join("out.json"),
-        &json!({"request": last(&p), "links": hex(&chain(&s.agent, kind)), "events": events}),
+        &json!({"request": last(&p), "links": hex(&chain(&s.kernel, &s.agent, kind)), "events": events}),
     );
     s.stop();
 }
@@ -1352,7 +1352,7 @@ async fn restart_other_locale_zone_and_cwd() {
             answered(&s.kernel, &s.agent, &p, &format!("rs13_{i}")).await;
         }
         let pre = last(&p);
-        let pre_links = hex(&chain(&s.agent, kind));
+        let pre_links = hex(&chain(&s.kernel, &s.agent, kind));
         let ids = s.stop();
         let elsewhere = TempDir::new().unwrap();
         for (env, vars, cwd) in rs13_envs() {
@@ -1500,14 +1500,14 @@ async fn reload_order_kept() {
     // and the links of a pass equal those of the same pass before a stop
     answered(&s.kernel, &s.agent, &p, "rs14_links").await;
     let pre = last(&p);
-    let pre_links = chain(&s.agent, "json");
+    let pre_links = chain(&s.kernel, &s.agent, "json");
     let ids = s.stop();
     let s = site(tmp.path(), tag, fields, ids).await;
     let p = Scripted::new(PLAIN, vec![]);
     answered(&s.kernel, &s.agent, &p, "rs14_links_after").await;
     same_rows(&pre, &last(&p), "links");
     let k = pre.len() - 1;
-    assert_eq!(chain(&s.agent, "json")[..k], pre_links[..k]);
+    assert_eq!(chain(&s.kernel, &s.agent, "json")[..k], pre_links[..k]);
     s.stop();
 }
 
@@ -1718,11 +1718,11 @@ async fn one_chat_restarts_other_warm() {
         answered(&kernel, &b, &pb, &format!("rs15_b{i}")).await;
     }
     let (pre_a, pre_b) = (last(&pa), last(&pb));
-    let b_before = crate::state::state_for(&b).render_cache.stats();
-    let weak = Arc::downgrade(&crate::state::state_for(&a));
+    let b_before = crate::state::state_for(&kernel, &b).render_cache.stats();
+    let weak = Arc::downgrade(&crate::state::state_for(&kernel, &a));
     restart(&kernel, &a);
     assert!(weak.upgrade().is_none(), "A's cache went with its state");
-    assert_eq!(crate::state::state_for(&b).render_cache.stats(), b_before);
+    assert_eq!(crate::state::state_for(&kernel, &b).render_cache.stats(), b_before);
 
     answered(&kernel, &b, &pb, "rs15_b_next").await;
     let warm = traces_of(&kernel, &b, "rs15_b_next").await;
@@ -1742,8 +1742,8 @@ async fn one_chat_restarts_other_warm() {
         .expect("A cold");
     assert_eq!(r["rows"], json!(n));
     same_rows(&pre_a, &last(&pa), "A");
-    crate::state::drop_state(&a);
-    crate::state::drop_state(&b);
+    crate::state::drop_state(&kernel, &a);
+    crate::state::drop_state(&kernel, &b);
 }
 
 // RS16
@@ -1844,7 +1844,7 @@ async fn eviction_under_override_then_restart() {
         let view = assembled(&s.kernel, &s.agent).await;
         answered(&s.kernel, &s.agent, &p, &format!("rs17_{i}")).await;
         rows_unbounded(&last(&p), &view, &format!("pass {i}"));
-        let st = crate::state::state_for(&s.agent).render_cache.stats();
+        let st = crate::state::state_for(&s.kernel, &s.agent).render_cache.stats();
         assert!(st.bytes <= SMALL, "pass {i}: {} bytes", st.bytes);
         assert!(
             st.entries < with_ids(&view),
@@ -1867,7 +1867,7 @@ async fn eviction_under_override_then_restart() {
         json!("render_cold")
     );
     same_rows(&pre, &last(&p), tag);
-    assert!(crate::state::state_for(&s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
     s.stop();
 }
 
@@ -1887,7 +1887,7 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_wide").await;
     let wide = last(&p);
     rows_unbounded(&wide, &view, "default bound");
-    let st = crate::state::state_for(&s.agent).render_cache.stats();
+    let st = crate::state::state_for(&s.kernel, &s.agent).render_cache.stats();
     assert!(
         st.bytes > SMALL,
         "the default bound evicts nothing: {}",
@@ -1898,7 +1898,7 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_small").await;
     let small = last(&p);
     rows_unbounded(&small, &view, "the rewritten bound");
-    assert!(crate::state::state_for(&s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
     same_rows(&wide, &small, "before and after the rewrite");
     let ids = s.stop();
     let mut after = fields;
@@ -1908,6 +1908,6 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_after").await;
     same_rows(&small, &last(&p), "after the restart");
     same_rows(&wide, &last(&p), "the first view, after the restart");
-    assert!(crate::state::state_for(&s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
     s.stop();
 }

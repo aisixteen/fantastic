@@ -61,8 +61,8 @@ pub(crate) async fn arrive<R, F, Fut>(
     // already carried
     // owed from here: the agent is not idle while its row waits for its turn; the guard gives
     // it back if the arrival is dropped before its callback owns it
-    let owed = Owed::new(self_id);
-    let gate = Arc::clone(&state_for(self_id).arrivals).lock_owned().await;
+    let owed = Owed::new(kernel, self_id);
+    let gate = Arc::clone(&state_for(kernel, self_id).arrivals).lock_owned().await;
     // THE ROW ID IS MINTED AT THE APPEND: stamped now (its `ts` and UTC offset), its
     // images and its sender on it
     let id = kernel.mint_id();
@@ -83,7 +83,7 @@ pub(crate) async fn arrive<R, F, Fut>(
         // landed in the head: the next arrival may mint its id
         drop(gate);
         if r.is_ok() && wakes {
-            let state = state_for(&me);
+            let state = state_for(&k, &me);
             state
                 .life
                 .lock()
@@ -109,26 +109,26 @@ pub(crate) async fn arrive<R, F, Fut>(
 
 /// ONE OWED ARRIVAL (`owe(+1)`), given back (`owe(-1)`) exactly once: by [`Owed::release`] when
 /// the arrival's callback ends, or by the drop of an arrival cancelled before that.
-pub(crate) struct Owed(Option<AgentId>);
+pub(crate) struct Owed(Option<(Arc<Kernel>, AgentId)>);
 
 impl Owed {
-    pub(crate) fn new(self_id: &AgentId) -> Self {
-        owe(self_id, 1);
-        Self(Some(self_id.clone()))
+    pub(crate) fn new(kernel: &Arc<Kernel>, self_id: &AgentId) -> Self {
+        owe(kernel, self_id, 1);
+        Self(Some((Arc::clone(kernel), self_id.clone())))
     }
 
     /// The callback ends: the decrement is done here, the drop does nothing.
     pub(crate) fn release(mut self) {
-        if let Some(id) = self.0.take() {
-            owe(&id, -1);
+        if let Some((kernel, id)) = self.0.take() {
+            owe(&kernel, &id, -1);
         }
     }
 }
 
 impl Drop for Owed {
     fn drop(&mut self) {
-        if let Some(id) = self.0.take() {
-            owe(&id, -1);
+        if let Some((kernel, id)) = self.0.take() {
+            owe(&kernel, &id, -1);
         }
     }
 }
@@ -168,7 +168,7 @@ pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, 
 /// not paused. Its first step runs as a task of the agent's own (a `ps` row while it
 /// assembles); it ends when the request is sent.
 pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
-    let state = state_for(self_id);
+    let state = state_for(kernel, self_id);
     let next = {
         let mut life = state.life.lock().expect("life poisoned");
         if life.running || life.paused || life.booting || life.unread.is_empty() {
@@ -188,8 +188,8 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
 }
 
 /// Whether `epoch` is still the pass in flight.
-pub(crate) fn is_current(self_id: &AgentId, epoch: u64) -> bool {
-    let state = state_for(self_id);
+pub(crate) fn is_current(kernel: &Kernel, self_id: &AgentId, epoch: u64) -> bool {
+    let state = state_for(kernel, self_id);
     let life = state.life.lock().expect("life poisoned");
     life.running && life.epoch == epoch
 }
@@ -198,7 +198,7 @@ pub(crate) fn is_current(self_id: &AgentId, epoch: u64) -> bool {
 /// entry goes, and what arrived meanwhile wakes exactly one next pass. A pass a `stop`
 /// already ended (an older `epoch`) changes nothing.
 pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) {
-    let state = state_for(self_id);
+    let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
         if !(life.running && life.epoch == epoch) {
@@ -213,8 +213,8 @@ pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) {
 
 /// END THE PASS IN FLIGHT NOW (a `stop`, a `pause`): its request's settle will act on
 /// nothing, and what is unread stays stored but wakes nothing. `true` when one ran.
-pub(crate) fn abandon(self_id: &AgentId) -> bool {
-    let state = state_for(self_id);
+pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> bool {
+    let state = state_for(kernel, self_id);
     let ran = {
         let mut life = state.life.lock().expect("life poisoned");
         let ran = life.running;
@@ -230,15 +230,15 @@ pub(crate) fn abandon(self_id: &AgentId) -> bool {
 
 /// How many times the agent's work was stopped: a routed reply reads it when the routing
 /// decided, and one that lands after a later stop is `late`.
-pub(crate) fn stops(self_id: &AgentId) -> u64 {
-    let state = state_for(self_id);
+pub(crate) fn stops(kernel: &Kernel, self_id: &AgentId) -> u64 {
+    let state = state_for(kernel, self_id);
     let n = state.life.lock().expect("life poisoned").stops;
     n
 }
 
 /// A call an answer sent is in flight (`+1`) or its reply was taken (`-1`).
-pub(crate) fn owe(self_id: &AgentId, delta: isize) {
-    let state = state_for(self_id);
+pub(crate) fn owe(kernel: &Kernel, self_id: &AgentId, delta: isize) {
+    let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
         life.open = life.open.saturating_add_signed(delta);
@@ -248,23 +248,23 @@ pub(crate) fn owe(self_id: &AgentId, delta: isize) {
 
 /// The boot's reads are out (`true`) or have all run: while booting, arrivals are
 /// stored and no pass starts.
-pub(crate) fn set_booting(self_id: &AgentId, booting: bool) {
-    let state = state_for(self_id);
+pub(crate) fn set_booting(kernel: &Kernel, self_id: &AgentId, booting: bool) {
+    let state = state_for(kernel, self_id);
     state.life.lock().expect("life poisoned").booting = booting;
     state.changed();
 }
 
 /// Paused (`true`) or resumed: a paused agent stores its arrivals and runs no pass.
-pub(crate) fn set_paused(self_id: &AgentId, paused: bool) {
-    let state = state_for(self_id);
+pub(crate) fn set_paused(kernel: &Kernel, self_id: &AgentId, paused: bool) {
+    let state = state_for(kernel, self_id);
     state.life.lock().expect("life poisoned").paused = paused;
     state.changed();
 }
 
 /// The unread messages among `read` (the rows a pass's history read held) are read
 /// by that pass: they leave the unread list.
-pub(crate) fn read_by_pass(self_id: &AgentId, read: &[i64]) {
-    let state = state_for(self_id);
+pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
+    let state = state_for(kernel, self_id);
     let gone = {
         let mut life = state.life.lock().expect("life poisoned");
         let before = life.unread.len();
@@ -278,8 +278,8 @@ pub(crate) fn read_by_pass(self_id: &AgentId, read: &[i64]) {
 }
 
 /// How many messages are stored and unread.
-pub(crate) fn unread_count(self_id: &AgentId) -> usize {
-    let state = state_for(self_id);
+pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
+    let state = state_for(kernel, self_id);
     let n = state.life.lock().expect("life poisoned").unread.len();
     n
 }
@@ -304,16 +304,16 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let ask = json!({"type": "read", "from_last_kind": "clear", "order": "desc", "limit": 64});
-    let me = self_id.clone();
+    let (k, me) = (Arc::clone(kernel), self_id.clone());
     crate::steps::rows(self_id, kernel, ask, rec, move |rec, rows| async move {
-        next(rec, rows.map(|rows| unread_back(&me, &rows))).await;
+        next(rec, rows.map(|rows| unread_back(&k, &me, &rows))).await;
     })
     .await;
 }
 
 /// The messages among the store's tail `rows` (newest first) that no pass read, put
 /// back on the unread list; how many.
-fn unread_back(self_id: &AgentId, rows: &[Value]) -> usize {
+fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     let mut back: Vec<Arrival> = Vec::new();
     for r in rows {
         let kind = r.get("kind").and_then(Value::as_str);
@@ -348,7 +348,7 @@ fn unread_back(self_id: &AgentId, rows: &[Value]) -> usize {
     }
     back.reverse();
     let n = back.len();
-    let state = state_for(self_id);
+    let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
         let known: std::collections::HashSet<i64> = life.unread.iter().map(|a| a.row_id).collect();
@@ -364,27 +364,29 @@ fn unread_back(self_id: &AgentId, rows: &[Value]) -> usize {
 mod tests_owed {
     use super::*;
 
-    fn open_of(id: &AgentId) -> usize {
-        state_for(id).life.lock().unwrap().open
+    fn open_of(kernel: &Kernel, id: &AgentId) -> usize {
+        state_for(kernel, id).life.lock().unwrap().open
     }
 
     #[test]
     fn an_owed_arrival_dropped_before_its_callback_is_given_back_once() {
+        let kernel = Arc::new(Kernel::new());
         let id = AgentId::from("owed_drop_probe");
-        let o = Owed::new(&id);
-        assert_eq!(open_of(&id), 1);
+        let o = Owed::new(&kernel, &id);
+        assert_eq!(open_of(&kernel, &id), 1);
         drop(o);
-        assert_eq!(open_of(&id), 0, "a cancelled arrival leaks no debt");
+        assert_eq!(open_of(&kernel, &id), 0, "a cancelled arrival leaks no debt");
     }
 
     #[test]
     fn a_released_arrival_is_given_back_once_not_twice() {
+        let kernel = Arc::new(Kernel::new());
         let id = AgentId::from("owed_release_probe");
-        let (a, b) = (Owed::new(&id), Owed::new(&id));
-        assert_eq!(open_of(&id), 2);
+        let (a, b) = (Owed::new(&kernel, &id), Owed::new(&kernel, &id));
+        assert_eq!(open_of(&kernel, &id), 2);
         a.release();
-        assert_eq!(open_of(&id), 1, "release does not count again at its drop");
+        assert_eq!(open_of(&kernel, &id), 1, "release does not count again at its drop");
         drop(b);
-        assert_eq!(open_of(&id), 0);
+        assert_eq!(open_of(&kernel, &id), 0);
     }
 }

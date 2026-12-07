@@ -449,8 +449,8 @@ pub(crate) async fn settled<T>(kernel: &Arc<Kernel>, sent: impl std::future::Fut
 }
 
 /// Wire `agent`'s passes to `provider`, as every call to its bundle does.
-pub(crate) fn wire(agent: &AgentId, provider: Arc<dyn Provider>, cfg: BackendConfig) {
-    *crate::state::state_for(agent).machine.lock().unwrap() = Some(crate::state::Machine {
+pub(crate) fn wire(kernel: &Kernel, agent: &AgentId, provider: Arc<dyn Provider>, cfg: BackendConfig) {
+    *crate::state::state_for(kernel, agent).machine.lock().unwrap() = Some(crate::state::Machine {
         provider: Arc::new(move |_| Arc::clone(&provider)),
         cfg,
     });
@@ -458,18 +458,18 @@ pub(crate) fn wire(agent: &AgentId, provider: Arc<dyn Provider>, cfg: BackendCon
 
 /// A PASS IN FLIGHT for `agent` while this lives (its life says `running`): what a verb
 /// that refuses mid-pass sees.
-pub(crate) struct MidPass(AgentId);
+pub(crate) struct MidPass(Arc<Kernel>, AgentId);
 
 impl MidPass {
-    pub(crate) fn new(agent: &AgentId) -> Self {
-        crate::state::state_for(agent).life.lock().unwrap().running = true;
-        Self(agent.clone())
+    pub(crate) fn new(kernel: &Arc<Kernel>, agent: &AgentId) -> Self {
+        crate::state::state_for(kernel, agent).life.lock().unwrap().running = true;
+        Self(Arc::clone(kernel), agent.clone())
     }
 }
 
 impl Drop for MidPass {
     fn drop(&mut self) {
-        crate::state::state_for(&self.0).life.lock().unwrap().running = false;
+        crate::state::state_for(&self.0, &self.1).life.lock().unwrap().running = false;
     }
 }
 
@@ -553,7 +553,7 @@ impl Handler for MockBundle {
                 "id": agent_id.as_str(),
                 "sentence": "Mock LLM agent.",
                 "model": helpers::meta_string(agent_id, kernel, "model"),
-                "generating": crate::state::is_generating(agent_id),
+                "generating": crate::state::is_generating(kernel, agent_id),
                 "verbs": {"send": "send", "history": "history"},
                 "emits": {"token": "t"},
             })
@@ -797,7 +797,7 @@ async fn add_backend_on(kernel: &Arc<Kernel>, id: &str, file_id: &str, module: &
     // its boot reads are steps (#795): a message sent while they run is stored and read
     // back by them, so a test's first send waits for THIS agent's boot to end
     let me = AgentId::from(id);
-    until_life(&format!("{id} to finish booting"), &me, |l| !l.booting).await;
+    until_life(kernel, &format!("{id} to finish booting"), &me, |l| !l.booting).await;
     me
 }
 
@@ -2483,7 +2483,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
 async fn the_default_prompt_states_the_mechanism_not_a_strategy() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_prompt").await;
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     let (messages, _store_len) = fantastic_kernel::test_support::as_agent(
         backend.clone(),
         crate::assembly::assemble_messages(
@@ -3379,7 +3379,7 @@ fn only_failed_and_timed_out_count_as_a_failed_handoff() {
 async fn the_compaction_cursor_is_the_store_length_not_the_view() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "mark").await;
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
 
     // ① the store length is what `assemble_messages` reports.
     let stale = "[reply to ks:a1 · core reflect]\nOLD TREE";
@@ -3905,11 +3905,12 @@ pub(crate) async fn until_noted(what: &str, changed: &tokio::sync::Notify, cond:
 /// Wait until `cond` holds of `agent`'s life, woken by the life's own change event
 /// (never a poll). The timeout is only the failure bound.
 pub(crate) async fn until_life(
+    kernel: &Kernel,
     what: &str,
     agent: &AgentId,
     cond: impl Fn(&crate::state::Life) -> bool,
 ) {
-    let st = crate::state::state_for(agent);
+    let st = crate::state::state_for(kernel, agent);
     let wait = async {
         loop {
             let changed = st.life_changed.notified();
@@ -3927,8 +3928,8 @@ pub(crate) async fn until_life(
 }
 
 /// Wait until `n` messages are stored and not read yet: the next pass reads them.
-async fn until_unread(backend: &AgentId, n: usize) {
-    until_life("a message to wait unread", backend, |l| l.unread.len() >= n).await;
+async fn until_unread(kernel: &Kernel, backend: &AgentId, n: usize) {
+    until_life(kernel, "a message to wait unread", backend, |l| l.unread.len() >= n).await;
 }
 
 /// Whether the agent's store holds a `late` row (a reply recorded, not acted on).
@@ -4003,7 +4004,7 @@ async fn a_context_clear_leaves_the_unread_to_the_old_thread() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shutdown_runs_nothing_after() {
     let (_tmp, kernel, backend, s, gate) = unread_behind_a_pass("shutchain").await;
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     gate.notify_one();
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 1, "a pass ran after the shutdown");
@@ -4021,7 +4022,7 @@ async fn a_reply_in_flight_across_a_stop_runs_nothing() {
         .await;
     assert!(until_passes(&s, 1).await, "the first pass never started");
     // a reply routed under the work in flight: decided now
-    let born = crate::route::Born::of(backend.as_str());
+    let born = crate::route::Born::of(&kernel, backend.as_str());
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "stop"}))])
         .await;
     gate.notify_one();
@@ -4043,7 +4044,7 @@ async fn a_routed_reply_across_a_reboot_is_late() {
     let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "boot"}))])
         .await;
-    let born = crate::route::Born::of(backend.as_str());
+    let born = crate::route::Born::of(&kernel, backend.as_str());
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "boot"}))])
         .await;
     fantastic_kernel::test_support::as_agent(
@@ -4895,7 +4896,7 @@ async fn a_fold_projection_over_budget_writes_folds() {
     let provider: Arc<dyn Provider> = Arc::new(MockProvider {
         script: script_for(&backend),
     });
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     let (messages, store_len) = fantastic_kernel::test_support::as_agent(
         backend.clone(),
         crate::assembly::assemble_messages(
@@ -4965,7 +4966,7 @@ async fn an_over_budget_pass_is_refused_under_none() {
     let s = script(&backend, vec![pass("never reached")], Duration::ZERO);
     // The boot-owed recall would write a recall row on the first pass; this test
     // is about the seam alone, so settle it first.
-    *crate::state::state_for(&backend).recall_due.lock().unwrap() = false;
+    *crate::state::state_for(&kernel, &backend).recall_due.lock().unwrap() = false;
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let load = || async {
         fantastic_kernel::test_support::as_agent(
@@ -5050,7 +5051,7 @@ async fn successive_fold_projections_do_not_nest_into_a_chain() {
         json!({"role": "user", "content": "THE GOAL"}),
     )
     .await;
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     for step in 0..14 {
         for i in 0..4 {
             let call = put_row(
@@ -5407,7 +5408,7 @@ async fn a_message_stored_as_a_pass_ends_wakes_the_next() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "held_dead").await;
     let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     let epoch = {
         let mut life = state.life.lock().unwrap();
         life.running = true;
@@ -5519,7 +5520,7 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     assert_eq!(a.passes_served(), 2, "the peer's `done` closed the inquiry");
     // still open: the peer's next pass on that thread answers it
-    let client = crate::route::open_inquiries()
+    let client = crate::route::open_inquiries(&kernel)
         .lock()
         .unwrap()
         .keys()
@@ -5801,11 +5802,11 @@ async fn a_reply_in_flight_across_a_reboot_is_recorded_not_acted_on() {
     )
     .await;
     // A boot bumps the incarnation, so a delivery decided BEFORE it is late.
-    let n = crate::state::incarnation(&backend);
-    let born = crate::route::Born::of(backend.as_str());
+    let n = crate::state::incarnation(&kernel, &backend);
+    let born = crate::route::Born::of(&kernel, backend.as_str());
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "boot"}))])
         .await;
-    assert_eq!(crate::state::incarnation(&backend), n + 1);
+    assert_eq!(crate::state::incarnation(&kernel, &backend), n + 1);
     fantastic_kernel::test_support::as_agent(
         AgentId::from(backend.as_str()),
         crate::route::deliver(
@@ -5844,7 +5845,7 @@ async fn a_reply_in_flight_across_a_reboot_is_recorded_not_acted_on() {
             backend.as_str(),
             "fresh",
             "cli",
-            crate::route::Born::of(backend.as_str()),
+            crate::route::Born::of(&kernel, backend.as_str()),
             false,
             true,
         ),
@@ -6146,7 +6147,7 @@ async fn the_seam_keeps_the_goal_the_strategies_pinned() {
             let provider: Arc<dyn Provider> = Arc::new(MockProvider {
                 script: script_for(&backend),
             });
-            let state = crate::state::state_for(&backend);
+            let state = crate::state::state_for(&kernel, &backend);
             let mut messages = vec![
                 json!({"role": "system", "content": "sys"}),
                 json!({"role": "user", "content": goal}),
@@ -6529,42 +6530,48 @@ mod context_fold;
 #[path = "tests_caching.rs"]
 mod caching_modes;
 
-/// Per-agent backend state. Two agents never share a
-/// state slot; `drop_state` (every backend's `on_delete`) frees the slot so the
-/// next touch builds a fresh one; the INCARNATION count is NOT freed by it —
-/// it is a process-lifetime counter, exactly as python's module-level
-/// `_incarnation` dict outlives a delete.
+/// Per-agent backend state, kept on the kernel. Two agents never share a state slot, and
+/// two kernels never share an agent's; `drop_state` (every backend's `on_delete`) frees
+/// the slot so the next touch builds a fresh one; the INCARNATION count is NOT freed by
+/// it — it stays monotonic across a delete.
 #[test]
 fn backend_state_is_per_agent_and_drop_frees_the_slot_not_the_incarnation() {
+    let kernel = Kernel::new();
     let a = AgentId::from("s4_state_a");
     let b = AgentId::from("s4_state_b");
-    let sa = crate::state::state_for(&a);
-    let sb = crate::state::state_for(&b);
+    let sa = crate::state::state_for(&kernel, &a);
+    let sb = crate::state::state_for(&kernel, &b);
     assert!(!Arc::ptr_eq(&sa, &sb), "two agents, two slots");
     assert!(
-        Arc::ptr_eq(&sa, &crate::state::state_for(&a)),
+        Arc::ptr_eq(&sa, &crate::state::state_for(&kernel, &a)),
         "the same agent reads its own slot back"
     );
-    crate::state::bump_incarnation(&a);
-    let born = crate::state::incarnation(&a);
-    assert_eq!(crate::state::incarnation(&b), 0, "b never booted");
-    crate::state::drop_state(&a);
+    let other = Kernel::new();
     assert!(
-        !Arc::ptr_eq(&sa, &crate::state::state_for(&a)),
+        !Arc::ptr_eq(&sa, &crate::state::state_for(&other, &a)),
+        "two kernels, two slots"
+    );
+    crate::state::bump_incarnation(&kernel, &a);
+    let born = crate::state::incarnation(&kernel, &a);
+    assert_eq!(crate::state::incarnation(&kernel, &b), 0, "b never booted");
+    assert_eq!(crate::state::incarnation(&other, &a), 0, "the other kernel never booted a");
+    crate::state::drop_state(&kernel, &a);
+    assert!(
+        !Arc::ptr_eq(&sa, &crate::state::state_for(&kernel, &a)),
         "a dropped slot is rebuilt fresh"
     );
     assert!(
-        Arc::ptr_eq(&sb, &crate::state::state_for(&b)),
+        Arc::ptr_eq(&sb, &crate::state::state_for(&kernel, &b)),
         "b untouched"
     );
     assert_eq!(
-        crate::state::incarnation(&a),
+        crate::state::incarnation(&kernel, &a),
         born,
         "drop keeps the incarnation"
     );
-    assert!(!crate::state::is_generating(&a));
-    crate::state::drop_state(&a);
-    crate::state::drop_state(&b);
+    assert!(!crate::state::is_generating(&kernel, &a));
+    crate::state::drop_state(&kernel, &a);
+    crate::state::drop_state(&kernel, &b);
 }
 
 /// Delete-time teardown (python `test_delete_drops_every_row_but_the_incarnation`):
@@ -6577,7 +6584,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
     let (kernel, backend) = mk_kernel(&tmp, "del").await;
     let id = backend.as_str().to_string();
     let file_id = format!("ff_{id}");
-    let old = crate::state::state_for(&backend);
+    let old = crate::state::state_for(&kernel, &backend);
     old.life.lock().unwrap().unread.push(crate::state::Arrival {
         row_id: 1,
         client_id: "c".into(),
@@ -6602,7 +6609,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
     mem.heads.lock().unwrap().insert(id.clone(), vec![]);
     mem.bodies.lock().unwrap().insert(id.clone(), vec![]);
     mem.watchers.lock().unwrap().insert(id.clone(), vec![]);
-    let incarnation = crate::state::incarnation(&backend);
+    let incarnation = crate::state::incarnation(&kernel, &backend);
     assert!(incarnation >= 1, "booted");
 
     let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -6620,11 +6627,11 @@ async fn delete_drops_every_row_but_the_incarnation() {
     assert!(!mem.heads.lock().unwrap().contains_key(&id));
     assert!(!mem.bodies.lock().unwrap().contains_key(&id));
     assert!(!mem.watchers.lock().unwrap().contains_key(&id));
-    assert_eq!(crate::state::incarnation(&backend), incarnation);
+    assert_eq!(crate::state::incarnation(&kernel, &backend), incarnation);
 
     // The same id, re-created: a fresh slot, and the next incarnation.
     add_backend(&kernel, &id, &file_id).await;
-    let fresh = crate::state::state_for(&backend);
+    let fresh = crate::state::state_for(&kernel, &backend);
     assert!(!Arc::ptr_eq(&old, &fresh), "a deleted id's slot is rebuilt");
     assert!(fresh.life.lock().unwrap().unread.is_empty());
     assert!(fresh.current_meta.lock().unwrap().is_none());
@@ -6639,7 +6646,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
     assert!(fresh.calib.lock().unwrap().is_none());
     assert!(fresh.reported.lock().unwrap().is_none());
     assert!(crate::memory::bodies(&backend, &kernel).is_empty());
-    assert_eq!(crate::state::incarnation(&backend), incarnation + 1);
+    assert_eq!(crate::state::incarnation(&kernel, &backend), incarnation + 1);
 }
 
 /// `history fold=…` — the fold id parse (retrieval's

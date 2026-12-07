@@ -284,7 +284,7 @@ async fn status_drops_an_inquiry_from_inquiry_from_once_it_is_answered() {
     // work until its calls are out), so its quiet — woken by its life's changes, never a
     // clock; the bound only FAILS a hang — is when the inquiry must be gone
     assert!(
-        crate::state::until_quiet(&backend, Duration::from_secs(60)).await,
+        crate::state::until_quiet(&kernel, &backend, Duration::from_secs(60)).await,
         "the agent never went quiet after answering"
     );
     let now = status_reply(&kernel, &backend, json!({"type": "status"})).await;

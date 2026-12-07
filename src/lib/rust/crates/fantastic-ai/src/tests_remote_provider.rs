@@ -620,7 +620,7 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
         assert_eq!(whole, "hello", "round {round}");
         assert_eq!(live.0.lock().unwrap().as_str(), "hello", "round {round}: its own tokens");
         assert!(k.has_watchers(&provider).await, "round {round}: the chat still watches");
-        let reader = chat_watches().lock().unwrap().get(&watch_key(&k, &chat)).map(|w| w.reader.clone());
+        let reader = chat_watches(&k).lock().unwrap().get(&chat).map(|w| w.reader.clone());
         assert!(reader.is_some(), "round {round}: the watch is the chat's");
         match &first {
             None => first = reader,

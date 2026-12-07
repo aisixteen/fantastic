@@ -42,7 +42,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// `handler_module` key under which this bundle registers.
@@ -88,22 +88,13 @@ const CFG: BackendConfig = BackendConfig {
 
 // ── HTTP client cache (the key rides each request, never the client) ─
 
-static HTTP_CLIENTS: OnceLockHttpMap = OnceLockHttpMap::new();
-
 /// Per agent: its client.
 type ClientMap = HashMap<AgentId, Arc<reqwest::Client>>;
 
-struct OnceLockHttpMap(OnceLock<Mutex<ClientMap>>);
-impl OnceLockHttpMap {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, ClientMap> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("HTTP_CLIENTS poisoned")
-    }
+/// The clients of the agents of `kernel` ([`Kernel::extension`]): two kernels in one
+/// process never share a client.
+fn http_clients(kernel: &Kernel) -> Arc<Mutex<ClientMap>> {
+    kernel.extension::<Mutex<ClientMap>>("responses.http_clients")
 }
 
 /// An error WITH ITS CAUSES — reqwest's `Display` prints only the outer layer.
@@ -138,19 +129,21 @@ fn build_client() -> Result<reqwest::Client, String> {
 
 /// The cached client for this agent — the transport only: the key is read per
 /// request and rides that request's headers.
-fn get_or_build_client(self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
-    if let Some(c) = HTTP_CLIENTS.lock().get(self_id).cloned() {
+fn get_or_build_client(kernel: &Kernel, self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
+    let clients = http_clients(kernel);
+    if let Some(c) = clients.lock().expect("http clients poisoned").get(self_id).cloned() {
         return Ok(c);
     }
     let client = Arc::new(build_client()?);
-    HTTP_CLIENTS
+    clients
         .lock()
+        .expect("http clients poisoned")
         .insert(self_id.clone(), Arc::clone(&client));
     Ok(client)
 }
 
-fn drop_cached_client(self_id: &AgentId) {
-    HTTP_CLIENTS.lock().remove(self_id);
+fn drop_cached_client(kernel: &Kernel, self_id: &AgentId) {
+    http_clients(kernel).lock().expect("http clients poisoned").remove(self_id);
 }
 
 // ── plain messages → Responses translation ──────────────────────────
@@ -199,6 +192,8 @@ fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
 // ── the provider ────────────────────────────────────────────────────
 
 struct ResponsesProvider {
+    /// The kernel whose client cache this provider uses.
+    kernel: Arc<Kernel>,
     self_id: AgentId,
     endpoint: String,
     model: String,
@@ -290,7 +285,7 @@ impl Provider for ResponsesProvider {
 
         let mut attempt: u32 = 0;
         let resp = loop {
-            let client = get_or_build_client(&self.self_id).map_err(ProviderError::raised)?;
+            let client = get_or_build_client(&self.kernel, &self.self_id).map_err(ProviderError::raised)?;
             let req = client
                 .post(&self.endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth.clone())
@@ -721,8 +716,8 @@ impl Handler for ResponsesBundle {
             Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: true }),
             None,
             {
-                let id = agent_id.clone();
-                move |m, key| build_provider_with(&id, m, key)
+                let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+                move |m, key| build_provider_with(&k, &id, m, key)
             },
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
@@ -742,7 +737,7 @@ impl Handler for ResponsesBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        drop_cached_client(agent_id);
+        drop_cached_client(kernel, agent_id);
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
@@ -752,7 +747,12 @@ impl Handler for ResponsesBundle {
 /// (python `make_provider`) with the key read for the pass from the record's
 /// `credentials` (a step before it, #795).
 /// The record is passed in (`complete` lays the pass's `model` over the agent's).
-fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
+fn build_provider_with(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+) -> Arc<dyn Provider> {
     // python's argument order: `endpoint`, `model`, `max_tokens`, then the
     // provider's own check of `sampling`.
     // `endpoint` and `model` are REQUIRED on the record — nothing is guessed.
@@ -795,6 +795,7 @@ fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dy
         .unwrap_or_default();
     let stream_idle = stream_idle_of(&meta);
     Arc::new(ResponsesProvider {
+        kernel: Arc::clone(kernel),
         self_id: agent_id.clone(),
         endpoint,
         model,

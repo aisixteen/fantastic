@@ -155,9 +155,9 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
         .result
     });
     // stored behind the stalled pass: no second pass has started, the first is still out
-    until_unread(&backend, 1).await;
+    until_unread(&kernel, &backend, 1).await;
     assert_eq!(s.passes_served(), 1, "no pass beside the stalled one");
-    assert!(crate::state::is_generating(&backend), "the stalled pass is still out");
+    assert!(crate::state::is_generating(&kernel, &backend), "the stalled pass is still out");
     // the window passes: the first pass fails visibly, and the message is read
     let first_out = first.await.expect("first send");
     assert_eq!(first_out["accepted"], json!(true), "{first_out}");
@@ -324,7 +324,7 @@ async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
         .remove(0)
         .result
     });
-    until_unread(&backend, 1).await;
+    until_unread(&kernel, &backend, 1).await;
     let one = first.await.expect("first");
     assert_eq!(one["accepted"], json!(true), "{one}");
     let two = tokio::time::timeout(Duration::from_secs(5), second)
@@ -431,7 +431,7 @@ async fn a_message_during_a_failed_pass_is_read_by_the_next_pass() {
         .remove(0)
         .result
     });
-    until_unread(&backend, 1).await;
+    until_unread(&kernel, &backend, 1).await;
     release.notify_one();
     let one = first.await.expect("first");
     assert_eq!(one["accepted"], json!(true), "{one}");
@@ -598,7 +598,7 @@ async fn a_held_message_is_answered_after_the_failed_pass() {
         .remove(0)
         .result
     });
-    until_unread(&backend, 1).await;
+    until_unread(&kernel, &backend, 1).await;
     let first_out = first.await.expect("first send");
     assert_eq!(first_out["accepted"], json!(true), "{first_out}");
     let second_out = second.await.expect("second send");

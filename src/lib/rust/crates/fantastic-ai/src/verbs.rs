@@ -76,9 +76,9 @@ pub fn reflect_base(
     // A pass in flight ⇔ generating.
     out.insert(
         "generating".to_string(),
-        json!(crate::state::is_generating(agent_id)),
+        json!(crate::state::is_generating(kernel, agent_id)),
     );
-    if let Some(why) = crate::prompt_file::error_of(agent_id) {
+    if let Some(why) = crate::prompt_file::error_of(kernel, agent_id) {
         out.insert("system_prompt_file_error".to_string(), json!(why));
     }
     out
@@ -130,8 +130,8 @@ pub(crate) fn settle_with<E: Into<BundleError>>(kernel: &Kernel, d: Option<fanta
 }
 
 /// `status` verb.
-pub fn status(agent_id: &AgentId, args: &Status) -> Value {
-    status_snapshot(agent_id, args.client_id.as_deref())
+pub fn status(kernel: &Kernel, agent_id: &AgentId, args: &Status) -> Value {
+    status_snapshot(kernel, agent_id, args.client_id.as_deref())
 }
 
 /// The `on_delete` bundle hook, SHARED by every backend (each one's hook calls
@@ -141,16 +141,16 @@ pub fn status(agent_id: &AgentId, args: &Status) -> Value {
 /// the projection and its marks, the fold and recall counters, the calibration
 /// (the state slot), the jobs and open inquiries, the strip set, and
 /// this kernel's head, bodies, grants and watchers, and its rows in the memory
-/// store (`keep_memory:true` on the delete keeps those). Python `on_delete`.
+/// store (`keep_memory:true` on the delete keeps those).
 ///
 /// NOT the incarnation: it stays monotonic across a re-create, so a reply to a
 /// call the deleted agent made never becomes a live pass of the new one.
 pub async fn on_delete(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     // Its persisted rows go with it (unless `delete_agent keep_memory:true`).
     crate::memory::purge(agent_id, kernel).await;
-    crate::state::drop_state(agent_id);
-    crate::route::forget(agent_id.as_str());
-    crate::strategies::strip::forget(agent_id.as_str());
+    crate::state::drop_state(kernel, agent_id);
+    crate::route::forget(kernel, agent_id.as_str());
+    crate::strategies::strip::forget(kernel, agent_id.as_str());
     crate::memory::forget(agent_id, kernel);
     crate::prompt_file::drop_file(agent_id, kernel).await;
     crate::remote_provider::forget_watch(agent_id, kernel).await;
@@ -238,7 +238,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
             // python's `str(e)` — the message alone, as the kernel's log line prints it.
             return next(rec, Err(BundleError::from(e.0))).await;
         }
-        emit_status(&k, &state_for(&me), &me, &client_id, "done", detail).await;
+        emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
         drop(guard);
         next(rec, Ok(())).await;
     })
@@ -263,7 +263,7 @@ pub async fn stop<R, F, Fut>(
     F: FnOnce(R, Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let state = state_for(agent_id);
+    let state = state_for(kernel, agent_id);
     let current = state
         .current_meta
         .lock()
@@ -289,8 +289,8 @@ pub async fn stop<R, F, Fut>(
         }
     }
     // THE PASS ENDS NOW: its request's settle acts on nothing from here
-    crate::life::abandon(agent_id);
-    let Some(mut entry) = crate::state::take_current(agent_id) else {
+    crate::life::abandon(kernel, agent_id);
+    let Some(mut entry) = crate::state::take_current(kernel, agent_id) else {
         return next(rec, json!({"stopped": false})).await;
     };
     entry.stopped_by = Some(who);
@@ -717,7 +717,7 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
     if page.is_empty() {
         // An empty page with no reason reads as "your history is lost" — the
         // opposite of what it usually means (py-canonical `note`).
-        let fired = crate::state::state_for(agent_id)
+        let fired = crate::state::state_for(kernel, agent_id)
             .projection
             .lock()
             .expect("projection poisoned")
@@ -752,7 +752,7 @@ pub(crate) async fn context_status(
     model_window: i64,
     settle: crate::steps::Settle,
 ) {
-    let state = state_for(agent_id);
+    let state = state_for(kernel, agent_id);
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     crate::projection::derive_reaction(agent_id, &state, kernel, settle, move |settle, r| async move {
         let reaction = match r {
@@ -775,7 +775,7 @@ pub(crate) async fn context_status(
 /// The `context_status` reply, the reaction read.
 fn status_of_context(agent_id: &AgentId, kernel: &Kernel, model_window: i64, reaction: Option<Value>) -> Value {
     let meta = agent_meta(agent_id, kernel);
-    let state = state_for(agent_id);
+    let state = state_for(kernel, agent_id);
     let last_projection = state
         .projection
         .lock()
@@ -902,7 +902,7 @@ pub async fn send(
         origin: origin_id,
         notice,
     };
-    let state = state_for(agent_id);
+    let state = state_for(kernel, agent_id);
     let images = args.images.clone();
     // WHAT THE PROVIDER CAN DO is read from it when the chat starts and when its provider
     // or model changed, and the images of this send are brought inside the model's limits
@@ -950,8 +950,8 @@ impl Accepting {
         crate::life::arrive(&self.kernel, &self.me, m, true, (), move |(), r| async move {
             let reply = r.map(|row| {
                 // PAUSED (#219): stored, read by the pass the resume starts
-                if state_for(&me).life.lock().expect("life poisoned").paused {
-                    json!({"held": crate::life::unread_count(&me), "paused": true})
+                if state_for(&k, &me).life.lock().expect("life poisoned").paused {
+                    json!({"held": crate::life::unread_count(&k, &me), "paused": true})
                 } else {
                     json!({"accepted": true, "re": row, "client_id": cid})
                 }
@@ -1026,7 +1026,7 @@ pub async fn inquiry_accept(
     let client = safe_client(&format!("inquiry-{pid}"));
     let reply_client = safe_client(&args.reply_client_id);
     let request_id = args.request_id.clone().map_or(Value::Null, Value::String);
-    crate::route::open_inquiries()
+    crate::route::open_inquiries(kernel)
         .lock()
         .expect("open inquiries poisoned")
         .insert(
@@ -1066,18 +1066,18 @@ pub async fn inquiry_accept(
 /// `boot` — LAZY: never loads the conversation. Checks the record names a memory
 /// store (fail loud otherwise), starts a new incarnation, and marks the view for
 /// rebuilding — the first call reads the head from the store and runs
-/// `context_recall`. Python `_make_boot`. The store reads, as steps (#795): whether the
+/// `context_recall`. The store reads, as steps (#795): whether the
 /// agent is paused (its last `pause`/`resume` row) — a paused agent says `paused`
 /// (#714) —, when its record offers `line_summary`, its last line (#709), and the
 /// messages stored after its last answer, which one pass reads; a store that refuses a
 /// read refuses the boot. After a kernel restart, the calls the previous process cut that
 /// concern this agent come to it as one notice ([`crate::route::resume_cut`]).
 pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-    crate::state::bump_incarnation(agent_id);
+    crate::state::bump_incarnation(kernel, agent_id);
     // A new incarnation starts with no pass: a request of the previous one that settles
     // now acts on nothing.
-    crate::life::abandon(agent_id);
-    *state_for(agent_id).current_meta.lock().expect("current poisoned") = None;
+    crate::life::abandon(kernel, agent_id);
+    *state_for(kernel, agent_id).current_meta.lock().expect("current poisoned") = None;
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         let mut r = refusal(MISSING_ARG, e.0);
         with(&mut r, "arg", json!("memory_store_id"));
@@ -1086,11 +1086,11 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // A new incarnation reads its store afresh; bodies are this run's only.
     crate::memory::forget_head(agent_id, kernel);
     // the provider is asked what it can do again at the first pass of this incarnation
-    *state_for(agent_id)
+    *state_for(kernel, agent_id)
         .caps_checked
         .lock()
         .expect("caps_checked poisoned") = None;
-    *state_for(agent_id)
+    *state_for(kernel, agent_id)
         .recall_due
         .lock()
         .expect("recall_due poisoned") = true;
@@ -1100,29 +1100,29 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // stored and starts no pass; the last step sets the pause the store says, goes on
     // with the restart's cut work and wakes the agent. A boot sent as a call settles
     // then; the kernel's own boot run returns now.
-    crate::life::set_booting(agent_id, true);
+    crate::life::set_booting(kernel, agent_id, true);
     let settle = crate::steps::deferred(kernel);
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     crate::pause::announce_at_boot(agent_id, kernel, settle, move |settle, paused| async move {
         let paused = match paused {
             Ok(p) => p,
-            Err(e) => return boot_refused(&me, settle, e),
+            Err(e) => return boot_refused(&k, &me, settle, e),
         };
         let (k2, me2) = (Arc::clone(&k), me.clone());
         crate::life::restore_unread(&k, &me, settle, move |settle, back| async move {
             if let Err(e) = back {
-                return boot_refused(&me2, settle, e);
+                return boot_refused(&k2, &me2, settle, e);
             }
             let (k3, me3) = (Arc::clone(&k2), me2.clone());
             crate::line_summary::restore(&me2, &k2, settle, move |settle, line| async move {
                 if let Err(e) = line {
-                    return boot_refused(&me3, settle, e);
+                    return boot_refused(&k3, &me3, settle, e);
                 }
                 // WORK THE RESTART CUT (#726) goes on: what the previous process left
                 // in flight is a dead letter now, and this agent is told, once.
                 crate::route::resume_cut(&k3, &me3, &k3.take_cut(&me3)).await;
-                crate::life::set_paused(&me3, paused);
-                crate::life::set_booting(&me3, false);
+                crate::life::set_paused(&k3, &me3, paused);
+                crate::life::set_booting(&k3, &me3, false);
                 crate::life::wake(&k3, &me3);
                 settle.reply(Value::Null);
             })
@@ -1136,8 +1136,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 
 /// A boot whose store refused a read: the boot's refusal (said when the kernel ran the
 /// boot itself, which answers no call), and the agent no longer booting.
-fn boot_refused(agent_id: &AgentId, settle: crate::steps::Settle, e: crate::memory::MemoryStoreError) {
-    crate::life::set_booting(agent_id, false);
+fn boot_refused(kernel: &Kernel, agent_id: &AgentId, settle: crate::steps::Settle, e: crate::memory::MemoryStoreError) {
+    crate::life::set_booting(kernel, agent_id, false);
     if settle.pid().is_none() {
         eprintln!("  [ai] {agent_id}: boot: {}", e.0);
     }
@@ -1225,7 +1225,7 @@ where
     // HOW THIS AGENT'S PASSES REACH THEIR MODEL, kept for the passes that start outside a
     // call to it (a reply's wake, the next pass over what arrived meanwhile)
     let provider_for: crate::state::ProviderFor = Arc::new(provider_for);
-    *state_for(agent_id).machine.lock().expect("machine poisoned") = Some(crate::state::Machine {
+    *state_for(kernel, agent_id).machine.lock().expect("machine poisoned") = Some(crate::state::Machine {
         provider: Arc::clone(&provider_for),
         cfg,
     });
@@ -1275,7 +1275,7 @@ where
             crate::embed::unembed(agent_id, &a.id, kernel, crate::steps::deferred(kernel)).await;
             Value::Null
         }
-        Call::Status(a) => status(agent_id, &a),
+        Call::Status(a) => status(kernel, agent_id, &a),
         Call::ContextStatus(_) => {
             context_status(agent_id, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
             Value::Null
@@ -1303,7 +1303,7 @@ where
             let settle = crate::steps::deferred(kernel);
             let (k, me, window) = (Arc::clone(kernel), agent_id.clone(), cfg.model_window);
             crate::steps::history(agent_id, kernel, settle, move |settle, rows| async move {
-                let st = state_for(&me);
+                let st = state_for(&k, &me);
                 let (k2, me2) = (Arc::clone(&k), me.clone());
                 Pass::begin(p, &me, &st, &k, rows.unwrap_or_default(), settle, move |settle, pass| async move {
                     let (k3, me3) = (Arc::clone(&k2), me2.clone());
@@ -1340,7 +1340,7 @@ where
             let settle = crate::steps::deferred(kernel);
             let (k, me, window) = (Arc::clone(kernel), agent_id.clone(), cfg.model_window);
             crate::steps::history(agent_id, kernel, settle, move |settle, rows| async move {
-                let st = state_for(&me);
+                let st = state_for(&k, &me);
                 let (k2, me2) = (Arc::clone(&k), me.clone());
                 Pass::begin(p, &me, &st, &k, rows.unwrap_or_default(), settle, move |settle, pass| async move {
                     crate::retrieval::context_fold(&me2, a, &k2, pass, window, settle).await;

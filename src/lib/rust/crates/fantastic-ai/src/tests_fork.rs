@@ -83,7 +83,7 @@ async fn fold_over(kernel: &Arc<Kernel>, agent: &AgentId, members: &[i64]) -> i6
 
 /// The prompt the agent's next pass would send.
 async fn messages(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -246,7 +246,7 @@ async fn fork_refuses_while_the_parent_is_mid_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_busy").await;
     let all = three_exchanges(&kernel, &parent).await;
-    let _mid = crate::tests::MidPass::new(&parent);
+    let _mid = crate::tests::MidPass::new(&kernel, &parent);
     let out = verb_mid_pass(
         &kernel,
         &parent,
@@ -478,7 +478,7 @@ async fn mark_lands_on_an_exchange_boundary_outside_a_fold() {
     let all = three_exchanges(&kernel, &parent).await;
     // mid-pass: refused
     {
-        let _mid = crate::tests::MidPass::new(&parent);
+        let _mid = crate::tests::MidPass::new(&kernel, &parent);
         let out = verb_mid_pass(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
         assert_eq!(out["reason"], "locked", "{out}");
     }
@@ -601,7 +601,7 @@ async fn fork_points_lists_this_agents_marks_with_rows_after_model_and_warm() {
     assert_eq!(points[1]["note"], Value::Null);
 
     // WARM while the last send ended inside the cache lifetime, cold after
-    let state = crate::state::state_for(&parent);
+    let state = crate::state::state_for(&kernel, &parent);
     let now = crate::helpers::now_secs();
     *state.last_send_secs.lock().unwrap() = Some(now - 10.0);
     let out = verb(&kernel, &parent, json!({"type": "fork_points"})).await;
@@ -760,7 +760,7 @@ async fn fork_and_mark_refusals_put_sentence_in_error_code_in_reason() {
     assert!(out["error"].as_str().unwrap().contains(' '), "{out}");
     assert!(out["hint"].is_string(), "{out}");
     assert!(out.get("at").is_some(), "{out}");
-    let _mid = crate::tests::MidPass::new(&parent);
+    let _mid = crate::tests::MidPass::new(&kernel, &parent);
     let out = verb_mid_pass(&kernel, &parent, json!({"type": "mark", "label": "busy"})).await;
     assert_eq!(out["reason"], "locked", "{out}");
     assert_ne!(out["error"], out["reason"], "{out}");

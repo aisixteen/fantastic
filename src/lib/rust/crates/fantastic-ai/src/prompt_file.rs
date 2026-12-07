@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use fantastic_bundle::{py_repr, py_strip};
 use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
@@ -45,9 +45,10 @@ struct FileState {
     task: Option<TaskId>,
 }
 
-fn files() -> &'static Mutex<HashMap<String, FileState>> {
-    static FILES: OnceLock<Mutex<HashMap<String, FileState>>> = OnceLock::new();
-    FILES.get_or_init(Mutex::default)
+/// The files the agents of `kernel` hold, by agent id: kept on the kernel
+/// ([`Kernel::extension`]), so two kernels in one process never share one.
+fn files(kernel: &Kernel) -> Arc<Mutex<HashMap<String, FileState>>> {
+    kernel.extension::<Mutex<HashMap<String, FileState>>>("ai_core.prompt_files")
 }
 
 fn named<'a>(meta: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -65,8 +66,8 @@ pub fn ref_of(meta: &Map<String, Value>) -> Option<(String, String)> {
 
 /// Why the file is not this agent's block right now, or `None`.
 #[must_use]
-pub fn error_of(self_id: &AgentId) -> Option<String> {
-    files()
+pub fn error_of(kernel: &Kernel, self_id: &AgentId) -> Option<String> {
+    files(kernel)
         .lock()
         .expect("prompt files")
         .get(self_id.as_str())
@@ -113,7 +114,7 @@ where
     if crate::record::record_system_prompt(&meta).is_some() {
         return next(rec).await;
     }
-    let held = files()
+    let held = files(kernel)
         .lock()
         .expect("prompt files")
         .get(self_id.as_str())
@@ -155,7 +156,8 @@ pub(crate) fn current(self_id: &AgentId, kernel: &Kernel) -> Result<Option<Strin
         }
         return Ok(None);
     }
-    let all = files().lock().expect("prompt files");
+    let table = files(kernel);
+    let all = table.lock().expect("prompt files");
     match all.get(self_id.as_str()) {
         Some(FileState { error: Some(e), .. }) => Err(PromptFileError(format!(
             "{self_id}: system_prompt_file: {e}"
@@ -178,8 +180,8 @@ fn failed(status: Status, res: &Value) -> bool {
 }
 
 /// Set why the file is unusable.
-fn set_error(self_id: &AgentId, e: String) {
-    if let Some(st) = files()
+fn set_error(kernel: &Kernel, self_id: &AgentId, e: String) {
+    if let Some(st) = files(kernel)
         .lock()
         .expect("prompt files")
         .get_mut(self_id.as_str())
@@ -195,7 +197,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
     let (view, path) = file.clone();
     let inbox = AgentId::from(format!("{}/prompt_file", self_id.as_str()));
     let stale = Arc::new(AtomicBool::new(true));
-    files().lock().expect("prompt files").insert(
+    files(kernel).lock().expect("prompt files").insert(
         self_id.as_str().to_string(),
         FileState {
             file: file.clone(),
@@ -211,6 +213,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
     if let Some(denial) = kernel.watch(&view_id, inbox.clone()).await {
         kernel.remove_inbox(&inbox);
         set_error(
+            kernel,
             self_id,
             format!(
                 "{view} watch: {}",
@@ -225,7 +228,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
         if failed(out.status, &out.result) {
             k.unwatch(&view_id, &inbox).await;
             k.remove_inbox(&inbox);
-            set_error(&me, format!("{view} watch {path}: {}", why(out.status, &out.result)));
+            set_error(&k, &me, format!("{view} watch {path}: {}", why(out.status, &out.result)));
             return next(rec).await;
         }
         let norm = normpath(&path);
@@ -243,7 +246,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
                 }
             }
         });
-        if let Some(st) = files()
+        if let Some(st) = files(&k)
             .lock()
             .expect("prompt files")
             .get_mut(me.as_str())
@@ -258,7 +261,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
 /// Read the file again when the view said it changed (or it was never read): its text
 /// or why not is kept; then `next`.
 async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (String, String), rec: R, next: Next<R>) {
-    let held = files()
+    let held = files(kernel)
         .lock()
         .expect("prompt files")
         .get(self_id.as_str())
@@ -269,7 +272,7 @@ async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file
     if !(armed && stale.swap(false, Ordering::SeqCst)) {
         return next(rec).await;
     }
-    let me = self_id.clone();
+    let (k, me) = (Arc::clone(kernel), self_id.clone());
     let lines: ReadLines<(R, Next<R>, (String, String))> = Box::new(move |(rec, next, file), r| {
         Box::pin(async move {
             let (mut txt, mut err) = match r {
@@ -280,7 +283,7 @@ async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file
                 txt = None;
                 err = Some(format!("{} {}: the file is empty", file.0, file.1));
             }
-            if let Some(st) = files()
+            if let Some(st) = files(&k)
                 .lock()
                 .expect("prompt files")
                 .get_mut(me.as_str())
@@ -396,7 +399,7 @@ fn read_page<R: Send + 'static>(
 /// Stop watching: the drain task, the watch on the view, the inbox. The view's own
 /// relay is the view's (it ends with the view).
 pub async fn drop_file(self_id: &AgentId, kernel: &Arc<Kernel>) {
-    let Some(st) = files()
+    let Some(st) = files(kernel)
         .lock()
         .expect("prompt files")
         .remove(self_id.as_str())

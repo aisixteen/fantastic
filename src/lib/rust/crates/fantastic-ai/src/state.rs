@@ -1,13 +1,14 @@
-//! Per-agent coordination state, keyed by agent id in a process-global
-//! map. State is shared across backends — an ollama agent's id never
-//! collides with a vllm agent's id, so both coexist safely. The provider
-//! (built per agent) is the only per-backend seam.
+//! Per-agent coordination state, keyed by agent id in a map kept ON THE
+//! KERNEL ([`fantastic_kernel::Kernel::extension`]): two kernels in one
+//! process never see each other's agents. State is shared across backends —
+//! an ollama agent's id never collides with a vllm agent's id, so both coexist
+//! safely. The provider (built per agent) is the only per-backend seam.
 
 use crate::helpers::{now_secs, safe_client};
-use fantastic_kernel::AgentId;
+use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 
 /// The pass in flight (used by `status`, `stop` and `on_cancel`).
@@ -38,7 +39,7 @@ pub struct CurrentEntry {
     /// task is ITS pass's request (not some other dispatch on the same agent).
     pub task_id: Option<String>,
     /// This pass's STREAMING PARTS — the splitter + publisher the stream loop
-    /// feeds (python `_current[id]["parts"]`). `stop` checks a `stream_id`
+    /// feeds. `stop` checks a `stream_id`
     /// against it; `on_cancel` aborts its open parts. `None` until the provider
     /// pass starts.
     pub parts: Option<Arc<AsyncMutex<crate::events::PassParts>>>,
@@ -47,7 +48,7 @@ pub struct CurrentEntry {
     /// does (#177).
     pub abort: Arc<tokio::sync::Notify>,
     /// Who stopped this generation with the `stop` verb — the caller's id, or
-    /// `"operator"` (python `stopped_by`). The cut marker names them.
+    /// `"operator"`. The cut marker names them.
     pub stopped_by: Option<String>,
     /// The pass reads only this layer's own text (a notice).
     pub notice: bool,
@@ -79,32 +80,31 @@ pub struct BackendState {
     /// compaction notice landed in the durable store, so `derive_reaction`
     /// can scan from there. Never surfaced in a verb reply.
     pub compaction_mark: Mutex<Option<(usize, String)>>,
-    /// Fold rows written since the last automatic `context_recall` — python
-    /// `_folds_since`. Every `RECALL_EVERY`-th batch marks a recall due.
+    /// Fold rows written since the last automatic `context_recall`.
+    /// Every `RECALL_EVERY`-th batch marks a recall due.
     pub folds_since: Mutex<usize>,
-    /// A `context_recall` is owed at the start of the next pass — python
-    /// `_recall_due`. "When it feels it folded, it runs context_recall": at the
+    /// A `context_recall` is owed at the start of the next pass.
+    /// "When it feels it folded, it runs context_recall": at the
     /// start of the NEXT pass, over the new head. Debounced, because a recall is
     /// a model call and one after every fold batch doubled the pass price.
     pub recall_due: Mutex<bool>,
     /// Where the last assembled body came from — `"array"` (the view array),
-    /// `"store"` (no view yet) or `"store (stale array)"`. Python `_view_source`,
-    /// reported by `context_status`.
+    /// `"store"` (no view yet) or `"store (stale array)"`. Reported by `context_status`.
     pub view_source: Mutex<Option<String>>,
     /// What the previous request of this chat carried, for the next row's `parts`
     /// delta and running totals; `None` on a fresh start and after a compaction.
     pub(crate) prev_request: Mutex<Option<crate::row_attrs::PrevRequest>>,
-    /// TOKEN CALIBRATION — python `_calib`: the prompt size the endpoint
+    /// TOKEN CALIBRATION: the prompt size the endpoint
     /// REPORTED for the last pass divided by our own estimate of what we sent.
     /// The estimate is chars/4 over the rendered messages; a real tokenizer
     /// disagrees with it, per model and per language. The budget is measured in
     /// ESTIMATE units scaled by this ratio, so what triggers a compaction is what
     /// the window really holds. `None` (read as 1.0) until an endpoint reports.
     pub calib: Mutex<Option<f64>>,
-    /// The endpoint's last reported prompt size — python `_reported`.
+    /// The endpoint's last reported prompt size.
     pub reported: Mutex<Option<i64>>,
     /// When the last provider pass ended (unix seconds) — `fork_points` reads it
-    /// to say whether the prompt cache is still warm. Python `_last_send`.
+    /// to say whether the prompt cache is still warm.
     pub last_send_secs: Mutex<Option<f64>>,
     /// The provider and model the chat's `provider_capabilities` were last checked for in
     /// this incarnation: the provider is asked again at the first pass after a boot and
@@ -210,7 +210,7 @@ impl BackendState {
         !life.running && !life.booting && life.unread.is_empty() && life.open == 0
     }
 
-    fn new() -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             current_meta: Mutex::new(None),
             life: Mutex::new(Life::default()),
@@ -240,42 +240,47 @@ impl BackendState {
     }
 }
 
-struct OnceLockBackends(OnceLock<Mutex<HashMap<AgentId, Arc<BackendState>>>>);
-impl OnceLockBackends {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Arc<BackendState>>> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("BACKENDS poisoned")
-    }
+/// THE AI AGENTS' STATE OF ONE KERNEL: every agent's [`BackendState`] and how many times
+/// each has booted. Kept on the kernel ([`Kernel::extension`]), so a second kernel in the
+/// same process starts with none.
+#[derive(Default)]
+struct AiStates {
+    backends: Mutex<HashMap<AgentId, Arc<BackendState>>>,
+    incarnations: Mutex<HashMap<AgentId, u64>>,
 }
 
-static BACKENDS: OnceLockBackends = OnceLockBackends::new();
+/// The state this kernel keeps for its AI agents.
+fn states(kernel: &Kernel) -> Arc<AiStates> {
+    kernel.extension::<AiStates>("ai_core.state")
+}
 
 /// Get (or lazily create) the state for an agent.
-pub fn state_for(agent_id: &AgentId) -> Arc<BackendState> {
-    let mut map = BACKENDS.lock();
+pub fn state_for(kernel: &Kernel, agent_id: &AgentId) -> Arc<BackendState> {
+    let st = states(kernel);
+    let mut map = st.backends.lock().expect("BACKENDS poisoned");
     Arc::clone(
         map.entry(agent_id.clone())
             .or_insert_with(BackendState::new),
     )
 }
 
-/// How many times this agent has BOOTED in this process — python
-/// `_incarnation`. A delivery captures it when it is decided; a reply that
-/// crosses the next boot answered a call the previous incarnation made.
-fn incarnations() -> &'static Mutex<HashMap<AgentId, u64>> {
-    static INCARNATIONS: OnceLock<Mutex<HashMap<AgentId, u64>>> = OnceLock::new();
-    INCARNATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+/// The state the agent already has, never creating one.
+fn existing(kernel: &Kernel, agent_id: &AgentId) -> Option<Arc<BackendState>> {
+    states(kernel)
+        .backends
+        .lock()
+        .expect("BACKENDS poisoned")
+        .get(agent_id)
+        .map(Arc::clone)
 }
 
-/// This agent's current incarnation (0 before its first boot).
+/// This agent's current incarnation (0 before its first boot): how many times it has
+/// BOOTED on this kernel. A delivery captures it when it is decided; a reply that
+/// crosses the next boot answered a call the previous incarnation made.
 #[must_use]
-pub fn incarnation(agent_id: &AgentId) -> u64 {
-    *incarnations()
+pub fn incarnation(kernel: &Kernel, agent_id: &AgentId) -> u64 {
+    *states(kernel)
+        .incarnations
         .lock()
         .expect("incarnations poisoned")
         .get(agent_id)
@@ -283,26 +288,25 @@ pub fn incarnation(agent_id: &AgentId) -> u64 {
 }
 
 /// A boot: the agent is a NEW incarnation from here on. Every backend's `boot`
-/// verb calls this first, exactly as python's `_make_boot` does.
-pub fn bump_incarnation(agent_id: &AgentId) {
-    let mut m = incarnations().lock().expect("incarnations poisoned");
+/// verb calls this first.
+pub fn bump_incarnation(kernel: &Kernel, agent_id: &AgentId) {
+    let st = states(kernel);
+    let mut m = st.incarnations.lock().expect("incarnations poisoned");
     *m.entry(agent_id.clone()).or_insert(0) += 1;
 }
 
 /// `true` iff a pass is in flight right now, from its first step (#795): its life says
 /// `running`.
-pub fn is_generating(agent_id: &AgentId) -> bool {
-    BACKENDS
-        .lock()
-        .get(agent_id)
+pub fn is_generating(kernel: &Kernel, agent_id: &AgentId) -> bool {
+    existing(kernel, agent_id)
         .is_some_and(|s| s.life.lock().expect("life poisoned").running)
 }
 
 /// WAIT UNTIL `agent_id` IS QUIET ([`BackendState::is_quiet`]) or `within` passes:
 /// `true` when it is. Woken by the life's changes, never a clock; the bound is only
 /// the failure. Tests and harnesses read the end of an agent's work through it.
-pub async fn until_quiet(agent_id: &AgentId, within: std::time::Duration) -> bool {
-    let st = state_for(agent_id);
+pub async fn until_quiet(kernel: &Kernel, agent_id: &AgentId, within: std::time::Duration) -> bool {
+    let st = state_for(kernel, agent_id);
     let wait = async {
         loop {
             let changed = st.life_changed.notified();
@@ -327,9 +331,9 @@ pub async fn settle(kernel: &Arc<fantastic_kernel::Kernel>, within: std::time::D
         let mut all = true;
         for id in kernel.agent_ids() {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if !state_for(&id).is_quiet() {
+            if !state_for(kernel, &id).is_quiet() {
                 all = false;
-                if !until_quiet(&id, left).await {
+                if !until_quiet(kernel, &id, left).await {
                     return false;
                 }
             }
@@ -343,8 +347,12 @@ pub async fn settle(kernel: &Arc<fantastic_kernel::Kernel>, within: std::time::D
 /// Drop the agent's state slot (delete / shutdown). An in-flight `send` is a
 /// KERNEL task — it dies with the agent's dispatches, not through a bundle-held
 /// handle.
-pub fn drop_state(agent_id: &AgentId) {
-    let removed = BACKENDS.lock().remove(agent_id);
+pub fn drop_state(kernel: &Kernel, agent_id: &AgentId) {
+    let removed = states(kernel)
+        .backends
+        .lock()
+        .expect("BACKENDS poisoned")
+        .remove(agent_id);
     // a pass whose request settles after this acts on nothing
     if let Some(state) = removed {
         let mut life = state.life.lock().expect("life poisoned");
@@ -359,8 +367,8 @@ pub fn drop_state(agent_id: &AgentId) {
 /// client id so the backend can emit its final `done` (the `on_cancel` half of
 /// the task table's two-phase kill). `None` if the cancelled task isn't this
 /// agent's generation (a `history` / `reflect` dispatch on the same agent).
-pub fn take_current_for_cancel(agent_id: &AgentId, task_id: &str) -> Option<CurrentEntry> {
-    let state = BACKENDS.lock().get(agent_id).map(Arc::clone)?;
+pub fn take_current_for_cancel(kernel: &Kernel, agent_id: &AgentId, task_id: &str) -> Option<CurrentEntry> {
+    let state = existing(kernel, agent_id)?;
     let mut cur = state.current_meta.lock().expect("current poisoned");
     if cur.as_ref()?.task_id.as_deref() != Some(task_id) {
         return None;
@@ -370,23 +378,22 @@ pub fn take_current_for_cancel(agent_id: &AgentId, task_id: &str) -> Option<Curr
 
 /// Take the in-flight entry of the pass whatever its request: a pass a cancel or a
 /// stop closes.
-pub(crate) fn take_current(agent_id: &AgentId) -> Option<CurrentEntry> {
-    let state = BACKENDS.lock().get(agent_id).map(Arc::clone)?;
+pub(crate) fn take_current(kernel: &Kernel, agent_id: &AgentId) -> Option<CurrentEntry> {
+    let state = existing(kernel, agent_id)?;
     let taken = state.current_meta.lock().expect("current poisoned").take();
     taken
 }
 
 // ── status snapshot ─────────────────────────────────────────────────
 
-/// The `current` block of a status snapshot — python `_status_snapshot`'s two
+/// The `current` block of a status snapshot — the two
 /// shapes, which are NOT the same dict with a flag.
 ///
 /// WITH a requesting client the block is BUILT: `{phase, send_id, started_at,
 /// elapsed, is_mine}`, plus this caller's own text when the pass is theirs.
 /// WITHOUT one it is the in-flight ENTRY with its text-bearing keys removed
-/// (`_redact_text`), so it keeps `client_id` and `queued_at` and carries the
-/// entry's own key order. Rust answered one shape for both, with `client_id`
-/// leaked into the per-caller block and `queued_at` missing from the other.
+/// (the text is redacted), so it keeps `client_id` and `queued_at` and carries the
+/// entry's own key order. Each shape keeps its own keys.
 fn current_out(c: &CurrentEntry, requesting: Option<&str>) -> Value {
     let elapsed = now_secs() - c.started_at;
     let Some(req) = requesting else {
@@ -420,7 +427,7 @@ fn current_out(c: &CurrentEntry, requesting: Option<&str>) -> Value {
 }
 
 /// Build the `status` verb reply (privacy-filtered).
-pub fn status_snapshot(agent_id: &AgentId, client_id: Option<&str>) -> Value {
+pub fn status_snapshot(kernel: &Kernel, agent_id: &AgentId, client_id: Option<&str>) -> Value {
     // A CLIENT THAT NAMES ITSELF gets its own entries in full; an EMPTY or absent one
     // takes the redacted branch and the reply echoes what it sent.
     let requesting = client_id.filter(|c| !c.is_empty()).map(safe_client);
@@ -429,7 +436,7 @@ pub fn status_snapshot(agent_id: &AgentId, client_id: Option<&str>) -> Value {
         (None, Some(raw)) => json!(raw),
         (None, None) => Value::Null,
     };
-    let state = state_for(agent_id);
+    let state = state_for(kernel, agent_id);
     let cur = state.current_meta.lock().expect("current poisoned").clone();
 
     let current = cur
@@ -443,6 +450,6 @@ pub fn status_snapshot(agent_id: &AgentId, client_id: Option<&str>) -> Value {
         // A PASS IN FLIGHT, from its first step (#795): its reads, its request, its row
         "generating": state.life.lock().expect("life poisoned").running,
         "current": current,
-        "inquiry_from": crate::route::inquiry_askers(agent_id.as_str()),
+        "inquiry_from": crate::route::inquiry_askers(kernel, agent_id.as_str()),
     })
 }

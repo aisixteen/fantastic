@@ -36,24 +36,25 @@ use super::{fit_tail, Projection, ProjectionCtx};
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
 use crate::history_view::{blocks, reply_blocks};
 use crate::model_format::map::{pieces_of, with_pieces, Piece};
+use fantastic_kernel::Kernel;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 pub use crate::constants::LOW;
 
-/// Per-agent set of stripped pids, as the TAG writes them. In-memory,
-/// process-lifetime — a strip is a VIEW decision and the durable store is
-/// untouched, so losing this on restart costs one re-strip and nothing else.
-pub(crate) fn stripped_state() -> &'static Mutex<HashMap<String, HashSet<String>>> {
-    static S: OnceLock<Mutex<HashMap<String, HashSet<String>>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashMap::new()))
+/// Per-agent set of stripped pids, as the TAG writes them. In-memory, kept on the
+/// kernel ([`fantastic_kernel::Kernel::extension`]) — a strip is a VIEW decision and the
+/// durable store is untouched, so losing this on restart costs one re-strip and nothing
+/// else.
+pub(crate) fn stripped_state(kernel: &Kernel) -> Arc<Mutex<HashMap<String, HashSet<String>>>> {
+    kernel.extension::<Mutex<HashMap<String, HashSet<String>>>>("ai_core.strip")
 }
 
-/// TEST SEAM: forget an agent's stripped set. `context_recall` drops RAM scratch
-/// the same way python's `_strip_state.pop` does.
-pub fn forget(self_id: &str) {
-    stripped_state()
+/// Forget an agent's stripped set: `context_recall` and a deleted agent drop this RAM
+/// scratch.
+pub fn forget(kernel: &Kernel, self_id: &str) {
+    stripped_state(kernel)
         .lock()
         .expect("strip state poisoned")
         .remove(self_id);
@@ -196,19 +197,19 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
         };
     }
     let key = ctx.self_id.as_str().to_string();
-    let seeded = stripped_state()
+    let seeded = stripped_state(ctx.kernel)
         .lock()
         .expect("strip state poisoned")
         .contains_key(&key);
     if !seeded {
         let s = seed(ctx, body);
-        stripped_state()
+        stripped_state(ctx.kernel)
             .lock()
             .expect("strip state poisoned")
             .entry(key.clone())
             .or_insert(s);
     }
-    let mut done: HashSet<String> = stripped_state()
+    let mut done: HashSet<String> = stripped_state(ctx.kernel)
         .lock()
         .expect("strip state poisoned")
         .get(&key)
@@ -243,7 +244,7 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             n = r.1;
             saved = r.2;
         }
-        stripped_state()
+        stripped_state(ctx.kernel)
             .lock()
             .expect("strip state poisoned")
             .insert(key, done);

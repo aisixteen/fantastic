@@ -46,7 +46,7 @@ async fn store(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
 /// `next` that arrives now: the history the pass reads, then that message, its newest row
 /// (#795: stored when it arrived; here not stored, so the history stays the test's).
 async fn view_with(kernel: &Arc<Kernel>, agent: &AgentId, caching: Caching) -> Vec<Value> {
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let (mut msgs, _) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(

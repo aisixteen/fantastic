@@ -193,7 +193,7 @@ async fn same_type_keeps_all() {
         "{rows:?}"
     );
     assert_eq!(names(&rows).last().map(String::as_str), Some("render_warm"));
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // M7
@@ -329,7 +329,7 @@ async fn unexpected_match_is_traced() {
         .unwrap_or("")
         .to_string();
     assert!(!sys.contains("<tools>"), "{sys}");
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // M13
@@ -346,7 +346,7 @@ async fn unknown_model_is_default() {
         None,
     )
     .await;
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let meta = crate::helpers::agent_meta(&a, &kernel);
     // no record `model`, no reply naming one, no row: none, and a pass with a provider
     // fails with NoModel
@@ -362,7 +362,7 @@ async fn unknown_model_is_default() {
     let rows = traces_of(&kernel, &a, "m13_a").await;
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|r| r["type"] == json!(DEFAULT)), "{rows:?}");
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // M15
@@ -394,7 +394,7 @@ async fn reply_names_the_type() {
         (&rows[0]["from"], &rows[0]["to"], &rows[0]["model"]),
         (&json!("json"), &json!("qwen3"), &json!(QWEN))
     );
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // M17
@@ -402,7 +402,7 @@ async fn reply_names_the_type() {
 /// what the new provider names in its first reply.
 #[tokio::test]
 async fn provider_change_forgets_model() {
-    let state = crate::state::state_for(&fantastic_kernel::AgentId::from("sw_m17"));
+    let state = crate::state::BackendState::new();
     let meta = |p: &str| -> Map<String, Value> {
         let mut m = Map::new();
         m.insert(crate::remote_provider::PROVIDER_FIELD.to_string(), json!(p));
@@ -440,7 +440,6 @@ async fn provider_change_forgets_model() {
     );
     assert_eq!(got.as_deref(), Some("llama-3.1-8b-instruct"));
     assert_eq!(type_of(got.as_deref().unwrap()), DEFAULT);
-    crate::state::drop_state(&fantastic_kernel::AgentId::from("sw_m17"));
 }
 
 // M18
@@ -481,7 +480,7 @@ async fn custom_system_prompt_no_howto() {
         assert!(!sys.contains("## Reaching"), "request {i}: a how-to: {sys}");
         assert!(!sys.contains(default::HOWTO_SEND), "request {i}");
     }
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
 }
 
 // ─── H1-H5, H14 ──────────────────────────────────────────────────────────────

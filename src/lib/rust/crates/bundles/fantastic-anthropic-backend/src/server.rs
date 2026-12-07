@@ -15,16 +15,8 @@ use fantastic_ai::helpers;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
-
-/// The output budgets read for a chat that names none, by provider, endpoint, model and
-/// thinking budget: the API is asked once per process.
-fn read_budgets() -> &'static Mutex<HashMap<String, i64>> {
-    static T: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
-    T.get_or_init(|| Mutex::new(HashMap::new()))
-}
 
 /// The fields a record may leave to the API, in the order they are read.
 pub const INFERRED: [&str; 2] = ["max_tokens", "context_window"];
@@ -267,7 +259,8 @@ pub async fn resolve(
         rec.get("thinking_budget").and_then(Value::as_i64).unwrap_or(0)
     );
     if chat_max.is_none() {
-        if let Some(n) = read_budgets().lock().expect("budgets poisoned").get(&kept_key) {
+        let shared = crate::shared(kernel);
+        if let Some(n) = shared.budgets.lock().expect("budgets poisoned").get(&kept_key) {
             rec.insert("max_tokens".into(), json!(n));
         }
     }
@@ -307,7 +300,7 @@ pub async fn resolve(
     }
     let read_max = values.remove("max_tokens").and_then(|v| v.as_i64());
     if let Some(n) = read_max {
-        read_budgets().lock().expect("budgets poisoned").insert(kept_key, n);
+        crate::shared(kernel).budgets.lock().expect("budgets poisoned").insert(kept_key, n);
     }
     Ok((read_max.or(pass_max), values))
 }

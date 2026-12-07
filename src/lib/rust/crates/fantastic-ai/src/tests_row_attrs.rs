@@ -237,7 +237,7 @@ async fn a_stored_row_maps_the_same_on_every_request() {
     for text in ["go", "again", "third"] {
         // ONE CHAIN PER AGENT (#227): a send while the last chain is still alive is held
         // and answered by a wake pass; each pass here is its own chain
-        assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
+        assert!(crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await, "the chain never ended");
         say(&kernel, &agent, text).await;
     }
     let all = rows(&kernel, &agent).await;
@@ -291,7 +291,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
-    assert!(crate::state::until_quiet(&agent, Duration::from_secs(10)).await, "the chain never ended");
+    assert!(crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await, "the chain never ended");
     let all = rows(&kernel, &agent).await;
     let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user" && r["kind"] != "attempt").collect();
     assert_eq!(users.len(), 1, "{all:#?}");
@@ -326,8 +326,8 @@ async fn two_identical_builds_give_the_same_parts_and_a_changed_prompt_only_its_
             .await;
             assert!(r.get("error").is_none(), "{r}");
             // the block is fixed for a run (#868): the edit lands at a restart
-            crate::state::drop_state(&agent);
-            let state = crate::state::state_for(&agent);
+            crate::state::drop_state(&kernel, &agent);
+            let state = crate::state::state_for(&kernel, &agent);
             fantastic_kernel::test_support::as_agent(
                 agent.clone(),
                 crate::assembly::assemble_messages(
@@ -378,7 +378,7 @@ async fn a_changed_prompt_file_changes_only_the_prompt_file_part() {
     next_change(&mut changes, "prompt.md").await;
     let mut after = before.clone();
     for _ in 0..10 {
-        crate::state::drop_state(&agent);
+        crate::state::drop_state(&kernel, &agent);
         say(&kernel, &agent, "go").await;
         after = replay(&rows(&kernel, &agent).await).pop().unwrap().1;
         if part(&after, "prompt_file")["hash"] != part(&before, "prompt_file")["hash"] {
@@ -857,7 +857,7 @@ async fn a_restart_and_a_compaction_each_start_a_checkpoint_and_the_totals_go_on
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ra_ckpt").await;
     let _s = script(&agent, passes(5), Duration::ZERO);
-    let state = crate::state::state_for(&agent);
+    let state = crate::state::state_for(&kernel, &agent);
     let full_of = |r: &Value| r["attributes"]["parts"]["full"] == json!(true);
     say(&kernel, &agent, "one").await;
     say(&kernel, &agent, "two").await;

@@ -322,7 +322,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     assert_eq!(requests, 1, "the provider answers the request: {theirs:?}");
     let mine = tasks_of(&kernel, chat.as_str(), None).await;
     assert!(mine.is_empty(), "no task of the chat waits: {mine:?}");
-    assert!(crate::state::is_generating(&chat), "the pass is in flight, as a record");
+    assert!(crate::state::is_generating(&kernel, &chat), "the pass is in flight, as a record");
     echo_gate("m-gated-ends").notify_one();
     assert!(settle(&kernel).await);
     assert_eq!(last_answer(&kernel, &chat).await, "released {\"name\":\"done\",\"arguments\":{}}");
@@ -353,7 +353,7 @@ async fn a_cancelled_complete_ends_the_pass() {
     let rows = history_of(&kernel, &chat).await.expect("history");
     assert!(rows.iter().any(|r| r["kind"] == json!("stopped")), "{rows:#?}");
     assert!(!rows.iter().any(|r| r["role"] == json!("assistant") && r["content"].as_str().is_some_and(|c| c.contains("released"))));
-    assert!(!crate::state::is_generating(&chat));
+    assert!(!crate::state::is_generating(&kernel, &chat));
 }
 
 /// A RE-ASK IS A SECOND `complete` (#795): the malformed answer's settle sends the second

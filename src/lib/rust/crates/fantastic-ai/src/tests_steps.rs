@@ -379,7 +379,7 @@ async fn a_pass_holds_no_task_while_its_history_read_is_out() {
     let acked = send_bg(&kernel, a, "hello").await.unwrap();
     assert_eq!(acked.result["accepted"], json!(true), "{}", acked.result);
     assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the pass never read its history");
-    let state = crate::state::state_for(&AgentId::from(a));
+    let state = crate::state::state_for(&kernel, &AgentId::from(a));
     assert!(state.life.lock().unwrap().running, "the pass is not in flight");
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -442,7 +442,7 @@ async fn a_store_that_cannot_take_the_row_fails_the_send_as_a_raise() {
         "{}",
         out.result
     );
-    assert_eq!(crate::life::unread_count(&AgentId::from(a)), 0);
+    assert_eq!(crate::life::unread_count(&kernel, &AgentId::from(a)), 0);
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(served(a), 0, "a pass ran over a message never stored");
@@ -462,7 +462,7 @@ async fn an_answers_calls_go_out_once_its_row_is_stored() {
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(pings("steps_t4_probe"), 0, "a call went out before its answer row was stored");
-    let state = crate::state::state_for(&AgentId::from(a));
+    let state = crate::state::state_for(&kernel, &AgentId::from(a));
     assert!(state.life.lock().unwrap().running, "the pass ended before its row was stored");
     let _ = g.open.send(true);
     assert!(until(|| pings("steps_t4_probe") == 1).await, "the answer's call never went out");

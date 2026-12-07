@@ -94,7 +94,7 @@ async fn the_endpoints_count_calibrates_the_estimate() {
         json!({"context_window": 12000, "output_reserve": 0}),
     )
     .await;
-    let state = crate::state::state_for(&ai);
+    let state = crate::state::state_for(&kernel, &ai);
     let msgs = vec![
         json!({"role": "system", "content": "s"}),
         json!({"role": "user", "content": "x".repeat(4000)}),
@@ -148,10 +148,10 @@ async fn a_pass_records_what_the_endpoint_reported() {
     )
     .await;
     let provider: Arc<dyn Provider> = Arc::new(Reporting(777));
-    crate::tests::wire(&ai, provider, CFG);
+    crate::tests::wire(&kernel, &ai, provider, CFG);
     arrive(&kernel, &ai, "hello").await;
     assert!(crate::tests::settle(&kernel).await, "the pass ran");
-    let state = crate::state::state_for(&ai);
+    let state = crate::state::state_for(&kernel, &ai);
     assert!(state.calib.lock().unwrap().is_some_and(|c| c > 0.0));
     let st = call(&kernel, ai.as_str(), json!({"type": "context_status"})).await;
     assert_eq!(st["reported_prompt_tokens"], json!(777), "{st}");
@@ -257,7 +257,7 @@ async fn a_row_saved_mid_pass_follows_the_pass_answer() {
         kernel: Arc::clone(&kernel),
         agent: ai.clone(),
     });
-    crate::tests::wire(&ai, provider, CFG);
+    crate::tests::wire(&kernel, &ai, provider, CFG);
     arrive(&kernel, &ai, "hello").await;
     assert!(crate::tests::settle(&kernel).await, "the pass ran");
     let hist = fantastic_kernel::test_support::as_agent(
@@ -428,5 +428,5 @@ async fn a_refused_arrival_releases_the_gate_and_its_debt() {
     .await
     .expect("the gate was never released");
     assert!(next.is_ok(), "{next:?}");
-    assert_eq!(crate::state::state_for(&ai).life.lock().unwrap().open, 0, "nothing is owed");
+    assert_eq!(crate::state::state_for(&kernel, &ai).life.lock().unwrap().open, 0, "nothing is owed");
 }

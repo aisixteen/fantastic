@@ -74,7 +74,7 @@ async fn task_pass_not_parsed() {
     assert_eq!(internal.len(), 1);
 
     let provider = Canned::new(&answer);
-    let state = crate::state::state_for(&AgentId::from("h11_task_pass"));
+    let state = crate::state::BackendState::new();
     let pass = Pass::typed_for_test(
         provider.clone(),
         Arc::clone(&state),
@@ -103,7 +103,6 @@ async fn task_pass_not_parsed() {
         before,
         "a task pass does not use the cache"
     );
-    crate::state::drop_state(&AgentId::from("h11_task_pass"));
 }
 
 // ─── the attempts of a pass (#766, 1.5 step 4; spec 2.7) ─────────────────────
@@ -413,7 +412,7 @@ impl Provider for Steps {
 /// agent's `stop`, then until its request's settle has dropped the pass's view.
 async fn stop_pass(kernel: &Arc<Kernel>, agent: &AgentId) {
     let _ = fantastic_kernel::test_support::as_agent(agent.clone(), crate::verbs::stopped(agent, None, kernel)).await;
-    let st = crate::state::state_for(agent);
+    let st = crate::state::state_for(kernel, agent);
     until_noted("the stopped pass to drop its view", &st.render_cache.released, || st.render_cache.stats().pins == 0).await;
     assert!(crate::tests::settle(kernel).await);
 }
@@ -425,7 +424,7 @@ async fn generate(
     provider: &Arc<Steps>,
 ) -> Result<Generation, GenFailure> {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     fantastic_kernel::test_support::as_agent(
         agent.clone(),
         run_generation(&p, agent, &state, "go", kernel, "probe", CFG),
@@ -985,7 +984,7 @@ async fn cancel_during_reask() {
             .any(|r| r["kind"] == json!("trace")),
         "a cancelled pass writes no trace row"
     );
-    let stats = crate::state::state_for(&backend).render_cache.stats();
+    let stats = crate::state::state_for(&kernel, &backend).render_cache.stats();
     assert_eq!(stats.pins, 0);
     assert_eq!(s.passes_served(), 2, "no request after the cancel");
 }
@@ -1240,7 +1239,7 @@ async fn rerun_restarts_attempts() {
         "{rerun:?}"
     );
     assert_eq!(
-        crate::state::state_for(&backend).render_cache.stats().pins,
+        crate::state::state_for(&kernel, &backend).render_cache.stats().pins,
         0
     );
 }
@@ -1314,7 +1313,7 @@ async fn drop_cancels_complete() {
     until_noted("the stream to be dropped", &steps.drop_noted, || steps.dropped() >= 1).await;
     assert_eq!(steps.dropped(), 1, "its stream went with the generation");
     assert_eq!(
-        crate::state::state_for(&backend).render_cache.stats().pins,
+        crate::state::state_for(&kernel, &backend).render_cache.stats().pins,
         0
     );
 }
@@ -1442,7 +1441,7 @@ async fn retry_leaves_cache() {
         second.push(Step::says(H_DONE, QWEN));
         let second = Steps::new(second);
         answered(generate(&kernel, &backend, &second).await);
-        let st = crate::state::state_for(&backend).render_cache.stats();
+        let st = crate::state::state_for(&kernel, &backend).render_cache.stats();
         assert_eq!(st.pins, 0, "{tag}");
         stats.push((st.entries, st.bytes, st.counted));
     }
@@ -1458,7 +1457,7 @@ async fn cancel_keeps_pure_entries() {
     let (kernel, backend) = mk_qwen(&tmp, "tr_k37").await;
     let first = Steps::new(vec![Step::says(H_DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     let cache = &state.render_cache;
     let chain = cache.chain(KIND_QWEN);
     let hanging = Steps::new(vec![Step {
@@ -1502,7 +1501,7 @@ async fn pins_released_on_drop() {
     let (kernel, backend) = mk_qwen(&tmp, "tr_k41").await;
     let first = Steps::new(vec![Step::says(H_DONE, QWEN)]);
     answered(generate(&kernel, &backend, &first).await);
-    let pins = || crate::state::state_for(&backend).render_cache.stats().pins;
+    let pins = || crate::state::state_for(&kernel, &backend).render_cache.stats().pins;
 
     // cancelled
     let hanging = Steps::new(vec![Step {

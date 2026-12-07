@@ -23,7 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use fantastic_bundle::{py_repr, py_repr_value};
@@ -186,14 +186,14 @@ struct Run {
     stderr: Mutex<String>,
 }
 
-/// instance id → its running program. One kernel per process, as python's `_RUN`.
-fn runs() -> &'static Mutex<HashMap<String, Arc<Run>>> {
-    static RUNS: OnceLock<Mutex<HashMap<String, Arc<Run>>>> = OnceLock::new();
-    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+/// instance id → its running program, kept on the kernel ([`Kernel::extension`]): two
+/// kernels in one process never see each other's programs.
+fn runs(kernel: &Kernel) -> Arc<Mutex<HashMap<String, Arc<Run>>>> {
+    kernel.extension::<Mutex<HashMap<String, Arc<Run>>>>("py_agent.runs")
 }
 
-fn run_of(id: &AgentId) -> Option<Arc<Run>> {
-    runs()
+fn run_of(kernel: &Kernel, id: &AgentId) -> Option<Arc<Run>> {
+    runs(kernel)
         .lock()
         .expect("py_agent runs")
         .get(id.as_str())
@@ -202,7 +202,7 @@ fn run_of(id: &AgentId) -> Option<Arc<Run>> {
 
 impl PyAgentBundle {
     fn instance_reflect(&self, kernel: &Arc<Kernel>, id: &AgentId) -> Value {
-        let run = run_of(id);
+        let run = run_of(kernel, id);
         let folder = kernel
             .resolve_target(id.as_str())
             .and_then(|a| a.record().meta.get("folder").and_then(Value::as_str).map(str::to_string))
@@ -230,7 +230,7 @@ impl PyAgentBundle {
 
     /// Spawn the instance's program (idempotent while it runs).
     async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-        if let Some(r) = run_of(id) {
+        if let Some(r) = run_of(kernel, id) {
             if *r.phase.borrow() != Phase::Stopped {
                 return Value::Null;
             }
@@ -292,7 +292,7 @@ impl PyAgentBundle {
             task_ids: Mutex::new(HashSet::new()),
             stderr: Mutex::new(String::new()),
         });
-        runs()
+        runs(kernel)
             .lock()
             .expect("py_agent runs")
             .insert(id.as_str().to_string(), Arc::clone(&run));
@@ -435,10 +435,10 @@ impl PyAgentBundle {
         Value::Null
     }
 
-    async fn call(&self, id: &AgentId, payload: &Value) -> Value {
-        let run = run_of(id);
+    async fn call(&self, id: &AgentId, kernel: &Kernel, payload: &Value) -> Value {
+        let run = run_of(kernel, id);
         let Some(run) = run.filter(|r| *r.phase.borrow() != Phase::Stopped) else {
-            let why = run_of(id)
+            let why = run_of(kernel, id)
                 .and_then(|r| r.error.lock().expect("error").clone())
                 .unwrap_or_else(|| format!("{}: its program is not running", id.as_str()));
             return refusal_hint(
@@ -510,8 +510,8 @@ fn stop_run(id: &AgentId, run: &Run, why: String, exited: bool) {
     run.stop.notify_one();
 }
 
-fn stop_by_id(id: &AgentId, why: String) {
-    if let Some(r) = run_of(id) {
+fn stop_by_id(kernel: &Kernel, id: &AgentId, why: String) {
+    if let Some(r) = run_of(kernel, id) {
         stop_run(id, &r, why, false);
     }
 }
@@ -590,7 +590,7 @@ impl Handler for PyAgentBundle {
             verbs::Call::Boot(_) => self.start(agent_id, kernel).await,
             verbs::Call::Shutdown(a) => {
                 let why = format!("{}: {}", agent_id.as_str(), a.reason);
-                stop_by_id(agent_id, why);
+                stop_by_id(kernel, agent_id, why);
                 Value::Null
             }
             // the renderer's call: to the program as `{type:"web_call", payload}`
@@ -599,6 +599,7 @@ impl Handler for PyAgentBundle {
                 inner.insert("type".to_string(), json!(w.payload.r#type));
                 self.call(
                     agent_id,
+                    kernel,
                     &json!({"type": "web_call", "payload": Value::Object(inner)}),
                 )
                 .await
@@ -610,7 +611,7 @@ impl Handler for PyAgentBundle {
                 if let Value::Object(args) = c.args {
                     payload.extend(args);
                 }
-                self.call(agent_id, &Value::Object(payload)).await
+                self.call(agent_id, kernel, &Value::Object(payload)).await
             }
         };
         if reply.is_null() {
@@ -622,18 +623,19 @@ impl Handler for PyAgentBundle {
     async fn on_delete(
         &self,
         agent_id: &AgentId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        stop_by_id(agent_id, format!("{}: deleted", agent_id.as_str()));
+        stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
         Ok(())
     }
 
     async fn on_shutdown(
         &self,
         agent_id: &AgentId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         stop_by_id(
+            kernel,
             agent_id,
             format!("{}: the kernel stopped", agent_id.as_str()),
         );
@@ -644,10 +646,10 @@ impl Handler for PyAgentBundle {
         &self,
         agent_id: &AgentId,
         task_id: &TaskId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         // the program's own task (relay / ops / wait) cancelled: the process goes too
-        if let Some(r) = run_of(agent_id) {
+        if let Some(r) = run_of(kernel, agent_id) {
             if r.task_ids.lock().expect("task ids").contains(&task_id.0) {
                 stop_run(
                     agent_id,

@@ -353,7 +353,7 @@ pub(super) async fn chat_on(
     let r = operator(kernel, "kernel_state", create).await;
     assert!(r.get("error").is_none(), "create {id}: {r}");
     let a = AgentId::from(id);
-    booted(&a).await;
+    booted(kernel, &a).await;
     a
 }
 
@@ -361,9 +361,9 @@ pub(super) async fn chat_on(
 /// it started has ended: woken by the agent's own life events, never a clock (the
 /// bound only says a boot that never ends). A row planted before this could be read by
 /// the boot as one owed a recall.
-pub(super) async fn booted(agent: &AgentId) {
+pub(super) async fn booted(kernel: &Kernel, agent: &AgentId) {
     assert!(
-        crate::state::until_quiet(agent, Duration::from_secs(60)).await,
+        crate::state::until_quiet(kernel, agent, Duration::from_secs(60)).await,
         "{agent}: its boot never ended"
     );
 }
@@ -409,7 +409,7 @@ pub(super) async fn generate(
     client: &str,
 ) -> Result<Generation, GenFailure> {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     as_agent(
         agent.clone(),
         run_generation(&p, agent, &state, "go", kernel, client, CFG),
@@ -507,8 +507,8 @@ pub(super) fn ids(rows: &[Value]) -> Vec<i64> {
 }
 
 /// The chat's trace count in RAM.
-fn ram_count(agent: &AgentId) -> Option<usize> {
-    *crate::state::state_for(agent).trace_count.lock().unwrap()
+fn ram_count(kernel: &Kernel, agent: &AgentId) -> Option<usize> {
+    *crate::state::state_for(kernel, agent).trace_count.lock().unwrap()
 }
 
 /// Every trace row of the chat pruned from its store, by id.
@@ -527,7 +527,7 @@ async fn prune_traces(kernel: &Arc<Kernel>, agent: &AgentId) {
 
 /// A restart of the chat: its state dropped, its head forgotten.
 pub(super) fn restart(kernel: &Kernel, agent: &AgentId) {
-    crate::state::drop_state(agent);
+    crate::state::drop_state(kernel, agent);
     crate::memory::forget_head(agent, kernel);
 }
 
@@ -541,7 +541,7 @@ async fn burst(kernel: &Arc<Kernel>, agent: &AgentId, client: &str, n: usize) {
         fields.insert("kept_endpoint".into(), json!(0));
         ev.push("pass", super::DEFAULT, "render_warm", fields);
     }
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     as_agent(
         agent.clone(),
         trace::written(agent, kernel, &state, client, None, ev.into_rows()),
@@ -551,7 +551,7 @@ async fn burst(kernel: &Arc<Kernel>, agent: &AgentId, client: &str, n: usize) {
 
 /// The next pass's messages, as the assembly builds them.
 pub(super) async fn assembled(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -659,7 +659,7 @@ async fn traces_never_in_view() {
             assert!(!text.contains(event), "{event} in a request: {text}");
         }
     }
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let meta = crate::helpers::agent_meta(&a, &kernel);
     let kept_of = |msgs: &[Value]| {
         let pass = Pass::typed_for_test(
@@ -751,14 +751,14 @@ async fn traces_hidden_from_readers() {
         }
     }
     // a fork's copy
-    let count = ram_count(&a);
+    let count = ram_count(&kernel, &a);
     let forked = verb(&kernel, &a, json!({"type": "fork", "at": last})).await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
     assert!(
         traces(&kernel, &child).await.is_empty(),
         "the fork copied trace rows"
     );
-    assert_eq!(ram_count(&a), count);
+    assert_eq!(ram_count(&kernel, &a), count);
     // a fold's and a clear's members
     let fold = verb(
         &kernel,
@@ -783,7 +783,7 @@ async fn traces_hidden_from_readers() {
     .await;
     assert!(forget.get("error").is_none(), "{forget}");
     assert_eq!(ids(&traces(&kernel, &a).await), t);
-    assert_eq!(ram_count(&a), Some(t.len()));
+    assert_eq!(ram_count(&kernel, &a), Some(t.len()));
 }
 
 // E4
@@ -794,7 +794,7 @@ async fn cap_holds_under_burst() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e4").await;
     let cap = 5;
-    trace::set_cap_for_test(&a, cap);
+    trace::set_cap_for_test(&kernel, &a, cap);
     let p = Scripted::new(PLAIN, vec![]);
     let mut seen: Vec<i64> = Vec::new();
     for round in 0..3 {
@@ -804,7 +804,7 @@ async fn cap_holds_under_burst() {
         let rows = traces(&kernel, &a).await;
         seen.extend(ids(&rows));
         assert!(rows.len() <= cap, "round {round}: {}", rows.len());
-        assert_eq!(ram_count(&a), Some(rows.len()), "round {round}");
+        assert_eq!(ram_count(&kernel, &a), Some(rows.len()), "round {round}");
     }
     // one write over the cap on its own
     burst(&kernel, &a, "e4_big", cap + 2).await;
@@ -827,7 +827,7 @@ async fn cap_holds_under_burst() {
 async fn prune_spares_other_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e5").await;
-    trace::set_cap_for_test(&a, 2);
+    trace::set_cap_for_test(&kernel, &a, 2);
     let p = Scripted::new(PLAIN, vec![]);
     answered(&kernel, &a, &p, "e5_a").await;
     let (_, last) = answered(&kernel, &a, &p, "e5_b").await;
@@ -885,7 +885,7 @@ async fn traces_survive_restart() {
     .await;
     let a = chat_on(&kernel, "tr_e6_chat", "tr_e6_db", Some(PLAIN)).await;
     let cap = 4;
-    trace::set_cap_for_test(&a, cap);
+    trace::set_cap_for_test(&kernel, &a, cap);
     let p = Scripted::new(PLAIN, vec![]);
     for i in 0..6 {
         answered(&kernel, &a, &p, &format!("e6_{i}")).await;
@@ -895,14 +895,14 @@ async fn traces_survive_restart() {
     // the reboot: the state and the head gone, the file closed and opened again
     restart(&kernel, &a);
     assert!(fantastic_sqlite_store::close_all(&kernel).is_empty());
-    assert_eq!(ram_count(&a), None);
+    assert_eq!(ram_count(&kernel, &a), None);
     assert_eq!(
         ids(&traces(&kernel, &a).await),
         before,
         "back from the file"
     );
     answered(&kernel, &a, &p, "e6_after").await;
-    assert_eq!(ram_count(&a), Some(cap), "read once, then kept");
+    assert_eq!(ram_count(&kernel, &a), Some(cap), "read once, then kept");
     assert_eq!(traces(&kernel, &a).await.len(), cap);
     // a row the writer did not write is not in its count: it is not read again
     as_agent(
@@ -918,7 +918,7 @@ async fn traces_survive_restart() {
     .await
     .expect("plant");
     answered(&kernel, &a, &p, "e6_next").await;
-    assert_eq!(ram_count(&a), Some(cap));
+    assert_eq!(ram_count(&kernel, &a), Some(cap));
     assert_eq!(traces(&kernel, &a).await.len(), cap + 1);
 }
 
@@ -960,14 +960,14 @@ async fn refused_trace_never_fails_pass() {
     assert!(traces(&kernel, &a).await.is_empty());
 
     let b = chat_on(&kernel, "tr_e7_prune", "tr_e7_np", Some(PLAIN)).await;
-    trace::set_cap_for_test(&b, 1);
+    trace::set_cap_for_test(&kernel, &b, 1);
     let p = Scripted::new(PLAIN, vec![]);
     for i in 0..3 {
         let (text, _) = answered(&kernel, &b, &p, &format!("e7_p{i}")).await;
         assert_eq!(text, DONE);
     }
     assert_eq!(traces(&kernel, &b).await.len(), 3, "nothing pruned");
-    assert_eq!(ram_count(&b), Some(3));
+    assert_eq!(ram_count(&kernel, &b), Some(3));
 }
 
 // E8
@@ -1017,7 +1017,7 @@ async fn prefix_cache_only_when_reported() {
 async fn zero_cap_writes_nothing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e9").await;
-    trace::set_cap_for_test(&a, 0);
+    trace::set_cap_for_test(&kernel, &a, 0);
     let p = Scripted::new(
         PLAIN,
         vec![
@@ -1028,7 +1028,7 @@ async fn zero_cap_writes_nothing() {
     answered(&kernel, &a, &p, "e9_a").await;
     answered(&kernel, &a, &p, "e9_b").await;
     assert!(traces(&kernel, &a).await.is_empty());
-    assert_eq!(ram_count(&a), None);
+    assert_eq!(ram_count(&kernel, &a), None);
 }
 
 // E10
@@ -1136,7 +1136,7 @@ async fn dropped_why() {
     }
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e12").await;
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     as_agent(
         a.clone(),
         trace::written(&a, &kernel, &state, "e12", Some(99), ev.into_rows()),
@@ -1250,7 +1250,7 @@ async fn render_rows_match_cache() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_qwen(&tmp, "tr_e14_h").await;
     let p = Scripted::new(QWEN, vec![]);
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let mut events = Vec::new();
     for i in 0..4 {
         let before = state.render_cache.stats().entries;
@@ -1279,7 +1279,7 @@ async fn render_rows_match_cache() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e14_d").await;
     let p = Scripted::new(PLAIN, vec![]);
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let mut events = Vec::new();
     for i in 0..3 {
         let before = state.render_cache.stats().entries;
@@ -1303,13 +1303,13 @@ async fn restart_without_trace() {
         let tmp = TempDir::new().unwrap();
         let (kernel, a) = mk_kernel(&tmp, tag).await;
         if zero {
-            trace::set_cap_for_test(&a, 0);
+            trace::set_cap_for_test(&kernel, &a, 0);
         }
         let p = Scripted::new(PLAIN, vec![]);
         answered(&kernel, &a, &p, "e15_a").await;
         if zero {
             assert!(traces(&kernel, &a).await.is_empty(), "{tag}");
-            trace::set_cap_for_test(&a, crate::constants::TRACE_CAP);
+            trace::set_cap_for_test(&kernel, &a, crate::constants::TRACE_CAP);
         } else {
             prune_traces(&kernel, &a).await;
         }
@@ -1335,7 +1335,7 @@ async fn fork_copies_no_trace() {
     let (_, last) = answered(&kernel, &a, &p, "e16_b").await;
     let parent = traces(&kernel, &a).await;
     assert_eq!(parent.len(), 2);
-    let count = ram_count(&a);
+    let count = ram_count(&kernel, &a);
     assert_eq!(count, Some(2));
     let forked = verb(&kernel, &a, json!({"type": "fork", "at": last})).await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
@@ -1344,7 +1344,7 @@ async fn fork_copies_no_trace() {
         "{forked}"
     );
     assert!(traces(&kernel, &child).await.is_empty());
-    assert_eq!(ram_count(&a), count);
+    assert_eq!(ram_count(&kernel, &a), count);
     assert_eq!(traces(&kernel, &a).await, parent);
 }
 
@@ -1398,7 +1398,7 @@ async fn task_rows_carry_mode() {
         ],
     );
     answered(&kernel, &a, &p, "e18_a").await;
-    *crate::state::state_for(&a).recall_due.lock().unwrap() = true;
+    *crate::state::state_for(&kernel, &a).recall_due.lock().unwrap() = true;
     answered(&kernel, &a, &p, "e18_in").await;
     assert_eq!(p.asked().len(), 3, "the recall asked the model");
     let rows = traces_of(&kernel, &a, "e18_in").await;
@@ -1416,7 +1416,7 @@ async fn task_rows_carry_mode() {
         Some(20),
         Some(2),
     ))]);
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let msgs = vec![json!({"role": "user", "id": 1, "content": "go"})];
     let summary = as_agent(a.clone(), async {
         let pass = Pass::new(Arc::clone(&p) as Arc<dyn Provider>, &a, &state, &kernel).await;
@@ -1483,7 +1483,7 @@ async fn crashed_pass_writes_no_rows() {
         // the pass ends mid-way: a stop (#795: a pass is no task to drop)
         let _ = as_agent(a.clone(), crate::verbs::stopped(&a, None, &kernel)).await;
         let _ = h.await;
-        crate::state::drop_state(&a);
+        crate::state::drop_state(&kernel, &a);
         assert!(traces_of(&kernel, &a, &client).await.is_empty(), "{point}");
         assert_eq!(traces(&kernel, &a).await, before, "{point}");
     }
@@ -1499,7 +1499,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_qwen(&tmp, "tr_e20").await;
     let p = Scripted::new(QWEN, vec![]);
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     // a cold pass
     let (_, mid) = answered(&kernel, &a, &p, "e20_cold").await;
     let rows = traces_of(&kernel, &a, "e20_cold").await;
@@ -1552,14 +1552,14 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
 
     // three restarts, a burst of twice the cap between them
     let cap = 5;
-    trace::set_cap_for_test(&a, cap);
+    trace::set_cap_for_test(&kernel, &a, cap);
     let mut seen = ids(&traces(&kernel, &a).await);
     for round in 0..3 {
         burst(&kernel, &a, &format!("e20_burst{round}"), 2 * cap).await;
         seen.extend(ids(&traces(&kernel, &a).await));
         restart(&kernel, &a);
         assert_eq!(
-            ram_count(&a),
+            ram_count(&kernel, &a),
             None,
             "round {round}: the count goes with the state"
         );
@@ -1569,7 +1569,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         seen.sort_unstable();
         seen.dedup();
         assert!(rows.len() <= cap, "round {round}: {}", rows.len());
-        assert_eq!(ram_count(&a), Some(rows.len()), "round {round}");
+        assert_eq!(ram_count(&kernel, &a), Some(rows.len()), "round {round}");
         assert_eq!(
             ids(&rows),
             seen[seen.len() - rows.len()..].to_vec(),

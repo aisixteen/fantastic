@@ -169,7 +169,7 @@ pub(crate) async fn write<R, F, Fut>(
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let cap = cap_of(self_id);
+    let cap = cap_of(kernel, self_id);
     if events.is_empty() || cap == 0 {
         return next(rec).await;
     }
@@ -303,20 +303,20 @@ pub(crate) async fn written(
 }
 
 /// The cap of `self_id`'s traces: [`TRACE_CAP`], or a test's own.
-fn cap_of(self_id: &AgentId) -> usize {
-    test_cap(self_id).unwrap_or(TRACE_CAP)
+fn cap_of(kernel: &Kernel, self_id: &AgentId) -> usize {
+    test_cap(kernel, self_id).unwrap_or(TRACE_CAP)
 }
 
 /// No test sets a cap outside the tests.
 #[cfg(not(test))]
-fn test_cap(_self_id: &AgentId) -> Option<usize> {
+fn test_cap(_kernel: &Kernel, _self_id: &AgentId) -> Option<usize> {
     None
 }
 
 /// The cap a test set for `self_id` ([`set_cap_for_test`]).
 #[cfg(test)]
-fn test_cap(self_id: &AgentId) -> Option<usize> {
-    test_caps()
+fn test_cap(kernel: &Kernel, self_id: &AgentId) -> Option<usize> {
+    test_caps(kernel)
         .lock()
         .expect("test caps poisoned")
         .get(self_id.as_str())
@@ -324,16 +324,14 @@ fn test_cap(self_id: &AgentId) -> Option<usize> {
 }
 
 #[cfg(test)]
-fn test_caps() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, usize>> {
-    static CAPS: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, usize>>> =
-        std::sync::OnceLock::new();
-    CAPS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
+fn test_caps(kernel: &Kernel) -> Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>> {
+    kernel.extension::<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>("ai_core.trace_caps")
 }
 
 /// A test's cap for `self_id`'s traces, in place of [`TRACE_CAP`].
 #[cfg(test)]
-pub(crate) fn set_cap_for_test(self_id: &AgentId, cap: usize) {
-    test_caps()
+pub(crate) fn set_cap_for_test(kernel: &Kernel, self_id: &AgentId, cap: usize) {
+    test_caps(kernel)
         .lock()
         .expect("test caps poisoned")
         .insert(self_id.as_str().to_string(), cap);
