@@ -5,7 +5,7 @@
 //! `user around` finds it from the canvas's children and their placement.
 
 use super::builds;
-use super::canvas::{cell_sel, operator, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
+use super::canvas::{cell_sel, leg_call, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
@@ -201,7 +201,7 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
 
         // `around` is the host's, from the canvas's children and their placement
         let mut bad = Vec::new();
-        let r = operator(&cwd, "user", json!({"type": "around", "x": 0, "y": 0, "radius": 5000})).await;
+        let r = leg_call(&cwd, "user", json!({"type": "around", "x": 0, "y": 0, "radius": 5000})).await;
         if r["members"].as_array().is_none_or(Vec::is_empty) {
             bad.push(format!("around on the root view found nothing: {r}"));
         }
