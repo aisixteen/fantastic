@@ -11,7 +11,6 @@
 // watched agent (a watch frame carries no source id) and `Kernel::watch`es the
 // agent into it; each mirrored payload arrives as `LinkEv::AgentEvent`. Its
 // first consumer is the in-app terminal.
-#![allow(dead_code)]
 
 use serde_json::Value;
 
@@ -104,9 +103,6 @@ pub enum Got {
         target: AgentId,
         reply: Value,
     },
-    Cancelled {
-        killed: Vec<RowId>,
-    },
     /// The backends this build links.
     Backends(Vec<crate::kern::setup::Backend>),
     /// Where provider keys are kept: the mode (`None` until chosen) and where
@@ -147,7 +143,6 @@ pub enum What {
     Rows,
     Reflect,
     Send,
-    Cancel,
     /// The shell's own housekeeping (terminals, keys, set-ups).
     Act,
 }
@@ -189,9 +184,6 @@ pub enum Cmd {
         job_id: i64,
         data: String,
     },
-    Cancel {
-        task_id: RowId,
-    },
     /// Open the VIEW agent of a file or folder on `bridge` (`open_view`): made or
     /// reused, then selected by the shell. `from` is the panel that asked, and the
     /// one that shows a refusal.
@@ -202,7 +194,6 @@ pub enum Cmd {
         path: String,
     },
     Watch(AgentId),
-    Unwatch(AgentId),
     /// A stream consumer's own housekeeping — a flow-control `ack`, a
     /// `resize` — sent as OPERATOR. It is what a reader does to keep reading,
     /// like drawing a reflect, not something the human did, so it earns no
@@ -271,8 +262,7 @@ impl Cmd {
             Cmd::Reflect { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
             Cmd::OpenView { .. } => What::Send,
-            Cmd::Cancel { .. } => What::Cancel,
-            Cmd::Watch(_) | Cmd::Unwatch(_) | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,
             Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,
@@ -286,7 +276,7 @@ impl Cmd {
     pub fn is_act(&self) -> bool {
         matches!(
             self,
-            Cmd::Send { .. } | Cmd::Typed { .. } | Cmd::Cancel { .. }
+            Cmd::Send { .. } | Cmd::Typed { .. }
         )
     }
 }
@@ -319,7 +309,6 @@ mod tests {
             payload: json!({"type":"send","text":"hi"}),
         };
         assert!(send.is_act());
-        assert!(Cmd::Cancel { task_id: 1 }.is_act());
     }
 
     #[test]

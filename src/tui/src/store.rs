@@ -9,12 +9,6 @@
 //! execution row, by the AI agent for a row it appends to its memory store — so
 //! that is append order for every kind the outline renders.
 
-// `row`, `index_of` and `invalidate_cursors` complete the store's read surface.
-// The outline reaches rows through `conversation()` today; these are what a pager
-// and a jump-to-id use, and splitting the surface by current caller would make it
-// unreadable.
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
 
 use crate::kern::model::{AgentId, Outcome, Row, RowId, Task};
@@ -182,12 +176,9 @@ impl Store {
         self.views.insert(agent.clone(), view);
     }
 
+    #[cfg(test)]
     pub fn index_of(&self, agent: &AgentId, id: RowId) -> Option<usize> {
         self.order.get(agent)?.iter().position(|r| *r == id)
-    }
-
-    pub fn row(&self, id: RowId) -> Option<&Row> {
-        self.rows.get(&id)
     }
 
     /// Walk `row.parent` to the top. Cycle-safe: a malformed chain terminates
@@ -216,11 +207,6 @@ impl Store {
     /// The conversation: what the model is shown, bookkeeping dropped.
     pub fn conversation<'a>(&'a self, agent: &AgentId) -> impl Iterator<Item = &'a Row> + 'a {
         self.rows_of(agent).filter(|r| r.is_conversation())
-    }
-
-    /// Clear every cursor so the next read of each agent is a full one.
-    pub fn invalidate_cursors(&mut self) {
-        self.cursor.clear();
     }
 
     /// A task's root, walked through ROW parents — the task table re-parents on

@@ -1,8 +1,4 @@
-// GENERATED FROM design/spec.json BY design/sync.py — DO NOT EDIT BY HAND.
-//
-// Change the look in the design surface (`sh design/serve.sh`), save, then run
-// `sh design/sync.sh`. Editing this file directly means the next sync silently
-// reverts you.
+// THE FRAME'S DIMENSIONS, in one file. Edit here.
 
 
 //! Every dimension the frame is laid out from.

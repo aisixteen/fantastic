@@ -5,11 +5,6 @@
 //! Everything here writes straight into the `Buffer` and clips itself. Nothing
 //! allocates a widget; nothing knows what an agent is.
 
-// Lifted whole: these are the primitives every later pane draws with, and
-// splitting the lift across steps would mean re-reading the old shell each
-// time. Steps 7+ consume `cell_at`, `str_at`, `clip_str`, `draw_box`.
-#![allow(dead_code)]
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -43,13 +38,6 @@ pub fn cell_at(buf: &mut Buffer, clip: Rect, x: i32, y: i32, ch: char, style: St
     if let Some(c) = buf.cell_mut((x as u16, y as u16)) {
         c.set_char(ch);
         c.set_style(style);
-    }
-}
-
-/// Write a string from ABSOLUTE `(x, y)`, clipped.
-pub fn str_at(buf: &mut Buffer, clip: Rect, x: i32, y: i32, s: &str, style: Style) {
-    for (i, ch) in s.chars().enumerate() {
-        cell_at(buf, clip, x + i as i32, y, ch, style);
     }
 }
 

@@ -102,7 +102,6 @@ impl Panel for CredentialsPanel {
     fn needs(&self) -> Needs {
         Needs {
             rows: false,
-            reflect: true,
             watch: true,
         }
     }
