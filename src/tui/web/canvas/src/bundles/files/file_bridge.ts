@@ -147,6 +147,7 @@ export class WatchHub {
     // a watch still in flight lands first: the unwatch is sent after it, never before
     await this.arming.get(p)?.catch(() => {});
     if (this.bridge.gone?.() === true) return;
+    if (this.ledger.held().includes(p)) return; // held again meanwhile: its watch stays
     const r = await this.bridge.call({ type: "unwatch_path", path: wire(p) });
     if (isRefusal(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
   }

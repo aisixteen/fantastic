@@ -107,3 +107,29 @@ test("the hub: a hold dropped before its watch resolves sends its unwatch only a
   await settle();
   assert.deepEqual(order, ["watch_path", "unwatch_path"]);
 });
+
+test("the hub: a path held again while its unwatch waits keeps its watch", async () => {
+  const b = new FakeBridge();
+  const hub = new WatchHub(b, b.subscribe);
+  const was = b.call.bind(b);
+  const order: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  b.call = async (p) => {
+    if (p["type"] === "watch_path") await gate;
+    const r = await was(p);
+    order.push(String(p["type"]));
+    return r;
+  };
+  const first = hub.hold("src", "a", () => {});
+  await settle();
+  hub.drop("src", "a");
+  const again = hub.hold("src", "b", () => {});
+  await settle();
+  release();
+  await first;
+  await again;
+  await settle();
+  assert.deepEqual(order, ["watch_path", "watch_path"], "no unwatch: the path is held again");
+  assert.deepEqual(hub.held(), ["src"]);
+});
