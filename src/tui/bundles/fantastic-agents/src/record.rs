@@ -1,10 +1,18 @@
-//! The agent list's record: no field of its own beside the ones every record has (issue #642).
+//! The agent list's record: the two agents it reads, named (issue #642, #920).
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// The agent list's own record fields: none.
+/// The agent list's own record fields.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct Record {}
+#[allow(dead_code)]
+pub struct Record {
+    /// The person whose open questions it counts and lists (an agent id).
+    #[schemars(length(min = 1))]
+    pub person_id: Option<String>,
+    /// The files agent whose folder the tree shows and watches (an agent id).
+    #[schemars(length(min = 1))]
+    pub files_id: Option<String>,
+}
 
 fantastic_kernel::record!(Record);

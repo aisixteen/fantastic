@@ -14,7 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::declared::web::unknown_web;
-use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG};
+use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG, NOT_FOUND};
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 
@@ -41,10 +41,15 @@ const RENDERER: &str = include_str!("agents_renderer.js");
 /// publishes, never on a timer.
 pub const WEB_TYPES: [&str; 6] = ["tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
 
+/// The refusal of a `web_call` whose agent the list's record does not name (`field`).
+fn unnamed(me: &AgentId, ty: &str, field: &str) -> Value {
+    refusal_hint(NOT_FOUND, format!("web_call {ty}: `{}` names no `{field}`", me.as_str()), format!("set `{field}` on `{}`", me.as_str()))
+}
+
 /// Where a renderer's `web_call` of type `ty` goes on, as the agent list: `(target, payload)` (`root`:
 /// the kernel's own root, which `tree` and `chats` read);
 /// `Err` is the refusal (an unknown type, a field the type does not take, a missing `path`).
-fn web_target(me: &AgentId, root: &AgentId, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
+fn web_target(me: &AgentId, root: &AgentId, ids: &follow::Named, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
     let takes: &[&str] = match ty {
         "list" | "watch_path" | "unwatch_path" => &["path"],
         "tree" | "chats" | "inquiries" => &[],
@@ -58,14 +63,14 @@ fn web_target(me: &AgentId, root: &AgentId, ty: &str, args: &Map<String, Value>)
     Ok(match ty {
         "tree" => (root.clone(), json!({"type": "reflect", "detail": "full"})),
         "chats" => (root.clone(), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})),
-        "inquiries" => (AgentId::from(follow::PERSON), json!({"type": "inquiries"})),
+        "inquiries" => (AgentId::from(ids.person.as_deref().ok_or_else(|| unnamed(me, ty, "person_id"))?), json!({"type": "inquiries"})),
         _ => {
             let Some(path) = args.get("path").and_then(Value::as_str) else {
                 let mut r = refusal_hint(MISSING_ARG, format!("web_call {ty}: path is required"), format!("send {{type:'{ty}', path}}"));
                 with(&mut r, "arg", json!("path"));
                 return Err(r);
             };
-            (AgentId::from(follow::FILES), json!({"type": ty, "path": path}))
+            (AgentId::from(ids.files.as_deref().ok_or_else(|| unnamed(me, ty, "files_id"))?), json!({"type": ty, "path": path}))
         }
     })
 }
@@ -73,12 +78,14 @@ fn web_target(me: &AgentId, root: &AgentId, ty: &str, args: &Map<String, Value>)
 /// The root the files agent serves (its own `reflect`, asked by the agent list agent), "" when
 /// there is no files agent: the view names the project from it. The reflect is a call (#795):
 /// `then` gets the root when it settles.
-async fn files_root<F, Fut>(kernel: &Arc<Kernel>, then: F)
+async fn files_root<F, Fut>(kernel: &Arc<Kernel>, me: &AgentId, then: F)
 where
     F: FnOnce(String) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let files = AgentId::from(follow::FILES);
+    let Some(files) = follow::named(kernel, me).files.map(|f| AgentId::from(f.as_str())) else {
+        return then(String::new()).await;
+    };
     let served = kernel.resolve_target(files.as_str()).is_some_and(|a| a.handler_module.is_some());
     if !served {
         return then(String::new()).await;
@@ -103,13 +110,13 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             "sentence": MAN,
             "phases": follow::phases(k, me),
             "line_summaries": follow::lines(k, me),
-            "open": follow::open_questions(k),
+            "open": follow::open_questions(k, me),
             "files_root": root,
         })
     };
     let (k2, me2) = (Arc::clone(&k), me.clone());
     let reply = reply_later(kernel, |done| async move {
-        files_root(&k.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
+        files_root(&k.clone(), &me.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
     })
     .await;
     if fantastic_kernel::is_refused(&reply) {
@@ -187,7 +194,7 @@ impl Handler for AgentsBundle {
                 let ty = w.payload.r#type;
                 // the kernel's own root, by its id (a real kernel's is not `kernel`)
                 let root = kernel.root().map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
-                let (target, payload) = match web_target(agent_id, &root, &ty, &w.payload.rest) {
+                let (target, payload) = match web_target(agent_id, &root, &follow::named(kernel, agent_id), &ty, &w.payload.rest) {
                     Ok(t) => t,
                     Err(refused) => return Ok(Some(refused)),
                 };
@@ -350,6 +357,8 @@ mod tests {
         });
         let mut meta = Map::new();
         meta.insert("can".to_string(), can);
+        meta.insert("person_id".to_string(), json!("user"));
+        meta.insert("files_id".to_string(), json!("files"));
         fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
             AgentId::from("agents"),
             Some(HANDLER_MODULE.to_string()),
@@ -359,6 +368,22 @@ mod tests {
             false,
         ));
         kernel
+    }
+
+    /// The person and the files agent are the ones the record names; a record naming
+    /// neither has no inquiries or file rows to read.
+    #[test]
+    fn the_web_reads_go_to_the_agents_the_record_names() {
+        let (me, root) = (AgentId::from("agents"), AgentId::from("root"));
+        let ids = follow::Named { person: Some("pat".into()), files: Some("docs".into()) };
+        let (to, _) = web_target(&me, &root, &ids, "inquiries", &Map::new()).unwrap();
+        assert_eq!(to, AgentId::from("pat"));
+        let args = Map::from_iter([("path".to_string(), json!("src"))]);
+        let (to, p) = web_target(&me, &root, &ids, "list", &args).unwrap();
+        assert_eq!((to, p), (AgentId::from("docs"), json!({"type": "list", "path": "src"})));
+        let none = follow::Named::default();
+        assert_eq!(web_target(&me, &root, &none, "inquiries", &Map::new()).unwrap_err()["reason"], json!("not_found"));
+        assert_eq!(web_target(&me, &root, &none, "list", &args).unwrap_err()["reason"], json!("not_found"));
     }
 
     async fn web(host: &Arc<Kernel>, payload: Value) -> Value {
@@ -430,7 +455,13 @@ mod tests {
 
     fn agent(kernel: &Arc<Kernel>, id: &str) {
         let handler = (id == "agents").then(|| HANDLER_MODULE.to_string());
-        fantastic_kernel::test_support::register(kernel, fantastic_kernel::Agent::new(AgentId::from(id), handler, Some(AgentId::from("root")), Default::default(), std::path::PathBuf::new(), false));
+        // the agent list names the blueprint's person and files agent
+        let meta = if id == "agents" {
+            Map::from_iter([("person_id".to_string(), json!("user")), ("files_id".to_string(), json!("files"))])
+        } else {
+            Map::new()
+        };
+        fantastic_kernel::test_support::register(kernel, fantastic_kernel::Agent::new(AgentId::from(id), handler, Some(AgentId::from("root")), meta, std::path::PathBuf::new(), false));
     }
 
     /// The next event the agent list published on its own inbox: `(type, the whole event)`.
