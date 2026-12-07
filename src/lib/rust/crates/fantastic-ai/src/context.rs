@@ -2,7 +2,7 @@
 //! char-based token ESTIMATE, deliberately tokenizer-agnostic (exactness
 //! is irrelevant for a fit-to-window budget, and tiktoken would be the
 //! WRONG tokenizer for gemma/nemotron). Plus window/budget resolution off
-//! the agent record meta. Mirrors the Python `ai_core/context.py`.
+//! the agent record meta.
 
 use crate::constants::{BUDGET_FLOOR, CHARS_PER_TOKEN};
 use fantastic_bundle::py_json_dumps;
@@ -15,9 +15,9 @@ use serde_json::{json, Map, Value};
 /// it ([`crate::model_format::pass::Pass::tokens`]), so no stored attribute and no
 /// internal key is counted.
 pub fn estimate_one(message: &Value) -> i64 {
-    // PYTHON'S `json.dumps`, PYTHON'S LENGTH: `, `/`: ` separators, `\uXXXX`
+    // THE `json.dumps` SHAPE AND ITS LENGTH: `, `/`: ` separators, `\uXXXX`
     // escapes (ensure_ascii), and CODE POINTS. `serde_json`'s compact separators
-    // and byte length made every estimate smaller than python's — by 2 chars per
+    // and byte length made every estimate smaller — by 2 chars per
     // key, and by 5 per non-ASCII character.
     let n = py_json_dumps(message, true, None).chars().count();
     n.div_ceil(CHARS_PER_TOKEN) as i64
@@ -72,7 +72,7 @@ pub fn recent_n(meta: &Map<String, Value>) -> usize {
 /// Tokens a reply may occupy INLINE in the model's next pass. Above this it is
 /// stored and digested. An eighth of the input budget: a 12k window inlines
 /// ~1.4k tokens (a reflect, an error, a short read) and digests a 6.8KB file
-/// body. Python `_inline_cap`.
+/// body.
 #[must_use]
 pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (budget(meta, model_window) / 8).max(BUDGET_FLOOR)
@@ -87,13 +87,13 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
 /// MEASURED ON THE SERIALIZED FORM, with headroom for the envelope the verb
 /// wraps around these items (`total`, `next`, …). JSON escaping inflates raw
 /// text by up to ~30% on newline-heavy bodies; the margin is what keeps "fits"
-/// true at the seam. Python `_fit_reply`.
+/// true at the seam.
 #[must_use]
 pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
     let cap = (cap_tokens as f64 * 0.8) as i64;
     let mut kept: Vec<Value> = Vec::new();
     for it in items {
-        // SIGNED, as python's `len(kept) >= limit`: a NEGATIVE limit is already
+        // SIGNED, as `len(kept) >= limit` reads it: a NEGATIVE limit is already
         // satisfied by the empty page, so it returns one — `as u64`/`as usize`
         // turned `-1` into "no limit" and served every row that fit.
         if limit.is_some_and(|l| kept.len() as i64 >= l) {

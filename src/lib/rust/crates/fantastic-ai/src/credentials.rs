@@ -1,5 +1,4 @@
-//! A backend's KEY, read from a credential store at USE time. Python
-//! `ai_core/credentials.py`, text for text.
+//! A backend's KEY, read from a credential store at USE time.
 //!
 //! The record names WHERE the key lives — `credentials: {store, ref}` — never the
 //! value, and nothing reads the environment. Before EVERY request the verb that makes
@@ -28,7 +27,7 @@ use async_trait::async_trait;
 pub const FIELD: &str = "api_key";
 
 /// The key could not be read — the pass fails, naming the store and the ref.
-/// Python `CredentialError(RuntimeError)`: a raise renders as
+/// `CredentialError(RuntimeError)`: a raise renders as
 /// `CredentialError: <message>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialError(pub String);
@@ -53,7 +52,7 @@ impl From<CredentialError> for ProviderError {
 }
 
 /// Whether `key` can ride `Authorization: Bearer <key>` as it is: visible ASCII,
-/// spaces or tabs only BETWEEN visible characters. Python `header_safe`: an HTTP
+/// spaces or tabs only BETWEEN visible characters: an HTTP
 /// client refuses anything else, so a key pasted with a trailing newline is
 /// refused here, named by its ref.
 #[must_use]
@@ -64,7 +63,7 @@ pub fn header_safe(key: &str) -> bool {
             .all(|c| c == ' ' || c == '\t' || ('!'..='~').contains(&c))
 }
 
-/// What a provider reads its key from before EACH request — python's `key` callable,
+/// What a provider reads its key from before EACH request — the `key` callable,
 /// `async key(endpoint) -> str | None`. [`ReadKey`] is the one the backends build (the
 /// key a [`KeyReader`] step read from the store for this request); a provider test
 /// hands in its own.
@@ -119,7 +118,7 @@ impl KeySource for ReadKey {
     }
 }
 
-/// The reader of an agent's key — python `key_reader`'s `read` closure, as a STEP
+/// The reader of an agent's key — the `key_reader` `read` closure, as a STEP
 /// (#795). Cheap to clone; it holds the agent, the kernel and what the refusals are
 /// prefixed with.
 #[derive(Clone)]
@@ -142,7 +141,7 @@ impl std::fmt::Debug for KeyReader {
 
 /// The reader for agent `self_id` of backend `backend` (the refusals' prefix).
 /// `required`: a record without `credentials` is refused rather than keyless.
-/// Python `key_reader(self_id, kernel, backend, *, required)`.
+/// `key_reader(self_id, kernel, backend, *, required)`.
 #[must_use]
 pub fn key_reader(
     self_id: &AgentId,

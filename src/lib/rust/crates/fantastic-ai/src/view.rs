@@ -4,7 +4,6 @@
 //! `context_recall`, so the next pass (and the next PROCESS) rebuilds the same
 //! bytes rather than a freshly-guessed prefix.
 //!
-//! Mirrors python `ai_core/core.py` `_res_of` / `_apply_res`.
 
 use crate::history_view::reply_blocks;
 use crate::model_format::map::{shows, with_pieces, Piece};

@@ -1,6 +1,5 @@
 //! A backend's key, read from a credential store at USE time
-//! ([`crate::credentials`]) — the twin of python
-//! `ai_core/tests/test_credentials.py`.
+//! ([`crate::credentials`]).
 //!
 //! Against a real `credential_store` (file backend under a temp dir, keychain in
 //! memory): the reader asks AS the agent, pinned to the endpoint's host, the
@@ -124,7 +123,7 @@ async fn no_credentials_is_no_key_or_a_loud_refusal() {
         "responses_backend: no `credentials` on bare — name the key's credential store and ref \
          (update_agent bare credentials={store: <id>, ref: <ref>})"
     );
-    // a raise renders under python's class name
+    // a raise renders under the `CredentialError` class name
     let pe: ProviderError = e.into();
     assert_eq!(pe.kind, "CredentialError");
 }
@@ -181,7 +180,7 @@ async fn a_malformed_record_or_a_missing_field_is_named() {
 
 /// A key that is not a legal HTTP header value — a control character,
 /// a non-ASCII one, whitespace at an edge — is refused by the reader, naming
-/// the ref and never the value (python's client quotes a refused header in its
+/// the ref and never the value (the HTTP client quotes a refused header in its
 /// error). The store keeps whatever it was given; a key with inner spaces rides.
 #[tokio::test]
 async fn a_key_that_is_not_a_legal_header_value_is_refused_by_its_ref() {

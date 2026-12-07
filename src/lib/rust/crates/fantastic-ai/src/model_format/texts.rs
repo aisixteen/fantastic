@@ -31,7 +31,7 @@ pub(crate) const HOWTO_CONTEXT: &str = include_str!("res/texts/howto_context.txt
 /// Titling calls, when the record sets `context_titles`: a title is what remains once
 /// a body is stripped.
 pub(crate) const HOWTO_TITLES: &str = include_str!("res/texts/howto_titles.txt");
-/// Replies as rows, when the record sets `context_async` (python `_ASYNC_HOWTO`).
+/// Replies as rows, when the record sets `context_async` (`_ASYNC_HOWTO`).
 pub(crate) const HOWTO_ASYNC: &str = include_str!("res/texts/howto_async.txt");
 /// The markers, in the reply notation: each names its row's id and the `recall` call.
 pub(crate) const MARKERS: Markers = Markers {

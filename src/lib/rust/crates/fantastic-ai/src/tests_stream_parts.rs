@@ -1,12 +1,11 @@
 //! STREAMING PARTS: a model's
 //! output streams to its addressees as parts — animation, never action; a
 //! receiver can stop it; a cut pass leaves a marker on top of the context, never a
-//! half answer. Case for case the twin of python
-//! `ai_core/tests/test_stream_parts.py`.
+//! half answer.
 //!
 //! A child of `tests`, so it drives the same harness (a real `ram_store` named
 //! `memory` under the root); the provider here streams each script entry in
-//! 4-char chunks, optionally slowly — python's `_Slow`.
+//! 4-char chunks, optionally slowly.
 
 use super::*;
 use crate::stream_parts::{cut_marker, PartEvent, PartKind, PartSplitter};
@@ -100,7 +99,7 @@ fn the_cut_marker_is_a_marker_not_a_half_answer() {
 
 const SLOW: &str = "slow_backend.tools";
 
-/// One agent's scripted passes, each streamed chunk by chunk — python's `_Slow`.
+/// One agent's scripted passes, each streamed chunk by chunk.
 struct SlowScript {
     scripts: std::sync::Mutex<std::collections::VecDeque<String>>,
     step: std::sync::Mutex<Duration>,
@@ -242,7 +241,7 @@ async fn slow_kernel(tmp: &TempDir) -> Arc<Kernel> {
     base_kernel(tmp, |k| k.bundles.register(SLOW, SlowBundle)).await
 }
 
-/// python `_ai`: an AI agent on the shared memory store, granted `cli`.
+/// An AI agent on the shared memory store, granted `cli`.
 async fn make_ai(kernel: &Arc<Kernel>, id: &str) -> AgentId {
     make_ai_as(kernel, id, SLOW).await
 }
@@ -700,7 +699,7 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     assert_eq!(fp.requests(), 2, "the next send ran its own pass");
 }
 
-/// One thread, as python's event loop: the stop lands between two chunks.
+/// One thread, as one event loop: the stop lands between two chunks.
 #[tokio::test]
 async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
     let tmp = TempDir::new().unwrap();

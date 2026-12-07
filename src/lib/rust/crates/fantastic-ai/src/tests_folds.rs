@@ -1,7 +1,6 @@
 //! THE FOLD/STRIP/RETRIEVAL MACHINERY, pinned claim by claim.
 //!
-//! These are the parts of the Context Protocol that only python carried until
-//! now: a fold is a MARK (not a deletion), a strip drops reply BODIES (not
+//! These are the parts of the Context Protocol: a fold is a MARK (not a deletion), a strip drops reply BODIES (not
 //! messages), and `grep`/`recall` are how the model reaches what left its view. Each
 //! test states the claim as a failure, because the failure is what the mechanism
 //! exists to prevent.
@@ -378,13 +377,13 @@ fn a_tag_that_is_not_a_reply_block_yields_no_pid() {
     );
 }
 
-// ─── python-parity: text bytes the model reads ──────────────────────────────
+// ─── text bytes the model reads ──────────────────────────────
 
 #[test]
 fn chain_text_is_python_json_dumps() {
     // `json.dumps(items, ensure_ascii=False, default=str)` — `, `/`: ` separators
     // and RAW non-ASCII. `serde_json::to_string` was compact (`,`/`:`), so every
-    // fold's summarizer input differed from python's by two chars per key.
+    // fold's summarizer input was two chars per key short.
     let rows = vec![json!({"role": "user", "id": 1, "content": "a — b"})];
     assert_eq!(
         crate::folds::chain_text(&rows, &[0]),
@@ -394,7 +393,7 @@ fn chain_text_is_python_json_dumps() {
 
 #[test]
 fn a_stub_says_how_big_the_body_was_in_code_points() {
-    // python prints `len(body)` — CODE POINTS. A byte count reported a non-ASCII
+    // The stub prints `len(body)` — CODE POINTS. A byte count reported a non-ASCII
     // body as bigger than the model's own `pull` of it.
     let block = "[reply to 7 \u{b7} notes read]\néé";
     assert_eq!(
@@ -409,7 +408,7 @@ fn a_stub_says_how_big_the_body_was_in_code_points() {
 
 #[test]
 fn quoted_title_bounds_on_code_points() {
-    // python `· "([^"]{1,140})"` counts CHARACTERS: a 140-character non-ASCII
+    // `· "([^"]{1,140})"` counts CHARACTERS: a 140-character non-ASCII
     // title is inside the bound, and a byte count put it outside.
     let t = "é".repeat(140);
     let content = format!("[reply to 1 \u{b7} n r \u{b7} \"{t}\"]");
@@ -421,7 +420,7 @@ fn quoted_title_bounds_on_code_points() {
 
 #[test]
 fn chain_text_elision_tail_is_python_slice() {
-    // python `c[: per//2] + … + c[-per//2 :]`: `-per // 2` FLOORS, so the TAIL is
+    // `c[: per//2] + … + c[-per//2 :]`: `-per // 2` FLOORS, so the TAIL is
     // one longer than the head when `per` is odd. The elided count is the same
     // either way, so a halved tail silently dropped one character.
     let per = SUMMARY_INPUT_CAP.max(400); // one row ⇒ per = SUMMARY_INPUT_CAP

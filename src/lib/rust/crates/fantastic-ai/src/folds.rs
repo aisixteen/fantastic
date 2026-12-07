@@ -20,7 +20,6 @@
 //! hide, and `context_forget` prunes those rows from the store. A fold without
 //! the field is not a fold row: it is counted, never placed by guessing.
 //!
-//! Mirrors python `ai_core/folds.py`, which is the immutable reference.
 
 use crate::tool_parse::calls_of;
 use fantastic_bundle::py_json_dumps;
@@ -98,7 +97,7 @@ pub fn chains(rows: &[Value]) -> Vec<Vec<usize>> {
             root_of.insert(k, cur);
         }
     }
-    // Groups in ROOT INDEX order (python sorts the group keys).
+    // Groups in ROOT INDEX order (the group keys are sorted).
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
     for i in 0..rows.len() {
         groups.entry(root_of[&i]).or_default().push(i);
@@ -266,7 +265,7 @@ pub fn remap_ids(row: &mut Value, map: &std::collections::BTreeMap<i64, i64>) {
     }
 }
 
-/// An int as python's `_int` reads one: an integer, or a string of ASCII digits.
+/// An int as `_int` reads one: an integer, or a string of ASCII digits.
 fn as_int(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_i64(),
@@ -284,7 +283,7 @@ pub fn own_anchor(fold: &Value) -> Option<i64> {
 }
 
 /// A new fold's anchor cannot be known: a member fold with no anchor, a member
-/// row without an int id, or no member at all. Python's `ValueError` out of
+/// row without an int id, or no member at all. The `ValueError` out of
 /// `member_anchor` — the pass fails, loud and reported, never a panic.
 #[derive(Debug, Clone)]
 pub struct FoldAnchorError(pub String);
@@ -317,7 +316,7 @@ pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorEr
                 ))
             })?
         } else {
-            // python `_int(r.get("id"))`: an integer, or a string of ASCII digits
+            // `_int(r.get("id"))`: an integer, or a string of ASCII digits
             r.get("id").and_then(as_int).ok_or_else(|| {
                 FoldAnchorError(format!("fold: member row {} has no int id", py_repr_id(r)))
             })?
@@ -327,7 +326,7 @@ pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorEr
     best.ok_or_else(|| FoldAnchorError("fold: a fold needs at least one member".to_string()))
 }
 
-/// A row's `id` as python's `{r.get('id')!r}` prints it.
+/// A row's `id` as `{r.get('id')!r}` prints it.
 fn py_repr_id(r: &Value) -> String {
     r.get("id")
         .map_or_else(|| "None".to_string(), fantastic_bundle::py_repr_value)
@@ -461,7 +460,7 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
             let c = row_content(&rows[i]);
             let chars: Vec<char> = c.chars().collect();
             let text = if chars.len() > per {
-                // python `c[: per // 2] + … + c[-per // 2 :]`: `-per // 2` FLOORS,
+                // `c[: per // 2] + … + c[-per // 2 :]`: `-per // 2` FLOORS,
                 // so the tail is `(per + 1) / 2` — one longer than the head when
                 // `per` is odd. Halving both ends dropped a character.
                 let head_n = per / 2;
@@ -475,13 +474,13 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
             json!({"role": row_role(&rows[i]), "id": row_id(&rows[i]), "content": text})
         })
         .collect();
-    // python `json.dumps(items, ensure_ascii=False, default=str)[:CAP]` — the
+    // `json.dumps(items, ensure_ascii=False, default=str)[:CAP]` — the
     // separators are `, `/`: `, non-ASCII rides RAW, and the cut is code points.
     let s = py_json_dumps(&Value::Array(items), false, None);
     s.chars().take(SUMMARY_INPUT_CAP).collect()
 }
 
-/// The `· "<title>"` a rendered row carries, if any — python's
+/// The `· "<title>"` a rendered row carries, if any — the
 /// `re.search(r'· "([^"]{1,140})"', content)`. No regex crate: a hand scan.
 #[must_use]
 pub fn quoted_title(content: &str) -> Option<&str> {
@@ -490,8 +489,8 @@ pub fn quoted_title(content: &str) -> Option<&str> {
     while let Some(rel) = content[i..].find("· \"") {
         let start = i + rel + "· \"".len();
         if let Some(close) = content[start..].find('"') {
-            // 1..=140 CODE POINTS, as python's `[^"]{1,140}` — a byte bound cut a
-            // non-ASCII title short of what python matches.
+            // 1..=140 CODE POINTS, as `[^"]{1,140}` — a byte bound cut a
+            // non-ASCII title short of what the pattern matches.
             let n = content[start..start + close].chars().count();
             if (1..=140).contains(&n) {
                 return Some(&content[start..start + close]);

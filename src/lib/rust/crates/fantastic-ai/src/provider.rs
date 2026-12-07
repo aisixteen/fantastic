@@ -99,14 +99,13 @@ pub const TIMED_OUT: &str = "TimeoutError";
 
 /// Why a provider pass failed.
 ///
-/// Every provider failure propagates out of the handler (python's `_send`
-/// re-raises), which the kernel settles as `{error: "<Type>: <msg>",
+/// Every provider failure propagates out of the handler (it re-raises), which the kernel settles as `{error: "<Type>: <msg>",
 /// raised: true}` — a FAILED execution, not a completed one carrying an error.
 #[derive(Clone, Debug)]
 pub struct ProviderError {
-    /// What `status(failed, reason='error')` carries — python `str(e)`.
+    /// What `status(failed, reason='error')` carries — `str(e)`.
     pub message: String,
-    /// The python exception class a raise renders as (`RuntimeError`, or
+    /// The exception class a raise renders as (`RuntimeError`, or
     /// `ValueError` for a record field the backend cannot run without).
     pub kind: &'static str,
     /// What the failure means for the chain: retried, given up on, or a retry pass.
@@ -114,7 +113,7 @@ pub struct ProviderError {
 }
 
 impl ProviderError {
-    /// A failure python RAISES: the handler fails and the execution is FAILED.
+    /// A failure that is RAISED: the handler fails and the execution is FAILED.
     pub fn raised(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -174,7 +173,7 @@ impl ProviderError {
         self.kind == TIMED_OUT
     }
 
-    /// python's `ValueError` — a connector field the record MUST name (see
+    /// The `ValueError` kind — a connector field the record MUST name (see
     /// [`crate::helpers::required_meta`]).
     pub fn value_error(message: impl Into<String>) -> Self {
         Self {
@@ -239,7 +238,7 @@ impl From<&str> for ProviderError {
 }
 
 /// The provider of an agent whose record lacks a field its backend cannot run
-/// without: every pass raises the refusal (python `required_meta` raising out of
+/// without: every pass raises the refusal (`required_meta` raising out of
 /// the provider build).
 pub struct Unconfigured(pub ProviderError);
 
@@ -357,8 +356,7 @@ mod stalled_tests {
     }
 }
 
-/// What the endpoint REPORTED about the last pass — python's provider attributes
-/// `last_prompt_tokens` / `last_stop_reason`. Shared with the stream a provider
+/// What the endpoint REPORTED about the last pass: `last_prompt_tokens` / `last_stop_reason`. Shared with the stream a provider
 /// hands out, which fills it in as the endpoint reports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProviderReport {
@@ -366,7 +364,7 @@ pub struct ProviderReport {
     /// `None` when it reported none.
     pub prompt_tokens: Option<i64>,
     /// The endpoint's count of the last pass's OUTPUT tokens, or `None` when it
-    /// reported none (python `last_completion_tokens`).
+    /// reported none (`last_completion_tokens`).
     pub completion_tokens: Option<i64>,
     /// Why the last stream ended — `"max_tokens"` when it stopped AT the output
     /// bound (a side call's budget).
@@ -405,7 +403,7 @@ pub trait Provider: Send + Sync {
     /// Whether this provider can run a pass at all — checked FIRST in a pass
     /// ([`crate::agent_loop::start`]), before the owed recall, the
     /// assembly and the projection. `Err` fails the pass with that refusal,
-    /// exactly as a failed pass does. Python `_run` builds its provider before
+    /// exactly as a failed pass does. The pass builds its provider before
     /// anything else and a raise there ends the pass; a provider that knows up
     /// front it cannot answer (foundation_models_backend: the on-device model
     /// is unavailable) says so here. Default: ready.
@@ -421,12 +419,10 @@ pub trait Provider: Send + Sync {
     }
 
     /// A FRESH prompt-size reading per pass: a provider that reports nothing this
-    /// time must not leave last pass's number standing. Python
-    /// `provider.last_prompt_tokens = None`.
+    /// time must not leave last pass's number standing: sets `provider.last_prompt_tokens = None`.
     fn clear_prompt_tokens(&self) {}
 
-    /// Forget the last stop reason before a bounded side call. Python
-    /// `provider.last_stop_reason = None`.
+    /// Forget the last stop reason before a bounded side call: sets `provider.last_stop_reason = None`.
     fn clear_stop_reason(&self) {}
 
     /// Whether this provider's SERVER enforces a pass's `thinking_token_budget` (#782):

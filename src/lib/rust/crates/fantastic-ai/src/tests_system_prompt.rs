@@ -3,8 +3,7 @@
 //! pass, a self-delivery, a pass woken by a reply. Precedence: the per-call
 //! argument (that delivery) > the record field > the default block; the record
 //! is read when the chat starts, and the block is fixed for the run (#868): an
-//! `update_agent` lands at the next restart (`drop_state` here). Python
-//! `ai_core/core.py:_assemble`.
+//! `update_agent` lands at the next restart (`drop_state` here).
 
 use super::*;
 
@@ -124,7 +123,7 @@ async fn an_update_agent_lands_on_the_next_restart_and_null_restores_the_default
 
 /// `context_recall` budgets the body against the block the pass will actually
 /// carry — a short record prompt leaves more room than the default block
-/// (python `test_recall_sizes_the_block_the_turn_uses`).
+/// (`recall_sizes_the_block_the_turn_uses`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recall_sizes_the_block_the_pass_uses() {
     let tmp = TempDir::new().unwrap();

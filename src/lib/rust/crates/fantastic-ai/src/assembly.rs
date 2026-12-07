@@ -9,7 +9,7 @@
 //! supplies its own `system_prompt`, which REPLACES this block whole.
 //!
 //! The wording that dictated the loop stays out and is TESTED (`the_default_
-//! prompt_states_the_mechanism_not_a_strategy`, mirroring python): "either call
+//! prompt_states_the_mechanism_not_a_strategy`): "either call
 //! again or write your final answer to finish", "ORIENT FIRST", "NEVER claim you
 //! don't have access". Reusing that wording because it is "tuned" would quietly
 //! void every emergence result taken afterwards.
@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// ONE reflect field as the model reads it — python `_render_reflect._one`.
+/// ONE reflect field as the model reads it.
 ///
 /// A string goes through as-is, a list of scalars is comma-joined through `str()`, and
 /// anything nested is the reply's JSON collapsed onto the line (`can={"memory":{"call":
@@ -73,7 +73,7 @@ pub fn render_reflect(v: &Value) -> String {
     py_strip(&format!("{sentence}  {fields}")).to_string()
 }
 
-/// The fields of an agent's own reflect its system block shows — python `_SELF_KEYS`.
+/// The fields of an agent's own reflect its system block shows.
 const SELF_KEYS: [&str; 3] = ["id", "description", "memory_store_id"];
 
 /// THE PLACEHOLDERS a system prompt may hold, filled per agent and per pass —
@@ -81,11 +81,10 @@ const SELF_KEYS: [&str; 3] = ["id", "description", "memory_store_id"];
 /// live parts: `{self}` this agent's identity and grants, `{store}` its memory
 /// store id, `{howto}` the fixed how-to blocks. `{self}\n\n{howto}` IS the
 /// default block, byte for byte. Only the
-/// parts a prompt names are built; any other `{…}` stays as written. Python
-/// `_PLACEHOLDER`.
+/// parts a prompt names are built; any other `{…}` stays as written.
 pub const PLACEHOLDERS: [&str; 3] = ["self", "store", "howto"];
 
-/// The placeholders `text` names (python `_PLACEHOLDER.findall`).
+/// The placeholders `text` names (`_PLACEHOLDER.findall`).
 fn named(text: &str) -> Vec<&'static str> {
     PLACEHOLDERS
         .iter()
@@ -104,7 +103,7 @@ fn piece(part: &str, text: impl Into<String>) -> SysPiece {
 }
 
 /// `text` with every placeholder replaced in ONE pass, so a filled part is never
-/// scanned again (python `_PLACEHOLDER.sub`), told apart piece by piece: the text
+/// scanned again (`_PLACEHOLDER.sub`), told apart piece by piece: the text
 /// between placeholders is `literal`, and each placeholder's value is the part it
 /// names (`{store}` is the id, plain text).
 fn fill(
@@ -151,8 +150,8 @@ fn fill(
     out
 }
 
-/// The live parts of the system block, built only where `need` names them —
-/// python `_parts`. `{howto}` is the how-to as sections: the pass's type writes them
+/// The live parts of the system block, built only where `need` names them.
+/// `{howto}` is the how-to as sections: the pass's type writes them
 /// ([`crate::model_format::map::system`]), so a type switch maps the same block again.
 fn parts(
     self_id: &AgentId,
@@ -176,7 +175,7 @@ fn parts(
     if need.contains(&"howto") {
         // OPTIONAL SECTIONS, gated on the record: a title only earns its line
         // when titles are what survives a stripped body, the async/rows how-to
-        // only when replies arrive as rows (both exactly as python gates them),
+        // only when replies arrive as rows (both gated on the record),
         // and the `line_summary` line only when the record offers the call.
         // Teaching any unconditionally spends window on an affordance the agent
         // does not have.
@@ -212,8 +211,8 @@ fn parts(
     out
 }
 
-/// A prompt with its placeholders filled for this agent and this pass — python
-/// `_render_prompt`. `me`: the agent's own `reflect`.
+/// A prompt with its placeholders filled for this agent and this pass.
+/// `me`: the agent's own `reflect`.
 fn render_prompt(
     text: &str,
     self_id: &AgentId,
@@ -233,7 +232,7 @@ fn render_prompt(
 /// reflect and the how-to sections its record earns. Nothing in it changes when the tree
 /// does, nor with the clock (its date is the thread's first row's), so the cached prefix
 /// holds for the whole conversation. Extracted so `context_recall` can MEASURE the same
-/// block the next pass will carry — python's `_default_system_content`.
+/// block the next pass will carry.
 ///
 /// # Errors
 /// The memory store refused the read of the thread's first row.
@@ -305,7 +304,7 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
     // WHO YOU ARE, not how you are tuned: identity and memory — nothing that changes
     // during a run (grants change on every spawn; `reflect` reads them live). The rest of
     // the agent's own reflect (sampling, kv table, timeouts, endpoint) is operator
-    // posture the model never acts on. Python `_SELF_KEYS`.
+    // posture the model never acts on.
     let me = match me {
         Value::Object(m) => Value::Object(
             SELF_KEYS
@@ -320,7 +319,7 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
 
 /// THE system block a pass uses, as `decl` writes it: the block the run fixed at its first
 /// request when there is one (`context_recall` sizes the body budget against what the
-/// passes are sent), else built as below (python `_system_content`). PRECEDENCE:
+/// passes are sent), else built as below (`_system_content`). PRECEDENCE:
 /// the per-call argument (this delivery) > the record's own `system_prompt` (read when the
 /// block is built, once per run (#868): an `update_agent` lands when the chat restarts) > the file the record's
 /// `system_prompt_file` names ([`crate::prompt_file`]) > the default block.
@@ -364,7 +363,7 @@ pub(crate) fn system_pieces(
     // THE WRAP: the record's `pre_system_prompt` goes BEFORE
     // whichever prompt is in force and `post_system_prompt` AFTER it, each read
     // live and taken verbatim — no placeholders, and neither replaces anything.
-    // Absent or null adds nothing (python `_system_content`).
+    // Absent or null adds nothing (`_system_content`).
     let meta = crate::helpers::agent_meta(self_id, kernel);
     let inner = inner_system_pieces(self_id, kernel, env, me)?;
     let wrap = |key: &str| {
@@ -414,8 +413,8 @@ fn inner_system_pieces(
 }
 
 /// Why a pass's block or view could not be built: the memory store failed, or a
-/// set `system_prompt_file` is unusable. Either fails the pass, said so (python
-/// `MemoryStoreError` / `PromptFileError`, both caught by `_send`).
+/// set `system_prompt_file` is unusable. Either fails the pass, said so (`MemoryStoreError` /
+/// `PromptFileError`, both caught by the pass).
 #[derive(Debug)]
 pub enum BlockFail {
     /// The memory store refused or is unreachable.
@@ -548,13 +547,12 @@ pub(crate) fn assemble_read(
     let mut messages = vec![json!({"role": "system", "sys": pieces})];
     // THE VIEW ARRAY IS THE STATE. When a projection (or a recall) has written
     // one, the body is exactly what it chose — each listed row at its recorded
-    // resolution — plus only the rows that landed AFTER it, trimmed. Python
-    // `_assemble`.
+    // resolution — plus only the rows that landed AFTER it, trimmed.
     // the head the pass's history step read is cached: its view row is there
     let view = crate::memory::cached_view(self_id, kernel);
     let listed = listed_entries(&store, view.as_ref());
     // An EMPTY ids list is a `context_clear`'s view, not a stale one: the body is
-    // the store from the clear on. Python `view is None or not view["ids"]`.
+    // the store from the clear on.
     let source = match (&listed, &view) {
         (Some(_), _) => "array",
         (None, None) => "store",

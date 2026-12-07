@@ -1,6 +1,6 @@
 //! The memory-store era of ai_core: the calibrated compaction trigger, the
 //! repeat-read dedupe, the head cache that never diverges from the store, ids
-//! minted at append, and the row event. The twin of python `ai_core/tests/test_memory_features.py`; the fold
+//! minted at append, and the row event. The fold
 //! summary budget half lives in `strategies/fold.rs`'s tests.
 //!
 //! A child of `tests`, so it drives the same harness: a real `ram_store` named

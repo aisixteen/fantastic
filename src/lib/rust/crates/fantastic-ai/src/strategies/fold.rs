@@ -20,7 +20,6 @@
 //! A summary that stays OVER ITS BUDGET (or is CUT OFF by it) after
 //! `SUMMARY_RETRIES` re-summarises fails the pass LOUD ([`FoldSummaryError`]).
 //!
-//! Mirrors python `ai_core/strategies/fold.py`.
 
 use super::strip::{strip, LOW};
 use super::{Projection, ProjectionCtx};
@@ -81,7 +80,7 @@ statement wins, and unfinished work is carried forward. Output only that.\n\n"
     };
 }
 
-/// The fold ask — python `FOLD_PROMPT`, `{budget}` filled in.
+/// The fold ask, `{budget}` filled in.
 pub const FOLD_PROMPT: &str = concat!(
     "FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a \
 one-sentence title (what it was and how it ended). Then a blank line. Then these ",
@@ -96,13 +95,13 @@ written already: write only these ",
     fold_sections!()
 );
 
-/// The one re-summarise for an OVERSIZED summary — python `RESUMMARIZE`.
+/// The one re-summarise for an OVERSIZED summary.
 pub const RESUMMARIZE: &str =
     "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
 keep the title line, the reasons, the binding rules and every quoted error; drop \
 narration. Output only the summary.\n\n";
 
-/// The one re-summarise for a CUT summary — python `RESUMMARIZE_CUT`.
+/// The one re-summarise for a CUT summary.
 pub const RESUMMARIZE_CUT: &str =
     "Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. \
 Write it again, shorter, so it ENDS within the budget — keep the title line, the \
@@ -151,7 +150,7 @@ fn ident_re() -> &'static regex::Regex {
 /// What a fold must never lose, extracted WITHOUT the model: the files and the
 /// identifiers its members name, and what the USER said, verbatim (newest kept
 /// first when over the cap). Appended to the summary — no summariser can drop it.
-/// Python `mechanical_index`.
+/// The mechanical index of a span.
 #[must_use]
 pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
     let content = |r: &Value| {
@@ -215,8 +214,7 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
 }
 
 /// A span's summary stayed over [`SUMMARY_BUDGET`] (or was cut at it) after
-/// [`SUMMARY_RETRIES`] re-summarises — the fold fails the pass, loud. Python
-/// `FoldSummaryError(RuntimeError)`.
+/// [`SUMMARY_RETRIES`] re-summarises — the fold fails the pass, loud. `FoldSummaryError(RuntimeError)`.
 #[derive(Debug, Clone)]
 pub struct FoldSummaryError(pub String);
 
@@ -236,7 +234,7 @@ pub enum FoldFail {
     Store(MemoryStoreError),
     /// The summary stayed over its budget after every re-summarise.
     Summary(FoldSummaryError),
-    /// A member of the span has no known place (python `member_anchor`'s
+    /// A member of the span has no known place (`member_anchor`'s
     /// `ValueError`).
     Anchor(FoldAnchorError),
     /// A summary's task answer has not come yet (#795): the step that runs the fold
@@ -257,7 +255,7 @@ impl From<Pending> for FoldFail {
 }
 
 /// `(title, body)` off a summary's text — `None` when it is no summary (empty, or
-/// still opening a think block). Python `_split`.
+/// still opening a think block).
 fn split(text: &str) -> Option<(String, String)> {
     let lines: Vec<&str> = py_splitlines(text)
         .into_iter()
@@ -323,7 +321,7 @@ fn body_only(text: &str) -> Option<String> {
 /// model's thought counts against it). An answer OVER the budget, or CUT OFF by
 /// it, is asked again, telling the model the numbers — up to [`SUMMARY_RETRIES`]
 /// times; then [`FoldSummaryError`], never a truncated summary and never a
-/// silent unfolded span. Python `_summarize`.
+/// silent unfolded span.
 ///
 /// `line`: the stretch's latest `line_summary` (#709). Given, it IS the title and
 /// the summariser writes only the body ([`FOLD_BODY_PROMPT`]); absent, the summariser
@@ -556,7 +554,7 @@ pub fn next_span(
 /// made, and how many rows were lost.
 pub type FoldedDown = (Vec<Value>, Vec<Value>, Vec<Value>, usize);
 
-/// Python `fold_down`.
+/// Fold a span down.
 ///
 /// Folds are placed by their own `anchor`, so a body rebuilt from the view array,
 /// which holds folds without their members, keeps every fold in place.

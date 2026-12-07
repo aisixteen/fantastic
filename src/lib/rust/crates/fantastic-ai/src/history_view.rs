@@ -1,6 +1,5 @@
 //! The MODEL VIEW of the conversation — the trimmers and the autofold that shape
-//! what the prompt carries, and nothing else. Ported from python
-//! `ai_core/core.py:708-831`, which is canonical.
+//! what the prompt carries, and nothing else.
 //!
 //! THE STORE IS NEVER TOUCHED. Every function is pure: they take the durable
 //! rows and return a VIEW. The durable JSONL sidecar keeps every row verbatim,
@@ -31,10 +30,10 @@ use crate::model_format::map::{pieces_of, with_pieces, FoldKind, Piece};
 use serde_json::Value;
 
 /// The verbs whose reply is WHOLE STATE, so a later reply strictly supersedes an
-/// earlier one. Python `_WHOLE_STATE_READS`.
+/// earlier one.
 pub const WHOLE_STATE_READS: [&str; 3] = ["reflect", "ps", "keys"];
 
-/// Python's `\S` — a char that is not whitespace.
+/// The `\S` class — a char that is not whitespace.
 fn is_non_space(c: char) -> bool {
     !c.is_whitespace()
 }
@@ -49,7 +48,7 @@ fn take_run(s: &str) -> Option<(&str, &str)> {
 }
 
 /// Read a `[reply to <pid> · <agent> <verb>…]` tag off the FRONT of `s` and
-/// answer `(agent, verb)`. A hand-scan of python's
+/// answer `(agent, verb)`. A hand-scan of
 /// `^\[reply to \S+ · (\S+) (\S+)[^\]]*\]` — including the trailing `[^\]]*`,
 /// which is what absorbs the optional ` · N of M in batch <token>` suffix.
 ///
@@ -83,7 +82,7 @@ pub fn parse_reply_tag(s: &str) -> Option<(&str, &str)> {
 }
 
 /// True when `s` OPENS with a reply tag's head (`[reply to \S+ · `) — the
-/// lookahead half of python's `_BLOCK_SPLIT`.
+/// lookahead half of `_BLOCK_SPLIT`.
 fn starts_a_block(s: &str) -> bool {
     let Some(rest) = s.strip_prefix("[reply to ") else {
         return false;
@@ -91,8 +90,7 @@ fn starts_a_block(s: &str) -> bool {
     take_run(rest).is_some_and(|(_, r)| r.starts_with(" · "))
 }
 
-/// Split a delivered message into its reply BLOCKS. Python `_reply_blocks` /
-/// `_BLOCK_SPLIT` (`\n\n(?=\[reply to \S+ · )`).
+/// Split a delivered message into its reply BLOCKS: `_BLOCK_SPLIT` (`\n\n(?=\[reply to \S+ · )`).
 ///
 /// A delivered message carries ONE OR MORE blocks — a batch arrives whole, one block
 /// per call, joined by a blank line. The trimmers below work on the BLOCK, the
@@ -128,7 +126,7 @@ fn content_of(message: &Value) -> &str {
 /// (`unhandled`, naming that verb), or an argument it did not send (`missing_arg`
 /// naming the `arg`) — names where the fix is, the target's `reflect` with a `tier`,
 /// when it carries no hint of its own. Decided on the machine `reason`, never on
-/// prose. Python `point_to_docs`.
+/// prose.
 ///
 /// A missing BODY (`missing_arg` naming `bytes`, #818) shows where the body goes
 /// instead, after the refusal's own hint when it has one
@@ -405,7 +403,7 @@ mod tests {
         assert_eq!(parse_reply_tag("[reply to a:1 notes reflect]"), None);
     }
 
-    /// The tag matcher is python's regex, hand-scanned — including the `[^\]]*`
+    /// The tag matcher is a regex, hand-scanned — including the `[^\]]*`
     /// that absorbs the batch suffix.
     #[test]
     fn the_tag_matcher_is_pythons() {

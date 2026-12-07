@@ -71,7 +71,7 @@ pub async fn emit_status(
 }
 
 /// Routes part events ([`crate::stream_parts`]), deltas BATCHED so a token-rate stream
-/// does not become a token-rate event stream — python `_PartPublisher`.
+/// does not become a token-rate event stream.
 ///
 /// Every part (prose and thought: the live stream shows text only, #854) goes on the
 /// agent's own inbox, tagged with `client_id` (none for the terminal caller).
@@ -79,10 +79,10 @@ pub struct PartPublisher {
     kernel: Arc<Kernel>,
     self_id: AgentId,
     client_id: String,
-    /// THE ANCHOR: the message this pass answers (python `re=current_task()`) —
+    /// THE ANCHOR: the message this pass answers (`re=current_task()`) —
     /// where a consumer places the draft in its own (possibly folded) history.
     re: Option<i64>,
-    /// `(stream_id, part, text)` held, in insertion order (python's dict).
+    /// `(stream_id, part, text)` held, in insertion order.
     pending: Vec<(String, Part, String)>,
     last: HashMap<String, Instant>,
 }
@@ -139,7 +139,7 @@ impl PartPublisher {
     }
 
     /// Publish `events`; `flush_all` flushes every held delta (the pass is
-    /// over) — python `push(events, final=True)`.
+    /// over) — `push(events, final=True)`.
     pub async fn push(&mut self, events: Vec<PartEvent>, flush_all: bool) {
         for ev in events {
             let sid = ev.part().stream_id.clone();
@@ -198,7 +198,7 @@ impl PartPublisher {
 }
 
 /// One pass's streaming parts — the splitter and its publisher, kept on the
-/// in-flight entry (python `_current[id]["parts"]`) so `stop` can find a part and
+/// in-flight entry (`_current[id]["parts"]`) so `stop` can find a part and
 /// `on_cancel` can abort the open ones.
 pub struct PassParts {
     /// Splits the raw stream into parts.
