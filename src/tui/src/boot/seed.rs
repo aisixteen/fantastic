@@ -765,14 +765,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
-    /// The page leg of an embedder: its blueprint writes an agent under `user` and gives the
-    /// stock `canvas_ws` a line on it (the stock `web` above it holds the line, on `user`).
+    /// The page leg of an embedder: its blueprint writes an agent under `canvas_root` and
+    /// gives the stock `canvas_ws` a line on it (the stock `web` above it holds the line,
+    /// on `canvas_root`).
     #[test]
     fn a_parent_entry_adds_the_lines_its_ancestors_hold_to_a_stock_record() {
         let plain = sandbox("emb_can_plain");
         write_all(&plain).unwrap();
-        let bp = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      sidebar: {call: [web_call, list]}\n      '@root': {call: [reflect]}\n";
-        let (p, r) = seed_with("emb_can", "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
+        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      sidebar: {call: [web_call, list]}\n      '@root': {call: [reflect]}\n";
+        let (p, r) = seed_with("emb_can", "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
         assert_eq!(r, Ok(true));
         let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
         let mut want = rec(&plain, ws);
