@@ -912,6 +912,7 @@ dependencies = [
  "fantastic-ai",
  "fantastic-ai-core",
  "fantastic-bundle",
+ "fantastic-file",
  "fantastic-kernel",
  "fantastic-ram-store",
  "futures-util",
