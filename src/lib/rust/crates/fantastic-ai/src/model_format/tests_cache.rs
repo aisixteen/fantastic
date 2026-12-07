@@ -1297,6 +1297,8 @@ fn bound_is_per_chat() {
 async fn dropped_chat_frees_cache() {
     let r = Count::new("t");
     let m = conv(&refs(&rows_n(1, 3, 0)), "go");
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (kernel, _) = crate::tests::mk_kernel(&tmp, "k45").await;
     let other = fantastic_kernel::AgentId::from("k45_other");
     run(
         &crate::state::state_for(&kernel, &other).render_cache,

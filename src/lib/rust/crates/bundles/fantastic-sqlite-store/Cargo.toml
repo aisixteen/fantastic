@@ -23,5 +23,6 @@ fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"
 tokio = { workspace = true, features = ["test-util", "macros"] }
 fantastic-ai-core = { path = "../fantastic-ai-core" }
 fantastic-ai = { path = "../../fantastic-ai" }
+fantastic-ram-store = { path = "../fantastic-ram-store" }
 futures-util = "0.3"
 tempfile = "3"

@@ -1325,6 +1325,7 @@ dependencies = [
  "fantastic-bundle",
  "fantastic-kernel",
  "fantastic-memory-rows",
+ "fantastic-ram-store",
  "futures-util",
  "rusqlite",
  "schemars 0.8.22",

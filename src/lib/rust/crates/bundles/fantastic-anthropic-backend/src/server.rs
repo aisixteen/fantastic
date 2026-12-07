@@ -260,7 +260,8 @@ pub async fn resolve(
     );
     if chat_max.is_none() {
         let shared = crate::shared(kernel);
-        if let Some(n) = shared.budgets.lock().expect("budgets poisoned").get(&kept_key) {
+        let kept = shared.budgets.lock().expect("budgets poisoned").get(&kept_key).copied();
+        if let Some(n) = kept {
             rec.insert("max_tokens".into(), json!(n));
         }
     }

@@ -595,7 +595,7 @@ async fn dispatch(
     // THE ROOT'S RECORD SAYS whether this run is a daemon (`daemon: true`); no agent is
     // looked for by its bundle.
     let daemon = kernel.root().is_some_and(|r| {
-        r.meta.read().expect("meta poisoned").get("daemon").and_then(serde_json::Value::as_bool) == Some(true)
+        r.record().meta.get("daemon").and_then(serde_json::Value::as_bool) == Some(true)
     });
     if !daemon {
         // nothing to serve: silent, exit 0, no lock ever taken.

@@ -121,7 +121,7 @@ fn rec(endpoint: &str, extra: Value) -> Map<String, Value> {
 fn default_max_tokens_of(window: i64, knobs: Value) -> i64 {
     let mut pass = rec("http://vllm.test/v1", json!({"model": MODEL, "context_window": window, "kv_slots": 1}));
     pass.extend(obj(knobs));
-    crate::configure(&AgentId::from("v1"), &pass, Arc::new(NoKey)).expect("configured").max_tokens
+    crate::configure(&Arc::new(Kernel::new()), &AgentId::from("v1"), &pass, Arc::new(NoKey)).expect("configured").max_tokens
 }
 
 #[test]

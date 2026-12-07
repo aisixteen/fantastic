@@ -6601,7 +6601,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
     *old.view_source.lock().unwrap() = Some("array".into());
     *old.calib.lock().unwrap() = Some(2.0);
     *old.reported.lock().unwrap() = Some(10);
-    crate::strategies::strip::stripped_state()
+    crate::strategies::strip::stripped_state(&kernel)
         .lock()
         .unwrap()
         .insert(id.clone(), ["x".to_string()].into());
@@ -6620,7 +6620,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
         .remove(0)
         .result;
     assert_eq!(out["deleted"], true, "{out}");
-    assert!(!crate::strategies::strip::stripped_state()
+    assert!(!crate::strategies::strip::stripped_state(&kernel)
         .lock()
         .unwrap()
         .contains_key(&id));

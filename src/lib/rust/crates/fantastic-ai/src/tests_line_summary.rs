@@ -286,7 +286,7 @@ async fn at_boot_the_chat_restores_its_last_line_from_its_history() {
     set(&kernel, &agent, json!({FIELD: false})).await;
     crate::state::drop_state(&kernel, &agent);
     verb(&kernel, &agent, json!({"type": "boot"})).await;
-    assert!(crate::line_summary::current(&agent).is_null());
+    assert!(crate::line_summary::current(&kernel, &agent).is_null());
 }
 
 // ── the fold ─────────────────────────────────────────────────────────────────

@@ -562,10 +562,8 @@ fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &
 fn no_job(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Option<Value> {
     let jid = want?;
     let table = jobs::jobs(kernel);
-    match jid.find(&table.lock(), agent_id) {
-        None => Some(no_such_job(jid)),
-        Some(_) => None,
-    }
+    let missing = jid.find(&table.lock(), agent_id).is_none();
+    missing.then(|| no_such_job(jid))
 }
 
 fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
