@@ -172,11 +172,6 @@ impl Page {
         self.shared().ws_received = Some(Vec::new());
     }
 
-    /// The received ws payloads kept, and an empty list kept afterwards (`pg.ws_received = []`).
-    pub fn take_ws_received(&self) -> Vec<String> {
-        self.shared().ws_received.replace(Vec::new()).unwrap_or_default()
-    }
-
     /// The received ws payloads kept, left in place.
     #[must_use]
     pub fn ws_received(&self) -> Vec<String> {
@@ -217,15 +212,6 @@ impl Page {
     #[must_use]
     pub fn ws_frames(&self) -> [(u64, u64); 2] {
         self.shared().ws_frames.unwrap_or_default()
-    }
-
-    /// Start keeping CHILD frames' navigations; `main_frame_id` names the page's own
-    /// frame, so a frame nested in a cell is kept apart in [`Page::nested_navigations`].
-    pub fn keep_navigations(&self, main_frame_id: Option<&str>) {
-        let mut s = self.shared();
-        s.navigations = Some(Vec::new());
-        s.nested_navigations = Some(Vec::new());
-        s.main_frame_id = main_frame_id.map(str::to_string);
     }
 
     /// The page's own child frames' navigations (urls).

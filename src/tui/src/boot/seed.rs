@@ -428,7 +428,6 @@ mod tests {
         let kids = list.iter().find(|e| e["id"] == json!(USER)).and_then(|u| u["agents"].as_array()).expect("user holds the tree");
         let mem = kids.iter().find(|e| e["id"] == json!("memory")).expect("the store is in the blueprint");
         assert_eq!(mem["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));
-        assert!(mem.get("operator").is_none(), "the kernel no longer writes the AI store");
         assert_eq!(mem["admins"], json!(["kernel"]));
     }
 

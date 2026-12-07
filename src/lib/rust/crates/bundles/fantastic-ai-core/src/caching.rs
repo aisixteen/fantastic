@@ -22,21 +22,6 @@ pub const DEFAULT_MODE: &str = "provider_cache";
 /// The one message flag the agent hands a backend: put a cache mark after this message.
 pub const CACHE_MARK: &str = "cache_mark";
 
-/// The `caching` field's hint.
-pub const CACHING_HINT: &str = "how the conversation is kept in the model's view: \
-     provider_cache (default) = every stored row, in order, autofolded, with the \
-     provider's cache marks where the backend places them (the end of the primer row \
-     named by cache_primer_until, the end of the last fold, and the end of the row \
-     before the first row that will fold); none = every stored row, in order, no \
-     autofold, no marks";
-
-/// The `cache_primer_until` field's hint.
-pub const CACHE_PRIMER_HINT: &str = "a row id: the row that ends the stable prefix. The \
-     primer and every row before it are pinned — context_fold will not fold a range that \
-     starts at or before it, in any mode. The provider is told where the prefix ends (the \
-     end of that row's text) only under caching=provider_cache; absent, nothing is pinned \
-     or marked";
-
 /// The conversation's caching mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caching {

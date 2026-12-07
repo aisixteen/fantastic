@@ -1,11 +1,8 @@
-//! THE AGENTIC RUNNER — rust's runner over rust's OWN corpus, in the grant model
-//! (v9, `can` lines).
+//! THE AGENTIC RUNNER — the runner over its corpus, in the grant model (`can`
+//! lines).
 //!
-//! Reads `tests/agentic_corpus/{configs,specs}` beside this file. The shared
-//! `contract/agentic` corpus is python's (its two-sided gate, `callable_by`
-//! and the ingress half are not this runtime's model) and stays as it is
-//! until python is updated or retired. A scenario is DATA; the runner is the only
-//! per-runtime part.
+//! Reads `tests/agentic_corpus/{configs,specs}` beside this file. A scenario is
+//! DATA; the runner is the only code.
 //!
 //! `$root` in a config or spec means this runtime's root, `kernel_state`.
 //!

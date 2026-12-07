@@ -310,11 +310,9 @@ fn a_reserved_key_is_refused_before_anything_is_torn_down() {
     }
 }
 
-/// A record from before the one `can` field is refused at load, with no
-/// conversion (the folder is re-seeded), and so is a `can` outside the legal
-/// shape; the live tree stays.
+/// A `can` outside the legal shape is refused at load, and the live tree stays.
 #[test]
-fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
+fn a_record_with_a_bad_can_is_refused_at_load() {
     let kernel = Kernel::new();
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -326,25 +324,19 @@ fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
     );
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    for (key, value) in [
-        ("can_call", json!({"x": "*"})),
-        ("callable_by", json!({"$self": "*"})),
-        ("can", json!({"$self": {"call": ["*"]}})),
-    ] {
-        let mut meta = Map::new();
-        meta.insert(key.to_string(), value);
-        let state = KernelState {
-            agents: vec![AgentRecord {
-                id: "kernel_state".into(),
-                handler_module: None,
-                parent_id: None,
-                meta,
-            }],
-        };
-        let err = kernel.load(state).expect_err("{key} must be refused");
-        assert!(format!("{err}").contains("kernel_state"), "{key}: {err}");
-        assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
-    }
+    let mut meta = Map::new();
+    meta.insert("can".to_string(), json!({"$self": {"call": ["*"]}}));
+    let state = KernelState {
+        agents: vec![AgentRecord {
+            id: "kernel_state".into(),
+            handler_module: None,
+            parent_id: None,
+            meta,
+        }],
+    };
+    let err = kernel.load(state).expect_err("a bad can must be refused");
+    assert!(format!("{err}").contains("kernel_state"), "{err}");
+    assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
     // a record in the one-field shape loads
     let mut meta = Map::new();
     meta.insert("can".to_string(), json!({"x": {"call": ["ping"]}}));

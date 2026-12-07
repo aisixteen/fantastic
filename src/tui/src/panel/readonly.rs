@@ -36,20 +36,6 @@ pub fn bad(s: String) -> Line<'static> {
     Line::from(Span::styled(s, Style::default().fg(theme::FAILED)))
 }
 
-/// A row that may carry the cursor.
-pub fn sel(s: String, on: bool) -> Line<'static> {
-    if on {
-        Line::from(Span::styled(
-            s,
-            Style::default()
-                .fg(theme::SELECT)
-                .add_modifier(Modifier::BOLD),
-        ))
-    } else {
-        plain(s)
-    }
-}
-
 /// A string field, or empty.
 pub fn st(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()

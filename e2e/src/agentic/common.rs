@@ -18,7 +18,7 @@ use crate::value::truthy;
 use crate::verdict::Outcome;
 use crate::{oslayer, Result};
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The runtime under test and the staged kernel that runs it.
 #[derive(Debug, Clone)]
@@ -266,12 +266,6 @@ impl Rig {
 /// Placeholder ids start here — far above anything the kernel's counter reaches in a
 /// test, so a remap tells a placeholder from a real id by value alone.
 pub const PLACEHOLDER_BASE: i64 = 1_000_000_000;
-
-/// The text of a file under `dir`, `""` when there is none.
-#[must_use]
-pub fn read_or_empty(dir: &Path, rel: &str) -> String {
-    std::fs::read_to_string(dir.join(rel)).unwrap_or_default()
-}
 
 /// A map from `(key, value)` pairs.
 #[must_use]

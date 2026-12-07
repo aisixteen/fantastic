@@ -1,4 +1,4 @@
-// THE PAGE BUS (canvas_spec §4, waves §1.6): renderers of one page talk to each
+// THE PAGE BUS: renderers of one page talk to each
 // other here, and tabs of the same canvas hear each other.
 //
 //   bus.post(topic, data, {to?})   bus.on(topic, fn) -> off

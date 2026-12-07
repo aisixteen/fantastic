@@ -11,13 +11,6 @@
 //! the day it is written, and it is the whole reason panels key off a module name
 //! rather than a hard-coded list of blessed agents.
 
-// `PanelKind::label`, `Panel::kind`, `as_any_mut` and `on_event` complete the
-// panel contract. `on_event` is the watch leg's consumer and is unreachable until
-// a streaming agent is in the roster (see `ev.rs`); the other three are how a pane
-// is identified and how a reply reaches a concrete type. Declared whole so a new
-// panel has one contract to read.
-#![allow(dead_code)]
-
 pub mod activity;
 pub mod ai;
 pub mod credentials;
@@ -91,6 +84,7 @@ impl PanelKind {
         }
     }
 
+    #[cfg(test)]
     pub fn label(self) -> &'static str {
         match self {
             PanelKind::Ai => "ai",
@@ -131,7 +125,6 @@ pub enum Handled {
 #[derive(Debug, Clone, Default)]
 pub struct Needs {
     pub rows: bool,
-    pub reflect: bool,
     pub watch: bool,
 }
 
@@ -294,7 +287,7 @@ mod tests {
             assert_eq!(make(k, &a).kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
             let n = make(k, &a).needs();
-            assert!(!n.rows && n.reflect && n.watch);
+            assert!(!n.rows && n.watch);
         }
         for k in [PanelKind::Ai, PanelKind::Terminal, PanelKind::Files, PanelKind::Generic, PanelKind::Activity, PanelKind::Setup] {
             assert!(labels.insert(k.label()), "{}", k.label());
@@ -320,7 +313,7 @@ mod tests {
         assert_eq!(p.kind(), PanelKind::Declared);
         assert_eq!(PanelKind::Declared.label(), "declared");
         let n = p.needs();
-        assert!(!n.rows && n.reflect && !n.watch);
+        assert!(!n.rows && !n.watch);
     }
 
     #[test]

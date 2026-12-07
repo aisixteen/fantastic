@@ -20,7 +20,7 @@ pub mod smoke;
 
 use serde_json::{Map, Value};
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// `folder`'s canvas run file (`<folder>/.fantastic/cli/canvas.yaml`), or `None`.
@@ -193,26 +193,6 @@ pub fn descends_from(mut pid: u32, root: u32) -> bool {
         }
     }
     false
-}
-
-/// The app's executable: from `/proc` on Linux, `ps` on macOS, the command on Windows.
-#[must_use]
-pub fn exe_of(pid: u32, command: &[String]) -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = command;
-        std::fs::read_link(format!("/proc/{pid}/exe")).ok()
-    }
-    #[cfg(all(unix, not(target_os = "linux")))]
-    {
-        let _ = command;
-        ps(pid, "comm").map(PathBuf::from)
-    }
-    #[cfg(windows)]
-    {
-        let _ = pid;
-        command.last().map(PathBuf::from)
-    }
 }
 
 /// Kill `pid` now (and its tree on Windows). A process already gone is not an error.

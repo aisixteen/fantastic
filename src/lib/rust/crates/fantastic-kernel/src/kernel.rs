@@ -1398,18 +1398,6 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
                 listed.join(", ")
             ));
         }
-        // ONE GRANT FIELD. A record from before the grant model's one `can` field
-        // is refused, with no conversion: the folder is re-seeded.
-        for legacy in ["can_call", "callable_by"] {
-            if r.contains_key(legacy) {
-                return bad(format!(
-                    "record {} carries {} — grants are one field, can; re-seed the \
-                     state folder",
-                    py_repr(&rid),
-                    py_repr(legacy)
-                ));
-            }
-        }
         if let Some(why) = crate::lifecycle::bad_can(r) {
             return bad(format!("record {}: {why}", py_repr(&rid)));
         }

@@ -54,6 +54,7 @@ impl ActivityPanel {
     }
 
     /// Open questions right now, newest first.
+    #[cfg(test)]
     pub fn open(&self) -> &[(AgentId, Waiting)] {
         &self.open
     }
@@ -72,7 +73,7 @@ impl Panel for ActivityPanel {
 
     fn needs(&self) -> Needs {
         // Nothing of its own: it reads the rows the tree already keeps fresh.
-        Needs { rows: false, reflect: false, watch: false }
+        Needs { rows: false, watch: false }
     }
 
     fn on_key(&mut self, k: KeyEvent, _cx: &Cx<'_>, out: &mut Vec<Cmd>) -> Handled {

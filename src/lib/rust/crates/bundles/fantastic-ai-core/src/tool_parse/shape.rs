@@ -30,11 +30,6 @@ impl ToolCall {
         }
     }
 
-    /// The arguments as a JSON value — for handing the payload on to
-    /// `kernel.send`, and for whole-object assertions.
-    pub fn arguments_value(&self) -> Value {
-        Value::Object(self.arguments.clone())
-    }
 }
 
 /// Opaque id for one parsed tool call. Mirrors python's

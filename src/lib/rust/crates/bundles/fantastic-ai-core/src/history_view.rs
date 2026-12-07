@@ -30,10 +30,6 @@ use crate::constants::{AUTOFOLD_AT, CHARS_PER_TOKEN, KEEP_SUMMARY_MAX};
 use crate::model_format::map::{pieces_of, with_pieces, FoldKind, Piece};
 use serde_json::Value;
 
-/// The verbs whose reply is WHOLE STATE, so a later reply strictly supersedes an
-/// earlier one. Python `_WHOLE_STATE_READS`.
-pub const WHOLE_STATE_READS: [&str; 3] = ["reflect", "ps", "keys"];
-
 /// Python's `\S` — a char that is not whitespace.
 fn is_non_space(c: char) -> bool {
     !c.is_whitespace()

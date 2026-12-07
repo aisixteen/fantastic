@@ -1,4 +1,4 @@
-// THE NETWORK AGENT's renderer (canvas spec §1.5): an ES module the canvas page mounts in
+// THE NETWORK AGENT's renderer: an ES module the canvas page mounts in
 // the frame body's shadow root. `ctx.agent.call(payload)` is the agent's own `web_call` (its
 // types are the agent's verbs); `ctx.agent.on(fn)` gets the agent's events (`state`).
 // No other target: a renderer reaches its own agent only.

@@ -6,10 +6,6 @@
 //! Nothing here guesses — a field the producer omits comes back `None`, and the
 //! caller decides what that means.
 
-// The five grammars are parsed whole. A consumer that needs only some must not
-// be the reason the others are deleted — the kernel writes all five.
-#![allow(dead_code)]
-
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -45,15 +41,6 @@ pub struct ReplyTag {
     pub up: Option<RowId>,
     pub batch: Option<(u32, u32)>,
     pub end: usize,
-}
-
-/// `[fold 8132 · 8 refs · L1] "title"`
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct FoldMark {
-    pub id: RowId,
-    pub refs: u32,
-    pub level: u32,
-    pub title: String,
 }
 
 /// `[monitor 787 · job 514 · from your call 783 · "w5" · job ended]` — the head
@@ -102,14 +89,6 @@ fn monitor_re() -> &'static Regex {
             r#"^\[monitor (?P<id>\d+) · job (?P<job>\d+) · from (?P<who>.+?) call (?P<call>\S+?)(?: · "(?P<label>[^"]*)")?(?P<ended> · job ended)?\]"#,
         )
         .expect("monitor pattern")
-    })
-}
-
-fn fold_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(r#"^\[fold (?P<id>\d+) · (?P<n>\d+) refs · L(?P<lvl>\d+)\] "(?P<title>[^"]*)""#)
-            .expect("fold pattern")
     })
 }
 
@@ -166,16 +145,6 @@ pub fn monitor(content: &str) -> Option<MonitorTag> {
         label: c.name("label").map(|m| m.as_str().to_string()),
         ended: c.name("ended").is_some(),
         end: start + c.get(0)?.end(),
-    })
-}
-
-pub fn fold_mark(content: &str) -> Option<FoldMark> {
-    let c = fold_re().captures(content)?;
-    Some(FoldMark {
-        id: c.name("id")?.as_str().parse().ok()?,
-        refs: c.name("n")?.as_str().parse().ok()?,
-        level: c.name("lvl")?.as_str().parse().ok()?,
-        title: c.name("title")?.as_str().to_string(),
     })
 }
 
@@ -392,13 +361,6 @@ mod tests {
             r.pid, None,
             "a dash means nothing dispatched — it is not pid 0"
         );
-    }
-
-    #[test]
-    fn fold_mark_parses() {
-        let f = fold_mark(r#"[fold 8132 · 8 refs · L1] "Searching filler_0.txt""#).unwrap();
-        assert_eq!((f.id, f.refs, f.level), (8132, 8, 1));
-        assert_eq!(f.title, "Searching filler_0.txt");
     }
 
     #[test]

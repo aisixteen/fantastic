@@ -2,7 +2,7 @@
 
 **Costs:** free. No model runs. A real headless Chrome is driven over CDP.
 
-The canvas is a thin web UI (the canvas spec). The page holds no store, no agents and
+The canvas is a thin web UI. The page holds no store, no agents and
 no AI; it calls nothing but the opened canvas's `web_call`. Every cell is an AGENT, a
 child of the canvas (`canvas_root`, under `user`): a terminal cell is an exec agent
 (`shell: "login"`) drawn by its bundle's renderer, the page's xterm in the frame body's

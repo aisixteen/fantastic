@@ -60,7 +60,7 @@ fn the_verbs_are_declared_in_order_each_with_what_it_does() {
     let names: Vec<&str> = declared::VERBS.iter().map(|v| v.name).collect();
     assert_eq!(
         names,
-        ["token", "done", "say", "error", "status", "context", "intro_booting", "booted"]
+        ["token", "done", "say", "error", "status", "context"]
     );
     for v in declared::VERBS {
         assert!(!v.doc().is_empty(), "{} says what it does", v.name);
@@ -95,39 +95,10 @@ async fn every_declared_verb_answers_null_rather_than_an_error() {
         json!({"type": "error", "text": "x"}),
         json!({"type": "status", "phase": "thinking"}),
         json!({"type": "context", "phase": "compacted"}),
-        json!({"type": "intro_booting"}),
-        json!({"type": "booted"}),
     ] {
         let reply = dispatch(call.clone()).await;
         assert_eq!(reply, Value::Null, "{call}");
     }
-}
-
-/// The intro is the python map, and the identity names THIS runtime.
-#[tokio::test]
-async fn intro_booting_prints_the_control_plane_map() {
-    let k = Arc::new(Kernel::new());
-    let lines = intro_booting_lines(&k);
-    assert_eq!(lines.len(), 2);
-    // No root yet in a bare kernel — python falls back to its own root id, so
-    // rust falls back to rust's.
-    assert_eq!(
-        lines[0],
-        format!(
-            "[fantastic] rust · env=host · root=kernel_state · pid {} — booting…",
-            std::process::id()
-        )
-    );
-    assert_eq!(lines[1], "  full map: reflect · verbs: docs of=<id>");
-}
-
-/// `booted` is a DUMB SINK: one fixed line, no tree inspection.
-#[test]
-fn booted_is_a_dumb_sink_no_tree_inspection() {
-    assert_eq!(
-        BOOTED_LINE,
-        "[kernel] up — all booted. attach via the map above, or reflect"
-    );
 }
 
 /// The tool-call entry line renders `json.dumps(args or {})`, not

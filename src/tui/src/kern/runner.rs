@@ -129,7 +129,6 @@ impl Runner {
             Cmd::Quit | Cmd::Jump { .. } => {}
 
             Cmd::Watch(agent) => self.watch(agent).await,
-            Cmd::Unwatch(agent) => self.unwatch(agent).await,
 
             Cmd::Stream { agent, payload } => {
                 let (tx, what) = (self.tx.clone(), cmd.what());
@@ -342,26 +341,6 @@ impl Runner {
             Cmd::Send { target, payload } => self.act_send(&cmd, target, payload.clone()).await,
             // typed writes are chained per agent ([`Runner::type_in`]), never run here
             Cmd::Typed { .. } => {}
-
-            Cmd::Cancel { task_id } => {
-                // Through the front door, so `on_cancel` hooks run and the subtree
-                // is killed post-order.
-                let (host, tx, what) = (Arc::clone(&self.host), self.tx.clone(), cmd.what());
-                self.host
-                    .operator_then(&self.host.root.clone(), json!({"type":"cancel","task_id":task_id}), move |out| async move {
-                        match Host::read(out) {
-                            Ok(v) => {
-                                let killed = serde_json::from_value(v.get("killed").cloned().unwrap_or(json!([]))).unwrap_or_default();
-                                let _ = tx.send(Ev::Got(Got::Cancelled { killed })).await;
-                                let _ = tx.send(Ev::Got(Got::Ps(host.tasks()))).await;
-                            }
-                            Err(err) => {
-                                let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
-                            }
-                        }
-                    })
-                    .await;
-            }
         }
     }
 

@@ -362,7 +362,7 @@ impl Panel for SetupPanel {
     }
 
     fn needs(&self) -> Needs {
-        Needs { rows: false, reflect: false, watch: false }
+        Needs { rows: false, watch: false }
     }
 
     fn text_input(&self) -> bool {

@@ -904,13 +904,6 @@ impl App {
             Got::Sent { target, reply } => {
                 self.on_reply(&target, &reply);
             }
-            Got::Cancelled { killed } => {
-                if killed.is_empty() {
-                    self.note("nothing to cancel — that task had already settled.");
-                } else {
-                    self.note(format!("cancelled {} task(s).", killed.len()));
-                }
-            }
             Got::Backends(b) => {
                 if let Some(p) = self.panels.get_mut(SETUP_ID) {
                     if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {

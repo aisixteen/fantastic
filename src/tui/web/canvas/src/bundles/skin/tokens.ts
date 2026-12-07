@@ -66,8 +66,6 @@ export type Compiled = { ok: true; skin: CompiledSkin } | SkinError;
 export const SUPPORTED_TYPES: ReadonlyArray<TokenType> = ["color", "dimension", "duration", "cubicBezier", "fontFamily", "fontWeight", "number", "shadow"];
 /** The DTCG types it refuses, by name. */
 export const REFUSED_TYPES = ["strokeStyle", "border", "transition", "gradient", "typography"] as const;
-/** The DTCG features it refuses, by name. */
-export const REFUSED_FEATURES = ["$ref (JSON Pointer references)", "$extends (group inheritance)", "$root (a group's root token)", ...REFUSED_TYPES.map((t) => `$type ${t}`)] as const;
 
 /** The spec's fontWeight aliases (Format §8.4), mapped to their numbers. */
 const FONT_WEIGHTS: Readonly<Record<string, number>> = {

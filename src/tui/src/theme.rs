@@ -1,21 +1,12 @@
-//! EVERY colour and EVERY glyph, from ONE place — and that place is
-//! `design/spec.json`, not this file. A re-skin runs `sh design/serve.sh`, edits
-//! in the browser, saves, and runs `sh design/sync.sh`; the values below are
-//! re-exported from the generated `theme_gen`.
+//! EVERY colour and EVERY glyph, from ONE place: the values live in `theme_gen`
+//! and are re-exported here.
 //!
-//! What stays HAND-WRITTEN here is everything that is a judgement rather than a
-//! value: which glyph a `Mark` takes, which hue a `Closure` takes, what a style
-//! composes to. Those are decisions, and a design tool should not be able to
-//! change them by accident.
+//! What this file adds is everything that is a judgement rather than a value:
+//! which glyph a `Mark` takes, which hue a `Closure` takes, what a style
+//! composes to.
 //!
 //! Dark, always. The canvas is opaque black (`chrome::fill_black` runs first on
 //! every frame) so the shell looks identical on a light or dark terminal.
-
-// The palette is declared WHOLE, not grown one constant per step: a re-skin
-// must have one file to edit, and a glyph that lives here cannot be typed as a
-// literal somewhere else by accident. Steps 7-10 (tree, outline, gutter, cards)
-// consume what step 1 does not.
-#![allow(dead_code)]
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -36,20 +27,9 @@ pub const SELECT: Color = ACCENT_HI;
 pub const IDLE: Color = DIM;
 
 // ── styles ───────────────────────────────────────────────────────────────────
-pub fn base() -> Style {
-    Style::default().bg(BG).fg(FG)
-}
-
-pub fn dim() -> Style {
-    Style::default().fg(DIM)
-}
 
 pub fn prompt() -> Style {
     Style::default().fg(PROMPT).add_modifier(Modifier::BOLD)
-}
-
-pub fn accent() -> Style {
-    Style::default().fg(ACCENT_HI).add_modifier(Modifier::BOLD)
 }
 
 /// The gutter glyph and its colour for one outline line. THE GUTTER IS NOT

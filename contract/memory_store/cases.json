@@ -1,6 +1,6 @@
 {
   "_doc": "MEMORY STORES — one answer, any store, any runtime. Every memory store bundle (`ram_store`, `sqlite_store`) in every runtime that ships it replays these scenarios and must answer each step as written. A scenario runs on a FRESH store; its steps run in order. A step sends `send` to the store AS `as` (an agent id, sent from that agent's own dispatch, so the store keys the rows by it) or as the operator when `as` is null. `expect` holds the keys the reply must carry, each value compared EXACTLY (a nested value is compared whole). The ids are always written out, so no reply depends on the kernel's counter. Text naming the store (`ram_store: unknown type`) differs by store, so those steps pin the reason, not the message. JSON, for the same reason as `conformance/cases.json`: every runtime reads it with what it already has.",
-  "_fixture": "Root guid `g1`. Agents `alice` and `bob` with `can_call: {mem: \"*\"}`; the store `mem` with `callable_by: {alice: \"*\", bob: \"*\"}`. The operator's key is `g1|kernel`.",
+  "_fixture": "Root guid `g1`. Agents `alice` and `bob`, each with a `can` line on the store `mem` (`{mem: {call: [\"*\"]}}`). The operator's key is `g1|kernel`.",
   "scenarios": [
     {
       "name": "rows-are-keyed-by-caller",
