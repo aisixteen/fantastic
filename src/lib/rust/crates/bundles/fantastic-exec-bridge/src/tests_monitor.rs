@@ -498,7 +498,7 @@ async fn the_end_is_delivered_when_nothing_waits_any_more() {
     .await;
     let mid = r["monitor_id"].as_i64().unwrap_or_else(|| panic!("{r}"));
     let owner = AgentId::from(rn.as_str());
-    crate::monitor::feed_line(&owner, TaskId(jid), "INFO step 0");
+    fantastic_exec::monitor::feed_line(&owner, TaskId(jid), "INFO step 0");
     until(|| ear.texts().len() == 1, 5.0, "the first delivery").await;
     assert!(ear.texts()[0].contains("INFO step 0"), "{:?}", ear.texts());
     let _ = call(&k, &rn, json!({"type": "stop"})).await;
@@ -538,11 +538,11 @@ async fn a_monitor_is_refused_once_its_jobs_end_went_out() {
     let jid = printer(&k, &tmp, 0, 0.0, "", 30.0).await;
     let key = (AgentId::from(rn.as_str()), TaskId(jid));
     // the pump's own mark, made while the process is still alive (not reaped yet)
-    crate::jobs::jobs()
+    fantastic_exec::jobs::jobs()
         .get_mut(&key)
         .expect("the job row")
         .monitors_closed = true;
-    assert!(crate::jobs::alive(&crate::jobs::jobs()[&key]));
+    assert!(fantastic_exec::jobs::alive(&fantastic_exec::jobs::jobs()[&key]));
     let r = call(
         &k,
         &rn,
@@ -567,7 +567,7 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     let (rn, en) = ids(&tmp);
     let mut inbox = k.ensure_inbox(&AgentId::from(rn.as_str()));
     // Parallel tests may write into the sink too: every read is scoped to THIS runner.
-    *crate::monitor::LOG_SINK.lock().unwrap() = Some(Vec::new());
+    *fantastic_exec::monitor::LOG_SINK.lock().unwrap() = Some(Vec::new());
     let r = call(
         &k,
         "kernel_state",
@@ -633,7 +633,7 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
         ],
     );
     // ... and the warning line
-    let lines: Vec<String> = crate::monitor::LOG_SINK
+    let lines: Vec<String> = fantastic_exec::monitor::LOG_SINK
         .lock()
         .unwrap()
         .take()

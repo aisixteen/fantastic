@@ -88,22 +88,22 @@ pub struct Job {
 /// call, so the runner needs no line on its caller), how many of the last
 /// lines the message carries, and the kernel it goes out on.
 pub struct ExitMail {
-    pub(crate) asker: fantastic_kernel::Asker,
-    pub(crate) starter: AgentId,
-    pub(crate) tail: u64,
-    pub(crate) kernel: Arc<Kernel>,
+    pub asker: fantastic_kernel::Asker,
+    pub starter: AgentId,
+    pub tail: u64,
+    pub kernel: Arc<Kernel>,
 }
 
 /// The `run` call waiting for its job's end: the execution that settles then, how
 /// many of the last lines its reply carries, and the kernel it settles on.
 pub struct RunEnd {
-    pub(crate) pid: TaskId,
-    pub(crate) tail: u64,
-    pub(crate) kernel: Arc<Kernel>,
+    pub pid: TaskId,
+    pub tail: u64,
+    pub kernel: Arc<Kernel>,
 }
 
 /// `run`'s reply: the job's last `tail` lines, its status and its exit code.
-pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
+pub fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
     let jid = crate::JobRef::of(job_id.get());
     let (status, exit_code) = {
         let g = jobs();
@@ -112,7 +112,7 @@ pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value 
             None => ("ended".to_string(), None),
         }
     };
-    let mut reply = crate::tail::tail_reply(owner, &jid, tail, crate::verbs::Stream::Both);
+    let mut reply = crate::tail::tail_reply(owner, &jid, tail, crate::Stream::Both);
     fantastic_kernel::refusal::with(&mut reply, "status", json!(status));
     fantastic_kernel::refusal::with(&mut reply, "exit_code", json!(exit_code));
     reply
@@ -120,7 +120,7 @@ pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value 
 
 /// THE JOB ENDED: a `run` waiting for it settles now with its output, as a message
 /// to its caller (the kernel delivers it). No lock is held while it settles.
-pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
+pub fn settle_run(owner: &AgentId, job_id: TaskId) {
     // a `start`'s caller is told too
     mail_exit(owner, job_id);
     let waiting = jobs()
@@ -140,7 +140,7 @@ pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
 /// that caller's own call, whose text is `res/exit_message.txt` over what a `run` settles
 /// with (`{job_id, status, exit_code, lines}`, the last `tail` lines). A caller with no
 /// `send` verb gets none (the refusal is logged); an operator has no inbox and gets none.
-pub(crate) fn mail_exit(owner: &AgentId, job_id: TaskId) {
+pub fn mail_exit(owner: &AgentId, job_id: TaskId) {
     let waiting = jobs()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.exit_mail.take());
@@ -149,7 +149,7 @@ pub(crate) fn mail_exit(owner: &AgentId, job_id: TaskId) {
 }
 
 /// Send the exit message of a job already ended.
-pub(crate) fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
+pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
     let reply = run_reply_of(owner, job_id, mail.tail);
     let text = EXIT_MESSAGE
         .replace("{job_id}", &job_id.get().to_string())
@@ -382,13 +382,13 @@ pub struct Ready {
 /// `start`'s end of the hand-off: the id, given once the row is filed. Dropped
 /// before [`Filed::go`] (the `start` dispatch died), the pump kills its child and
 /// ends — finalising the row when [`Filed::filed`] named it.
-pub(crate) struct Filed {
+pub struct Filed {
     tx: tokio::sync::oneshot::Sender<TaskId>,
     id: Arc<OnceLock<TaskId>>,
 }
 
 /// The hand-off between `start` and the pump of `owner`'s next job.
-pub(crate) fn hand_off(owner: &AgentId) -> (Filed, Ready) {
+pub fn hand_off(owner: &AgentId) -> (Filed, Ready) {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let id = Arc::new(OnceLock::new());
     (
@@ -407,12 +407,12 @@ pub(crate) fn hand_off(owner: &AgentId) -> (Filed, Ready) {
 
 impl Filed {
     /// The row `job_id` exists: the pump's end guard covers it from here.
-    pub(crate) fn filed(&self, job_id: TaskId) {
+    pub fn filed(&self, job_id: TaskId) {
         let _ = self.id.set(job_id);
     }
 
     /// The pump may run now: it looks for the row [`Filed::filed`] named.
-    pub(crate) fn go(self) {
+    pub fn go(self) {
         if let Some(&id) = self.id.get() {
             let _ = self.tx.send(id);
         }
@@ -425,7 +425,7 @@ impl Ready {
     /// dispatch itself died. Nobody may then hold the process's id, so it is killed
     /// here rather than left running unowned (a child is spawned with
     /// `kill_on_drop(false)`); a row already filed is finalised by this guard's drop.
-    pub(crate) async fn id(&mut self, child: &crate::sys::Child) -> Option<TaskId> {
+    pub async fn id(&mut self, child: &crate::sys::Child) -> Option<TaskId> {
         let id = if let Some(rx) = self.rx.take() {
             rx.await.ok()
         } else {
@@ -440,7 +440,7 @@ impl Ready {
     }
 
     /// The pump reached the end and wrote the REAL outcome itself.
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -592,8 +592,8 @@ pub fn teardown(j: &mut Job) {
 
 /// TEST ONLY: what a job printed on `stream`, from its line ring — one line per
 /// entry, each with its newline (the ring keeps lines, not raw text).
-#[cfg(test)]
-pub(crate) fn printed(owner: &AgentId, done: &Value, stream: &str) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn printed(owner: &AgentId, done: &Value, stream: &str) -> String {
     let jid = TaskId(done["job_id"].as_i64().expect("job_done names its job"));
     jobs()
         .get(&(owner.clone(), jid))

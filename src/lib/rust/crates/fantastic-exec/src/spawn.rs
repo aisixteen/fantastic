@@ -82,7 +82,7 @@ pub struct Spawned {
 }
 
 /// Spawn `argv` AS GIVEN (already gated by the caller's regex allowlist on the
-/// shell-joined line — [`crate::command_permitted`] is the ONLY path here, which is
+/// shell-joined line — the bridge's `command_permitted` is the ONLY path here, which is
 /// what makes the allowlist unbypassable) with a control socket on an inherited fd.
 ///
 /// Mirror of python `proc.spawn_argv`: the child gets EXACTLY `env` (the caller
@@ -105,7 +105,7 @@ pub fn spawn_job(
 /// stdout and stderr), leading a new session with that tty as its controlling
 /// terminal. Same gate, same env rule, same control fd as [`spawn_job`] — a
 /// terminal is a job, not a second spawner. Returns the MASTER end beside it.
-pub(crate) fn spawn_pty(
+pub fn spawn_pty(
     argv: &[String],
     self_id: &str,
     env: &Map<String, Value>,

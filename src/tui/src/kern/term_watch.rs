@@ -54,9 +54,9 @@ pub fn foreground_child(procs: &[Proc], shell: u32) -> Option<&Proc> {
 
 /// Every live login-shell PTY job: (its exec agent, the shell's pid).
 fn shells() -> Vec<(AgentId, u32)> {
-    fantastic_exec_bridge::jobs::jobs()
+    fantastic_exec::jobs::jobs()
         .values()
-        .filter(|j| j.pty.is_some() && fantastic_exec_bridge::jobs::alive(j) && j.args == ["-l"])
+        .filter(|j| j.pty.is_some() && fantastic_exec::jobs::alive(j) && j.args == ["-l"])
         .map(|j| (j.owner.clone(), j.pid))
         .collect()
 }

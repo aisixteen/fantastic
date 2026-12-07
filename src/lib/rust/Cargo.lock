@@ -1028,15 +1028,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fantastic-exec-bridge"
+name = "fantastic-exec"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "encoding_rs",
  "fancy-regex",
  "fantastic-bundle",
- "fantastic-core",
- "fantastic-credential-store",
  "fantastic-file",
  "fantastic-io-bridge",
  "fantastic-kernel",
@@ -1046,10 +1043,29 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fantastic-exec-bridge"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fancy-regex",
+ "fantastic-bundle",
+ "fantastic-core",
+ "fantastic-credential-store",
+ "fantastic-exec",
+ "fantastic-file",
+ "fantastic-io-bridge",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "which",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1223,7 +1239,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
- "fantastic-exec-bridge",
+ "fantastic-exec",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",

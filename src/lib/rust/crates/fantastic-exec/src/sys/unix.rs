@@ -16,7 +16,7 @@ use tokio::io::unix::AsyncFd;
 
 /// One end of the control socket pair, before it is handed to tokio (the
 /// relay's) or to a job (the child's).
-pub(crate) type CtrlEnd = std::os::unix::net::UnixStream;
+pub type CtrlEnd = std::os::unix::net::UnixStream;
 /// The relay's end of the control socket.
 pub type CtrlStream = tokio::net::UnixStream;
 /// The read half of a [`CtrlStream`].
@@ -40,7 +40,7 @@ pub type Child = tokio::process::Child;
 /// holds the socket open — so the connector's EOF self-reap (`_o._exit(0)`) would never
 /// fire and parked tools would outlive the kernel. [`child_setup`] then clears the flag
 /// on exactly the one fd the child is meant to keep.
-pub(crate) fn ctrl_pair() -> std::io::Result<(CtrlEnd, CtrlEnd)> {
+pub fn ctrl_pair() -> std::io::Result<(CtrlEnd, CtrlEnd)> {
     CtrlEnd::pair()
 }
 
@@ -51,12 +51,12 @@ pub(crate) fn ctrl_pair() -> std::io::Result<(CtrlEnd, CtrlEnd)> {
 /// 3-6 are std's. Clobbering the exec-error pipe turns a failed spawn into a silent
 /// hang. Whatever number the OS handed us is already ours and can never be 0/1/2 —
 /// and [`child_setup`] keeps it at that same number across exec.
-pub(crate) fn ctrl_number(end: &CtrlEnd) -> u64 {
+pub fn ctrl_number(end: &CtrlEnd) -> u64 {
     end.as_raw_fd() as u64
 }
 
 /// The relay's end, made async (non-blocking, registered with tokio).
-pub(crate) fn ctrl_stream(end: CtrlEnd) -> std::io::Result<CtrlStream> {
+pub fn ctrl_stream(end: CtrlEnd) -> std::io::Result<CtrlStream> {
     end.set_nonblocking(true)?;
     CtrlStream::from_std(end)
 }
@@ -65,38 +65,38 @@ pub(crate) fn ctrl_stream(end: CtrlEnd) -> std::io::Result<CtrlStream> {
 
 /// The variables the OS needs in every process it starts, passed down whatever
 /// the record's `inherit_env` says: none on unix.
-pub(crate) const OS_ENV: &[&str] = &[];
+pub const OS_ENV: &[&str] = &[];
 
 // ── the child's own shell (python `SHELL_VAR` / `LOGIN_ARGS`) ─────────
 
 /// The child env var that names its shell: the login shell the account runs.
-pub(crate) const SHELL_VAR: &str = "SHELL";
+pub const SHELL_VAR: &str = "SHELL";
 
 /// What makes that shell a LOGIN shell — the tail `shell: "login"` permits.
-pub(crate) const LOGIN_ARGS: &[&str] = &["-l"];
+pub const LOGIN_ARGS: &[&str] = &["-l"];
 
 // ── the PATH grammar (python `proc.resolve`) ────────────────────────
 
 /// The separator between `PATH` entries (`os.pathsep`).
-pub(crate) const PATH_LIST_SEP: char = ':';
+pub const PATH_LIST_SEP: char = ':';
 
 /// A command naming a file — exec'd as written, never searched: one with a `/`.
-pub(crate) fn names_a_file(command: &str) -> bool {
+pub fn names_a_file(command: &str) -> bool {
     command.contains('/')
 }
 
 /// The file names a bare command may be found under in a `PATH` dir: itself.
-pub(crate) fn exe_names(command: &str) -> Vec<String> {
+pub fn exe_names(command: &str) -> Vec<String> {
     vec![command.to_string()]
 }
 
 /// The error a PATH search that found nothing answers (`ENOENT`).
-pub(crate) fn not_found() -> std::io::Error {
+pub fn not_found() -> std::io::Error {
     std::io::Error::from_raw_os_error(libc::ENOENT)
 }
 
 /// Whether `full` is a regular file this process may execute (`access(X_OK)`).
-pub(crate) fn is_executable(full: &Path) -> bool {
+pub fn is_executable(full: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(full.as_os_str().as_bytes()) else {
         return false;
     };
@@ -111,7 +111,7 @@ pub(crate) fn is_executable(full: &Path) -> bool {
 /// number, leading a new session. A pipe job's stdout/stderr are piped (stdin is
 /// the kernel's, as python's `create_subprocess_exec` leaves it); a PTY job's
 /// three are the slave, its controlling terminal.
-pub(crate) fn spawn(
+pub fn spawn(
     program: &Path,
     arg0: &str,
     args: &[String],
@@ -206,7 +206,7 @@ fn all_pids() -> Vec<i32> {
 
 /// SIGKILL every member of `leader`'s session, then the leader. Returns whether
 /// the leader was signalled.
-pub(crate) fn kill_session(leader: i32) -> bool {
+pub fn kill_session(leader: i32) -> bool {
     for pid in all_pids() {
         // SAFETY: `getsid`/`kill` on a plain pid; a vanished one returns -1.
         if pid != leader && unsafe { libc::getsid(pid) } == leader {
@@ -220,23 +220,23 @@ pub(crate) fn kill_session(leader: i32) -> bool {
 /// Interrupt a job: SIGINT to its own process (python
 /// `proc.send_signal(SIGINT)`) — a PTY job's too; its terminal is not involved.
 /// Returns whether it was delivered.
-pub(crate) fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
+pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGINT).is_ok()
 }
 
 /// python's `Process.returncode`: the exit status, or `-N` when a signal killed it.
-pub(crate) fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
+pub fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
     s.code().or_else(|| s.signal().map(|n| -n))
 }
 
 /// The exit code a job [`kill_session`] killed reports: `-SIGKILL`.
-pub(crate) const KILLED_EXIT_CODE: i32 = -libc::SIGKILL;
+pub const KILLED_EXIT_CODE: i32 = -libc::SIGKILL;
 
 /// Whether a failed [`spawn`] failed on its working directory rather than its
 /// program. `chdir` and `execve` both answer `ENOENT`, so the cwd is blamed only
 /// when it is in fact missing (CPython's `noexec:chdir` names it).
-pub(crate) fn cwd_failed(e: &std::io::Error, cwd: &str) -> bool {
+pub fn cwd_failed(e: &std::io::Error, cwd: &str) -> bool {
     e.kind() == std::io::ErrorKind::NotFound && !Path::new(cwd).is_dir()
 }
 
@@ -244,14 +244,14 @@ pub(crate) fn cwd_failed(e: &std::io::Error, cwd: &str) -> bool {
 
 /// The kernel's end of a job's terminal: the PTY master, non-blocking and
 /// close-on-exec, registered with tokio.
-pub(crate) struct PtyMaster(AsyncFd<OwnedFd>);
+pub struct PtyMaster(AsyncFd<OwnedFd>);
 
 /// The job's end of a terminal: the PTY slave, which [`spawn`] makes the job's
 /// stdin, stdout, stderr and controlling terminal.
-pub(crate) struct PtySlave(OwnedFd);
+pub struct PtySlave(OwnedFd);
 
 /// A fresh pseudo-terminal sized `cols`×`rows`.
-pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(PtyMaster, PtySlave)> {
+pub fn open_pty(cols: u16, rows: u16) -> std::io::Result<(PtyMaster, PtySlave)> {
     let mut master: libc::c_int = -1;
     let mut slave: libc::c_int = -1;
     let mut ws = libc::winsize {
@@ -299,7 +299,7 @@ pub(crate) fn open_pty(cols: u16, rows: u16) -> std::io::Result<(PtyMaster, PtyS
 impl PtyMaster {
     /// One read of what the program wrote. `Ok(0)` — or an error: EIO once the
     /// child closed the slave — is the end of the terminal.
-    pub(crate) async fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+    pub async fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
             let mut guard = self.0.readable().await?;
             match guard.try_io(|inner| read_fd(inner.get_ref(), buf)) {
@@ -310,7 +310,7 @@ impl PtyMaster {
     }
 
     /// One write of `data` as typed input; may write short (a full tty buffer).
-    pub(crate) async fn write(&self, data: &[u8]) -> std::io::Result<usize> {
+    pub async fn write(&self, data: &[u8]) -> std::io::Result<usize> {
         loop {
             let mut guard = self.0.writable().await?;
             match guard.try_io(|inner| write_fd(inner.get_ref(), data)) {
@@ -321,7 +321,7 @@ impl PtyMaster {
     }
 
     /// Set the window size (the tty sends SIGWINCH to the program).
-    pub(crate) fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {
+    pub fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {
         let ws = libc::winsize {
             ws_row: rows,
             ws_col: cols,
@@ -371,7 +371,7 @@ fn write_fd(fd: &OwnedFd, data: &[u8]) -> std::io::Result<usize> {
 }
 
 /// python `tempfile.mkdtemp(prefix=…)` — a 0700 dir in the system temp dir.
-pub(crate) fn mkdtemp(prefix: &str) -> std::io::Result<PathBuf> {
+pub fn mkdtemp(prefix: &str) -> std::io::Result<PathBuf> {
     let template = std::env::temp_dir().join(format!("{prefix}XXXXXXXX"));
     let mut bytes = template.to_string_lossy().into_owned().into_bytes();
     bytes.push(0);
@@ -387,8 +387,8 @@ pub(crate) fn mkdtemp(prefix: &str) -> std::io::Result<PathBuf> {
 // ── test fixtures (python's tests use the same shell scripts) ───────
 
 /// TEST ONLY: the members of `leader`'s job other than the leader — its SESSION.
-#[cfg(test)]
-pub(crate) fn job_members(leader: u32) -> Vec<u32> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn job_members(leader: u32) -> Vec<u32> {
     let leader = leader as i32;
     all_pids()
         .into_iter()
@@ -399,15 +399,15 @@ pub(crate) fn job_members(leader: u32) -> Vec<u32> {
 }
 
 /// TEST ONLY: an executable script `dir/<stem>` that prints `text` and exits 0.
-#[cfg(test)]
-pub(crate) fn echo_script(dir: &Path, stem: &str, text: &str) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn echo_script(dir: &Path, stem: &str, text: &str) -> PathBuf {
     script(dir, stem, &format!("#!/bin/sh\necho {text}\n"))
 }
 
 /// TEST ONLY: an executable stand-in for a login shell, `dir/<stem>`: it prints
 /// `SHELL_UP <its args>`, then reads one typed line and prints `GOT <line>`.
-#[cfg(test)]
-pub(crate) fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
     script(
         dir,
         stem,
@@ -416,7 +416,7 @@ pub(crate) fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
 }
 
 /// `dir/<stem>` holding `body`, mode 0755.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn script(dir: &Path, stem: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join(stem);
@@ -429,8 +429,8 @@ fn script(dir: &Path, stem: &str, body: &str) -> PathBuf {
 /// TEST ONLY: a PIPE job that launches two background processes of its own and
 /// then waits — `(command, args, env)`; the line's `sleep &` and `nohup` must
 /// both die with the job.
-#[cfg(test)]
-pub(crate) fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
     (
         "/bin/sh".to_string(),
         vec![
@@ -444,8 +444,8 @@ pub(crate) fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
 /// TEST ONLY: an interactive shell for a PTY job, and what to type into it to
 /// launch two background jobs (each in its OWN process group) and then wait —
 /// `(command, args, env, typed)`.
-#[cfg(test)]
-pub(crate) fn interactive_shell() -> (String, Vec<String>, serde_json::Value, String) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn interactive_shell() -> (String, Vec<String>, serde_json::Value, String) {
     (
         "/bin/sh".to_string(),
         vec!["-i".to_string()],
@@ -455,13 +455,13 @@ pub(crate) fn interactive_shell() -> (String, Vec<String>, serde_json::Value, St
 }
 
 /// TEST ONLY: what an interactive program takes as Enter — the tty's newline.
-#[cfg(test)]
-pub(crate) const ENTER: &str = "\n";
+#[cfg(any(test, feature = "test-support"))]
+pub const ENTER: &str = "\n";
 
 /// TEST ONLY: a pipe-job `(command, args)` that prints its environment's
 /// `FT_SECRET_RS` and `FT_OPEN_RS` (`none` when unset) as `secret/open`.
-#[cfg(test)]
-pub(crate) fn print_env_job() -> (String, Vec<String>) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn print_env_job() -> (String, Vec<String>) {
     (
         "/bin/sh".to_string(),
         vec![
@@ -473,5 +473,5 @@ pub(crate) fn print_env_job() -> (String, Vec<String>) {
 
 /// TEST ONLY: the errno a spawn into a missing `cwd` fails with — chdir's
 /// `ENOENT`.
-#[cfg(test)]
-pub(crate) const MISSING_CWD_ERRNO: i32 = libc::ENOENT;
+#[cfg(any(test, feature = "test-support"))]
+pub const MISSING_CWD_ERRNO: i32 = libc::ENOENT;

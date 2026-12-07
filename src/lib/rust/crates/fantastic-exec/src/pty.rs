@@ -20,8 +20,7 @@ use serde_json::{json, Value};
 
 use crate::jobs;
 use crate::sys;
-use crate::verbs;
-use crate::JobRef;
+use crate::{JobRef, Mime};
 
 /// The scrollback ring a re-attaching client replays (python `PTY_RING`).
 pub const PTY_RING: usize = 256 * 1024;
@@ -59,7 +58,7 @@ struct PtyInner {
 
 impl Pty {
     /// Wrap a fresh master at the size it was opened with.
-    pub(crate) fn new(master: sys::PtyMaster, cols: u16, rows: u16) -> Arc<Self> {
+    pub fn new(master: sys::PtyMaster, cols: u16, rows: u16) -> Arc<Self> {
         Arc::new(Self {
             master,
             st: Mutex::new(PtyInner {
@@ -84,7 +83,7 @@ impl Pty {
     }
 
     /// The ring's text NOW — what `tail`/`grep` read on a PTY job.
-    pub(crate) fn ring_text(&self) -> String {
+    pub fn ring_text(&self) -> String {
         self.lock().ring.iter().map(String::as_str).collect()
     }
 
@@ -96,7 +95,7 @@ impl Pty {
 
     /// The master end — what [`crate::jobs::interrupt`] types a Ctrl-C into where
     /// the OS interrupts a terminal job through its console.
-    pub(crate) fn master(&self) -> &sys::PtyMaster {
+    pub fn master(&self) -> &sys::PtyMaster {
         &self.master
     }
 }
@@ -243,19 +242,25 @@ fn pty_job(verb: &str, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value>
 /// VERBATIM (a trailing Enter rides `bytes`, which is never trimmed, where a
 /// scalar like `data` is read as text); `raw` is the binary body when `bytes` rode the binary
 /// channel.
-pub async fn write_reply(owner: &AgentId, a: &verbs::Write, raw: Option<&[u8]>) -> Value {
-    let pty = match pty_job("write", owner, &JobRef::of(a.job_id)) {
+pub async fn write_reply(
+    owner: &AgentId,
+    job_id: i64,
+    data: Option<&str>,
+    bytes: Option<&str>,
+    raw: Option<&[u8]>,
+) -> Value {
+    let pty = match pty_job("write", owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
-    if a.data.is_some() == (raw.is_some() || a.bytes.is_some()) {
+    if data.is_some() == (raw.is_some() || bytes.is_some()) {
         return bad(
             "write",
             "data",
             "exactly one of data (a string) or bytes (verbatim)",
         );
     }
-    let buf: Vec<u8> = match (raw, &a.bytes, &a.data) {
+    let buf: Vec<u8> = match (raw, bytes, data) {
         (Some(r), _, _) => r.to_vec(),
         (None, Some(b), _) => b.as_bytes().to_vec(),
         (None, None, Some(d)) => d.as_bytes().to_vec(),
@@ -269,12 +274,11 @@ pub async fn write_reply(owner: &AgentId, a: &verbs::Write, raw: Option<&[u8]>) 
 }
 
 /// `resize {job_id, cols, rows}`.
-pub fn resize_reply(owner: &AgentId, a: &verbs::Resize) -> Value {
-    let pty = match pty_job("resize", owner, &JobRef::of(a.job_id)) {
+pub fn resize_reply(owner: &AgentId, job_id: i64, cols: u16, rows: u16) -> Value {
+    let pty = match pty_job("resize", owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
-    let (cols, rows) = (a.cols, a.rows);
     {
         let mut g = pty.lock();
         g.cols = cols;
@@ -287,12 +291,11 @@ pub fn resize_reply(owner: &AgentId, a: &verbs::Resize) -> Value {
 }
 
 /// `ack {job_id, chars}` — flow control.
-pub fn ack_reply(owner: &AgentId, a: &verbs::Ack) -> Value {
-    let pty = match pty_job("ack", owner, &JobRef::of(a.job_id)) {
+pub fn ack_reply(owner: &AgentId, job_id: i64, chars: u64) -> Value {
+    let pty = match pty_job("ack", owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
-    let chars = a.chars;
     let (unacked, paused) = {
         let mut g = pty.lock();
         // the re-attach grace ends at the viewer's first ack after its replay
@@ -311,8 +314,8 @@ pub fn ack_reply(owner: &AgentId, a: &verbs::Ack) -> Value {
 }
 
 /// `output {job_id, max_bytes?}` — the ring, for a client re-attaching.
-pub fn output_reply(owner: &AgentId, a: &verbs::Output) -> Value {
-    let jid = JobRef::of(a.job_id);
+pub fn output_reply(owner: &AgentId, job_id: i64, max_bytes: Option<u64>) -> Value {
+    let jid = JobRef::of(job_id);
     let g = jobs::jobs();
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(&jid);
@@ -339,7 +342,7 @@ pub fn output_reply(owner: &AgentId, a: &verbs::Output) -> Value {
         }
         g.ring.iter().map(String::as_str).collect()
     };
-    if let Some(mb) = a.max_bytes {
+    if let Some(mb) = max_bytes {
         let mb = usize::try_from(mb).unwrap_or(usize::MAX);
         if mb < text.len() {
             // python slices the BYTES and decodes with errors="ignore": a char cut
@@ -361,16 +364,16 @@ pub fn output_reply(owner: &AgentId, a: &verbs::Output) -> Value {
 
 /// `paste_image` on the TEXT channel: there are no bytes to paste — the job is
 /// checked first, as python's handler does, then `data` refuses.
-pub fn paste_image_text(owner: &AgentId, a: &verbs::PasteImage) -> Value {
-    match pty_job("paste_image", owner, &JobRef::of(a.job_id)) {
+pub fn paste_image_text(owner: &AgentId, job_id: i64) -> Value {
+    match pty_job("paste_image", owner, &JobRef::of(job_id)) {
         Ok(_) => bad("paste_image", "data", "raw bytes"),
         Err(e) => e,
     }
 }
 
 /// `paste_image {job_id, data:bytes, mime}` — the BINARY channel: `data` IS the blob.
-pub async fn paste_image_reply(owner: &AgentId, a: &verbs::PasteImage, data: &[u8]) -> Value {
-    let pty = match pty_job("paste_image", owner, &JobRef::of(a.job_id)) {
+pub async fn paste_image_reply(owner: &AgentId, job_id: i64, mime: Mime, data: &[u8]) -> Value {
+    let pty = match pty_job("paste_image", owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -381,7 +384,7 @@ pub async fn paste_image_reply(owner: &AgentId, a: &verbs::PasteImage, data: &[u
             &format!("at most {MAX_PASTE_IMAGE} bytes"),
         );
     }
-    let ext = a.mime.ext();
+    let ext = mime.ext();
     let dir = {
         let existing = pty.lock().paste_dir.clone();
         match existing {

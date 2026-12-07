@@ -4,6 +4,7 @@
 //! its own (`declare_verbs`): MAIL is a call of one of those, checked by the same
 //! entry against the schema the program declared.
 
+use fantastic_exec::{Mime, Stream};
 use schemars::gen::SchemaGenerator;
 use schemars::schema::Schema;
 use schemars::JsonSchema;
@@ -48,60 +49,6 @@ pub struct Terminal {
     /// Height in rows.
     #[schemars(schema_with = "size")]
     pub rows: u16,
-}
-
-/// Which stream of a job's output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Stream {
-    /// Standard output.
-    Stdout,
-    /// Standard error.
-    Stderr,
-    /// Both (a PTY job has one stream).
-    Both,
-}
-
-impl Stream {
-    /// The stream's name as a job row spells it.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Stream::Stdout => "stdout",
-            Stream::Stderr => "stderr",
-            Stream::Both => "both",
-        }
-    }
-}
-
-/// The image formats a pasted image may be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-pub enum Mime {
-    /// PNG.
-    #[serde(rename = "image/png")]
-    Png,
-    /// JPEG.
-    #[serde(rename = "image/jpeg")]
-    Jpeg,
-    /// GIF.
-    #[serde(rename = "image/gif")]
-    Gif,
-    /// WebP.
-    #[serde(rename = "image/webp")]
-    Webp,
-}
-
-impl Mime {
-    /// The file extension its scratch file carries.
-    #[must_use]
-    pub fn ext(self) -> &'static str {
-        match self {
-            Mime::Png => "png",
-            Mime::Jpeg => "jpg",
-            Mime::Gif => "gif",
-            Mime::Webp => "webp",
-        }
-    }
 }
 
 /// The lines a `run`'s reply carries by default, and every `start`'s reply.

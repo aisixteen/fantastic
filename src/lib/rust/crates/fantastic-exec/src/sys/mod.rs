@@ -25,12 +25,12 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub(crate) use unix::*;
+pub use unix::*;
 #[cfg(unix)]
 pub use unix::{Child, CtrlReadHalf, CtrlStream, CtrlWriteHalf};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::*;
+pub use windows::*;
 #[cfg(windows)]
 pub use windows::{Child, CtrlReadHalf, CtrlStream, CtrlWriteHalf};

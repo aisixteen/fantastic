@@ -51,6 +51,7 @@ use fantastic_kernel::refusal::{
     UNAUTHORIZED, UNHANDLED,
 };
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
+use fantastic_exec::{child_env, jobs, monitor, no_such_job, pty, relay, spawn, sys, tail, JobRef};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -276,7 +277,7 @@ impl Handler for ExecBridgeBundle {
 
     /// The verbs the agent's running program declared (mail).
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        mail::declared(&agent.id)
+        fantastic_exec::mail::declared(&agent.id)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -354,19 +355,30 @@ impl Handler for ExecBridgeBundle {
             Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
             Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
             Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Write(a) => pty::write_reply(agent_id, &a, body_at(body.as_ref(), "bytes")).await,
-            Call::Resize(a) => pty::resize_reply(agent_id, &a),
-            Call::Ack(a) => pty::ack_reply(agent_id, &a),
-            Call::Output(a) => pty::output_reply(agent_id, &a),
+            Call::Write(a) => pty::write_reply(agent_id, a.job_id, a.data.as_deref(), a.bytes.as_deref(), body_at(body.as_ref(), "bytes")).await,
+            Call::Resize(a) => pty::resize_reply(agent_id, a.job_id, a.cols, a.rows),
+            Call::Ack(a) => pty::ack_reply(agent_id, a.job_id, a.chars),
+            Call::Output(a) => pty::output_reply(agent_id, a.job_id, a.max_bytes),
             Call::Tail(a) => tail::tail_reply(agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
-            Call::Grep(a) => tail::grep_reply(agent_id, &a),
-            Call::Monitor(a) => monitor::monitor_reply(agent_id, &a, kernel).await,
+            Call::Grep(a) => tail::grep_reply(agent_id, a.job_id, &a.pattern, a.lines, a.stream),
+            Call::Monitor(a) => monitor::monitor_reply(
+                agent_id,
+                &monitor::MonitorArgs {
+                    job_id: a.job_id,
+                    notify: a.notify,
+                    pattern: a.pattern,
+                    every: a.every,
+                    tail: a.tail,
+                    label: a.label,
+                },
+                kernel,
+            ).await,
             Call::Monitors(_) => monitor::monitors_reply(agent_id),
             Call::Unmonitor(a) => monitor::unmonitor_reply(agent_id, a.monitor_id, kernel).await,
             // `data` is the request body: on the text channel there is none to paste.
             Call::PasteImage(a) => match body_at(body.as_ref(), "data") {
-                Some(data) => pty::paste_image_reply(agent_id, &a, data).await,
-                None => pty::paste_image_text(agent_id, &a),
+                Some(data) => pty::paste_image_reply(agent_id, a.job_id, a.mime, data).await,
+                None => pty::paste_image_text(agent_id, a.job_id),
             },
             // The reference wire client SOURCE — a model pastes it at the top of
             // its program instead of re-deriving the socket framing (int(fd),
@@ -408,7 +420,7 @@ impl Handler for ExecBridgeBundle {
                 jobs::teardown(j);
             }
         }
-        mail::forget(agent_id);
+        fantastic_exec::mail::forget(agent_id);
         Ok(())
     }
     /// Shutdown frees what delete frees — declared, never a fallback.
@@ -485,18 +497,11 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     })
 }
 
-pub mod jobs;
-pub mod mail;
-mod monitor;
-pub mod pty;
+mod mail;
 pub mod record;
-pub mod relay;
-pub mod spawn;
-mod sys;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
-mod tail;
 pub mod verbs;
 
 #[cfg(test)]
@@ -557,40 +562,6 @@ fn no_job(agent_id: &AgentId, want: Option<&JobRef>) -> Option<Value> {
         None => Some(no_such_job(jid)),
         Some(_) => None,
     }
-}
-
-/// A job named by a caller: the kernel task id it names.
-pub(crate) struct JobRef {
-    /// The kernel task id it names.
-    pub(crate) id: TaskId,
-}
-
-impl JobRef {
-    /// The job a call named by its task id.
-    pub(crate) fn of(id: i64) -> Self {
-        Self { id: TaskId(id) }
-    }
-
-    /// This agent's row for the named job, when there is one. A job of ANOTHER
-    /// agent is not found, exactly like a job that never existed.
-    pub(crate) fn find<'a>(
-        &self,
-        g: &'a indexmap::IndexMap<jobs::JobKey, jobs::Job>,
-        owner: &AgentId,
-    ) -> Option<&'a jobs::Job> {
-        g.get(&(owner.clone(), self.id))
-    }
-}
-
-/// The `not_found` refusal naming `jid` as it was sent (python
-/// `refusal(NOT_FOUND, f"exec_bridge: no job {jid!r}", job_id=jid)`).
-pub(crate) fn no_such_job(jid: &JobRef) -> Value {
-    let mut v = refusal(
-        NOT_FOUND,
-        format!("exec_bridge: no job {}", jid.id.0),
-    );
-    with(&mut v, "job_id", json!(jid.id.0));
-    v
 }
 
 fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
@@ -757,16 +728,16 @@ async fn start_job(
     };
 
     let spawned = match dims {
-        None => crate::spawn::spawn_job(&argv, agent_id.as_str(), &env, &cwd).map(|s| (s, None)),
+        None => spawn::spawn_job(&argv, agent_id.as_str(), &env, &cwd).map(|s| (s, None)),
         Some((cols, rows)) => {
             env.insert("TERM".to_string(), json!("xterm-256color"));
-            crate::spawn::spawn_pty(&argv, agent_id.as_str(), &env, &cwd, cols, rows)
+            spawn::spawn_pty(&argv, agent_id.as_str(), &env, &cwd, cols, rows)
                 .map(|(s, master)| (s, Some(pty::Pty::new(master, cols, rows))))
         }
     };
     let (spawned, pty_state) = match spawned {
         Ok(s) => s,
-        Err(e) if e.get_ref().is_some_and(|r| r.is::<crate::spawn::NoPath>()) => {
+        Err(e) if e.get_ref().is_some_and(|r| r.is::<spawn::NoPath>()) => {
             let mut v = refusal_hint(
                 MISSING_ARG,
                 format!(
@@ -803,7 +774,7 @@ async fn start_job(
             ));
         }
     };
-    let crate::spawn::Spawned { child, ctrl } = spawned;
+    let spawn::Spawned { child, ctrl } = spawned;
     let Some(pid) = child.id() else {
         return Err(refusal(
             TRANSPORT_ERROR,
@@ -853,7 +824,7 @@ async fn start_job(
     let ctrl_task = kernel.spawn_task(
         agent_id,
         "relay",
-        crate::relay::serve(
+        relay::serve(
             rd,
             wr,
             agent_id.clone(),
@@ -861,6 +832,7 @@ async fn start_job(
             Arc::clone(kernel),
             Arc::clone(&stop),
             None,
+            mail::is_mail,
         ),
     );
     jobs::jobs().insert(
@@ -903,52 +875,6 @@ async fn start_job(
         .await;
     filed.go();
     Ok((job_id, pty_state.is_some()))
-}
-
-/// The child's WHOLE environment, from the record (python `_child_env`): the
-/// kernel env vars named in `inherit_env` (nothing by default; `["*"]` = every one —
-/// the operator's wildcard), then the operator's `env` extras. Nothing else leaks
-/// in — the kernel's `.env` keys reach a child only when the operator names them.
-/// The child's whole environment from a record: `inherit_env` names (`["*"]` =
-/// all), then the record's `env` — shared with py_agent.
-pub fn child_env(meta: &Map<String, Value>) -> Map<String, Value> {
-    let names: Vec<String> = meta
-        .get("inherit_env")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut env = Map::new();
-    if names.iter().any(|n| n == "*") {
-        for (k, v) in std::env::vars() {
-            env.insert(k, json!(v));
-        }
-    } else {
-        for n in &names {
-            if let Ok(v) = std::env::var(n) {
-                env.insert(n.clone(), json!(v));
-            }
-        }
-    }
-    // What the OS itself needs in every process (`sys::OS_ENV`: nothing on unix,
-    // `SYSTEMROOT` on Windows) comes down from the kernel's env even when
-    // `inherit_env` leaves it out; the record's `env` still has the last word.
-    for n in sys::OS_ENV {
-        if !env.contains_key(*n) {
-            if let Ok(v) = std::env::var(n) {
-                env.insert((*n).to_string(), json!(v));
-            }
-        }
-    }
-    if let Some(extra) = meta.get("env").and_then(Value::as_object) {
-        for (k, v) in extra {
-            env.insert(k.clone(), v.clone());
-        }
-    }
-    env
 }
 
 /// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A
@@ -1102,13 +1028,4 @@ fn now_secs() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
-}
-
-/// python `secrets.token_hex(4)` — 4 bytes of OS CSPRNG as 8 hex characters. It
-/// names a pasted image's scratch file; a JOB's id is its kernel task id, never
-/// this. A failure is FATAL — there is no second source.
-pub(crate) fn rand_hex8() -> String {
-    let mut buf = [0u8; 4];
-    fantastic_kernel::lifecycle::fill_random(&mut buf);
-    buf.iter().map(|b| format!("{b:02x}")).collect()
 }

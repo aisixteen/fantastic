@@ -6,8 +6,7 @@
 //! Python `exec_bridge.tools._tail` / `_grep`.
 
 use crate::jobs::{self, Job};
-use crate::verbs::{self, Stream};
-use crate::JobRef;
+use crate::{JobRef, Stream};
 use fancy_regex::Regex;
 use fantastic_bundle::{py_repr, py_splitlines};
 use fantastic_kernel::refusal::bad;
@@ -90,15 +89,15 @@ pub fn tail_reply(owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> 
 
 /// `grep {job_id, match, lines?, stream?}` — the lines printed so far matching a
 /// regex (the last `lines` of them).
-pub fn grep_reply(owner: &AgentId, a: &verbs::Grep) -> Value {
-    let jid = JobRef::of(a.job_id);
-    let pat = a.pattern.clone();
+pub fn grep_reply(owner: &AgentId, job_id: i64, pattern: &str, lines: u64, stream: Stream) -> Value {
+    let jid = JobRef::of(job_id);
+    let pat = pattern.to_string();
     let rx = match Regex::new(&pat) {
         Ok(r) => r,
         Err(e) => return bad("grep", "match", &format!("a valid regex ({e})")),
     };
-    let n = a.lines as usize;
-    let stream = a.stream.as_str();
+    let n = lines as usize;
+    let stream = stream.as_str();
     let g = jobs::jobs();
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(&jid);

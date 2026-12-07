@@ -38,7 +38,6 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use crate::verbs;
 use crate::JobRef;
 
 enum Msg {
@@ -105,7 +104,7 @@ fn matches(m: &Mon, line: &str) -> bool {
 }
 
 /// One output line of the job: queued for every monitor whose `match` it meets.
-pub(crate) fn feed_line(owner: &AgentId, job_id: TaskId, line: &str) {
+pub fn feed_line(owner: &AgentId, job_id: TaskId, line: &str) {
     for m in monitors().values() {
         if &m.owner == owner && m.job_id == job_id && m.error.is_none() && matches(m, line) {
             let _ = m.tx.send(Msg::Line(line.to_string()));
@@ -114,7 +113,7 @@ pub(crate) fn feed_line(owner: &AgentId, job_id: TaskId, line: &str) {
 }
 
 /// A PTY chunk: split into lines (a partial line waits for its end).
-pub(crate) fn feed_text(owner: &AgentId, job_id: TaskId, text: &str) {
+pub fn feed_text(owner: &AgentId, job_id: TaskId, text: &str) {
     for m in monitors().values_mut() {
         if &m.owner != owner || m.job_id != job_id || m.error.is_some() {
             continue;
@@ -133,7 +132,7 @@ pub(crate) fn feed_text(owner: &AgentId, job_id: TaskId, text: &str) {
 
 /// The job is gone: marked so (`monitor` refuses it from here on), then each of its
 /// monitors delivers what waits, then ends.
-pub(crate) fn job_ended(owner: &AgentId, job_id: TaskId) {
+pub fn job_ended(owner: &AgentId, job_id: TaskId) {
     if let Some(j) = crate::jobs::jobs().get_mut(&(owner.clone(), job_id)) {
         j.monitors_closed = true;
     }
@@ -364,7 +363,7 @@ async fn refused(
 }
 
 /// Lines a test reads back instead of stderr — `None` sends them to stderr.
-pub(crate) static LOG_SINK: Mutex<Option<Vec<String>>> = Mutex::new(None);
+pub static LOG_SINK: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// One python `logging.lastResort` line (no handler is configured anywhere, so a
 /// `logger.warning` prints the BARE message to stderr).
@@ -378,10 +377,27 @@ fn log_line(msg: String) {
     }
 }
 
-/// `monitor {job_id, notify, match?, every?, tail?, label?}` — python `_monitor_verb`.
-pub(crate) async fn monitor_reply(
+/// What a `monitor` call names: the job to watch, who to tell, the `match` regex
+/// (every line when absent), the throttle, the lines one delivery carries and a label.
+pub struct MonitorArgs {
+    /// The job whose output is watched.
+    pub job_id: i64,
+    /// The agent each delivery is sent to.
+    pub notify: String,
+    /// The regex a line must match (searched), or every line.
+    pub pattern: Option<String>,
+    /// Seconds between deliveries, as the caller wrote the number.
+    pub every: Option<serde_json::Number>,
+    /// The newest N lines one delivery carries.
+    pub tail: u64,
+    /// A name shown in each delivery's head.
+    pub label: Option<String>,
+}
+
+/// `monitor {job_id, notify, match?, every?, tail?, label?}`.
+pub async fn monitor_reply(
     owner: &AgentId,
-    a: &verbs::Monitor,
+    a: &MonitorArgs,
     kernel: &Arc<Kernel>,
 ) -> Value {
     let jid = JobRef::of(a.job_id);
@@ -474,7 +490,7 @@ pub(crate) async fn monitor_reply(
 }
 
 /// `monitors` — this agent's monitors, a dead one with its `error`.
-pub(crate) fn monitors_reply(owner: &AgentId) -> Value {
+pub fn monitors_reply(owner: &AgentId) -> Value {
     let list: Vec<Value> = monitors()
         .iter()
         .filter(|(_, m)| &m.owner == owner)
@@ -498,7 +514,7 @@ pub(crate) fn monitors_reply(owner: &AgentId) -> Value {
 }
 
 /// `unmonitor {monitor_id}` — end one of this agent's monitors.
-pub(crate) async fn unmonitor_reply(
+pub async fn unmonitor_reply(
     owner: &AgentId,
     mid: i64,
     kernel: &Arc<Kernel>,

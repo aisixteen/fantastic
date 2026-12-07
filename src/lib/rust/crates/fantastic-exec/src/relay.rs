@@ -1,8 +1,7 @@
 //! The PARENT half of the child's control socket.
 //!
-//! The child speaks [`crate::CONNECTOR_SRC`]; this serves it. Port of python's
-//! `_serve_ctrl`, op for op, so a program authored against either kernel behaves the
-//! same.
+//! The child speaks the reference wire client the exec bridge publishes (its
+//! `connector` verb); this serves it.
 //!
 //! Wire: `[4-byte BE length | kind | rest]`, both directions. Kind `T`: a JSON
 //! envelope. Kind `B`: `fantastic_io_bridge::codec`'s binary frame
@@ -56,7 +55,7 @@ fn owner_inbox() -> &'static Mutex<HashMap<AgentId, OwnerInbox>> {
 /// Register an owner inbox row with no drain task, so a test can pull the queued
 /// items itself and run them through [`drain_verdict`].
 #[cfg(test)]
-pub(crate) fn register_owner_inbox_for_test(owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
+pub fn register_owner_inbox_for_test(owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
     owner_inbox().lock().expect("OWNER_INBOX").insert(
         owner.clone(),
         OwnerInbox {
@@ -163,6 +162,11 @@ async fn push_item(
     }
 }
 
+/// The owning bundle's verdict on a queued payload: whether it is mail for the
+/// program (a call of a verb the program declared, which the agent's own entry
+/// accepts). A relay whose agent takes no mail is given one that answers `false`.
+pub type MailCheck = fn(&AgentId, &Value) -> bool;
+
 /// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain — python's
 /// `release`. The `inboxes` removal matters: a leaked row means `emit`'s
 /// auto-vivify path keeps `try_send`ing into a channel nobody drains, forever.
@@ -178,9 +182,8 @@ async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
 /// call of a verb the program declared, which the agent's own entry accepts, is
 /// mail (python `_inbox_framer`). A call no `can` line permits never reaches the
 /// fanout — the kernel refused it first.
-pub(crate) fn drain_verdict(p: &Value, owner: &AgentId) -> Option<Value> {
-    crate::mail::of(owner, p)?;
-    Some(json!({"op": "inbox", "payload": p}))
+pub fn drain_verdict(p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
+    is_mail(owner, p).then(|| json!({"op": "inbox", "payload": p}))
 }
 
 /// The program's reply frame for one send: `{op: reply, rid, data}`, its chunk (if
@@ -231,6 +234,7 @@ pub async fn serve(
     kernel: Arc<Kernel>,
     stop: Arc<tokio::sync::Notify>,
     extra: Option<Extra>,
+    is_mail: MailCheck,
 ) {
     let wr = Arc::new(tokio::sync::Mutex::new(wr));
     let mut rd = rd;
@@ -400,7 +404,7 @@ pub async fn serve(
                         if weak.upgrade().is_none() {
                             break;
                         }
-                        if let Some(f) = drain_verdict(&p.payload, &o) {
+                        if let Some(f) = drain_verdict(&p.payload, &o, is_mail) {
                             push_item(&w, f, &p).await;
                         }
                     }
@@ -458,7 +462,7 @@ pub struct Extra {
 
 /// Give up the owner's inbox — but ONLY if it still names this job. A predecessor
 /// tearing down after being superseded must not unhook its replacement.
-pub(crate) async fn release_owner_inbox(kernel: &Arc<Kernel>, owner: &AgentId, job_id: TaskId) {
+pub async fn release_owner_inbox(kernel: &Arc<Kernel>, owner: &AgentId, job_id: TaskId) {
     let mine = {
         let mut g = owner_inbox().lock().expect("OWNER_INBOX");
         match g.get(owner) {
