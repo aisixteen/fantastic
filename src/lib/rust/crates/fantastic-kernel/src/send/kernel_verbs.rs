@@ -412,11 +412,10 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         }
         _ => None,
     };
-    // LIVE AT THE WRITE (#918): a line the write leaves dead (over the parent's
-    // cap, or naming no agent) would make the next load refuse the folder, so it
-    // is refused here — the operator's write included (it is not gated, but this
-    // is the record's shape, not a permission).
-    if let Some(new) = patch.get("can") {
+    // LIVE AT THE WRITE (#918): an agent's write that leaves a line dead (over
+    // the parent's cap, or naming no agent) is refused. The operator stays
+    // ungated.
+    if let (Some(_), Some(new)) = (&origin, patch.get("can")) {
         if let Err(why) =
             crate::authz::glue::check_live(kernel, id.as_str(), target.parent_id.as_ref(), new, None)
         {

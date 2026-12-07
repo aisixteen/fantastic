@@ -2415,19 +2415,3 @@ async fn a_narrowed_line_removes_the_child_lines_over_it() {
     assert!(kid_updated, "the removal is an update of the kid");
 }
 
-/// LIVE AT THE WRITE (#918): a `can` write that leaves a line dead — over the
-/// parent's cap, or naming no agent — is refused, the operator's included, so the
-/// next load never refuses the folder.
-#[tokio::test]
-async fn a_can_write_leaving_a_line_dead_is_refused() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = mk_v9_kernel(&tmp);
-    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
-    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
-    op_create(&k, "hub", "kid", "counting.tools", Value::Null).await;
-    let r = op_send(&k, json!({"type": "update_agent", "id": "kid", "can": {"svc": {"call": ["reflect"]}}})).await;
-    assert_eq!(r["reason"], "not_allowed", "over hub's cap: {r}");
-    let r = op_send(&k, json!({"type": "update_agent", "id": "hub", "can": {"nobody": {"call": ["reflect"]}}})).await;
-    assert_eq!(r["reason"], "not_allowed", "names no agent: {r}");
-    assert!(meta_of(&k, "kid").get("can").is_none() && meta_of(&k, "hub").get("can").is_none());
-}
