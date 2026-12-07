@@ -237,7 +237,22 @@ async fn a_joiner_timeout_bounds_only_its_own_wait() {
         ])
         .await
     });
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    let mut in_flight = false;
+    for _ in 0..250 {
+        let ps = crate::test_support::send_settled(&kernel, vec![Item::new(
+                AgentId::from("kernel"),
+                json!({"type": "ps"}),
+            )])
+            .await
+            .remove(0)
+            .result;
+        if ps["tasks"].as_array().unwrap().iter().any(|r| r["verb"] == "slow") {
+            in_flight = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(in_flight, "the slow task of long-1 never appeared in ps");
 
     let joined = crate::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "slow"}))
             .with_id("long-1")

@@ -1335,6 +1335,10 @@ async fn dropped_chat_frees_cache() {
         .remove(0)
         .result;
     assert_eq!(out["deleted"], true, "{out}");
+    let t0 = std::time::Instant::now();
+    while weak.upgrade().is_some() && t0.elapsed() < std::time::Duration::from_secs(5) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert!(weak.upgrade().is_none(), "deleted: freed");
     assert_eq!(
         crate::state::state_for(&other).render_cache.stats(),

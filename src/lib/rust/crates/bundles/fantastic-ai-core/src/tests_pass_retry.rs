@@ -958,8 +958,9 @@ async fn cancel_during_reask() {
         .as_array()
         .expect("tasks")
         .iter()
-        .find(|t| t["agent"] == json!(backend.as_str()) && t["verb"] == json!("complete"))
-        .and_then(|t| t["id"].as_i64())
+        .filter(|t| t["agent"] == json!(backend.as_str()) && t["verb"] == json!("complete"))
+        .filter_map(|t| t["id"].as_i64())
+        .max()
         .expect("the pass's request in `ps`");
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),

@@ -211,13 +211,9 @@ pub(crate) async fn run_generation(
 
 /// A driven pass ended: its test is told (tests only).
 #[cfg(test)]
-fn observed(run: &mut Run, how: Result<Generation, GenFailure>) -> bool {
-    match run.observe.take() {
-        Some(tx) => {
-            let _ = tx.send(how);
-            true
-        }
-        None => false,
+fn observed(run: &mut Run, how: Result<Generation, GenFailure>) {
+    if let Some(tx) = run.observe.take() {
+        let _ = tx.send(how);
     }
 }
 
@@ -1089,8 +1085,9 @@ async fn stopped(rec: Box<PassRec>) {
                     reason: reason.clone(),
                     message_id,
                 };
-                if observed(&mut rec.run, Ok(how)) {
+                if rec.run.observe.is_some() {
                     crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);
+                    observed(&mut rec.run, Ok(how));
                     return;
                 }
                 give_up_and_end(&rec.run, &reason).await;
@@ -1256,8 +1253,9 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
             message_id,
             cut: short,
         };
-        if observed(&mut rec.run, Ok(how)) {
+        if rec.run.observe.is_some() {
             crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);
+            observed(&mut rec.run, Ok(how));
             return;
         }
         rec
@@ -1303,8 +1301,9 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0) as u32;
             let retried = matches!(&f, GenFailure::Provider(pe) if pe.is_transient() && run.retried < retries);
-            if !retried && observed(&mut run, Err(f.clone())) {
+            if !retried && run.observe.is_some() {
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
+                observed(&mut run, Err(f.clone()));
                 return;
             }
         }
