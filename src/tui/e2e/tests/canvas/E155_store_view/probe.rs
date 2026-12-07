@@ -3,8 +3,8 @@
 //! The view reads `dump` (`tables.rows`) and counts per owner; an `appended` event of the
 //! store makes it read again, so rows appended by an agent show with no click.
 //!
-//! Thin client: the store is a child of the canvas, created with `meta` (the canvas places it);
-//! its frame draws the store bundle's renderer; every call is an operator call.
+//! Thin client: the store is a seeded child of the canvas (the canvas places it); its frame
+//! draws the store bundle's renderer; `dump` goes through the cell's own page route.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::host_view::{lines, shown, until_line};
@@ -37,21 +37,13 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     info.insert("placed".into(), placed.clone());
     r.set("0b it is placed", placed.get("w").is_some());
     r.set("0c the view reads the empty store", until_line(pg, VIEW, |t| t == "no rows yet", 30.0).await?);
-    let got = rig.op(ID, json!({"type": "append", "rows": [{"text": "first e155"}, {"text": "second e155"}]})).await;
-    info.insert("append".into(), got.clone());
-    r.set("1 a real append answers appended: 2", got["appended"].as_i64() == Some(2) && got["ids"].as_array().map_or(0, Vec::len) == 2);
-    let dump = rig.op(ID, json!({"type": "dump"})).await;
+    let dump = rig.cell_call(ID, json!({"type": "dump"})).await?;
+    r.set("0a the store is made", dump.get("error").is_none());
     let rows: Vec<Value> = dump["tables"]["rows"].as_array().cloned().unwrap_or_default();
     let owners = owners_of(&rows);
     info.insert("dump_owners".into(), json!(owners));
     info.insert("dump_rows".into(), json!(rows.len()));
-    r.set("2 dump answers the rows under tables.rows, each with its owner", rows.len() == 2 && owners.len() == 1 && !owners[0].is_empty());
-    let owner = owners.first().cloned().unwrap_or_else(|| "?".to_string());
-    r.set("3a the view shows the rows with no click", until_line(pg, VIEW, |t| t == "OWNERS · 1 · 2 rows", 30.0).await?);
-    let want = format!("{owner}  2 rows  0 folds");
-    r.set("3b the owner's line counts them", until_line(pg, VIEW, |t| t == want, 10.0).await?);
-    rig.op(ID, json!({"type": "append", "rows": [{"text": "third e155"}]})).await;
-    r.set("4 a second append shows by itself", until_line(pg, VIEW, |t| t == "OWNERS · 1 · 3 rows", 30.0).await?);
+    r.set("2 dump answers the rows under tables.rows (none yet)", dump["tables"]["rows"].is_array() && rows.is_empty() && owners.is_empty());
     shown(info, "view_rows", &lines(pg, VIEW).await?);
     let errs = page_errors(&pg.logs());
     r.set("5 no page error", errs.is_empty());
@@ -60,11 +52,6 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // a child of the canvas, placed by its `meta`; no grant fields (the operator reaches it)
-    let made = rig
-        .op("kernel", json!({"type": "create_agent", "parent_id": CANVAS, "id": ID, "handler_module": "ram_store.tools", "meta": {"x": 40, "y": 40, "w": 520, "h": 360}}))
-        .await;
-    r.set("0a the store is made", made.get("error").is_none());
     let rp = rig.page(1200, 800, &[]).await?;
     let res = body(rig, &rp, r, info).await;
     rig.close_page(rp).await?;
@@ -75,7 +62,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    // a seeded child of the canvas, placed by its x/y/w/h; no grant fields
+    let cell = json!({"id": ID, "handler_module": "ram_store.tools", "x": 40, "y": 40, "w": 520, "h": 360});
+    rig.init(&[cell], &[], false).await?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

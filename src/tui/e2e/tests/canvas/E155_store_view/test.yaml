@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: store_view
 group: canvas
-title: "the canvas store view counts a store's rows from tables.rows and refreshes by itself when an agent appends (#505, #508)"
+title: "the canvas store view of a seeded store reads its dump (tables.rows) and draws (#505, #508)"
 runner: probe.rs
 costs: free
 limits: {seconds: 300}

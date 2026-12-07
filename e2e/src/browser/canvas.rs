@@ -208,9 +208,9 @@ pub async fn canvas_state(port: u16, canvas: &str) -> crate::Result<Value> {
     web_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
 }
 
-/// ONE operator call on the project's running kernel (`fantastic send`'s channel): the
-/// settled result, or `{error}`.
-pub async fn operator(cwd: &Path, target: &str, payload: Value) -> Value {
+/// ONE call as the coding CLI's leg (`mcp`, `fantastic send`'s channel) on the project's
+/// running kernel: the settled result, or `{error}`. It holds only the leg's own lines.
+pub async fn leg_call(cwd: &Path, target: &str, payload: Value) -> Value {
     crate::mcp::session::result_of(&cwd.join(".fantastic"), target, payload, 30.0).await
 }
 

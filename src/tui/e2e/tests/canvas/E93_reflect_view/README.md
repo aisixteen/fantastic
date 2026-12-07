@@ -7,6 +7,6 @@ renderers from it, not from the `list_agents` record.
    bundle's own) is made with `view {kind: html, bytes}`; its `reflect` carries that
    `view`;
 2. `place {backend_id}` draws it as an `agent_view` cell, and the cell shows the body;
-3. `update_agent` changes the `view`: the canvas re-reflects the agent and the cell
+3. (parked: a live update has no page route) `update_agent` changes the `view`: the canvas re-reflects the agent and the cell
    shows the new body;
 4. no page error.

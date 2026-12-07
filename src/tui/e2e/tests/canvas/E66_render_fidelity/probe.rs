@@ -116,7 +116,7 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
         // the cell drew text, so its shell runs; a status that says otherwise is asked again
         // when the page has drawn its next frames (the guard is 150 asks)
         for _ in 0..150 {
-            st = rig.op(&bid, json!({"type": "status"})).await;
+            st = rig.cell_call(&bid, json!({"type": "status"})).await?;
             found = st["jobs"].as_array().into_iter().flatten().find(|j| fantastic_e2e::value::truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
             if found.is_some() {
                 break;
@@ -140,9 +140,10 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
         let calls = (0..k).map(|i| {
             let line = format!("{}\r", py_typed(&["glyphs.py", &i.to_string(), &rnd.to_string(), &mk]));
             let (ops, bid, job): (&Rig, String, Value) = (&*rig, format!("exec_bridge_fid{i:03}"), jobs[i].clone());
-            async move { ops.op(&bid, json!({"type": "write", "job_id": job, "data": line})).await }
+            async move { ops.cell_call(&bid, json!({"type": "write", "job_id": job, "data": line})).await }
         });
         for res in futures_util::future::join_all(calls).await {
+            let res = res?;
             if let Some(e) = res.get("error") {
                 return Err(format!("write: {e}").into());
             }
@@ -235,7 +236,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         // each terminal's login shell on a PTY (no command: the record's shell line)
         for c in &cells {
             let id = c["id"].as_str().unwrap_or("");
-            let st = rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+            let st = rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
             if let Some(e) = st.get("error") {
                 return Err(format!("{id}: no shell: {e}").into());
             }

@@ -118,7 +118,7 @@ async fn start_shells(rig: &Rig, ids: &[String]) -> Result<bool> {
         let gate = &gate;
         async move {
             let _p = gate.acquire().await.map_err(|e| e.to_string())?;
-            Result::Ok(rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await.get("error").is_none())
+            Result::Ok(rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await.map_err(|e| e.to_string())?.get("error").is_none())
         }
     });
     Ok(futures_util::future::join_all(futs).await.into_iter().collect::<Result<Vec<_>>>()?.into_iter().all(|x| x))
@@ -397,10 +397,10 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let ops: &Rig = rig;
     let stream = |i: usize| async move {
         let bid = format!("exec_bridge_load{i:04}");
-        let st = ops.op(&bid, json!({"type": "status"})).await;
+        let st = ops.cell_call(&bid, json!({"type": "status"})).await?;
         let job = st["jobs"].as_array().into_iter().flatten().find(|j| truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Result::Ok(false) };
-        let w = ops.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
+        let w = ops.cell_call(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
         Ok(w.get("error").is_none())
     };
     // at most AT_ONCE at a time: N connections at once overran the host's listen backlog
