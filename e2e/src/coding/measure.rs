@@ -4,7 +4,7 @@
 //! body budget: the window less the output reserve, the system block and the notice
 //! envelope). The harness never links the product, so:
 //!
-//! * the constants and the view arithmetic below are COPIED from `fantastic-ai-core`
+//! * the constants and the view arithmetic below are COPIED from `fantastic-ai`
 //!   (`constants.rs`, `context.rs`, `folds.rs`; the Python twin `ai_core/folds.py`);
 //! * the system block's size and the record's output reserve are READ OFF A REAL
 //!   KERNEL: [`measure_system`] puts a throwaway AI of the arm's own lines on a scripted

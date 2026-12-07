@@ -1,17 +1,14 @@
-//! Python-format helpers every fantastic_canvas Rust bundle shares.
-//!
-//! Python is the canonical runtime, and its refusals, reflect texts and
-//! persisted bytes are built from CPython's own formatters: `{x!r}`, `{x}`,
-//! `json.dumps`, `OSError`'s text. A bundle that needs one
-//! of those takes it from here, so there is ONE Rust spelling of each, pinned to
-//! CPython by the vectors in `tests.rs` (measured with CPython 3.11).
+//! The text formats every bundle shares: the quoted form of a value in a refusal
+//! (`py_repr`), the JSON text of a reflect or a persisted record (`py_json_dumps`),
+//! an OS error's text, and the whitespace, line and path helpers. A bundle that
+//! needs one takes it from here, so there is ONE spelling of each, pinned by the
+//! vectors in `tests.rs`.
 
 #![deny(missing_docs)]
 
 mod json;
 mod oserror;
 pub mod path;
-mod pyset;
 mod realpath;
 mod repr;
 mod sys;
@@ -25,13 +22,10 @@ pub use oserror::{
     utf8_decode_error_str,
 };
 pub use path::Step;
-pub use pyset::py_set_order;
 pub use realpath::{as_posix, is_absolute, realpath};
 pub use repr::{py_float_repr, py_repr, py_repr_value, py_type_name};
-pub use text::{py_isdecimal, py_isdigit, py_split_whitespace, py_splitlines, py_strip};
-pub use unicode::{
-    decimal_value, is_alnum, is_digit, is_printable, is_space, transform_decimal_and_space_to_ascii,
-};
+pub use text::{py_split_whitespace, py_splitlines, py_strip};
+pub use unicode::{is_alnum, is_printable, is_space};
 
 #[cfg(test)]
 mod tests;

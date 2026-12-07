@@ -1,6 +1,7 @@
 //! THE BOOTED TREE IS THE INITIAL TREE (grant model v9, `initial-tree.md`): after the first
 //! start of a freshly seeded folder, every agent's id, parent and `can` are exactly the
-//! blueprint's. No code writes a line or adds an agent at boot.
+//! blueprint's, and every line passed the load's live check (#918). No code writes a line
+//! or adds an agent at boot.
 //!
 //! Its own integration binary: the bundles clamp against the process cwd and the user home
 //! is an env var, both process-global (see `boot_kernel_public.rs`).
@@ -9,7 +10,7 @@ use std::collections::BTreeMap;
 
 use fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
 use fantastic_tui::{boot_kernel, seed_dir_with, stop_kernel};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 fn folder(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("fc-initial-tree-{name}-{}", std::process::id()));
@@ -18,85 +19,33 @@ fn folder(name: &str) -> std::path::PathBuf {
     d
 }
 
-/// The line the page's leg holds on what it draws: `web_call`, `reflect` and `watch`.
-fn page_call() -> Value {
-    json!({"call": ["web_call", "reflect", "watch"]})
-}
-
-/// `id → (parent, can)` as the tree is meant to be.
+/// `id → (parent, can)` as the blueprint writes it: every record nested where it sits,
+/// a level-one record under the kernel's root, `@root` the root's own id.
 fn initial_tree() -> BTreeMap<String, (Option<String>, Value)> {
-    let star = json!({"create": {"who": ["*"], "what": "*"}});
-    let none = Value::Null;
-    let rows: Vec<(&str, Option<&str>, Value)> = vec![
-        (DEFAULT_ROOT_ID, None, none.clone()),
-        ("kernel_memory", Some(DEFAULT_ROOT_ID), none.clone()),
-        ("sidebar", Some(DEFAULT_ROOT_ID), json!({"files": {"call": ["reflect"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
-        ("kernels", Some("sidebar"), none.clone()),
-        ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}})),
-        ("user", Some(DEFAULT_ROOT_ID), json!({"credentials": {"call": ["get"]}, DEFAULT_ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
-        ("store", Some("user"), none.clone()),
-        ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
-        ("memory", Some("user"), none.clone()),
-        ("credentials", Some("user"), none.clone()),
-        ("files", Some("user"), none.clone()),
-        ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
-        ("exec", Some("user"), none.clone()),
-        ("home", Some("user"), none.clone()),
-        (
-            "web",
-            Some("user"),
-            json!({
-                "canvas_root": star.clone(),
-                "static_files": {"call": ["read", "list", "read_stream"]},
-                "user": {"call": ["web_call", "reflect", "watch"]},
-                "sidebar": page_call(),
-                "kernels": page_call(),
-                "agents": page_call(),
-            }),
-        ),
-        // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-        ("canvas_ws", Some("web"), json!({"canvas_root": page_call(), "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
-        ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-        (
-            "mcp",
-            Some("web"),
-            json!({
-                "canvas_root": star.clone(),
-            }),
-        ),
-        ("mcp_config", Some("mcp"), none.clone()),
-        (
-            "canvas_root",
-            Some("user"),
-            json!({
-                "canvas_root": star.clone(),
-                "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
-                "prompt_file": {"call": ["read", "watch"]},
-                "credentials": {"call": ["get"]},
-                "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
-                "home": {"call": ["load_tree"]},
-                "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
-                DEFAULT_ROOT_ID: {"call": ["reflect"]},
-            }),
-        ),
-        (
-            "canvas_garage",
-            Some("canvas_root"),
-            json!({
-                "credentials": {"call": ["get"]},
-                "memory": {"call": ["append", "read", "copy", "search"]},
-                "canvas_garage": {"create": {"who": ["*"], "what": {
-                    "ai_chat.tools": {"model": "*"},
-                    "exec_bridge.tools": {"allowed": "*"},
-                    "file_bridge.tools": {"root": "*"},
-                    "anthropic_backend.tools": {"can": {"credentials": {"call": ["get"]}}, "endpoint": "*", "model": "*"},
-                }}},
-            }),
-        ),
-    ];
-    rows.into_iter().map(|(id, p, can)| (id.to_string(), (p.map(str::to_string), can))).collect()
+    fn walk(list: &Value, parent: &str, out: &mut BTreeMap<String, (Option<String>, Value)>) {
+        for e in list.as_array().into_iter().flatten() {
+            let id = e["id"].as_str().expect("an id").to_string();
+            let mut can = e.get("can").cloned().unwrap_or(Value::Null);
+            if let Some(m) = can.as_object_mut() {
+                if let Some(v) = m.remove("@root") {
+                    m.insert(DEFAULT_ROOT_ID.to_string(), v);
+                }
+            }
+            out.insert(id.clone(), (Some(parent.to_string()), can));
+            walk(&e["agents"], &id, out);
+        }
+    }
+    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    let mut out = BTreeMap::new();
+    out.insert(DEFAULT_ROOT_ID.to_string(), (None, Value::Null));
+    walk(&doc["agents"], DEFAULT_ROOT_ID, &mut out);
+    out
 }
 
+/// THE SHIPPED BLUEPRINT LOADS UNDER THE STRICT CHECKS (#918): the boot's load refuses a
+/// folder holding a line over its holder's parent's cap, or naming no agent, so a boot
+/// that succeeds proves every seeded line lies within its ancestors' lines. And the booted
+/// tree is the blueprint's, line for line: no code writes a line at boot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_booted_tree_equals_the_initial_tree() {
     let home = folder("home");

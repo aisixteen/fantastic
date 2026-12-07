@@ -42,7 +42,7 @@ model to take it from there with `create_agent`, `send` and `docs`.
 | **Agents** | a recursive tree; each runs a bundle (a handler module) and keeps its state in its own record |
 | **`send`** | the one primitive: batched, concurrent, each item a kernel task you can `ps` and `cancel`, joinable and idempotent by id |
 | **`reflect` / `docs`** | what an agent is / how to call it — the whole self-description, one round-trip each |
-| **The call gate** | deny-all, two-sided: a call passes only when the caller's `can_call` and the target's `callable_by` both grant it |
+| **The call gate** | deny-all: a caller may call a verb on a target only with a `can` line for it on that target or an ancestor of it, held by every ancestor of the caller too; an agent reaches its own subtree without a line; no line reads as no such agent |
 | **Bridges** | every edge to the outside — another kernel, the disk, a process, a browser, an MCP server — is an IO leg, sealed until opened |
 | **Memory** | every message lives in a memory store agent; AI agents fold, recall and page their own history |
 
@@ -379,16 +379,11 @@ itself: its `.fantastic` would be the home, and every runtime refuses that.
 
 <!-- /CLI SECTION -->
 
-## Runtimes
+## Runtime
 
-The Rust host is the one kernel; a browser page (the canvas,
-[`src/tui/web/canvas/`](src/tui/web/canvas/)) is a thin client of it over one
-socket:
-
-- [`src/lib/rust/`](src/lib/rust/): server and CLI host
-
-A change to the protocol, the on-disk format or `reflect` lands in every host, and
-the shared [`contract/`](contract/) corpus pins identical behaviour across them.
+The Rust host ([`src/lib/rust/`](src/lib/rust/)) is the one kernel; a browser page
+(the canvas, [`src/tui/web/canvas/`](src/tui/web/canvas/)) is a thin client of it
+over one socket. The [`contract/`](contract/) corpus pins the protocol as data.
 
 ## How it is tested
 

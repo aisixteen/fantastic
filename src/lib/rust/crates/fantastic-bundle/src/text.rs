@@ -10,7 +10,7 @@
 //! `\v`, `\f`, `\x1c`, `\x1d`, `\x1e`, `\x85`, U+2028 and U+2029. `\x1f` is
 //! whitespace but NOT a line boundary, so the two functions genuinely differ.
 
-use crate::unicode::{is_digit, is_space};
+use crate::unicode::is_space;
 
 /// `str.strip()` — python whitespace off both ends.
 #[must_use]
@@ -65,21 +65,4 @@ pub fn py_splitlines(s: &str) -> Vec<&str> {
         out.push(&s[start..]);
     }
     out
-}
-
-/// `str.isdigit()` — non-empty, and EVERY character is a python digit
-/// ([`is_digit`]). An empty string is False, as in python.
-#[must_use]
-pub fn py_isdigit(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(is_digit)
-}
-
-/// `str.isdecimal()` — non-empty, and EVERY character is a decimal digit
-/// (`Numeric_Type=Decimal`, the set `int()` accepts). `'²'.isdecimal()` is
-/// False where `isdigit()` is True.
-#[must_use]
-pub fn py_isdecimal(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars()
-            .all(|c| crate::unicode::decimal_value(c).is_some())
 }

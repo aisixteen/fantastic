@@ -9,7 +9,7 @@
 //!
 //! - the key is read before EACH request from the record's `credentials: {store,
 //!   ref}` — a ref in a `credential_store`, sent only to the ref's host
-//!   (`fantastic_ai_core::credentials`) — never from the environment or the
+//!   (`fantastic_ai::credentials`) — never from the environment or the
 //!   record. `credentials` is REQUIRED; a refused read fails the pass, naming
 //!   the store and the ref. No key-storage verb, no sidecar.
 //! - NO guessed host and NO guessed model: `endpoint` (the full `…/v1/responses`
@@ -26,14 +26,14 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::record::{Credentials, ProviderRecord};
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::declared::provider;
+use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
@@ -42,7 +42,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// `handler_module` key under which this bundle registers.
@@ -83,27 +83,18 @@ const CFG: BackendConfig = BackendConfig {
     name: "responses_backend",
     // A server's window is the record's to name (`context_window`); the kernel
     // cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ── HTTP client cache (the key rides each request, never the client) ─
 
-static HTTP_CLIENTS: OnceLockHttpMap = OnceLockHttpMap::new();
-
 /// Per agent: its client.
 type ClientMap = HashMap<AgentId, Arc<reqwest::Client>>;
 
-struct OnceLockHttpMap(OnceLock<Mutex<ClientMap>>);
-impl OnceLockHttpMap {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, ClientMap> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("HTTP_CLIENTS poisoned")
-    }
+/// The clients of the agents of `kernel` ([`Kernel::extension`]): two kernels in one
+/// process never share a client.
+fn http_clients(kernel: &Kernel) -> Arc<Mutex<ClientMap>> {
+    kernel.extension::<Mutex<ClientMap>>("responses.http_clients")
 }
 
 /// An error WITH ITS CAUSES — reqwest's `Display` prints only the outer layer.
@@ -138,19 +129,21 @@ fn build_client() -> Result<reqwest::Client, String> {
 
 /// The cached client for this agent — the transport only: the key is read per
 /// request and rides that request's headers.
-fn get_or_build_client(self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
-    if let Some(c) = HTTP_CLIENTS.lock().get(self_id).cloned() {
+fn get_or_build_client(kernel: &Kernel, self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
+    let clients = http_clients(kernel);
+    if let Some(c) = clients.lock().expect("http clients poisoned").get(self_id).cloned() {
         return Ok(c);
     }
     let client = Arc::new(build_client()?);
-    HTTP_CLIENTS
+    clients
         .lock()
+        .expect("http clients poisoned")
         .insert(self_id.clone(), Arc::clone(&client));
     Ok(client)
 }
 
-fn drop_cached_client(self_id: &AgentId) {
-    HTTP_CLIENTS.lock().remove(self_id);
+fn drop_cached_client(kernel: &Kernel, self_id: &AgentId) {
+    http_clients(kernel).lock().expect("http clients poisoned").remove(self_id);
 }
 
 // ── plain messages → Responses translation ──────────────────────────
@@ -199,6 +192,8 @@ fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
 // ── the provider ────────────────────────────────────────────────────
 
 struct ResponsesProvider {
+    /// The kernel whose client cache this provider uses.
+    kernel: Arc<Kernel>,
     self_id: AgentId,
     endpoint: String,
     model: String,
@@ -290,7 +285,7 @@ impl Provider for ResponsesProvider {
 
         let mut attempt: u32 = 0;
         let resp = loop {
-            let client = get_or_build_client(&self.self_id).map_err(ProviderError::raised)?;
+            let client = get_or_build_client(&self.kernel, &self.self_id).map_err(ProviderError::raised)?;
             let req = client
                 .post(&self.endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth.clone())
@@ -364,7 +359,7 @@ struct SseState {
     /// `kinds`. The one fact that tells "the model wrote a native call" from "the
     /// connection died before any content". A missing type appends `None`.
     kinds: Vec<Value>,
-    wrap: fantastic_ai_core::think::ThinkWrap,
+    wrap: fantastic_ai::think::ThinkWrap,
     report: ReportCell,
     /// A BOUNDED side call (`max_tokens` given): stopping at the bound is an
     /// ANSWER, not a fault — the caller reads `stop_reason`.
@@ -378,7 +373,7 @@ impl SseState {
             final_response: None,
             stop: false,
             kinds: Vec::new(),
-            wrap: fantastic_ai_core::think::ThinkWrap::new(),
+            wrap: fantastic_ai::think::ThinkWrap::new(),
             report,
             bounded,
         }
@@ -521,10 +516,10 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|r| r.get("error"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            return Err(format!("responses stream failed: {}", fantastic_ai_core::helpers::shown(&err)));
+            return Err(format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)));
         }
         "error" => {
-            return Err(format!("responses stream error: {}", fantastic_ai_core::helpers::shown(&obj)));
+            return Err(format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)));
         }
         _ => {} // created / in_progress / *.done / content_part.* — ignored
     }
@@ -663,9 +658,9 @@ pub struct ResponsesRecord {
     pub model: Option<String>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Runner params merged verbatim into the request body.
     pub sampling: Option<Map<String, Value>>,
     /// The credential store and ref holding the key, read at each request.
@@ -714,17 +709,17 @@ impl Handler for ResponsesBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai_core::remote_provider::Keys { backend: BACKEND, required: true }),
+            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: true }),
             None,
             {
-                let id = agent_id.clone();
-                move |m, key| build_provider_with(&id, m, key)
+                let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+                move |m, key| build_provider_with(&k, &id, m, key)
             },
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
         .await
@@ -742,7 +737,7 @@ impl Handler for ResponsesBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        drop_cached_client(agent_id);
+        drop_cached_client(kernel, agent_id);
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
@@ -752,7 +747,12 @@ impl Handler for ResponsesBundle {
 /// (python `make_provider`) with the key read for the pass from the record's
 /// `credentials` (a step before it, #795).
 /// The record is passed in (`complete` lays the pass's `model` over the agent's).
-fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
+fn build_provider_with(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+) -> Arc<dyn Provider> {
     // python's argument order: `endpoint`, `model`, `max_tokens`, then the
     // provider's own check of `sampling`.
     // `endpoint` and `model` are REQUIRED on the record — nothing is guessed.
@@ -795,6 +795,7 @@ fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dy
         .unwrap_or_default();
     let stream_idle = stream_idle_of(&meta);
     Arc::new(ResponsesProvider {
+        kernel: Arc::clone(kernel),
         self_id: agent_id.clone(),
         endpoint,
         model,

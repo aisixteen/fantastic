@@ -111,15 +111,14 @@ fn netloc(url: &Url) -> String {
 
 // ─── the credential ─────────────────────────────────────────────────
 
-fn store_ids(kernel: &Kernel) -> Vec<AgentId> {
-    let mut ids: Vec<AgentId> = kernel.agent_ids().into_iter().filter_map(|aid| kernel.resolve_target(aid.as_str()))
-        .filter(|e| {
-            e.handler_module.as_deref() == Some(fantastic_credential_store::HANDLER_MODULE)
-        })
-        .map(|e| e.id.clone())
-        .collect();
-    ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-    ids
+/// The credential store this host reads keys from: the one its record names in
+/// `credential_store_id`, none when it names none.
+fn store_ids(rec: &Map<String, Value>) -> Vec<AgentId> {
+    rec.get("credential_store_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| vec![AgentId::from(s)])
+        .unwrap_or_default()
 }
 
 /// A step's continuation (#795): what runs with a call's settle.
@@ -190,19 +189,20 @@ fn find_ref(kernel: Arc<Kernel>, netloc: String, mut stores: Vec<AgentId>, then:
 
 /// Does [`bound_refs`] read any store for `allow`: a host that is no wildcard, and a
 /// credential store to ask.
-pub(crate) fn looks_up(kernel: &Kernel, allow: &[String]) -> bool {
-    allow.iter().any(|e| parse_allow(e).is_some_and(|a| !a.wildcard)) && !store_ids(kernel).is_empty()
+pub(crate) fn looks_up(rec: &Map<String, Value>, allow: &[String]) -> bool {
+    allow.iter().any(|e| parse_allow(e).is_some_and(|a| !a.wildcard)) && !store_ids(rec).is_empty()
 }
 
 /// The credential ref names (`store/ref`, never a value) for each host of the
 /// allowlist — what the view shows — as steps: `then` gets them once every host is
 /// looked up.
-pub(crate) fn bound_refs(kernel: Arc<Kernel>, allow: Vec<String>, then: Then<Value>) -> Boxed {
-    refs_from(kernel, allow.into_iter().collect(), Map::new(), then)
+pub(crate) fn bound_refs(kernel: Arc<Kernel>, rec: &Map<String, Value>, allow: Vec<String>, then: Then<Value>) -> Boxed {
+    refs_from(kernel, store_ids(rec), allow.into_iter().collect(), Map::new(), then)
 }
 
 fn refs_from(
     kernel: Arc<Kernel>,
+    stores: Vec<AgentId>,
     mut left: VecDeque<String>,
     mut out: Map<String, Value>,
     then: Then<Value>,
@@ -212,18 +212,18 @@ fn refs_from(
             return then(Value::Object(out)).await;
         };
         let Some(a) = parse_allow(&entry) else {
-            return refs_from(kernel, left, out, then).await;
+            return refs_from(kernel, stores, left, out, then).await;
         };
         let loc = match (a.wildcard, a.port) {
             (true, _) => {
                 out.insert(entry, Value::Null);
-                return refs_from(kernel, left, out, then).await;
+                return refs_from(kernel, stores, left, out, then).await;
             }
             (false, Some(p)) if Some(p) != default_port(&a.scheme) => format!("{}:{p}", a.host),
             _ => a.host.clone(),
         };
-        let stores = store_ids(&kernel);
         let k = Arc::clone(&kernel);
+        let rest = stores.clone();
         find_ref(
             kernel,
             loc.to_lowercase(),
@@ -232,7 +232,7 @@ fn refs_from(
                 Box::pin(async move {
                     let name = found.map(|(s, r)| format!("{s}/{r}"));
                     out.insert(entry, name.map_or(Value::Null, Value::String));
-                    refs_from(k, left, out, then).await;
+                    refs_from(k, rest, left, out, then).await;
                 })
             }),
         )
@@ -262,14 +262,13 @@ fn may_carry_key(url: &Url) -> bool {
 /// The key for `url`'s host, read from the store at use, as steps: `then` gets `None`
 /// when no ref is bound to the host or the scheme may not carry it. A store that
 /// answers without the key is a refusal naming the ref, never a value.
-fn secret_for(kernel: Arc<Kernel>, url: &Url, then: Then<Result<Option<String>, Value>>) -> Boxed {
+fn secret_for(kernel: Arc<Kernel>, stores: Vec<AgentId>, url: &Url, then: Then<Result<Option<String>, Value>>) -> Boxed {
     let loc = netloc(url);
     let carries = may_carry_key(url);
     Box::pin(async move {
         if !carries {
             return then(Ok(None)).await;
         }
-        let stores = store_ids(&kernel);
         let k = Arc::clone(&kernel);
         find_ref(
             kernel,
@@ -616,6 +615,7 @@ pub(crate) async fn serve(
         ends: tokio::time::Instant::now() + plan.timeout,
         client: None,
         allow,
+        stores: store_ids(rec),
         hops: 0,
         plan,
     };
@@ -648,6 +648,8 @@ struct Hop {
     ends: tokio::time::Instant,
     client: Option<reqwest::Client>,
     allow: Vec<String>,
+    /// The credential store its record names (`credential_store_id`).
+    stores: Vec<AgentId>,
     hops: usize,
     plan: Plan,
 }
@@ -692,6 +694,7 @@ fn next_hop(hop: Hop) -> Boxed {
         let kernel = Arc::clone(&hop.kernel);
         secret_for(
             kernel,
+            hop.stores.clone(),
             &url,
             Box::new(move |secret| {
                 Box::pin(async move {

@@ -96,7 +96,7 @@ fn actor(files: Vec<(String, String)>, py: String, route: Route) -> impl Fn(usiz
 
 async fn e160(env: &Env, route: Route, name: &str) -> Result<new_tool::Played> {
     let m = mock().await?;
-    let (respond, served) = scripted_with(actor(new_tool::program_files(env)?, new_tool::python()?, route));
+    let (respond, served) = scripted_with(actor(new_tool::program_files(env)?, fantastic_e2e::pyexec::python()?.display().to_string(), route));
     m.set_responder(respond);
     let limits = Limits { idle: 30.0, max_passes: 40, no_progress: 16, ..Limits::default() };
     let out = new_tool::play(env, &Backend::scripted(&m.url(), MODEL), limits).await;

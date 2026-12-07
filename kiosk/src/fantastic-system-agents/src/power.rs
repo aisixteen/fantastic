@@ -17,7 +17,7 @@ use crate::sys::{self, PowerOs};
 
 pub const HANDLER_MODULE: &str = "power.tools";
 pub const ID: &str = "power";
-/// The agent's renderer (an ES module, `export function mount(ctx)`: canvas spec §1.5).
+/// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/power.js");
 
 /// What the agent's view may call.

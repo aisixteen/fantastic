@@ -1,7 +1,7 @@
 //! `fantastic_kernel` — the pure **headless host** binary: composes the kernel
 //! lib + default bundle set, boots, serves, and blocks. It carries NO
-//! interactive front-end (no REPL, no renderer, no PTY) — the `fantastic` CLI
-//! product (`src/cli/`) owns all of that and embeds the kernel as a library.
+//! interactive front-end (no REPL, no renderer, no PTY) — the `fantastic` shell
+//! (`src/tui/`) owns all of that and embeds the kernel as a library.
 //!
 //! Modes, matched in python's order (`P/kernel/modes/dispatch.py:19-41`):
 //!
@@ -16,13 +16,13 @@
 //! 4. exactly ONE remaining word — python's 4-line usage on stderr, exit 2.
 //! 5. `fantastic_kernel` (no args) — daemon mode. Bootstrap the state folder,
 //!    dispatch `boot` on every loaded agent, then block until
-//!    SIGINT/SIGTERM (only while a web daemon is serving), then
-//!    `shutdown` gracefully. With nothing to serve it boots, reports, exits.
+//!    SIGINT/SIGTERM, then `shutdown` gracefully — when the root record says
+//!    `daemon: true`. Otherwise it boots nothing and exits 0.
 //!
 //! Every mode autoloads `.env` first and honours `--ledger-cap` /
 //! `FANTASTIC_LEDGER_CAP`, as python's `main_dispatch` does.
 
-use fantastic_bundle::{is_space, py_json_dumps};
+use fantastic_bundle::{is_space, py_json_dumps, py_splitlines, py_strip};
 use fantastic_kernel::bootstrap::{self, BootedKernel, BootstrapOptions, DEFAULT_ROOT_ID};
 use fantastic_kernel::{lock, AgentId, BundleRegistry, Item, KernelError};
 use serde_json::{json, Map, Value};
@@ -83,12 +83,6 @@ fn register_default_bundles() -> BundleRegistry {
     reg.register(
         fantastic_mail::HANDLER_MODULE,
         fantastic_mail::MailBundle::default(),
-    );
-    // The render sink AI backends stream their reply to. Without it that
-    // stream had nowhere to land on rust.
-    reg.register(
-        fantastic_cli_bundle::HANDLER_MODULE,
-        fantastic_cli_bundle::CliBundle,
     );
     // TEST-ONLY. The shared e2e scenarios declare stateful fixture roles
     // (`dispenser`, `flaky_plant`, `purchase_desk`) that python and js register
@@ -264,7 +258,7 @@ const USAGE: &str = concat!(
     "usage: fantastic <id> <verb> [k=v ...]\n",
     "       fantastic reflect [<id>]\n",
     "       fantastic                              (interactive REPL when stdin is a tty;\n",
-    "                                               daemon when a web agent is persisted)",
+    "                                               daemon if the root says daemon: true)",
 );
 
 /// python `_load_dotenv` (`P/kernel/_env.py:9-45`): `KEY=value` lines from `.env`
@@ -312,43 +306,6 @@ fn load_dotenv(path: &Path) -> usize {
         }
     }
     count
-}
-
-/// python `str.splitlines()` — every line boundary CPython recognises, not just
-/// `\n`/`\r\n`.
-fn py_splitlines(s: &str) -> Vec<&str> {
-    const BREAKS: [char; 8] = [
-        '\u{0b}', '\u{0c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
-    ];
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut it = s.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        let end = if c == '\r' {
-            if it.peek().map(|(_, n)| *n) == Some('\n') {
-                it.next();
-            }
-            Some(i)
-        } else if c == '\n' || BREAKS.contains(&c) {
-            Some(i)
-        } else {
-            None
-        };
-        if let Some(end) = end {
-            out.push(&s[start..end]);
-            start = it.peek().map_or(s.len(), |(j, _)| *j);
-        }
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
-}
-
-/// python `str.strip()` — `str.isspace()`, which covers the four ASCII
-/// separators U+001C..U+001F that `str::trim` leaves behind.
-fn py_strip(s: &str) -> &str {
-    s.trim_matches(is_space)
 }
 
 /// python `_ledger_cap_from` (`P/main.py:66-85`). `--ledger-cap <v>` is removed
@@ -598,11 +555,13 @@ async fn dispatch(
     apply_ledger_cap(&booted, cap);
     let kernel = Arc::clone(&booted.kernel);
 
-    let has_web = kernel.agent_ids().into_iter().filter_map(|aid| kernel.resolve_target(aid.as_str()))
-        .any(|e| e.handler_module.as_deref() == Some("web.tools"));
-    if !has_web {
-        // python: `if not web_agents and not has_repl: return` — silent,
-        // exit 0, no lock ever taken.
+    // THE ROOT'S RECORD SAYS whether this run is a daemon (`daemon: true`); no agent is
+    // looked for by its bundle.
+    let daemon = kernel.root().is_some_and(|r| {
+        r.record().meta.get("daemon").and_then(serde_json::Value::as_bool) == Some(true)
+    });
+    if !daemon {
+        // nothing to serve: silent, exit 0, no lock ever taken.
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -809,7 +768,7 @@ mod catalog_tests {
 /// writes to the PROCESS environment, which the whole test binary shares.
 #[cfg(test)]
 mod cli_shell_tests {
-    use super::{ledger_cap_from, load_dotenv, py_splitlines, USAGE};
+    use super::{ledger_cap_from, load_dotenv, USAGE};
 
     fn write_env(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -892,24 +851,12 @@ mod cli_shell_tests {
     }
 
     #[test]
-    fn splitlines_takes_every_cpython_line_boundary() {
-        // `str::lines` sees ONE line here; python's `splitlines` sees four.
-        assert_eq!(
-            py_splitlines("a\u{b}b\u{2028}c\u{85}d"),
-            vec!["a", "b", "c", "d"]
-        );
-        assert_eq!(py_splitlines("a\r\nb\rc\n"), vec!["a", "b", "c"]);
-        assert_eq!(py_splitlines(""), Vec::<&str>::new());
-        assert_eq!(py_splitlines("trailing"), vec!["trailing"]);
-    }
-
-    #[test]
-    fn usage_is_pythons_four_lines() {
+    fn usage_is_four_lines() {
         let lines: Vec<&str> = USAGE.split('\n').collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "usage: fantastic <id> <verb> [k=v ...]");
         assert_eq!(lines[1], "       fantastic reflect [<id>]");
-        // The alignment IS the text — python pads to these exact columns.
+        // The alignment IS the text: these exact columns.
         assert_eq!(lines[2].len(), 84);
         assert_eq!(lines[3].len(), 84);
         assert!(lines[3].starts_with("                                               daemon "));

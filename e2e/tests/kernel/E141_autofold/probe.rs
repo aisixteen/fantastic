@@ -45,7 +45,7 @@ const MODEL: &str = "mock-scripted";
 const B90: Duration = Duration::from_secs(90);
 
 /// the default type's marker templates (map-once)
-const TEMPLATES: &str = "src/lib/rust/crates/bundles/fantastic-ai-core/src/model_format/res/texts";
+const TEMPLATES: &str = "src/lib/rust/crates/fantastic-ai/src/model_format/res/texts";
 
 /// A value as one quoted attribute of the default type's notation.
 fn quote(s: &str) -> String {

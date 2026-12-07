@@ -283,12 +283,13 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // its place in the reply; the store reads fill it (steps, #795)
     out.insert("request_credentials".into(), json!({}));
     out.insert("recent_requests".into(), request::recent(agent_id));
-    if !request::looks_up(kernel, &allow) {
+    if !request::looks_up(&rec, &allow) {
         // no store to read: the steps answer here and now
         let slot = Arc::new(std::sync::Mutex::new(Value::Null));
         let put = Arc::clone(&slot);
         request::bound_refs(
             Arc::clone(kernel),
+            &rec,
             allow,
             Box::new(move |refs| {
                 Box::pin(async move {
@@ -309,6 +310,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let k = Arc::clone(kernel);
     request::bound_refs(
         Arc::clone(kernel),
+        &rec,
         allow,
         Box::new(move |refs| {
             Box::pin(async move {

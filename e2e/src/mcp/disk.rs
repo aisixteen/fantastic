@@ -5,7 +5,7 @@
 use crate::value::same;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A scenario value that differs by OS: a map with exactly the keys `posix` and `nt`
 /// is this OS's value; any other value is itself.
@@ -225,12 +225,6 @@ pub fn tail(s: &str, n: usize) -> String {
 /// An unreadable file or YAML that does not parse.
 pub fn load_scenario(dir: &Path) -> crate::Result<Value> {
     read_yaml(&dir.join("scenario.yaml"))
-}
-
-/// Every file under `dir` (recursive), sorted.
-#[must_use]
-pub fn files_under(dir: &Path) -> Vec<PathBuf> {
-    crate::oslayer::walk(dir).into_iter().filter(|p| p.is_file()).collect()
 }
 
 #[cfg(test)]

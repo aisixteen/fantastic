@@ -205,10 +205,10 @@ impl Place {
     fn list(&self, me: &Me) -> Result<Value, Value> {
         let home = self.home()?;
         let keys: Vec<Value> = Secrets::new(Ok(home.to_path_buf()))
-            .refs()
+            .every_ref()
             .map_err(|e| refusal(BAD_ARG, format!("user_store: {e}")))?
             .into_iter()
-            .map(|(r, h)| json!({"ref": r, "host": h}))
+            .map(|(s, r, h)| json!({"store": s, "ref": r, "host": h}))
             .collect();
         let tdir = saved_dir(home);
         let mut saved: Vec<String> = fs::read_dir(&tdir)
@@ -960,11 +960,11 @@ mod tests {
         let h = home();
         let s = Secrets::new(Ok(h.clone()));
         s.set_mode(crate::secrets::Mode::Plain).unwrap();
-        s.remember_ref("vllm/box:8000", "box:8000").unwrap();
+        s.remember_ref("page_credentials", "vllm/box:8000", "box:8000").unwrap();
         let st = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let me = Me { guid: Some("g".into()), on: false, name: None };
         let l = st.place.list(&me).unwrap();
-        assert_eq!(l["keys"], json!([{"ref": "vllm/box:8000", "host": "box:8000"}]));
+        assert_eq!(l["keys"], json!([{"store": "page_credentials", "ref": "vllm/box:8000", "host": "box:8000"}]));
         assert!(h.join("user/keys/refs.json").exists());
     }
 

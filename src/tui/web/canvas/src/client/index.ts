@@ -1,4 +1,4 @@
-// THE ONE BASE THIN CLIENT (canvas_spec §4): the canvas page and every product
+// THE ONE BASE THIN CLIENT: the canvas page and every product
 // page (team's) use it, packed alone as `client.min.js`. It holds no agents, no
 // handlers, no records, no grants and no routing of its own: one socket to the
 // page's canvas (`ws.ts`), the page bus (`bus.ts`) and the renderer mount
@@ -7,8 +7,6 @@
 
 import { Bus } from "./bus.ts";
 import type { BusOptions } from "./bus.ts";
-import { Renderers } from "./renderers.ts";
-import type { Loader, PageServices, RenderersOptions } from "./renderers.ts";
 import { Ws, socketUrl } from "./ws.ts";
 import type { SocketFactory } from "./ws.ts";
 
@@ -40,9 +38,4 @@ export function connect(canvasId: string, o: ConnectOptions = {}): Connection {
   const loc = o.location ?? location;
   const ws = new Ws({ url: socketUrl(loc, canvasId), canvas: canvasId, ...(o.socket !== undefined ? { socket: o.socket } : {}) });
   return { canvas: canvasId, ws, bus: new Bus(canvasId, o.bus) };
-}
-
-/** A renderer host on a connection: mount agents' renderers into frame bodies. */
-export function mountRenderer(c: Connection, services: PageServices, load?: Loader, placeOf?: RenderersOptions["placeOf"], open?: RenderersOptions["open"]): Renderers {
-  return new Renderers({ calls: c.ws, bus: c.bus, canvas: c.canvas, services, ...(load !== undefined ? { load } : {}), ...(placeOf !== undefined ? { placeOf } : {}), ...(open !== undefined ? { open } : {}) });
 }

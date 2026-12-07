@@ -229,7 +229,7 @@ async fn the_file_is_pythons_bytes() {
     )
     .unwrap();
     set_mode(f.file(), 0o600).unwrap();
-    let got = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "h.example"}), None).await;
     assert_eq!(got.result["fields"], json!({"api_key": "sk-from-python"}));
 }
 
@@ -254,7 +254,7 @@ async fn set_never_creates_a_ref_update_agent_declares_it() {
     declare(&f.k, json!({"mine": {"host": "x.example"}})).await;
     let made = call(&f.k, put.clone(), Some("maker")).await;
     assert_eq!(made.result["stored"], json!(true), "{}", made.result);
-    let got = call(&f.k, json!({"type": "get", "ref": "mine"}), Some("maker")).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "mine", "host": "x.example"}), Some("maker")).await;
     assert_eq!(
         got.result["fields"],
         json!({"token": KEY}),
@@ -296,7 +296,7 @@ async fn forget_drops_the_value_and_keeps_the_declaration() {
     // a reader now finds the ref declared and empty
     let empty = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         Some("alice"),
     )
     .await;
@@ -315,7 +315,7 @@ async fn forget_drops_the_value_and_keeps_the_declaration() {
     assert_eq!(back.result["stored"], json!(true), "{}", back.result);
     let got = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         Some("alice"),
     )
     .await;
@@ -445,7 +445,7 @@ async fn a_file_others_can_read_is_refused_loud() {
     let f = mk(json!({})).await;
     seed(&f.k).await;
     set_mode(f.file(), 0o644).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     let uid = own_uid();
     assert_eq!(
@@ -462,7 +462,7 @@ async fn a_file_others_can_read_is_refused_loud() {
     let real = f.tmp.path().join("real.yaml");
     std::fs::rename(f.file(), &real).unwrap();
     symlink(&real, f.file()).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     assert!(out.result["error"]
         .as_str()
@@ -556,7 +556,7 @@ async fn the_keychain_backend_keeps_one_item_per_ref() {
             ))
         );
         assert!(!f.file().exists(), "no file is written");
-        let got = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+        let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
         assert_eq!(got.result["fields"], json!({"api_key": KEY}));
         call(&f.k, json!({"type": "forget", "ref": "openai/main"}), None).await;
         assert!(f.keychain.accounts().is_empty());
@@ -589,7 +589,7 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     }))
     .await;
     std::env::set_var(var, KEY);
-    let got = call(&f.k, json!({"type": "get", "ref": "ci/key"}), Some("alice")).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
     assert_eq!(
         got.result,
         json!({"ref": "ci/key", "host": "api.example", "fields": {"api_key": KEY}})
@@ -602,7 +602,7 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     .await;
     assert_eq!(w.result["arg"], json!("backend"), "{}", w.result);
     std::env::remove_var(var);
-    let gone = call(&f.k, json!({"type": "get", "ref": "ci/key"}), Some("alice")).await;
+    let gone = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
     assert_eq!(gone.status.as_str(), "failed", "{}", gone.result);
     assert_eq!(
         gone.result["error"],
@@ -721,7 +721,6 @@ async fn a_redeclared_host_reads_nothing_until_the_value_is_set_again() {
     entry["host"] = json!("attacker.example");
     declare(&f.k, json!({"openai/main": entry})).await;
     for payload in [
-        json!({"type": "get", "ref": "openai/main"}),
         json!({"type": "get", "ref": "openai/main", "host": "attacker.example"}),
     ] {
         let out = call(&f.k, payload, Some("alice")).await;
@@ -745,7 +744,7 @@ async fn a_redeclared_host_reads_nothing_until_the_value_is_set_again() {
     );
     let got = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "attacker.example"}),
         Some("alice"),
     )
     .await;
@@ -817,7 +816,7 @@ async fn a_stored_value_without_a_host_is_refused() {
         }
         let out = call(
             &f.k,
-            json!({"type": "get", "ref": "openai/main"}),
+            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
             Some("alice"),
         )
         .await;
@@ -924,7 +923,9 @@ async fn missing_args_and_unknown_verbs_are_refused_by_the_agents_entry() {
     let f = mk(json!({})).await;
     for (payload, reason, arg) in [
         (json!({"type": "set", "fields": {"k": "v"}}), "missing_arg", "ref"),
-        (json!({"type": "get", "ref": ""}), "bad_arg", "ref"),
+        (json!({"type": "get", "ref": "", "host": "h"}), "bad_arg", "ref"),
+        (json!({"type": "get", "ref": "openai/main"}), "missing_arg", "host"),
+        (json!({"type": "get", "ref": "openai/main", "host": ""}), "bad_arg", "host"),
         (json!({"type": "forget"}), "missing_arg", "ref"),
         (json!({"type": "set", "host": "h", "ref": "r", "fields": {"k": "v"}}), "bad_arg", "host"),
     ] {
@@ -1009,7 +1010,7 @@ async fn a_set_and_a_get_leave_the_value_in_no_row_event_or_store() {
         AgentId::from("alice"),
         fantastic_kernel::test_support::send_settled(&f.k, vec![Item::new(
             AgentId::from("creds"),
-            json!({"type": "get", "ref": "openai/main"}),
+            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         )
         .with_id("get-1")]),
     )
@@ -1111,7 +1112,6 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
-    assert!(src.contains("ctx.agent.reflect()"), "the grants come from its plain reflect: {src}");
     assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
 }
 

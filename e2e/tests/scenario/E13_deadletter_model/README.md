@@ -18,7 +18,6 @@ The roster names a ROLE; each runner supplies whatever its kernel has:
 |---|---|
 | `memory` | `file_bridge` data store |
 | `flaky_plant` | `plant_probe` (test-only) |
-| `render_sink` | `cli` bundle |
 
 `plant_probe` is a TEST-ONLY bundle (the rust feature `scenario-probes`); a default build
 carries none of it.

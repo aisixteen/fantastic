@@ -28,7 +28,7 @@
 //!      recall reply refolds.
 //!      `history` is NOT covered here: its reply is a digest paged to what fits inline (the
 //!      `fit_reply` cap, about 25,000 tokens), so reaching 16,000 tokens takes about 450 rows,
-//!      over 200 scripted exchanges; the verb-blind rule is the one the `fantastic-ai-core`
+//!      over 200 scripted exchanges; the verb-blind rule is the one the `fantastic-ai`
 //!      unit `a_large_reply_is_whole_the_pass_it_arrives_and_an_anchor_from_the_next` holds.
 //!   N  `caching: none`, the raw mode: no fold, no anchor, no cache mark. The large read reply,
 //!      and a recall reply after it, stay whole in every later request, and the store is as it
@@ -42,7 +42,7 @@
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::kernel_fx::pyexec::{allowed_dash_c, python};
+use fantastic_e2e::kernel_fx::pyexec::allowed_dash_c;
 use fantastic_e2e::kernel_fx::{idle, passes_at_least};
 use fantastic_e2e::lines::{all};
 use fantastic_e2e::fixtures::{get, provider};
@@ -269,7 +269,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std::path::Path, token: &str, c: &mut Checks) -> Result<Option<String>> {
     let rig = Rig { hk, mocks };
     let root = hk.root_id.clone();
-    let py = python()?;
+    let py = fantastic_e2e::pyexec::python()?.display().to_string();
     let done = DONE.to_string();
     let read = call(FILES, json!({"type": "read", "path": "big.txt"}));
     let mut allt: Vec<Request> = Vec::new();

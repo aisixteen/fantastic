@@ -1,7 +1,5 @@
-//! The interpreter an `exec_bridge` probe runs (`python3` on the rig, found on PATH as
-//! the Python probes took `sys.executable`), and the allowlist line that names it.
-
-use crate::Result;
+//! The shell quoting a probe's exec allowlist uses, and the allowlist line that names an
+//! interpreter (found by [`crate::pyexec::python`]).
 
 /// `s` quoted for a shell the way `shlex.quote` does.
 #[must_use]
@@ -11,21 +9,6 @@ pub fn shlex_quote(s: &str) -> String {
     } else {
         format!("'{}'", s.replace('\'', "'\"'\"'"))
     }
-}
-
-/// The absolute path of `python3` on PATH.
-///
-/// # Errors
-/// No `python3` on PATH.
-pub fn python() -> Result<String> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for d in std::env::split_paths(&path) {
-        let p = d.join("python3");
-        if p.is_file() {
-            return Ok(p.display().to_string());
-        }
-    }
-    Err("no python3 on PATH".into())
 }
 
 /// The exec allowlist entry for `python -c <program>`: it matches the shell-joined

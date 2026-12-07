@@ -162,7 +162,7 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
 }
 
 /// A port free on this machine now (the OS picks it), for the first run that names none.
-pub(crate) fn free_port() -> Result<u16, String> {
+pub fn free_port() -> Result<u16, String> {
     let l = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("no free port to pick: {e}"))?;
     l.local_addr()
@@ -664,7 +664,7 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
         }
         // nothing outside the canvases
-        for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+        for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");

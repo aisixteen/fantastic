@@ -133,10 +133,10 @@ pub fn check_backend(host: &Host, handler: &str) -> Result<(), Value> {
 /// on its own record). `provider_id` is the write's, never the page's.
 fn set_up_schema(backend: &Value) -> Value {
     let mut s = backend.clone();
-    let chat = fantastic_ai_core::chat_bundle::RECORD.schema();
+    let chat = fantastic_ai::chat::RECORD.schema();
     if let (Some(props), Some(more)) = (s.get_mut("properties").and_then(Value::as_object_mut), chat["properties"].as_object()) {
         for (k, v) in more {
-            if k != fantastic_ai_core::remote_provider::PROVIDER_FIELD && !props.contains_key(k) {
+            if k != fantastic_ai::remote_provider::PROVIDER_FIELD && !props.contains_key(k) {
                 props.insert(k.clone(), v.clone());
             }
         }
@@ -221,32 +221,6 @@ pub fn typed(host: &Host, handler: &str, texts: &Map<String, Value>) -> Result<M
         }
     }
     Ok(fields)
-}
-
-/// A backend's DECLARED fields as one schema for the shared engine: the properties a set-up
-/// writes for it ([`set_up_schema`], the write-owned ones left out), nothing else allowed,
-/// none required (a change names only what it sets).
-pub fn fields_schema(host: &Host, handler: &str) -> Result<Value, String> {
-    check_backend(host, handler).map_err(|r| r["error"].as_str().unwrap_or("not a backend").to_string())?;
-    let (_, bundle) = host
-        .kernel
-        .bundles
-        .catalog()
-        .find(|(m, _)| *m == handler)
-        .ok_or_else(|| format!("this build links no backend {handler:?}"))?;
-    let mut props = set_up_schema(bundle.record().schema())["properties"].as_object().cloned().unwrap_or_default();
-    props.retain(|k, _| !WRITE_OWNED.contains(&k.as_str()));
-    Ok(json!({"type": "object", "properties": props, "additionalProperties": false}))
-}
-
-/// `fields` checked by the engine against the backend's declared fields: a name the
-/// backend does not declare, or a value of the wrong type, is refused.
-pub fn declared_fields(host: &Host, verb: &str, handler: &str, fields: Map<String, Value>) -> Result<Map<String, Value>, Value> {
-    let schema = fields_schema(host, handler).map_err(|e| fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, e))?;
-    let Value::Object(checked) = fantastic_kernel::verbs::validate(verb, &schema, &Value::Object(fields))? else {
-        unreachable!("the engine answers the checked arguments as an object")
-    };
-    Ok(checked)
 }
 
 /// Create, grant and boot; `done` gets where the record was written. The pair is made, then
@@ -354,39 +328,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fields_are_checked_against_the_backends_declared_fields() {
+    async fn the_providers_fields_are_listed_before_the_chats() {
         // the real backend: its record declares the fields (the shared test host's is a stand-in)
         let mut kernel = fantastic_kernel::Kernel::new();
         kernel.bundles.register(fantastic_vllm_backend::HANDLER_MODULE, fantastic_vllm_backend::VllmBundle);
         let h = Host { kernel: std::sync::Arc::new(kernel), cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        let vllm = "vllm_backend.tools";
-        let ok = |v: Value| declared_fields(&h, "configure_ai", vllm, v.as_object().cloned().unwrap());
-        assert_eq!(ok(json!({"model": "m1"})).unwrap()["model"], "m1");
-        // a name the backend does not declare — the verb and the target among them — is refused
-        for name in ["id", "handler_module", "parent_id", "zzz"] {
-            let r = ok(json!({ name: "x" })).expect_err(name);
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some(name)), "{r}");
-        }
-        // `type` is the call's own verb key, never a field: it is dropped, the verb stays
-        assert!(!ok(json!({"type": "delete_agent"})).unwrap().contains_key("type"));
-        // the ones the write sets itself are not the caller's
-        for name in WRITE_OWNED {
-            assert!(ok(json!({ name: "x" })).is_err(), "{name}");
-        }
-        // a wrongly typed value is refused, never coerced
-        assert!(ok(json!({"model": 3})).is_err());
-        // the chat's fields are the set-up's too (#632): its knobs and its prompt; the
-        // provider it names is the write's
-        let both = ok(json!({"temperature": 0.4, "max_tokens": 512, "system_prompt": "be brief"})).unwrap();
-        assert_eq!((both["temperature"].clone(), both["max_tokens"].clone()), (json!(0.4), json!(512)));
-        let r = ok(json!({"provider_id": "p"})).expect_err("provider_id");
-        assert_eq!(r["arg"].as_str(), Some("provider_id"), "{r}");
         let listed = backends(&h);
         let names: Vec<&str> = listed[0].fields.iter().map(|f| f.name.as_str()).collect();
         let at = |n: &str| names.iter().position(|x| *x == n).unwrap_or_else(|| panic!("{n} in {names:?}"));
         assert!(at("kv_slots") < at("temperature") && at("temperature") < at("max_tokens"), "the provider's first, then the chat's: {names:?}");
         assert!(!names.contains(&"provider_id"), "{names:?}");
-        assert!(declared_fields(&h, "configure_ai", "nope.tools", Map::new()).is_err());
     }
 
     #[tokio::test]

@@ -119,6 +119,7 @@ struct SectionDecl {
 struct TuiDecl {
     /// The sections, in order.
     #[schemars(length(min = 1, max = 16))]
+    #[allow(dead_code)] // read through the declaration's schema, never as a field
     tui: Vec<Value>,
 }
 
@@ -142,6 +143,7 @@ pub fn declared(view: &Value) -> bool {
     parse(view).is_ok()
 }
 
+#[cfg(test)]
 pub fn parse_tui(tui: &Value) -> Result<Vec<Section>, Value> {
     parse_whole(&json!({"tui": tui}))
 }
@@ -470,7 +472,6 @@ impl Panel for DeclaredPanel {
     fn needs(&self) -> Needs {
         Needs {
             rows: false,
-            reflect: true,
             watch: false,
         }
     }
@@ -619,16 +620,6 @@ impl Panel for DeclaredPanel {
 mod tests {
     use super::ro::testing::*;
     use super::*;
-
-    fn sec(show: &str, fields: Value) -> Section {
-        parse_tui(&json!([{"title": "T", "call": {"verb": "v"}, "show": show, "fields": fields}]))
-            .unwrap()
-            .remove(0)
-    }
-
-    fn body(sec: &Section, slot: Slot) -> String {
-        text(&render_section(sec, &slot))
-    }
 
     fn refusal_of(tui: Value) -> Value {
         parse_tui(&tui).expect_err("refused")

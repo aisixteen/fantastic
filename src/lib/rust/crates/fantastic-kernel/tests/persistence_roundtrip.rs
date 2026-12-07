@@ -982,7 +982,7 @@ async fn a_store_at_state_persists_into_a_state_folder_far_from_work() {
 }
 
 #[tokio::test]
-async fn a_legacy_relative_store_root_is_found_with_the_defaults() {
+async fn a_relative_store_root_is_under_the_work_folder() {
     let tmp = fresh_workdir();
     let work = tmp.path().join("w");
     let state = work.join(".fantastic");

@@ -123,7 +123,6 @@ impl Panel for SchedulerPanel {
     fn needs(&self) -> Needs {
         Needs {
             rows: false,
-            reflect: true,
             watch: true,
         }
     }

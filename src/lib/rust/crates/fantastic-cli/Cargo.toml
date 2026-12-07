@@ -38,12 +38,10 @@ fantastic-mcp-client = { path = "../bundles/fantastic-mcp-client" }
 # subprocess, no dlopen at run time, so the sandboxed tier may carry it; on every
 # other target nothing is linked and a send is refused naming the platform.
 fantastic-foundation-models-backend = { path = "../bundles/fantastic-foundation-models-backend" }
-fantastic-cli-bundle = { path = "../bundles/fantastic-cli-bundle" }
 # TEST-ONLY fixture agents the shared e2e scenarios name. OPTIONAL and
 # off by default — a production binary carries none of it.
 fantastic-scenario-probes = { path = "../bundles/fantastic-scenario-probes", optional = true }
-# Full-tier-only bundles — subprocess-using; only compiled into the
-# `full` feature build. iOS embedded slice MUST NOT pull them in.
+# Subprocess-using bundles: only compiled into the `full` feature build.
 fantastic-exec-bridge = { path = "../bundles/fantastic-exec-bridge", optional = true }
 # The base a folder bundle with a program extends — it spawns that program.
 fantastic-py-agent = { path = "../bundles/fantastic-py-agent", optional = true }
@@ -51,25 +49,15 @@ tokio = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
-# Default for the standalone CLI binary is the full tier — it runs on
-# Linux servers, macOS Pro builds, CI runners, and any unsandboxed
-# host. The subprocess-spawning bundle (exec_bridge — commands and PTY jobs) gates
-# to this feature; the `embedded` build excludes them at compile time.
+# The standalone binary links every bundle. The subprocess-spawning ones
+# (exec_bridge — commands and PTY jobs — and py_agent) gate to `full`;
+# `--no-default-features` builds without them.
 default = ["full"]
 
-# Full tier — no sandbox constraints. Subprocess-spawning bundles are
-# allowed. Server, CLI, macOS Pro app.
 full = [
     "dep:fantastic-exec-bridge",
     "dep:fantastic-py-agent",
 ]
-
-# Sandboxed / embedded-library tier — must compile clean for iOS /
-# iPadOS / visionOS / macOS Lite (App Sandbox). Compile-time
-# guarantee: no `std::process`, no `fork`, no dynamic library loading.
-# Building the CLI under this feature is unusual but supported (e.g.
-# an iOS-tier dev binary that refuses to register full-tier bundles).
-embedded = []
 
 # Compile the e2e scenario fixtures into the binary. `e2e/src/ai/scenario.rs`
 # (through the e2e artifact staging) builds with this; nothing else does, so a

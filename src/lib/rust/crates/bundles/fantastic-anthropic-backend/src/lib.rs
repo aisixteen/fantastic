@@ -24,22 +24,22 @@
 //! - USAGE: each stream's token counts accumulate into the agent's [`Usage`], side
 //!   calls included. The counts persist: every change rewrites the agent's own
 //!   `usage.json` with the running total, so a restart keeps them (#308). The
-//!   `usage` verb and `reflect` read them; `usage_reset` zeroes them.
+//!   `usage` verb and `reflect` read them.
 
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
 use base64::Engine;
-use fantastic_ai_core::caching;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::caching;
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::record::Credentials;
-use fantastic_ai_core::think::ThinkWrap;
-use fantastic_ai_core::USAGE_KEYS;
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::record::Credentials;
+use fantastic_ai::think::ThinkWrap;
+use fantastic_ai::USAGE_KEYS;
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{refusal_hint, with, MISSING_ARG};
 use schemars::JsonSchema;
@@ -48,7 +48,7 @@ use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub mod server;
@@ -72,7 +72,7 @@ pub const THINKING_FLOOR: i64 = 1024;
 
 const CFG: BackendConfig = BackendConfig {
     name: NAME,
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 /// ai-core's messages → (`system`, the user/assistant messages): every system message
@@ -108,7 +108,7 @@ fn to_wire(messages: &[Value], marks: bool, images: &Images) -> (String, bool, V
         let content = match m.get("content") {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Null) | None => String::new(),
-            Some(v) => fantastic_ai_core::helpers::shown(v),
+            Some(v) => fantastic_ai::helpers::shown(v),
         };
         let marked = marks && m.get(caching::CACHE_MARK).and_then(Value::as_bool) == Some(true);
         let blocks = if role == "system" {
@@ -233,22 +233,41 @@ impl Images {
 /// never came is dropped once it is older than the request timeout.
 type Stash = HashMap<(String, String), (Instant, Images)>;
 
-fn stash() -> &'static Mutex<Stash> {
-    static STASH: OnceLock<Mutex<Stash>> = OnceLock::new();
-    STASH.get_or_init(Mutex::default)
+/// What this backend keeps for the agents of ONE kernel ([`Kernel::extension`]): two
+/// kernels in one process never see each other's images, counts or budgets.
+#[derive(Default)]
+pub(crate) struct Shared {
+    /// The images that arrived and wait for their `complete`.
+    stash: Mutex<Stash>,
+    /// Each agent's counts since this kernel booted, keyed by id: the provider adds to
+    /// it, the verbs read it (`usage_since_boot`).
+    usage: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
+    /// Each agent's counts from before this kernel, keyed by id: loaded once from its
+    /// sidecar, the base the since-boot counts add to.
+    base: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
+    /// The output budgets read for a chat that names none, by provider, endpoint, model
+    /// and thinking budget: the API is asked once per kernel.
+    budgets: Mutex<HashMap<String, i64>>,
+}
+
+/// This backend's state on `kernel`.
+pub(crate) fn shared(kernel: &Kernel) -> Arc<Shared> {
+    kernel.extension::<Shared>("anthropic.state")
 }
 
 /// Keep one image's bytes for the request `rid` of this provider.
 fn stash_image(
+    kernel: &Kernel,
     agent: &str,
     rid: &str,
     image_ref: &Value,
     media_type: &str,
     bytes: fantastic_kernel::Bytes,
 ) {
-    let max_age = Duration::from_secs_f64(fantastic_ai_core::constants::SEND_TIMEOUT_SECS);
+    let max_age = Duration::from_secs_f64(fantastic_ai::constants::SEND_TIMEOUT_SECS);
     let now = Instant::now();
-    let mut held = stash().lock().expect("image stash poisoned");
+    let shared = shared(kernel);
+    let mut held = shared.stash.lock().expect("image stash poisoned");
     held.retain(|_, (at, _)| now.duration_since(*at) < max_age);
     let entry = held
         .entry((agent.to_string(), rid.to_string()))
@@ -261,8 +280,9 @@ fn stash_image(
 }
 
 /// The images kept for the request `rid`, taken out of the stash (none: empty).
-fn take_images(agent: &str, rid: &str) -> Images {
-    stash()
+fn take_images(kernel: &Kernel, agent: &str, rid: &str) -> Images {
+    shared(kernel)
+        .stash
         .lock()
         .expect("image stash poisoned")
         .remove(&(agent.to_string(), rid.to_string()))
@@ -855,23 +875,10 @@ impl Usage {
     }
 }
 
-/// Each agent's counts since this process booted, keyed by id: the provider adds to
-/// it, the verbs read it (`usage_since_boot`).
-fn usage_table() -> &'static Mutex<HashMap<String, Arc<Mutex<Usage>>>> {
-    static TABLE: OnceLock<Mutex<HashMap<String, Arc<Mutex<Usage>>>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Each agent's counts from before this process, keyed by id: loaded once from its
-/// sidecar, the base the since-boot counts add to.
-fn usage_base_table() -> &'static Mutex<HashMap<String, Arc<Mutex<Usage>>>> {
-    static TABLE: OnceLock<Mutex<HashMap<String, Arc<Mutex<Usage>>>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// The agent's running counts — created on first use.
-fn usage_of(agent_id: &AgentId) -> Arc<Mutex<Usage>> {
-    let mut table = usage_table().lock().expect("usage table poisoned");
+fn usage_of(kernel: &Kernel, agent_id: &AgentId) -> Arc<Mutex<Usage>> {
+    let shared = shared(kernel);
+    let mut table = shared.usage.lock().expect("usage table poisoned");
     Arc::clone(
         table
             .entry(agent_id.as_str().to_string())
@@ -881,7 +888,8 @@ fn usage_of(agent_id: &AgentId) -> Arc<Mutex<Usage>> {
 
 /// The agent's base counts, read from its sidecar the first time this process asks.
 fn base_of(agent_id: &AgentId, kernel: &Kernel) -> Arc<Mutex<Usage>> {
-    let mut table = usage_base_table().lock().expect("usage base poisoned");
+    let shared = shared(kernel);
+    let mut table = shared.base.lock().expect("usage base poisoned");
     if let Some(base) = table.get(agent_id.as_str()) {
         return Arc::clone(base);
     }
@@ -901,7 +909,8 @@ where
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    if usage_base_table()
+    if shared(kernel)
+        .base
         .lock()
         .expect("usage base poisoned")
         .contains_key(agent_id.as_str())
@@ -910,9 +919,11 @@ where
         return next(rec).await;
     }
     let id = agent_id.as_str().to_string();
-    fantastic_ai_core::remote_provider::kept_usage(agent_id, kernel, rec, move |rec, kept| async move {
+    let k = Arc::clone(kernel);
+    fantastic_ai::remote_provider::kept_usage(agent_id, kernel, rec, move |rec, kept| async move {
         if let Some(kept) = kept {
-            usage_base_table()
+            shared(&k)
+                .base
                 .lock()
                 .expect("usage base poisoned")
                 .entry(id)
@@ -956,13 +967,16 @@ fn write_usage_file(path: &std::path::Path, total: &Usage) -> Result<(), String>
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Forget an agent's counts in this process: the since-boot ones and the base.
-fn forget_counts(agent_id: &str) {
-    usage_table()
+/// Forget an agent's counts on this kernel: the since-boot ones and the base.
+fn forget_counts(kernel: &Kernel, agent_id: &str) {
+    let shared = shared(kernel);
+    shared
+        .usage
         .lock()
         .expect("usage table poisoned")
         .remove(agent_id);
-    usage_base_table()
+    shared
+        .base
         .lock()
         .expect("usage base poisoned")
         .remove(agent_id);
@@ -1325,7 +1339,7 @@ impl SseState {
         let evt: Value = serde_json::from_str(data).map_err(|e| ProviderError {
             message: e.to_string(),
             kind: "JSONDecodeError",
-            class: fantastic_ai_core::provider::ErrorClass::Pass,
+            class: fantastic_ai::provider::ErrorClass::Pass,
         })?;
         match evt.get("type").and_then(Value::as_str).unwrap_or("") {
             "message_start" => {
@@ -1434,8 +1448,8 @@ impl SseState {
                 return Err(ProviderError::raised(format!(
                     "{NAME}: {} stream error: {}: {}",
                     self.endpoint,
-                    fantastic_ai_core::helpers::shown(err.get("type").unwrap_or(&Value::Null)),
-                    fantastic_ai_core::helpers::shown(err.get("message").unwrap_or(&Value::Null)),
+                    fantastic_ai::helpers::shown(err.get("type").unwrap_or(&Value::Null)),
+                    fantastic_ai::helpers::shown(err.get("message").unwrap_or(&Value::Null)),
                 )));
             }
             _ => {}
@@ -1477,7 +1491,7 @@ impl SseState {
         let id = AgentId::from(self.log.agent_id.as_str());
         let total = self.total().to_json();
         let usage = Arc::clone(&self.usage);
-        fantastic_ai_core::remote_provider::keep_usage(&id, &self.log.kernel, &total, usage, |usage, r| async move {
+        fantastic_ai::remote_provider::keep_usage(&id, &self.log.kernel, &total, usage, |usage, r| async move {
             if let Err(e) = r {
                 usage.lock().expect("usage poisoned").log_error = Some(e);
             }
@@ -1603,7 +1617,7 @@ fn build_provider_with(
                 .get("thinking_display")
                 .and_then(Value::as_str)
                 .map(String::from),
-            usage: usage_of(agent_id),
+            usage: usage_of(kernel, agent_id),
             base: base_of(agent_id, kernel),
             usage_file: usage_file_of(agent_id, kernel),
             kernel: Arc::clone(kernel),
@@ -1635,7 +1649,7 @@ fn priced(counts: &Usage, meta: &Map<String, Value>) -> Value {
 fn total_counts(agent_id: &AgentId, kernel: &Kernel) -> Usage {
     let base_arc = base_of(agent_id, kernel);
     let base = base_arc.lock().expect("usage base poisoned");
-    let boot_arc = usage_of(agent_id);
+    let boot_arc = usage_of(kernel, agent_id);
     let boot = boot_arc.lock().expect("usage poisoned");
     base.plus(&boot)
 }
@@ -1649,15 +1663,14 @@ fn usage_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
 /// The counts this kernel process has seen since it booted (`usage_since_boot`).
 fn usage_since_boot_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let meta = helpers::agent_meta(agent_id, kernel);
-    let boot_arc = usage_of(agent_id);
+    let boot_arc = usage_of(kernel, agent_id);
     let boot = boot_arc.lock().expect("usage poisoned");
     priced(&boot, &meta)
 }
 
 /// `usage` — args: reset? (bool). The agent's token usage since it was created, and
 /// `usage_since_boot` over this process. `reset: true` returns the counts, then
-/// zeroes the since-boot counts (the total is kept: see `usage_reset`). Python
-/// `_usage`.
+/// zeroes the since-boot counts (the total is kept).
 fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
     let mut out = usage_now(agent_id, kernel);
     if let Some(m) = out.as_object_mut() {
@@ -1667,25 +1680,7 @@ fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
         );
     }
     if reset {
-        *usage_of(agent_id).lock().expect("usage poisoned") = Usage::default();
-    }
-    out
-}
-
-/// `usage_reset` — returns the total counts as they stood, then zeroes them for
-/// good: this process's counts, the base, and the sidecar (rewritten as zeros).
-fn usage_reset_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
-    let out = usage_now(agent_id, kernel);
-    let base_arc = base_of(agent_id, kernel);
-    let boot_arc = usage_of(agent_id);
-    let mut base = base_arc.lock().expect("usage base poisoned");
-    let mut boot = boot_arc.lock().expect("usage poisoned");
-    *base = Usage::default();
-    *boot = Usage::default();
-    if let Some(path) = usage_file_of(agent_id, kernel) {
-        if let Err(e) = write_usage_file(&path, &Usage::default()) {
-            boot.log_error = Some(e);
-        }
+        *usage_of(kernel, agent_id).lock().expect("usage poisoned") = Usage::default();
     }
     out
 }
@@ -1776,12 +1771,12 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-    fantastic_ai_core::remote_provider::setting(agent_id, kernel, CAPABILITIES_FIELD, rec, move |rec, kept| async move {
+    fantastic_ai::remote_provider::setting(agent_id, kernel, CAPABILITIES_FIELD, rec, move |rec, kept| async move {
         let kept = kept.and_then(|v| v.as_object().cloned()).unwrap_or_default();
         let (id2, k2) = (id.clone(), Arc::clone(&k));
-        fantastic_ai_core::remote_provider::default_model(&id2, &k2, rec, move |rec, default| async move {
+        fantastic_ai::remote_provider::default_model(&id2, &k2, rec, move |rec, default| async move {
             let meta = helpers::agent_meta(&id, &k);
-            let mut models = fantastic_ai_core::remote_provider::listed_models(&meta);
+            let mut models = fantastic_ai::remote_provider::listed_models(&meta);
             models.extend(meta.get("model").and_then(Value::as_str).map(String::from));
             models.extend(default);
             models.extend(kept.keys().cloned());
@@ -1916,7 +1911,7 @@ pub struct AnthropicRecord {
     /// Adaptive thinking with its text shown (summarized) or hidden (omitted).
     pub thinking_display: Option<ThinkingDisplay>,
     /// USD per million tokens by model: {<model>: {input, output, cache_read?, cache_write_5m?}}; a model with no entry is unpriced (never $0).
-    pub prices: Option<std::collections::BTreeMap<String, fantastic_ai_core::record::ModelPrice>>,
+    pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
     /// USD per million input tokens for a long-context request, for every model in prices.
     #[schemars(range(min = 0))]
     pub price_input_long_per_mtok: Option<f64>,
@@ -1934,7 +1929,7 @@ pub struct AnthropicRecord {
     pub usage_log: Option<String>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// The API key's credential store and ref; absent, no key header goes out.
     pub credentials: Option<Credentials>,
     /// The memory store agent that keeps this agent's settings (e.g. a ram_store).
@@ -1942,7 +1937,7 @@ pub struct AnthropicRecord {
     /// The models this provider lists.
     pub models: Option<Vec<String>>,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
 }
 
 fantastic_kernel::record!(AnthropicRecord);
@@ -1956,14 +1951,9 @@ pub struct UsageVerb {
     pub reset: Option<bool>,
 }
 
-/// Returns the agent's token usage since it was created (as `usage` does), then zeroes it for good: the counts in the agent's usage.json are rewritten as zeros.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UsageResetVerb {}
-
 mod declared {
-    use super::{UsageResetVerb, UsageVerb};
-    use fantastic_ai_core::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
+    use super::UsageVerb;
+    use fantastic_ai::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
         "boot" => Boot,
@@ -1972,7 +1962,6 @@ mod declared {
         "models" => Models,
         "set_default_model" => SetDefaultModel,
         "usage" => UsageVerb,
-        "usage_reset" => UsageResetVerb,
     }
 }
 
@@ -2027,7 +2016,7 @@ impl Handler for AnthropicBundle {
         }
         // EVERY OTHER VERB SETTLES BY ITS STEPS (#795): the kept usage base first (a
         // read), then the verb's own reads and writes
-        let settle = fantastic_ai_core::steps::deferred(kernel);
+        let settle = fantastic_ai::steps::deferred(kernel);
         let (id, k) = (agent_id.clone(), Arc::clone(kernel));
         preload_base(agent_id, kernel, (call, settle), move |(call, settle)| async move {
             run_verb(&id, call, &k, settle).await;
@@ -2065,14 +2054,14 @@ impl Handler for AnthropicBundle {
             return Ok((Some(r), None));
         };
         let n = bytes.len();
-        stash_image(agent_id.as_str(), &a.rid, &json!(image.image_ref), &image.media_type, bytes);
+        stash_image(kernel, agent_id.as_str(), &a.rid, &json!(image.image_ref), &image.media_type, bytes);
         Ok((Some(json!({"rid": a.rid, "image": image.image_ref, "bytes": n})), None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
         let file = usage_file_of(agent_id, kernel);
-        forget_counts(agent_id.as_str());
+        forget_counts(kernel, agent_id.as_str());
         if let Some(file) = file {
             let _ = std::fs::remove_file(file);
         }
@@ -2091,7 +2080,7 @@ impl Handler for AnthropicBundle {
 }
 
 /// One verb of an anthropic provider, its usage base loaded: settled by its steps.
-async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>, settle: fantastic_ai_core::steps::Settle) {
+async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>, settle: fantastic_ai::steps::Settle) {
     use declared::Call;
     let (id, k) = (agent_id.clone(), Arc::clone(kernel));
     match call {
@@ -2114,28 +2103,17 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             .await;
         }
         Call::UsageVerb(a) => settle.reply(usage_reply(agent_id, a.reset == Some(true), kernel)),
-        Call::UsageResetVerb(_) => {
-            let out = usage_reset_reply(agent_id, kernel);
-            let zero = Usage::default().to_json();
-            fantastic_ai_core::remote_provider::keep_usage(agent_id, kernel, &zero, (out, settle), move |(out, settle), r| async move {
-                if let Err(e) = r {
-                    usage_of(&id).lock().expect("usage poisoned").log_error = Some(e);
-                }
-                settle.reply(out);
-            })
-            .await;
-        }
         Call::Complete(a) => {
             // A `complete` takes its request's images out of the stash here, before any
             // path that can refuse or fail it, so none keeps them.
-            let images = take_images(agent_id.as_str(), &a.rid);
+            let images = take_images(kernel, agent_id.as_str(), &a.rid);
             // The API is read for what the record leaves to it before a pass runs (with
             // the key read for it, a step); an API that does not answer refuses the verb,
             // naming the field. The model of the pass, as `complete` resolves it: the
             // call's, else the default.
             let chat_max = a.knobs.as_ref().and_then(|kn| kn.max_tokens);
             let (pid, pk) = (agent_id.clone(), Arc::clone(kernel));
-            let prepare: fantastic_ai_core::remote_provider::Prepare = Box::new(move |key, args, model| {
+            let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, model| {
                 Box::pin(async move {
                     let mut args = args;
                     let (budget, write) = server::resolve(&pid, &pk, model, chat_max, key.as_ref()).await?;
@@ -2143,11 +2121,11 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
                     if let Some(n) = budget {
                         args.knobs.get_or_insert_with(Default::default).max_tokens = Some(n);
                     }
-                    Ok::<_, serde_json::Value>(fantastic_ai_core::remote_provider::Prepared { args, write })
+                    Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared { args, write })
                 })
             });
             let caller = caller_of(&a.rid);
-            fantastic_ai_core::remote_provider::complete_verb(
+            fantastic_ai::remote_provider::complete_verb(
                 agent_id,
                 a,
                 kernel,
@@ -2164,7 +2142,7 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            fantastic_ai_core::remote_provider::models_verb(
+            fantastic_ai::remote_provider::models_verb(
                 agent_id,
                 kernel,
                 Some(KEYS),
@@ -2180,14 +2158,14 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             .await;
         }
         Call::SetDefaultModel(a) => {
-            fantastic_ai_core::remote_provider::set_default_verb(agent_id, &a, kernel, settle).await;
+            fantastic_ai::remote_provider::set_default_verb(agent_id, &a, kernel, settle).await;
         }
     }
 }
 
 /// How this backend reads its key: optional (an endpoint behind no key).
-const KEYS: fantastic_ai_core::remote_provider::Keys =
-    fantastic_ai_core::remote_provider::Keys { backend: NAME, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys =
+    fantastic_ai::remote_provider::Keys { backend: NAME, required: false };
 
 #[cfg(test)]
 mod tests;

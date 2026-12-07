@@ -23,7 +23,8 @@ async fn host(
                           "can": {"kernel_state": {"call": ["*"]}}});
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": port,
+               "can": {"kernel_state": {"call": ["*"]}}}),
         rest,
     ] {
         let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])

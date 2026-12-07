@@ -17,7 +17,6 @@ The roster names a ROLE; each runner supplies whatever its kernel has:
 | role | rust |
 |---|---|
 | `memory` | `file_bridge` data store |
-| `render_sink` | `cli` bundle |
 
 ## Running it
 

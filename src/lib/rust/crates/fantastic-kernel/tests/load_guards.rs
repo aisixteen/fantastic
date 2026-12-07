@@ -147,3 +147,20 @@ fn a_line_naming_no_record_is_refused_at_load() {
     let msg = format!("{err}");
     assert!(msg.contains("record 'a'") && msg.contains("can['ghost'] names no agent"), "{msg}");
 }
+
+/// Each part of a `call` + `create` target is checked at load alone: a parent
+/// holding only the `call` part leaves the child's `create` part dead.
+#[test]
+fn a_call_and_create_pair_over_the_parents_cap_is_refused_at_load() {
+    let (_t, kernel) = mk();
+    let err = kernel
+        .load(state(json!([
+            {"id": "root", "parent_id": null, "meta": {}},
+            {"id": "x", "parent_id": "root", "meta": {}},
+            {"id": "p", "parent_id": "root", "can": {"x": {"call": ["ping"]}}},
+            {"id": "c", "parent_id": "p", "can": {"x": {"call": ["ping"], "create": {"who": ["*"], "what": "*"}}}}
+        ])))
+        .unwrap_err();
+    let msg = format!("{err}");
+    assert!(msg.contains("record 'c'") && msg.contains("can['x']"), "{msg}");
+}

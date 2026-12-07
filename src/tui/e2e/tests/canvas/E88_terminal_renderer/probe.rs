@@ -486,7 +486,6 @@ mod tests {
         assert_eq!(t[2].1, [20, 190, 240, 160]);
         assert_eq!(t[3].0["id"], "cell_load0003");
         assert_eq!(t[3].0["handler_module"], "exec_bridge.tools");
-        assert!(t[3].0.get("can_call").is_none());
     }
 
     #[test]

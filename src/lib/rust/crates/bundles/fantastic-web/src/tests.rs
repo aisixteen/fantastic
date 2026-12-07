@@ -55,29 +55,29 @@ fn mk_kernel(tmp: &TempDir, register_ws: bool, register_rest: bool) -> Arc<Kerne
 }
 
 /// THE CAP (rule 6): a leg's line on a target outside the host's tree works only
-/// as far as the host's own lines give there. The host takes every line its legs
-/// hold (`$parent` names the host itself, which needs none). Each write of the
-/// host's lines drops the legs' lines it leaves over the cap (#918), so the legs'
-/// lines are written again once the host holds them all.
+/// as far as the host's own lines give there, and a line the operator writes over
+/// the host's cap is trimmed. So the host takes each line of `can` (`$parent` names
+/// the host itself, which needs none) BEFORE its leg is given it.
+pub(super) fn host_holds(kernel: &Arc<Kernel>, web_id: &str, can: Value) {
+    for (target, line) in can.as_object().cloned().unwrap_or_default() {
+        if target != "$parent" {
+            fantastic_kernel::test_support::grant(kernel, web_id, &target, line);
+        }
+    }
+}
+
+/// The host's copy of its legs' lines, written after them (a line the host did not
+/// hold when the leg was made was trimmed: use [`host_holds`] first for those).
 pub(super) fn host_holds_legs_lines(kernel: &Arc<Kernel>, web_id: &str) {
     let Some(web) = kernel.resolve_target(web_id) else { return };
-    let mut legs: Vec<(String, Map<String, Value>)> = Vec::new();
     for leg in web.child_ids() {
         let Some(a) = kernel.resolve_target(leg.as_str()) else { continue };
         let rec = a.record();
         let Some(lines) = rec.meta.get("can").and_then(Value::as_object) else { continue };
-        legs.push((leg.as_str().to_string(), lines.clone()));
-    }
-    for (_, lines) in &legs {
         for (target, line) in lines {
             if target != "$parent" {
                 fantastic_kernel::test_support::grant(kernel, web_id, target, line.clone());
             }
-        }
-    }
-    for (leg, lines) in legs {
-        for (target, line) in lines {
-            fantastic_kernel::test_support::grant(kernel, &leg, &target, line);
         }
     }
 }
@@ -178,6 +178,7 @@ async fn web_with_ws_child_serves_ws() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
@@ -249,6 +250,7 @@ async fn web_with_rest_child_serves_rest() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
@@ -369,6 +371,7 @@ async fn stage_web_with_ws_leg(
         // The leg is the SENDER of every frame now, so it needs its own lines,
         // wired by an operator. A line's target is a LITERAL id, never `"*"`.
         ws_rec["can"] = json!({"kernel_state": {"call": ["*"]}, "$parent": {"call": ["*"]}});
+        host_holds(&kernel, web_id, ws_rec["can"].clone());
     }
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), ws_rec)])
         .await
@@ -577,18 +580,19 @@ async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "create file_bridge: {r}");
+    let lines = json!({"kernel_state": {"call": ["*"]}, id: {"call": ["*"]}});
+    // its host first, which caps it
+    if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
+        host_holds(kernel, host.as_str(), lines.clone());
+    }
     let g = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),
-            json!({"type": "update_agent", "id": leg, "can": {"kernel_state": {"call": ["*"]}, id: {"call": ["*"]}}}),
+            json!({"type": "update_agent", "id": leg, "can": lines}),
         )])
         .await
         .remove(0)
         .result;
     assert!(g.get("error").is_none(), "grant the leg: {g}");
-    // and its host, which caps it
-    if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
-        host_holds_legs_lines(kernel, host.as_str());
-    }
 }
 
 /// A binary frame is an ordinary envelope plus a body at
@@ -1044,6 +1048,7 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
         .remove(0)
         .result;
     // web_rest child — may reach the file_bridge (egress side).
+    host_holds(&kernel, web_id, json!({fb_id: {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({
@@ -1151,6 +1156,7 @@ async fn open_rest_leg_dispatches_including_the_reflect_routes() {
         .await
         .remove(0)
         .result;
+    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}));
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": web_id,
@@ -1288,10 +1294,11 @@ async fn stage_host(
                "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
         json!({"type": "create_agent", "parent_id": "kernel_state",
                "handler_module": "file_bridge.tools", "allow": ["."], "id": fb_id, "root": "served"}),
+        json!({"type": "update_agent", "id": web_id, "can": {"$parent": {"call": ["*"]},
+               "kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": web_id,
                "handler_module": "web_rest.tools", "id": rest_id,
                "can": {"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
-        json!({"type": "update_agent", "id": web_id, "can": {"$parent": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
     ] {
         let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
             .await

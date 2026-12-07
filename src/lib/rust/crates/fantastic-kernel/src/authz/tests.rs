@@ -319,6 +319,18 @@ fn ok(k: &Kernel, principal: &str, act: &Act, resource: &str) -> bool {
     k.cedar(&aid(principal), act, &aid(resource))
 }
 
+/// Replace `id`'s whole `can` WITHOUT trimming the lines below it: a stale line
+/// below a narrowed ancestor, so the cap at call time is what refuses it.
+fn set_can_stale(k: &Kernel, id: &str, can: Value) {
+    let a = k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    a.edit_can(|c, _| {
+        *c = can.as_object().cloned().unwrap_or_default();
+        Ok(true)
+    })
+    .expect("agent exists");
+    k.grants_can_changed(&aid(id));
+}
+
 /// Replace `id`'s whole `can`.
 fn set_can(k: &Kernel, id: &str, can: Value) {
     k.edit_can(&aid(id), |c, _| {
@@ -828,26 +840,28 @@ fn cap_applies_for_every_ancestor() {
     assert!(!allowed(&k, "t1_lead", &call("delete_repo"), "github"));
     assert!(k.may_call(&aid("t1_lead"), "issues", &aid("github")));
     assert!(!k.may_call(&aid("t1_w1"), "issues", &aid("github")));
-    // j: canvas_root loses its github line: t1_lead's line below it is no longer
-    // live, so it goes with it (#918), and nothing allows the call
-    set_can(
+    // j: canvas_root loses its github line; Cedar alone still allows t1_lead
+    // (its line is unchanged), the cap refuses it
+    set_can_stale(
         &k,
         "canvas_root",
         json!({"memory": {"call": ["append", "read"]}}),
     );
-    assert!(!ok(&k, "t1_lead", &call("issues"), "github"));
+    assert!(ok(&k, "t1_lead", &call("issues"), "github"));
     assert!(!allowed(&k, "t1_lead", &call("issues"), "github"));
     assert!(!k.may_call(&aid("t1_lead"), "issues", &aid("github")));
-    // given back above, the line below stays gone
-    set_can(&k, "canvas_root", json!({"github": {"call": ["issues"]}}));
+    // the nearer ancestor caps the same way
+    set_can_stale(&k, "canvas_root", json!({"github": {"call": ["issues"]}}));
+    assert!(allowed(&k, "t1_lead", &call("issues"), "github"));
+    set_can_stale(&k, "team_1", json!({}));
     assert!(!allowed(&k, "t1_lead", &call("issues"), "github"));
-    // h': web loses its canvas_root line: canvas_ws's create line below goes too
-    set_can(
+    // h': web loses its canvas_root line; canvas_ws's own set still allows
+    set_can_stale(
         &k,
         "web",
         json!({"files": {"call": ["read", "list", "write"]}}),
     );
-    assert!(!ok(&k, "canvas_ws", &crt("chat", "cell_1"), "canvas_root"));
+    assert!(ok(&k, "canvas_ws", &crt("chat", "cell_1"), "canvas_root"));
     assert!(!allowed(
         &k,
         "canvas_ws",
@@ -870,7 +884,7 @@ fn cap_applies_for_every_ancestor() {
     assert!(k.allowed(&aid("team_1"), &call("send"), &w1));
     assert!(!k.allowed_written(&aid("team_1"), &call("send"), &w1));
     assert!(k.allowed_written(&aid("t1_lead"), &call("issues"), &github));
-    set_can(&k, "team_1", json!({}));
+    set_can_stale(&k, "team_1", json!({}));
     assert!(!k.allowed_written(&aid("t1_lead"), &call("issues"), &github));
 }
 

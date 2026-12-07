@@ -89,7 +89,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     std::fs::create_dir_all(work.join(".fantastic"))?;
     std::fs::write(
         work.join(".fantastic/agent.yaml"),
-        serde_yaml::to_string(&json!({"id": spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": 3}))?,
+        serde_yaml::to_string(&json!({"id": spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": 3, "daemon": true}))?,
     )?;
     let mut hk = HostKernel::boot(&spec, &work).await?;
     let mut c = Checks::new();

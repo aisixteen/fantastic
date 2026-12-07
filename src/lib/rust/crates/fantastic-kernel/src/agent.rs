@@ -342,11 +342,6 @@ impl Agent {
             .any(|c| c.id == *id)
     }
 
-    /// Direct child count.
-    pub fn child_count(&self) -> usize {
-        self.children.read().expect("children lock poisoned").len()
-    }
-
     /// Snapshot of direct child ids, in CREATION ORDER — python's dict order.
     pub fn child_ids(&self) -> Vec<AgentId> {
         self.children

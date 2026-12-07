@@ -218,7 +218,6 @@ impl Panel for GenericPanel {
         // an agent with none costs an empty list.
         Needs {
             rows: true,
-            reflect: true,
             watch: false,
         }
     }

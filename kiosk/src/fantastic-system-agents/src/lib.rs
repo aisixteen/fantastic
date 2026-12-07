@@ -45,7 +45,7 @@ pub fn verbs(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// The agent's renderer: the ES module the canvas page mounts in its frame (canvas spec §1.5).
+/// The agent's renderer: the ES module the canvas page mounts in its frame.
 pub fn renderer(id: &str) -> Option<&'static str> {
     match id {
         power::ID => Some(power::RENDERER),

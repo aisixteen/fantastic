@@ -13,23 +13,23 @@
 //! and the last one the `usage`. BOTH text channels are read (a reasoning model
 //! streams its deliberation as `reasoning_content`, some servers as
 //! `reasoning`); the deliberation is wrapped in `<think>…</think>` once per pass
-//! (`fantastic_ai_core::think`). RAW MODE: NO `tools` array is sent and NO
+//! (`fantastic_ai::think`). RAW MODE: NO `tools` array is sent and NO
 //! `tool_calls` are read — ai-core reads the calls from the finished
 //! content text through the dialect layer.
 
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_ai_core::constants::DEFAULT_PASS_TOKENS;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::provider::{
+use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::declared::provider;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::record::{Credentials, ProviderRecord};
-use fantastic_ai_core::think::ThinkWrap;
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::think::ThinkWrap;
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
@@ -49,7 +49,7 @@ const BACKEND: &str = "openai_backend";
 const CFG: BackendConfig = BackendConfig {
     name: "openai_backend",
     // the server's window is the record's to name (`context_window`)
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ── provider (SSE transport) ────────────────────────────────────────
@@ -104,7 +104,7 @@ impl Provider for OpenAiProvider {
             .map(|m| {
                 let mut m = m.clone();
                 if let Some(o) = m.as_object_mut() {
-                    o.remove(fantastic_ai_core::caching::CACHE_MARK);
+                    o.remove(fantastic_ai::caching::CACHE_MARK);
                 }
                 m
             })
@@ -149,7 +149,7 @@ impl Provider for OpenAiProvider {
                 message: format!("{error} (status code: {code})"),
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
-                class: fantastic_ai_core::provider::http_class(code),
+                class: fantastic_ai::provider::http_class(code),
             });
         }
         Ok(consume_sse(resp, Arc::clone(&self.report), self.stream_idle, self.endpoint.clone()))
@@ -311,9 +311,9 @@ pub struct OpenAiRecord {
     pub max_tokens: Option<i64>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// A door's key, when the server sits behind one — absent = no header.
     pub credentials: Option<Credentials>,
     /// The memory store agent that keeps this agent's settings (e.g. a ram_store).
@@ -362,14 +362,14 @@ impl Handler for OpenAiBackendBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
             Some(KEYS),
             None,
             build_provider_with,
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
         .await
@@ -391,8 +391,8 @@ impl Handler for OpenAiBackendBundle {
 }
 
 /// How this backend reads its key: a door's, optional.
-const KEYS: fantastic_ai_core::remote_provider::Keys =
-    fantastic_ai_core::remote_provider::Keys { backend: BACKEND, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys =
+    fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false };
 
 /// The provider this agent is configured for, built per call with the key read for
 /// it. `endpoint` and `model` are REQUIRED — nothing is guessed.

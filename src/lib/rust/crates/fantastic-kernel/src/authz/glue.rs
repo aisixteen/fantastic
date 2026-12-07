@@ -304,10 +304,37 @@ pub(crate) fn check_live(
     Ok(())
 }
 
+/// THE PART WITHIN THE CAP of `can`, held by `holder` under `parent` (#918): each
+/// level on each target judged alone ([`check_live`]); one over the parent's cap is
+/// dropped, and a target left with none goes. A line on an id not in the tree is
+/// kept: only the cap is trimmed. What the operator's write keeps.
+pub(crate) fn within_cap(kernel: &Kernel, holder: &str, parent: Option<&AgentId>, can: &Value) -> Value {
+    let Some(map) = can.as_object() else { return can.clone() };
+    let mut out = Map::new();
+    for (t, entry) in map {
+        let Some(levels) = entry.as_object() else {
+            out.insert(t.clone(), entry.clone());
+            continue;
+        };
+        let mut kept = Map::new();
+        for (level, slot) in levels {
+            let one = json!({ t.clone(): { level.clone(): slot.clone() } });
+            let named = std::collections::HashSet::from([t.clone()]);
+            if check_live(kernel, holder, parent, &one, Some(&named)).is_ok() {
+                kept.insert(level.clone(), slot.clone());
+            }
+        }
+        if !kept.is_empty() {
+            out.insert(t.clone(), Value::Object(kept));
+        }
+    }
+    Value::Object(out)
+}
+
 /// A NARROWED LINE TAKES ITS CHILDREN'S WITH IT (#918): after `holder`'s `can`
-/// changed, every agent below it loses the lines that are no longer live under
-/// its parent ([`check_live`]), parents first, each removal its own `can` edit
-/// (an `updated` event). A line is one level on one target, so a target holding
+/// changed, every agent below it loses the lines that are now over its parent's
+/// cap ([`within_cap`]), parents first, each removal its own `can` edit (an
+/// `updated` event). A line is one level on one target, so a target holding
 /// `call` and `create` may lose one and keep the other.
 pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
     let Some(h) = agent(kernel, holder) else { return };
@@ -318,12 +345,12 @@ pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
         let Some(parent) = a.parent_id.clone() else { continue };
         let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
         let Some(Value::Object(map)) = can else { continue };
+        let kept = within_cap(kernel, id.as_str(), Some(&parent), &Value::Object(map.clone()));
         let mut dead: Vec<(String, String)> = Vec::new();
         for (t, entry) in &map {
             let Some(levels) = entry.as_object() else { continue };
-            for (level, slot) in levels {
-                let one = json!({ t.clone(): { level.clone(): slot.clone() } });
-                if check_live(kernel, id.as_str(), Some(&parent), &one, None).is_err() {
+            for level in levels.keys() {
+                if kept.get(t).and_then(|e| e.get(level)).is_none() {
                     dead.push((t.clone(), level.clone()));
                 }
             }

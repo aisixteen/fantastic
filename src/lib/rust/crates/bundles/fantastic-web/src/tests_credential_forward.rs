@@ -73,7 +73,7 @@ async fn a_call_reply_frame_carries_the_outcomes_secret_marks() {
         port,
         &web,
         json!({"type": "call", "id": "c-get", "target": "creds",
-               "payload": {"type": "get", "ref": REF}}),
+               "payload": {"type": "get", "ref": REF, "host": "api.example.com"}}),
     )
     .await;
     assert_eq!(got["data"]["fields"]["api_key"], json!(VALUE), "{got}");
@@ -145,7 +145,7 @@ async fn forward_get_to_a_connected_credential_store_is_recorded_as_secret() {
     let out = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
             AgentId::from(leg.as_str()),
             json!({"type": "forward", "target": "creds",
-                   "payload": {"type": "get", "ref": REF}}),
+                   "payload": {"type": "get", "ref": REF, "host": "api.example.com"}}),
         )
         .with_id("far-get-1")])
         .await
@@ -191,7 +191,7 @@ async fn forward_set_to_a_connected_credential_store_never_records_the_value_on_
     assert!(kept.contains("[secret]"), "{kept}");
     assert!(!kept.contains(VALUE), "the caller kept the value: {kept}");
     // B really stored it
-    let there = op(&kb, "creds", json!({"type": "get", "ref": REF})).await;
+    let there = op(&kb, "creds", json!({"type": "get", "ref": REF, "host": "api.example.com"})).await;
     assert_eq!(
         there.result["fields"]["api_key"],
         json!(VALUE),

@@ -1,5 +1,5 @@
-//! Process edge of the io family — rust mirror of the canonical python
-//! `io/exec_bridge` (which is canonical; on disagreement this crate is wrong).
+//! Process edge of the io family — the exec bridge bundle. The machinery it drives
+//! (job table, PTY jobs, relay, monitors) is the `fantastic-exec` library.
 //!
 //! Who may call the bridge is the kernel's `can` lines alone (and the ancestor
 //! cap); the bridge itself is bound by a **regex command ALLOWLIST**:
@@ -28,7 +28,7 @@
 //! SIGKILLs the real process).
 //!
 //! **NOT a sandbox.** An allowlisted command is a NAMED command, with all of that
-//! command's reach — a python it permits still has `open()`, `socket`,
+//! command's reach — an interpreter it permits still has `open()`, `socket`,
 //! `subprocess`. The allowlist buys exactly one property: the OPERATOR chose WHICH
 //! commands may run, and a program cannot pick a different one. Anything stronger
 //! needs an OS mechanism (`sandbox-exec`, a separate uid, a container) and is
@@ -47,17 +47,18 @@ use async_trait::async_trait;
 use fantastic_bundle::{io_error_str, py_repr, py_repr_value};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    bad, refusal, refusal_hint, with, MISSING_ARG, NOT_FOUND, TRANSPORT_ERROR,
+    bad, refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_ERROR,
     UNAUTHORIZED, UNHANDLED,
 };
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
+use fantastic_exec::{child_env, jobs, monitor, no_such_job, pty, relay, spawn, sys, tail, JobRef};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 /// The child-side connector (`connector.py` beside this file).
 ///
 /// It is pure-stdlib Python (`os, json, socket, struct, threading, queue, sys`) with
-/// zero dependency on the python kernel. A program that wants a `kernel` global
+/// no other dependency. A program that wants a `kernel` global
 /// INCLUDES this text in its own source (it is a library the program bundles, not
 /// something the bridge prepends). That makes the wire identical by construction rather
 /// than by discipline: `[4-byte BE length | kind | rest]` (T = JSON, B = the io_bridge
@@ -68,7 +69,7 @@ pub const CONNECTOR_SRC: &str = include_str!("connector.py");
 /// `handler_module` key under which this bundle registers.
 pub const HANDLER_MODULE: &str = "exec_bridge.tools";
 
-// ── the command gate: a REGEX allowlist (py `_allowed_patterns` / `_command_permitted`) ──
+// ── the command gate: a REGEX allowlist ──
 
 /// This leg's `allowed` — regexes a command line must fullmatch to run. Empty ⇒ the
 /// leg runs nothing (a legal state: wired but given nothing to run, refusing loudly).
@@ -79,24 +80,24 @@ pub fn allowed_patterns(meta: &Map<String, Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Compile one `allowed` pattern in PYTHON's `re` dialect.
+/// Compile one `allowed` pattern in a backtracking dialect.
 ///
-/// `fancy-regex`, not `regex`: python's engine is a backtracker, so an operator's
+/// `fancy-regex`, not `regex`: a backtracking engine is what the operator's
 /// allowlist may legitimately use `(?P<name>…)`, `(?P=name)`, a backreference or
 /// lookaround — every one of which `regex` rejects at compile time, turning a
-/// working python policy into a leg that permits nothing.
+/// working policy into a leg that permits nothing.
 fn compile_pattern(pat: &str) -> Result<fancy_regex::Regex, fancy_regex::Error> {
     fancy_regex::Regex::new(pat)
 }
 
 /// Appended to an allowlist refusal when `command` holds several words and `args`
-/// is empty — py `COMMAND_ONE_PROGRAM`, the same bytes in every runtime.
+/// is empty.
 pub const COMMAND_ONE_PROGRAM: &str = " — `command` is ONE program and is quoted as one word; put its arguments in `args` (a list), e.g. command=python3 args=[\"-c\", \"print(1)\"]";
 
 /// `None` when `line` fullmatches an allowed pattern; else the refusal text.
 ///
 /// The FULL command line (command + args, shell-joined) is matched, ANCHORED — the
-/// rust equivalent of python's `re.fullmatch(pat, line, re.DOTALL)` is
+/// full match of the line, dot matching newlines, is
 /// `\A(?s:PAT)\z`: `\A`/`\z` pin both ends so `echo.*` cannot smuggle
 /// `echo; rm -rf /` past a prefix, and `(?s)` makes `.` span newlines (an argv
 /// element may legitimately contain them). An empty allowlist runs nothing.
@@ -122,8 +123,7 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
             }
         }
     }
-    // py `f"…: {line!r} — this leg permits: {pats}"`: the line is repr'd, the list
-    // printed as python prints a `list[str]`.
+    // the line is quoted and the list printed as a list of strings.
     Some(format!(
         "exec_bridge: command not allowed: {} — this leg permits: {}",
         py_repr(line),
@@ -131,7 +131,7 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
     ))
 }
 
-/// Shell-join argv the way python's `shlex.join` does — POSIX quoting, so the joined
+/// Shell-join argv — POSIX quoting, so the joined
 /// line the allowlist matches is the same one a shell would see. A token with only
 /// shell-safe characters is passed through; anything else is single-quoted with inner
 /// `'` escaped as `'"'"'`; an empty token becomes `''`.
@@ -142,7 +142,7 @@ pub fn shlex_join(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// One token, quoted per python's `shlex.quote`. Safe set is `[\w@%+=:,./-]`
+/// One token, quoted as a POSIX shell quotes it. Safe set is `[\w@%+=:,./-]`
 /// (ASCII word chars plus `@%+=:,./-`); anything else forces single-quoting.
 fn shlex_quote(s: &str) -> String {
     if s.is_empty() {
@@ -162,7 +162,7 @@ fn shlex_quote(s: &str) -> String {
     }
 }
 
-// ── the child's own shell (py `SHELL_VAR` / `_shell_tail` / `_shell_permits`) ──
+// ── the child's own shell ──
 //
 // A PTY `start` that names no `command` runs the CHILD's `$SHELL`: a client with
 // no environment of its own (a browser page) cannot name the shell, but the
@@ -190,7 +190,7 @@ pub const SHELL_VAR: &str = sys::SHELL_VAR;
 
 /// The argv the record's `shell` permits AFTER `$SHELL`, or `None` when the record
 /// permits no shell line. Only JSON `true` and the string `"login"` count — a `1`
-/// is not `true` (python compares `True` by identity for the same reason).
+/// is not `true`.
 pub fn shell_tail(meta: &Map<String, Value>) -> Option<Vec<String>> {
     match meta.get("shell") {
         Some(Value::Bool(true)) => Some(vec![]),
@@ -276,7 +276,7 @@ impl Handler for ExecBridgeBundle {
 
     /// The verbs the agent's running program declared (mail).
     fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        mail::declared(&agent.id)
+        fantastic_exec::mail::declared(&agent.id)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -288,8 +288,8 @@ impl Handler for ExecBridgeBundle {
         Some(RENDERER.to_string())
     }
 
-    /// Refuse a write this bundle cannot honour, at the WRITE, next to the typo
-    /// (py-canonical `validate_meta`): what the declared record cannot say, `allowed`
+    /// Refuse a write this bundle cannot honour, at the WRITE, next to the typo:
+    /// what the declared record cannot say, `allowed`
     /// as compilable regexes.
     fn validate_meta(
         &self,
@@ -350,35 +350,46 @@ impl Handler for ExecBridgeBundle {
                 let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
                 reply_at_exit(agent_id, started, a.tail, kernel)
             }
-            Call::Status(a) => status_reply(agent_id, &a),
-            Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Write(a) => pty::write_reply(agent_id, &a, body_at(body.as_ref(), "bytes")).await,
-            Call::Resize(a) => pty::resize_reply(agent_id, &a),
-            Call::Ack(a) => pty::ack_reply(agent_id, &a),
-            Call::Output(a) => pty::output_reply(agent_id, &a),
-            Call::Tail(a) => tail::tail_reply(agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
-            Call::Grep(a) => tail::grep_reply(agent_id, &a),
-            Call::Monitor(a) => monitor::monitor_reply(agent_id, &a, kernel).await,
-            Call::Monitors(_) => monitor::monitors_reply(agent_id),
+            Call::Status(a) => status_reply(agent_id, &a, kernel),
+            Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Write(a) => pty::write_reply(kernel, agent_id, a.job_id, a.data.as_deref(), a.bytes.as_deref(), body_at(body.as_ref(), "bytes")).await,
+            Call::Resize(a) => pty::resize_reply(kernel, agent_id, a.job_id, a.cols, a.rows),
+            Call::Ack(a) => pty::ack_reply(kernel, agent_id, a.job_id, a.chars),
+            Call::Output(a) => pty::output_reply(kernel, agent_id, a.job_id, a.max_bytes),
+            Call::Tail(a) => tail::tail_reply(kernel, agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
+            Call::Grep(a) => tail::grep_reply(kernel, agent_id, a.job_id, &a.pattern, a.lines, a.stream),
+            Call::Monitor(a) => monitor::monitor_reply(
+                agent_id,
+                &monitor::MonitorArgs {
+                    job_id: a.job_id,
+                    notify: a.notify,
+                    pattern: a.pattern,
+                    every: a.every,
+                    tail: a.tail,
+                    label: a.label,
+                },
+                kernel,
+            ).await,
+            Call::Monitors(_) => monitor::monitors_reply(kernel, agent_id),
             Call::Unmonitor(a) => monitor::unmonitor_reply(agent_id, a.monitor_id, kernel).await,
             // `data` is the request body: on the text channel there is none to paste.
             Call::PasteImage(a) => match body_at(body.as_ref(), "data") {
-                Some(data) => pty::paste_image_reply(agent_id, &a, data).await,
-                None => pty::paste_image_text(agent_id, &a),
+                Some(data) => pty::paste_image_reply(kernel, agent_id, a.job_id, a.mime, data).await,
+                None => pty::paste_image_text(kernel, agent_id, a.job_id),
             },
             // The reference wire client SOURCE — a model pastes it at the top of
             // its program instead of re-deriving the socket framing (int(fd),
             // buffering, not-seekable). Ungated like reflect.
             Call::Connector(_) => json!({"source": CONNECTOR_SRC}),
-            Call::DeclareVerbs(a) => mail::declare_reply(agent_id, &a),
+            Call::DeclareVerbs(a) => mail::declare_reply(kernel, agent_id, &a),
             // MAIL — a verb the running program declared, its arguments already
             // checked against the declared schema. The substrate's fanout has ALREADY
             // delivered it to the job's `_xbself_` proxy, so this only ACKs.
             // Re-emitting would double it.
             Call::Dynamic(c) => {
-                if jobs::has_running_job(agent_id) {
+                if jobs::has_running_job(kernel, agent_id) {
                     json!({"queued": true})
                 } else {
                     let mut r = refusal(
@@ -399,16 +410,17 @@ impl Handler for ExecBridgeBundle {
     async fn on_delete(
         &self,
         agent_id: &AgentId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         // Every job of this agent, so the dir can be rmtreed without leaking children.
         {
-            let mut g = jobs::jobs();
+            let table = jobs::jobs(kernel);
+            let mut g = table.lock();
             for j in g.values_mut().filter(|j| &j.owner == agent_id) {
                 jobs::teardown(j);
             }
         }
-        mail::forget(agent_id);
+        fantastic_exec::mail::forget(agent_id);
         Ok(())
     }
     /// Shutdown frees what delete frees — declared, never a fallback.
@@ -422,7 +434,7 @@ impl Handler for ExecBridgeBundle {
 
     /// A task of this agent is being cancelled — SIGKILL its subprocess FIRST.
     /// A job's child is spawned with `kill_on_drop(false)`, so dropping the
-    /// future would leave a live `python` process with no parent and no owner:
+    /// future would leave a live process with no parent and no owner:
     /// an orphan. Aborting a future frees no OS resource; this hook does.
     ///
     /// TASK-SCOPED. `cancel <task_id>` must kill THAT job, not every child of the
@@ -430,15 +442,16 @@ impl Handler for ExecBridgeBundle {
     /// cancelling one must not take out the other.
     ///
     /// The kernel runs every `on_cancel` in the subtree BEFORE aborting any future,
-    /// so the OS process dies before its pump is dropped. Cancelling an
-    /// `asyncio`-style task frees no real resource; this is the half that does.
+    /// so the OS process dies before its pump is dropped. Aborting a
+    /// task frees no OS resource; this is the half that does.
     async fn on_cancel(
         &self,
         agent_id: &AgentId,
         task_id: &TaskId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        let mut g = jobs::jobs();
+        let table = jobs::jobs(kernel);
+        let mut g = table.lock();
         // A job's id IS its pump's task id, so the key names the job to kill.
         if let Some(j) = g.get_mut(&(agent_id.clone(), *task_id)) {
             jobs::teardown(j);
@@ -463,10 +476,11 @@ fn snapshot_meta(agent_id: &AgentId, kernel: &Kernel) -> Map<String, Value> {
 
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let meta = snapshot_meta(agent_id, kernel);
-    // py `rec.get("cwd")` — the record's, reported as written; null when unset.
+    // the record's, reported as written; null when unset.
     let cwd_val = meta.get("cwd").cloned().unwrap_or(Value::Null);
     // Liveness = the OS process has not exited — ONE definition (`jobs::alive`).
-    let running = jobs::jobs()
+    let running = jobs::jobs(kernel)
+        .lock()
         .values()
         .filter(|j| &j.owner == agent_id && jobs::alive(j))
         .count();
@@ -485,18 +499,11 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     })
 }
 
-pub mod jobs;
-pub mod mail;
-mod monitor;
-pub mod pty;
+mod mail;
 pub mod record;
-pub mod relay;
-pub mod spawn;
-mod sys;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
-mod tail;
 pub mod verbs;
 
 #[cfg(test)]
@@ -521,8 +528,9 @@ enum Signal {
 ///
 /// Both now address the JOB TABLE. There is exactly one registry: a private pid set
 /// alongside it would be a second truth, and `start`'s jobs would be invisible to it.
-fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal) -> u64 {
-    let mut g = jobs::jobs();
+fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &Kernel) -> u64 {
+    let table = jobs::jobs(kernel);
+    let mut g = table.lock();
     let mut n = 0u64;
     for ((_, id), j) in g.iter_mut() {
         if &j.owner != agent_id || want.is_some_and(|w| w.id != *id) {
@@ -551,57 +559,22 @@ fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal) -> u64 {
 /// the same reply as "it had already exited", so a typo would read as success —
 /// nor a bare `{error}` with no code: a caller branches on
 /// `reason == "not_found"` (what the corpus and the e2e scenarios pin).
-fn no_job(agent_id: &AgentId, want: Option<&JobRef>) -> Option<Value> {
+fn no_job(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Option<Value> {
     let jid = want?;
-    match jid.find(&jobs::jobs(), agent_id) {
-        None => Some(no_such_job(jid)),
-        Some(_) => None,
-    }
+    let table = jobs::jobs(kernel);
+    let missing = jid.find(&table.lock(), agent_id).is_none();
+    missing.then(|| no_such_job(jid))
 }
 
-/// A job named by a caller: the kernel task id it names.
-pub(crate) struct JobRef {
-    /// The kernel task id it names.
-    pub(crate) id: TaskId,
-}
-
-impl JobRef {
-    /// The job a call named by its task id.
-    pub(crate) fn of(id: i64) -> Self {
-        Self { id: TaskId(id) }
-    }
-
-    /// This agent's row for the named job, when there is one. A job of ANOTHER
-    /// agent is not found, exactly like a job that never existed.
-    pub(crate) fn find<'a>(
-        &self,
-        g: &'a indexmap::IndexMap<jobs::JobKey, jobs::Job>,
-        owner: &AgentId,
-    ) -> Option<&'a jobs::Job> {
-        g.get(&(owner.clone(), self.id))
-    }
-}
-
-/// The `not_found` refusal naming `jid` as it was sent (python
-/// `refusal(NOT_FOUND, f"exec_bridge: no job {jid!r}", job_id=jid)`).
-pub(crate) fn no_such_job(jid: &JobRef) -> Value {
-    let mut v = refusal(
-        NOT_FOUND,
-        format!("exec_bridge: no job {}", jid.id.0),
-    );
-    with(&mut v, "job_id", json!(jid.id.0));
-    v
-}
-
-fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    no_job(agent_id, want).unwrap_or_else(
-        || json!({"interrupted": signal_jobs(agent_id, want, Signal::Interrupt)}),
+fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    no_job(agent_id, want, kernel).unwrap_or_else(
+        || json!({"interrupted": signal_jobs(agent_id, want, Signal::Interrupt, kernel)}),
     )
 }
 
-fn stop_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    no_job(agent_id, want)
-        .unwrap_or_else(|| json!({"killed": signal_jobs(agent_id, want, Signal::Kill)}))
+fn stop_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    no_job(agent_id, want, kernel)
+        .unwrap_or_else(|| json!({"killed": signal_jobs(agent_id, want, Signal::Kill, kernel)}))
 }
 
 /// The agent's own folder (empty when it is gone).
@@ -651,7 +624,7 @@ async fn start_job(
                 // permits: `$SHELL` under `shell: true`, its login line under
                 // `shell: "login"` (`-l`; nothing on Windows) — a client asks for
                 // "the shell" without knowing which OS, or which flag, makes it a
-                // login shell (py `raw_args = _shell_tail(rec) or []`).
+                // login shell.
                 if args.is_empty() {
                     args = shell_tail(&meta).unwrap_or_default();
                 }
@@ -700,7 +673,7 @@ async fn start_job(
             // Say what `shell` DOES permit, so a caller that passed extra args (or
             // a pipe job) learns why the shell permission did not cover it. The
             // value is JSON (`true`/`"login"`), the wire's own spelling, so every
-            // runtime prints the same bytes; the line is python's repr of the
+            // runtime prints the same bytes; the line is the quoted
             // shell-joined argv, `'$SHELL'` when the child has none.
             let shell = child_var(&env, SHELL_VAR)
                 .filter(|s| !s.is_empty())
@@ -757,16 +730,16 @@ async fn start_job(
     };
 
     let spawned = match dims {
-        None => crate::spawn::spawn_job(&argv, agent_id.as_str(), &env, &cwd).map(|s| (s, None)),
+        None => spawn::spawn_job(&argv, agent_id.as_str(), &env, &cwd).map(|s| (s, None)),
         Some((cols, rows)) => {
             env.insert("TERM".to_string(), json!("xterm-256color"));
-            crate::spawn::spawn_pty(&argv, agent_id.as_str(), &env, &cwd, cols, rows)
+            spawn::spawn_pty(&argv, agent_id.as_str(), &env, &cwd, cols, rows)
                 .map(|(s, master)| (s, Some(pty::Pty::new(master, cols, rows))))
         }
     };
     let (spawned, pty_state) = match spawned {
         Ok(s) => s,
-        Err(e) if e.get_ref().is_some_and(|r| r.is::<crate::spawn::NoPath>()) => {
+        Err(e) if e.get_ref().is_some_and(|r| r.is::<spawn::NoPath>()) => {
             let mut v = refusal_hint(
                 MISSING_ARG,
                 format!(
@@ -783,10 +756,8 @@ async fn start_job(
             return Err(v);
         }
         Err(e) => {
-            // py `f"exec_bridge: spawn failed: {e}"` over the OSError
-            // `create_subprocess_exec` raises — `[Errno 2] No such file or
-            // directory: 'nope'`, the COMMAND as the filename. A MISSING `cwd` is
-            // named instead, as CPython names it (its `noexec:chdir` path): a leg
+            // The spawn error names the COMMAND as the filename (`No such file or
+            // directory: 'nope'`). A MISSING `cwd` is named instead: a leg
             // whose cwd does not exist answering `No such file or directory:
             // 'python3'` would send the model hunting an interpreter that is there.
             let culprit = if sys::cwd_failed(&e, &cwd) {
@@ -803,7 +774,7 @@ async fn start_job(
             ));
         }
     };
-    let crate::spawn::Spawned { child, ctrl } = spawned;
+    let spawn::Spawned { child, ctrl } = spawned;
     let Some(pid) = child.id() else {
         return Err(refusal(
             TRANSPORT_ERROR,
@@ -822,7 +793,7 @@ async fn start_job(
     let stop = Arc::new(tokio::sync::Notify::new());
 
     // THE PUMP IS THE JOB'S TASK, and the job's id IS that task's id — minted by
-    // the kernel's one counter when the pump is forked (python `_start`). One number
+    // the kernel's one counter when the pump is forked. One number
     // names the job everywhere: `status`/`stop`/`write` take it as `job_id`, `ps`
     // lists it, `cancel task_id=` kills it. (A random hex id would not survive a
     // model's `<job_id>04203581</job_id>`: coerced into an int or an infinite
@@ -832,7 +803,7 @@ async fn start_job(
     // running on another worker, so the pump learns its id through `ready` — sent
     // only after the row is filed below. The pump takes everything else BY VALUE:
     // it never reads its own row before it is told the row exists.
-    let (filed, ready) = jobs::hand_off(agent_id);
+    let (filed, ready) = jobs::hand_off(kernel, agent_id);
     let owner = agent_id.clone();
     let k = Arc::clone(kernel);
     let job_id = match &pty_state {
@@ -848,12 +819,12 @@ async fn start_job(
     };
     // REGISTERED: the relay outlives this `start` dispatch and issues a send per
     // frame the program writes, so it belongs in `ps` and within reach of
-    // `cancel` like the pump above. Forked AFTER the pump, as python does, so the
+    // `cancel` like the pump above. Forked AFTER the pump, so the
     // job's id is the lower of the two.
     let ctrl_task = kernel.spawn_task(
         agent_id,
         "relay",
-        crate::relay::serve(
+        relay::serve(
             rd,
             wr,
             agent_id.clone(),
@@ -861,9 +832,10 @@ async fn start_job(
             Arc::clone(kernel),
             Arc::clone(&stop),
             None,
+            mail::is_mail,
         ),
     );
-    jobs::jobs().insert(
+    jobs::jobs(kernel).lock().insert(
         (agent_id.clone(), job_id),
         jobs::Job {
             owner: agent_id.clone(),
@@ -905,58 +877,13 @@ async fn start_job(
     Ok((job_id, pty_state.is_some()))
 }
 
-/// The child's WHOLE environment, from the record (python `_child_env`): the
-/// kernel env vars named in `inherit_env` (nothing by default; `["*"]` = every one —
-/// the operator's wildcard), then the operator's `env` extras. Nothing else leaks
-/// in — the kernel's `.env` keys reach a child only when the operator names them.
-/// The child's whole environment from a record: `inherit_env` names (`["*"]` =
-/// all), then the record's `env` — shared with py_agent.
-pub fn child_env(meta: &Map<String, Value>) -> Map<String, Value> {
-    let names: Vec<String> = meta
-        .get("inherit_env")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut env = Map::new();
-    if names.iter().any(|n| n == "*") {
-        for (k, v) in std::env::vars() {
-            env.insert(k, json!(v));
-        }
-    } else {
-        for n in &names {
-            if let Ok(v) = std::env::var(n) {
-                env.insert(n.clone(), json!(v));
-            }
-        }
-    }
-    // What the OS itself needs in every process (`sys::OS_ENV`: nothing on unix,
-    // `SYSTEMROOT` on Windows) comes down from the kernel's env even when
-    // `inherit_env` leaves it out; the record's `env` still has the last word.
-    for n in sys::OS_ENV {
-        if !env.contains_key(*n) {
-            if let Ok(v) = std::env::var(n) {
-                env.insert((*n).to_string(), json!(v));
-            }
-        }
-    }
-    if let Some(extra) = meta.get("env").and_then(Value::as_object) {
-        for (k, v) in extra {
-            env.insert(k.clone(), v.clone());
-        }
-    }
-    env
-}
-
 /// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A
 /// job's end is the settle of the `run` that started it, or the exit message a `start`'s
 /// caller gets.
-fn status_reply(agent_id: &AgentId, a: &verbs::Status) -> Value {
+fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value {
     let want = a.job_id.map(JobRef::of);
-    let g = jobs::jobs();
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     match want {
         Some(jid) => match jid.find(&g, agent_id) {
             Some(j) => json!({
@@ -992,7 +919,8 @@ fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kerne
     if let Some((asker, starter)) = asker.and_then(|a| a.id().cloned().map(|s| (a, s))) {
         let mail = jobs::ExitMail { asker, starter, tail: verbs::RUN_TAIL, kernel: Arc::clone(kernel) };
         let ended = {
-            let mut g = jobs::jobs();
+            let table = jobs::jobs(kernel);
+            let mut g = table.lock();
             match g.get_mut(&(agent_id.clone(), job_id)) {
                 Some(j) if jobs::alive(j) => {
                     j.exit_mail = Some(mail);
@@ -1006,7 +934,8 @@ fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kerne
         }
     }
     // a job that ended before this ack says so: its status (`ended` if the table lost it), not `running`
-    let status = jobs::jobs()
+    let status = jobs::jobs(kernel)
+        .lock()
         .get(&(agent_id.clone(), job_id))
         .map_or_else(|| "ended".to_string(), |j| j.status.clone());
     json!({"job_id": job_id.get(), "status": status, "pty": is_pty})
@@ -1032,7 +961,8 @@ fn reply_at_exit(
         Err(refused) => return refused,
     };
     let deferred = {
-        let mut g = jobs::jobs();
+        let table = jobs::jobs(kernel);
+        let mut g = table.lock();
         match g.get_mut(&(agent_id.clone(), job_id)) {
             // still running: its end settles this call
             Some(j) if jobs::alive(j) => match kernel.defer() {
@@ -1052,18 +982,19 @@ fn reply_at_exit(
     if deferred {
         return Value::Null;
     }
-    jobs::run_reply_of(agent_id, job_id, tail)
+    jobs::run_reply_of(kernel, agent_id, job_id, tail)
 }
 
 /// `clear` — forget this agent's FINISHED rows: one named job, or every one.
 ///
-/// A NAMED job follows the bare form's rule (python `_clear`): a row
+/// A NAMED job follows the bare form's rule: a row
 /// still `running` or `stopping` is refused. That row is the only handle `stop`,
 /// `cancel`, `delete` and shutdown kill its process through — dropped, the process
 /// would outlive all four. `clear` is also the one caller that wants the label rather
 /// than process liveness — it is deciding what is finished enough to forget.
-fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    let mut g = jobs::jobs();
+fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    let table = jobs::jobs(kernel);
+    let mut g = table.lock();
     if let Some(jid) = want {
         if let Some(j) = jid.find(&g, agent_id) {
             if j.status == "running" || j.status == "stopping" {
@@ -1091,7 +1022,7 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
         .collect();
     let n = doomed.len();
     for id in doomed {
-        // ORDER-PRESERVING: python's dict keeps the surviving rows in start order.
+        // ORDER-PRESERVING: the surviving rows keep their start order.
         g.shift_remove(&id);
     }
     json!({ "cleared": n })
@@ -1102,13 +1033,4 @@ fn now_secs() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
-}
-
-/// python `secrets.token_hex(4)` — 4 bytes of OS CSPRNG as 8 hex characters. It
-/// names a pasted image's scratch file; a JOB's id is its kernel task id, never
-/// this. A failure is FATAL — there is no second source.
-pub(crate) fn rand_hex8() -> String {
-    let mut buf = [0u8; 4];
-    fantastic_kernel::lifecycle::fill_random(&mut buf);
-    buf.iter().map(|b| format!("{b:02x}")).collect()
 }

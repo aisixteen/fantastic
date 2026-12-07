@@ -2,7 +2,6 @@
 //! speaking the canonical reference helper), each run by an agent created directly.
 
 use super::*;
-use fantastic_kernel::bundle::Bundle;
 use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Agent, Item};
 use std::time::Duration;

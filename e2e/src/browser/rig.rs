@@ -128,10 +128,10 @@ pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
     }
     let (r, host) = (format!("{provider}/{}", host_of(&endpoint)), host_of(&endpoint));
     private_write(&keys_dir(home).join("mode"), "plain")?;
-    private_write(&keys_dir(home).join("refs.json"), &json!({ r.clone(): host.clone() }).to_string())?;
+    private_write(&keys_dir(home).join("refs.json"), &json!({"page_credentials": { r.clone(): host.clone() }}).to_string())?;
     // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
     let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
-    private_write(&keys_dir(home).join("credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
+    private_write(&keys_dir(home).join("page_credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
     Ok(Value::Object(rec))
 }
 
@@ -670,14 +670,6 @@ impl Rig {
             p.insert("meta".into(), m);
         }
         self.op_ok("kernel", Value::Object(p)).await
-    }
-
-    /// Move or resize child `id` of its canvas: operator `update_agent {id, meta}`.
-    ///
-    /// # Errors
-    /// The update was refused.
-    pub async fn move_cell(&self, id: &str, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
-        self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": {"x": x, "y": y, "w": w, "h": h}})).await
     }
 
     /// Remove child `id` (its frame goes with it): operator `delete_agent {id}`.
@@ -1303,12 +1295,6 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
     say(pg, text, 0).await?;
     let done = wait_quiet(pg, total, quiet, 0).await?;
     Ok((done, answer(pg, 0).await?))
-}
-
-/// The per-OS shell line value (a `{posix, nt}` map) as this OS's text.
-#[must_use]
-pub fn line_for_os(v: &Value) -> String {
-    oslayer::for_os(v).as_str().unwrap_or("").to_string()
 }
 
 #[cfg(test)]
