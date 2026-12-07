@@ -9,7 +9,7 @@
 //! - `get_routes` — declares `{routes:[{kind:"websocket", path:"/{host_id}/ws"}]}`
 //!   (the catch-all), or the record's `route` literal when set
 //! - `inbound_call` / `inbound_emit` / `inbound_watch` / `inbound_state_subscribe`
-//!   — the INBOUND half (`fantastic_io_bridge::inbound`): the socket loop hands
+//!   — the INBOUND half (`fantastic_io_bridge::leg`): the socket loop hands
 //!   each admitted frame to this leg, which acts AS ITSELF, gated as the leg
 //!
 //! Every socket runs as this leg, whatever page it serves: a canvas page, or any
@@ -19,7 +19,6 @@
 
 #![deny(missing_docs)]
 
-pub mod inbound;
 pub mod record;
 pub mod verbs;
 
@@ -62,15 +61,15 @@ async fn serve(
             })),
             None,
         ),
-        verbs::Call::InboundCall(a) => match inbound::call(a, body, kernel).await {
+        verbs::Call::InboundCall(a) => match fantastic_io_bridge::leg::call(a, body, kernel).await {
             Some((v, b)) => (Some(v), b),
             // deferred: the onward settle settles the leg's call
             None => (Some(Value::Null), None),
         },
-        verbs::Call::InboundEmit(a) => (Some(inbound::emit(a, body, kernel).await), None),
-        verbs::Call::InboundWatch(a) => (Some(inbound::watch(a, kernel).await), None),
+        verbs::Call::InboundEmit(a) => (Some(fantastic_io_bridge::leg::emit(a, body, kernel).await), None),
+        verbs::Call::InboundWatch(a) => (Some(fantastic_io_bridge::leg::watch(a, kernel).await), None),
         verbs::Call::InboundStateSubscribe(a) => {
-            (Some(inbound::state_subscribe(a, agent_id, kernel)), None)
+            (Some(fantastic_io_bridge::leg::state_subscribe(a, agent_id, kernel)), None)
         }
     }
 }

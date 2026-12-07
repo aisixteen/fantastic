@@ -10,6 +10,8 @@ description = "WebSocket verb channel — mounts ws://host/<agent_id>/ws on a pa
 # python-format helpers: `{x!r}` in the route refusal.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
+# the leg's side of the inbound verbs (`leg`)
+fantastic-io-bridge = { path = "../../fantastic-io-bridge" }
 # the shared leg posture (`describe`) this surface reflects.
 async-trait = { workspace = true }
 serde = { workspace = true }

@@ -10,8 +10,6 @@ description = "REST verb channel â€” POST /<self_id>/<target_id> body=payload â†
 fantastic-kernel = { path = "../../fantastic-kernel" }
 # the shared leg posture (`describe`) this surface reflects.
 fantastic-io-bridge = { path = "../../fantastic-io-bridge" }
-# `inbound_call` is declared and answered once, in web_ws.
-fantastic-web-ws = { path = "../fantastic-web-ws" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }

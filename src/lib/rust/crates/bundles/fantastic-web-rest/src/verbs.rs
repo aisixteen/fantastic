@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-pub use fantastic_web_ws::verbs::InboundCall;
+pub use fantastic_io_bridge::leg::InboundCall;
 
 /// Declare this surface's HTTP route mounts for the parent `web` agent. Returns {routes:[{kind, method, path}]}.
 #[derive(Debug, Deserialize, JsonSchema)]

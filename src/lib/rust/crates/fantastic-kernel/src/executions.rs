@@ -1146,13 +1146,6 @@ impl Kernel {
     }
 }
 
-fn now_secs() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
 #[cfg(test)]
 mod quiet_reservation_tests {
     use crate::agent::{Agent, AgentId};
