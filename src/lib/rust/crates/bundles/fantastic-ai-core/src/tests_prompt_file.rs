@@ -34,7 +34,7 @@ async fn run_pass(
     extra: Value,
 ) -> String {
     // the system block is fixed for a run (#868): each pass starts a run, as a restart does
-    crate::state::drop_state(backend);
+    crate::state::drop_state(kernel, backend);
     let mut p = json!({"type": "send", "text": "go"});
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;
@@ -173,7 +173,7 @@ async fn the_file_is_the_block_and_an_edit_is_live_next_pass() {
         "FILE-ROLE\n"
     );
     // armed on the view with its own verbs: no refusal, the watch inbox held, the relay on
-    assert!(crate::prompt_file::error_of(&backend).is_none());
+    assert!(crate::prompt_file::error_of(&kernel, &backend).is_none());
     assert!(kernel.inboxes.contains_key(&watch_inbox(&backend)));
     assert_eq!(view_watching(&kernel, &view).await, json!(true));
     // the view's own `changed` event shows the edit was taken (the disk watch is armed
@@ -214,7 +214,7 @@ async fn a_record_prompt_beats_the_file_and_clearing_the_field_drops_it() {
         default.contains(&format!("You are `{}`.", backend.as_str())),
         "{default}"
     );
-    assert!(crate::prompt_file::error_of(&backend).is_none());
+    assert!(crate::prompt_file::error_of(&kernel, &backend).is_none());
     // cleared: unarmed — the watch inbox is gone
     assert!(!kernel.inboxes.contains_key(&watch_inbox(&backend)));
 }
@@ -234,7 +234,7 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
             .contains("prompt.md"),
         "{r}"
     );
-    let why = crate::prompt_file::error_of(&backend).unwrap_or_default();
+    let why = crate::prompt_file::error_of(&kernel, &backend).unwrap_or_default();
     assert!(why.contains("prompt.md"), "{why}");
     let mut changes = watch_view(&kernel, &view, "pf_miss").await;
     std::fs::write(prompt_path(&tmp), "NOW\n").unwrap();
@@ -256,7 +256,7 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
         }
     }
     assert_eq!(got, "NOW\n");
-    assert!(crate::prompt_file::error_of(&backend).is_none());
+    assert!(crate::prompt_file::error_of(&kernel, &backend).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

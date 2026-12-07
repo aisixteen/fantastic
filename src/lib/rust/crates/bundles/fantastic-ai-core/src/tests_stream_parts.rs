@@ -579,7 +579,7 @@ async fn stop_reaches_a_reply_woken_pass() {
     let fp = slow(&ai, &["never"], Duration::from_secs(600));
     let k = Arc::clone(&kernel);
     let target = ai.clone();
-    let born = crate::route::Born::of(ai.as_str());
+    let born = crate::route::Born::of(&kernel, ai.as_str());
     // the reply is the agent's own arrival, delivered in its task
     as_agent(ai.clone(), async {
         kernel.spawn_task(&ai, "deliver_reply", async move {
@@ -655,7 +655,7 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     // a task id the kernel's table never held: the kernel cancel cannot find it
     const UNKNOWN_TASK: &str = "9000000001";
     {
-        let state = crate::state::state_for(&ai);
+        let state = crate::state::state_for(&kernel, &ai);
         let mut cur = state.current_meta.lock().expect("current poisoned");
         cur.as_mut().expect("a pass in flight").task_id = Some(UNKNOWN_TASK.to_string());
     }

@@ -1299,20 +1299,20 @@ async fn dropped_chat_frees_cache() {
     let m = conv(&refs(&rows_n(1, 3, 0)), "go");
     let other = fantastic_kernel::AgentId::from("k45_other");
     run(
-        &crate::state::state_for(&other).render_cache,
+        &crate::state::state_for(&kernel, &other).render_cache,
         &r,
         &m,
         &Opts::default(),
     );
-    let other_stats = crate::state::state_for(&other).render_cache.stats();
+    let other_stats = crate::state::state_for(&kernel, &other).render_cache.stats();
 
     // dropped while a pass holds its guard: freed once the pass has ended
     let id = fantastic_kernel::AgentId::from("k45_dropped");
-    let state = crate::state::state_for(&id);
+    let state = crate::state::state_for(&kernel, &id);
     let weak = Arc::downgrade(&state);
     run(&state.render_cache, &r, &m, &Opts::default());
     let v = open(&state.render_cache, &r, &m, &Opts::default());
-    crate::state::drop_state(&id);
+    crate::state::drop_state(&kernel, &id);
     assert!(weak.upgrade().is_some(), "the running pass still holds it");
     let d = finish(v);
     assert_eq!(d.rows, 0, "the running pass ends without a panic");
@@ -1323,7 +1323,7 @@ async fn dropped_chat_frees_cache() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (kernel, agent) = crate::tests::mk_kernel(&tmp, "k45_del").await;
     let weak = {
-        let state = crate::state::state_for(&agent);
+        let state = crate::state::state_for(&kernel, &agent);
         run(&state.render_cache, &r, &m, &Opts::default());
         Arc::downgrade(&state)
     };
@@ -1341,10 +1341,10 @@ async fn dropped_chat_frees_cache() {
     }
     assert!(weak.upgrade().is_none(), "deleted: freed");
     assert_eq!(
-        crate::state::state_for(&other).render_cache.stats(),
+        crate::state::state_for(&kernel, &other).render_cache.stats(),
         other_stats
     );
-    crate::state::drop_state(&other);
+    crate::state::drop_state(&kernel, &other);
 }
 
 // K46
@@ -1687,12 +1687,11 @@ impl crate::provider::Provider for Canned {
     }
 }
 
-/// A qwen pass over `provider` on the chat `chat`'s own state.
+/// A qwen pass over `provider` on a chat state of its own.
 pub(super) fn qwen_pass(
     provider: Arc<Canned>,
-    chat: &str,
 ) -> (super::pass::Pass, Arc<crate::state::BackendState>) {
-    let state = crate::state::state_for(&fantastic_kernel::AgentId::from(chat));
+    let state = crate::state::BackendState::new();
     let pass = super::pass::Pass::typed_for_test(
         provider,
         Arc::clone(&state),
@@ -1736,7 +1735,7 @@ async fn task_pass_leaves_cache() {
     let second = conv(&refs(&more), "next");
 
     let provider = Canned::new("TITLE\n\nthe summary");
-    let (pass, state) = qwen_pass(provider.clone(), "k34_task");
+    let (pass, state) = qwen_pass(provider.clone());
     let a = pass_view(&pass, &first);
     assert!(a.cold && a.rows == rows.len());
     let before = state.render_cache.stats();
@@ -1752,7 +1751,7 @@ async fn task_pass_leaves_cache() {
     let b = pass_view(&pass, &second);
 
     // the same two passes with no task pass between them
-    let (control, _) = qwen_pass(Canned::new("x"), "k34_control");
+    let (control, _) = qwen_pass(Canned::new("x"));
     let _ = pass_view(&control, &first);
     let c = pass_view(&control, &second);
     assert_eq!(b.rows, 1, "the pass's warm count: its one new row");
@@ -1761,9 +1760,6 @@ async fn task_pass_leaves_cache() {
         (c.rows, c.kept, c.cold, &c.dropped)
     );
     assert_eq!(b.messages, c.messages);
-    for chat in ["k34_task", "k34_control"] {
-        crate::state::drop_state(&fantastic_kernel::AgentId::from(chat));
-    }
 }
 
 // K35
@@ -1776,7 +1772,7 @@ async fn queued_pass_serial() {
     let first = conv(&refs(&called_rows(6)), "go");
     let second = conv(&refs(&called_rows(8)), "next");
 
-    let (pass, state) = qwen_pass(Canned::new("ok"), "k35_queued");
+    let (pass, state) = qwen_pass(Canned::new("ok"));
     let pass = Arc::new(pass);
     let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
     let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
@@ -1813,14 +1809,11 @@ async fn queued_pass_serial() {
     assert_eq!(at_start.pins, 0, "the first pass had ended");
     assert_eq!(state.render_cache.stats().pins, 0);
 
-    let (serial, _) = qwen_pass(Canned::new("ok"), "k35_serial");
+    let (serial, _) = qwen_pass(Canned::new("ok"));
     let sa = pass_view(&serial, &first);
     let sb = pass_view(&serial, &second);
     assert_eq!(a.messages, sa.messages);
     assert_eq!(b.messages, sb.messages);
     assert_eq!((b.rows, b.kept, b.cold), (sb.rows, sb.kept, sb.cold));
     assert_eq!((a.rows, a.kept, a.cold), (sa.rows, sa.kept, sa.cold));
-    for chat in ["k35_queued", "k35_serial"] {
-        crate::state::drop_state(&fantastic_kernel::AgentId::from(chat));
-    }
 }

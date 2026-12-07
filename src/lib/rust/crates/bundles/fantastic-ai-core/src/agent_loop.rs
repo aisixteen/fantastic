@@ -240,7 +240,7 @@ async fn begin_pass(
     tail: Vec<Arrival>,
     observe: Observer,
 ) {
-    let state = state_for(&self_id);
+    let state = state_for(&kernel, &self_id);
     let machine = state.machine.lock().expect("machine poisoned").clone();
     let Some(machine) = machine else {
         eprintln!("  [ai] {self_id}: a pass cannot start: no call to the agent has run yet");
@@ -376,7 +376,7 @@ fn gather(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
         let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
         crate::steps::history(&me, &k, run, |mut run, rows| async move {
             // a `stop` meanwhile ended the pass: nothing of it goes on
-            if !crate::life::is_current(&run.self_id, run.epoch) {
+            if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                 return;
             }
             // THE PASS'S PARENT IS THE NEWEST ROW ITS REQUEST HOLDS: a row that landed after
@@ -390,7 +390,7 @@ fn gather(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             run.history = rows;
             let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
             crate::steps::own_reflect(&me, &k, run, |mut run, reflected| async move {
-                if !crate::life::is_current(&run.self_id, run.epoch) {
+                if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
                 run.me = reflected;
@@ -434,7 +434,7 @@ fn prepare_and_ask(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             Arc::clone(&run.provider),
         );
         Pass::begin(p, &me, &st, &k, rows, (run, caching), |(run, caching), pass| async move {
-            if !crate::life::is_current(&run.self_id, run.epoch) {
+            if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                 return;
             }
             // NO MODEL, NO WORK: before the recall, the assembly and the projection, whose
@@ -463,7 +463,7 @@ impl Prep {
     /// (#766, Q37); then the prompt file is brought current (steps,
     /// [`crate::prompt_file::refresh`]).
     async fn typed(self, from: Option<String>) {
-        if !crate::life::is_current(&self.run.self_id, self.run.epoch) {
+        if !crate::life::is_current(&self.run.kernel, &self.run.self_id, self.run.epoch) {
             return;
         }
         crate::model_format::trace::note_switch(&self.pass, from);
@@ -476,7 +476,7 @@ impl Prep {
     /// boot) runs first, so this pass is assembled over the head the recall chose; the
     /// history is then read again (a step).
     async fn filed(self) {
-        if !crate::life::is_current(&self.run.self_id, self.run.epoch) {
+        if !crate::life::is_current(&self.run.kernel, &self.run.self_id, self.run.epoch) {
             return;
         }
         let run = &self.run;
@@ -503,7 +503,7 @@ impl Prep {
             (run, caching),
             |(run, caching), pass, recalled| async move {
                 let Some(pass) = pass else { return };
-                if !crate::life::is_current(&run.self_id, run.epoch) {
+                if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
                 if let Err(e) = recalled {
@@ -521,7 +521,7 @@ impl Prep {
     /// is its newest rows), the projection that fits it to the window, and the cache
     /// marks; then the first request.
     async fn assemble(self, store: crate::memory::MemResult<Vec<Value>>) {
-        if !crate::life::is_current(&self.run.self_id, self.run.epoch) {
+        if !crate::life::is_current(&self.run.kernel, &self.run.self_id, self.run.epoch) {
             return;
         }
         let Self { mut run, caching, pass } = self;
@@ -554,7 +554,7 @@ impl Prep {
                 .collect::<Result<Vec<(i64, String)>, crate::model_format::pass::Pending>>()
         };
         crate::model_format::pass::drive(k, me, pass, (run, caching, store), helper, |(run, caching, store), pass, sums| async move {
-            if !crate::life::is_current(&run.self_id, run.epoch) {
+            if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                 return;
             }
             let rows: Vec<Value> = sums.iter().map(|(of, s)| json!({"kind": "keep", "of": of, "summary": s})).collect();
@@ -602,7 +602,7 @@ impl Prep {
             store_len,
             (run, caching, newest),
             |(run, caching, newest), pass, projected| async move {
-                if !crate::life::is_current(&run.self_id, run.epoch) {
+                if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
                 match projected.map_err(projection_failure).map(|m| prepared(&run, pass, caching, m, newest)) {
@@ -698,7 +698,7 @@ fn assembled(
         crate::assembly::assemble_read(self_id, state, kernel, caching, store, &run.me)?;
     // WHAT THIS PASS READS IS READ (#795): a message stored after the tail was taken and
     // before the history read is in this request; it wakes no pass after
-    crate::life::read_by_pass(self_id, &read);
+    crate::life::read_by_pass(kernel, self_id, &read);
     Ok((messages, store_len, newest_totals))
 }
 
@@ -825,7 +825,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         let k = Arc::clone(&kernel);
         let me = self_id.clone();
         let launched: crate::provider::Launched = Box::new(move |pid| {
-            if !crate::life::is_current(&me, epoch) {
+            if !crate::life::is_current(&k, &me, epoch) {
                 fantastic_kernel::spawn_inherit(async move {
                     k.cancel_task(&pid).await;
                 });
@@ -859,7 +859,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
 
 /// THE REQUEST SETTLED: the answer is read whole, then re-asked, accepted or stopped.
 async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
-    if !crate::life::is_current(&rec.run.self_id, rec.run.epoch) {
+    if !crate::life::is_current(&rec.run.kernel, &rec.run.self_id, rec.run.epoch) {
         // a `stop` or a cancel ended this pass already: nothing of it is acted on
         return;
     }
@@ -870,7 +870,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             // its pins go first: nothing of the pass outlives its end
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
-            let entry = crate::state::take_current(&run.self_id);
+            let entry = crate::state::take_current(&run.kernel, &run.self_id);
             let Some(entry) = entry else {
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
                 return;
@@ -1104,7 +1104,7 @@ async fn stopped(rec: Box<PassRec>) {
 /// so the `failed/gave_up` status is the pass's last word, then the inquiry it read is
 /// told, then the pass ends.
 async fn give_up_and_end(run: &Run, reason: &str) {
-    let _ = crate::state::take_current(&run.self_id);
+    let _ = crate::state::take_current(&run.kernel, &run.self_id);
     crate::route::give_up(&run.kernel, &run.self_id, &run.client_id, reason).await;
     crate::life::end(&run.kernel, &run.self_id, run.epoch);
 }
@@ -1269,7 +1269,7 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool) {
     let run = &rec.run;
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();
-    crate::life::owe(&run.self_id, 1);
+    crate::life::owe(&run.kernel, &run.self_id, 1);
     crate::life::end(&run.kernel, &run.self_id, run.epoch);
     let route = crate::route::Routed {
         text: last_text,
@@ -1283,7 +1283,7 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool) {
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     run.kernel.spawn_task(&run.self_id, "route_reply", async move {
         crate::route::route_reply(me.clone(), Arc::clone(&k), route).await;
-        crate::life::owe(&me, -1);
+        crate::life::owe(&k, &me, -1);
     });
 }
 
@@ -1441,7 +1441,7 @@ async fn retry_after(mut run: Run, retries: u32, message: String) {
         std::time::Duration::from_secs(1u64 << attempt)
     };
     tokio::time::sleep(wait).await;
-    if !crate::life::is_current(&run.self_id, run.epoch) {
+    if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
     }
     run.deadline = ceiling_from_now(&run.kernel);

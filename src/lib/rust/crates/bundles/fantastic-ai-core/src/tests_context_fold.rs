@@ -47,7 +47,7 @@ async fn view_ids(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<i64> {
 /// message `next` that arrives now (#795: its row is the newest; not stored here, so the
 /// history stays the test's).
 async fn messages(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let (mut msgs, _) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(

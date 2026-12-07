@@ -1421,7 +1421,7 @@ async fn d10_output() -> Value {
     .await
     .expect("store append");
     assert!(res.get("error").is_none(), "{res:?}");
-    let state = crate::state::state_for(&agent);
+    let state = crate::state::state_for(&kernel, &agent);
     let (msgs, _) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(
@@ -1434,7 +1434,7 @@ async fn d10_output() -> Value {
     )
     .await
     .expect("assemble");
-    crate::state::drop_state(&agent);
+    crate::state::drop_state(&kernel, &agent);
     let mut out = Map::new();
     for (r, name) in [(&Tags as &dyn Renderer, "d"), (&QWEN, "h")] {
         out.insert(name.into(), json!(rendered_history(r)));

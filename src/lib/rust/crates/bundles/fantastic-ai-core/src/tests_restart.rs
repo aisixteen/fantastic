@@ -146,7 +146,7 @@ async fn first_life(tmp: &TempDir) -> (Value, i64) {
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "{r}");
-    crate::tests::until_life("the lead's call to be out", &ids.lead, |l| l.open > 0).await;
+    crate::tests::until_life(&kernel, "the lead's call to be out", &ids.lead, |l| l.open > 0).await;
     // the lead's next request is held: the asker's message wakes a pass that never ends
     let _held = sl.hold_next();
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -186,16 +186,7 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         .unwrap();
     let (tables, next_id) = rt.block_on(first_life(&tmp));
     drop(rt);
-    // ...and its RAM is gone with it.
-    let lead_id = AgentId::from(id_for(&tmp, "rs"));
-    for a in [
-        lead_id.clone(),
-        AgentId::from(format!("{lead_id}_slow")),
-        AgentId::from(format!("{lead_id}_asker")),
-    ] {
-        crate::state::drop_state(&a);
-        crate::route::forget(a.as_str());
-    }
+    // ...and its RAM is gone with it: that state lived on its kernel.
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

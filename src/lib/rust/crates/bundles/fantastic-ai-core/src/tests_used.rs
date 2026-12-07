@@ -223,7 +223,7 @@ async fn generate(
     provider: &Arc<Metered>,
 ) -> Result<Generation, GenFailure> {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     fantastic_kernel::test_support::as_agent(
         agent.clone(),
         run_generation(&p, agent, &state, "go", kernel, "probe", CFG),
@@ -243,7 +243,7 @@ async fn answers(kernel: &Arc<Kernel>, agent: &AgentId, provider: &Arc<Metered>)
 /// A task pass of `agent`'s chat outside a pass: the summarizer over one row.
 async fn summarize(kernel: &Arc<Kernel>, agent: &AgentId, provider: &Arc<Metered>) -> String {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let rows = vec![json!({"role": "user", "id": 1, "content": "go"})];
     fantastic_kernel::test_support::as_agent(agent.clone(), async {
         let pass = Pass::new(p, agent, &state, kernel).await;
@@ -329,8 +329,8 @@ async fn done_status(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Value {
 }
 
 /// The chat's calibration.
-fn calib(agent: &AgentId) -> Option<f64> {
-    *crate::state::state_for(agent).calib.lock().unwrap()
+fn calib(kernel: &Kernel, agent: &AgentId) -> Option<f64> {
+    *crate::state::state_for(kernel, agent).calib.lock().unwrap()
 }
 
 // U1
@@ -468,7 +468,7 @@ async fn no_cache_counts() {
 async fn running_is_the_sum() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_sum").await;
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let p = Metered::new(vec![
         // 1: a retry
         Step::says(FOREIGN, rep(100, 10, Some(5), None)),
@@ -527,7 +527,7 @@ async fn running_survives_restart() {
     ]);
     answers(&kernel, &a, &p).await;
     answers(&kernel, &a, &p).await;
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
     answers(&kernel, &a, &p).await;
     let rows = assistant_rows(&kernel, &a).await;
     assert_eq!(rows.len(), 3);
@@ -596,11 +596,11 @@ async fn window_calibrates() {
     for key in ["gen_seconds", "context_window"] {
         assert!(done.get(key).is_some(), "{key}: {done}");
     }
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     assert_eq!(*state.reported.lock().unwrap(), Some(2000));
     // the `default` type renders the internal view as it is: attempt 1's request is it
     let est = crate::context::estimate_tokens(&p.asked()[0]).max(1);
-    let got = calib(&a).expect("calibrated");
+    let got = calib(&kernel, &a).expect("calibrated");
     assert!(
         (got - 2000.0 / est as f64).abs() < 1e-9,
         "{got} vs 2000/{est}"
@@ -705,7 +705,7 @@ async fn cleanliness_ratio() {
 async fn task_inside_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_task_in").await;
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     let p = Metered::new(vec![
         Step::says(DONE, rep(100, 10, None, None)),
         // the recall's compose, then attempt 1
@@ -725,7 +725,7 @@ async fn task_inside_pass() {
     assert_eq!(row["attributes"]["window"], json!({"prompt": 1000}));
     assert_eq!(*state.reported.lock().unwrap(), Some(1000));
     let est = crate::context::estimate_tokens(&p.asked()[2]).max(1);
-    let got = calib(&a).expect("calibrated");
+    let got = calib(&kernel, &a).expect("calibrated");
     assert!(
         (got - 1000.0 / est as f64).abs() < 1e-9,
         "{got} vs 1000/{est}"
@@ -739,7 +739,7 @@ async fn task_inside_pass() {
 async fn no_usage_report() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_nousage").await;
-    *crate::state::state_for(&a).calib.lock().unwrap() = Some(2.5);
+    *crate::state::state_for(&kernel, &a).calib.lock().unwrap() = Some(2.5);
     let p = Metered::new(vec![
         Step::says("SUMMARY", no_usage()),
         Step::says(FOREIGN, no_usage()),
@@ -758,7 +758,7 @@ async fn no_usage_report() {
         assert_eq!(*part, zero(), "{row}");
     }
     assert!(row["attributes"].get("window").is_none(), "{row}");
-    assert_eq!(calib(&a), Some(2.5));
+    assert_eq!(calib(&kernel, &a), Some(2.5));
 }
 
 // U15
@@ -805,7 +805,7 @@ async fn cache_counts_exceed_prompt() {
 async fn calib_cleared_on_type_change() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_calib").await;
-    let state = crate::state::state_for(&a);
+    let state = crate::state::state_for(&kernel, &a);
     // a qwen model's answer is a `done` call (#795: an answer has a call)
     let h_done = H_DONE.to_string();
     let p = Metered::new(vec![
@@ -828,14 +828,14 @@ async fn calib_cleared_on_type_change() {
         json!(false),
         "the view is within the budget: {proj}"
     );
-    assert_eq!(calib(&a), None);
+    assert_eq!(calib(&kernel, &a), None);
     // the same type, another model: kept
     *state.calib.lock().unwrap() = Some(3.0);
     set_model(&kernel, &a, "qwen3-14b").await;
     answers(&kernel, &a, &p).await;
     let proj = state.projection.lock().unwrap().clone().expect("projected");
     assert_eq!(proj["calibration"], json!(3.0), "{proj}");
-    assert_eq!(calib(&a), Some(3.0));
+    assert_eq!(calib(&kernel, &a), Some(3.0));
 }
 
 // U17
@@ -856,10 +856,10 @@ async fn pending_lost_on_crash() {
     answers(&kernel, &a, &p).await;
     assert!(generate(&kernel, &a, &p).await.is_err(), "the link failed");
     assert_ne!(
-        *crate::state::state_for(&a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
         crate::used::Pending::default()
     );
-    crate::state::drop_state(&a);
+    crate::state::drop_state(&kernel, &a);
     answers(&kernel, &a, &p).await;
     answers(&kernel, &a, &p).await;
     let rows = assistant_rows(&kernel, &a).await;
@@ -967,7 +967,7 @@ async fn task_outside_pass() {
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(s.passes_served(), 1, "the recall asked the model");
     assert_eq!(summarize(&kernel, &a, &p).await, "SUMMARY");
-    let pending = *crate::state::state_for(&a).used_pending.lock().unwrap();
+    let pending = *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap();
     assert_eq!(
         (pending.task.prompt, pending.task.completion),
         (340, 34),
@@ -983,7 +983,7 @@ async fn task_outside_pass() {
         add(&pass_of(&rows[0])["total"], &pass_of(&rows[1])["total"])
     );
     assert_eq!(
-        *crate::state::state_for(&a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
         crate::used::Pending::default()
     );
 }
@@ -1007,7 +1007,7 @@ async fn failed_task_adds_nothing() {
         tokio::time::timeout(Duration::from_millis(300), summarize(&kernel, &a, &p)).await;
     assert!(cancelled.is_err(), "cancelled");
     assert_eq!(
-        *crate::state::state_for(&a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
         crate::used::Pending::default()
     );
     answers(&kernel, &a, &p).await;

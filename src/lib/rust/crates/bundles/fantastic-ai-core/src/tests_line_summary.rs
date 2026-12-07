@@ -261,7 +261,7 @@ async fn at_boot_the_chat_restores_its_last_line_from_its_history() {
         .await;
     }
     assert!(newest > u);
-    crate::state::drop_state(&agent);
+    crate::state::drop_state(&kernel, &agent);
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let r = verb(&kernel, &agent, json!({"type": "boot"})).await;
     assert!(r.is_null(), "{r}");
@@ -284,7 +284,7 @@ async fn at_boot_the_chat_restores_its_last_line_from_its_history() {
     );
     // a record that does not offer the call restores nothing
     set(&kernel, &agent, json!({FIELD: false})).await;
-    crate::state::drop_state(&agent);
+    crate::state::drop_state(&kernel, &agent);
     verb(&kernel, &agent, json!({"type": "boot"})).await;
     assert!(crate::line_summary::current(&agent).is_null());
 }
@@ -337,7 +337,7 @@ async fn project(kernel: &Arc<Kernel>, agent: &AgentId) -> Arc<MockScript> {
     let provider: Arc<dyn Provider> = Arc::new(MockProvider {
         script: Arc::clone(&s),
     });
-    let state = crate::state::state_for(agent);
+    let state = crate::state::state_for(kernel, agent);
     let (messages, store_len) = as_agent(
         agent.clone(),
         crate::assembly::assemble_messages(

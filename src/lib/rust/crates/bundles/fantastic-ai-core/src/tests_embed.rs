@@ -242,7 +242,7 @@ async fn embed_rows_never_reach_the_prompt() {
     let (kernel, backend) = embed_kernel(&tmp, "emb_prompt").await;
     let id = id_for(&tmp, "panel");
     panel(&kernel, &id).await;
-    let state = crate::state::state_for(&backend);
+    let state = crate::state::state_for(&kernel, &backend);
     let assemble = || async {
         fantastic_kernel::test_support::as_agent(
             backend.clone(),

@@ -3,7 +3,6 @@
 
 use super::model_id::{first_set, model_of, note_seen};
 use super::DEFAULT;
-use fantastic_kernel::AgentId;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,10 +20,8 @@ fn meta(pairs: &[(&str, &str)]) -> Map<String, Value> {
 }
 
 /// A fresh chat state of its own for one test.
-fn state(tag: &str) -> Arc<crate::state::BackendState> {
-    let id = AgentId::from(format!("mf_rules_{tag}").as_str());
-    crate::state::drop_state(&id);
-    crate::state::state_for(&id)
+fn state() -> Arc<crate::state::BackendState> {
+    crate::state::BackendState::new()
 }
 
 /// A `newest` that counts its calls and answers `answer`.
@@ -51,7 +48,7 @@ async fn model_of_order() {
 
     let rows = Arc::new(AtomicUsize::new(0));
     // the record's model beats everything; the rows are not read
-    let st = state("order");
+    let st = state();
     note_seen(&st, "seen-model");
     let m = meta(&[("model", "record-model"), ("provider_id", "p")]);
     let got = model_of(&m, &st, newest(&rows, Some("row-model")));
@@ -59,7 +56,7 @@ async fn model_of_order() {
     assert_eq!(rows.load(Ordering::SeqCst), 0);
 
     // no record model: what the provider named beats the newest row
-    let st = state("order_seen");
+    let st = state();
     let m = meta(&[("provider_id", "p")]);
     let _ = model_of(&m, &st, newest(&rows, None));
     note_seen(&st, "seen-model");
@@ -68,18 +65,18 @@ async fn model_of_order() {
     assert_eq!(rows.load(Ordering::SeqCst), 1);
 
     // no other source: the newest row's model
-    let st = state("order_row");
+    let st = state();
     let got = model_of(&m, &st, newest(&rows, Some("row-model")));
     assert_eq!(got.as_deref(), Some("row-model"));
     assert_eq!(rows.load(Ordering::SeqCst), 2);
 
     // nothing anywhere: none (the pass then fails with NoModel)
-    let st = state("order_none");
+    let st = state();
     let got = model_of(&Map::new(), &st, newest(&rows, None));
     assert_eq!(got, None);
 
     // a changed pair forgets what the provider named before
-    let st = state("order_pair");
+    let st = state();
     let a = meta(&[("provider_id", "p1")]);
     let _ = model_of(&a, &st, newest(&rows, None));
     note_seen(&st, "qwen3-8b");
@@ -108,7 +105,7 @@ fn fault_of(
 /// nothing is sent.
 #[tokio::test]
 async fn a_pass_with_no_model_is_a_no_model_fault() {
-    let st = state("no_model_fault");
+    let st = state();
     let m = meta(&[("provider_id", "p")]);
     let got = model_of(&m, &st, || None);
     assert_eq!(got, None);
@@ -124,7 +121,7 @@ async fn a_pass_with_no_model_is_a_no_model_fault() {
 /// A mapped model gets its own form, an unmapped one gets JSON: neither is a fault.
 #[tokio::test]
 async fn a_known_model_is_no_fault() {
-    let st = state("known_model_no_fault");
+    let st = state();
     for (model, dialect) in [("Qwen/Qwen3-8B", "qwen3"), ("some-unmapped-model", DEFAULT)] {
         assert_eq!(dialect_of(Some(model)), dialect, "{model}");
         let (fault, _) = fault_of(&st, Some(model));

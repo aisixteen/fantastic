@@ -53,8 +53,8 @@ fn refuse(verb: &str, code: &str, why: &str, hint: &str, at: Option<i64>) -> Val
 
 /// A pass is running for this agent, or a message waits for its next one: its rows are
 /// moving.
-fn mid_pass(agent_id: &AgentId) -> bool {
-    let st = crate::state::state_for(agent_id);
+fn mid_pass(kernel: &Kernel, agent_id: &AgentId) -> bool {
+    let st = crate::state::state_for(kernel, agent_id);
     let life = st.life.lock().expect("life poisoned");
     life.running || !life.unread.is_empty()
 }
@@ -196,7 +196,7 @@ pub async fn fork(
         return fantastic_kernel::refusal::missing(verb, "at");
     };
     // The rows must not move under the copy.
-    if mid_pass(agent_id) {
+    if mid_pass(kernel, agent_id) {
         return parent_mid_pass(agent_id, at);
     }
     // THE ASKER: the create (and its rollback) is sent for whoever asked for the fork
@@ -368,7 +368,7 @@ pub async fn mark(
         "mark once the running pass has answered",
         None,
     );
-    if mid_pass(agent_id) {
+    if mid_pass(kernel, agent_id) {
         return busy;
     }
     let settle = crate::steps::deferred(kernel);
@@ -462,7 +462,7 @@ fn points(agent_id: &AgentId, kernel: &Kernel, args: &crate::declared::ForkPoint
         .get("model")
         .cloned()
         .unwrap_or(Value::Null);
-    let warm = crate::state::state_for(agent_id)
+    let warm = crate::state::state_for(kernel, agent_id)
         .last_send_secs
         .lock()
         .expect("last_send poisoned")

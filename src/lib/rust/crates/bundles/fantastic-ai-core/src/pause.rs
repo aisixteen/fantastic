@@ -74,7 +74,7 @@ async fn announce(agent_id: &AgentId, kernel: &Arc<Kernel>, phase: &str) {
     let client_id = fantastic_kernel::inquiry::default_client_id();
     emit_status(
         kernel,
-        &state_for(agent_id),
+        &state_for(kernel, agent_id),
         agent_id,
         &client_id,
         phase,
@@ -137,13 +137,13 @@ pub(crate) async fn pause(
         };
         if v.paused {
             return settle.with(Ok::<_, BundleError>(
-                json!({"paused": true, "held": crate::life::unread_count(&me)}),
+                json!({"paused": true, "held": crate::life::unread_count(&k, &me)}),
             ));
         }
         // The stop writes the `[stopped by …]` marker and closes the open parts.
         let (me2, k2) = (me.clone(), Arc::clone(&k));
         crate::verbs::stop(&me, None, who, &k, (reason, settle), move |(reason, settle), _| async move {
-            crate::life::set_paused(&me2, true);
+            crate::life::set_paused(&k2, &me2, true);
             let row = json!({
                 "kind": PAUSE,
                 "paused_since": now_secs(),
@@ -194,8 +194,8 @@ pub(crate) async fn resume(
             if let Err(e) = r {
                 return settle.with(Err::<Value, _>(e));
             }
-            crate::life::set_paused(&me2, false);
-            let released = crate::life::unread_count(&me2);
+            crate::life::set_paused(&k2, &me2, false);
+            let released = crate::life::unread_count(&k2, &me2);
             if released == 0 {
                 announce(&me2, &k2, "idle").await;
             } else {

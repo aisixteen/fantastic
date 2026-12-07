@@ -26,7 +26,7 @@ use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// What a call that named a VERB but no agent gets told.
 ///
@@ -104,17 +104,17 @@ pub(crate) async fn deliver_with(
     attached: Option<crate::images::Attached>,
 ) {
     let target_agent = AgentId::from(dest);
-    let late = crate::state::incarnation(&target_agent) != born.0;
+    let late = crate::state::incarnation(kernel, &target_agent) != born.0;
     if dest == self_id.as_str() {
-        if late || born.1 != crate::life::stops(self_id) {
-            let me = self_id.clone();
+        if late || born.1 != crate::life::stops(kernel, self_id) {
+            let (k, me) = (Arc::clone(kernel), self_id.clone());
             // owed while its row is out
-            crate::life::owe(self_id, 1);
+            crate::life::owe(kernel, self_id, 1);
             crate::verbs::save_late(self_id, kernel, text, (), move |(), r| async move {
                 if let Err(e) = r {
                     eprintln!("  [ai] {me}: a late reply could not be kept: {e}");
                 }
-                crate::life::owe(&me, -1);
+                crate::life::owe(&k, &me, -1);
             })
             .await;
             return;
@@ -145,20 +145,20 @@ pub(crate) async fn deliver_with(
         payload.insert("late".to_string(), json!(true));
     }
     // owed until the destination took it: its own arrival is counted from then
-    crate::life::owe(self_id, 1);
+    crate::life::owe(kernel, self_id, 1);
     let (k, d, c, me) = (Arc::clone(kernel), dest.to_string(), client_id.to_string(), self_id.clone());
     let out = kernel
         .call(
             Item::new(AgentId::from(dest), Value::Object(payload)),
             move |out| async move {
                 announce_failed(&k, &d, &c, &out).await;
-                crate::life::owe(&me, -1);
+                crate::life::owe(&k, &me, -1);
             },
         )
         .await;
     if out.status != Status::Accepted {
         announce_failed(kernel, dest, client_id, &out).await;
-        crate::life::owe(self_id, -1);
+        crate::life::owe(kernel, self_id, -1);
     }
 }
 
@@ -169,9 +169,9 @@ pub(crate) struct Born(u64, u64);
 
 impl Born {
     /// `dest`'s, now.
-    pub(crate) fn of(dest: &str) -> Self {
+    pub(crate) fn of(kernel: &Kernel, dest: &str) -> Self {
         let id = AgentId::from(dest);
-        Self(crate::state::incarnation(&id), crate::life::stops(&id))
+        Self(crate::state::incarnation(kernel, &id), crate::life::stops(kernel, &id))
     }
 }
 
@@ -190,7 +190,7 @@ async fn announce_failed(kernel: &Arc<Kernel>, dest: &str, client_id: &str, out:
     let mut detail = Map::new();
     detail.insert("reason".to_string(), json!("error"));
     detail.insert("error".to_string(), why);
-    emit_status(kernel, &state_for(&target_id), &target_id, client_id, "failed", detail).await;
+    emit_status(kernel, &state_for(kernel, &target_id), &target_id, client_id, "failed", detail).await;
 }
 
 /// Whether a stored reply text is the ACK of a message sent to an AI agent
@@ -369,8 +369,8 @@ fn you_sent(args: &Map<String, Value>) -> Value {
     Value::Object(out)
 }
 
-/// An `inquiry` an AI received and has not answered yet — python's
-/// `_open_inquiries` value: the asker (`None` for the operator), the pid its reply
+/// An `inquiry` an AI received and has not answered yet — the value of
+/// [`open_inquiries`]: the asker (`None` for the operator), the pid its reply
 /// tag carries, the asker's own thread, and the request id.
 pub(crate) struct OpenInquiry {
     pub(crate) asker: Option<String>,
@@ -382,17 +382,17 @@ pub(crate) struct OpenInquiry {
 /// OPEN INQUIRIES (fully async), by the receiver's chain
 /// `(receiver, client_id)`. The answer the model gives in ANY pass of that chain —
 /// or the news that it ended without one — goes to the asker as a later message
-/// under the inquiry's pid. Python `_open_inquiries`.
-pub(crate) fn open_inquiries() -> &'static Mutex<HashMap<(String, String), OpenInquiry>> {
-    static OPEN: OnceLock<Mutex<HashMap<(String, String), OpenInquiry>>> = OnceLock::new();
-    OPEN.get_or_init(|| Mutex::new(HashMap::new()))
+/// under the inquiry's pid. Kept on the kernel ([`Kernel::extension`]), so two kernels in
+/// one process never see each other's inquiries.
+pub(crate) fn open_inquiries(kernel: &Kernel) -> Arc<Mutex<HashMap<(String, String), OpenInquiry>>> {
+    kernel.extension::<Mutex<HashMap<(String, String), OpenInquiry>>>("ai_core.open_inquiries")
 }
 
 /// The askers of the inquiries `receiver` has received and not yet answered: sorted,
 /// each once. The operator (no calling agent) is named `"operator"`, the name
 /// `stop` already gives it (`verbs.rs`).
-pub(crate) fn inquiry_askers(receiver: &str) -> Vec<String> {
-    let mut askers: Vec<String> = open_inquiries()
+pub(crate) fn inquiry_askers(kernel: &Kernel, receiver: &str) -> Vec<String> {
+    let mut askers: Vec<String> = open_inquiries(kernel)
         .lock()
         .expect("open inquiries poisoned")
         .iter()
@@ -409,14 +409,14 @@ pub(crate) fn inquiry_askers(receiver: &str) -> Vec<String> {
 /// The answer is THIS agent's own send to the asker, gated like
 /// any; a refused delivery is told to this agent. An operator's inquiry has no
 /// conversation to land in: the answer is an event on this agent's inbox. No-op
-/// when nothing is open. Python `_close_inquiry`.
+/// when nothing is open.
 pub(crate) async fn close_inquiry(
     kernel: &Arc<Kernel>,
     self_id: &str,
     client_id: &str,
     mut body: Map<String, Value>,
 ) {
-    let open = open_inquiries()
+    let open = open_inquiries(kernel)
         .lock()
         .expect("open inquiries poisoned")
         .remove(&(self_id.to_string(), client_id.to_string()));
@@ -445,8 +445,7 @@ pub(crate) async fn close_inquiry(
 
 /// The answer, sent AS THIS AGENT into the asker's conversation through
 /// [`Kernel::call`]: an AI asker acks once the row is stored, and nothing waits. A
-/// REFUSED answer is not dropped: this agent is told why, as a notice. Python
-/// `_deliver_answer`.
+/// REFUSED answer is not dropped: this agent is told why, as a notice.
 async fn deliver_answer(
     kernel: &Arc<Kernel>,
     self_id: &str,
@@ -461,7 +460,7 @@ async fn deliver_answer(
         client_id.to_string(),
         asker.to_string(),
     );
-    crate::life::owe(&me, 1);
+    crate::life::owe(kernel, &me, 1);
     let out = kernel
         .call(
             Item::new(
@@ -470,14 +469,14 @@ async fn deliver_answer(
             ),
             move |out| async move {
                 answer_refused(&k, &me, &cid, &who, &out).await;
-                crate::life::owe(&me, -1);
+                crate::life::owe(&k, &me, -1);
             },
         )
         .await;
     if out.status != Status::Accepted {
         let me = AgentId::from(self_id);
         answer_refused(kernel, &me, client_id, asker, &out).await;
-        crate::life::owe(&me, -1);
+        crate::life::owe(kernel, &me, -1);
     }
 }
 
@@ -504,8 +503,7 @@ async fn answer_refused(
 
 /// The model's `inquiry_answer`: delivered to the asker of the inquiry this pass's
 /// messages belong to (`clients`, the first that has one open). `Some` is the error
-/// block for the model — nothing to answer, or the placeholder. Python
-/// `_answer_inquiry`.
+/// block for the model — nothing to answer, or the placeholder.
 pub(crate) async fn answer_inquiry(
     kernel: &Arc<Kernel>,
     self_id: &str,
@@ -513,7 +511,8 @@ pub(crate) async fn answer_inquiry(
     call: &crate::tool_parse::ToolCall,
 ) -> Option<String> {
     let open = {
-        let open = open_inquiries().lock().expect("open inquiries poisoned");
+        let table = open_inquiries(kernel);
+        let open = table.lock().expect("open inquiries poisoned");
         clients
             .iter()
             .find(|c| open.contains_key(&(self_id.to_string(), (*c).clone())))
@@ -570,22 +569,22 @@ async fn keep_note(
     // refuses it is told to the agent as a notice
     let row = json!({"kind": "keep", "of": of, "summary": summary});
     let (k, me) = (Arc::clone(kernel), self_id.clone());
-    crate::life::owe(self_id, 1);
+    crate::life::owe(kernel, self_id, 1);
     crate::steps::append(self_id, kernel, &[row], (), move |(), r| async move {
         if let Err(e) = r {
             let text = format!("[reply to - \u{b7} - -]\nkeep: {}", e.0);
             let cid = fantastic_kernel::inquiry::default_client_id();
-            deliver(&k, &me, me.as_str(), &text, &cid, Born::of(me.as_str()), true, true).await;
+            deliver(&k, &me, me.as_str(), &text, &cid, Born::of(&k, me.as_str()), true, true).await;
         }
-        crate::life::owe(&me, -1);
+        crate::life::owe(&k, &me, -1);
     })
     .await;
     None
 }
 
 /// Drop a deleted agent's open inquiries ([`crate::verbs::on_delete`]).
-pub(crate) fn forget(self_id: &str) {
-    open_inquiries()
+pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
+    open_inquiries(kernel)
         .lock()
         .expect("open inquiries poisoned")
         .retain(|chain, _| chain.0 != self_id);
@@ -1084,7 +1083,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     });
     // EVERY DESTINATION'S INCARNATION, READ NOW, when the routing decides: a target that
     // reboots meanwhile is still judged against the incarnation this pass addressed.
-    let born: HashMap<String, Born> = owed.keys().map(|d| (d.clone(), Born::of(d))).collect();
+    let born: HashMap<String, Born> = owed.keys().map(|d| (d.clone(), Born::of(&kernel, d))).collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut said: Vec<(String, Vec<String>)> = Vec::new();
     let mut by_item: HashMap<usize, Owed> = HashMap::new();
@@ -1127,7 +1126,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
             deadline: deadlines[i].clone(),
             sent: payloads.get(i).cloned().unwrap_or_default(),
         };
-        crate::life::owe(&self_id, 1);
+        crate::life::owe(&kernel, &self_id, 1);
         let (k, r) = (Arc::clone(&kernel), reply.clone());
         let out = kernel
             .call(item, move |out| async move { r.take(&k, out).await })
@@ -1261,7 +1260,7 @@ impl Reply {
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
             deliver_with(kernel, me, &o.dest, &text, &self.batch.client_id, self.born, false, !ack, attached).await;
         }
-        crate::life::owe(me, -1);
+        crate::life::owe(kernel, me, -1);
     }
 
     /// The reply a model reads — INCLUDING an error: a call that failed silently is the
@@ -1437,7 +1436,7 @@ const CONTROL_CALLS: [&str; 5] = ["done", "inquiry_answer", "keep", "line_summar
 
 /// The give-up tail: say so in the status and close the inquiry.
 pub(crate) async fn give_up(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: &str, gave_up: &str) {
-    let st = state_for(self_id);
+    let st = state_for(kernel, self_id);
     let mut detail = Map::new();
     detail.insert("reason".to_string(), json!("gave_up"));
     detail.insert("error".to_string(), json!(gave_up));

@@ -218,7 +218,7 @@ impl Pass {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let own = format!("pass_test_{n}");
-        let state = crate::state::state_for(&AgentId::from(own.as_str()));
+        let state = crate::state::BackendState::new();
         Self::of(provider, state, super::DEFAULT, None, None, &own)
     }
 

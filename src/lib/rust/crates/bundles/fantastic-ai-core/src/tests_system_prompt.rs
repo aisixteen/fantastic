@@ -100,19 +100,19 @@ async fn an_update_agent_lands_on_the_next_restart_and_null_restores_the_default
         "{default}"
     );
     set_record_prompt(&kernel, &backend, json!("first role")).await;
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     say(&kernel, &backend, json!({"type": "send", "text": "b"})).await;
     assert!(until_passes(&s, 2).await);
     assert_eq!(system_of(&s, 1), "first role");
     set_record_prompt(&kernel, &backend, json!("second role")).await;
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     say(&kernel, &backend, json!({"type": "send", "text": "c"})).await;
     assert!(until_passes(&s, 3).await);
     assert_eq!(system_of(&s, 2), "second role");
     // null clears it: the default block again
     let r = set_record_prompt(&kernel, &backend, Value::Null).await;
     assert!(r.get("error").is_none(), "{r}");
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     say(&kernel, &backend, json!({"type": "send", "text": "d"})).await;
     assert!(until_passes(&s, 4).await);
     assert!(
@@ -186,7 +186,7 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
     assert!(first.ends_with("\n\nPOST"), "{first}");
     assert!(first.contains("\n\nYou are `"), "{first}");
     update(&kernel, &backend, json!({"system_prompt": "ROLE"})).await;
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     say(&kernel, &backend, json!({"type": "send", "text": "go"})).await;
     assert!(until_passes(&s, 2).await);
     assert_eq!(system_of(&s, 1), "PRE {tree}\n\nROLE\n\nPOST");
@@ -196,7 +196,7 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
         json!({"pre_system_prompt": null, "post_system_prompt": null}),
     )
     .await;
-    crate::state::drop_state(&backend);
+    crate::state::drop_state(&kernel, &backend);
     say(&kernel, &backend, json!({"type": "send", "text": "go"})).await;
     assert!(until_passes(&s, 3).await);
     assert_eq!(system_of(&s, 2), "ROLE");

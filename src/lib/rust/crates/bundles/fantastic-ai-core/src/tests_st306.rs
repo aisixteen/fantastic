@@ -391,8 +391,8 @@ fn wakes(served: &Arc<Served>) -> usize {
 }
 
 /// The agent owes a call whose reply has not come: its job's `run` is open.
-fn owes(owner: &str) -> bool {
-    let state = crate::state::state_for(&AgentId::from(owner));
+fn owes(kernel: &Kernel, owner: &str) -> bool {
+    let state = crate::state::state_for(kernel, &AgentId::from(owner));
     let open = state.life.lock().unwrap().open;
     open > 0
 }
@@ -426,13 +426,13 @@ async fn done_with_a_running_job_ends_and_its_run_stays_open() {
     )
     .await;
     let waiting = poll_events(&mut rx, &mut seen, |seen| {
-        owes(owner) && ended_done(seen)
+        owes(&kernel, owner) && ended_done(seen)
     })
     .await;
     assert!(
         waiting,
         "the pass did not end with the run open: owed={} events={seen:?}",
-        owes(owner)
+        owes(&kernel, owner)
     );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -473,7 +473,7 @@ async fn a_finished_job_wakes_its_owner_once() {
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
-    assert!(!owes(owner), "a finished job's run is still owed");
+    assert!(!owes(&kernel, owner), "a finished job's run is still owed");
 }
 
 /// The job ends AFTER the owner's pass ended with `done`: its `run` settles then, and
@@ -493,7 +493,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     )
     .await;
     assert!(
-        poll_events(&mut rx, &mut seen, |seen| owes(owner) && ended_done(seen)).await,
+        poll_events(&mut rx, &mut seen, |seen| owes(&kernel, owner) && ended_done(seen)).await,
         "the pass did not end with the run open: {seen:?}"
     );
     assert_eq!(served.requests.lock().unwrap().len(), 1);
@@ -504,7 +504,7 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
     assert_eq!(served.requests.lock().unwrap().len(), 2, "one pass per job end");
-    assert!(!owes(owner), "a finished job's run is still owed");
+    assert!(!owes(&kernel, owner), "a finished job's run is still owed");
 }
 
 /// `done` with nothing running ends visibly, and nothing wakes the agent again.
@@ -531,7 +531,7 @@ async fn done_with_no_job_ends_visibly_and_nothing_wakes_it() {
         1,
         "a done with nothing running woke the agent again"
     );
-    assert!(!owes(idle), "an idle agent owes a call");
+    assert!(!owes(&kernel, idle), "an idle agent owes a call");
 }
 
 #[tokio::test]
@@ -567,7 +567,7 @@ async fn a_job_started_by_another_agent_does_not_wake_this_one() {
         0,
         "a bystander was woken by another agent's job"
     );
-    assert!(!owes(other), "the bystander owes a call");
+    assert!(!owes(&kernel, other), "the bystander owes a call");
 }
 
 /// A deleted owner is not woken by its job's end: the `run` it made settles to no one.
@@ -585,7 +585,7 @@ async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
     )
     .await;
     let waiting = poll_events(&mut rx, &mut seen, |seen| {
-        owes(owner) && ended_done(seen)
+        owes(&kernel, owner) && ended_done(seen)
     })
     .await;
     assert!(waiting, "the run was never open: {seen:?}");

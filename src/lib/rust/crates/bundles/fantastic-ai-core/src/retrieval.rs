@@ -553,15 +553,15 @@ pub(crate) async fn context_clear(
             // The persisted view names rows behind the clear — empty it, so the view is the
             // store from the clear on. RAM is scratch; the store is never cleared.
             let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
-            let me3 = me2.clone();
+            let (me3, k3) = (me2.clone(), Arc::clone(&k2));
             crate::steps::save_view(&me2, &k2, &[], &[], budget, "cleared", settle, move |settle, r| async move {
                 if let Err(e) = r {
                     return settle.with(Err::<Value, _>(e));
                 }
-                let st = crate::state::state_for(&me3);
+                let st = crate::state::state_for(&k3, &me3);
                 *st.projection.lock().expect("projection poisoned") = None;
                 *st.compaction_mark.lock().expect("mark poisoned") = None;
-                crate::strategies::strip::forget(me3.as_str());
+                crate::strategies::strip::forget(&k3, me3.as_str());
                 *st.folds_since.lock().expect("folds_since poisoned") = 0;
                 *st.recall_due.lock().expect("recall_due poisoned") = false;
                 // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
@@ -626,7 +626,7 @@ pub(crate) async fn context_fold(
     use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG, LOCKED};
     let verb = "context_fold";
     // A pass in flight reads the view: it must not move under it.
-    if crate::state::state_for(agent_id).life.lock().expect("life poisoned").running {
+    if crate::state::state_for(kernel, agent_id).life.lock().expect("life poisoned").running {
         return settle.with(Ok::<_, crate::assembly::BlockFail>(refusal_hint(
             LOCKED,
             format!("{verb}: a pass is running for {agent_id}"),
@@ -840,7 +840,7 @@ pub(crate) async fn context_forget(
     settle: crate::steps::Settle,
 ) {
     // A pass in flight reads the store: it must not move under it.
-    if crate::state::state_for(agent_id).life.lock().expect("life poisoned").running {
+    if crate::state::state_for(kernel, agent_id).life.lock().expect("life poisoned").running {
         return settle.with(Ok::<_, crate::memory::MemoryStoreError>(
             fantastic_kernel::refusal::refusal_hint(
                 fantastic_kernel::refusal::LOCKED,
@@ -1515,10 +1515,10 @@ where
         {
             let (agent_id, kernel) = (&at.agent_id, &at.kernel);
             // RAM is scratch, reconstructible by definition; the store is never cleared.
-            let st = crate::state::state_for(agent_id);
+            let st = crate::state::state_for(kernel, agent_id);
             *st.projection.lock().expect("projection poisoned") = None;
             *st.compaction_mark.lock().expect("mark poisoned") = None;
-            crate::strategies::strip::forget(agent_id.as_str());
+            crate::strategies::strip::forget(kernel, agent_id.as_str());
             if folded > 0 && !at.client.is_empty() {
                 // The caller is told its context was compacted, as by a pass's projection.
                 to_caller(

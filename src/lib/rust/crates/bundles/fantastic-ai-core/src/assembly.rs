@@ -342,7 +342,7 @@ pub(crate) fn system_content(
 ) -> Result<String, BlockFail> {
     // the block the run fixed at its first request, when there is one (#868): what a pass is
     // sent is what a recall sizes against
-    let fixed = crate::state::state_for(self_id).system_block.lock().expect("system_block poisoned").clone();
+    let fixed = crate::state::state_for(kernel, self_id).system_block.lock().expect("system_block poisoned").clone();
     if let Some(pieces) = fixed {
         return Ok(crate::model_format::map::system(decl, &pieces));
     }
@@ -870,7 +870,7 @@ mod tests_fixed_block {
         let id = AgentId::from("fixed_block_probe");
         let kernel = Arc::new(Kernel::new());
         let fixed = vec![SysPiece { part: "system_text".to_string(), body: SysBody::Text("FIXED BLOCK".to_string()) }];
-        *crate::state::state_for(&id).system_block.lock().unwrap() = Some(fixed);
+        *crate::state::state_for(&kernel, &id).system_block.lock().unwrap() = Some(fixed);
         let got = system_content(&id, &kernel, crate::model_format::of(crate::model_format::DEFAULT), &json!({}), &[]).unwrap();
         assert_eq!(got, "FIXED BLOCK");
     }

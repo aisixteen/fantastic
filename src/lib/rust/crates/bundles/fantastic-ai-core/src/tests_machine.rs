@@ -593,7 +593,7 @@ async fn s11_a_restart_with_a_changed_system_prompt_rewrites_the_system_block_on
     rig.say("two").await;
     rig.update(json!({"system_prompt": "You are the changed role."})).await;
     // a restart: the chat's RAM is gone, its records stay
-    crate::state::drop_state(&rig.agent);
+    crate::state::drop_state(&rig.kernel, &rig.agent);
     rig.say("three").await;
     rig.say("four").await;
     let reqs = rig.chats();

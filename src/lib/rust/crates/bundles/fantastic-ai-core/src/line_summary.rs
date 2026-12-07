@@ -89,8 +89,8 @@ pub fn of_span(
 
 /// The chat's current line, `{text, ts}`, or null when it has none.
 #[must_use]
-pub fn current(agent_id: &AgentId) -> Value {
-    state_for(agent_id)
+pub fn current(kernel: &Kernel, agent_id: &AgentId) -> Value {
+    state_for(kernel, agent_id)
         .line_summary
         .lock()
         .expect("line_summary poisoned")
@@ -103,7 +103,7 @@ pub fn current(agent_id: &AgentId) -> Value {
 pub fn with_line(agent_id: &AgentId, kernel: &Kernel, mut reflected: Value) -> Value {
     if offered(&crate::helpers::agent_meta(agent_id, kernel)) {
         if let Value::Object(m) = &mut reflected {
-            m.insert(CALL.to_string(), current(agent_id));
+            m.insert(CALL.to_string(), current(kernel, agent_id));
         }
     }
     reflected
@@ -111,7 +111,7 @@ pub fn with_line(agent_id: &AgentId, kernel: &Kernel, mut reflected: Value) -> V
 
 /// Keep `text` as the chat's current line and publish it on the chat's own inbox.
 async fn set(agent_id: &AgentId, kernel: &Arc<Kernel>, text: String, ts: f64) {
-    *state_for(agent_id)
+    *state_for(kernel, agent_id)
         .line_summary
         .lock()
         .expect("line_summary poisoned") = Some((text.clone(), ts));
@@ -154,7 +154,7 @@ where
     F: FnOnce(R, MemResult<()>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    *state_for(agent_id)
+    *state_for(kernel, agent_id)
         .line_summary
         .lock()
         .expect("line_summary poisoned") = None;
