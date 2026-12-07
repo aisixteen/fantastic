@@ -198,7 +198,7 @@ agents:
         cwd: "."
         inherit_env: ["*"]
         shell: false
-        allowed: ["sh -c 'exec \"\\$SHELL\" -l -c \"command -v claude codex aider opencode\"'"]
+        allowed: ["sh -c 'exec \"\\$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"'"]
 
       # THE USER'S HOME: saved set-ups, keys and stored fantastic locations
       # (`user_store.tools`, its folder fixed by the binary).

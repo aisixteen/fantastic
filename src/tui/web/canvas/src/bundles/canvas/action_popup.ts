@@ -48,7 +48,7 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
 /** THE ONE LINE the coding agents' finder runs (its record's one `allowed` entry, in the
  *  blueprint): `command -v` for each through the person's own login shell, so a tool that
  *  is only on the login PATH is found. */
-export const PROGRAMS_ARGV: readonly string[] = ["sh", "-c", 'exec "$SHELL" -l -c "command -v claude codex aider opencode"'];
+export const PROGRAMS_ARGV: readonly string[] = ["sh", "-c", 'exec "$SHELL" -l -c "command -v fantastic claude codex aider opencode"'];
 
 /** The coding agents in the finder's output `lines` (`command -v`: one full path per
  *  found program), in [`CODING_AGENTS`] order; a line that is no path (an alias, a

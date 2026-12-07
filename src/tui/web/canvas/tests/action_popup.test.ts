@@ -61,8 +61,9 @@ test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, r
 });
 
 test("codingOf: the coding agents in `command -v` output, in their order; no path, no tile", () => {
-  const out = ["/opt/homebrew/bin/codex", "alias aider='python -m aider'", "/Users/me/.local/bin/claude", "", "  /usr/bin/opencode  ", "/x/claude", 7];
+  const out = ["/opt/homebrew/bin/codex", "alias aider='python -m aider'", "/Users/me/.local/bin/claude", "", "  /usr/bin/opencode  ", "/x/claude", "/u/.local/bin/fantastic", 7];
   assert.deepEqual(codingOf(out), [
+    { name: "fantastic", path: "/u/.local/bin/fantastic" },
     { name: "claude", path: "/Users/me/.local/bin/claude" },
     { name: "codex", path: "/opt/homebrew/bin/codex" },
     { name: "opencode", path: "/usr/bin/opencode" },
@@ -84,5 +85,5 @@ test("withCoding: the found coding agents fill in the tiles; none yet keeps the 
 });
 
 test("PROGRAMS_ARGV: the finder's one line, the blueprint's `allowed` entry for it", () => {
-  assert.equal(exactLine([...PROGRAMS_ARGV]), "sh -c 'exec \"\\$SHELL\" -l -c \"command -v claude codex aider opencode\"'");
+  assert.equal(exactLine([...PROGRAMS_ARGV]), "sh -c 'exec \"\\$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"'");
 });

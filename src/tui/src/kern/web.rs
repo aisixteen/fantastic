@@ -636,10 +636,10 @@ mod blueprint_grant_tests {
         }
         let meta = k.resolve_target("programs").unwrap().record().meta;
         let line = |argv: &[&str]| fantastic_exec_bridge::shlex_join(&argv.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
-        let ours = ["sh", "-c", "exec \"$SHELL\" -l -c \"command -v claude codex aider opencode\""];
+        let ours = ["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\""];
         assert_eq!(fantastic_exec_bridge::command_permitted(&meta, &line(&ours)), None, "the popup's line runs");
         for other in [
-            &["sh", "-c", "exec \"$SHELL\" -l -c \"command -v claude codex aider opencode; rm -rf ~\""][..],
+            &["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode; rm -rf ~\""][..],
             &["sh", "-c", "id"][..],
             &["sh"][..],
         ] {
