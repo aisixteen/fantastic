@@ -102,6 +102,11 @@ async fn desktop(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     // the sidebar comes after the frames and moves the canvas over once drawn: measure after it is drawn
     pg.until("(s => !!s && !s.hidden && s.getBoundingClientRect().width > 1)(document.getElementById('side'))", 20.0).await?;
     pg.settled().await?;
+    // under load the cell is first drawn at a default rect and moves to its placed one when the
+    // canvas has loaded the layout: wait until the cell sits where it was placed (the check then
+    // reads it; a cell that never gets there is read as it is, and the check fails)
+    pg.until("(e => !!e && parseFloat(e.style.left) === 900 && parseFloat(e.style.top) === 100)(document.querySelector('.agent-frame[data-id=a]'))", 20.0).await?;
+    pg.settled().await?;
     info.insert("desk_a".into(), left_top(&pg, "a").await?);
     rig.close_page(pg).await
 }
