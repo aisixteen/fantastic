@@ -314,14 +314,13 @@ pub(crate) async fn read_stream(kernel: &Arc<Kernel>, id: &AgentId, a: &verbs::R
     Value::Null
 }
 
-/// The view records the kernel holds, by kind and bridge and path.
-fn find_view(kernel: &Arc<Kernel>, bridge: &str, kind: &str, path: &str) -> Option<String> {
-    kernel.agent_ids().into_iter().find_map(|id| {
+/// The bridge's own view of `path` of this kind: one of its children (a view is made
+/// under the bridge), found by its record, never by scanning the kernel.
+fn find_view(kernel: &Arc<Kernel>, bridge: &Agent, kind: &str, path: &str) -> Option<String> {
+    let bid = bridge.id.as_str();
+    bridge.child_ids().into_iter().find_map(|id| {
         let meta = kernel.resolve_target(id.as_str())?.record().meta;
-        let hit = meta.get("view").and_then(Value::as_str) == Some(kind)
-            && meta.get("bridge").and_then(Value::as_str) == Some(bridge)
-            && meta.get("path").and_then(Value::as_str) == Some(path);
-        hit.then_some(id.0)
+        is_view_of(&meta, bid, kind, path).then_some(id.0)
     })
 }
 
@@ -342,7 +341,7 @@ pub(crate) async fn open_view(
     chosen: Option<&str>,
 ) -> Value {
     let bid = bridge.id.0.clone();
-    let existing = find_view(kernel, &bid, kind, path);
+    let existing = find_view(kernel, bridge, kind, path);
     if let Some(chosen) = chosen {
         if let Some(held) = kernel.resolve_target(chosen)
             .map(|a| a.record().meta)
