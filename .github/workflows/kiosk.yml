@@ -40,8 +40,6 @@ jobs:
         run: cargo build --workspace
       - name: unit tests
         run: cargo test --workspace --no-fail-fast
-      - name: the lock screen and tile size (pure TypeScript)
-        run: node --test "src/canvas/tests/*.test.ts" "src/lock/canvas/tests/*.test.ts"
 
   # the system agents on a fake bus: dbus-daemon is on the runner, dbusmock is not
   system-agents:

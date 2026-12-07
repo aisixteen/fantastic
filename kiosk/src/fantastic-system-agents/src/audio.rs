@@ -17,7 +17,7 @@ use crate::sys::{self, AudioOs};
 
 pub const HANDLER_MODULE: &str = "audio.tools";
 pub const ID: &str = "audio";
-/// The agent's renderer (an ES module, `export function mount(ctx)`: canvas spec §1.5).
+/// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/audio.js");
 
 /// What the agent's view may call.
