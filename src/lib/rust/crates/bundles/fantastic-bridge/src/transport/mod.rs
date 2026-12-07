@@ -9,8 +9,7 @@
 //! - [`ws`] — `tokio-tungstenite` client against a remote
 //!   `fantastic-web` WebSocket surface.
 //!
-//! Frame shape on the wire (asymmetric — bridge is a pure client;
-//! mirrors the Python kernel_bridge):
+//! Frame shape on the wire (asymmetric — bridge is a pure client):
 //!
 //! ```text
 //! outbound  {type:"call",  id:corr, target, payload}
@@ -33,8 +32,8 @@ pub mod ws;
 /// Every dialled socket (ws_bridge, relay_connector): a MESSAGE, like a frame,
 /// is at most io_bridge's one frame cap. tungstenite's default
 /// message cap is 64 MiB, so a peer's message fragmented into frames under the
-/// frame cap would be buffered and parsed at four times what python's client
-/// (`websockets.connect(max_size=MAX_FRAME)`) allows.
+/// frame cap would be buffered and parsed at four times the
+/// frame cap.
 pub(crate) fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
     tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
         max_message_size: Some(fantastic_io_bridge::codec::MAX_FRAME),
@@ -82,10 +81,10 @@ pub enum Frame {
     Text(Value),
     /// A JSON header + a raw body AT ITS SLOT: the header holds `null` where the
     /// body belongs, the [`Blob`]'s path is that slot's steps from the envelope
-    /// root (the wire's `_binary_path`, so a python peer reinserts it there);
-    /// rust uses the body alongside the header directly (its `Value` can't hold
-    /// bytes). A decoded frame that named no slot is a [`Frame::Text`] — python
-    /// places no body then.
+    /// root (the wire's `_binary_path`, so a peer reinserts it there);
+    /// the body is used alongside the header directly (a `Value` can't hold
+    /// bytes). A decoded frame that named no slot is a [`Frame::Text`], with
+    /// no body.
     Binary(Value, Blob),
 }
 
@@ -130,7 +129,7 @@ pub trait BridgeTransport: Send + Sync {
     /// `ConnectionClosed`; subsequent `send_frame` likewise.
     async fn close(&self);
 
-    /// python `_BaseTransport.closed` — the engine's `connected`, `boot`'s
+    /// Whether the leg is closed — the engine's `connected`, `boot`'s
     /// idempotency and every forward/watch pre-check read it. Every transport
     /// answers it itself.
     fn closed(&self) -> bool;

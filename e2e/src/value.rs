@@ -1,10 +1,10 @@
-//! JSON values the way a probe reads them: Python's `==` (numbers by value, `1 ==
-//! 1.0`), Python's truthiness, a reply cut for a message, and JSON with every
-//! non-ASCII character escaped (`json.dumps`' default, the form a header carries).
+//! JSON values the way a probe reads them: equality (numbers by value, `1 ==
+//! 1.0`), truthiness, a reply cut for a message, and JSON with every
+//! non-ASCII character escaped (the form a header carries).
 
 use serde_json::Value;
 
-/// Python's `==` on two decoded JSON values: numbers compare by value; maps by
+/// Equality of two decoded JSON values: numbers compare by value; maps by
 /// their keys and values, in any order; lists in order.
 #[must_use]
 pub fn same(a: &Value, b: &Value) -> bool {
@@ -21,7 +21,7 @@ pub fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// The value as JSON text with every map's keys sorted (`json.dumps(sort_keys=True)`'s
+/// The value as JSON text with every map's keys sorted (sorted-key
 /// order): two replies are byte-equal when these are — `1` and `1.0` differ here.
 #[must_use]
 pub fn sorted_json(v: &Value) -> String {
@@ -39,7 +39,7 @@ pub fn sorted_json(v: &Value) -> String {
     sort(v).to_string()
 }
 
-/// Python's truthiness: `null`, `false`, `0`, `""`, `[]`, `{}` are false.
+/// Truthiness: `null`, `false`, `0`, `""`, `[]`, `{}` are false.
 #[must_use]
 pub fn truthy(v: &Value) -> bool {
     match v {
@@ -74,8 +74,8 @@ pub fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// JSON with every non-ASCII character as a `\uXXXX` escape (`json.dumps`'
-/// `ensure_ascii`): a header value carries ASCII only. Only a string can hold a
+/// JSON with every non-ASCII character as a `\uXXXX` escape:
+/// a header value carries ASCII only. Only a string can hold a
 /// non-ASCII character, so escaping each one in the output is still valid JSON.
 #[must_use]
 pub fn json_ascii(v: &Value) -> String {
@@ -102,7 +102,7 @@ pub fn now_ts() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Python's `str(bool)`: `True` / `False` (a verdict note spells it so).
+/// A bool spelled `True` / `False` (a verdict note spells it so).
 #[must_use]
 pub fn py_bool(b: bool) -> &'static str {
     if b {
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn whole_numbers_and_python_bools() {
+    fn whole_numbers_and_capitalized_bools() {
         assert!(super::has_num("slide 5 is gone", "5") && !super::has_num("slide 15", "5") && super::has_num("5", "5"));
         assert_eq!((super::py_bool(true), super::py_bool(false)), ("True", "False"));
     }
@@ -177,7 +177,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn python_equality() {
+    fn equality_compares_numbers_by_value() {
         assert!(same(&json!({"a": 1, "b": [1, 2.0]}), &json!({"b": [1.0, 2], "a": 1.0})));
         assert!(!same(&json!({"a": 1}), &json!({"a": 1, "b": null})));
         assert!(!same(&json!("1"), &json!(1)));

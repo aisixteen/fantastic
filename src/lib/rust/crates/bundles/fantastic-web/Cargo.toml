@@ -4,15 +4,15 @@ name = "fantastic-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "HTTP host — serves python's four rendering routes and mounts child call surfaces."
+description = "HTTP host — serves the four rendering routes and mounts child call surfaces."
 
 [dependencies]
-# python-format helpers: `{x!r}`, `int()`, truthiness, `json.dumps`.
+# Format helpers: `{x!r}`, `int()`, truthiness, JSON dumps.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 fantastic-io-bridge = { path = "../../fantastic-io-bridge" }
 tokio = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `secrets` module.
+# `getentropy` — the OS CSPRNG.
 libc = { workspace = true }
 axum = { workspace = true }
 # The WS upgrade is answered here (permessage-deflate is negotiated before the

@@ -1,5 +1,4 @@
-//! The task table's hook identity and service tasks — the twin of
-//! python `tests/kernel/test_hook_identity_service_tasks_quiet_flush.py`.
+//! The task table's hook identity and service tasks.
 //!
 //! - Every `on_cancel` hook — the `cancel` verb's path and an item's own
 //!   deadline alike — and every `on_delete` hook runs AS THE AGENT ITSELF (its own

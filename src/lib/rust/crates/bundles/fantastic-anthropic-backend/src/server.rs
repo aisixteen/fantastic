@@ -1,5 +1,4 @@
-//! What the record leaves out is READ FROM THE API — python
-//! `anthropic_backend/server.py`, text for text.
+//! What the record leaves out is READ FROM THE API.
 //!
 //! `context_window` may be left off the provider's record, and `max_tokens` off the
 //! calling chat's knobs (#632: a pass's output budget is the chat's). Before

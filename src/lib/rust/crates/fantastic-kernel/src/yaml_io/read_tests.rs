@@ -1,8 +1,7 @@
-//! The reader against PYTHON's own answers. Every expected value below is
-//! python's `kernel_state.yaml_io.load` (`yaml.load(text, Loader=CSafeLoader)`)
-//! on the same text — a date or a
-//! datetime as its `str()`, a non-finite float as its repr, every other value as
-//! the JSON python's own encoder writes.
+//! The reader against its exact answers. Every expected value below is the
+//! YAML 1.1 reading of the text — a date or a
+//! datetime as its string form, a non-finite float as its repr, every other value as
+//! JSON.
 
 use super::{load, load_all};
 use serde_json::{json, Value};
@@ -19,7 +18,7 @@ fn k_err(text: &str) -> String {
     }
 }
 
-/// Same value AND same python type (an int is not a float).
+/// Same value AND same number kind (an int is not a float).
 fn same(text: &str, got: &Value, want: &Value) {
     assert_eq!(got, want, "{text}");
     if let (Value::Number(g), Value::Number(w)) = (got, want) {
@@ -28,9 +27,9 @@ fn same(text: &str, got: &Value, want: &Value) {
 }
 
 #[test]
-fn plain_scalars_are_yaml_1_1_as_python_reads_them() {
+fn plain_scalars_are_read_as_yaml_1_1() {
     let cases: Vec<(&str, Value)> = vec![
-        // bools — YAML 1.1's yes/no/on/off, any of python's three spellings
+        // bools — YAML 1.1's yes/no/on/off, any of its three spellings
         ("yes", json!(true)),
         ("no", json!(false)),
         ("on", json!(true)),
@@ -92,7 +91,7 @@ fn plain_scalars_are_yaml_1_1_as_python_reads_them() {
         ("0:00.5", json!(0.5)),
         ("1.5:30", json!("1.5:30")),
         ("3.14159265358979323846", json!(std::f64::consts::PI)),
-        // non-finite: python's float, JSON cannot hold it — its repr
+        // non-finite: JSON cannot hold it — its repr
         (".inf", json!("inf")),
         ("-.Inf", json!("-inf")),
         ("+.inf", json!("inf")),
@@ -107,7 +106,7 @@ fn plain_scalars_are_yaml_1_1_as_python_reads_them() {
         ("Null", json!(null)),
         ("", json!(null)),
         ("''", json!("")),
-        // timestamps — python's `str()` of the date/datetime
+        // timestamps — the string form of the date/datetime
         ("2001-12-14", json!("2001-12-14")),
         (
             "2001-12-14t21:59:43.10-05:00",
@@ -160,7 +159,7 @@ fn an_int_of_any_width_keeps_every_digit() {
 }
 
 #[test]
-fn explicit_tags_pick_python_s_constructor() {
+fn explicit_tags_pick_their_constructor() {
     let cases: Vec<(&str, Value)> = vec![
         ("!!str 123", json!("123")),
         ("!!str yes", json!("yes")),
@@ -193,7 +192,7 @@ fn explicit_tags_pick_python_s_constructor() {
 }
 
 #[test]
-fn anchors_aliases_and_merges_resolve_as_pyyaml() {
+fn anchors_aliases_and_merges_resolve() {
     assert_eq!(load("b: &x 1\nc: *x\n").unwrap(), json!({"b": 1, "c": 1}));
     assert_eq!(
         load("b: &x {k: 1}\nc: *x\n").unwrap(),
@@ -215,14 +214,14 @@ fn anchors_aliases_and_merges_resolve_as_pyyaml() {
 }
 
 #[test]
-fn keys_are_python_dict_keys() {
-    // a non-string key is written as python prints it (`True == 1`, so the
-    // `1:` line lands on the `yes:` key: python `{True: 'a', None: 'b', …}`)
+fn keys_are_written_as_text_and_equal_keys_collapse() {
+    // a non-string key is written as its repr (`True == 1`, so the
+    // `1:` line lands on the `yes:` key: `{True: 'a', None: 'b', …}`)
     assert_eq!(
         load("yes: 1\n1: a\n~: b\n1.5: c\n2001-12-14: d\n= : e\n").unwrap(),
         json!({"True": "a", "None": "b", "1.5": "c", "2001-12-14": "d", "=": "e"})
     );
-    // keys python holds as EQUAL collapse onto the first, the last value wins
+    // keys that compare EQUAL collapse onto the first, the last value wins
     assert_eq!(load("1: a\n1.0: b\ntrue: c\n").unwrap(), json!({"1": "c"}));
     assert_eq!(load("0: a\n-0.0: b\nno: c\n").unwrap(), json!({"0": "c"}));
     assert_eq!(
@@ -234,7 +233,7 @@ fn keys_are_python_dict_keys() {
 }
 
 #[test]
-fn what_python_refuses_is_refused() {
+fn what_the_reader_refuses_is_refused() {
     for (doc, want) in [
         (
             "a: =\n",
@@ -349,7 +348,7 @@ fn what_python_refuses_is_refused() {
 }
 
 #[test]
-fn documents_and_streams_load_as_python_does() {
+fn documents_and_streams_load_exactly() {
     assert_eq!(load("").unwrap(), json!(null));
     assert_eq!(load("~").unwrap(), json!(null));
     assert_eq!(load("---\n").unwrap(), json!(null));

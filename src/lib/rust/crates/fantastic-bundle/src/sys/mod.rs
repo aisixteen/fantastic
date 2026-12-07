@@ -1,4 +1,4 @@
-//! sys — the OS boundary of the shared python-shape helpers.
+//! sys — the OS boundary of the shared helpers.
 //!
 //! The C library's error text, the OS error → errno → `OSError` subclass map
 //! ([`crate::oserror`]), and the path grammar `realpath` walks and

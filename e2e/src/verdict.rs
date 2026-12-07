@@ -2,7 +2,7 @@
 //!
 //! A probe ends with an [`Outcome`]; the probe process prints it as
 //! `E2E-VERDICT: PASS|FAIL — note` (or `E2E-SKIP: reason`), byte for byte the line
-//! the Python harness printed, so every reader of a run (the launcher, the rig's
+//! the harness has always printed, so every reader of a run (the launcher, the rig's
 //! tail scripts) parses one form. A probe that ends in an error prints neither and
 //! is reported `no verdict` — never guessed into a pass or a fail. A probe cannot
 //! forget its verdict: its function returns one.
@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_is_the_python_line() {
+    fn the_line_is_exact() {
         assert_eq!(verdict_line(true, ""), "\nE2E-VERDICT: PASS");
         assert_eq!(verdict_line(false, "rust: 1 failed"), "\nE2E-VERDICT: FAIL — rust: 1 failed");
         assert_eq!(Outcome::Skip("why".into()).line(), "E2E-SKIP: why");

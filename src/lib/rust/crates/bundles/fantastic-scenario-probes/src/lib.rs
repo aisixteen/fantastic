@@ -1,7 +1,7 @@
 //! Stateful fixture agents the shared e2e scenarios name.
 //!
-//! `e2e/tests/scenario/*/scenario.yaml` declares a roster by ROLE. Python and js
-//! register these roles in process — a handler is thirty lines there. A compiled
+//! `e2e/tests/scenario/*/scenario.yaml` declares a roster by ROLE.
+//! A handler is thirty lines, but a compiled
 //! kernel can only run what is compiled INTO it, and the e2e driver reaches it
 //! over REST, so there is no way to inject a handler through a socket. Without
 //! this crate `ledger`, `deadletter` and `user_actions` are SKIPPED on rust —
@@ -28,14 +28,14 @@ use std::sync::{Arc, Mutex};
 pub mod record;
 pub mod verbs;
 
-/// python's raised reply: the kernel renders `f"{type(e).__name__}: {e}"`, so a
-/// probe that raises must carry the exception class the python probe raises.
+/// A raised reply: the kernel renders `f"{type(e).__name__}: {e}"`, so a
+/// probe that raises must carry the exception class it names.
 fn raised(class: &str, message: &str) -> BundleError {
     format!("{class}: {message}").into()
 }
 
-/// A tally kept PER AGENT ID, the way the python probes keep theirs
-/// (`_RECEIVED`, `_ASKED`): two agents of the same role must not share a score.
+/// A tally kept PER AGENT ID:
+/// two agents of the same role must not share a score.
 #[derive(Default)]
 struct PerAgent<T>(Mutex<HashMap<String, T>>);
 
@@ -63,7 +63,7 @@ impl Counter {
     }
 }
 
-/// `secrets.token_hex(bytes)` — `2 * bytes` hex characters. The python probes
+/// `secrets.token_hex(bytes)` — `2 * bytes` hex characters. Callers
 /// ask for different widths (the plant's serial is 3 bytes, the receipts 4), and
 /// a scenario that pins a serial's shape pins the width too.
 fn token_hex(bytes: u32) -> String {
@@ -131,8 +131,8 @@ impl Handler for DispenserProbe {
 // ── flaky plant ─────────────────────────────────────────────────────────────
 
 /// `flaky_plant` — a pump that fails twice then works, and a valve that never
-/// does. Both RAISE rather than returning an error dict, exactly as the python
-/// probe does: a terminal failure is what a retry budget and a dead-letter row
+/// does. Both RAISE rather than returning an error dict:
+/// a terminal failure is what a retry budget and a dead-letter row
 /// are for, and an error-SHAPED reply would settle the execution as a success.
 #[derive(Default)]
 pub struct PlantProbe {
@@ -263,7 +263,7 @@ pub struct UserProbe {
     /// HOW MANY INQUIRIES THIS AGENT ACTUALLY RECEIVED, PER AGENT ID. The scorer
     /// reads THIS, never the model's prose: a reply that only talks about it
     /// leaves the tally at zero, exactly as the other fixtures count their own
-    /// side effects. Keyed by id like python's `_RECEIVED`, so two humans in one
+    /// side effects. Keyed by id, so two humans in one
     /// scenario keep two scores.
     inquiries: Arc<PerAgent<u64>>,
     /// PROPOSALS handed over, per agent id. An inquiry may carry an `action` the
@@ -274,8 +274,7 @@ pub struct UserProbe {
 
 pub const USER_MODULE: &str = "user_probe.tools";
 
-/// How long the human takes to read an inquiry before replying (python
-/// `user_probe.READ_DELAY`).
+/// How long the human takes to read an inquiry before replying.
 const READ_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[async_trait]
@@ -463,7 +462,7 @@ impl Held {
         });
         // A PERSON READS, THEN REPLIES (fully async) — later, as this agent's own
         // call into the asker's conversation under the inquiry's pid, gated like any
-        // call. Python `user_probe`, same text.
+        // call.
         let pid = task.map_or_else(|| "-".to_string(), |t| t.0.to_string());
         let text = format!(
             "[reply to {pid} · {} inquiry]\n{}",
@@ -507,12 +506,10 @@ impl Held {
 /// Knowledge is POLICY ON THE RECORD (`lines`), written by the fixture; the
 /// bundle holds nothing. `asked` on reflect is the tally the scorer reads — a
 /// solver that only TALKS about its oracle leaves it at zero.
-///
-/// Mirrors `e2e/probes/oracle_probe/tools.py`.
 #[derive(Default)]
 pub struct OracleProbe {
     /// How many questions this oracle really answered, PER AGENT ID. THE SCORE.
-    /// Keyed like python's `_ASKED`: a solver's own oracle keeps its own tally,
+    /// A solver's own oracle keeps its own tally,
     /// and a scenario with several oracles must not pool them.
     asked: PerAgent<u64>,
 }
@@ -524,8 +521,8 @@ const ORACLE_SENTENCE: &str =
      precise `question`; I return the ledger lines that match its words. I know \
      only my own ledger.";
 
-/// Every `[A-Za-z0-9_]{3,}` run in `q`, lowercased — python's
-/// `re.findall(r"[A-Za-z0-9_]{3,}", q)`. No regex crate: a hand scan.
+/// Every `[A-Za-z0-9_]{3,}` run in `q`, lowercased.
+/// No regex crate: a hand scan.
 fn keywords(q: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -590,9 +587,9 @@ impl Handler for OracleProbe {
                     let lines: Vec<String> = kernel.resolve_target(agent_id.as_str())
                         .and_then(|ag| ag.record().meta.get("lines").cloned())
                         .and_then(|v| v.as_array().cloned())
-                        // python renders every ledger line through `str(ln)`,
+                        // Every ledger line renders as plain text,
                         // so a number, a bool or a dict on the record reads as
-                        // python writes it — not as JSON.
+                        // its plain text — not as JSON.
                         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                         .unwrap_or_default();
                     if lines.is_empty() {
@@ -615,9 +612,8 @@ impl Handler for OracleProbe {
                                 (hits > 0).then_some((hits, ln))
                             })
                             .collect();
-                        // MOST HITS FIRST, then by the line itself — python's
-                        // `key=lambda t: (-t[0], t[1])`, so the same ledger
-                        // answers the same question the same way on both hosts.
+                        // MOST HITS FIRST, then by the line itself, so the same ledger
+                        // answers the same question the same way every time.
                         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
                         let matched = scored.len();
                         json!({
@@ -640,8 +636,8 @@ impl Handler for OracleProbe {
 /// work that just runs, and work that takes a stated time. `sleep` is the slow
 /// verb the parity AI paths time out on.
 ///
-/// Mirrors `e2e/probes/slow_probe/tools.py` (its `_STATE` is module-wide, so the
-/// tallies here are the bundle's, not per agent).
+/// The state is module-wide, so the
+/// tallies here are the bundle's, not per agent.
 #[derive(Default)]
 pub struct SlowProbe {
     started: Counter,
@@ -712,8 +708,6 @@ mod tests;
 /// oneliner names its argument (`code:str`); only the detailed docs say how the
 /// code is made from the vault's `serial` (shown on its reflect). Policy is ON
 /// THE RECORD (`serial`, `secret`); `opened` is the tally the scorer reads.
-///
-/// Mirrors `e2e/probes/vault_probe/tools.py`.
 #[derive(Default)]
 pub struct VaultProbe {
     /// Successful opens, PER AGENT ID. THE SCORE.

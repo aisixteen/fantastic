@@ -1,5 +1,4 @@
-//! web_rest bounds the request body — the twin of python
-//! `web_rest/tests/test_web_rest_ingress_order.py`.
+//! web_rest bounds the request body.
 //!
 //! The body is read at most `MAX_BODY` bytes (16 MiB, io_bridge's `MAX_FRAME`: the
 //! one frame cap every wire leg holds); past it the request is refused, loud, 413.
@@ -222,7 +221,7 @@ async fn an_undeclared_oversize_body_stops_at_the_bound() {
 }
 
 /// The bound, on the body stream itself: chunks are pulled only until it is
-/// crossed (python reads `request.stream()` and stops there).
+/// crossed.
 #[tokio::test]
 async fn the_capped_read_stops_at_the_bound() {
     use std::sync::atomic::{AtomicUsize, Ordering};

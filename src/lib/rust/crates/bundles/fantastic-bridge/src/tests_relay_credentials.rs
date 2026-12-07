@@ -1,5 +1,4 @@
-//! The relay password lives in a credential_store — never on the record. The
-//! twin of python `relay_connector/tests/test_relay_credentials.py`.
+//! The relay password lives in a credential_store — never on the record.
 //!
 //! A secret lives only in a credential_store, never in a plain record field
 //! (visible in `list_agents`, and in cleartext in
@@ -56,7 +55,7 @@ async fn recording_relay() -> (String, Dials) {
     (format!("ws://127.0.0.1:{port}"), dials)
 }
 
-/// python's `relay_kernel` fixture: a kernel with a credential store `creds`
+/// A kernel with a credential store `creds`
 /// holding the relay password at ref `relay/group`, bound to the relay's host and
 /// readable by the leg; returns the kernel, the relay URL, its dials, the leg id.
 async fn relay_kernel(tmp: &TempDir) -> (Arc<Kernel>, String, Dials, String) {
@@ -92,7 +91,7 @@ async fn relay_kernel(tmp: &TempDir) -> (Arc<Kernel>, String, Dials, String) {
     (kernel, url, dials, leg)
 }
 
-/// python `_leg`: the connector `leg`, granted `get` on the store, with `meta`.
+/// The connector `leg`, granted `get` on the store, with `meta`.
 async fn mk_leg(k: &Arc<Kernel>, leg: &str, url: &str, meta: Value) -> Value {
     let mut p = json!({"type": "create_agent", "parent_id": "kernel_state",
                        "handler_module": RELAY_HANDLER_MODULE, "id": leg, "transport": "relay",

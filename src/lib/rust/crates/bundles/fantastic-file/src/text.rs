@@ -1,5 +1,5 @@
-//! The text verbs — the editing organ, python `file_bridge` `_read` / `_write` /
-//! `_edit` / `_append` / `_undo`.
+//! The text verbs — the editing organ: read, write,
+//! edit, append, undo.
 //!
 //! A text document is edited HERE, with the caller's OWN grants on this bridge.
 //! Every byte goes through [`crate::fs`] under this bridge's clamp, `allow` list
@@ -114,7 +114,7 @@ fn key_of(path: &str) -> String {
     norm(path).unwrap_or_else(|| path.to_string())
 }
 
-/// python `_doc`: the document this call carries. On the BINARY channel the blob
+/// The document this call carries. On the BINARY channel the blob
 /// IS the `bytes` argument (present even when empty); on the text channel a str
 /// `bytes` is utf-8-encoded (a spawned program's ctrl-fd wire is JSON and has no
 /// bytes type). Anything else is `missing`.
@@ -159,7 +159,7 @@ fn mismatch(path: &str, want: &str, have_bytes: Option<&[u8]>) -> Option<Value> 
     }))
 }
 
-/// python `_text_gate`: readonly for a mutate, a real path, the clamp and the
+/// The gate: readonly for a mutate, a real path, the clamp and the
 /// allow list on both ends. `Ok(root)` or the refusal.
 fn text_gate<'a>(
     verb: &str,
@@ -406,7 +406,7 @@ fn fence_open(line: &str) -> Option<(usize, Option<String>)> {
     Some((width, (!path.is_empty()).then(|| path.to_string())))
 }
 
-/// python `str.count` (non-overlapping); an empty needle counts code points + 1,
+/// Count non-overlapping hits; an empty needle counts code points + 1,
 /// so `hits != 1` still fails loud.
 fn count_occurrences(haystack: &str, needle: &str) -> usize {
     if needle.is_empty() {
@@ -547,7 +547,7 @@ async fn edit(
             };
             usize::try_from(n).unwrap_or(usize::MAX)
         };
-        // python slices `hunks[cursor:cursor + n]` — it CLAMPS and keeps going,
+        // The slice `hunks[cursor..cursor + n]` CLAMPS and keeps going,
         // so every edit is validated and `cursor` holds the full claim.
         let lo = cursor.min(hunks.len());
         let hi = cursor.saturating_add(n).min(hunks.len());

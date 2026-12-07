@@ -1,7 +1,7 @@
 //! CONFORMANCE: `sqlite_store` answers exactly as `ram_store` does.
 //!
-//! Every scenario of ram_store's own suite (`fantastic-ram-store/src/tests.rs`,
-//! the twin of python `test_ram_store.py`) runs against BOTH bundles; every reply
+//! Every scenario of ram_store's own suite (`fantastic-ram-store/src/tests.rs`)
+//! runs against BOTH bundles; every reply
 //! is recorded, and the two transcripts must be IDENTICAL. ram_store's own
 //! assertions run against both as well.
 

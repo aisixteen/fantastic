@@ -1,8 +1,7 @@
 //! `kernel_state.tools` — the durable-state ROOT agent (a weak-bound STREAM
 //! CONSUMER).
 //!
-//! Port of python `PB/loader/kernel_state/src/kernel_state/tools.py`, which is
-//! canonical. `kernel_state` IS the tree root (`id="kernel_state"`). It owns the
+//! `kernel_state` IS the tree root (`id="kernel_state"`). It owns the
 //! record⇄bytes serialization, the tree→path mapping and the auto-persist
 //! lifecycle. The auto-flush persists ONLY through a stream PROVIDER it
 //! DISCOVERS (`persistence::find_store`: a `file_bridge` in the loader's subtree
@@ -38,7 +37,7 @@ pub mod folders;
 pub mod record;
 pub mod verbs;
 
-/// The `handler_module` this bundle answers to — python's package path.
+/// The `handler_module` this bundle answers to — the package path.
 pub const HANDLER_MODULE: &str = "kernel_state.tools";
 
 /// What the bundle is for — its one short man text; how to call it is rendered from
@@ -46,8 +45,7 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 const MAN: &str = "The kernel's root agent: it owns the durable state of the tree. It reads and writes agent records and sidecar files through the store, exports a subtree as a blueprint, and starts and stops the record writer.";
 
 /// Per-loader process state — what `boot` installed, so a second `boot` is a
-/// no-op and `on_shutdown` can tear it down. Python keeps it on the agent
-/// object (`_fs_flush_loop`).
+/// no-op and `on_shutdown` can tear it down.
 /// The bundle's per-loader handles. The `boot` SEQUENCE lives in the kernel
 /// (`persistence::boot_root_loader`); what the bundle owns is the verb surface
 /// and remembering what to tear down.
@@ -64,7 +62,7 @@ pub struct KernelStateBundle {
 }
 
 /// The loader's own disk dir: a `root` meta overrides the agent's address, so a
-/// SESSION loader can serve a sub-namespace. Python `_root`. Its `root` meta
+/// SESSION loader can serve a sub-namespace. Its `root` meta
 /// follows the one record-path rule (`@state`, `@self`, else the work folder).
 /// Unchecked here — every disk touch goes through [`clamp`] first.
 fn loader_root(kernel: &Kernel, agent: &Arc<Agent>) -> Result<PathBuf, BundleError> {
@@ -72,8 +70,8 @@ fn loader_root(kernel: &Kernel, agent: &Arc<Agent>) -> Result<PathBuf, BundleErr
         .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })
 }
 
-/// python `_root`'s override: the loader's `root` meta when it is a non-empty
-/// string (`isinstance(r, str) and r`).
+/// The loader's `root` meta when it is a non-empty
+/// string.
 fn root_meta(agent: &Agent) -> Option<String> {
     Some(agent.record().meta).and_then(|m| {
         m.get("root")
@@ -85,8 +83,8 @@ fn root_meta(agent: &Agent) -> Option<String> {
 
 /// `str(_root(agent))` as the loader's reflect reports it. A `root` meta is
 /// reported AS GIVEN (`Path(r)`: an absolute meta stays absolute, a relative one
-/// stays relative). With no meta python reports `_root_path`, the agent's
-/// address relative to the store; the port's address is absolute, so it is shown
+/// stays relative). With no meta the agent's
+/// address relative to the store is reported; the address is absolute, so it is shown
 /// relative to [`Kernel::state_dir`] (the root loader reports `.`, a child
 /// `agents/<id>`) — and a kernel with no state folder RAISES, as `clamp` does.
 fn reported_root(agent: &Arc<Agent>, kernel: &Kernel) -> Result<String, BundleError> {
@@ -128,8 +126,8 @@ fn py_path_str(p: &Path) -> String {
     }
 }
 
-/// A python exception out of a loader verb — `"<Class>: <message>"`, settled
-/// `failed`. The `fs` surface hands back python's own text: an `OSError` leads
+/// An exception out of a loader verb — `"<Class>: <message>"`, settled
+/// `failed`. The `fs` surface hands back the raw text: an `OSError` leads
 /// with `[Errno N]` (its class follows from the errno), a clamp refusal is the
 /// `ValueError` `fs: root … escapes the running dir`.
 fn raise_fs(msg: String) -> BundleError {
@@ -141,9 +139,9 @@ fn raise_fs(msg: String) -> BundleError {
     format!("{class}: {msg}").into()
 }
 
-/// python `fs.Root(agent.ctx.workdir, dir)`, resolved: `dir` clamped to the
+/// The fs root, resolved: `dir` clamped to the
 /// state folder (relative ⇒ under it; absolute ⇒ only inside it; `..`/symlink
-/// escapes refused with python's text, raised). A loader folder is never
+/// escapes refused with the `fs` text, raised). A loader folder is never
 /// checked against the work folder.
 fn clamp(kernel: &Kernel, dir: &Path) -> Result<PathBuf, BundleError> {
     let base = kernel
@@ -152,8 +150,8 @@ fn clamp(kernel: &Kernel, dir: &Path) -> Result<PathBuf, BundleError> {
     fantastic_fs::resolve_root(&dir.to_string_lossy(), &base).map_err(raise_fs)
 }
 
-/// python `_read_record`: one `agent.yaml` → its mapping, or `None` when absent,
-/// unreadable or not a mapping. The existence probe is OUTSIDE python's `try`,
+/// One `agent.yaml` → its mapping, or `None` when absent,
+/// unreadable or not a mapping. The existence probe is OUTSIDE the guarded read,
 /// so a path the clamp refuses raises.
 fn read_record(root: &Path, rel: &str) -> Result<Option<Map<String, Value>>, BundleError> {
     if !fantastic_fs::exists(root, rel).map_err(raise_fs)? {
@@ -164,7 +162,7 @@ fn read_record(root: &Path, rel: &str) -> Result<Option<Map<String, Value>>, Bun
         .and_then(|raw| persistence::parse_record(&raw)))
 }
 
-/// python `read_tree`: a `.fantastic` tree → a FLAT list of records (root +
+/// A `.fantastic` tree → a FLAT list of records (root +
 /// descendants), `parent_id` from DISK POSITION. A MISSING OR CORRUPT ROOT RECORD
 /// DOES NOT HIDE THE TREE: the children are walked under the default layout and
 /// parented to [`ROOT_ID`](fantastic_kernel::bootstrap::DEFAULT_ROOT_ID).
@@ -200,7 +198,7 @@ fn read_tree(root: &Path, live: Option<Map<String, Value>>) -> Result<Vec<Value>
     Ok(records)
 }
 
-/// python `_walk`: absent or corrupt siblings are skipped; disk position is
+/// Absent or corrupt siblings are skipped; disk position is
 /// authoritative for `parent_id`.
 fn walk(
     root: &Path,
@@ -246,7 +244,7 @@ impl KernelStateBundle {
         // record of its own there: its one record lives in its parent's tree and
         // `load_tree` walks the namespace from it (a copy at `<root>/agent.yaml`
         // would freeze and diverge).
-        // IDEMPOTENT, as python's `_boot` is: a second boot installs nothing.
+        // IDEMPOTENT: a second boot installs nothing.
         {
             let mut st = self.state.lock().expect("kernel_state poisoned");
             let entry = st.entry(agent.id.0.clone()).or_default();
@@ -265,7 +263,7 @@ impl KernelStateBundle {
         Ok(Value::Null)
     }
 
-    /// python `_load_tree`: `read_tree(fs.Root(workdir, _root(agent)))`.
+    /// Read the tree under the loader's root.
     async fn load_tree(
         &self,
         agent: &Arc<Agent>,
@@ -326,7 +324,7 @@ impl KernelStateBundle {
             Some(a) => a.root_path.clone(),
             None => at.resolve(target, parent)?,
         };
-        // python `rmtree`: the existence probe raises on a clamp escape; a
+        // The existence probe raises on a clamp escape; a
         // failed removal is swallowed.
         let rp = clamp(kernel, &path)?;
         if fantastic_fs::exists(&rp, "").map_err(raise_fs)? {
@@ -337,7 +335,7 @@ impl KernelStateBundle {
 }
 
 /// Merge-write one record's `agent.yaml` in `root` (the agent's own dir, already
-/// clamped) — python `write_record`: read any existing file, overlay the
+/// clamped) — read any existing file, overlay the
 /// record's keys (unknown fields + sidecars survive), write atomically through
 /// `fs` — a failed write RAISES.
 fn write_record(root: &Path, record: &Map<String, Value>) -> Result<(), BundleError> {
@@ -352,16 +350,16 @@ fn write_record(root: &Path, record: &Map<String, Value>) -> Result<(), BundleEr
 }
 
 /// The children-container dir name for this loader's namespace (declared config;
-/// default "agents"). Python `_children_name`.
+/// default "agents").
 fn children_name(agent: &Arc<Agent>) -> String {
     persistence::loader_children(agent)
 }
 
-/// Where records REALLY are for this loader — python `_where`: the live tree
+/// Where records REALLY are for this loader: the live tree
 /// first, then its own persisted records under its root (disk position), read
 /// once and only when a node is not live. That read goes through the clamp, so
 /// a root outside the running dir — or a children dir or entry that resolves
-/// outside the root — raises exactly where python's `_disk_parents` does.
+/// outside the root — raises exactly there.
 struct Places<'a> {
     agent: &'a Arc<Agent>,
     kernel: &'a Arc<Kernel>,
@@ -396,7 +394,7 @@ impl<'a> Places<'a> {
         })
     }
 
-    /// A record's dir under THIS loader's root — python `_resolve_path`. The
+    /// A record's dir under THIS loader's root. The
     /// chain is walked where it really is and STOPS AT THE LOADER, so a session
     /// loader's records nest under its own `root` — 2+ levels under a federated
     /// record included. A record that already exists keeps its own position; the
@@ -429,7 +427,7 @@ impl<'a> Places<'a> {
 /// through `update_agent`, gated like any verb — a record written here
 /// by an agent would be hydrated with whatever grants it named. A session
 /// loader (a remote's sub-namespace, never hydrated
-/// here) keeps serving its remote. Python `_guard_own_tree`.
+/// here) keeps serving its remote.
 fn guard_own_tree(verb: &str, agent: &Arc<Agent>) -> Option<Value> {
     if agent.parent_id.is_some() || fantastic_kernel::current_origin().is_none() {
         return None;
@@ -450,7 +448,7 @@ fn guard_own_tree(verb: &str, agent: &Arc<Agent>) -> Option<Value> {
 impl Handler for KernelStateBundle {
     type Call = verbs::Call;
 
-    // The catalog NAME is python's entry-point name, not the module path: the
+    // The catalog NAME is the entry-point name, not the module path: the
     // prompt and the `bundles_next` cursor both carry it.
     fn name(&self) -> &str {
         "kernel_state"
@@ -536,7 +534,7 @@ impl Handler for KernelStateBundle {
     }
 
     /// LAND EVERYTHING while the provider child is still alive. The kernel awaits
-    /// this BEFORE the teardown walk (python `flush_pending`).
+    /// this BEFORE the teardown walk.
     ///
     /// THE RECORD FLUSH LIVES HERE, not in `on_shutdown`. The record loop
     /// debounces 150 ms; a `create_agent` + `update_agent` followed straight away

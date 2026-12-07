@@ -1,5 +1,5 @@
-//! python `web/app.py` — the host's closed defaults: bind LOOPBACK unless the
-//! record names a `host`, and the Host + Origin guard in front of every route.
+//! The host's closed defaults: bind LOOPBACK unless the record names a
+//! `host`, and the Host + Origin guard in front of every route.
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -10,11 +10,11 @@ use std::collections::BTreeSet;
 
 use crate::routes;
 
-/// python `DEFAULT_HOST` — the web host binds LOOPBACK unless its record names a
+/// The web host binds LOOPBACK unless its record names a
 /// `host`. `0.0.0.0` is an explicit choice, never a fallback.
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 
-/// python `rec.get("host") or DEFAULT_HOST`.
+/// The record's `host`, else [`DEFAULT_HOST`].
 pub(crate) fn effective_host(rec: &Map<String, Value>) -> String {
     match rec.get("host").and_then(Value::as_str) {
         Some(host) => host.to_string(),
@@ -22,7 +22,7 @@ pub(crate) fn effective_host(rec: &Map<String, Value>) -> String {
     }
 }
 
-/// python `own_origins(rec)` — `http://<host>:<port>`, plus both loopback
+/// The origins that ARE this host: `http://<host>:<port>`, plus both loopback
 /// spellings when it binds loopback. NEVER derived from the request Host header.
 pub(crate) fn own_origins(rec: &Map<String, Value>) -> BTreeSet<String> {
     let host = effective_host(rec);
@@ -36,7 +36,7 @@ pub(crate) fn own_origins(rec: &Map<String, Value>) -> BTreeSet<String> {
     out
 }
 
-/// python `own_authorities(rec)` — the Host values that ARE this web host:
+/// The Host values that ARE this web host:
 /// `<host>:<port>` (an IPv6 literal in brackets), plus the three loopback
 /// spellings when it binds loopback. Nothing else — a container port map, a LAN
 /// name, a tunnel name are other authorities and are refused; a `0.0.0.0` bind
@@ -69,7 +69,7 @@ pub(crate) fn extra_origins(rec: &Map<String, Value>) -> Vec<String> {
     }
 }
 
-/// python `origin_allowed(rec, origin)` — no Origin ⇒ a non-browser client,
+/// No Origin ⇒ a non-browser client,
 /// allowed (the leg's `can` lines still judge its calls); else own or listed.
 pub(crate) fn origin_allowed(rec: &Map<String, Value>, origin: Option<&str>) -> bool {
     let Some(origin) = origin.filter(|o| !o.is_empty()) else {
@@ -86,7 +86,7 @@ pub(crate) fn reflect_origins(rec: &Map<String, Value>) -> Vec<String> {
     out
 }
 
-/// python `_OriginGuard` — two checks, `rec` read per request by the caller:
+/// Two checks, `rec` read per request by the caller:
 /// - HOST: EVERY request — GET/HEAD/OPTIONS, unsafe methods and the
 ///   websocket upgrade alike — whose `Host` header is not one of
 ///   `own_authorities` is refused. A DNS-rebinding page sends a same-origin GET
@@ -147,7 +147,7 @@ localhost, 127.0.0.1 and [::1] on that port)",
     ))
 }
 
-/// python `_OriginGuard._refuse` — a websocket: uvicorn's answer to a
+/// A websocket: a
 /// `websocket.close` before accept (403, empty body); HTTP: 403 with the coded body.
 fn refuse(websocket: bool, error: String, hint: &str) -> Response {
     if websocket {

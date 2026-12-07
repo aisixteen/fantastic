@@ -154,7 +154,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn html_is_escaped_as_python_does() {
+    fn html_escape_spells_each_entity_exactly() {
         assert_eq!(escape("<a href=\"x\">&'</a>"), "&lt;a href=&quot;x&quot;&gt;&amp;&#x27;&lt;/a&gt;");
     }
 

@@ -1,9 +1,7 @@
 //! THE KERNEL'S MEMORY STORE — start, flush, read back.
 //!
-//! A rule-for-rule port of python `kernel/_kernel.py` (`start`, `_flusher`,
-//! `flush_executions`, `prune_executions`, `_store_read`, `ledger_entries`,
-//! `recall_executions`, `announce_deadletter`, `mint_id`, `rows_put`), which is
-//! canonical.
+//! The kernel's start, flusher, execution flush and prune, ledger reads, recall,
+//! dead-letter announcement, id minting and row writes.
 //!
 //! The kernel keeps NO conversation and writes NO tape. Its EXECUTION rows (`call`,
 //! `settle`, `task`, `ack`) live in RAM ([`crate::rows::RowStore`]) until the
@@ -39,7 +37,7 @@ const READ_PAGE: i64 = 1000;
 /// closes). Every [`Kernel::rows_put`] announces `{agent_id, kind: "row", row:
 /// {id, kind, …}}` on the state stream, so a reader fetches rows
 /// only when told; like every state event, never from inside the kernel's own
-/// ledger flush, so an idle kernel publishes nothing. Python `row_event`.
+/// ledger flush, so an idle kernel publishes nothing.
 
 #[derive(Default)]
 struct Inner {
@@ -113,7 +111,7 @@ impl ExecState {
     }
 }
 
-/// A refusal-shaped raise — python's dispatch records an exception out of a verb
+/// A refusal-shaped raise — dispatch records an exception out of a verb
 /// as `{"error": "<Class>: <message>", "raised": true}` and settles it `failed`.
 pub(crate) fn raised(class: &str, message: &str) -> Value {
     json!({"error": format!("{class}: {message}"), "raised": true})
@@ -739,7 +737,7 @@ impl Kernel {
                 q.insert("after".to_string(), a.clone());
             }
             // QUIET like the flush: a ledger read publishes nothing on the state
-            // stream (python `_store_read`).
+            // stream.
             let res = crate::send::STATE_QUIET
                 .scope(true, self.bookkeeping(&store, Value::Object(q), None))
                 .await
@@ -1066,8 +1064,7 @@ impl Kernel {
     /// that releases an execution also takes it off the ledger.
     pub(crate) async fn announce_deadletter(self: &Arc<Self>, dead: Deadletter) {
         let Deadletter { entry, caller } = dead;
-        // STRAIGHT TO THE FANOUT, ungated — python `src._fanout(entry,
-        // kind="emit")`. Through `emit` it was gated as the current sender, so
+        // STRAIGHT TO THE FANOUT, ungated. Through `emit` it was gated as the current sender, so
         // a departed caller (the src falls back to the root) had no grant left
         // and the announcement was dropped.
         let src = caller

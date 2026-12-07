@@ -9,7 +9,7 @@
 //!   2. Read the tree — `<state>/agent.yaml` (the root record) and every
 //!      record under its children dir — into a flat record list; seed a root
 //!      on a virgin workdir (or over a missing/corrupt root record).
-//!   3. [`Kernel::load_records`] it, python's `kernel.load(read_tree(…))`:
+//!   3. [`Kernel::load_records`] it:
 //!      VALIDATED first (a bad id, a reserved key, a duplicate, an orphan
 //!      refuses the boot), then built (weak-load: an unknown `handler_module`
 //!      is logged + skipped with its subtree).
@@ -44,12 +44,12 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Default id for the root agent — python's `kernel_state`, which IS the tree
+/// Default id for the root agent — `kernel_state`, which IS the tree
 /// root and carries the loader's own `handler_module`.
 pub const DEFAULT_ROOT_ID: &str = "kernel_state";
 
 /// The root's `handler_module`: the durable-state loader bundle. A root record
-/// is seeded with it on a virgin dir, exactly as python's `_bootstrap` does.
+/// is seeded with it on a virgin dir.
 pub const ROOT_HANDLER_MODULE: &str = "kernel_state.tools";
 
 /// Options for [`bootstrap`].
@@ -118,7 +118,7 @@ pub struct BootedKernel {
 
 impl BootedKernel {
     /// Write a fresh root's record now that this process holds the dir's lock;
-    /// once. Python `kernel/modes` `take_seed`.
+    /// once.
     ///
     /// # Errors
     /// The record write's.
@@ -163,9 +163,9 @@ fn boot_disk(
         lock::acquire(state_dir)?;
     }
 
-    // THE TREE, python `_bootstrap`: `records = read_tree(.fantastic)`. A
+    // THE TREE, read from `.fantastic`. A
     // missing or unparseable root `agent.yaml` does not hide the children under
-    // `agents/` (python `read_tree`) — they are parented to the root
+    // `agents/` — they are parented to the root
     // id the seed below mints.
     let mut records = if fantastic_dir.is_dir() {
         read_tree(&fantastic_dir, &opts.root_id)?
@@ -178,7 +178,7 @@ fn boot_disk(
     let root_file = fantastic_dir.join(persistence::RECORD_FILE);
     if seeded && root_file.exists() {
         // A root record that is THERE but did not parse is never written over —
-        // the seed would lose its other keys (python `main._bootstrap`).
+        // the seed would lose its other keys.
         return Err(KernelError::InvalidSnapshot(format!(
             "{} is unreadable — fix or remove it; the root is not re-seeded over it",
             root_file.display()
@@ -205,7 +205,6 @@ fn boot_disk(
         .map(str::to_string)
         .unwrap_or_default();
     // FOLDER BUNDLES before the tree loads, so an instance's handler resolves
-    // (python main._bootstrap → kernel_state.load_bundles).
     if let Some(b) = kernel.bundles.get(&root_hm) {
         b.cold_boot(kernel, &fantastic_dir);
     }
@@ -223,7 +222,7 @@ fn boot_disk(
     // any `file_bridge` store provider) exists, so it cannot route through one.
     // Written only under the dir's lock: a lockless boot hands it back as
     // `pending_seed`, for the mode that takes the lock to write
-    // ([`BootedKernel::write_seed`]; python `Kernel.pending_seed`).
+    // ([`BootedKernel::write_seed`]).
     let mut pending_seed = (seeded && opts.storage.is_disk()).then(|| (root_file, root.record()));
     if opts.acquire_lock {
         if let Some((path, rec)) = pending_seed.take() {
@@ -242,14 +241,13 @@ fn boot_disk(
     })
 }
 
-/// python `kernel_state.read_tree` for the bootstrap's own `.fantastic`: the root
+/// Read the bootstrap's own `.fantastic`: the root
 /// record (absent / unreadable / not a mapping ⇒ none) and every record under its
 /// children dir, flat, `parent_id` from DISK POSITION. Corrupt siblings skip.
 ///
-/// Every path is clamped under `.fantastic` as python's `fs` clamps it
-/// ([`persistence::clamp`]): a `children_dir` that resolves outside (`../x`), or
-/// a record (or its dir) linked outside, refuses the boot — python raises
-/// `ValueError: fs: path '<rel>' escapes root` there — instead of hydrating
+/// Every path is clamped under `.fantastic` ([`persistence::clamp`]): a `children_dir` that resolves outside (`../x`), or
+/// a record (or its dir) linked outside, refuses the boot — with
+/// `ValueError: fs: path '<rel>' escapes root` — instead of hydrating
 /// records from another directory.
 fn read_tree(fantastic_dir: &Path, root_id: &str) -> KernelResult<Vec<Map<String, Value>>> {
     let refused = |text: String| KernelError::Persistence {
@@ -287,8 +285,8 @@ fn boot_in_memory(kernel: &Arc<Kernel>, root_id: &str) -> KernelResult<BootedKer
     // write sidecars in InMemory mode will get an fs error from
     // their own code, which is correct (they shouldn't be writing
     // sidecars in a brain-kernel context).
-    // NO GUID HERE. The instance guid is minted ONCE by the root loader's `boot`
-    // (python `kernel_state._boot`), so an in-memory kernel gets one the same
+    // NO GUID HERE. The instance guid is minted ONCE by the root loader's `boot`,
+    // so an in-memory kernel gets one the same
     // way a disk one does — and never two different ones.
     let root = Agent::new(
         AgentId(root_id.to_string()),
@@ -349,7 +347,7 @@ pub fn fantastic_home() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".fantastic"))
 }
 
-/// The home as a path is written — python `kernel._home.home_spelled`:
+/// The home as a path is written:
 /// `FANTASTIC_HOME` made absolute (against the current dir, folded), else
 /// `~/.fantastic` with the `~` kept, for a reader.
 ///

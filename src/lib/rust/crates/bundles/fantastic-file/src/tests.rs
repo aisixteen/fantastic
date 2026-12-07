@@ -1,4 +1,4 @@
-//! Unit tests for this bundle crate. Every text pinned here is python's.
+//! Unit tests for this bundle crate. Every text pinned here is exact.
 
 use super::*;
 use crate::test_support::{mode_of, own_uid, set_mode};
@@ -36,7 +36,7 @@ fn resolve_keeps_subpath() {
 
 #[test]
 fn resolve_refuses_absolute_path() {
-    // python's `fs.resolve` refuses ANY leading '/', re-rooting nothing.
+    // Resolution refuses ANY leading '/', re-rooting nothing.
     let tmp = tempfile::TempDir::new().unwrap();
     let err = fs::resolve(tmp.path(), "/etc/passwd").unwrap_err();
     assert!(
@@ -68,7 +68,7 @@ fn an_atomic_write_with_a_mode_creates_exactly_those_bits() {
     fs::write_bytes(tmp.path(), "d/secret.yaml", b"k: w\n", true, Some(0o600)).unwrap();
     assert_eq!(std::fs::read(&p).unwrap(), b"k: w\n");
     assert_eq!(mode_of(&p).unwrap() & 0o777, 0o600);
-    // python: `ValueError("fs: `mode` needs an atomic write")`
+    // `ValueError("fs: `mode` needs an atomic write")`
     assert_eq!(
         fs::write_bytes(tmp.path(), "x", b"", false, Some(0o600)).unwrap_err(),
         "fs: `mode` needs an atomic write"
@@ -79,9 +79,8 @@ fn an_atomic_write_with_a_mode_creates_exactly_those_bits() {
 /// the open descriptor — regular, this user's, no group/other bits — before
 /// reading it, so no swap can land between the check and the read. A symlink in
 /// the leaf's place, a widened mode and a FIFO ([`read_private_refuses_a_fifo`])
-/// are refused (`NotPrivate`, nothing read); an absent file is python's
-/// `FileNotFoundError` text. Python
-/// `test_read_private_judges_the_open_descriptor_it_reads`.
+/// are refused (`NotPrivate`, nothing read); an absent file gives the
+/// `FileNotFoundError` text.
 #[test]
 fn read_private_judges_the_open_descriptor_it_reads() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -236,8 +235,8 @@ fn write_stream_without_bytes_writes_an_empty_chunk() {
 }
 
 #[test]
-fn root_escape_error_is_python_text() {
-    // The running-dir law, in python's words, quoting the CONFIGURED root.
+fn root_escape_error_text_is_exact() {
+    // The running-dir law, in its fixed words, quoting the CONFIGURED root.
     let base = tempfile::TempDir::new().unwrap();
     let b = base.path();
     assert!(fs::resolve_root(".fantastic", b).is_ok());
@@ -268,7 +267,7 @@ fn root_symlink_pointing_outside_the_running_dir_refuses() {
 
 #[test]
 fn tilde_root_is_literal_not_home() {
-    // Python's `fs` never expands `~`; the name is a directory.
+    // `fs` never expands `~`; the name is a directory.
     let base = tempfile::TempDir::new().unwrap();
     let resolved = fs::resolve_root("~/projects", base.path()).unwrap();
     assert_eq!(
@@ -385,9 +384,9 @@ fn negative_offset_and_zero_length_are_refused_not_fatal() {
 
 #[test]
 fn read_stream_reply_key_order() {
-    // python's key order: path, offset, bytes, next_offset,
+    // Key order: path, offset, bytes, next_offset,
     // eof, size, origin (how to get these bytes again — what a caller's memory
-    // keeps instead of the body). `bytes` is nulled IN PLACE: python's
+    // keeps instead of the body). `bytes` is nulled IN PLACE: the
     // codec lifts the value onto the wire and leaves a `null` behind, so every
     // reader gets the same dict shape; the chunk is the reply body beside it.
     let tmp = tempfile::TempDir::new().unwrap();
@@ -539,9 +538,9 @@ fn bare_delete_refuses_a_populated_dir_recursive_removes_it() {
 }
 
 #[test]
-fn os_error_text_is_python_oserror_str() {
-    // Every OS failure renders as python's `OSError.__str__` — the path as
-    // python's repr (a Windows `\\` doubled).
+fn os_error_text_is_exact() {
+    // Every OS failure renders as an `OSError` text — the path as
+    // a repr (a Windows `\\` doubled).
     let tmp = tempfile::TempDir::new().unwrap();
     let root = served(&tmp);
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -551,7 +550,7 @@ fn os_error_text_is_python_oserror_str() {
     let full = fantastic_bundle::realpath(&root).unwrap();
     let reply = delete_reply(&r, &args(json!({"path": "src"})), false);
     // ENOTEMPTY's NUMBER is the OS's (66 on macOS, 39 on Linux, 41 on Windows'
-    // C runtime): read it off a real failure, the text is python's on every OS.
+    // C runtime): read it off a real failure, the text is the same on every OS.
     let probe = tmp.path().join("probe_not_empty");
     std::fs::create_dir_all(probe.join("x")).unwrap();
     let not_empty = fantastic_bundle::errno_of(&std::fs::remove_dir(&probe).unwrap_err()).unwrap();
@@ -563,9 +562,9 @@ fn os_error_text_is_python_oserror_str() {
         )),
         "{reply}"
     );
-    // mkdir THROUGH a file: python names the path whose `mkdir` failed. POSIX
+    // mkdir THROUGH a file: the reply names the path whose `mkdir` failed. POSIX
     // fails `f.txt/x` itself (ENOTDIR); Windows says ERROR_PATH_NOT_FOUND
-    // (ENOENT), so pathlib's `parents` walk makes the parent and that is the
+    // (ENOENT), so the `parents` walk makes the parent and that is the
     // FileExistsError.
     let reply = mkdir_reply(&r, &args(json!({"path": "f.txt/x"})), false);
     let through = if cfg!(windows) {
@@ -580,7 +579,7 @@ fn os_error_text_is_python_oserror_str() {
         )
     };
     assert_eq!(reply["error"], json!(through), "{reply}");
-    // mkdir over an existing FILE keeps python's FileExistsError.
+    // mkdir over an existing FILE keeps the FileExistsError.
     let reply = mkdir_reply(&r, &args(json!({"path": "f.txt"})), false);
     assert_eq!(
         reply["error"],
@@ -658,7 +657,7 @@ fn absolute_path_is_refused_with_bad_arg() {
 }
 
 #[test]
-fn refusal_texts_use_python_repr() {
+fn refusal_texts_use_quoted_repr() {
     // `{x!r}` on every refusal that names a path or a verb.
     let tmp = tempfile::TempDir::new().unwrap();
     let root = served(&tmp);
@@ -688,7 +687,7 @@ fn refusal_texts_use_python_repr() {
         "{reply}"
     );
     assert_eq!(reply["reason"], "not_found");
-    // a path holding a quote quotes python's way
+    // a path holding a quote is quoted as a repr
     let reply = list_reply(&fb(), &r, &args(json!({"path": "it's"})));
     assert_eq!(reply["error"], "path \"it's\" does not exist");
 }
@@ -779,14 +778,14 @@ fn root_ok(p: &Path) -> Result<PathBuf, String> {
 }
 
 #[tokio::test]
-async fn reflect_key_order_matches_python() {
-    // Python's key order, docstring verbs and the
+async fn reflect_keys_come_in_a_fixed_order() {
+    // Key order, docstring verbs and the
     // RESOLVED absolute root.
     let tmp = tempfile::TempDir::new().unwrap();
     let served = served(&tmp);
     let kernel = mk_kernel(&tmp).await;
     let r = call(&kernel, json!({"type": "reflect"})).await;
-    // The BUNDLE's keys, in python's order; the kernel appends its own frame
+    // The BUNDLE's keys, in a fixed order; the kernel appends its own frame
     // (can/…) after them.
     let keys: Vec<&str> = r
         .as_object()
@@ -1087,8 +1086,8 @@ async fn pump_ends_default_to_this_bridge() {
         std::fs::read(served.join("copy.txt")).unwrap(),
         b"hello pump"
     );
-    // A failed read names the SOURCE with python's repr and prints the reply as
-    // python prints a dict.
+    // A failed read names the SOURCE with its repr and prints the reply as
+    // a dict is printed.
     let r = call(
         &kernel,
         json!({"type": "pump", "source": "nobody", "source_path": "src.txt"}),
@@ -1104,7 +1103,7 @@ async fn pump_ends_default_to_this_bridge() {
     );
 }
 
-/// Python `test_a_pump_onto_its_own_source_is_refused`. With only
+/// A pump onto its own source is refused. With only
 /// `source_path`, sink and sink_path default to the source, and the first write's
 /// `truncate` cut the file the next read comes from — 200 KiB became 64 KiB under
 /// a success reply. Refused, the path judged normalised (`./x` is `x`); the file
@@ -1156,7 +1155,7 @@ async fn pump_takes_source_path_only() {
     assert!(!served.join("b.txt").exists());
 }
 
-// ─── the allow list — python `file_bridge/tests/test_allow_list.py` ───────────
+// ─── the allow list ───────────
 
 fn site(tmp: &tempfile::TempDir) {
     let s = served(tmp);
@@ -1295,7 +1294,6 @@ async fn writes_stay_inside_the_list_and_readonly_still_holds() {
 // ─── symlinks: BOTH ends must be exposed ─────────────────────────────────────
 // The fs follows links, so checking the list on the path AS ASKED alone would
 // let a link inside an exposed dir serve whatever in-root file it points at.
-// Python `test_allow_list.py`'s symlink twins.
 
 async fn linked(tmp: &tempfile::TempDir, allow: Value) -> Arc<Kernel> {
     let k = bridge(tmp, Some(allow)).await;
@@ -1357,9 +1355,9 @@ async fn an_exposed_linked_dir_lists_what_it_serves() {
 
 #[tokio::test]
 async fn a_readonly_leg_refuses_a_binary_write_before_judging_the_chunk() {
-    // PYTHON'S ORDER on the binary channel too: `readonly` first, whatever the
+    // THE SAME ORDER on the binary channel too: `readonly` first, whatever the
     // header holds — a header carrying a JSON `bytes` answers `agent is readonly`
-    // as python does, never `missing_arg`.
+    // never `missing_arg`.
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = served(&tmp);
     let kernel = mk_kernel_with(
@@ -1383,8 +1381,8 @@ async fn a_readonly_leg_refuses_a_binary_write_before_judging_the_chunk() {
 }
 
 #[tokio::test]
-async fn pump_ends_are_ordinary_executions_in_python_shape() {
-    // python's `_pump` does two `kernel.send([...])` per chunk: each end is a
+async fn pump_ends_are_ordinary_executions() {
+    // the pump does two `kernel.send([...])` per chunk: each end is a
     // ledgered call (pid, call row) — the read a plain `{type, path, offset,
     // length}`, the write `{type, path, bytes, offset, truncate}` with the chunk
     // counted at `bytes` in that position.

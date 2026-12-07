@@ -1,7 +1,5 @@
 //! The batch-send vocabulary: one [`Item`] in, one [`Outcome`] out.
 //!
-//! Port of python `kernel/_kernel.py`'s dispatch-outcome block (canonical).
-//!
 //! The terminal states of ONE batch item, as `send` reports them. The task table
 //! itself stays LIVE-ONLY (a row is forgotten the moment its task ends); an
 //! outcome is returned to the caller, and — with the execution ledger — recorded
@@ -84,9 +82,9 @@ impl std::fmt::Display for Status {
     }
 }
 
-/// A RAW BODY and the slot it sits at — python's `bytes` value inside the
+/// A RAW BODY and the slot it sits at — a `bytes` value inside the
 /// payload (or reply) dict, which a `serde_json::Value` cannot hold. The bytes
-/// ride BESIDE the JSON (base64 is banned); the path says where python's dict
+/// ride BESIDE the JSON (base64 is banned); the path says where the dict
 /// holds them, so a handler finds its body under its own key.
 ///
 /// ONE SPELLING OF THE SLOT: a list of [`Step`]s — an object key taken
@@ -117,8 +115,7 @@ impl Blob {
         }
     }
 
-    /// The body `bytes` under the ONE top-level key `key`, literally — python's
-    /// `payload[field] = body`.
+    /// The body `bytes` under the ONE top-level key `key`, literally.
     #[must_use]
     pub fn key(key: impl Into<String>, bytes: impl Into<bytes::Bytes>) -> Self {
         Self {
@@ -135,7 +132,7 @@ impl Blob {
 
     /// Put `value` in the body's slot of `obj` —
     /// [`fantastic_bundle::path::place`]: a last object key is assigned (kept in
-    /// place when present, appended when absent — python's dict assignment), a
+    /// place when present, appended when absent), a
     /// list slot replaced.
     ///
     /// # Errors
@@ -144,7 +141,7 @@ impl Blob {
         fantastic_bundle::path::place(obj, &self.path, value)
     }
 
-    /// Take the body's slot out of `obj` — python's `del`: an object key is
+    /// Take the body's slot out of `obj` — an object key is
     /// removed (the others keep their order), a list slot nulled
     /// ([`fantastic_bundle::path::take`]).
     ///
@@ -154,8 +151,8 @@ impl Blob {
         fantastic_bundle::path::take(obj, &self.path)
     }
 
-    /// The bytes when they sit at the ONE top-level key `key` — python's
-    /// `isinstance(payload.get(key), bytes)`: a handler asks for ITS key, and a
+    /// The bytes when they sit at the ONE top-level key `key`.
+    /// A handler asks for ITS key, and a
     /// body placed under another key (or nested) is not its body.
     #[must_use]
     pub fn at(&self, key: &str) -> Option<&[u8]> {
@@ -218,18 +215,18 @@ pub struct Item {
     pub timeout: Option<f64>,
     /// Optional retry budget for terminal failed/timed_out attempts.
     pub retries: Option<u32>,
-    /// Optional RAW request body AND WHERE IT SITS in the payload — python's
-    /// payload dict holding a `bytes` value at that path (`data` for
+    /// Optional RAW request body AND WHERE IT SITS in the payload:
+    /// a `bytes` value at that path (`data` for
     /// `exec_bridge.paste_image`, `bytes` for `file_bridge.write_stream`).
     /// The handler gets it beside the header (`Bundle::handle_binary`, the ONE
     /// dispatch every item takes), under the same task row, ledger id, timeout
     /// and retries as any other item. Never base64: the bytes travel beside the
     /// JSON header, not inside it. A payload may name the slot (`null` there) to
-    /// keep python's key order on the call row and the watcher frame; the
+    /// keep the key order on the call row and the watcher frame; the
     /// handler gets the header without it.
     ///
     /// A REPLY body needs no request body and nothing declared: any verb may
-    /// answer one ([`Outcome::body`]), as any python handler may return a dict
+    /// answer one ([`Outcome::body`]), as any handler may return a dict
     /// holding bytes.
     pub binary: Option<Blob>,
     /// SECRET MARKS (`crate::secret`): dotted paths into the payload whose values
@@ -286,7 +283,7 @@ impl Item {
     }
 
     /// Carry a RAW request body at `path` of the payload (its steps, relative to
-    /// the payload: python's `set_path`, a binary frame's `_binary_path` below
+    /// the payload: a binary frame's `_binary_path` below
     /// `payload`) — the handler gets it beside the header, as an ordinary
     /// execution of the batch (pid, call/settle rows, `ps` row, timeout, dedup,
     /// `<guid>|agent` routing). There is no second send path for bytes. A path
@@ -298,7 +295,7 @@ impl Item {
     }
 
     /// Carry a RAW request body under the ONE top-level key `key`, literally —
-    /// python's `payload[field] = body`: `a.b` names the key `"a.b"` (a nested
+    /// `a.b` names the key `"a.b"` (a nested
     /// `a.b` the payload already holds is left as sent). Otherwise
     /// [`Item::with_binary`].
     #[must_use]
@@ -360,12 +357,12 @@ pub struct Outcome {
     pub result: Value,
     /// How many dispatch attempts this execution spent (1 unless retried).
     pub attempts: u32,
-    /// THE BINARY REPLY BODY — the carrier for the `bytes` value python's
+    /// THE BINARY REPLY BODY — the carrier for the `bytes` value the
     /// reply dict holds natively. `None` = the verb returned NO chunk;
     /// `Some(b)` = it returned one, `b` possibly EMPTY (a 0-byte read of an
     /// empty file). Every wire leg picks its response shape from this
-    /// distinction, exactly as python's `isinstance(reply["bytes"], bytes)`
-    /// does; testing `is_empty()` instead served an empty file as JSON.
+    /// distinction, as a type test on the reply's `bytes` value
+    /// would; testing `is_empty()` instead served an empty file as JSON.
     ///
     /// ANY item can carry one back — no verb list, no flag on the call: a
     /// bundle's `handle_binary` returns it at its slot of the reply (`["bytes"]`

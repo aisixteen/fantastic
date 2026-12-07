@@ -327,7 +327,7 @@ async fn delete_removes_record_through_provider() {
 }
 
 /// Boot a workdir whose `.fantastic/` was staged by hand — the real hydration
-/// path (python `kernel.load(read_tree(…))`), with `noop.tools` installed.
+/// path, with `noop.tools` installed.
 fn boot_staged(workdir: &Path) -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
     reg.register("noop.tools", NoopBundle);
@@ -421,8 +421,8 @@ fn boot_tolerates_a_corrupt_child_record() {
     assert_eq!(kernel.agent_ids().len(), 1, "only the root");
 }
 
-/// The record writer's DIRTY SET SURVIVES a no-store flush. Python
-/// returns BEFORE clearing the queues when nothing is wired, so everything
+/// The record writer's DIRTY SET SURVIVES a no-store flush.
+/// It returns BEFORE clearing the queues when nothing is wired, so everything
 /// created before a store exists lands the moment one does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn records_created_before_the_store_persist_once_it_is_wired() {
@@ -446,11 +446,11 @@ async fn records_created_before_the_store_persist_once_it_is_wired() {
     );
 }
 
-/// `json.dumps(existing, indent=2)` bytes — 2-space indent, NO trailing
+/// The JSON bytes — 2-space indent, NO trailing
 /// newline, non-ASCII escaped as lowercase `\uXXXX` (surrogate pairs above the
 /// BMP), never raw UTF-8.
 #[tokio::test]
-async fn persisted_record_bytes_are_python_yaml_dump() {
+async fn persisted_record_bytes_are_a_block_yaml_mapping() {
     let tmp = fresh_workdir();
     let store_root = tmp.path();
     let kernel = kernel_at(store_root);
@@ -472,7 +472,7 @@ async fn persisted_record_bytes_are_python_yaml_dump() {
 
     let bytes = std::fs::read(store_root.join("agents/readings/agent.yaml")).expect("on disk");
     let text = String::from_utf8(bytes).expect("utf-8");
-    // python `yaml_io.dump(record)`: block mapping, record key order,
+    // The record as YAML: block mapping, record key order,
     // BMP text verbatim (`allow_unicode`), non-BMP escaped in a double-quoted
     // scalar, a final newline.
     assert!(text.starts_with("id: readings\n"), "{text}");
@@ -627,7 +627,7 @@ impl Handler for PagingStore {
     }
 }
 
-/// The merge read pages like python's: a record bigger than the provider's chunk
+/// The merge read pages: a record bigger than the provider's chunk
 /// is read to EOF, so a key past the first chunk survives the write.
 #[tokio::test]
 async fn store_sink_merge_keeps_unknown_keys_past_one_chunk() {
@@ -789,13 +789,13 @@ fn store_payloads(kernel: &Arc<Kernel>) -> Arc<std::sync::Mutex<Vec<Value>>> {
     seen
 }
 
-/// python's `kernel_state` store calls are TEXT-channel dicts: a read is
+/// The `kernel_state` store calls are TEXT-channel dicts: a read is
 /// `{type: read_stream, path, offset}` with no `bytes` key, a write
 /// `{type: write_stream, path, bytes, truncate}` — the chunk at `bytes` IN PLACE.
 /// Never a binary item, which would give a read a `bytes` key and move a
 /// write's `bytes` last.
 #[tokio::test]
-async fn store_calls_have_python_shape() {
+async fn store_calls_are_text_channel_dicts() {
     let tmp = fresh_workdir();
     let store_root = tmp.path();
     let kernel = kernel_at(store_root);

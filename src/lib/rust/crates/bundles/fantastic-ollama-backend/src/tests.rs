@@ -215,7 +215,7 @@ async fn send_streams_tokens_and_emits_done() {
 
 /// An envelope in the completion DISPATCHES, over the real NDJSON transport.
 ///
-/// Python's ai_core parses and dispatches this envelope, and ai-core owns the
+/// ai-core parses and dispatches this envelope, and owns the
 /// parse. What the transport owes is the OTHER half — the text reaches the
 /// caller verbatim, markers and all, so a mid-thought call survives the trip.
 ///
@@ -432,9 +432,9 @@ async fn a_chat_with_no_max_tokens_sends_the_bounded_num_predict() {
 
 #[tokio::test]
 async fn list_models_is_unknown_type() {
-    // `list_models` was a rust-only verb. Python's ollama backend never had
-    // one, so a model that read it off `reflect` was taught a probe that does not
-    // exist on the canonical runtime — it is now an unknown type like any other.
+    // `list_models` is not a verb of this backend, so a model that read it off
+    // `reflect` would be taught a probe that does not exist — it is an unknown
+    // type like any other.
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let (kernel, backend) = mk_kernel(&tmp, "lm", &server.uri()).await;
@@ -592,7 +592,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
     assert!(err.is_transient(), "expected transport: {}", err.message);
 }
 
-/// NO guessy default (mirror of the Python provider test): an empty model never
+/// NO guessy default: an empty model never
 /// reaches the wire — the request path fails loud, naming `model`.
 #[tokio::test]
 async fn an_empty_model_fails_loud_in_chat() {
@@ -623,8 +623,8 @@ async fn an_empty_model_fails_loud_in_chat() {
 }
 
 #[tokio::test]
-async fn reflect_extras_match_python() {
-    // python `_reflect_extra`: `num_ctx`/`think` are null unless SET on the record
+async fn reflect_extras_are_null_unless_set() {
+    // `num_ctx`/`think` are null unless SET on the record
     // (the sampling is each chat's, #632). They
     // land AFTER `generating`, exactly as `out.update(extra)` does.
     let tmp = TempDir::new().unwrap();
@@ -674,12 +674,11 @@ async fn reflect_extras_match_python() {
     assert_eq!(r["think"], false);
 }
 
-/// Python `handler`'s `{name}: unknown type {t!r}`: python's repr (single
-/// quotes), and `shutdown` is NOT in the VERBS map, so it is unknown like
-/// anything else. The prefix is the BACKEND's name — rust answered `ollama:`
-/// where python answers `ollama_backend:`.
+/// The handler's `{name}: unknown type {t!r}`: the repr uses single
+/// quotes, and `shutdown` is NOT in the VERBS map, so it is unknown like
+/// anything else. The prefix is the BACKEND's name, `ollama_backend:`.
 #[tokio::test]
-async fn unknown_type_is_pythons_repr_and_shutdown_is_unknown() {
+async fn unknown_type_uses_single_quote_repr_and_shutdown_is_unknown() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "unk", "http://127.0.0.1:1").await;
     for (verb, want) in [
@@ -994,7 +993,7 @@ async fn every_pass_opens_its_own_connection() {
 }
 
 /// The chat's `system_prompt` is refused AT THE WRITE unless it is a non-blank
-/// string; null clears it. Python `ai_core/schema.py:validate`.
+/// string; null clears it.
 #[tokio::test]
 async fn a_bad_system_prompt_is_refused_at_the_write() {
     let tmp = TempDir::new().unwrap();

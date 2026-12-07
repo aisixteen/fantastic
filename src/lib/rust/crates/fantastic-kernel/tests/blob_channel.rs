@@ -259,9 +259,9 @@ async fn an_agent_cannot_write_another_agents_namespace() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_walk_that_escapes_the_root_raises_the_blob_verb() {
-    // Outcome parity. A namespace that is not live is placed by walking
-    // the loader's persisted tree; python's walk (`_blob_reldir` → `_resolve_path`
-    // → `_disk_parents` → `_walk`) has no `try`, so an entry linked outside the
+    // Outcome. A namespace that is not live is placed by walking
+    // the loader's persisted tree; the walk has no `try`,
+    // so an entry linked outside the
     // root RAISES and the verb settles `failed` — not a `completed` reply.
     let tmp = TempDir::new().unwrap();
     let store = tmp.path().join(".fantastic");

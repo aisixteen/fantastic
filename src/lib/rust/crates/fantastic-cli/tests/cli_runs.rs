@@ -260,7 +260,7 @@ fn help_prints_the_kernels_docs() {
         vec!["help"],
         vec!["-h"],
         vec!["--help"],
-        // Later words are IGNORED — python checks argv[0] before anything else.
+        // Later words are IGNORED — argv[0] is checked before anything else.
         vec!["help", "foo"],
     ] {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -332,7 +332,7 @@ fn no_readme_or_docs_land_in_dot_fantastic() {
 }
 
 /// Exactly one remaining word that is not `help`/`reflect`/`init`
-/// prints python's four-line usage on stderr and exits 2 (never daemon mode
+/// prints the four-line usage on stderr and exits 2 (never daemon mode
 /// with a silent exit 0).
 #[test]
 fn single_positional_prints_usage_and_exits_2() {
@@ -369,16 +369,16 @@ fn boot_word_is_an_agent_id() {
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        // Python's `!r` — single quotes, so no JSON escaping at all.
+        // The `!r` spelling — single quotes, so no JSON escaping at all.
         stdout.contains("no agent 'boot'"),
         "`boot reflect` must dispatch to agent `boot`: {stdout}"
     );
 }
 
-/// Stdout JSON is python's `json.dumps(reply, indent=2, default=str)`,
-/// so it is ensure_ascii: a non-ASCII character leaves as a `\uXXXX` escape.
+/// Stdout JSON is indented by 2 and ASCII-only: a non-ASCII character leaves as
+/// a `\uXXXX` escape.
 #[test]
-fn one_shot_json_is_python_ensure_ascii() {
+fn one_shot_json_escapes_non_ascii() {
     let tmp = tempfile::TempDir::new().unwrap();
     let out = Command::new(fantastic_bin())
         // The id is echoed back inside the unknown-agent refusal.
@@ -394,7 +394,7 @@ fn one_shot_json_is_python_ensure_ascii() {
     );
     // Only the JSON REPLY is ensure_ascii-checked — the trailing
     // kernel-shutdown status line ("no store wired…") is plain human text,
-    // exactly as python's own bare `print()` leaves it, raw em dash included.
+    // exactly as a bare print leaves it, raw em dash included.
     let json_only: String = stdout
         .lines()
         .take_while(|l| !l.starts_with("  ["))
@@ -433,7 +433,7 @@ fn one_shot_stdout_is_only_the_reply_json() {
         .expect("run fantastic create_agent");
     let stdout = String::from_utf8_lossy(&out.stdout);
     // The JSON reply OPENS stdout — the kernel-shutdown status line
-    // ("no store wired…", python's own bare `print()`) trails it when (as
+    // ("no store wired…", a bare print) trails it when (as
     // here) no store was ever wired. Parse only the leading JSON value; the
     // stream deserializer stops there without touching what follows.
     let mut de = serde_json::Deserializer::from_str(&stdout).into_iter::<serde_json::Value>();
@@ -447,8 +447,7 @@ fn one_shot_stdout_is_only_the_reply_json() {
 }
 
 /// No `tracing` formatting reaches stderr either: the subscriber is
-/// gone, so nothing prints the `<timestamp>  WARN <target>:` shape python has
-/// no equivalent for.
+/// gone, so nothing prints the `<timestamp>  WARN <target>:` shape.
 #[test]
 fn daemon_stderr_has_no_tracing_prefix() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -475,8 +474,7 @@ fn daemon_stderr_has_no_tracing_prefix() {
 }
 
 /// "nothing to serve" (no web agent, no tty) is decided BEFORE the
-/// lock and before any boot — python `_default`'s early `return` never calls
-/// `FantasticLock()`. Proof: no `lock.yaml` is ever created, and stdout
+/// lock and before any boot, so the lock is never taken. Proof: no `lock.yaml` is ever created, and stdout
 /// never gets a `[kernel] up` (nothing was ever booted to announce).
 #[test]
 fn no_web_daemon_boots_nothing() {
@@ -501,9 +499,8 @@ fn no_web_daemon_boots_nothing() {
 /// stdout once booted; a leading blank line + the signal's name + `—
 /// shutting down...` on stderr the moment SIGTERM lands; `tearing down
 /// agents...` / `down` bracketing the graceful `Kernel::shutdown()` walk.
-/// python `kernel/modes/longrun.py:18-129`.
 #[test]
-fn daemon_output_lines_match_python() {
+fn daemon_output_lines_are_exact() {
     let tmp = tempfile::TempDir::new().unwrap();
     // An ephemeral port up front — the web bundle treats `0` as falsy (no
     // port at all), so a real, currently-free port is needed.
@@ -513,7 +510,7 @@ fn daemon_output_lines_match_python() {
         .unwrap()
         .port();
     // A root record too — a VIRGIN dir (no `.fantastic/agent.yaml`) reseeds
-    // fresh and hydrates NO children on that boot, python's own rule
+    // fresh and hydrates NO children on that boot
     // (`bootstrap.rs`'s `boot_disk`), so a bare `agents/web/agent.yaml` with
     // no root record alongside it is invisible on the very first boot.
     // …and the root names its MEMORY STORE, or it does not start.
@@ -553,7 +550,7 @@ fn daemon_output_lines_match_python() {
         .expect("the daemon must print [kernel] up within 10s");
     assert_eq!(up_line, "[kernel] up");
 
-    // SIGTERM — one of the three signals python installs a handler for
+    // SIGTERM — one of the three signals the daemon installs a handler for
     // (Ctrl-Break on Windows).
     sys::stop(&child);
 
@@ -627,7 +624,7 @@ fn dotenv_is_loaded_and_announced() {
 
 /// `--ledger-cap <v>` is stripped from argv wherever it sits (and only
 /// when a value follows), falls back to `FANTASTIC_LEDGER_CAP`, and a value
-/// python's `int()` rejects kills the process with the ValueError text.
+/// that is not an integer kills the process with the ValueError text.
 #[test]
 fn ledger_cap_flag_is_stripped_and_applied() {
     // Stripped mid-argv: the call still resolves to `kernel_state reflect`.
@@ -661,7 +658,7 @@ fn ledger_cap_flag_is_stripped_and_applied() {
         .unwrap();
     assert!(out.status.success());
     // A TRAILING bare flag keeps its place in argv — here it is the lone
-    // positional, so python's usage fires.
+    // positional, so the usage fires.
     let tmp = tempfile::TempDir::new().unwrap();
     let out = Command::new(fantastic_bin())
         .arg("--ledger-cap")
@@ -690,12 +687,12 @@ fn ledger_cap_flag_is_stripped_and_applied() {
     );
 }
 
-/// A one-shot refuses a LIVE lock with python's `[call] …` line on
+/// A one-shot refuses a LIVE lock with the `[call] …` line on
 /// stderr, prints nothing on stdout and exits 1. `reflect` is unaffected: it
 /// never takes the lock. LIVE = the flock is held: this test process takes the
 /// daemon's own lock.
 #[test]
-fn one_shot_refuses_a_live_lock_with_python_text() {
+fn one_shot_refuses_a_live_lock_with_the_call_line() {
     let tmp = tempfile::TempDir::new().unwrap();
     fantastic_kernel::lock::acquire(&tmp.path().join(".fantastic")).expect("hold the workdir lock");
     let pid = std::process::id();
@@ -818,7 +815,7 @@ fn the_root_is_the_kernel_state_loader_and_boots_before_the_roster() {
 }
 
 /// `init <loader_bundle> <manifest>` creates a loader agent under the
-/// root and boots it. python `kernel/modes/dispatch.py:90-149`.
+/// root and boots it.
 #[test]
 fn init_creates_the_loader_under_the_root() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -852,7 +849,7 @@ fn init_creates_the_loader_under_the_root() {
     );
 }
 
-/// Fewer than 2 args after `init` is python's two-line usage, exit 2.
+/// Fewer than 2 args after `init` is the two-line usage, exit 2.
 #[test]
 fn init_with_one_arg_prints_usage_exit_2() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -873,7 +870,7 @@ fn init_with_one_arg_prints_usage_exit_2() {
 }
 
 /// A root record that is there but does not parse is never written over: the
-/// boot refuses (python `main._bootstrap`).
+/// boot refuses.
 #[test]
 fn an_unreadable_root_record_is_never_written_over() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -893,10 +890,10 @@ fn an_unreadable_root_record_is_never_written_over() {
     );
 }
 
-/// `init` against a LIVE lock prints python's `[init] …` line on
+/// `init` against a LIVE lock prints the `[init] …` line on
 /// stderr, nothing on stdout, and exits 1.
 #[test]
-fn init_refuses_a_live_lock_with_python_text() {
+fn init_refuses_a_live_lock_with_the_init_line() {
     let tmp = tempfile::TempDir::new().unwrap();
     fantastic_kernel::lock::acquire(&tmp.path().join(".fantastic")).expect("hold the workdir lock");
     let pid = std::process::id();
@@ -914,12 +911,12 @@ fn init_refuses_a_live_lock_with_python_text() {
     fantastic_kernel::lock::release(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// A CLI kv argument python coerces to a non-finite float or an int wider
+/// A CLI kv argument that coerces to a non-finite float or an int wider
 /// than 64 bits must round-trip to the reply, not take the process down.
 ///
 /// `fantastic_kernel kernel create_agent … inf=inf nan=nan big2=<30 digits>`
 /// exited 101 with `panicked … invalid number`, and printed nothing where
-/// python prints the record (`e2e/parity` `cli/cli/call_create_coerce_*`). Two
+/// the record should print. Two
 /// causes, both from the arbitrary-precision number: `json!` and
 /// `serde_json::to_value` re-parse the stored text (`crate::jsonsafe`), and
 /// `py_json_dumps` read it through `as_f64().unwrap_or(0.0)`.
@@ -1187,8 +1184,7 @@ fn name_memory_store(dir: &std::path::Path) {
 }
 
 /// The product path: a one-shot in a tree with a store named. A one-shot is an
-/// UNSTARTED kernel: it answers and exits, fast. Python
-/// `test_a_one_shot_is_fast_and_clean`.
+/// UNSTARTED kernel: it answers and exits, fast.
 #[test]
 fn a_one_shot_with_a_store_named_is_fast_and_clean() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -1248,7 +1244,7 @@ fn a_daemon_without_a_memory_store_does_not_start() {
     assert_eq!(out.status.code(), Some(1), "python's `sys.exit(1)`");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("memory_store_id"), "{stderr}");
-    // python `main_dispatch`: `print(f"[kernel] {e}")` for every RuntimeError.
+    // `[kernel] <error>` for every RuntimeError.
     let line = stderr
         .lines()
         .find(|l| l.contains("memory_store_id"))
@@ -1382,7 +1378,7 @@ fn one_shot_json(dir: &std::path::Path, args: &[&str]) -> serde_json::Value {
     serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("not json ({e}): {stdout}"))
 }
 
-/// Lib request #3 — python `test_the_catalog_carries_each_backend_kinds_record_schema`:
+/// Lib request #3:
 /// a set-up page reads what a KIND's record takes before any agent of it exists —
 /// every field with required/type/enum/default/hint — a key included, as a
 /// `credentials` field (a store ref), never an environment variable — from the
@@ -1501,8 +1497,7 @@ fn the_catalog_carries_the_on_device_backend() {
     assert!(fields[2].get("default").is_none(), "{}", fields[2]);
 }
 
-/// Python `test_the_schema_is_what_the_write_enforces`: ONE
-/// TRUTH. A create missing the schema's required fields is refused at the write,
+/// ONE TRUTH. A create missing the schema's required fields is refused at the write,
 /// every one named; an enum value outside its set is refused too.
 #[test]
 fn the_schema_is_what_the_write_enforces() {

@@ -1,5 +1,4 @@
-//! Unit tests for `fantastic-responses-backend` — python
-//! `responses_backend/tests/test_responses_provider.py` is the oracle.
+//! Unit tests for `fantastic-responses-backend`.
 //!
 //! Wiremock serves the Responses event-typed SSE; the provider is driven
 //! directly for the wire and the decoder, and through the kernel for reflect
@@ -32,7 +31,7 @@ async fn pair_chat(
 }
 
 /// The key reader a provider awaits before each request (in the kernel, the
-/// record's `credentials` read from a credential store — python's `_key`).
+/// record's `credentials` read from a credential store).
 struct FixedKey(&'static str);
 
 #[async_trait]
@@ -42,7 +41,7 @@ impl KeySource for FixedKey {
     }
 }
 
-/// python's `_refused` reader.
+/// A key reader that refuses.
 struct Refused;
 
 #[async_trait]
@@ -217,7 +216,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
 }
 
 #[test]
-fn to_responses_matches_python() {
+fn to_responses_spells_the_items_exactly() {
     let (ins, items) = to_responses(&[
         json!({"role": "system", "content": "first"}),
         json!({"role": "system", "content": "last wins"}),
@@ -241,7 +240,7 @@ fn to_responses_matches_python() {
 }
 
 #[tokio::test]
-async fn request_is_stateless_typed_items_no_tools_in_pythons_key_order() {
+async fn request_is_stateless_typed_items_no_tools_in_a_fixed_key_order() {
     let (server, ep) = serve(text(&["ok"], "completed", None)).await;
     let mut sampling = Map::new();
     sampling.insert("temperature".into(), json!(0.2));
@@ -509,7 +508,7 @@ async fn mk_kernel_with(
 }
 
 #[tokio::test]
-async fn reflect_sentence_is_python_verbatim() {
+async fn reflect_sentence_is_exact() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (kernel, id) = mk_kernel(&tmp, "http://127.0.0.1:1/v1/responses").await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(id, json!({"type": "reflect"}))])

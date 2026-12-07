@@ -112,7 +112,7 @@ async fn save_json_is_byte_deterministic() {
     let first = kernel.save_json();
     let second = kernel.save_json();
     assert_eq!(first, second, "save_json must be deterministic");
-    // python `save`: `records.sort(key=lambda r: r["id"])` — sorted by id,
+    // Records are sorted by id,
     // whatever the registration order.
     let snap: KernelState = serde_json::from_str(&first).unwrap();
     let ids: Vec<&str> = snap.agents.iter().map(|a| a.id.as_str()).collect();

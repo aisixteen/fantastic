@@ -1,4 +1,4 @@
-//! `watch_path` — python `file_bridge/tests/test_file_watch.py`, case for case:
+//! `watch_path`:
 //! against the real disk, a direct write (an editor), an atomic save (a temp file
 //! renamed over), a write through the bridge, a directory's entries; refusals;
 //! `unwatch_path` ends it; deleting the bridge stops its watcher.

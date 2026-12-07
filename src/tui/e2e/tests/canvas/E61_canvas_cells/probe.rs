@@ -129,7 +129,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     r.insert("coding_cell".into(), json!(job_lines(&status).contains(&json!([fake.to_string_lossy()]))));
     // the exact line: ONE pattern, the shell-joined argv (a Windows path is
     // quoted) with every character literal — unescaped, it is that line
-    // (the escaper is rust's, which leaves `-` bare where python's does not)
+    // (the escaper leaves `-` bare)
     let line = shlex_join(&[fake.to_string_lossy().into_owned()]);
     let pats: Vec<String> = rig.host_record(&backend).map(|h| h["allowed"].as_array().cloned().unwrap_or_default()).unwrap_or_default().iter().map(|v| v.as_str().unwrap_or("").to_string()).collect();
     let literal = pats.len() == 1 && is_literal(&pats[0]);

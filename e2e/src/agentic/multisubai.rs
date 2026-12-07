@@ -20,9 +20,8 @@
 //! the point and is reported (passes per solver, messages). An AI agent has no standing
 //! instructions on its record, so the solver's role rides in the KICKOFF message.
 //!
-//! WHAT IS NOT THE PYTHON'S: the puzzle's random generator is this module's own (the same
-//! structure, a seed names one puzzle, but not the one Python's `random` made for the same
-//! seed); the builder's passes and the solvers' passes are followed off the kernel's own
+//! THE PUZZLE SEED: the puzzle's random generator is this module's own (a seed names one
+//! puzzle, and only this module's generator maps a seed to it); the builder's passes and the solvers' passes are followed off the kernel's own
 //! events and rows (`ai::passes`, `ai::memstore`).
 
 use super::common::{file_agent, make, Env, Rig};
@@ -203,7 +202,7 @@ pub struct Knobs {
 }
 
 impl Knobs {
-    /// The Python defaults, `UNATTENDED`, `CTX` and `PUZZLE_SEED` from the environment.
+    /// The defaults, `UNATTENDED`, `CTX` and `PUZZLE_SEED` from the environment.
     ///
     /// # Errors
     /// A variable that is set and is not a number.
@@ -737,7 +736,7 @@ pub async fn template_text(k: &HostKernel) -> Result<String> {
     Ok(format!("THE TEMPLATE.\n{}", out.join("\n")))
 }
 
-/// `json.dumps(v, sort_keys=True)`: Python's separators, every map's keys sorted.
+/// Compact JSON with `, ` and `: ` separators, every map's keys sorted.
 fn dumps_sorted(v: &Value) -> String {
     fn sort(v: &Value) -> Value {
         match v {
@@ -1146,7 +1145,7 @@ async fn score(
     Ok(Outcome::of(ok, ""))
 }
 
-/// A Python `repr` of an optional string.
+/// The `repr` spelling of an optional string: `'x'` or `None`.
 fn py_opt(s: Option<&str>) -> String {
     s.map_or_else(|| "None".to_string(), |s| format!("'{s}'"))
 }

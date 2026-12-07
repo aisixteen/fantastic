@@ -1,4 +1,4 @@
-//! python `io_bridge._codec.set_path` — WHERE a raw body sits in an envelope.
+//! WHERE a raw body sits in an envelope.
 //!
 //! A binary frame's `_binary_path` is a JSON ARRAY of steps from the envelope
 //! root: a STRING step is an object key, taken literally (it may hold `.`, be
@@ -9,8 +9,8 @@
 //!
 //! [`Step`] is that array's typed form — the kernel's `Blob` path, a watcher
 //! item's body, a reply's body. Every place a body is put or taken goes through
-//! [`set_path`] (a path off the wire, checked step by step with python's own
-//! refusal texts) or its typed twins [`place`] / [`take`].
+//! [`set_path`] (a path off the wire, checked step by step, with its own
+//! refusal texts) or its typed forms [`place`] / [`take`].
 
 use serde_json::Value;
 
@@ -59,7 +59,7 @@ pub fn steps_value(path: &[Step]) -> Value {
     Value::Array(path.iter().map(Step::to_value).collect())
 }
 
-/// The JSON name of a value, for an error — python `_kind` for a scalar (the
+/// The JSON name of a value, for an error — the scalar name (the
 /// only kind [`set_path`] names), `object` / `list` for a container.
 fn kind(v: &Value) -> &'static str {
     match v {
@@ -72,9 +72,8 @@ fn kind(v: &Value) -> &'static str {
     }
 }
 
-/// A step off the wire as a list index: an INTEGER, not negative — python's
-/// `type(step) is int and step >= 0` (a bool, a float such as `0.0`, a string
-/// such as `"1"` are not). `None` otherwise.
+/// A step off the wire as a list index: an INTEGER, not negative
+/// (a bool, a float such as `0.0`, a string such as `"1"` are not). `None` otherwise.
 fn index_of(step: &Value) -> Option<u64> {
     let Value::Number(n) = step else {
         return None;
@@ -86,13 +85,13 @@ fn index_of(step: &Value) -> Option<u64> {
 }
 
 /// Put `value` at `path` — a `_binary_path` off the wire, a non-empty JSON array
-/// of steps — in `obj`: python's `set_path`. Checked step by step: at an object
+/// of steps — in `obj`. Checked step by step: at an object
 /// the step is a string key (every key before the last must exist; the last is
 /// set, in place when present, appended when absent), at a list a non-negative
 /// integer index inside it. Returns the path's typed steps.
 ///
 /// # Errors
-/// Python's `ValueError` text for the first step that does not hold — exactly
+/// The `ValueError` text for the first step that does not hold — exactly
 /// one of: `not a list of steps`, `an empty path names no slot`, `step <repr> at
 /// an object is not a string key`, `step <repr> at a list is not a non-negative
 /// integer index`, `index <i> is past the end of a list of <n>`, `no key <repr>`,
@@ -193,8 +192,7 @@ pub fn get<'a>(obj: &'a Value, path: &[Step]) -> Option<&'a Value> {
     Some(cur)
 }
 
-/// Take the value at `path` out of `obj`: an object key is REMOVED (python
-/// `del d[k]`, the other keys keep their order), a list slot becomes `null`
+/// Take the value at `path` out of `obj`: an object key is REMOVED (the other keys keep their order), a list slot becomes `null`
 /// (removing it would shift every later index).
 ///
 /// # Errors

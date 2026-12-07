@@ -39,7 +39,7 @@ export const refused = (r: unknown): r is Record<string, unknown> =>
   r !== null && typeof r === "object" && typeof (r as Record<string, unknown>)["error"] === "string";
 
 /** The mode once `read` has answered: the bridge refuses a binary or non-utf-8
- *  file as `bad_arg` on `path` (python and rust alike) → binary; any other
+ *  file as `bad_arg` on `path` → binary; any other
  *  refusal is an error, said verbatim. */
 export function refine(mode: Mode, reply: unknown): { mode: Mode; error?: string } {
   if (!refused(reply)) return { mode };

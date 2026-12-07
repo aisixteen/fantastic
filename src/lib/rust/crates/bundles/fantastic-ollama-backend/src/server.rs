@@ -1,5 +1,4 @@
-//! A record that leaves `model` out has it READ FROM THE SERVER — python
-//! `ollama_backend/server.py`, text for text.
+//! A record that leaves `model` out has it READ FROM THE SERVER.
 //!
 //! Before `complete`, the verb that runs a pass, an absent `model` is read from
 //! the server the record's `endpoint` names — the ONE model `GET {endpoint}/api/tags`

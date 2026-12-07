@@ -35,7 +35,7 @@ pub fn is_space(c: char) -> bool {
 
 /// A letter or a number: categories Lu, Ll, Lt, Lm, Lo, or a numeric type.
 ///
-/// NOT rust's `char::is_alphanumeric()`, which also admits Other_Alphabetic
+/// NOT `char::is_alphanumeric()`, which also admits Other_Alphabetic
 /// (U+093E DEVANAGARI VOWEL SIGN AA, U+0345 COMBINING GREEK YPOGEGRAMMENI,
 /// U+24B6 CIRCLED LATIN CAPITAL LETTER A), so `<k_नाम>` and `<xⒶ>` are not tag names.
 #[must_use]

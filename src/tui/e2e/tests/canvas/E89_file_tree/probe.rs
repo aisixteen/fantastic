@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn the_selectors_are_the_python_ones() {
+    fn the_row_selector_is_exact() {
         assert_eq!(row("src"), "document.querySelector('.agent-frame[data-id=\"tree_e89\"]')?.querySelector('.frame-body')?.shadowRoot?.querySelector('.ft-row[data-path=\"src\"]')");
     }
 }

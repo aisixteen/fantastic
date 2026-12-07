@@ -327,7 +327,7 @@ async fn a_tree_verb_sent_to_an_agent_hints_the_kernel() {
     }
 }
 
-/// The refusal of an unknown verb echoes the RAW `type` — python `verb=t`: `null` when
+/// The refusal of an unknown verb echoes the RAW `type`: `null` when
 /// it is absent, the number for `5`, the empty string for `""`. `send` refuses those
 /// payloads before any handler runs (`send: payload.type must be a non-empty string`),
 /// so the kernel's own dispatch is driven directly, as for a bundle that forwards a

@@ -1,6 +1,6 @@
 //! sqlite_store — the DURABLE memory store agent (`sqlite_store.tools`).
 //!
-//! A mirror of the lib's `ram_store` (python canonical, rust port in
+//! A mirror of the lib's `ram_store` (
 //! `fantastic-ram-store`) — except `query` / `query_allow`, which belong to
 //! `sqlite_store` only: the SAME verbs, arguments, replies, refusal reasons and
 //! reflect, over the SAME tables with the same keys, uniqueness and foreign-key
@@ -464,7 +464,7 @@ pub fn resolve_path(
         .record_root(&raw, own)
         .map_err(|e| format!("sqlite_store: {e}"))?;
     let path = Path::new(&rel);
-    // Clamp like python `fs.resolve`: the deepest part of the path that exists is
+    // Clamp the path: the deepest part of the path that exists is
     // followed through its symlinks and must still lie under the real base —
     // a `stores -> /elsewhere` link must not carry the file out of its folder.
     let escapes = || {
@@ -1165,7 +1165,7 @@ const MAN: &str = "A durable memory store: conversation rows per owner (the call
 impl Handler for SqliteStoreBundle {
     type Call = verbs::Call;
 
-    /// The CATALOG name — python's entry-point name, not the handler module
+    /// The CATALOG name — the entry-point name, not the handler module
     /// (the kind `reflect bundles=all` lists and a system prompt names).
     fn name(&self) -> &str {
         "sqlite_store"

@@ -1,6 +1,6 @@
 //! The ONE shape every refused call answers with.
 //!
-//! Port of python `kernel/_refusal.py` (canonical). Without one shape a caller —
+//! Without one shape a caller —
 //! human, LLM, or another runtime — has to know which verb it called to know
 //! which shape comes back, and a machine cannot branch on the failure at all
 //! without string-matching the prose.
@@ -51,10 +51,9 @@ pub const EXISTS: &str = "exists";
 /// The agent has no such verb (carries `verb`).
 pub const UNHANDLED: &str = "unhandled";
 /// The named THING is absent — a path, a job, a key. NOT `unknown_agent`: the
-/// agent answered, and what it was asked for is not there. Python has carried
-/// this code since the set was written; the ports omitted it, so every bundle
-/// that needed it (exec_bridge's `no job`, the file bundles' missing path)
-/// answered a bare `{error}` and a caller branching on `reason` never matched.
+/// agent answered, and what it was asked for is not there. Every bundle
+/// that needs it (exec_bridge's `no job`, the file bundles' missing path)
+/// answers with this code, so a caller branching on `reason` always matches.
 pub const NOT_FOUND: &str = "not_found";
 
 // Transport codes — a leg that could not carry the call at all. Owned by the
@@ -144,7 +143,7 @@ pub const CODES: [&str; 28] = [
 ///
 /// `code` must be one of [`CODES`] — an unknown code is a programming error and
 /// PANICS. The point of a closed set is that it cannot quietly grow at a call
-/// site; in python this raises `ValueError`, and the rust twin is a debug-visible
+/// site; an unknown code is a debug-visible
 /// panic rather than a silently-wrong wire shape.
 #[must_use]
 pub fn refusal(code: &str, error: impl Into<String>) -> Value {
@@ -222,9 +221,8 @@ pub fn bad(verb: &str, arg: &str, want: &str) -> Value {
 /// Right verb, wrong agent. Kernel verbs act on the TREE, so the agent named is
 /// the OPERAND, not the actor — the refusal says where to send it instead.
 ///
-/// PYTHON'S PROSE, verbatim, plus the machine field. The two runtimes said the
-/// same thing in different words on the same `not_here` code, and the ports
-/// dropped `verb` entirely — so a caller could branch on the code but not learn
+/// A fixed sentence, plus the machine field `verb` — so a caller can branch on
+/// the code and learn
 /// WHICH verb it had misaddressed without parsing the sentence.
 #[must_use]
 pub fn not_here(verb: &str, id: &str) -> Value {

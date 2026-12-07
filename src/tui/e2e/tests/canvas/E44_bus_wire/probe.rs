@@ -10,7 +10,7 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "bus_wire", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// A dict of counts as Python prints it: `{'kick': 1, 'hat': 2}`.
+/// A dict of counts printed with single quotes: `{'kick': 1, 'hat': 2}`.
 fn py_dict(c: &Value) -> String {
     let m = c.as_object().cloned().unwrap_or_default();
     format!("{{{}}}", m.iter().map(|(k, v)| format!("'{k}': {v}")).collect::<Vec<_>>().join(", "))
@@ -116,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn counts_print_like_a_python_dict() {
+    fn counts_print_with_single_quoted_keys() {
         assert_eq!(py_dict(&json!({"kick": 1, "hat": 2})), "{'kick': 1, 'hat': 2}");
         assert_eq!(py_dict(&json!({})), "{}");
         assert_eq!(count(&json!({"a": 3}), "a"), 3);

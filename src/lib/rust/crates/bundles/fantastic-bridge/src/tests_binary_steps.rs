@@ -1,5 +1,4 @@
-//! `_binary_path` is a LIST OF STEPS across a bridge — the twins of python
-//! `io_bridge/tests/test_binary_path_steps.py`,
+//! `_binary_path` is a LIST OF STEPS across a bridge — the
 //! bridge half: (c) a relay_connector forward through the relay, and a ws_bridge
 //! pair over the memory transport. The ws_bridge → web_ws forward and web_rest's
 //! literal binding are in `fantastic-web`'s `tests_binary_steps.rs`.
@@ -22,7 +21,7 @@ const RAW: &[u8] = b"\x00raw\xff";
 /// What the probe was handed: the header, and the body's steps and bytes.
 type Got = Arc<Mutex<Vec<Value>>>;
 
-/// python `_echo`: keeps what arrived and answers with bytes at the LITERAL key
+/// The echo: keeps what arrived and answers with bytes at the LITERAL key
 /// `x.y` beside a nested `x` → `y`, so the reply crosses the same way back.
 struct BinEcho(Got);
 
@@ -71,7 +70,7 @@ impl Handler for BinEcho {
             return Ok((self.handle(id, call, kernel).await?, None));
         }
         let header = call.payload();
-        // python `sorted(payload)` — the header's keys and the body's own key
+        // The sorted payload keys — the header's keys and the body's own key
         let mut keys: Vec<String> = header
             .as_object()
             .map(|m| m.keys().cloned().collect())
@@ -162,7 +161,7 @@ async fn boot_leg(k: &Arc<Kernel>, id: &str) {
     );
 }
 
-/// The forward python's tests send: `SENT` as the inner payload, its bytes at
+/// The forward the tests send: `SENT` as the inner payload, its bytes at
 /// the LITERAL key `a.b` beside the nested `a` → `b`.
 async fn forward_sent(k: &Arc<Kernel>, leg: &str) -> Outcome {
     fantastic_kernel::test_support::send_settled(k, vec![Item::new(
@@ -178,7 +177,7 @@ async fn forward_sent(k: &Arc<Kernel>, leg: &str) -> Outcome {
     .remove(0)
 }
 
-/// python `_got == [SENT]` and `out["result"] == BACK`.
+/// The far end got exactly `[SENT]` and the result is `BACK`.
 fn assert_crossed_both_ways(got: &Got, out: &Outcome) {
     assert_eq!(
         *got.lock().unwrap(),
@@ -238,8 +237,8 @@ async fn a_literal_key_crosses_a_relay_forward_both_ways() {
     assert_crossed_both_ways(&got, &out);
 }
 
-/// A FAKE RELAY HUB on a real socket — the relay kernel's routing emulated
-/// (python `_testkit_relay.FakeRelayHub`): a peer dials `ws://<hub>/<guid>`, and a
+/// A FAKE RELAY HUB on a real socket — the relay kernel's routing emulated:
+/// a peer dials `ws://<hub>/<guid>`, and a
 /// `send` to a target guid reaches that guid's socket as a `source`-tagged
 /// `event`, the WS frame kind kept.
 async fn fake_relay_hub() -> String {

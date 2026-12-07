@@ -1,12 +1,10 @@
-//! The Host guard on a live server (python
-//! `web/host/tests/test_origin_guard.py`, the Host half): a DNS-rebinding page's
+//! The Host guard on a live server (the Host half): a DNS-rebinding page's
 //! same-origin GET carries no Origin, only its own domain in `Host` — refused on
 //! every route, the file proxy and the websocket upgrade included.
 
 use super::*;
 
-/// python `test_rebound_host_is_refused_on_every_method_with_no_origin` — the
-/// file proxy answers a rebound Host with the coded 403.
+/// The file proxy answers a rebound Host with the coded 403.
 #[tokio::test]
 async fn a_rebound_host_cannot_read_the_file_proxy() {
     let tmp = TempDir::new().unwrap();
@@ -61,7 +59,7 @@ async fn a_rebound_host_cannot_read_the_file_proxy() {
     stop(&kernel, "web_hg").await;
 }
 
-/// python `test_a_rebound_websocket_upgrade_is_refused`.
+/// A rebound websocket upgrade is refused.
 #[tokio::test]
 async fn a_rebound_websocket_upgrade_is_refused() {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;

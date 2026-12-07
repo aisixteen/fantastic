@@ -1,9 +1,7 @@
 //! The on-disk form of kernel-written state: YAML, block style, one emitter config.
 //!
-//! A rule-for-rule port of python's
-//! `bundled_agents/loader/kernel_state/src/kernel_state/yaml_io.py`, which is
-//! canonical — and BYTE-FOR-BYTE with it (the acceptance harness diffs files). The
-//! python module's docstring is the FORMAT CONTRACT; the rules are restated here
+//! The module is the FORMAT CONTRACT, BYTE-FOR-BYTE (the acceptance harness diffs files):
+//! The rules are restated here
 //! where the code implements them, and pinned by the fixture
 //! `yaml_io/fixtures/agent.yaml` (see `tests.rs`).
 //!
@@ -15,16 +13,16 @@
 //! There is no message tape: the kernel keeps no conversation, and its execution
 //! rows live in its memory store (see `Kernel::flush_executions`).
 //!
-//! WHY A HAND-WRITTEN EMITTER. Python writes through libyaml (`CSafeDumper`); the
+//! WHY A HAND-WRITTEN EMITTER. The format comes from libyaml (`CSafeDumper`); the
 //! bytes are the contract, so the writer here re-implements the parts of libyaml's
 //! emitter the format uses — block style, indent 2, indentless lists under a key,
 //! no wrapping (`width=-1`), `allow_unicode`, `{}`/`[]` for empty collections,
-//! libyaml's scalar ANALYSIS and STYLE SELECTION, and PyYAML's YAML 1.1 implicit
+//! libyaml's scalar ANALYSIS and STYLE SELECTION, and the YAML 1.1 implicit
 //! resolver (which decides when a string must be quoted). No yaml crate emits
 //! libyaml's bytes over `serde_json::Value` with key order kept.
 //!
-//! READING is python's `yaml_io.load` — PyYAML's `CSafeLoader`, YAML 1.1 — in
-//! [`read`]: libyaml events through PyYAML's resolver and `SafeConstructor`. It
+//! READING is YAML 1.1 (`CSafeLoader` semantics) in
+//! [`read`]: libyaml events through the 1.1 resolver and a safe constructor. It
 //! is the ONE reader: kernel state and the static_loader's manifests alike.
 
 use std::sync::OnceLock;
@@ -202,7 +200,7 @@ impl Emitter {
     }
 }
 
-/// An int as its digits; a float as PyYAML's `represent_float` — `repr(f).lower()`,
+/// An int as its digits; a float as its lowercased `repr`,
 /// and `.0` put before an exponent that has no dot (`1e+16` → `1.0e+16`).
 fn number(n: &Number) -> String {
     if let Some(i) = n.as_i64() {
@@ -213,7 +211,7 @@ fn number(n: &Number) -> String {
     }
     let raw = n.as_str();
     if !raw.contains(['.', 'e', 'E']) {
-        // An int wider than 64 bits: python `int`, its exact digits.
+        // An int wider than 64 bits: its exact digits.
         return raw.to_string();
     }
     let f = n.as_f64().unwrap_or(0.0);
@@ -385,7 +383,7 @@ fn analyze(s: &str) -> Analysis {
     a
 }
 
-/// The ONE style choice python makes (`_represent_str`), then libyaml's
+/// The ONE style choice made up front, then libyaml's
 /// `select_scalar_style` downgrades.
 fn choose_style(s: &str, simple_key: bool) -> Style {
     let requested = if s.contains('\n') {
@@ -428,7 +426,7 @@ fn re(cell: &'static OnceLock<regex::Regex>, pat: &str) -> &'static regex::Regex
     cell.get_or_init(|| regex::Regex::new(pat).expect("static pattern"))
 }
 
-/// Python's own rule: a string the YAML 1.2 CORE schema would read as a number.
+/// A string the YAML 1.2 CORE schema would read as a number.
 fn core12_number() -> &'static regex::Regex {
     static R: OnceLock<regex::Regex> = OnceLock::new();
     re(
@@ -437,7 +435,7 @@ fn core12_number() -> &'static regex::Regex {
     )
 }
 
-/// PyYAML's YAML 1.1 implicit resolvers (`yaml/resolver.py`): does a PLAIN
+/// The YAML 1.1 implicit resolvers: does a PLAIN
 /// scalar with this text read back as a string? (bool, float, int, merge, null,
 /// timestamp, value, and the documentation-only `yaml` one for `!`/`&`/`*`.)
 fn resolves_as_str_11(s: &str) -> bool {
@@ -534,7 +532,7 @@ fn double_quoted(s: &str) -> String {
 
 /// libyaml `write_literal_scalar` + `write_block_scalar_hints`: `|`, an indent
 /// hint when the text opens with a space or a break, `-` when it does not end in
-/// a break (`+` is never reached: python requests `"` for a trailing blank line).
+/// a break (`+` is never reached: `"` is requested for a trailing blank line).
 fn literal(s: &str, indent: usize) -> String {
     let mut out = String::from("|");
     let first = s.chars().next();

@@ -9,13 +9,13 @@ use std::path::Path;
 
 use super::Private;
 
-/// python's order of two `PosixPath`s sharing a parent: the name's code
+/// The order of two paths sharing a parent: the name's code
 /// points, i.e. its utf-8 bytes.
 pub(crate) fn path_order(a: &Path, b: &Path) -> Ordering {
     a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes())
 }
 
-/// python `os.unlink` — `unlink(2)`; a symlink goes, never its target.
+/// `unlink(2)`; a symlink goes, never its target.
 pub(crate) fn unlink(path: &Path) -> io::Result<()> {
     std::fs::remove_file(path)
 }

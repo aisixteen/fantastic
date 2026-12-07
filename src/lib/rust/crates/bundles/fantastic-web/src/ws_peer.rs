@@ -1,6 +1,5 @@
-//! THE PEER HALF of the WS leg: a KERNEL'S LEG dialing in — python
-//! `web_ws._proxy.run`'s `_on_hello` / `_on_answer` and the disconnect settle in
-//! its `finally`.
+//! THE PEER HALF of the WS leg: a KERNEL'S LEG dialing in: the `hello`, the answers to
+//! its calls, and the settle on disconnect.
 //!
 //! A kernel's leg (a `ws_bridge` dialing in) says `hello {guid, leg}`; from then
 //! on the host kernel can address that kernel's agents as `<guid>|<agent>`
@@ -102,8 +101,8 @@ fn settle_gone(calls: &Mutex<Calls>, guid: &str) {
 /// ONE call into the dialing kernel (#795): an outbound `{type:"call", id,
 /// target, payload}` frame; the inbound answer carrying the same id answers it
 /// through `answer`, and this ends once the frame is out. That kernel judges it
-/// as its leg. A body rides the binary channel at `payload.<its path>` — where
-/// python's payload dict holds it and where the far decoder puts it back. A
+/// as its leg. A body rides the binary channel at `payload.<its path>` — the slot
+/// the payload holds it in and where the far decoder puts it back. A
 /// connection that is gone answers at once.
 async fn call_leg(
     calls: Arc<Mutex<Calls>>,
@@ -136,7 +135,7 @@ async fn call_leg(
         answer.answer((disconnected(&leg, &guid), None), Vec::new());
         return;
     };
-    // the slot python's dict holds the bytes in: `null` on the head, in place
+    // the slot the payload holds the bytes in: `null` on the head, in place
     // (the kernel admitted the path at launch)
     if let Some(b) = &body {
         let _ = b.place(&mut payload, Value::Null);
@@ -208,7 +207,7 @@ impl PeerLink {
     }
 
     /// `hello {guid, leg}` — make this connection the dialing kernel's address.
-    /// Python `_on_hello`: the guid and the `leg` are checked first (a malformed
+    /// The guid and the `leg` are checked first (a malformed
     /// one, or a missing `leg` — a page is no kernel — is answered), then the
     /// pin. The hello REPLACES
     /// the guid's older leg connection, and the host's watches of that guid are
@@ -392,12 +391,11 @@ impl PeerLink {
 
     /// An inbound `reply`/`error` answers one of OUR outbound calls — its `data`
     /// is that call's outcome (a far-side refusal included), a non-object
-    /// wrapped as `{result}`. An id we are not waiting on is ignored. Python
-    /// `_on_answer`.
+    /// wrapped as `{result}`. An id we are not waiting on is ignored.
     ///
     /// `body` is the frame's raw body at its envelope path (`["data", …]`): the
     /// reply holds it at the rest of that path — under `result` when `data` was
-    /// not an object and got wrapped, as python's dict holds it.
+    /// not an object and got wrapped.
     pub(super) fn answer(
         &self,
         kernel: &Kernel,
@@ -470,7 +468,7 @@ impl PeerLink {
     }
 }
 
-/// python `{"type": "error", "id": frame.get("id", ""), **refusal}`.
+/// `{"type": "error", "id": <frame id or "">, ...refusal}`.
 async fn answer_error(out: &tokio::sync::mpsc::UnboundedSender<Out>, fid: &Value, r: &Value) {
     let _ = out
         .send(Out::Text(fantastic_io_bridge::codec::encode_frame(

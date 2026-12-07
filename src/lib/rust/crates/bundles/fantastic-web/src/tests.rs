@@ -334,8 +334,8 @@ async fn web_with_rest_child_serves_rest() {
 //     text   : the JSON envelope
 //     binary : [4B BE hdr_len][header JSON + `_binary_path`][raw blob]
 //
-// There is NO chunked-upload protocol any more: python has none, and
-// the `upload_id`/`chunk_index`/`total_chunks` frames rust invented were a
+// There is NO chunked-upload protocol any more, and
+// the `upload_id`/`chunk_index`/`total_chunks` frames were a
 // second, incompatible dialect nothing else on the wire spoke. A big upload is
 // a big binary frame, or a `write_stream` per offset.
 
@@ -597,8 +597,8 @@ async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path
 
 /// A binary frame is an ordinary envelope plus a body at
 /// A TEXT `call` carrying `write_stream` rides the binary channel for the reply
-/// shape, but its `bytes` key is the CLIENT'S JSON value — python only
-/// overwrites it with `payload[field] = body` on a binary frame. So a string
+/// shape, but its `bytes` key is the CLIENT'S JSON value — it is only
+/// overwritten with `payload[field] = body` on a binary frame. So a string
 /// there is `missing_arg` and an absent key is an empty chunk. Rust stripped the
 /// key on both, so `{"bytes": "xyz"}` wrote 0 bytes and answered success.
 #[tokio::test]
@@ -635,7 +635,7 @@ async fn a_text_write_stream_keeps_the_clients_bytes_value() {
     assert_eq!(reply["data"]["arg"], "bytes", "{reply}");
     assert!(!files.join("t.txt").exists(), "the refusal still wrote");
 
-    // NO key at all — python's `payload.get("bytes", b"")`: an empty chunk.
+    // NO key at all: an empty chunk.
     let frame = json!({
         "type": "call", "target": "fb_txt", "id": "s2",
         "payload": {"type": "write_stream", "path": "t2.txt", "offset": 0},
@@ -689,7 +689,7 @@ async fn binary_ws_frame_routes_like_a_text_call() {
     );
 
     // A TEXT `read_stream` call answers a BINARY frame whose head keeps
-    // `bytes: null` in its python position and names it last.
+    // `bytes: null` in its fixed position and names it last.
     let frame = json!({
         "type": "call", "target": "fb_bin", "id": "r1",
         "payload": {"type": "read_stream", "path": "x.bin", "offset": 0, "length": 4096},
@@ -735,7 +735,7 @@ async fn binary_ws_frame_routes_like_a_text_call() {
 
 /// Every undecodable frame gets the ONE frame error and the socket
 /// SURVIVES — a 3-byte binary frame, a header length past the end, JSON that is
-/// not an object, a `_binary_path` python's `set_path` cannot place, and the old
+/// not an object, a `_binary_path` that cannot be placed, and the old
 /// dotted-string spelling of one (not a list of steps).
 #[tokio::test]
 async fn malformed_frames_answer_the_frame_error_and_keep_the_socket() {
@@ -883,7 +883,7 @@ async fn open_leg_autowatches_and_calls_run_as_the_leg() {
 /// `target` defaults to `""` (never the URL host), `payload` to
 /// `{}`, and the frame `id` is echoed RAW — an int id comes back an int.
 #[tokio::test]
-async fn call_frame_without_id_or_payload_replies_like_python() {
+async fn call_frame_without_id_or_payload_replies_exactly() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
     let port = free_port();
@@ -894,7 +894,7 @@ async fn call_frame_without_id_or_payload_replies_like_python() {
         .await
         .expect("ws connect");
 
-    // No target at all: python sends `""`, which the kernel refuses — the URL
+    // No target at all: `""` is sent, which the kernel refuses — the URL
     // host is NEVER substituted.
     {
         use futures_util::SinkExt;
@@ -978,8 +978,8 @@ async fn a_call_frame_answers_its_ack_then_its_settle_event() {
 // These tests boot the HTTP layer + hit each asset URL with reqwest
 // and verify content-type + non-empty body + immutable cache header.
 
-/// The BINARY leg of the REST surface (octet-stream body) — mirror of the
-/// Python `web_rest` binary leg. An octet POST of a file_bridge `edit` carries
+/// The BINARY leg of the REST surface (octet-stream body).
+/// An octet POST of a file_bridge `edit` carries
 /// the patch in the raw body and the envelope on `X-Fantastic-Payload`; the
 /// reply is JSON `{edited:true}`. A `read_stream` returns an OCTET reply whose
 /// body is the raw file bytes and whose `X-Fantastic-Payload` header carries the
@@ -1244,7 +1244,7 @@ async fn finished_call_handles_are_pruned_before_the_next_push() {
     kernel.cancel_task(&live).await;
 }
 
-// ═══ batch 6: python-parity twins ═══════════════════════════════════
+// ═══ batch 6 ═══════════════════════════════════
 
 /// Stage one `web` host with an OPEN `web_rest` child and an OPEN
 /// `file_bridge` rooted at `<tmp>/served`, booted and accepting. The shape
@@ -1319,10 +1319,10 @@ async fn stage_host(
     kernel
 }
 
-/// The file proxy types through CPython's `mimetypes` table, with
-/// starlette's `; charset=utf-8` on `text/*` and octet-stream for a miss.
+/// The file proxy types through the `mimetypes` table, with
+/// `; charset=utf-8` added on `text/*` and octet-stream for a miss.
 #[test]
-fn file_proxy_content_type_matches_python_mimetypes() {
+fn file_proxy_content_type_follows_the_mimetypes_table() {
     assert_eq!(mimetypes::content_type("doc.pdf"), "application/pdf");
     assert_eq!(
         mimetypes::content_type("a/b/note.txt"),
@@ -1354,11 +1354,11 @@ fn file_proxy_content_type_matches_python_mimetypes() {
     );
 }
 
-/// Every server→client text frame is python's
-/// `json.dumps(envelope, default=str)`: `, `/`: ` separators and ensure_ascii,
+/// Every server→client text frame is JSON with
+/// `, `/`: ` separators and ASCII escaping,
 /// so `·` and `↑` leave escaped, not as raw UTF-8.
 #[test]
-fn event_frame_bytes_match_python_json_dumps() {
+fn event_frame_bytes_use_spaced_separators_and_ascii_escapes() {
     let frame =
         json!({"type": "event", "payload": {"text": "[reply to 128 · files reflect · ↑126]"}});
     assert_eq!(
@@ -1367,7 +1367,7 @@ fn event_frame_bytes_match_python_json_dumps() {
     );
 }
 
-/// Uvicorn's keepalive contract, pinned at the source (a live twin
+/// The keepalive contract, pinned at the source (a live test
 /// would have to idle 40 s). The loop pings every `PING_INTERVAL` and closes
 /// `1011 keepalive ping timeout` when no pong lands inside `PING_TIMEOUT`.
 #[test]
@@ -1381,8 +1381,8 @@ fn server_pings_and_closes_1011_without_pong() {
     );
 }
 
-/// The route table is python's baked routes (no `/`). The rust-only
-/// extras are gone: no `/<id>/` server-side render, no `/transport.js`, no
+/// The route table is the baked routes (no `/`).
+/// There is no `/<id>/` server-side render, no `/transport.js`, no
 /// `/_assets/*` vendored JS, no `/favicon.ico`.
 #[tokio::test]
 async fn render_route_is_absent() {
@@ -1502,7 +1502,7 @@ async fn unmatched_paths_and_methods_answer_fastapi_json() {
     stop(&kernel, "web_404").await;
 }
 
-/// Starlette's ordered walk: `POST /rest/_reflect` hits the POST
+/// An ordered walk: `POST /rest/_reflect` hits the POST
 /// route's `{target_id}` (the literal `_reflect` GET route is a different
 /// method, so it cannot shadow it), and a trailing slash redirects `307`.
 #[tokio::test]
@@ -1534,7 +1534,7 @@ async fn post_to_reflect_literal_dispatches_to_that_target() {
     stop(&kernel, "web_ord").await;
 }
 
-/// `GET /rest/_reflect/kernel_state/` toggles to a matching route, so python
+/// `GET /rest/_reflect/kernel_state/` toggles to a matching route, so the host
 /// answers `307` with an absolute `location` built from the `Host` header and
 /// the query string carried through. `content-length: 0`.
 #[tokio::test]
@@ -1563,7 +1563,7 @@ async fn trailing_slash_answers_307_with_location() {
 }
 
 /// No request-body limit: axum's 2 MiB `DefaultBodyLimit` refused a
-/// 3 MB write where python answers `written: 3000000`.
+/// 3 MB write that must answer `written: 3000000`.
 #[tokio::test]
 async fn rest_post_accepts_bodies_over_2mb() {
     let tmp = TempDir::new().unwrap();
@@ -1600,12 +1600,12 @@ async fn stop(kernel: &Arc<Kernel>, web_id: &str) {
         .result;
 }
 
-/// The response header BLOCK, in python's order: uvicorn writes `date`
-/// then `server`, starlette then the handler's own headers, then
+/// The response header BLOCK, in a fixed order: `date`,
+/// then `server`, then the handler's own headers, then
 /// `content-length`, then `content-type`. Read off the raw socket, because that
 /// is where order lives.
 #[tokio::test]
-async fn rest_response_header_order_matches_python() {
+async fn rest_response_header_order_is_fixed() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let tmp = TempDir::new().unwrap();
     let port = free_port();
@@ -1690,7 +1690,7 @@ fn a_null_reply_is_204_with_date_and_server_only() {
 
 /// The octet leg's header contract.
 #[tokio::test]
-async fn octet_leg_header_contract_matches_python() {
+async fn octet_leg_header_contract_is_exact() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let kernel = stage_host(&tmp, port, "web_oct", "rest", "fb_oct").await;
@@ -1736,12 +1736,12 @@ async fn octet_leg_header_contract_matches_python() {
     let ack: Value = resp.json().await.expect("json");
     let (body, _) = settles.of(&ack).await;
     // The envelope reached the target as `{}` — a 400 would mean the leg had
-    // treated the empty value as a parse failure. (python's refusal TEXT here
+    // treated the empty value as a parse failure. (the refusal TEXT here
     // is `send: payload.type required`.)
     assert!(body.get("error").is_some(), "body: {body}");
 
     // Request header values decode byte-for-byte as latin-1, so a raw
-    // UTF-8 path arrives mojibaked exactly as starlette hands it to python.
+    // UTF-8 path arrives mojibaked exactly as the server hands it on.
     let mut raw = reqwest::header::HeaderValue::from_bytes(
         "{\"type\":\"read_stream\",\"path\":\"na\u{ef}ve.txt\"}".as_bytes(),
     )
@@ -1837,7 +1837,7 @@ async fn octet_leg_header_contract_matches_python() {
 /// (the target's entry refuses a value it does not list), nothing else (a flag
 /// `reflect` does not take is never sent), and a null reply is a bare 404.
 #[tokio::test]
-async fn get_reflect_query_flags_match_python() {
+async fn get_reflect_query_flags_are_exact() {
     assert_eq!(routes::reflect_payload(""), json!({"type": "reflect"}));
     assert_eq!(
         routes::reflect_payload("readme=true"),
@@ -1875,9 +1875,9 @@ async fn get_reflect_query_flags_match_python() {
     stop(&kernel, "web_q").await;
 }
 
-/// The reflect frame is python's, key for key.
+/// The reflect frame is exact, key for key.
 #[tokio::test]
-async fn reflect_sentence_and_verbs_match_python() {
+async fn reflect_sentence_and_verbs_are_exact() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let kernel = stage_host(&tmp, port, "web_r", "rest", "fb_r").await;
@@ -1889,7 +1889,7 @@ async fn reflect_sentence_and_verbs_match_python() {
         .remove(0)
         .result;
     let obj = reply.as_object().expect("object");
-    // The bundle's own frame, in python's key order; the kernel then appends
+    // The bundle's own frame, in its key order; the kernel then appends
     // its reflect decoration (can / kernel_verbs / tree).
     assert_eq!(
         obj.keys().map(String::as_str).take(12).collect::<Vec<_>>(),
@@ -2003,7 +2003,7 @@ async fn a_reflect_flag_value_that_is_not_listed_is_refused_by_the_target() {
 /// `boot` answers `{running, surfaces}`, a missing port RAISES, and
 /// `stop` answers `{stopped:bool}`.
 #[tokio::test]
-async fn boot_and_stop_replies_match_python() {
+async fn boot_and_stop_replies_are_exact() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let kernel = stage_host(&tmp, port, "web_b", "rest", "fb_b").await;
@@ -2057,10 +2057,10 @@ async fn boot_and_stop_replies_match_python() {
     );
 }
 
-/// `mount` / `unmount` are verbs with python's replies, and an
+/// `mount` / `unmount` are verbs with fixed replies, and an
 /// unknown type is `web: unknown type 'x'`.
 #[tokio::test]
-async fn mount_unmount_and_unknown_verb_match_python() {
+async fn mount_unmount_and_unknown_verb_replies_are_exact() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let kernel = stage_host(&tmp, port, "web_m", "rest", "fb_m").await;
@@ -2115,8 +2115,7 @@ async fn mount_unmount_and_unknown_verb_match_python() {
     );
 }
 
-/// The twin of python `test_mount.py::
-/// test_a_reboot_replaces_a_legs_routes_and_unmount_removes_them_all`: `boot` on
+/// `boot` on
 /// a running host re-mounts every surface, and a re-mount REPLACES the leg's
 /// routes (never a second copy that outlives `unmount`).
 #[tokio::test]
@@ -2319,8 +2318,7 @@ async fn boot_announces_say_to_cli() {
 }
 
 /// The announcement names the host the listener BOUND, not a
-/// hardcoded `127.0.0.1`: a host bound elsewhere does not answer there. The
-/// twin of python `test_boot_announces_the_bound_host`.
+/// hardcoded `127.0.0.1`: a host bound elsewhere does not answer there.
 #[tokio::test]
 async fn boot_announces_the_bound_host() {
     let tmp = TempDir::new().unwrap();
@@ -2378,7 +2376,7 @@ async fn boot_announces_the_bound_host() {
 /// Every `say` text the boot announcement sent, for `boot_announces_say_to_cli`.
 static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// A stand-in `cli` that records `say` and answers `None`, as python's does.
+/// A stand-in `cli` that records `say` and answers `None`.
 struct SayProbe;
 
 fantastic_kernel::stand_in_verbs!(say_verbs {
@@ -2450,10 +2448,10 @@ async fn client_close_is_echoed_with_its_code() {
         tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
             .await
             .expect("ws connect");
-    // Uvicorn's 101 block order, plus `server: uvicorn`.
+    // The 101 block order, plus `server: uvicorn`.
     // This client offers no extension, so none is answered (the negotiation is
-    // pinned in `tests_ws_deflate.rs`). RESIDUAL: python sends capitalised
-    // header names; hyper lowercases every name.
+    // pinned in `tests_ws_deflate.rs`). RESIDUAL: header names are not capitalised;
+    // hyper lowercases every name.
     let names: Vec<String> = resp
         .headers()
         .keys()
@@ -2501,9 +2499,9 @@ async fn client_close_is_echoed_with_its_code() {
 #[tokio::test]
 async fn ws_watcher_gets_a_binary_frame_for_a_bytes_payload() {
     // A browser watching an agent that receives a `write_stream` must get the
-    // BYTES, as python does: `[4B len | head with _binary_path | body]`. The
-    // port fanned out the header without the blob, so no watcher could ever
-    // receive the binary frame python sends.
+    // BYTES: `[4B len | head with _binary_path | body]`. A fan-out of
+    // the header without the blob would leave no watcher able to
+    // receive the binary frame.
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::Message as TMessage;
 
@@ -2727,8 +2725,8 @@ async fn a_missing_or_refused_file_is_a_bare_404() {
     assert_eq!(ok.headers()["content-length"], "12");
     assert_eq!(ok.bytes().await.unwrap().as_ref(), b"hello world\n");
 
-    // AN EMPTY FILE: 200, NO content-length (python sends the header only when
-    // the size is truthy), empty body.
+    // AN EMPTY FILE: 200, NO content-length (the header is sent only when
+    // the size is nonzero), empty body.
     let empty = client
         .get(format!("http://127.0.0.1:{port}/fb_fp/file/empty.txt"))
         .send()
@@ -2776,7 +2774,7 @@ async fn a_missing_or_refused_file_is_a_bare_404() {
     stop(&kernel, "web_fp").await;
 }
 
-/// Python `test_the_web_serves_only_what_the_list_exposes`: the file proxy
+/// The file proxy
 /// serves exactly the bridge's `allow` list — an unlisted file is the same bare
 /// 404 as a missing one.
 #[tokio::test]
@@ -2831,16 +2829,16 @@ async fn file_proxy_404_for_missing_agent() {
     stop(&kernel, "web_fpm").await;
 }
 
-/// The JSON BODY goes through CPython's
-/// `json.loads(bytes)`: the encoding is DETECTED from the BOM / null-byte
+/// The JSON BODY is decoded:
+/// the encoding is DETECTED from the BOM / null-byte
 /// pattern, so UTF-8-with-BOM, UTF-16 and UTF-32 bodies all parse. Rust read
 /// UTF-8 only and answered 400 for every one of them. A body that will not
-/// decode at all raises out of python's handler as a 500.
+/// decode at all raises out of the handler as a 500.
 ///
-/// STRICT: what python's `io_bridge.loads` refuses — `NaN`/`Infinity`,
+/// STRICT: what `io_bridge.loads` refuses — `NaN`/`Infinity`,
 /// lone surrogates, ints outside int64, overflowing floats — is the same 400.
 #[tokio::test]
-async fn json_body_decodes_like_cpython_json_loads() {
+async fn json_body_encoding_is_detected_from_bom_and_null_pattern() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let kernel = stage_host(&tmp, port, "web_jsonenc", "rest", "fb_jsonenc").await;
@@ -2885,8 +2883,8 @@ async fn json_body_decodes_like_cpython_json_loads() {
     assert_eq!(r.status().as_u16(), 200, "a UTF-32-LE body was refused");
 
     // `ff fe 7b` reads as a truncated UTF-16 body: it will not decode, and a
-    // body that will not decode is a malformed body — python's 400, with its
-    // text (python catches the `UnicodeDecodeError` beside `JSONDecodeError`).
+    // body that will not decode is a malformed body — a 400, with its
+    // text (a `UnicodeDecodeError` is caught beside `JSONDecodeError`).
     let r = post(vec![0xFF, 0xFE, 0x7B]).await.expect("post");
     assert_eq!(r.status().as_u16(), 400);
     assert_eq!(
@@ -2894,7 +2892,7 @@ async fn json_body_decodes_like_cpython_json_loads() {
         "web_rest: request body is not valid JSON"
     );
 
-    // Still-malformed JSON is still a 400 with python's text.
+    // Still-malformed JSON is still a 400 with its text.
     let r = post(b"{not json".to_vec()).await.expect("post");
     assert_eq!(r.status().as_u16(), 400);
     assert_eq!(
@@ -2937,8 +2935,8 @@ async fn json_body_decodes_like_cpython_json_loads() {
     stop(&kernel, "web_jsonenc").await;
 }
 
-/// An open socket is WORK, and work is in `ps`: python spawns the
-/// outbound pump as the kernel task `ws_drain` on the HOST, and each `call`
+/// An open socket is WORK, and work is in `ps`: the
+/// outbound pump runs as the kernel task `ws_drain` on the HOST, and each `call`
 /// frame as `ws_call`. Rust ran the drain as a bare `tokio::spawn`, so a live
 /// browser connection was invisible to `ps` and to `cancel`.
 #[tokio::test]
@@ -2978,8 +2976,8 @@ async fn open_ws_shows_ws_drain_in_ps() {
     stop(&kernel, web_id).await;
 }
 
-/// THE EVENT PRECEDES ITS REPLY. Python's kernel fans a payload into
-/// every watcher inbox BEFORE the handler runs, and python's cooperative loop
+/// THE EVENT PRECEDES ITS REPLY. The kernel fans a payload into
+/// every watcher inbox BEFORE the handler runs, and a cooperative loop
 /// puts that `event` frame on the wire before `_on_call` composes the `reply`.
 /// Draining the inbox on a PARALLEL task lets the reply overtake the event. A
 /// UI sits on this socket, so the order is the contract. 60 iterations, one
@@ -3033,13 +3031,13 @@ async fn the_watch_event_always_precedes_its_reply() {
     }
 }
 
-// ── C?: the ws client id is python's, not a counter ────────────────────
+// ── C?: the ws client id is random, not a counter ────────────────────
 
-/// python `web_ws._proxy._make_client_id` — `f"_ws_{secrets.token_hex(3)}"`.
+/// The client id is `_ws_` plus 3 random bytes in hex.
 /// Rust minted `_ws_{n:06x}` off a process-global `AtomicU64`, so every capture
-/// read the ASCENDING `_ws_000000`/`_ws_000001` family python never produces.
+/// read the ASCENDING `_ws_000000`/`_ws_000001` family a client id never has.
 #[test]
-fn ws_client_ids_are_pythons_token_hex_3_and_random() {
+fn ws_client_ids_are_random_3_byte_hex() {
     let ids: Vec<String> = (0..64).map(|_| crate::ws::make_client_id()).collect();
     for id in &ids {
         let hex = id.strip_prefix("_ws_").unwrap_or_else(|| panic!("{id}"));
@@ -3057,7 +3055,7 @@ fn ws_client_ids_are_pythons_token_hex_3_and_random() {
     assert_ne!(sorted, ids, "client ids ascend like a counter: {ids:?}");
 }
 
-/// python `test_foreign_post_is_403_own_and_originless_pass_get_is_not_gated`.
+/// A foreign POST is 403; own and originless pass; GET is not gated.
 #[tokio::test]
 async fn foreign_post_is_403_own_and_originless_pass_get_is_not_gated() {
     let tmp = TempDir::new().unwrap();
@@ -3117,7 +3115,7 @@ async fn foreign_post_is_403_own_and_originless_pass_get_is_not_gated() {
     stop(&kernel, "web_og").await;
 }
 
-/// python `test_foreign_websocket_upgrade_is_refused_listed_origin_passes` —
+/// A foreign websocket upgrade is refused and a listed origin passes —
 /// `allowed_origins` is read per request (no restart).
 #[tokio::test]
 async fn foreign_websocket_upgrade_is_refused_listed_origin_passes() {
@@ -3156,7 +3154,7 @@ async fn foreign_websocket_upgrade_is_refused_listed_origin_passes() {
 #[path = "tests_host_guard.rs"]
 mod host_guard;
 
-/// The one watch path (python `web_ws/tests/test_watch_path.py`).
+/// The one watch path.
 #[path = "tests_watch_path.rs"]
 mod watch_path;
 
@@ -3164,11 +3162,11 @@ mod watch_path;
 #[path = "tests_socket_events.rs"]
 mod socket_events;
 
-/// Literal routes before patterns (python `test_mount.py`).
+/// Literal routes before patterns.
 #[path = "tests_route_order.rs"]
 mod route_order;
 
-/// Two children, one literal route: refused (python `test_mount.py`).
+/// Two children, one literal route: refused.
 #[path = "tests_duplicate_route.rs"]
 mod duplicate_route;
 
@@ -3177,12 +3175,12 @@ mod duplicate_route;
 #[path = "tests_page_socket.rs"]
 mod page_socket;
 
-/// A raw body reaches its handler at the field the wire named (python's
-/// `_binary_path` / `X-Fantastic-Bytes-Field`), `paste_image` included.
+/// A raw body reaches its handler at the field the wire named
+/// (`_binary_path` / `X-Fantastic-Bytes-Field`), `paste_image` included.
 #[path = "tests_binary_path.rs"]
 mod binary_path;
 
-/// The ws leg negotiates and speaks permessage-deflate as uvicorn does.
+/// The ws leg negotiates and speaks permessage-deflate
 #[path = "tests_ws_deflate.rs"]
 mod ws_deflate;
 
@@ -3191,8 +3189,7 @@ mod ws_deflate;
 #[path = "tests_ws_message_cap.rs"]
 mod ws_message_cap;
 
-/// `_binary_path` as a list of steps across the web legs (python
-/// `io_bridge/tests/test_binary_path_steps.py`, web half).
+/// `_binary_path` as a list of steps across the web legs (web half).
 #[path = "tests_binary_steps.rs"]
 mod binary_steps;
 
@@ -3207,7 +3204,7 @@ mod credential_forward;
 mod two_way;
 
 /// ANY verb whose reply carries raw bytes answers binary on every leg — no verb
-/// list (python `io_bridge/tests/test_any_verb_bytes_reply.py`).
+/// list.
 #[path = "tests_any_verb_bytes.rs"]
 mod any_verb_bytes;
 
@@ -3275,7 +3272,7 @@ impl fantastic_kernel::Handler for OddSource {
     }
 }
 
-/// python's file proxy loops until a chunk's `eof` is TRUTHY: a chunk with no
+/// The file proxy loops until a chunk's `eof` is TRUTHY: a chunk with no
 /// `eof` key reads on at its `next_offset`; one with no `next_offset` either
 /// raises KeyError mid-stream, so the body is cut short rather than served as
 /// whole.
@@ -3348,10 +3345,10 @@ async fn the_file_proxy_reads_on_until_a_truthy_eof() {
     stop(&kernel, "web_odd").await;
 }
 
-/// starlette's `query_params.get`: `&` is the ONLY separator and a repeated key
-/// answers its LAST value (checked against the project venv, python 3.11).
+/// A query value: `&` is the ONLY separator and a repeated key
+/// answers its LAST value.
 #[test]
-fn reflect_query_is_parsed_like_starlette() {
+fn reflect_query_splits_on_ampersand_and_keeps_the_last_repeat() {
     assert_eq!(
         crate::routes::reflect_payload("tree=all&tree=ids"),
         json!({"type": "reflect", "tree": "ids"})

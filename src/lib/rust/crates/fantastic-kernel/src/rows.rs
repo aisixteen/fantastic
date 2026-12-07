@@ -1,8 +1,7 @@
 //! THE EXECUTION ROWS — the `call`, `settle`, `task`, `ack` rows the kernel mints
 //! and has NOT YET FLUSHED to its memory store, id-addressed by the one counter.
 //!
-//! A rule-for-rule port of python's `kernel/_kernel.py` (`rows`, `rows_put`,
-//! `rows_stream`, `mint_id`), which is canonical.
+//! The row table: `rows`, `rows_put`, `rows_stream` and `mint_id`.
 //!
 //! THE KERNEL KEEPS NO CONVERSATION. An AI agent's rows live in that agent's own
 //! memory store; this table holds only the kernel's execution bookkeeping, and
@@ -25,12 +24,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::agent::AgentId;
 
-/// One execution row as a store holds it. An OPEN map, as python's row is an
-/// open dict: `kind`, `verb`, `parent`, `caller`, `payload`, `outcome` and
+/// One execution row as a store holds it. An OPEN map: `kind`, `verb`, `parent`, `caller`, `payload`, `outcome` and
 /// whatever else the kernel writes all ride in the same shape.
 pub type Row = Map<String, Value>;
 
-/// How many ids one reservation covers — python `Kernel.ID_BLOCK`.
+/// How many ids one reservation covers.
 pub const ID_BLOCK: i64 = 1000;
 
 /// THE KERNEL'S OWN ROWS, TYPED. The `call`, `settle` and `delivered` rows every
@@ -277,7 +275,7 @@ struct Inner {
 }
 
 /// The table. ONE mutex: minting an id and inserting the row must be a single
-/// atomic step — python gets that from the GIL.
+/// atomic step.
 pub struct RowStore {
     inner: Mutex<Inner>,
 }
@@ -383,8 +381,7 @@ impl RowStore {
                 }
             }
         };
-        // A DROPPED TAIL LEAVES A DEAD SENDER. Python removes the queue in the
-        // generator's `finally`; here the receiver's drop closes the channel and
+        // A DROPPED TAIL LEAVES A DEAD SENDER. The receiver's drop closes the channel and
         // the next append prunes it.
         if !inner.tails.is_empty() {
             // the row travels with its id (#855): the flusher may remove it from RAM
@@ -533,9 +530,8 @@ impl RowStore {
     /// row as it is appended. Replay then live, deduped by id. Yielding is not a
     /// message: no send, no task, no row.
     ///
-    /// Registering and snapshotting happen under ONE lock acquisition: python
-    /// does them in two statements and is safe under the GIL, which here would be
-    /// a window where a row lands in neither half.
+    /// Registering and snapshotting happen under ONE lock acquisition: two steps
+    /// would leave a window where a row lands in neither half.
     #[must_use]
     pub fn subscribe(&self, after: i64) -> RowTail {
         let mut inner = self.lock();

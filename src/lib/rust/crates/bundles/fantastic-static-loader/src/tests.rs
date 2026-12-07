@@ -1,5 +1,4 @@
 //! static_loader — declarative YAML roster hydration + the deny-all closure.
-//! Mirror of the python `static_loader/tests/test_static_loader.py`.
 
 use super::*;
 use async_trait::async_trait;
@@ -291,7 +290,7 @@ async fn the_manifest_shape_is_judged_at_write_time() {
 #[tokio::test]
 async fn an_unreadable_manifest_is_reported_at_boot() {
     // The write is shape-only, so the record lands; `boot` names the resolved
-    // path in python's OSError text and boots nothing.
+    // path in the OS error text and boots nothing.
     let kernel = mk_kernel();
     let rec = create_loader(&kernel, "sl2", json!("nope.yaml")).await;
     assert!(rec.get("error").is_none(), "{rec}");
@@ -368,10 +367,10 @@ async fn an_id_less_entry_is_refused_before_the_valid_ones_hydrate() {
     assert!(!kernel.exists("memory"));
 }
 
-// ─── the py-parity sweep (plan A8) ───────────────────────────────────
+// ─── the exact-text sweep ───────────────────────────────────
 
 /// A loader agent built directly, so a record this bundle's `validate_meta`
-/// would refuse can still be reflected/booted (python has no such gate on the
+/// would refuse can still be reflected/booted (nothing gates the
 /// in-memory record either).
 fn loader_with_meta(meta: Map<String, Value>) -> Arc<Agent> {
     Agent::new(
@@ -417,9 +416,9 @@ async fn an_unknown_verb_is_a_coded_refusal() {
 }
 
 #[tokio::test]
-async fn a_record_without_a_manifest_boots_with_pythons_text() {
+async fn a_record_without_a_manifest_boots_with_its_own_text() {
     // A loader may exist before its roster does; `boot` says so in
-    // python's words rather than the record being unwritable.
+    // its own words rather than the record being unwritable.
     let kernel = mk_kernel();
     let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
@@ -450,7 +449,7 @@ async fn a_record_without_a_manifest_boots_with_pythons_text() {
 
 #[test]
 fn an_empty_manifest_string_is_no_manifest() {
-    // Python tests `isinstance(path, str) and path`.
+    // Only a non-empty string counts as a manifest.
     let agent = loader_with_meta(meta_of(&[("manifest", json!(""))]));
     assert_eq!(
         load_manifest(&agent, &state()).unwrap_err(),
@@ -461,7 +460,7 @@ fn an_empty_manifest_string_is_no_manifest() {
 #[tokio::test]
 async fn a_manifest_outside_the_state_folder_is_refused_at_boot() {
     // The cold bring-up read is not exempt from the state-folder law, and
-    // the tail is python's own `fs` ValueError.
+    // the tail is the `fs` error's own text.
     let kernel = mk_kernel();
     let rec = create_loader(&kernel, "sl3", json!("/etc/hosts")).await;
     assert!(rec.get("error").is_none(), "{rec}");
@@ -599,7 +598,7 @@ async fn a_spec_type_key_cannot_change_the_create_verb() {
 
 #[test]
 fn reflect_display_name_empty_falls_back_to_id() {
-    // Python `agent.display_name or id`.
+    // An empty `display_name` falls back to the id.
     let agent = loader_with_meta(meta_of(&[("display_name", json!(""))]));
     assert_eq!(reflect_reply(&agent)["display_name"], json!("sl"));
     let agent = loader_with_meta(meta_of(&[("display_name", json!("Roster"))]));
@@ -608,7 +607,7 @@ fn reflect_display_name_empty_falls_back_to_id() {
 
 #[test]
 fn reflect_manifest_is_the_raw_meta_value() {
-    // Python reports `agent.record.get("manifest")` as written.
+    // The manifest is reported as written.
     let agent = loader_with_meta(meta_of(&[("manifest", json!(7))]));
     assert_eq!(reflect_reply(&agent)["manifest"], json!(7));
     let agent = loader_with_meta(Map::new());
@@ -625,7 +624,7 @@ fn the_loader_declares_its_boot_and_its_record() {
 
 #[tokio::test]
 async fn a_manifest_that_reassigns_a_handler_module_fails_loud() {
-    // Python's text, with `{!r}` on all three names (no `Some(...)`).
+    // The text quotes all three names as `repr` does (no `Some(...)`).
     let (kernel, fixture) = boot_with_manifest(MANIFEST).await;
     drop(fixture);
     let (fixture, path) =
@@ -733,11 +732,11 @@ async fn a_refused_re_apply_names_the_agent_and_forwards_the_error() {
 }
 
 // The manifest reader is the kernel's one YAML reader (`yaml_io::load`,
-// PyYAML's `CSafeLoader`); its python vectors live with it
+// YAML 1.1 loader); its vectors live with it
 // (`fantastic-kernel/src/yaml_io/read_tests.rs`).
 
-/// A NON-SCALAR mapping key is PyYAML's `ConstructorError ... found unhashable
-/// key`: the manifest is refused as invalid YAML, never read as a mapping with
+/// A NON-SCALAR mapping key is an error (`found unhashable
+/// key`): the manifest is refused as invalid YAML, never read as a mapping with
 /// a stringified key (the old yaml-rust2 reader accepted `? [a]\n: 1`).
 #[test]
 fn an_unhashable_mapping_key_is_invalid_yaml() {

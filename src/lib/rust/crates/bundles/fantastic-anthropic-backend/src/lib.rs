@@ -1,5 +1,5 @@
-//! anthropic_backend — an LLM agent over Anthropic's Messages API. Mirrors python's
-//! `anthropic_backend` (canonical): every refusal text and reflect key is python's.
+//! anthropic_backend — an LLM agent over Anthropic's Messages API. Every
+//! refusal text and reflect key is fixed here.
 //!
 //! `POST {endpoint}` (the record's Messages URL) with `stream: true`. NO native
 //! tools: no `tools` array is sent; ai-core reads the calls out of the finished
@@ -77,7 +77,7 @@ const CFG: BackendConfig = BackendConfig {
 
 /// ai-core's messages → (`system`, the user/assistant messages): every system message
 /// joins the one `system` string; consecutive messages of one role merge, blank-line
-/// separated. Python `to_messages`. The cache marks are not read: see [`to_wire`].
+/// separated. The cache marks are not read: see [`to_wire`].
 #[must_use]
 pub fn to_messages(messages: &[Value]) -> (String, Vec<Value>) {
     let (system, _, messages) = to_wire(messages, false, &Images::default());
@@ -327,7 +327,7 @@ fn cache_control() -> Value {
 
 /// `round(0.9 * cache_read - 0.25 * cache_write)` in full-price input tokens: a read
 /// costs 0.1x the base input price, a write 1.25x. Exact integer arithmetic, halves
-/// to even, so every runtime agrees. May be negative. Python `saved_tokens`.
+/// to even, so every runtime agrees. May be negative.
 #[must_use]
 pub fn saved_tokens(cache_read: i64, cache_write: i64) -> i64 {
     let n = 18 * cache_read - 5 * cache_write;
@@ -433,7 +433,7 @@ fn bucket_cost(
 
 /// One agent's token counts: since this kernel process booted (RAM), or the running
 /// total a sidecar carries. `input` is the uncached remainder; the two cache counts
-/// are what the API reports for the prompt. Python `Usage`.
+/// are what the API reports for the prompt.
 #[derive(Default)]
 struct Usage {
     requests: i64,
@@ -805,8 +805,7 @@ impl Usage {
     }
 
     /// What the counts derive to, with the record's prices when BOTH base prices are set
-    /// (USD per million tokens). `model` picks the default cache rates. Python
-    /// `Usage.snapshot`.
+    /// (USD per million tokens). `model` picks the default cache rates.
     fn snapshot(&self, model: &str, prices: &Prices) -> Value {
         let input = self.input + self.long_input;
         let cache_write_5m = self.cache_write + self.long_cache_write;
@@ -1017,7 +1016,7 @@ struct AnthropicProvider {
 }
 
 impl AnthropicProvider {
-    /// The request body. Python `AnthropicProvider.body`.
+    /// The request body.
     fn body(&self, messages: &[Value], max_tokens: Option<i64>) -> Value {
         // the agent's marks, exactly: none of the backend's own
         let (system, system_marked, messages) = to_wire(messages, true, &self.images);
@@ -1640,7 +1639,7 @@ fn build_provider_with(
     }
 }
 
-/// A count's snapshot with the record's prices applied (python `_usage_now`).
+/// A count's snapshot with the record's prices applied.
 fn priced(counts: &Usage, meta: &Map<String, Value>) -> Value {
     counts.snapshot_priced(&PriceBook::of(meta))
 }
@@ -1817,7 +1816,7 @@ pub fn budget_thinking_refused(model: &str) -> bool {
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, on the MERGED record —
-/// then every required field, named at once. Python `validate_meta`, text for text.
+/// then every required field, named at once.
 #[must_use]
 pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Option<String> {
     let mut merged = record.clone();

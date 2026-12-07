@@ -18,9 +18,9 @@ iy = "iy"
 ix = "ix"
 
 [default.extend-words]
-# Python tests sometimes use single-letter or two-letter locals
+# Tests sometimes use single-letter or two-letter locals
 # like `a`, `b`, `ot` for shorthand fixtures. `ot` reads as "object
-# under test" in test_integration.py.
+# under test".
 ot = "ot"
 # `ba`/`ab` appear as suffixes in queue names (see q_ba/q_ab above)
 # AND as part of `ws_bridge` doc prose ("ba" = B-to-A direction
@@ -37,20 +37,20 @@ hel = "hel"
 helo = "helo"
 # `unparseable` is a valid English spelling (less common than
 # `unparsable` but in OED). Used in nvidia_nim_backend's Rust doc
-# comment + Python test name. Allowlisted rather than rewritten to
-# avoid touching Python tests we don't otherwise need to edit.
+# comment and a test name. Allowlisted rather than rewritten to
+# avoid touching tests we don't otherwise need to edit.
 unparseable = "unparseable"
 # `ags` is a deliberate shorthand local for "agents" in a selftest
 # python one-liner (`ags = json.load(...)['agents']`), same spirit as
 # `ot`/`hel` above.
 ags = "ags"
 # `mis` is the prefix in the auth comment "rather than silently mis-securing"
-# (io_bridge ingress rules, mirrored across py/rust); the hyphen makes
+# (io_bridge ingress rules); the hyphen makes
 # typos read it as a standalone word. Intentional English prefix, not `miss`.
 mis = "mis"
 # `strat` is the deliberate shorthand for "strategy" in the Context Protocol's
-# overflow-strategy seam (`strat_name` / `stratName` / `strategy=strat`),
-# mirrored across py/rust. Not a typo of `start`/`strata`.
+# overflow-strategy seam (`strat_name` / `stratName` / `strategy=strat`).
+# Not a typo of `start`/`strata`.
 strat = "strat"
 
 [files]

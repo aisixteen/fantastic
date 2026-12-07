@@ -1,5 +1,4 @@
-//! A bridge leg across its LIFETIME: a sender restart — the twin of python
-//! `ws_bridge/tests/test_leg_lifetime.py`.
+//! A bridge leg across its LIFETIME: a sender restart.
 //!
 //!   - A forward's frame id names the execution on the receiver, so every boot
 //!     mints a nonce into the ids: a restarted sender's first forward must never

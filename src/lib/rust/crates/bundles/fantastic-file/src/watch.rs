@@ -1,5 +1,4 @@
-//! Watching paths — python `file_bridge._watch_path`, text for
-//! text.
+//! Watching paths.
 //!
 //! `watch_path {path}` puts an EXPOSED file or directory under a disk watcher
 //! (`notify` — native events: FSEvents / inotify / kqueue): any change to it, by
@@ -32,7 +31,7 @@ use serde_json::{json, Value};
 use crate::views;
 
 /// A burst of disk events (an editor's save) inside this window is one `changed`
-/// per path (python `WATCH_DEBOUNCE_MS`).
+/// per path.
 const DEBOUNCE: Duration = Duration::from_millis(50);
 
 /// What a path looked like on disk when it was last judged: enough to tell the
@@ -96,8 +95,8 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
     })
 }
 
-/// The judgement of one path between its last stamp and its stamp now (python
-/// `watchfiles.Change` names). A different inode is `added` (a new file at the
+/// The judgement of one path between its last stamp and its stamp now.
+/// A different inode is `added` (a new file at the
 /// path); the same inode with any other field changed is `modified`; the same
 /// stamp, or no file either time, is no change.
 fn judge(last: Option<&Stamp>, now: Option<&Stamp>) -> Option<&'static str> {
@@ -483,7 +482,7 @@ fn rewatch(
     Ok(missing)
 }
 
-/// python `tools._relay_to_views`: push one change to each VIEW caller whose watch
+/// Push one change to each VIEW caller whose watch
 /// covers it, and only where its scope on this bridge admits it (its own `path`). The kernel's own watch would mirror every change to a watcher, so a view is
 /// never a kernel watcher of its bridge.
 pub(crate) fn relay_to_views(

@@ -2,8 +2,7 @@
 //! leg}` first at every boot, and serves an inbound `watch` of a local agent —
 //! gated by the leg's own `watch` grant — by streaming that
 //! agent's events back until `unwatch`. The far end here is the test, holding the
-//! memory transport's other half. The twin of python
-//! `ws_bridge/tests/test_two_way_leg.py`; the whole round trip against a real
+//! memory transport's other half. The whole round trip against a real
 //! `web_ws` is `fantastic-web`'s `tests_two_way.rs`.
 
 use super::*;

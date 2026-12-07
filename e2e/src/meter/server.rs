@@ -152,7 +152,7 @@ fn note_anthropic(rec: &mut Map<String, Value>, obj: &Value) {
     }
 }
 
-/// `json.dumps(v)`: Python's separators, every non-ASCII character escaped.
+/// `v` as JSON with `, ` and `: ` separators, every non-ASCII character escaped.
 fn dumps(v: &Value) -> String {
     let mut out = String::new();
     for c in py_dumps(v).chars() {
@@ -388,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn json_is_python_spaced_and_ascii() {
+    fn json_is_spaced_and_ascii() {
         assert_eq!(dumps(&json!({"a": "é", "b": [1, null]})), "{\"a\": \"\\u00e9\", \"b\": [1, null]}");
     }
 }

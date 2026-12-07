@@ -159,8 +159,8 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
 
 #[test]
 fn a_raising_state_subscriber_prints_and_others_still_receive() {
-    // Python `publish_state` wraps each subscriber call in its own
-    // try/except and keeps going (`_kernel.py:1060-1068`); a rust subscriber
+    // `publish_state` wraps each subscriber call in its own
+    // catch and keeps going; a subscriber
     // has no `Result` to fail with, so the equivalent of "raised" is a
     // panic — caught around EACH call so one broken tap never silences the
     // rest, for this event or any later one. (The printed line itself, "
@@ -355,10 +355,10 @@ fn a_record_with_a_bad_can_is_refused_at_load() {
 
 #[test]
 fn state_snapshot_is_registration_order_with_in_flight() {
-    // Python walks `self.agents.values()` — the registry's own order — and
-    // reports `_in_flight`, the handler dispatches running now. Rust sorted by
-    // id and answered `backlog: 0` for everyone, so it described a registry and
-    // a workload python never describes.
+    // The snapshot walks the registry in its own order and
+    // reports the handler dispatches running now. Sorting by
+    // id with `backlog: 0` for everyone would describe a registry and
+    // no workload.
     let k = Kernel::new();
     for id in ["zeta", "alpha", "middle"] {
         k.register(make_agent(id));
@@ -394,10 +394,10 @@ fn state_snapshot_is_registration_order_with_in_flight() {
 }
 
 #[tokio::test]
-async fn state_events_are_python_shape() {
+async fn state_events_have_a_fixed_shape() {
     // `{agent_id, kind, backlog, sender, summary, payload}` + a `ts` stamped
     // last, then `{agent_id, kind:"drain", backlog}` once the handler returned.
-    // The port sent `{type, sender, target, verb, summary}` — a different shape
+    // Not `{type, sender, target, verb, summary}` — a different shape
     // with a different vocabulary, and `sender` was the TARGET's own id whenever
     // an operator sent.
     let kernel = Arc::new(Kernel::new());
@@ -468,7 +468,7 @@ async fn state_events_are_python_shape() {
 
 // ─── `Kernel::shutdown()` ────────────────────────────────────────────
 //
-// Python's `Kernel.shutdown`: `shutdown_agents` (drain, the verb,
+// `Kernel.shutdown`: `shutdown_agents` (drain, the verb,
 // quiet), the ROOT bundle's `flush_pending`, then the DEPTH-FIRST walk.
 
 /// Records the order hooks fire in, so a test can read the walk.
@@ -695,11 +695,11 @@ async fn shutdown_continues_on_a_raising_hook() {
 
 // ─── the shutdown sweep writes NOTHING ───────────────────────────────
 //
-// python `_kernel.py:870` asks `a.advertises("shutdown")`, which reads the
+// The sweep asks `a.advertises("shutdown")`, which reads the
 // bundle module's `VERBS` table — no dispatch, so no message id, no call row,
 // no task, no ledger execution. A `send({type:reflect})` to every agent for the
 // same answer would write one `call`/`reflect` row per agent plus an `internal`
-// roster row per node of the tree, which python does not have.
+// roster row per node of the tree.
 
 /// Declares no verb of its own, and counts how often the handler is asked anything.
 struct DeclaresNone {

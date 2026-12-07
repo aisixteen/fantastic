@@ -317,7 +317,7 @@ fn panel_html() -> String {
     format!("<h3>calc</h3>{rows}")
 }
 
-/// The buttons' inputs: `json.dumps({fn: json.dumps(UI[fn], separators)})` (the default `, ` / `: ` separators).
+/// The buttons' inputs: a JSON object of `fn` to the JSON text of `UI[fn]`, with `, ` / `: ` separators.
 fn inputs() -> String {
     format!(
         "{{{}}}",

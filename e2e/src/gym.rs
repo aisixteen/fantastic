@@ -1,4 +1,4 @@
-//! THE EXERCISM GYM — the emergent coder's PASS-RATE over real broken repos (`gym.py`).
+//! THE EXERCISM GYM — the emergent coder's PASS-RATE over real broken repos.
 //!
 //! Not an e2e test (those prove each organ once); a BENCHMARK. Runs the whole coder loop —
 //! the E43 trio (a file bridge, a file bridge `editor` and an exec bridge runner) driven by
@@ -648,7 +648,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_flags_parse_with_the_pythons_defaults() {
+    fn the_flags_parse_with_their_defaults() {
         let a = parse(&[]).unwrap();
         assert_eq!((a.runtime.as_str(), a.lang.as_str(), a.jobs, a.limit), ("rust", "python", 1, 0));
         let a = parse(&["--lang", "go", "--only", "leap", "--jobs", "3", "--skip-stored", "--seed", "7"].map(String::from)).unwrap();

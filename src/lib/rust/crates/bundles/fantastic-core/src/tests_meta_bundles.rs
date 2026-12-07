@@ -1,7 +1,7 @@
 //! META BUNDLES — a `bundles/<name>/bundle.yaml` with a `base` and no program: the
 //! yaml over a compiled bundle, in RAM. An instance's `handler_module` is the meta
 //! bundle; it runs the base's code with the bundle's `record` under its own fields.
-//! The twin of python `kernel_state/tests/test_meta_bundles.py`. The base here is the
+//! The base here is the
 //! file bridge: any registered bundle will do.
 
 use super::*;

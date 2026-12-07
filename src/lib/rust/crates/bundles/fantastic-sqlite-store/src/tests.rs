@@ -147,7 +147,7 @@ async fn a_symlink_out_of_the_dir_is_refused_at_boot() {
 }
 
 #[tokio::test]
-async fn boot_opens_the_file_with_the_pythons_pragmas() {
+async fn boot_opens_the_file_with_its_pragmas() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
     add_store(&k, "stores/mem.db");

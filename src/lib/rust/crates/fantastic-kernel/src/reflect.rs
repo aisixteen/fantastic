@@ -46,7 +46,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 /// PURPOSE, not wiring — the reflect keys a roster node copies beyond its
-/// `sentence` (python `_PURPOSE_KEYS`).
+/// `sentence`.
 const PURPOSE_KEYS: [&str; 1] = ["mode"];
 
 /// The IDENTITY keys: all a receiver the kernel cannot place (no agent) may see.
@@ -289,7 +289,7 @@ fn sentence_for(target: &Arc<Agent>) -> &'static str {
 }
 
 /// `{id, sentence?, description?, mode?, children:[...]}` — the tree, carrying
-/// what each agent is FOR instead of how it is wired (python `_roster`).
+/// what each agent is FOR instead of how it is wired.
 ///
 /// The sentence is ASKED FROM THE AGENT ITSELF: a node with a handler is
 /// reflected through [`Kernel::internal_dispatch`] (a real call — row, task,
@@ -321,7 +321,7 @@ impl Kernel {
 /// The tree lists only the agents the viewer covers (`Sight`), each node cut
 /// to what the viewer holds there; a node that is cut is never asked.
 ///
-/// `Err` carries a node's RAISED reflect: python's exception propagates out of
+/// `Err` carries a node's RAISED reflect: its exception propagates out of
 /// `_roster` and fails the whole reflect.
 fn roster(
     sight: Arc<Sight>,
@@ -401,10 +401,10 @@ async fn roster_node(kernel: &Arc<Kernel>, a: &Arc<Agent>) -> Result<Map<String,
 }
 
 /// Append the composable reflect flags to any reflect reply — applied
-/// uniformly to bare-agent and bundle reflects (python
-/// `_apply_reflect_flags`). Non-object replies and refusals pass through.
+/// uniformly to bare-agent and bundle reflects.
+/// Non-object replies and refusals pass through.
 ///
-/// Key order is python's: identity, `description`, gate fields, `view`, the root
+/// Key order: identity, `description`, gate fields, `view`, the root
 /// frame, `tree`, `next`, `bundles`, `bundles_next`, `verbs`. With `tier`, `verb`
 /// or `part` the verbs come as their docs (`tier`, `verbs`, `man`, `schemas`,
 /// `docs::section`), cut to the same verbs; a `verb` it does not show is
@@ -519,7 +519,7 @@ pub async fn apply_reflect_flags(
             "version".to_string(),
             json!(std::env::var("FANTASTIC_VERSION").ok()),
         );
-        // DUCK-TYPED ROOT EXTENSION (python `_agent.py:1697-1709`). The root's
+        // DUCK-TYPED ROOT EXTENSION. The root's
         // handler_module — the kernel_state loader — contributes root-only
         // fields the substrate cannot compute without coupling to bundle logic:
         // `persistence: {provider}`, the instance `guid`, the doc-tree frame
@@ -770,7 +770,7 @@ pub(crate) fn verb_lists(
 
 /// Walk an agent and its descendants, producing a nested
 /// `{id, parent_id, handler_module, display_name, description?, ...posture,
-/// children:[...]}` dict — the `detail:full` wiring tree (python `_tree`),
+/// children:[...]}` dict — the `detail:full` wiring tree,
 /// children in creation order.
 ///
 /// A reflect that passed the gate returns it WHOLE — no per-node hiding.
@@ -778,13 +778,13 @@ pub fn tree_node(target: &Arc<Agent>) -> Value {
     let mut obj = Map::new();
     obj.insert("id".to_string(), json!(target.id.0));
     tree_fields(target, &mut obj);
-    // CREATION ORDER, not sorted: python walks `_children`, a plain dict.
+    // CREATION ORDER, not sorted: `_children` is a plain dict.
     let children: Vec<Value> = target.children_snapshot().iter().map(tree_node).collect();
     obj.insert("children".to_string(), Value::Array(children));
     Value::Object(obj)
 }
 
-/// One reflectable node's fields after its `id` (python `_node_summary`).
+/// One reflectable node's fields after its `id`.
 fn tree_fields(target: &Agent, obj: &mut Map<String, Value>) {
     if let Some(p) = target.parent_id.as_ref() {
         obj.insert("parent_id".to_string(), json!(p.0));
@@ -802,7 +802,7 @@ fn tree_fields(target: &Agent, obj: &mut Map<String, Value>) {
     if let Some(d) = target.description() {
         obj.insert("description".to_string(), json!(d));
     }
-    // Wiring meta surfaced inline (mirrors py _POSTURE_KEYS in kernel/_agent.py): a
+    // Wiring meta surfaced inline: a
     // client reads the IO landscape — what a bridge exposes, the lines each agent holds —
     // from ONE root reflect. Same keys + order across runtimes.
     if let Ok(meta) = target.meta.read() {
@@ -855,7 +855,7 @@ fn tree_node_pruned(
 }
 
 /// `descendant_ids` as reply entries: an id in `ignore` stands as its stub
-/// `{id, pruned: n}`, its branch unwalked. Python `_descendant_ids(ignore)`.
+/// `{id, pruned: n}`, its branch unwalked.
 /// With `handlers`, an agent's own id is listed only when its handler, or the base
 /// of its role, is named. An agent `sight` does not cover is not listed; the
 /// ones below it are.
@@ -901,7 +901,7 @@ fn handler_listed(
 }
 
 /// Flat id index of an agent + all descendants (DFS, self first, children in
-/// CREATION ORDER — python's dict walk), only the agents `sight` covers. The
+/// CREATION ORDER), only the agents `sight` covers. The
 /// cheap `tree=ids` tier.
 pub(crate) fn descendant_ids(target: &Agent, sight: &Sight) -> Vec<String> {
     let mut out = if sight.sees(target) {
@@ -916,13 +916,13 @@ pub(crate) fn descendant_ids(target: &Agent, sight: &Sight) -> Vec<String> {
 }
 
 /// The INSTALLABLE-bundle catalog as `{name, handler_module}`, sorted by
-/// name (python's entry-point scan) — unlisted fixtures are not in it. The
+/// name (the entry-point scan) — unlisted fixtures are not in it. The
 /// `bundles=all` tier (`bundles=ids` maps to just the names).
 ///
 /// With `schemas`, an entry also carries `schema` when its bundle publishes a
 /// [`crate::bundle::Bundle::record`] — what that KIND's record takes,
-/// readable before any agent of it exists. Python
-/// `_available_bundles(schemas=True)`; the cheap `bundles=ids` listing never asks.
+/// readable before any agent of it exists.
+/// The cheap `bundles=ids` listing never asks.
 fn available_bundles(kernel: &Arc<Kernel>, schemas: bool) -> Vec<Value> {
     let mut out: Vec<Value> = kernel
         .bundles

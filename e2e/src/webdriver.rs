@@ -6,8 +6,7 @@
 //!   group leader that dies with its guard;
 //! * [`Session`] — the commands the e2e uses, each bounded;
 //! * [`WebKitGtk`] — one WebKitGTK window on one page, with the `js` / `until` the CDP
-//!   [`crate::cdp::Page`] has, so one measurement serves both (the Python twin was
-//!   `webkitgtk.py` over a `gi` host under the system python).
+//!   [`crate::cdp::Page`] has, so one measurement serves both.
 //!
 //! EVERYTHING IS ASYNC: every call here is awaited under a deadline, and a wait that
 //! runs out says what it waited for.

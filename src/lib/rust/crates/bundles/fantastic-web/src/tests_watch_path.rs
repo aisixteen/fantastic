@@ -3,9 +3,8 @@
 //! runs under the leg's own identity, and a refusal is an `error` frame — never
 //! silence, and never recorded as watched — a watch that did not resolve must
 //! not be recorded and then skip the explicit watch that follows as a duplicate.
-//! The twin of python
-//! `web_ws/tests/test_watch_path.py` (a `file_bridge` stands in for python's
-//! `exec_bridge`: any agent whose inbox has events will do).
+//! A `file_bridge` stands in as the watched agent: any agent whose inbox has events
+//! will do.
 
 use super::*;
 use futures_util::{SinkExt, StreamExt};

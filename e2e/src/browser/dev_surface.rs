@@ -59,7 +59,7 @@ pub fn shlex_join(argv: &[String]) -> String {
     argv.iter().map(|a| crate::kernel_fx::pyexec::shlex_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
-/// Python's `re.escape` (3.7+): only the characters a regex can read as special are backslashed.
+/// Regex escape: only the characters a regex can read as special are backslashed.
 #[must_use]
 pub fn re_escape(s: &str) -> String {
     s.chars().map(|c| if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) { format!("\\{c}") } else { c.to_string() }).collect()

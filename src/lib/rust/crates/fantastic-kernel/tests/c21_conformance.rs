@@ -1,7 +1,7 @@
 //! One semantics, many transports, MANY RUNTIMES.
 //!
 //! This driver replays the SHARED corpus (`contract/conformance/cases.json` at the repo
-//! root) against the rust kernel. The python and ts drivers replay the
+//! root) against the kernel. Every other driver replays the
 //! SAME file. Add a case there and every runtime is on the hook for it — a
 //! wire-visible contract is decidable from outside, so asserting it once as
 //! DATA beats asserting it four times in four languages.
@@ -16,9 +16,8 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// This runtime's root id. `$root` in the corpus means exactly this — parity
-/// asserts the per-runtime value, never equality (python's root is
-/// `kernel_state` — ours too).
+/// This runtime's root id. `$root` in the corpus means exactly this — the test
+/// asserts the per-runtime value, never equality.
 const ROOT_ID: &str = "kernel_state";
 
 /// The corpus path, resolved from this crate rather than the cwd so the test is
@@ -60,7 +59,7 @@ impl Handler for C21Probe {
         match verb {
             "boot" | "shutdown" => Ok(None),
             // In this runtime the BUNDLE answers `reflect` and the kernel
-            // merges its own fields around the reply (python and ts answer it
+            // merges its own fields around the reply (another runtime may answer it
             // in the kernel instead). The observable reply is what the corpus
             // grades, so the probe supplies the same identity either way.
             "reflect" => Ok(Some(json!({
@@ -71,7 +70,7 @@ impl Handler for C21Probe {
                 json!({ "poked": payload.get("value").cloned().unwrap_or(Value::Null) }),
             )),
             // Anything else — an EMPTY payload included — is `unhandled`, never
-            // a silent null. Same agent as the python probe, by construction.
+            // a silent null.
             other => Ok(Some(json!({
                 "error": format!("c21_probe has no verb {other:?}"),
                 "reason": "unhandled",

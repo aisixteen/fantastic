@@ -13,7 +13,7 @@ pub(super) fn is_kernel_verb(verb: &str) -> bool {
     crate::declared::kernel::VERBS.iter().any(|v| v.name == verb)
 }
 
-/// `Err` is a python RAISE the verb emulates (a store read that failed, an
+/// `Err` is a RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
 pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) -> Result<Value, Value> {
     use crate::declared::kernel::Call as K;
@@ -99,7 +99,7 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
         // `task_id` is the declared `IdOrName`: a number is the task's id, text is the
         // NAME a caller gave its own execution — the ledger resolves it. Text is never
         // read as a number. Either resolving to nothing is an honest
-        // `{cancelled:false}`, not a refusal: python does not pretend to know whether
+        // `{cancelled:false}`, not a refusal: the kernel does not pretend to know whether
         // a stranger's id ever existed.
         //
         // OWN ONLY: an agent cancels the tasks of the agents in its own tree, and
@@ -148,7 +148,7 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
             // trigger the daemon's graceful path — drain, every call settles
             // (done, or cancelled into the dead letters), the last execution rows
             // flush into the kernel's store, agents shut down, the lock releases —
-            // (3) exit 0. DEFERRED ~100ms (python `call_later(0.1, ev.set)`) so
+            // (3) exit 0. DEFERRED ~100ms so
             // the in-flight REST body / WS frame is written before the listeners
             // drain. With no serve loop (one-shot) there is nothing to stop — it
             // still acks.
@@ -331,8 +331,8 @@ enum Why {
 async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::UpdateAgent) -> Value {
     let id = AgentId::from(args.id.as_str());
     // The patch is the declared arguments' remainder: every field of the record to
-    // change. Capture changed-field names so the lifecycle event mirrors Python's
-    // `agent_updated.changed`.
+    // change. Capture changed-field names so the lifecycle event carries the
+    // changed field names.
     let patch: Map<String, Value> = args.fields;
     let carried = args.meta;
     let changed: Vec<String> = patch.keys().cloned().collect();
@@ -468,7 +468,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     }
     // NO INLINE PERSIST: the `updated` event published below is what the root
     // loader's `persist_writer` turns into the merge-write.
-    // Telemetry state event, python's shape: `{agent_id, kind:"updated",
+    // Telemetry state event: `{agent_id, kind:"updated",
     // changed}` — the CHANGED KEYS, nothing more. The full record rode along as
     // `agent` in the port; a state event is a notification that something moved,
     // and a subscriber that wants the record reads it.
@@ -529,7 +529,7 @@ async fn tell_parent_updated(
         .await;
 }
 
-/// The reply of a successful `update_agent`. PYTHON'S REPLY SHAPE. The bare record
+/// The reply of a successful `update_agent`. The bare record
 /// left a caller that branches on `updated` — the field the kernel_verbs doc
 /// teaches — reading `undefined` on this runtime for the call that succeeded, so a
 /// model read success as failure and retried. The record is CUT to what the caller
@@ -553,7 +553,7 @@ fn updated_reply(
 
 /// `ack_deadletter` — acknowledge a DEAD LETTER the caller originated (the
 /// operator: any). The ack is a row in the kernel's store (`kind: ack`); an acked
-/// dead letter may be pruned. Python `_verb_ack_deadletter`.
+/// dead letter may be pruned.
 async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Value> {
     // the declared type decides: a number is an execution's id, text its name
     let raw = match id {

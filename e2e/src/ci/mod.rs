@@ -1,4 +1,4 @@
-//! THE CI CHECKS that talk to a built fantastic from outside (#822, ported from Python):
+//! THE CI CHECKS that talk to a built fantastic from outside (#822):
 //!
 //!     fantastic-e2e container-check --engine docker|podman --image TAG --arch amd64|arm64 --out DIR [--step 90] [--stop 30]
 //!     fantastic-e2e gen-head                                  (the container head page, on stdout)

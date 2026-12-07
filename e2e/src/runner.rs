@@ -1,6 +1,6 @@
 //! THE LAUNCHER — run the suite, N at a time, every test its own process.
 //!
-//! The properties of the old Python launcher, kept:
+//! The properties of the launcher:
 //!
 //! * ONE VERDICT TOKEN. A probe prints `E2E-VERDICT: PASS|FAIL`; one that prints
 //!   none is `no verdict` — never guessed into a pass.

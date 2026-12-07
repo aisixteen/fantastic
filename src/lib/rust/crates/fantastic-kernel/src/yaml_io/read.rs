@@ -1,31 +1,31 @@
-//! READ — python's `yaml_io.load` (`yaml.load(text, Loader=yaml.CSafeLoader)`) and
-//! `yaml.load_all(text, Loader=yaml.CSafeLoader)`: PyYAML's YAML 1.1, not 1.2.
+//! READ — `load` and
+//! `load_all`: YAML 1.1, not 1.2.
 //!
 //! ONE READER for everything the kernel reads — kernel state (records,
 //! `lock.yaml`, the scheduler's sidecars, the credential store) and the
-//! static_loader's manifests. The document is parsed by libyaml (the parser
-//! PyYAML's C loader drives) at the EVENT level, and PyYAML's `Composer`,
-//! `Resolver` and `SafeConstructor` are applied to those events here:
+//! static_loader's manifests. The document is parsed by libyaml
+//! at the EVENT level, and a composer,
+//! a resolver and a safe constructor are applied to those events here:
 //!
-//!   * a scalar with no tag (or the non-specific `!`) is resolved by PyYAML's
+//!   * a scalar with no tag (or the non-specific `!`) is resolved by the
 //!     implicit resolvers, in registration order, when libyaml marks it
 //!     `plain_implicit` (a plain scalar, or any scalar tagged `!`); anything else
 //!     is a string. So `yes`/`no`/`on`/`off` are BOOLS, `0644` is octal 420, `08`
 //!     and `0o17` and `1e3` are strings, `1:30` is 90, `1_000` is 1000, `0b101`
 //!     is 5;
 //!   * an explicit tag picks its constructor (`!!str 1` is `"1"`, `!!int '7'` is
-//!     7); a tag no `SafeConstructor` knows is the python error;
+//!     7); a tag no safe constructor knows is an error;
 //!   * anchors and aliases resolve (an alias re-constructs the anchored node);
-//!     `<<` merge keys splice like PyYAML's `flatten_mapping`;
-//!   * a non-string mapping KEY is written as python prints the dict key
-//!     (`yes: 1` → `"True"`), and keys python's dict holds as EQUAL (`1`, `1.0`,
+//!     `<<` merge keys splice (`flatten_mapping`);
+//!   * a non-string mapping KEY is written in its text form
+//!     (`yes: 1` → `"True"`), and keys a dict holds as EQUAL (`1`, `1.0`,
 //!     `true`) collapse onto the first one, the last value winning.
 //!
-//! Values python holds and JSON does not:
-//!   * a timestamp is python's `str()` of the `date`/`datetime` it builds —
-//!     what python's wire codec (`json.dumps(default=str)`) and its re-dump
+//! Values JSON does not hold:
+//!   * a timestamp is the text of the `date`/`datetime` it builds —
+//!     what the wire codec and the re-dump
 //!     (`yaml_io.plain`) both make of it;
-//!   * a non-finite float is its python repr (`inf`, `-inf`, `nan`);
+//!   * a non-finite float is its repr (`inf`, `-inf`, `nan`);
 //!   * an int of any width keeps every digit (`arbitrary_precision`);
 //!   * `!!binary` (bytes), `!!set` (a set) and a RECURSIVE alias have no JSON
 //!     form at all and fail the load, naming the node.
@@ -42,7 +42,7 @@ use unsafe_libyaml as unsafe_sys;
 
 const TAG_PREFIX: &str = "tag:yaml.org,2002:";
 
-/// One YAML document back (python `yaml_io.load`): an empty stream is `null`, a
+/// One YAML document back: an empty stream is `null`, a
 /// stream of several documents is an error.
 ///
 /// # Errors
@@ -64,7 +64,7 @@ pub fn load(text: &str) -> Result<Value, String> {
     }
 }
 
-/// Every document of a stream, in order (python `yaml.load_all`). An empty
+/// Every document of a stream, in order. An empty
 /// stream is no documents; an empty document (`---` alone) is `null`.
 ///
 /// # Errors
@@ -239,7 +239,7 @@ unsafe fn problem_text(parser: *const unsafe_sys::yaml_parser_t) -> String {
             .to_string_lossy()
             .into_owned()
     };
-    // PyYAML writes a multi-line `MarkedYAMLError`; this is libyaml's one-line
+    // The error is libyaml's one-line
     // problem plus the same position.
     format!(
         "{problem} at line {}, column {}",
@@ -248,7 +248,7 @@ unsafe fn problem_text(parser: *const unsafe_sys::yaml_parser_t) -> String {
     )
 }
 
-// ── compose (PyYAML's C composer) ───────────────────────────────────
+// ── compose (the composer) ───────────────────────────────────
 
 #[derive(Clone, Debug)]
 enum Node {
@@ -267,7 +267,7 @@ enum Node {
 }
 
 impl Node {
-    /// PyYAML's `node.id`, as its constructor errors name it.
+    /// The node's id, as the constructor errors name it.
     fn id(&self) -> &'static str {
         match self {
             Node::Scalar { .. } => "scalar",
@@ -286,7 +286,7 @@ impl Node {
 struct Composer<'a> {
     parser: Parser<'a>,
     peeked: Option<Ev>,
-    /// Every anchor of the CURRENT document (PyYAML resets them per document).
+    /// Every anchor of the CURRENT document (reset per document).
     anchors: HashMap<String, Node>,
     /// Anchors of collections still being composed: an alias to one of them is
     /// a recursive structure.
@@ -340,7 +340,7 @@ impl<'a> Composer<'a> {
         Ok(node)
     }
 
-    /// PyYAML's composer refuses an anchor already defined in the document.
+    /// The composer refuses an anchor already defined in the document.
     fn claim_anchor(&self, anchor: Option<&String>) -> Result<(), String> {
         match anchor {
             Some(a) if self.anchors.contains_key(a) || self.open.contains(a) => {
@@ -431,10 +431,10 @@ impl<'a> Composer<'a> {
     }
 }
 
-// ── resolve (PyYAML's Resolver, YAML 1.1) ───────────────────────────
+// ── resolve (the Resolver, YAML 1.1) ───────────────────────────
 
 /// `Resolver.resolve` for a scalar: when libyaml marks it implicit, the first
-/// implicit resolver (in `resolver.py`'s registration order) whose pattern
+/// implicit resolver (in registration order) whose pattern
 /// matches names the tag; otherwise it is a string.
 fn resolve_scalar(value: &str, implicit: bool) -> String {
     if implicit {
@@ -447,9 +447,9 @@ fn resolve_scalar(value: &str, implicit: bool) -> String {
     format!("{TAG_PREFIX}str")
 }
 
-/// PyYAML's implicit resolvers, verbatim and in registration order. Python's
-/// `^…$` is `\A…\n?\z` here (python's `$` also matches before a final newline).
-/// The first-character index PyYAML keeps only FILTERS: every pattern can only
+/// The YAML 1.1 implicit resolvers, verbatim and in registration order. Each
+/// `^…$` is `\A…\n?\z` here (`$` also matches before a final newline).
+/// The first-character index only FILTERS: every pattern can only
 /// match a value starting with one of its own registered characters.
 fn implicit_resolvers() -> &'static [(&'static str, Regex)] {
     static R: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
@@ -493,17 +493,17 @@ fn implicit_resolvers() -> &'static [(&'static str, Regex)] {
                 )),
             ),
             ("value", re("=")),
-            // "only for documentation purposes" in PyYAML — a plain scalar cannot
+            // "only for documentation purposes" — a plain scalar cannot
             // start with these, but a `!`-tagged quoted one can.
             ("yaml", re(r"!|&|\*")),
         ]
     })
 }
 
-// ── construct (PyYAML's SafeConstructor) ────────────────────────────
+// ── construct (the safe constructor) ────────────────────────────
 
-/// A constructed python value, before it becomes JSON: the KEY of a mapping
-/// needs python's types (a dict key `True` equals `1`; a date prints as text).
+/// A constructed value, before it becomes JSON: the KEY of a mapping
+/// needs its own types (a dict key `True` equals `1`; a date prints as text).
 #[derive(Clone, Debug)]
 enum Py {
     None,
@@ -615,7 +615,7 @@ fn construct_pairs(node: &Node, kind: &str) -> Result<Py, String> {
     Ok(Py::List(out))
 }
 
-/// `SafeConstructor.construct_mapping`: flatten the merges, then build a python
+/// `SafeConstructor.construct_mapping`: flatten the merges, then build a
 /// dict — an unhashable key refuses, and a key EQUAL to an earlier one keeps the
 /// earlier key with the later value (dict assignment).
 fn construct_mapping(pairs: &[(Node, Node)]) -> Result<Py, String> {
@@ -635,7 +635,7 @@ fn construct_mapping(pairs: &[(Node, Node)]) -> Result<Py, String> {
     Ok(Py::Dict(out.into_iter().map(|(_, k, v)| (k, v)).collect()))
 }
 
-/// PyYAML's `flatten_mapping`: a `<<` key splices its mapping (or its list of
+/// `flatten_mapping`: a `<<` key splices its mapping (or its list of
 /// mappings, the LAST one first) in front of the mapping's own pairs, so an own
 /// key overrides a merged one; a `=` KEY is a plain string key.
 fn flatten_mapping(pairs: &[(Node, Node)]) -> Result<Vec<(Node, Node)>, String> {
@@ -690,7 +690,7 @@ fn flatten_mapping(pairs: &[(Node, Node)]) -> Result<Vec<(Node, Node)>, String> 
     Ok(merge)
 }
 
-/// Which python dict keys are EQUAL: `True == 1 == 1.0`, `0 == -0.0`, a str by
+/// Which dict keys are EQUAL: `True == 1 == 1.0`, `0 == -0.0`, a str by
 /// its text, aware datetimes by their instant. `None` = unhashable (a list or a
 /// dict as a key).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -730,7 +730,7 @@ fn key_class(key: &Py) -> Option<KeyClass> {
     })
 }
 
-/// `str(key)` — how python prints a dict key that JSON must hold as text.
+/// `str(key)` — how a dict key that JSON must hold is written as text.
 fn py_key_text(key: &Py) -> String {
     match key {
         Py::None => "None".to_string(),
@@ -766,7 +766,7 @@ fn to_json(v: Py) -> Result<Value, String> {
 
 // ── the scalar constructors ─────────────────────────────────────────
 
-/// A python int (unbounded): sign + base-10⁹ little-endian limbs.
+/// An int (unbounded): sign + base-10⁹ little-endian limbs.
 #[derive(Clone, Debug, Default)]
 struct BigInt {
     neg: bool,
@@ -868,7 +868,7 @@ impl BigInt {
     }
 }
 
-/// python `int(s, base)` for the bases PyYAML uses: surrounding whitespace
+/// Parses an int in the bases YAML uses: surrounding whitespace
 /// stripped, an optional sign, the base's own prefix allowed (`int('0o17', 8)`
 /// is 15), then at least one digit of that base.
 fn int_radix(s: &str, base: u32) -> Result<BigInt, String> {
@@ -919,7 +919,7 @@ fn yaml_int(raw: &str) -> Result<BigInt, String> {
     } else if v.starts_with('0') {
         int_radix(&v, 8)?
     } else if v.contains(':') {
-        // python accumulates the parts reversed with a growing base; on exact
+        // The parts are accumulated reversed with a growing base; on exact
         // ints that is Horner's rule over the parts in order.
         let mut total = BigInt::default();
         for part in v.split(':') {
@@ -938,7 +938,7 @@ fn yaml_int(raw: &str) -> Result<BigInt, String> {
     Ok(n)
 }
 
-/// python `float(s)`: surrounding whitespace stripped; `inf`/`infinity`/`nan`
+/// Parses a float: surrounding whitespace stripped; `inf`/`infinity`/`nan`
 /// in any case, with a sign.
 fn float_text(s: &str) -> Result<f64, String> {
     py_strip(s)
@@ -947,7 +947,7 @@ fn float_text(s: &str) -> Result<f64, String> {
 }
 
 /// `construct_yaml_float`: `_` dropped and lowercased, a sign, then `.inf`,
-/// `.nan`, sexagesimal (python's own reversed accumulation, so the float
+/// `.nan`, sexagesimal (a reversed accumulation, so the float
 /// rounding is the same), or `float()`.
 fn yaml_float(raw: &str) -> Result<f64, String> {
     let v = raw.replace('_', "").to_lowercase();
@@ -978,7 +978,7 @@ fn yaml_float(raw: &str) -> Result<f64, String> {
     Ok(sign * float_text(v)?)
 }
 
-/// PyYAML's constructor `timestamp_regexp` (looser than the resolver's: a
+/// The constructor's `timestamp_regexp` (looser than the resolver's: a
 /// one-digit month/day is accepted without a time).
 fn timestamp_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -1019,8 +1019,8 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `construct_yaml_timestamp`, then python's `str()` of the `date` or
-/// `datetime` it builds — with python's own range checks, in its order (the
+/// `construct_yaml_timestamp`, then the text of the `date` or
+/// `datetime` it builds — with its own range checks, in their order (the
 /// tzinfo is built before the datetime).
 fn timestamp(value: &str) -> Result<Py, String> {
     let caps = timestamp_re()

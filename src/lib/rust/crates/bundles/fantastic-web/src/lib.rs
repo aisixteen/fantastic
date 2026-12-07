@@ -1,11 +1,11 @@
-//! HTTP host bundle — the rust port of python's `web` (`PB/web/host/src/web/`).
+//! HTTP host bundle — the `web` agent.
 //!
 //! A `web` agent owns a `port` field on its record (REQUIRED — no default). On
 //! `boot` it builds the route table, mounts every child surface through the
 //! duck-typed `get_routes` verb, and only then starts listening, so the port
 //! never serves a request before its full route table is in place.
 //!
-//! The baked routes are RENDERING ONLY, and they are exactly python's two:
+//! The baked routes are RENDERING ONLY, and they are exactly two:
 //!
 //! | route                           | what                                   |
 //! |---------------------------------|----------------------------------------|
@@ -70,7 +70,7 @@ pub use origin::DEFAULT_HOST;
 /// The address the listener binds: the record's `bind` when it names one (the
 /// container's `0.0.0.0`), else its `host`, else loopback. The Host/Origin guard
 /// judges by `host` alone (`origin.rs`), so a wildcard `bind` leaves the guard's
-/// identity where it was. Python `tools.py` agrees.
+/// identity where it was.
 pub fn listen_host(rec: &Map<String, Value>) -> String {
     match rec.get("bind").and_then(Value::as_str) {
         Some(bind) => bind.to_string(),
@@ -78,7 +78,7 @@ pub fn listen_host(rec: &Map<String, Value>) -> String {
     }
 }
 
-/// Bundled favicon — python's `web/favicon.png`, byte for byte.
+/// Bundled favicon, byte for byte.
 pub const FAVICON_PNG: &[u8] = include_bytes!("favicon.png");
 
 /// Live web servers, keyed by web-agent id.
@@ -87,15 +87,14 @@ pub(crate) static SERVERS: once_cell_lock::OnceLockMap = once_cell_lock::OnceLoc
 /// Per-agent live server bookkeeping. Tracked outside `Agent` so the
 /// substrate's plain record stays disk-shape only.
 pub(crate) struct ServerHandle {
-    /// The serve loop's task handle; `None` until `_start_serving`'s twin runs.
+    /// The serve loop's task handle; `None` until the serve loop is started.
     pub task: Option<JoinHandle<()>>,
     /// The live ordered route table; mount/unmount swap entries in place.
     pub table: Arc<AsyncRwLock<RouteTable>>,
-    /// The port the record asked for (python reports `handle.port`, the
-    /// CONFIGURED port, never the bound one).
+    /// The port the record asked for (the CONFIGURED port is reported, never the
+    /// bound one).
     pub port: u16,
-    /// The bind address, read off the record when the handle is built (python
-    /// `_spawn` puts it in uvicorn's config) — what the listener binds and what
+    /// The bind address, read off the record when the handle is built: what the listener binds and what
     /// the boot announcement names.
     pub host: String,
 }
@@ -232,7 +231,7 @@ impl Handler for WebBundle {
 
 // ─── verbs ──────────────────────────────────────────────────────────
 
-/// python `_reflect` — identity + port + running flag + the live surfaces, the
+/// Identity + port + running flag + the live surfaces, the
 /// browser-facing route CONTRACT and the computed `browser_reachable` property.
 async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let port = read_port(agent_id, kernel);
@@ -327,7 +326,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 /// the agent's `request_served` event (`ctx.agent.on`).
 const REQUEST_RENDERER: &str = include_str!("request_renderer.js");
 
-/// python `_browser_reachable` — which agents a browser could actually fetch
+/// Which agents a browser could actually fetch
 /// through this host, RIGHT NOW. Asks the REAL gate (the kernel's own check of
 /// `read_stream` for the reader the file proxy sends as) rather than re-deriving
 /// it: a reimplementation here would be a second truth that silently drifts, which
@@ -370,12 +369,12 @@ fn browser_reachable(web_id: &AgentId, kernel: &Kernel) -> Vec<String> {
     out
 }
 
-/// python `_boot` — build the host on `rec.port`, mount every child's surface,
+/// Build the host on `rec.port`, mount every child's surface,
 /// THEN start serving, then announce the URL to `cli`.
 async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
     let already = SERVERS.lock().contains_key(agent_id);
     if !already {
-        // python `_spawn`: a falsy `port` RAISES — no default, no fallback.
+        // A falsy `port` RAISES — no default, no fallback.
         let Some(port) = read_port(agent_id, kernel) else {
             return Err(format!(
                 "RuntimeError: webapp {agent_id}: rec.port is required (no default). \
@@ -502,9 +501,9 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
     })
 }
 
-/// python `_start_serving` — schedule the serve loop for an already-built,
+/// Schedule the serve loop for an already-built,
 /// already-route-mounted handle. Idempotent. A bind failure is LOGGED, never
-/// raised: uvicorn's `sys.exit(1)` out of the serve task would otherwise take
+/// raised: an exit out of the serve task would otherwise take
 /// the whole kernel down with one bad webapp.
 async fn start_serving(
     agent_id: &AgentId,
@@ -523,11 +522,7 @@ async fn start_serving(
     let listener = match tokio::net::TcpListener::bind((host, port)).await {
         Ok(l) => l,
         Err(e) => {
-            // python `logger.error("webapp %s :%d serve failed: %s", …)`
-            // (`web/tools.py:158`), through `logging.lastResort` → bare stderr.
-            // python's OTHER spelling here (uvicorn raising SystemExit on a bind
-            // clash → `serve exited (code=…) — port likely in use`) is a uvicorn
-            // artefact, not reproduced.
+            // A bind failure goes to bare stderr.
             eprintln!("webapp {agent_id} :{port} serve failed: {e}");
             SERVERS.lock().remove(agent_id);
             return;
@@ -541,8 +536,7 @@ async fn start_serving(
     let failed_id = agent_id.clone();
     let task = fantastic_kernel::spawn_inherit(async move {
         if let Err(e) = serve.await {
-            // Same python line — `_safe_serve`'s `except Exception` wraps the
-            // whole `server.serve()`, not just the bind.
+            // Same line: a failure anywhere in `serve.await` is reported, not just the bind.
             eprintln!("webapp {failed_id} :{port} serve failed: {e}");
         }
     });
@@ -551,7 +545,7 @@ async fn start_serving(
     }
 }
 
-/// python `_stop_uvicorn` + `_stop` — `{stopped:bool}`.
+/// Stop the server — `{stopped:bool}`.
 async fn stop_reply(agent_id: &AgentId) -> Value {
     let removed = SERVERS.lock().remove(agent_id);
     match removed {
@@ -565,7 +559,7 @@ async fn stop_reply(agent_id: &AgentId) -> Value {
     }
 }
 
-/// python `_fetch_file` — one `read_stream` chunk of `path` on `agent_id`, sent
+/// One `read_stream` chunk of `path` on `agent_id`, sent
 /// from this host's own dispatch, so the read is THE HOST's:
 /// `web`'s own lines judge it. The reply comes back whole, its raw
 /// chunk at its slot. ASYNC (#795): the host's call defers its settle and the read
@@ -610,7 +604,7 @@ fn as_own_reply(out: fantastic_kernel::Outcome) -> fantastic_kernel::Outcome {
     fantastic_kernel::Outcome::new(out.pid, status, out.result).with_body(out.body)
 }
 
-/// python `_mount` — pull `get_routes` from the named child and (re)mount it. The
+/// Pull `get_routes` from the named child and (re)mount it. The
 /// `get_routes` is a call (#795): the verb defers, and its settle mounts the child.
 async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -> Value {
     let child = AgentId::from(child_id);
@@ -635,7 +629,7 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
     Value::Null
 }
 
-/// python `_unmount` — remove every route belonging to the named child.
+/// Remove every route belonging to the named child.
 async fn unmount_reply(agent_id: &AgentId, child_id: &str) -> Value {
     let child = AgentId::from(child_id);
     let Some(table) = SERVERS.lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
@@ -645,7 +639,7 @@ async fn unmount_reply(agent_id: &AgentId, child_id: &str) -> Value {
     json!({"unmounted": child.0})
 }
 
-/// python `_mount_surface` — ask one child for its routes and mount them. A
+/// Ask one child for its routes and mount them. A
 /// child that does not answer with a route list mounts nothing. The ask is a call
 /// (#795): `then` gets the mount's result once it settled.
 async fn mount_surface<F, Fut>(
@@ -686,7 +680,7 @@ fn read_port(agent_id: &AgentId, kernel: &Kernel) -> Option<u16> {
     meta.get("port")?.as_u64().and_then(|n| u16::try_from(n).ok())
 }
 
-/// The agent's record meta (python `kernel.get(id) or {}`).
+/// The agent's record meta.
 pub(crate) fn read_rec(agent_id: &AgentId, kernel: &Kernel) -> Map<String, Value> {
     kernel.resolve_target(agent_id.as_str())
         .map(|e| e.record().meta.clone())
@@ -747,7 +741,7 @@ impl tower::Service<Request<Body>> for DynamicRouter {
         Box::pin(async move {
             inherited
                 .scope(async move {
-                    // python `_OriginGuard`: in front of EVERY route, the record read per request.
+                    // The origin guard: in front of EVERY route, the record read per request.
                     let rec = read_rec(&state.web_agent_id, &state.kernel);
                     if let Some(refused) = origin::guard(state.web_agent_id.as_str(), &rec, &req) {
                         return Ok(refused);

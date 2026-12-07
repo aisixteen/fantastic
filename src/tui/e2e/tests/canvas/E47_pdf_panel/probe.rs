@@ -15,7 +15,7 @@ pub const PROBE: Probe = Probe { id: "pdf_panel", endpoints: &[], roster: &[], r
 
 const PDF: &str = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
 
-/// A Python list of strings as printed: `['a', 'b']`.
+/// A list of strings printed as `['a', 'b']`.
 fn py_list(v: &[String]) -> String {
     format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", "))
 }

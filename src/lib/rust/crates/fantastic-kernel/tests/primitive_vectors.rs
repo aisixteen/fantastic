@@ -1,5 +1,5 @@
-//! PINS — the primitive python-format helpers of `fantastic-bundle`'s `text.rs` /
-//! `str.isspace`), every expected value CPython 3.11's (`str.strip`, `str.isspace`).
+//! PINS — the primitive text-format helpers of `fantastic-bundle`'s `text.rs` /
+//! `str.isspace`), every expected value exact (`str.strip`, `str.isspace`).
 
 /// `str.isspace()` is True, so `strip()` takes it.
 const PY_SPACE: [char; 15] = [
@@ -11,7 +11,7 @@ const PY_SPACE: [char; 15] = [
 const PY_NOT_SPACE: [char; 4] = ['\u{180e}', '\u{200b}', '\u{feff}', '\u{1}'];
 
 #[test]
-fn py_strip_takes_exactly_cpythons_whitespace() {
+fn py_strip_takes_exactly_the_whitespace_set() {
     for c in PY_SPACE {
         let s = format!("{c}{c}x y{c}");
         assert_eq!(
@@ -43,7 +43,7 @@ fn lower_hex(s: &str) -> bool {
         .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
-/// python `uuid.uuid4().hex` — 32 lowercase hex, version nibble `4`, RFC-4122
+/// A uuid4 in hex — 32 lowercase hex, version nibble `4`, RFC-4122
 /// variant (`8`/`9`/`a`/`b`) — and different every time.
 #[test]
 fn the_kernel_guid_is_a_uuid4_hex() {
@@ -72,7 +72,7 @@ fn the_kernel_guid_is_a_uuid4_hex() {
     assert_eq!(varied, 31, "no nibble is stuck: {:?}", &ids[..4]);
 }
 
-/// python `f"{bundle}_{secrets.token_hex(3)}"` — 6 lowercase hex, random.
+/// An agent id: the bundle name, `_`, 6 lowercase hex, random.
 #[test]
 fn a_minted_agent_id_is_bundle_and_token_hex_3() {
     let ids: Vec<String> = (0..256)

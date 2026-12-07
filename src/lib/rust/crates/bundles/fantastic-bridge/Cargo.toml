@@ -17,7 +17,7 @@ serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `uuid.uuid4()`.
+# `getentropy` — the OS CSPRNG behind random ids.
 libc = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }

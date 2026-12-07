@@ -1,11 +1,11 @@
 //! `children_dir` BECOMES A DIRECTORY (`<agent>/<children_dir>/<child>`).
 //!
-//! Python (canonical) holds it to the agent-id rule at the write
-//! (`create_agent` / `update_agent`, `guard_agent_id(..., arg="children_dir")`),
-//! and its cold `read_tree` walks only through the `fs` clamp, so an escaping
+//! It is held to the agent-id rule at the write
+//! (`create_agent` / `update_agent`, arg `children_dir`),
+//! and the cold tree read walks only through the `fs` clamp, so an escaping
 //! `children_dir` or an entry linked outside `.fantastic` refuses the boot
-//! (`fs: path '<rel>' escapes root`). The rust walk joined the value raw and
-//! followed symlinks, hydrating records from another directory.
+//! (`fs: path '<rel>' escapes root`). A raw join that followed
+//! symlinks would hydrate records from another directory.
 
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::test_support::symlink;

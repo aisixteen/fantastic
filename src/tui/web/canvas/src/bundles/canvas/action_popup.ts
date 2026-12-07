@@ -71,7 +71,7 @@ export function withCoding(p: Presets | null, coding: Presets["coding"]): Preset
   return coding === undefined ? p : { ...(p ?? {}), coding };
 }
 
-/** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
+/** The exec leg's `allowed` entry for EXACTLY `argv` (shell-quoted, space-joined, regex-
  *  escaped) — `kern/terminal.rs` `line_record`. */
 export function exactLine(argv: string[]): string {
   const quote = (a: string): string => (a !== "" && /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`);

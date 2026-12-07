@@ -1,6 +1,6 @@
 //! kernel/kernel_bridges — two kernels wired kernel-to-kernel. NO MODEL.
 //!
-//! The PACKAGED host of `RUNTIME` and a PEER (the same runtime: the Python runtime is
+//! The PACKAGED host of `RUNTIME` and a PEER (the same runtime: the former runtime is
 //! gone, #779), each spawned and driven over `web_rest`. Each kernel holds a
 //! `ws_bridge` (`br`) dialing the OTHER kernel's `web_ws` leg
 //! (`ws://127.0.0.1:<port>/ws/ws`) and a `file_bridge` (`fb`, root `data/`). So both

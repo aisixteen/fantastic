@@ -1,7 +1,7 @@
 // Unicode 14.0.0 character classes, generated once from `unicodedata`; these
 // tables are the source now.
 
-/// Inclusive code point ranges where CPython `str.isprintable()` is False.
+/// Inclusive code point ranges that are not printable.
 pub(crate) const NON_PRINTABLE: &[(u32, u32)] = &[
     (0x0000, 0x001F),
     (0x007F, 0x00A0),
@@ -706,15 +706,15 @@ pub(crate) const NON_PRINTABLE: &[(u32, u32)] = &[
     (0xE01F0, 0x10FFFF),
 ];
 
-/// Code points where CPython `str.isspace()` is True.
+/// Code points that are whitespace.
 pub(crate) const SPACE: &[u32] = &[
     0x0009, 0x000A, 0x000B, 0x000C, 0x000D, 0x001C, 0x001D, 0x001E, 0x001F, 0x0020, 0x0085, 0x00A0,
     0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
     0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
 ];
 
-/// Inclusive code point ranges where CPython `str.isalnum()` is True — the
-/// character class python's `re` module calls `\\w` (plus `_`, handled in code).
+/// Inclusive code point ranges of alphanumeric characters — the
+/// character class `\\w` (plus `_`, handled in code).
 pub(crate) const ALNUM: &[(u32, u32)] = &[
     (0x0030, 0x0039),
     (0x0041, 0x005A),

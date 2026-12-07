@@ -49,15 +49,15 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use super::Private;
 
-/// python's order of two `WindowsPath`s: their LOWERCASED text, part by part
-/// (`PurePath._parts_normcase` — Windows paths compare case-insensitively).
+/// The order of two Windows paths: their LOWERCASED text, part by part
+/// (Windows paths compare case-insensitively).
 pub(crate) fn path_order(a: &Path, b: &Path) -> Ordering {
     let a = a.to_string_lossy().to_lowercase();
     let b = b.to_string_lossy().to_lowercase();
     a.split('\\').cmp(b.split('\\'))
 }
 
-/// python `os.unlink` (CPython's `Py_DeleteFileW`): a directory symlink or
+/// Unlink: a directory symlink or
 /// junction is removed as the directory entry it is (`RemoveDirectoryW`, which
 /// leaves its target alone), everything else with `DeleteFileW`.
 pub(crate) fn unlink(path: &Path) -> io::Result<()> {

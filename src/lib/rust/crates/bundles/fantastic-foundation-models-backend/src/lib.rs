@@ -4,7 +4,6 @@
 //! The FoundationModels calls live in ONE implementation, the swift
 //! `FantasticFMCore` in this crate's `swift/` package; this crate links it as a
 //! static library through `FantasticFMBridge`'s C ABI (`build.rs`, [`system`]).
-//! Python has none (Apple-only native).
 //!
 //! A thin shell over `fantastic-ai-core`, like every backend: this crate supplies
 //! the [`Provider`] (messages -> one FMCore request, raw text out) and the

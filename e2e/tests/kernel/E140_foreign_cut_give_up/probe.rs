@@ -60,7 +60,7 @@ fn stop_reason() -> String {
     format!("{ATTEMPTS} attempts in a row wrote malformed calls or no call, so the harness stopped the pass.")
 }
 
-/// A value as Python's `str()` shows it.
+/// A value as text: a string as is, null as `None`, anything else as its JSON.
 fn pys(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),

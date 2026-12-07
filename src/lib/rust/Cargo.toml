@@ -58,9 +58,9 @@ serde = { version = "1", features = ["derive"] }
 # validates and renders from (issue #642).
 schemars = { version = "0.8", features = ["preserve_order"] }
 # `preserve_order` so `serde_json::Map` round-trips JSON object key
-# order — matches Python's `dict` insertion-order semantics. Without
+# order, in insertion order. Without
 # it, agent.yaml fields shuffle to alphabetical (BTreeMap), making
-# cross-runtime byte-for-byte parity flaky.
+# the bytes on disk flaky.
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 
 # Concurrent combinators. The kernel needs `join_all` for the batch send: a
@@ -85,7 +85,7 @@ tokio-tungstenite = "0.24"
 # none of it) and the tokio adapter around the upgraded IO.
 hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
-# permessage-deflate (RFC 7692), which python's websockets negotiates on every
+# permessage-deflate (RFC 7692), which peers negotiate on every
 # WS leg. zlib-rs (pure rust) because the negotiated LZ77 window
 # (`*_max_window_bits`) needs zlib's `windowBits`, which flate2's default
 # miniz backend cannot set.

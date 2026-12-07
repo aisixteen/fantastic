@@ -3,7 +3,7 @@
 //! interactive front-end (no REPL, no renderer, no PTY) — the `fantastic` shell
 //! (`src/tui/`) owns all of that and embeds the kernel as a library.
 //!
-//! Modes, matched in python's order (`P/kernel/modes/dispatch.py:19-41`):
+//! Modes, matched in this order:
 //!
 //! 1. `help` / `-h` / `--help` as the FIRST word (later words ignored) —
 //!    print the `cli` bundle's `help.md`, exit 0.
@@ -11,16 +11,16 @@
 //!    root (or a specific id). No lock acquired; works while a daemon owns
 //!    the dir.
 //! 3. `fantastic_kernel <agent_id> <verb> [k=v ...]` — one-shot RPC.
-//!    Acquires the lock; refuses with python's `[call] …` line if a daemon
+//!    Acquires the lock; refuses with a `[call] …` line if a daemon
 //!    already holds it.
-//! 4. exactly ONE remaining word — python's 4-line usage on stderr, exit 2.
+//! 4. exactly ONE remaining word — the 4-line usage on stderr, exit 2.
 //! 5. `fantastic_kernel` (no args) — daemon mode. Bootstrap the state folder,
 //!    dispatch `boot` on every loaded agent, then block until
 //!    SIGINT/SIGTERM, then `shutdown` gracefully — when the root record says
 //!    `daemon: true`. Otherwise it boots nothing and exits 0.
 //!
 //! Every mode autoloads `.env` first and honours `--ledger-cap` /
-//! `FANTASTIC_LEDGER_CAP`, as python's `main_dispatch` does.
+//! `FANTASTIC_LEDGER_CAP`.
 
 use fantastic_bundle::{is_space, py_json_dumps, py_splitlines, py_strip};
 use fantastic_kernel::bootstrap::{self, BootedKernel, BootstrapOptions, DEFAULT_ROOT_ID};
@@ -85,11 +85,11 @@ fn register_default_bundles() -> BundleRegistry {
         fantastic_mail::MailBundle::default(),
     );
     // TEST-ONLY. The shared e2e scenarios declare stateful fixture roles
-    // (`dispenser`, `flaky_plant`, `purchase_desk`) that python and js register
+    // (`dispenser`, `flaky_plant`, `purchase_desk`) that other runtimes register
     // in process. A compiled kernel can only run what is compiled in, and the
     // e2e driver reaches this binary over REST, so without these three the
     // scenarios naming them are SKIPPED. Behind a feature: a default build has
-    // none of it. UNLISTED: python registers these from `e2e/probes` with
+    // none of it. UNLISTED: they are registered with
     // `register_unlisted` (no `fantastic.bundles` entry point), so they dispatch
     // but never appear in the `bundles` catalog.
     #[cfg(feature = "scenario-probes")]
@@ -194,10 +194,10 @@ fn register_default_bundles() -> BundleRegistry {
 #[tokio::main]
 async fn main() -> ExitCode {
     // NO tracing subscriber. It wrote ANSI WARN lines to STDOUT ahead of
-    // a one-shot's reply, so stdout stopped parsing as JSON; python configures no
-    // logger at all and prints its diagnostics as plain, explicit lines.
+    // a one-shot's reply, so stdout stopped parsing as JSON; diagnostics are
+    // plain, explicit lines.
 
-    // `.env` autoload is the FIRST step of every mode (`P/main.py:89-91`).
+    // `.env` autoload is the FIRST step of every mode.
     let loaded = load_dotenv(Path::new(".env"));
     if loaded > 0 {
         eprintln!("[kernel] loaded {loaded} var(s) from .env");
@@ -205,8 +205,8 @@ async fn main() -> ExitCode {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--ledger-cap` is stripped from argv wherever it sits, then the
-    // environment. A value python's `int()` rejects kills the process (python
-    // raises the ValueError straight out of `main_dispatch`).
+    // environment. A value that is not an integer kills the process
+    // (the error is raised straight out of the dispatch).
     let (args, cap) = match ledger_cap_from(args) {
         Ok(pair) => pair,
         Err(e) => {
@@ -217,8 +217,7 @@ async fn main() -> ExitCode {
     match dispatch(args, cap).await {
         Ok(code) => code,
         Err(e) => {
-            // python `main_dispatch`: `except RuntimeError as e: print(f"[kernel]
-            // {e}", file=sys.stderr); sys.exit(1)` — a lock conflict (its
+            // The error prints as `[kernel] {e}` on stderr and exits 1 — a lock conflict (its
             // 3-line text on `KernelError::LockHeld`'s Display) and a failed
             // `kernel_start` alike.
             eprintln!("[kernel] {e}");
@@ -231,8 +230,7 @@ async fn main() -> ExitCode {
 /// — the daemon's own flock, taken by the bootstrap. A live holder is `Ok(None)`
 /// after `refusal(pid)` (the pid its file names) went to stderr, and the caller
 /// exits with status 1. There is no pid pre-check: a lock file naming a pid that
-/// is alive but holds no flock (a reused pid) is stale, and taken over. Python
-/// `modes/dispatch.py:_lock_or_exit`.
+/// is alive but holds no flock (a reused pid) is stale, and taken over.
 fn one_shot_bootstrap(
     state_dir: &Path,
     work_dir: &Path,
@@ -251,8 +249,7 @@ fn one_shot_bootstrap(
     }
 }
 
-/// python's four-line usage for a single positional with no verb
-/// (`P/kernel/modes/dispatch.py:35-40`), byte for byte. Printed to stderr; the
+/// The four-line usage for a single positional with no verb, byte for byte. Printed to stderr; the
 /// process then exits 2.
 const USAGE: &str = concat!(
     "usage: fantastic <id> <verb> [k=v ...]\n",
@@ -261,7 +258,7 @@ const USAGE: &str = concat!(
     "                                               daemon if the root says daemon: true)",
 );
 
-/// python `_load_dotenv` (`P/kernel/_env.py:9-45`): `KEY=value` lines from `.env`
+/// `KEY=value` lines from `.env`
 /// in the cwd into the environment. Blank and `#` lines skipped, a leading
 /// `export ` tolerated, matching surrounding quotes stripped, NO expansion — and
 /// an entry already in the environment always wins (the shell beats the file).
@@ -308,11 +305,11 @@ fn load_dotenv(path: &Path) -> usize {
     count
 }
 
-/// python `_ledger_cap_from` (`P/main.py:66-85`). `--ledger-cap <v>` is removed
+/// `--ledger-cap <v>` is removed
 /// from argv wherever it sits — but ONLY when a value follows, so a trailing bare
 /// flag stays an ordinary word. With no flag the value comes from
 /// `FANTASTIC_LEDGER_CAP`. `inf` means unbounded; anything else must parse as
-/// python's `int()`.
+/// an integer.
 ///
 /// `Ok((argv, None))` = the cap was never set (leave the ledger's own default);
 /// `Ok((argv, Some(cap)))` = set it, where `cap` is `None` for unbounded.
@@ -346,9 +343,8 @@ fn ledger_cap_from(argv: Vec<String>) -> Result<(Vec<String>, Option<Option<usiz
     }
 }
 
-/// Apply the parsed `--ledger-cap` to a freshly bootstrapped kernel. python does
-/// this once, on the single kernel `main_dispatch` builds; every rust mode
-/// bootstraps its own, so every mode applies it.
+/// Apply the parsed `--ledger-cap` to a freshly bootstrapped kernel. Every mode
+/// bootstraps its own kernel, so every mode applies it.
 fn apply_ledger_cap(booted: &BootedKernel, cap: Option<Option<usize>>) {
     if let Some(cap) = cap {
         booted.kernel.set_ledger_cap(cap);
@@ -363,7 +359,7 @@ async fn dispatch(
     let state_dir = bootstrap::state_dir_for(None, Some(&work_dir))?;
 
     // Mode 1: `help` / `-h` / `--help` as the FIRST word — later words are
-    // IGNORED (`P/kernel/modes/dispatch.py:19-21`). The bootstrap here takes no
+    // IGNORED. The bootstrap here takes no
     // lock, so it writes nothing and works under a running daemon.
     if matches!(
         args.first().map(String::as_str),
@@ -384,7 +380,7 @@ async fn dispatch(
         .await;
         println!("{}", py_json_dumps(&reply, true, Some(2)));
         // Every non-daemon mode ends with an idempotent kernel
-        // shutdown (python's atexit → `Kernel.shutdown`), even here where no
+        // shutdown, even here where no
         // lock was ever taken.
         stop_kernel(&booted.kernel).await;
         return Ok(ExitCode::SUCCESS);
@@ -393,7 +389,7 @@ async fn dispatch(
     // Mode 2: `reflect [<id>] [k=v ...]`. The first token after `reflect`
     // is the target unless it's a `k=v` pair (then target defaults to the
     // root); remaining `k=v` compose the reflect payload — `tree=ids`,
-    // `bundles=all`, etc. (mirrors the Python CLI).
+    // `bundles=all`, etc.
     if args.first().map(String::as_str) == Some("reflect") {
         let opts = BootstrapOptions::one_shot(&state_dir, &work_dir);
         let booted = bootstrap::bootstrap(register_default_bundles(), opts)?;
@@ -412,8 +408,8 @@ async fn dispatch(
             Item::new(AgentId::from(target.as_str()), Value::Object(payload)),
         )
         .await;
-        // Python `json.dumps(reply, indent=2, default=str)`: ensure_ascii
-        // and python's float repr, not serde's pretty printer.
+        // The reply prints through `py_json_dumps`: indented JSON with ASCII
+        // escapes and its own float spelling, not serde's pretty printer.
         println!("{}", py_json_dumps(&reply, true, Some(2)));
         // Every non-daemon mode ends with an idempotent kernel shutdown.
         stop_kernel(&booted.kernel).await;
@@ -421,7 +417,7 @@ async fn dispatch(
     }
 
     // Mode 2.5: `init <loader_bundle> <manifest>` — seed a
-    // declarative loader. python `kernel/modes/dispatch.py:90-149`.
+    // declarative loader.
     if args.first().map(String::as_str) == Some("init") {
         let rest = &args[1..];
         if rest.len() < 2 {
@@ -464,7 +460,7 @@ async fn dispatch(
                 root_id.clone(),
                 json!({
                     "type": "create_agent",
-                    // python `"parent_id": kernel.root.id` — the ROOT'S OWN
+                    // The ROOT'S OWN
                     // id, not the reserved `kernel` address.
                     "parent_id": root_id.as_str(),
                     "handler_module": format!("{loader_name}.tools"),
@@ -485,12 +481,12 @@ async fn dispatch(
     }
 
     // Mode 3: `<id> <verb> [k=v ...]`. `boot` is an agent id like any other
-    // — python routes `boot x` here, it never means "daemon".
+    // — `boot x` is routed here, it never means "daemon".
     if args.len() >= 2 {
         let id = args[0].clone();
         let verb = args[1].clone();
         // THE DAEMON'S OWN LOCK, the flock the bootstrap takes; a live
-        // holder refuses with python's `[call]` line, not the kernel's LockHeld
+        // holder refuses with the `[call]` line, not the kernel's LockHeld
         // text (see [`one_shot_bootstrap`]).
         let Some(booted) = one_shot_bootstrap(&state_dir, &work_dir, |pid| {
             format!(
@@ -510,8 +506,7 @@ async fn dispatch(
         };
         // BOOT THE ROOT LOADER so this call's mutations (create/update/delete)
         // subscribe and persist. The debounce never ticks before we exit, so
-        // the writer is drained synchronously after the call — python's `call`
-        // mode does exactly this (`modes/dispatch.py`).
+        // the writer is drained synchronously after the call.
         boot_root(&booted.kernel).await;
         let reply = one_call(
             &booted.kernel,
@@ -520,36 +515,34 @@ async fn dispatch(
         .await;
         println!("{}", py_json_dumps(&reply, true, Some(2)));
         booted.kernel.flush_records().await;
-        // The lock release, THEN the kernel shutdown — python's own
-        // order: the `with FantasticLock()` block's `__exit__` releases the
-        // lock synchronously inside `call()`/`init()`, and `Kernel.shutdown()`
-        // runs LAST, from the process's atexit handler.
+        // The lock release, THEN the kernel shutdown: the lock is
+        // released synchronously inside the call, and the kernel shutdown
+        // runs LAST, at process exit.
         bootstrap::shutdown(&state_dir)?;
         stop_kernel(&booted.kernel).await;
         return Ok(ExitCode::SUCCESS);
     }
 
-    // Mode 4: exactly ONE remaining word that is not a subcommand — python's
-    // usage on stderr, exit 2 (`P/kernel/modes/dispatch.py:34-41`). The workdir
+    // Mode 4: exactly ONE remaining word that is not a subcommand — the
+    // usage on stderr, exit 2. The workdir
     // is seeded first, as it is for every other mode.
     if !args.is_empty() {
         let opts = BootstrapOptions::one_shot(&state_dir, &work_dir);
         let booted = bootstrap::bootstrap(register_default_bundles(), opts)?;
         apply_ledger_cap(&booted, cap);
         eprintln!("{USAGE}");
-        // Python's `sys.exit(2)` still runs the atexit shutdown chain.
+        // The exit 2 still runs the shutdown chain.
         stop_kernel(&booted.kernel).await;
         return Ok(ExitCode::from(2));
     }
 
-    // Mode 5: daemon. python `_default` (`kernel/modes/longrun.py:18-129`).
+    // Mode 5: daemon.
     //
     // NO LOCK YET — hydration only, so the "nothing to serve" decision below
-    // can be made the way python makes it: BEFORE the lock and before any
-    // boot. Python's tty REPL is NOT ported: this binary
+    // can be made BEFORE the lock and before any
+    // boot. There is no tty REPL: this binary
     // stays headless on a tty, exactly as its own doc comment declares —
-    // the `has_repl` half of python's composition decision has no rust
-    // counterpart here, only the web-daemon half.
+    // only the web-daemon half of the decision exists.
     let opts = BootstrapOptions::one_shot(&state_dir, &work_dir);
     let booted = bootstrap::bootstrap(register_default_bundles(), opts)?;
     apply_ledger_cap(&booted, cap);
@@ -565,18 +558,17 @@ async fn dispatch(
         return Ok(ExitCode::SUCCESS);
     }
 
-    // LOCK-FIRST, before booting — python: "so port binds don't happen on
-    // conflict." `?` surfaces `KernelError::LockHeld` through main()'s
+    // LOCK-FIRST, before booting, so port binds don't happen on
+    // conflict. `?` surfaces `KernelError::LockHeld` through main()'s
     // `[kernel] {e}` printer.
     lock::acquire(&state_dir)?;
     // A fresh root's record lands only now, under the lock.
     let mut booted = booted;
     booted.write_seed()?;
 
-    // THE START SEQUENCE — the root's memory store first, then everyone (python
-    // `kernel.start(boot_all=True)`). A root with no `memory_store_id` does not
+    // THE START SEQUENCE — the root's memory store first, then everyone. A root with no `memory_store_id` does not
     // start: fail loud, exit non-zero — the lock released and the agents torn
-    // down on the way out, as python's `with FantasticLock()` + atexit do.
+    // down on the way out.
     let started = kernel.start(true).await;
     if let Some(mut msg) = fantastic_kernel::refusal::error_text(&started) {
         if let Some(hint) = started
@@ -594,7 +586,7 @@ async fn dispatch(
     // The stop handlers go in BEFORE `[kernel] up`: whoever reads that line may
     // signal at once, and a SIGTERM that landed before the handler existed took
     // the default action — the process died with no teardown and the lock held
-    // (`daemon_output_lines_match_python` flaked on exactly that window).
+    // (the daemon output test flaked on exactly that window).
     let mut stop = match sys::StopSignals::install() {
         Ok(s) => s,
         Err(e) => {
@@ -604,8 +596,8 @@ async fn dispatch(
         }
     };
 
-    // Python `print("[kernel] up", flush=True)`. The tty half
-    // (`cli` intro/booted verbs) has no rust counterpart (above).
+    // The `[kernel] up` line, flushed. The tty half
+    // (`cli` intro/booted verbs) does not exist (above).
     println!("[kernel] up");
     let _ = std::io::Write::flush(&mut std::io::stdout());
 
@@ -618,21 +610,21 @@ async fn dispatch(
         // handler returned) before we got here. This extra short grace is
         // belt-and-suspenders before we drain the listeners below.
         // Backend-agnostic stop: this exit stops the container (PID 1) or
-        // kills the bare process, identically. python's `kernel_stop`
-        // verb sets the SAME `stop` event `_request_stop` does, but does NOT
-        // go through `_request_stop` — no per-signal line for this branch.
+        // kills the bare process, identically. The `kernel_stop`
+        // verb sets the SAME `stop` event a signal does, but does NOT
+        // go through the signal path — no per-signal line for this branch.
         _ = kernel.shutdown_requested() => {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             "kernel_stop"
         },
     };
-    // Python's exact per-OS-signal line (`_request_stop`): a
+    // The exact per-OS-signal line: a
     // leading blank line, the signal's name, stderr, flushed.
     if sig != "kernel_stop" {
         eprintln!("\n[kernel] {sig} — shutting down...");
         let _ = std::io::Write::flush(&mut std::io::stderr());
     }
-    // ALWAYS-RUN CLEANUP (python's `finally:`): depth-first call each
+    // ALWAYS-RUN CLEANUP: depth-first call each
     // agent's `on_shutdown`/`on_delete` hook. Idempotent — `Kernel::
     // shutdown`'s own completion flag makes a second call a no-op.
     eprintln!("[kernel] tearing down agents...");
@@ -640,9 +632,8 @@ async fn dispatch(
     stop_kernel(&kernel).await;
     eprintln!("[kernel] down");
     let _ = std::io::Write::flush(&mut std::io::stderr());
-    // Lock release LAST — python's `with FantasticLock():` wraps the whole
-    // boot-through-teardown body, so `release_lock()` runs as that block
-    // exits, AFTER the teardown prints above.
+    // Lock release LAST — it wraps the whole
+    // boot-through-teardown body, so it runs AFTER the teardown prints above.
     bootstrap::shutdown(&state_dir)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -732,8 +723,8 @@ mod typed_payload_tests {
     }
 }
 
-/// The `bundles` catalog lists INSTALLABLE bundles only. python registers
-/// the e2e probes from `e2e/probes` with `register_unlisted` (no
+/// The `bundles` catalog lists INSTALLABLE bundles only. The e2e probes
+/// are registered with `register_unlisted` (no
 /// `fantastic.bundles` entry point), so they dispatch but never reach
 /// `reflect bundles=ids`.
 #[cfg(all(test, feature = "scenario-probes"))]
@@ -763,8 +754,7 @@ mod catalog_tests {
     }
 }
 
-/// Twins of python's `PT/kernel/test_kernel_dotenv.py` and the `--ledger-cap`
-/// half of `P/main.py`. Each `.env` case uses its own key names: the loader
+/// The `.env` loader and the `--ledger-cap` tests. Each `.env` case uses its own key names: the loader
 /// writes to the PROCESS environment, which the whole test binary shares.
 #[cfg(test)]
 mod cli_shell_tests {

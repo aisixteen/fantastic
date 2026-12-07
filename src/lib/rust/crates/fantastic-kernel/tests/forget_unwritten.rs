@@ -1,5 +1,4 @@
-//! A `removed` forgets only a dir the record writer may have written
-//! (python `kernel_state._FlushLoop._unwritten`).
+//! A `removed` forgets only a dir the record writer may have written.
 //!
 //! An agent created and deleted between two drains has nothing on disk: the
 //! drain sends its store no `delete` for it (a real `file_bridge` answers a

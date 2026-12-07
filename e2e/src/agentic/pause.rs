@@ -8,8 +8,7 @@
 //! four messages in order and then the resumed row, and the store holding the pause, the
 //! four messages (each once, stored as it arrived) and the resume.
 //!
-//! THE RESTART. The Python probe re-seated an in-process stub provider; here the provider
-//! is a mock server that outlives the kernel, and the kernel's memory store is made
+//! THE RESTART. The provider is a mock server that outlives the kernel, and the kernel's memory store is made
 //! DURABLE (`sqlite_store`, as in the restart probes E159 / E169: the `memory` record is
 //! rewritten while the kernel is stopped) so the pause rows are on disk when the next boot
 //! reads them to say `paused`.
@@ -73,7 +72,7 @@ fn contents(r: &Request) -> Vec<String> {
     r.body.as_ref().and_then(|b| b["messages"].as_array()).into_iter().flatten().map(|m| content_text(&m["content"])).collect()
 }
 
-/// The whole request as one string (the Python `json.dumps(messages)`).
+/// The whole request as one string (the JSON text of `messages`).
 fn whole(r: &Request) -> String {
     r.body.as_ref().map_or_else(String::new, |b| b["messages"].to_string())
 }
@@ -150,8 +149,7 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     // THE STORE'S SEQUENCE, in row order: the pause row, each message as the user row it was
     // stored as, the resumed row. The Rust kernel stores a message held by a pause AS IT
     // ARRIVES (a plain user row, #795) and writes the resumed row after them; there is no
-    // `held` row kind (the Python runtime wrote one per message, then the resumed row, and
-    // stored the message again on release).
+    // `held` row kind.
     let users: Vec<&Value> = rows.iter().filter(|r| r["role"] == "user" && (r["kind"].is_null() || r["kind"] == "message")).collect();
     let mut seq: Vec<String> = Vec::new();
     for r in &rows {

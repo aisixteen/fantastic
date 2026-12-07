@@ -3,8 +3,8 @@
 //!
 //! The kernel runs in a throwaway dir (its working directory: the file bridges root at `.`,
 //! an exec bridge's `cwd` is the same dir), so a probe writes its fixture there and reads
-//! the result back off the disk. The Python probes did `os.chdir(workdir)` and named files
-//! relative to it; here the tree is [`Rig::work`] and a probe joins its relative names to it.
+//! the result back off the disk. The tree is [`Rig::work`] and a probe joins its relative
+//! names to it.
 
 use crate::ai::backends::Backend;
 use crate::ai::connect::{connect, human, human_line, ConnectOpts, Connected, HumanOpts};
@@ -78,7 +78,7 @@ pub fn reach(ids: &[&str]) -> Faces {
 /// `fields` carries `id`, `handler_module` and the rest; a `parent_id` of its own wins.
 ///
 /// # Errors
-/// A refusal (`assert not r.get("error")` of the Python probes): a probe error, no verdict.
+/// A refusal: a probe error, no verdict.
 pub async fn make(k: &HostKernel, fields: Value) -> Result<Value> {
     let mut payload = json!({"type": "create_agent", "parent_id": HOME});
     if let (Some(p), Some(f)) = (payload.as_object_mut(), fields.as_object()) {

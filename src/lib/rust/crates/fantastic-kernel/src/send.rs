@@ -62,7 +62,7 @@ pub fn current_sender() -> Option<AgentId> {
 
 /// THE DISPATCH IDENTITY for one of an agent's own HOOKS (`on_cancel`,
 /// `on_delete`): the kernel running that agent's code, so every send made inside
-/// is the agent's — python `Agent._as_self`. The kernel sets an identity only when
+/// is the agent's. The kernel sets an identity only when
 /// it runs an agent's own code; a bundle that creates an agent as bookkeeping
 /// (`fork`) and must write that agent's first rows under ITS key uses it for that
 /// one step.
@@ -126,7 +126,7 @@ tokio::task_local! {
     /// THE KERNEL'S OWN SHUTDOWN TRAFFIC. `shutdown_agents` sets the drain flag
     /// FIRST (so nothing new enters while it works) and only then sends every
     /// agent its `shutdown` verb — which the drain gate would otherwise refuse
-    /// as new work. Python `_in_shutdown` / `shutdown_context()`.
+    /// as new work.
     pub static IN_SHUTDOWN: bool;
 }
 
@@ -150,7 +150,7 @@ tokio::task_local! {
     /// store's dispatch, its drain) — publishes nothing: a subscriber woken by
     /// the flush (a long-poll `events` waiter) would make a call, the call rows,
     /// the rows the next flush, forever, filling the store. Carried into the dispatch and the forks the
-    /// flush starts. Python `_state_quiet`.
+    /// flush starts.
     pub(crate) static STATE_QUIET: bool;
 }
 
@@ -174,16 +174,16 @@ pub(crate) fn flush_write() -> bool {
     FLUSH_WRITE.try_with(|v| *v).unwrap_or(false)
 }
 
-/// One-line, bytes-shrunk summary for telemetry — python's `_summarize_payload`.
+/// One-line, bytes-shrunk summary for telemetry.
 ///
-/// `json.dumps(shrunk, default=str, ensure_ascii=False)`, so `, ` / `: `
-/// separators and raw non-ASCII, not rust's compact `serde_json::to_string`. A
+/// JSON text with `, ` / `: `
+/// separators and raw non-ASCII, not the compact `serde_json::to_string`. A
 /// bytes value becomes `<bytes:N>` — the rust carrier keeps the bytes beside the
 /// payload (see [`crate::inbox::InboxItem`]), so the marker is written back at
-/// the body's own slot: a literal key `a.b` is the key `"a.b"`, as in python's
-/// dict.
+/// the body's own slot: a literal key `a.b` is the key `"a.b"`, as in a plain
+/// map.
 ///
-/// NOT TRUNCATED — mirrors python. A summary that silently drops the end of a
+/// NOT TRUNCATED. A summary that silently drops the end of a
 /// payload lies about what was sent, and the reader cannot tell a short payload
 /// from a cut one. Elide visibly at render time instead.
 fn summarize_payload(payload: &Value, body: Option<&crate::outcome::Blob>) -> String {
@@ -231,7 +231,7 @@ fn no_handler_module_refusal(id: &str, verb: &str) -> Value {
     r
 }
 
-/// python's `ModuleNotFoundError` text for a handler module no bundle here
+/// The refusal text for a handler module no bundle here
 /// answers: `No module named '<package>'`. Importing `a.tools` when no `a`
 /// package exists fails at `a` — the TOP-LEVEL name, which is what an absent
 /// bundle is (`No module named 'absent_bundle'` for `absent_bundle.tools`).
@@ -242,7 +242,7 @@ pub(crate) fn no_module_named(hm: &str) -> String {
 
 /// `agent <id!r>: handler_module <hm!r> cannot be imported in this runtime:
 /// ModuleNotFoundError: <message>` — the one dispatch's refusal (C34/C24),
-/// python's text verbatim.
+/// text verbatim.
 fn not_installed_refusal(id: &str, hm: &str, verb: &str) -> Value {
     let mut r = crate::refusal::refusal(
         crate::refusal::UNHANDLED,
@@ -259,9 +259,9 @@ fn not_installed_refusal(id: &str, hm: &str, verb: &str) -> Value {
 }
 
 /// An item's validated deadline: the seconds the kernel waits, and the number
-/// the caller GAVE. Python keeps `timeout` as whatever arrived — the call row
+/// the caller GAVE. `timeout` is kept as whatever arrived — the call row
 /// stores it and the timeout prose prints it (`f"{d.timeout}s"`: `5` → `5s`,
-/// `5.0` → `5.0s`, `1e-07` → `1e-07s`). A typed rust `f64` is a python float.
+/// `5.0` → `5.0s`, `1e-07` → `1e-07s`). A typed `f64` is a float.
 #[derive(Clone)]
 struct Deadline {
     secs: f64,
@@ -269,7 +269,7 @@ struct Deadline {
 }
 
 impl Deadline {
-    /// `{d.timeout}` — python's `str()` of the number the caller gave.
+    /// `{d.timeout}` — the number the caller gave, as text.
     fn shown(&self) -> String {
         fantastic_bundle::py_float_repr(self.secs)
     }
@@ -296,8 +296,8 @@ fn validate_timeout(item: &Item) -> Result<Option<Deadline>, Value> {
     }))
 }
 
-/// python's `refusal(TIMEOUT, f"send: {d.target.id} {d.payload.get('type')!r}
-/// exceeded its {d.timeout}s timeout; task cancelled", task_id=d.pid or "-")`.
+/// The timeout refusal: `send: <target id> <verb> exceeded its <t>s timeout;
+/// task cancelled`, carrying the task id or `-`.
 fn own_deadline_refusal(target: &AgentId, verb: &str, d: &Deadline, task_id: Value) -> Value {
     let mut r = crate::refusal::refusal(
         crate::refusal::TIMEOUT,
@@ -326,7 +326,7 @@ enum Launched {
     /// Already in flight under this id: the item is a JOINER of ITS settle, and
     /// runs nothing.
     Joining(Box<Joiner>),
-    /// The UNNAMED `kernel` reflect fast path — python `_agent.py:846`.
+    /// The UNNAMED `kernel` reflect fast path.
     /// A pure identity read: no ledger entry, no call row, no task-table
     /// row, no watcher fanout. Still async (reflect flags may nest
     /// dispatches), so it rides the settle phase like a real dispatch — just
@@ -335,8 +335,8 @@ enum Launched {
 }
 
 /// The unnamed `kernel` reflect fast path's payload — see [`Launched::
-/// KernelReflectFast`]. It keeps the item's deadline: python awaits even this
-/// pid-less read under `asyncio.wait(timeout)`.
+/// KernelReflectFast`]. It keeps the item's deadline: even this
+/// pid-less read is bounded by it.
 struct FastReflect {
     target: Arc<Agent>,
     payload: Value,
@@ -364,8 +364,7 @@ struct Dispatch {
     /// `ps`, in `cancel`, in the ledger and in the reply. A retry re-registers
     /// under the same handle.
     task_id: TaskId,
-    /// A RAW request body and the payload path it sits at (python's payload
-    /// dict holding bytes there).
+    /// A RAW request body and the payload path it sits at.
     binary: Option<crate::outcome::Blob>,
     /// The CALLER, as the gate judged it: the sending agent, or `None` for an
     /// operator send. Every attempt's mirrors and its handler's `current_origin`
@@ -377,7 +376,7 @@ struct Dispatch {
     /// the caller (`None` for the operator), another agent, or `None` for the
     /// row only. Recorded on the call row.
     recipient: Option<AgentId>,
-    /// A caller-NAMED `kernel` reflect — python's flags-done fast path: the
+    /// A caller-NAMED `kernel` reflect — the flags-done fast path: the
     /// FIRST attempt is a bare identity read with the flags applied (no task
     /// row, no fanout, no `_in_flight`, and no enforced deadline: `cancel_task`
     /// finds no task under the pid, so the read runs to completion). The ledger
@@ -393,7 +392,7 @@ struct Joiner {
     /// The joiner's own deadline: it bounds only the joiner's delivery, never the
     /// execution it joins.
     timeout: Option<Deadline>,
-    /// The id of the execution being JOINED (python `d.pid`): the ack's pid.
+    /// The id of the execution being JOINED: the ack's pid.
     execution_id: i64,
     /// The joined call's target and verb, as its settle names them.
     target: AgentId,
@@ -405,8 +404,7 @@ struct Joiner {
 impl Kernel {
     /// Is this send the root's CONTROL SURFACE — a kernel verb or `reflect`
     /// on the root — directly, or carried by a wire leg's `inbound_call`? The
-    /// drain gate keeps it open while the kernel stops. Python
-    /// `Agent._is_control`.
+    /// drain gate keeps it open while the kernel stops.
     fn is_control(&self, target: &str, payload: &Value) -> bool {
         let carried;
         let (target, payload) = match serde_json::from_value::<crate::declared::HandIn>(payload.clone()) {
@@ -476,13 +474,13 @@ impl Kernel {
         // the kernel's store; an item naming one is looked up there FIRST, so the
         // synchronous launch below finds it exactly as if it had never left RAM.
         //
-        // A store read that fails RAISES in python (out of `send`, into the
+        // A store read that fails RAISES (out of `send`, into the
         // caller's handler). `send` never raises here, so every item of the batch
         // is refused with that raise.
         //
-        // TODO(parity, rare failure): python's raise
+        // TODO(rare failure): a raise
         // also reaches the WIRE: `web_rest` answers HTTP 500 for the whole request,
-        // where rust's legs answer 200 with every item failed. Mirroring it needs
+        // where the legs answer 200 with every item failed. Mirroring it needs
         // `send` to be fallible — either `send` returns
         // `Result<Vec<Outcome>, SendError>` (changes every caller, the CLI's
         // in-process `Arc<Kernel>` use included) or a separate `try_send` used only
@@ -584,8 +582,8 @@ impl Kernel {
         }
     }
 
-    /// One item's SYNCHRONOUS half: validate, resolve, gate. Python
-    /// `Agent._launch` (`kernel/_agent.py:601-732`) — the check order:
+    /// One item's SYNCHRONOUS half: validate, resolve, gate.
+    /// The check order:
     /// target → payload dict → timeout → payload.type → id → retries → killed
     /// → draining → resolve → gate. `caller` is who sends: the dispatching
     /// agent, or `None` (the operator — ungated).
@@ -598,7 +596,7 @@ impl Kernel {
         if !item.payload.is_object() {
             return Launched::Settled(Outcome::refused(crate::refusal::missing("send", "payload")));
         }
-        // 2b. A RAW BODY sits at a slot of its payload — where python's dict holds
+        // 2b. A RAW BODY sits at a slot of its payload — where the payload map holds
         // the bytes. A path that names none could never be mirrored, recorded or
         // read by the handler; every wire leg places its body before it gets here,
         // so this only refuses an in-process caller's typo.
@@ -625,7 +623,7 @@ impl Kernel {
         // Validated for EVERY send (operator included) BEFORE the gate, so a
         // typeless payload is a coded refusal, never an `unhandled` from the
         // target.
-        // A RAW BODY at `type` is python's `bytes` value there.
+        // A RAW BODY at `type` is a `bytes` value there.
         let body_at_type = item.binary.as_ref().is_some_and(|b| b.at("type").is_some());
         let type_v = match item.payload.get("type") {
             Some(v) => v,
@@ -641,8 +639,7 @@ impl Kernel {
             Some(s) if !s.is_empty() && !body_at_type => s.to_string(),
             _ => {
                 // A non-string is named by its TYPE, never echoed: the octet REST
-                // leg and a binary WS frame can put a whole body here — python's
-                // `type(verb).__name__`.
+                // leg and a binary WS frame can put a whole body here.
                 let got = if body_at_type {
                     "bytes".to_string()
                 } else if type_v.is_string() {
@@ -699,8 +696,7 @@ impl Kernel {
         // `reflect` are how an operator watches and finishes
         // the stop. Over a wire the operator's call arrives as a leg's
         // `inbound_call` carrying it — judged by the call it carries, or a
-        // remote operator could never finish the stop it started. Python
-        // `Agent._send` (`kernel/_agent.py`).
+        // remote operator could never finish the stop it started.
         if self.draining() && !in_shutdown() {
             let control = self.is_control(item.target.as_str(), &item.payload);
             // a live DISPATCH, or a keepalive fork; any other fork starts new
@@ -763,13 +759,13 @@ impl Kernel {
             }
         }
 
-        // The UNNAMED `kernel` reflect fast path. python checks the
+        // The UNNAMED `kernel` reflect fast path. The check is on the
         // LITERAL reserved address the caller sent (`target_id == "kernel"`,
         // not the resolved root id — a call spelling the root's real id
         // directly does NOT take this
         // path), applied AFTER the gate so it is authorized like any other
-        // reflect (`_agent.py:846`). A NAMED or JOINING send (an `id` in the
-        // payload) still opens the ledger (`_agent.py:816`) — this fast path
+        // reflect. A NAMED or JOINING send (an `id` in the
+        // payload) still opens the ledger — this fast path
         // is unnamed-only: no caller-supplied id at all.
         let kernel_reflect = item.target.as_str() == "kernel" && verb == "reflect";
         if join_id.is_none() && name.is_none() && kernel_reflect {
@@ -854,7 +850,7 @@ impl Kernel {
                 // at settle; the reply body stays with the reply. `parent` is
                 // the message that made the call. Written under the id the
                 // ledger just opened, so the call, the task and the outcome are
-                // all one number. Python `Agent._ledger_open`.
+                // all one number.
                 //
                 // The row carries the WHOLE call — the dispatch payload
                 // verbatim, the retry budget, the attempt count as at dispatch,
@@ -1032,7 +1028,7 @@ impl Kernel {
                 };
                 // pid stays None — no task table, no ledger, no fanout ever
                 // touched this item. Still awaited under the item's own
-                // deadline, as python awaits it: on expiry the read is dropped
+                // deadline: on expiry the read is dropped
                 // and the item settles `timed_out` with `task_id: "-"`.
                 let (reply, status) = match timeout {
                     None => read.await,
@@ -1070,7 +1066,7 @@ impl Kernel {
         // A KILLED CALLER STILL SETTLES. Killing a subtree drops its futures
         // without unwinding, so the settle below never runs for a call whose
         // caller died with it (a leg's `inbound_call` cancelled by a drain);
-        // the guard records it `cancelled`, as python's `CancelledError` does on
+        // the guard records it `cancelled` when the call is dropped on
         // its way out through `_settle`.
         let mut settle_on_drop = SettleOnDrop {
             armed: true,
@@ -1096,8 +1092,7 @@ impl Kernel {
             if std::mem::take(&mut fast_first) {
                 // The caller-NAMED `kernel` reflect's first attempt: a bare
                 // identity read with the flags applied, under the ledger's id
-                // but with no task row, no fanout and no deadline (python
-                // `_launch`'s `flags_done` branch).
+                // but with no task row, no fanout and no deadline.
                 let mut reply = crate::reflect::reflect_identity(&target);
                 let (reply, status) = match kernel_reflect_args(&target, &payload) {
                     Err(refused) => (refused, Status::Errored),
@@ -1142,15 +1137,15 @@ impl Kernel {
                 )
                 .await;
             noted_marks = sink.lock().map(|m| m.clone()).unwrap_or_default();
-            // Universal post-process, PER ATTEMPT (python applies it inside
+            // Universal post-process, PER ATTEMPT (inside
             // `_settle_once`, before `_record` weighs a retry): compose every
             // reflect reply with the tree/bundles flags. A roster
             // node whose own reflect RAISED fails this whole reflect, exactly as
-            // the exception propagating out of python's `_roster` does.
+            // the exception propagating out of `_roster` does.
             //
             // NOT for a remote target: its kernel already composed the reflect
             // with ITS flags over ITS tree; this kernel has nothing to add to it.
-            // NOT after a named `kernel` reflect's first attempt either: python's
+            // NOT after a named `kernel` reflect's first attempt either:
             // `flags_done` stays set for the retries.
             if verb == "reflect"
                 && status == Status::Completed
@@ -1192,7 +1187,7 @@ impl Kernel {
         };
 
         // NO FANOUT HERE. It ran in `run_dispatch`, BEFORE the handler — which is
-        // where python puts it and what a watcher needs: mirroring after the
+        // where it belongs and what a watcher needs: mirroring after the
         // reply would show a watcher the request only once the work was done,
         // its echo landing after the handler's own progress events.
         // THE REPLY'S OWN SECRETS (`Bundle::reply_secret`): recorded as `[secret]`
@@ -1254,7 +1249,7 @@ impl Kernel {
         (out, Some(owed))
     }
 
-    /// The kernel's OWN dispatch of one payload — python `_run_dispatch`, kept
+    /// The kernel's OWN dispatch of one payload, kept
     /// for the distilled roster, which must reflect each node WITHOUT the
     /// reflect flags (no recursion into rosters).
     ///
@@ -1308,7 +1303,7 @@ impl Kernel {
     /// the boot of a child `create_agent` just made and the boots at
     /// `kernel_start`, the `shutdown` of a stop, the reads and writes of the
     /// kernel's ledger in its memory store, a record or sidecar written through
-    /// the loader. Python `Kernel.bookkeeping` / `Agent._kernel_run`.
+    /// the loader.
     ///
     /// A plain call, not a send — no gate, no task row, no call row, no ledger —
     /// so it is the same whoever's dispatch asked for it (the operator, or the
@@ -1402,8 +1397,8 @@ impl Kernel {
     ///
     /// The call row may already be flushed (and gone from RAM) by now; the target
     /// comes from the live execution. While the call row is still in RAM it takes
-    /// the python stamp `{status, error?, reason?}` (the error cut to 200 CODE
-    /// POINTS, both optional keys by python truthiness). ON THE ROOT: a settle is
+    /// the stamp `{status, error?, reason?}` (the error cut to 200 CODE
+    /// POINTS, both optional keys by truthiness). ON THE ROOT: a settle is
     /// KERNEL bookkeeping; `settled` names the target.
     ///
     /// Answers `(dead, settle row, wait)`: the dead letter still to be announced
@@ -1561,21 +1556,21 @@ impl Kernel {
             handle.clone(),
         );
 
-        // BEFORE THE HANDLER, once per attempt — python's `_dispatch` bumps
+        // BEFORE THE HANDLER, once per attempt — the dispatch bumps
         // `_in_flight`, fans out, and only then resolves the verb. The events
         // name the CALLER the gate judged, never the recipient. The guard
         // publishes the matching `drain` on every exit path, timeout included.
         //
         // A REMOTE TARGET is not an agent of this tree: nobody here can watch it
         // and it has no backlog to report, so neither the in-flight count nor
-        // the fanout applies (python's `RemoteTarget` has neither). It keeps
+        // the fanout applies (a remote target has neither). It keeps
         // everything else — the task row above, the deadline, the settle.
         let _in_flight = (!target.is_remote()).then(|| InFlightGuard::enter(self, target));
         if !target.is_remote() && self.mirrored(target) {
             // A MARKED call is mirrored as shown (`crate::secret`): `mirror` is
             // that cut, built once at launch — the payload itself when nothing
-            // is cut. A REQUEST BODY rides at ITS path — where python's own
-            // payload dict holds it, in the caller's position when the payload
+            // is cut. A REQUEST BODY rides at ITS path —
+            // where the payload map holds it, in the caller's position when the payload
             // names the slot — so a watcher receives the body, not a header with
             // a hole where it was (`mirror` holds `null` there). A call that only
             // READS a raw chunk carries none: its payload is a plain dict, a text
@@ -1586,11 +1581,11 @@ impl Kernel {
             };
             self.fanout(target, "send", &item, caller.as_ref()).await;
         }
-        // ONE DISPATCH, whatever the call carries — python's one `handle`. A
-        // request body IS the payload's value at its path (python's
-        // `payload[field] = body` / `set_path` overwrites the slot), so the
+        // ONE DISPATCH, whatever the call carries. A
+        // request body IS the payload's value at its path
+        // (`set_path` overwrites the slot), so the
         // header the handler gets holds nothing there — a caller names the slot
-        // only to keep python's key order on the row and the watcher frame. Any
+        // only to keep the key order on the row and the watcher frame. Any
         // handler may answer a reply body; nothing about the call decides that.
         // Without a body the handler reads the shared payload itself.
         let payload_for_handler = match &binary {
@@ -1619,7 +1614,7 @@ impl Kernel {
             let cancel = handle.cancel_signal();
             let killed = handle.killed_flag();
             // Inside the kernel's own ledger flush, the dispatch it starts is
-            // silent too (python copies `_state_quiet` into the task).
+            // silent too.
             let quiet = state_quiet();
             // the flush's write awaits this dispatch: its calls cannot wait for it
             let in_flush = flush_write();
@@ -1648,7 +1643,7 @@ impl Kernel {
                                                     // comes back with it: the batch IS
                                                     // the carrier for bytes, so any verb
                                                     // through `send` returns its chunk the
-                                                    // way python's reply dict holds one.
+                                                    // way a plain reply holds one.
                                                     v = async {
                                                         // ANOTHER KERNEL'S AGENT: the call
                                                         // goes to its peer's route, bytes
@@ -1733,7 +1728,7 @@ impl Kernel {
                     Err(_) => {
                         self.defers.forget(task_id);
                         self.cancel_task(&task_id).await;
-                        // PYTHON'S PROSE, verbatim: target id RAW, verb
+                        // THE PROSE, verbatim: target id RAW, verb
                         // `py_repr`-quoted, the timeout as given, plus `task_id`.
                         let r = own_deadline_refusal(&target.id, verb, &d, json!(task_id.0));
                         return (r, Status::TimedOut, None);
@@ -1754,12 +1749,12 @@ impl Kernel {
         };
 
         match outcome {
-            // A RAISE — a bundle `Err`, a python exception a kernel verb
+            // A RAISE — a bundle `Err`, an exception a kernel verb
             // emulates, or a panic below — is the ONE terminal handler failure:
             // retryable, and a dead-letter row when the budget runs out. Known
             // out of band, never read off the reply: a REPLY that merely carries
             // `raised: true` (a peer's or a relay's answer, passed on verbatim)
-            // is a returned dict, and python settles it errored.
+            // is a returned dict, and it settles errored.
             Ok(Some(Err(raised))) => (raised, Status::Failed, None),
             // FAILURE IS A STATUS. A handler that RAN and said no — a missing
             // path, a patch that did not match, a refusal it composed itself —
@@ -1800,8 +1795,8 @@ impl Kernel {
     ///
     /// AN EMIT TO A NON-AGENT ID IS A NO-OP. The target agent is resolved FIRST:
     /// no agent, no inbox put, no state event — so a synthetic WS client id
-    /// (`_ws_<hex>`) produces no telemetry for a sprite that does not exist, as
-    /// python drops it silently (`_proxy.py:196-200`).
+    /// (`_ws_<hex>`) produces no telemetry for a sprite that does not exist:
+    /// it is dropped silently.
     pub async fn emit(self: &Arc<Self>, target_id: &AgentId, payload: Value) {
         self.emit_item(target_id, crate::inbox::InboxItem::text(payload))
             .await;
@@ -1826,7 +1821,7 @@ impl Kernel {
     /// [`Self::emit`], QUIET: the payload reaches the target's
     /// inbox and its watchers and NOTHING is published on the state stream — a
     /// streaming `part_delta` arrives at token rate, and the state stream carries a
-    /// part's lifecycle, never its every delta. Python `Agent.emit(..., quiet=True)`.
+    /// part's lifecycle, never its every delta.
     pub async fn emit_quiet(self: &Arc<Self>, target_id: &AgentId, payload: Value) {
         self.emit_item_with(target_id, crate::inbox::InboxItem::text(payload), false)
             .await;
@@ -2039,7 +2034,7 @@ impl Kernel {
         self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
     }
 
-    /// Python's `Agent._fanout` — the ONE place a payload reaches an inbox.
+    /// The ONE place a payload reaches an inbox.
     ///
     /// The target's OWN inbox first (a reader that registered one sees what was
     /// sent TO it, not only what its handler replied), then the state event for
@@ -2048,7 +2043,7 @@ impl Kernel {
     /// and no telemetry ray — publishing one would mint a phantom sprite.
     ///
     /// The whole `item` travels, bytes included: a watcher on a `write_stream`
-    /// receives the body, which is the binary frame python sends it.
+    /// receives the body, which is the binary frame it is sent as.
     pub(crate) async fn fanout(
         &self,
         target: &Arc<Agent>,
@@ -2169,18 +2164,18 @@ impl Kernel {
     }
 }
 
-/// One traffic state event, in python's key order:
+/// One traffic state event, in this key order:
 /// `{agent_id, kind, backlog, sender, summary, payload}` (`ts` is stamped by
 /// `publish_state`). `sender` is the originator or JSON null — never the target's
 /// own id.
 ///
 /// BUILT BY HAND, not by `json!`. The macro routes a `Value` operand through
 /// `serde_json::to_value(..).unwrap()`, and that round-trip PANICS on the one
-/// number python writes and JSON has no grammar for: `Infinity`/`NaN`, which
+/// number the record can hold and JSON has no grammar for: `Infinity`/`NaN`, which
 /// this kernel stores as an arbitrary-precision literal and serde's
 /// number emitter re-parses. A payload is a caller's, so `{"nan": nan}` on the
-/// CLI would take the whole process down with `invalid number`, where python
-/// prints the record. Nothing that carries a caller's value may go through
+/// CLI would take the whole process down with `invalid number`, where it should
+/// print the record. Nothing that carries a caller's value may go through
 /// `json!`.
 fn traffic_event(
     agent_id: &AgentId,
@@ -2214,14 +2209,14 @@ pub(crate) enum Cut {
 }
 
 /// The `{agent_id, kind:"drain", backlog}` event every dispatch publishes once
-/// its handler has returned — python's `_dispatch` `finally`.
+/// its handler has returned.
 fn drain_event(agent_id: &AgentId, backlog: i64) -> Value {
     json!({ "agent_id": agent_id.0, "kind": "drain", "backlog": backlog })
 }
 
 /// Bump `target`'s in-flight count for the life of one dispatch, then drop it and
-/// publish the `drain` event — python's `try/finally` around the handler, which a
-/// rust early return (a timeout) must honour just the same.
+/// publish the `drain` event — the `try/finally` around the handler, which an
+/// early return (a timeout) must honour just the same.
 pub(crate) struct InFlightGuard {
     kernel: Arc<Kernel>,
     target: Arc<Agent>,
@@ -2338,11 +2333,11 @@ impl Drop for SettleOnDrop {
 }
 
 /// Resolve verb → system handler or bundle handler — THE ONE DISPATCH every
-/// call takes, a request body or not (python `_agent.py`'s one `handle`).
+/// call takes, a request body or not.
 ///
 /// The bundle is reached through [`crate::bundle::Bundle::handle_binary`], so
-/// ANY verb may answer a raw reply body beside its JSON — python's reply dict
-/// holding `bytes` at a key. There is no verb list and no flag on the call: a
+/// ANY verb may answer a raw reply body beside its JSON,
+/// as `bytes` at a key. There is no verb list and no flag on the call: a
 /// leg answers binary exactly when the outcome carries a body.
 ///
 /// BOXED, not `async fn`, and deliberately so: the dispatch path recurses
@@ -2352,7 +2347,7 @@ impl Drop for SettleOnDrop {
 /// and reports "not Send". Declaring one concrete `dyn Future + Send` at the
 /// recursion point cuts the cycle.
 ///
-/// `Err` is a RAISE (python's handler exception, settled `failed`); `Ok` is a
+/// `Err` is a RAISE (a handler exception, settled `failed`); `Ok` is a
 /// reply, whatever it carries, with the reply body at its slot.
 #[allow(clippy::type_complexity)] // the Pin<Box<dyn Future>> IS the point (see above).
 fn dispatch(
@@ -2391,8 +2386,7 @@ fn dispatch(
         // it carries a handler_module (the root loader): its persistence verbs
         // (load_tree / persist_record / boot) still route to the bundle below,
         // but `reflect <root>` is the kernel's own identity + tree, matching the
-        // `kernel` address. Python `_agent.py`: `if verb == "reflect" and
-        // self.parent is None`.
+        // `kernel` address.
         if verb == "reflect" && target.parent_id.is_none() {
             if let Err(refused) = crate::declared::common::Call::parse(&target.id.0, &payload) {
                 return Ok((refused, None));
@@ -2441,8 +2435,8 @@ fn dispatch(
             Ok((Some(v), body)) => Ok((v, body)),
             Ok((None, body)) => Ok((Value::Null, body)),
             // A BUNDLE ERROR IS A TERMINAL FAILURE, marked `raised` exactly as
-            // a panic is — python settles a handler raise as `failed`
-            // (`_agent.py`: "a handler raise settles as `failed`"). Without the
+            // a panic is — a handler raise settles as `failed`
+            // Without the
             // marker this returned a perfectly successful reply that merely
             // CONTAINED an error, so `status` was `Completed`,
             // `Status::is_retryable` was false, and the retry engine exited
@@ -2464,8 +2458,8 @@ fn dispatch(
 /// reduction.
 ///
 /// XML text cannot carry raw bytes and base64 is banned, so a raw body is
-/// written as its LENGTH at the path it rides on — where python's own
-/// payload dict holds it, which python's `plain()` writes as `{len: N}` in place.
+/// written as its LENGTH at the path it rides on — where the
+/// payload map holds it, as `{len: N}` in place.
 /// Everything else — all text, all JSON — is untouched. Durable bytes live behind
 /// `file_bridge`, the one disk surface; the tape records that N of them passed,
 /// not which.
@@ -2488,7 +2482,7 @@ fn recorded_payloads(
     let mut row = head.clone();
     // admitted at launch: the path names a slot of the payload
     let _ = body.place(&mut row, json!({"len": body.bytes.len()}));
-    // the watcher's frame names the slot step by step, as python's encoder does
+    // the watcher's frame names the slot step by step
     let _ = body.place(&mut head, Value::Null);
     (Arc::new(row), Arc::new(head))
 }
