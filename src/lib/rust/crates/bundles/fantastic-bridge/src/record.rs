@@ -1,7 +1,7 @@
 //! The fields the two bridge derivations' records carry, beside the ones every record
 //! has (issue #642).
 
-use fantastic_ai_core::record::Credentials;
+use fantastic_ai::record::Credentials;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

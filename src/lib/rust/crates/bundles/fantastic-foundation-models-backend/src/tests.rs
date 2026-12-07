@@ -11,14 +11,14 @@ use fantastic_kernel::{Agent, Item};
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -104,7 +104,7 @@ impl Fx {
     async fn send(&self, text: &str, extra: Value) -> Value {
         let ack = self.send_ack(text, extra).await;
         assert!(
-            fantastic_ai_core::state::settle(&self.k, Duration::from_secs(20)).await,
+            fantastic_ai::state::settle(&self.k, Duration::from_secs(20)).await,
             "the agents never went quiet"
         );
         ack
@@ -203,7 +203,7 @@ async fn call(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .to_string();
     // a verb the provider does not declare is a chat's: it goes to an ai_chat completing here
     let to = if verb != "boot"
-        && fantastic_ai_core::declared::chat::VERBS
+        && fantastic_ai::declared::chat::VERBS
             .iter()
             .any(|v| v.name == verb)
     {
@@ -813,7 +813,7 @@ async fn a_kernel_cancel_of_the_send_cancels_the_on_device_stream() {
     .await;
     assert_eq!(r["cancelled"], json!(true), "{r}");
     assert!(
-        fantastic_ai_core::state::settle(&fx.k, Duration::from_secs(5)).await,
+        fantastic_ai::state::settle(&fx.k, Duration::from_secs(5)).await,
         "the pass must end once its request is cancelled"
     );
     assert!(

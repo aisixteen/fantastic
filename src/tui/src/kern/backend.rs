@@ -53,7 +53,7 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
 use fantastic_ai_core::chat_bundle::HANDLER_MODULE as CHAT_HANDLER;
-use fantastic_ai_core::remote_provider::PROVIDER_FIELD;
+use fantastic_ai::remote_provider::PROVIDER_FIELD;
 
 use crate::env::ClientCfg;
 
@@ -285,7 +285,7 @@ pub(crate) fn provider_id(ai: &str) -> String {
 /// A spec field the provider's record does not carry: one the CHAT's record declares (its
 /// conversation's settings, its prompt, its request knobs, #632) but [`BOTH`].
 fn chat_only(k: &str) -> bool {
-    !BOTH.contains(&k) && fantastic_ai_core::chat_bundle::RECORD.schema()["properties"].get(k).is_some()
+    !BOTH.contains(&k) && fantastic_ai::chat::RECORD.schema()["properties"].get(k).is_some()
 }
 
 /// The share of `spec` that sits on the CHAT's record: its own fields, its knobs and the
@@ -1955,12 +1955,12 @@ pub(crate) mod create_tests {
         let me = AgentId::from("canvas_root");
         let mut spec = Map::new();
         spec.insert("handler_module".into(), json!("vllm_backend.tools"));
-        for k in fantastic_ai_core::record::KNOBS {
+        for k in fantastic_ai::record::KNOBS {
             spec.insert(k.to_string(), json!(format!("v_{k}")));
         }
         let (prov, chat, _) = BackendBundle::pair_specs(&me, "helper", "memory", None, spec, Map::new());
         let prov = prov.expect("a provider");
-        for k in fantastic_ai_core::record::KNOBS {
+        for k in fantastic_ai::record::KNOBS {
             assert_eq!(chat.get(k), Some(&json!(format!("v_{k}"))), "{k} on the chat");
             assert!(prov.get(k).is_none(), "{k} leaked to the provider: {prov:?}");
         }

@@ -820,19 +820,6 @@ pub fn window(w: &Value) -> crate::Result<(u32, u32)> {
     Ok((side("width")?, side("height")?))
 }
 
-/// Chrome for the scenario's window, attached to its page.
-///
-/// # Errors
-/// No Chrome, or it never attached.
-pub async fn launch_attached(tmp: &Path, window: (u32, u32), name: &str) -> crate::Result<(Chrome, Page)> {
-    let exe = chrome_path()?;
-    let port = free_port()?;
-    let argv = launch_argv(&exe, false, window.0, window.1, port, &tmp.join(name), &[]);
-    let mut br = Chrome::launch(argv, &tmp.join(format!("{name}.log")), port)?;
-    let page = attach(&mut br, Duration::from_secs(30)).await?;
-    Ok((br, page))
-}
-
 /// Run the scenario's runs; whether every one was green.
 ///
 /// # Errors

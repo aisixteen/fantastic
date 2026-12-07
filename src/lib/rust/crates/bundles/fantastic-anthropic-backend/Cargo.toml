@@ -7,7 +7,7 @@ license.workspace = true
 description = "Anthropic LLM bundle — an agent over the Messages API, raw prompt-and-parse tool-calling."
 
 [dependencies]
-fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
@@ -21,6 +21,7 @@ base64 = "0.22"
 
 [dev-dependencies]
 fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
+fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }
 fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 tempfile = "3"

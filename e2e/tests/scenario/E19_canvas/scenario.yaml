@@ -7,7 +7,7 @@
 # Delete delete the agent (#133). Every step is checked ON DISK too: a cell IS its
 # agent, a folder under the canvas (`.fantastic/agents/user/agents/canvas_root/agents/`).
 #
-# The owner's design (canvas spec): the page is a thin client — no store, no agents, no
+# The owner's design: the page is a thin client — no store, no agents, no
 # AI; it calls nothing but the opened canvas's `web_call`. Every cell is an agent, a
 # child of the canvas; where it sits (and hidden/min/max/pin) is the canvas's state in
 # `user/memory`, rehydrated by the canvas at boot. A terminal cell is an exec agent.

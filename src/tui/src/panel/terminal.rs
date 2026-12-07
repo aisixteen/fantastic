@@ -93,6 +93,7 @@ impl TerminalPanel {
     }
 
     /// The emulator's screen as plain text, row per line.
+    #[cfg(test)]
     pub fn text(&self) -> String {
         self.screen.screen().contents()
     }
@@ -167,7 +168,7 @@ impl Panel for TerminalPanel {
 
     fn needs(&self) -> Needs {
         // The stream IS the content, so the watch matters and rows do not.
-        Needs { rows: false, reflect: true, watch: true }
+        Needs { rows: false, watch: true }
     }
 
     fn on_key(&mut self, k: crossterm::event::KeyEvent, _cx: &Cx<'_>, out: &mut Vec<Cmd>) -> Handled {

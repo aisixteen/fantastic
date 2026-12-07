@@ -39,7 +39,7 @@ const STOCK: [&str; 5] = [
     "agents/user/agents/memory/agent.yaml",
 ];
 const EXTRA: &str = "agents/user/agents/embedder_store/agent.yaml";
-/// The page-loader records the thin client dropped (canvas spec §6): the stock tree has none.
+/// The page-loader records the thin client dropped: the stock tree has none.
 const GONE: [&str; 2] = ["web_loader", "canvas_garage_loader"];
 
 /// Whether no record under `state` is one of [`GONE`] (by its folder's name).

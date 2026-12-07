@@ -11,12 +11,10 @@ Production runtime.
 
 |                                              | value                                   |
 |----------------------------------------------|-----------------------------------------|
-| Bundles                                      | **19** crates (17 iOS-safe + 2 full-tier subprocess) |
+| Bundles                                      | **19** crates (2 of them spawn subprocesses: `full` feature) |
 | Cargo tests passing                          | **1565** (workspace, default features)  |
 | `./scripts/quality.sh`                       | 8 / 8 PASS (compile, fmt, clippy, test, deny, audit, machete, tree) |
-| Feature gates                                | `full` (default) / `embedded` (no-subprocess) |
-| Embedded slice (`cli --no-default-features --features embedded`) | clean compile, subprocess-using bundles excluded |
-| Cross-runtime workdir                        | byte-identical `.fantastic/` round-trip |
+| Feature gates                                | `full` (default; `--no-default-features` leaves the subprocess bundles out) |
 | Cold start                                   | 30 / 30 / 88 ms (virgin / hydrate / boot-to-listening) |
 | Prebuilt binaries                            | 4 targets (macOS arm64+x86_64, Linux x86_64+aarch64) via [RELEASING.md](RELEASING.md) |
 
@@ -66,20 +64,15 @@ flush) there, and `ledger`, dead letters (`on_deadletter`, `ack_deadletter`) and
 named-call dedup read them back. Each AI agent names its own store and reads and
 writes only its own rows; context for another agent travels in the text.
 
-THE CALL GATE is minimal, two-sided and explicit (owner decision 2026-10-03).
-Every record carries `can_call` (egress) and `callable_by` (ingress), each
-`{key: "*" | [verb, ...]}`; a key is an agent id, `$self`, `$parent` or
-`$subtree` (every agent below the holder, any depth) — `can_call` also takes an outbound peer address
-`<guid>|<agent>` or `<guid>|*` — anything else is refused `invalid_meta` at the
-write. The baseline stamped on every agent is `{"$self": "*"}` on both fields,
-nothing else. An agent send passes iff the sender's `can_call` grants (target,
-verb) AND the target's `callable_by` grants (sender, verb); `"*"` covers every
-verb. Kernel verbs answered by the root take the same check against the root.
-The tree verbs (`create_agent`, `update_agent`, `delete_agent`) take that check and
-nothing more: whoever holds one on the root acts on any agent. IDENTITY COMES ONLY FROM DISPATCH (owner
-2026-10-04): the sends an agent's handler makes, and the tasks it spawns, are
-that agent's; a send made outside every dispatch is the operator's and is
-ungated. A wire leg (web_ws, web_rest, a bridge) never sends as anyone else: it
+THE CALL GATE is one field, `can`, on the caller's record: `{target: {verb kind:
+[verbs]}}`. A caller may call verb V on target T only if it holds a line for V on T
+or on an ancestor of T (a line covers the target's whole subtree), and a line is
+live only if every ancestor of the holder holds it too: nothing elevates. An agent
+calls its own subtree without a line. No line is refused with the same answer as
+"no such agent". Kernel verbs answered by the root take the same check against the
+root. IDENTITY COMES ONLY FROM DISPATCH (owner 2026-10-04): the sends an agent's
+handler makes, and the tasks it spawns, are that agent's; the operator (the human
+at the shell) is ungated. A wire leg (web_ws, web_rest, a bridge) never sends as anyone else: it
 hands an admitted frame to itself and sends onward AS THE
 LEG. The kernel's own bookkeeping (a child's boot, `shutdown`, the ledger flush,
 a write through the loader) runs the handler directly, ungated. Lifecycle verbs:
@@ -141,8 +134,8 @@ retired).
   workspace linking this crate must set it too.
 - **Every other target:** nothing is built or linked; the agent's `send` fails
   `the on-device model is unavailable: platform not macOS 26+ — this is <X>`.
-- **Both tiers:** registered in `full` and `embedded` (no subprocess and no
-  dlopen at run time — the sandboxed macOS tier may run it).
+- **Both builds:** registered with or without `full` (no subprocess and no
+  dlopen at run time).
 - **Tests:** the default suite uses a fake engine plus the real bridge's
   pre-model refusals (no prompt reaches the model); `FM_LIVE=1 cargo test -p
   fantastic-foundation-models-backend live_on_device_model -- --nocapture` runs
@@ -154,38 +147,24 @@ retired).
 
 ## Feature gates
 
-Two compile-time tiers gate which bundles ship in the binary:
-
 ```toml
 default = ["full"]
-full     # CLI + server + macOS Pro + Linux unsandboxed
-embedded # iOS Lite, iPadOS, visionOS, sandboxed macOS
 ```
 
-**`full`** includes every ported bundle. The subprocess-spawning bundles
-(`exec_bridge` — commands and PTY jobs — and `py_agent`, which runs a folder
-bundle's program over the exec_bridge connector channel) are gated to this feature.
-
-**`embedded`** compiles without any subprocess code. iOS app sandboxes
-forbid `fork()` / `Process` / dynamic library loading; the embedded
-slice excludes anything that touches them at compile time. 17 of 19
-bundle crates ship under embedded — the iOS-safe ceiling.
-
-Switch with `--no-default-features --features embedded`:
+**`full`** links the subprocess-spawning bundles (`exec_bridge` — commands and PTY
+jobs — and `py_agent`, which runs a folder bundle's program over the exec_bridge
+connector channel). `--no-default-features` builds without them:
 
 ```bash
-cargo check  -p fantastic-cli    --no-default-features --features embedded
+cargo check -p fantastic-cli --no-default-features
 ```
-
-Passes clean — that's the contract the sandboxed/no-subprocess tier
-ships against.
 
 ## Bundle map
 
 The frontend ships no native view bundles — an app's page is served
 generically via a `file` agent (the host never names the frontend).
 
-Bundles that compile under either tier:
+Bundles linked in every build:
 
 | crate                          | role |
 |--------------------------------|------|
@@ -198,17 +177,16 @@ Bundles that compile under either tier:
 | `fantastic-web`                | axum HTTP host — rendering routes; mounts child call surfaces; the file route hands each fetch to the host (`fetch_file`), which reads AS ITSELF |
 | `fantastic-web-ws`             | WS verb channel (mounted onto a parent web); a frame is handed to the leg and sent onward AS THE LEG, fenced by the leg's own lines |
 | `fantastic-web-rest`           | REST verb channel (mounted onto a parent web); a body past 16 MiB (io_bridge `MAX_FRAME`) is a 413; a call is handed to the leg and sent onward AS THE LEG, fenced by the leg's own lines |
-| `fantastic-scheduler`          | recurring tasks on a tokio tick; a schedule fires AS THE SCHEDULER (its `can_call` decides), and every caller the gate admits sees and drives every schedule |
-| `fantastic-bridge`             | cross-kernel bridge — two bundles, `ws_bridge.tools` and `relay_connector.tools` — WS-only, asymmetric (memory / WS); an inbound `call` frame is served AS THE LEG (its `can_call`, the target's `callable_by`); a leg's rules are read off its record per frame; a relay leg reads its password from a credential_store ref before every dial |
+| `fantastic-scheduler`          | recurring tasks on a tokio tick; a schedule fires AS THE SCHEDULER (its `can` lines decide), and every caller the gate admits sees and drives every schedule |
+| `fantastic-bridge`             | cross-kernel bridge — two bundles, `ws_bridge.tools` and `relay_connector.tools` — WS-only, asymmetric (memory / WS); an inbound `call` frame is served AS THE LEG (its `can` lines); a leg's rules are read off its record per frame; a relay leg reads its password from a credential_store ref before every dial |
 | `fantastic-ollama-backend`     | local LLM via ollama |
 | `fantastic-responses-backend`  | the OpenAI Responses API |
 | `fantastic-vllm-backend`       | a vLLM server, directly (OpenAI chat wire) — KV-cache session table per endpoint |
 | `fantastic-anthropic-backend`  | Anthropic's Messages API (`anthropic_backend.tools`) — streamed, no native tools; the key from a credential_store ref, sent as `x-api-key` |
 | `fantastic-mcp-client`         | ONE remote MCP server as an agent (`mcp_client.tools`) — each server tool is a verb of the agent, documented per instance; static key from a credential_store ref |
 | `fantastic-foundation-models-backend` | Apple's on-device Foundation Models system model — links the swift `FantasticFMCore` through its C ABI (`FantasticFMBridge`) on macOS; refuses naming the platform everywhere else (see below) |
-| `fantastic-cli-bundle`         | the `cli` render sink (token/done/say/error/status/context to stdout) |
 
-Full-tier-only bundles (subprocess; excluded from the embedded slice):
+Bundles linked with `full` only (subprocess):
 
 | crate                          | role |
 |--------------------------------|------|
@@ -252,21 +230,18 @@ rust/
 │       ├── fantastic-anthropic-backend/   Anthropic Messages API (thin binding over ai-core)
 │       ├── fantastic-mcp-client/          a remote MCP server as an agent
 │       ├── fantastic-foundation-models-backend/  Apple on-device model (swift FMCore via C ABI)
-│       ├── fantastic-cli-bundle/          the cli render sink
 │       ├── fantastic-exec-bridge/         command runner + PTY jobs (full-tier only)
 │       ├── fantastic-py-agent/            folder-bundle program base (full-tier only)
 │       └── fantastic-scenario-probes/     e2e fixture agents (test-only feature)
 ├── scripts/
-│   ├── build-cli.sh                       cargo build --release --bin fantastic_kernel
 │   ├── bench-coldstart.sh                 3-metric boot benchmark
-│   ├── quality.sh                         canonical pre-push gate
-│   └── compat-python.sh                   black-box wire-protocol probes
+│   └── quality.sh                         canonical pre-push gate
 ```
 
 ## Bundle model
 
 Bundles register at **compile time** — the CLI crate links the
-default set; the `embedded` feature links the no-subprocess subset.
+default set; without `full` it links the no-subprocess subset.
 Adding a bundle to a build means adding its crate to the workspace
 and calling `reg.register(...)` in the relevant
 `register_default_bundles()` site.
@@ -344,20 +319,15 @@ kernel.load_json(&json)?;                            // both modes (parse + repl
 (agents sorted by id), so it composes with content-addressed storage
 and `diff`-style review.
 
-A black-box `scripts/compat-python.sh` runs wire-protocol probes
-against the running binary; it exits non-zero on any divergence.
+## One workdir, any build
 
-## Cross-runtime workdir compatibility
-
-The same `.fantastic/` directory loads under any runtime build.
-Records hydrate from identical per-agent `agent.yaml` JSON.
-Bundles missing in one runtime log a single skip line and the boot
-continues:
+The same `.fantastic/` directory loads under any build (with or without `full`).
+Records hydrate from per-agent `agent.yaml` JSON. A bundle missing in a build
+logs a single skip line and the boot continues:
 
     [kernel] skipping agent <id>: bundle <module> not installed in this runtime
 
-Wire-identical across runtimes — AI agents grep this line so the
-exact string is contract.
+AI agents grep this line, so the exact string is contract.
 
 An `exec_bridge` record names its own interpreters in the
 `interpreters` allowlist — there is no default and no PATH probing, so
@@ -417,8 +387,7 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo test --workspace
-cargo check -p fantastic-cli --no-default-features --features embedded
-./scripts/compat-python.sh
+cargo check -p fantastic-cli --no-default-features
 ./scripts/bench-coldstart.sh
 ```
 

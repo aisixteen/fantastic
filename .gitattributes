@@ -6,4 +6,4 @@
 
 # Recorded render vectors whose bytes include a CRLF from the history fixture (#766):
 # stored as written, never normalised.
-src/lib/rust/crates/bundles/fantastic-ai-core/src/model_format/res/test/prefix_*.txt -text
+src/lib/rust/crates/fantastic-ai/src/model_format/res/test/prefix_*.txt -text

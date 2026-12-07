@@ -13,7 +13,7 @@
 #   ./scripts/quality.sh --section deny # run only that section (debug)
 #
 # Sections (run in order):
-#   compile     cargo check --workspace + embedded feature gate
+#   compile     cargo check --workspace + the build without `full`
 #   fmt         cargo fmt --all -- --check
 #   clippy      cargo clippy --workspace --all-targets -- -D warnings
 #   test        cargo test --workspace
@@ -143,7 +143,7 @@ ensure_tool() {
 run_section compile bash -c '
 set -e
 cargo check --workspace
-cargo check -p fantastic-cli    --no-default-features --features embedded
+cargo check -p fantastic-cli    --no-default-features
 '
 
 run_section fmt cargo fmt --all -- --check

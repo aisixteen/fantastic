@@ -37,9 +37,8 @@ use std::time::{Duration, Instant};
 /// `dispenser`, `flaky_plant` and `purchase_desk` are stateful fixtures with bespoke
 /// verbs, TEST-ONLY and gated so a default build carries none of them: a rust feature
 /// (`scenario-probes`) of the kernel binary.
-pub const ROLE_BUNDLE: [(&str, &str); 7] = [
+pub const ROLE_BUNDLE: [(&str, &str); 6] = [
     ("memory", "file_bridge.tools"),
-    ("render_sink", "cli.tools"),
     ("compute", "exec_bridge.tools"),
     ("dispenser", "dispenser_probe.tools"),
     ("flaky_plant", "plant_probe.tools"),
@@ -521,7 +520,6 @@ mod tests {
         assert_eq!(c["inherit_env"], json!(["PATH", "HOME"]));
         assert!(entry_meta(&json!({"role": "compute", "id": "c"}), None).is_err());
         assert!(entry_meta(&json!({"role": "warp_drive", "id": "w"}), None).is_err());
-        assert_eq!(entry_meta(&json!({"role": "render_sink", "id": "cli"}), None).unwrap()["handler_module"], "cli.tools");
     }
 
     #[test]

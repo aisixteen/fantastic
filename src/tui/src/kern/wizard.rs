@@ -321,8 +321,6 @@ mod tests {
             (saved["reasoning_effort"].clone(), saved["min_p"].clone(), saved["max_tokens"].clone(), saved["handler_module"].clone()),
             (json!("medium"), json!(0.05), json!(4096), json!(VLLM))
         );
-        crate::kern::cps::run(|d| crate::kern::saved::forget(&h, "vllm-1", d)).await.expect("forgotten");
-        assert!(read("vllm-1").is_empty() && read("vllm-1__chat").is_empty(), "both records forgotten");
         assert!(crate::kern::cps::run(|d| crate::kern::saved::save(&h, "x__chat", json!({"handler_module": VLLM}), d)).await.is_err(), "the suffix is reserved");
         let _ = std::fs::remove_dir_all(&dir);
     }

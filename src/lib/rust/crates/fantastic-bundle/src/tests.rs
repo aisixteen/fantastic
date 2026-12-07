@@ -165,9 +165,6 @@ fn utf8_decode_error_str_matches_cpython() {
 fn unicode_predicates_match_cpython() {
     assert!(is_printable(' ') && is_printable('é') && !is_printable('\u{a0}'));
     assert!(is_space('\u{1c}') && is_space('\u{3000}') && !is_space('\u{200b}'));
-    assert_eq!(decimal_value('\u{663}'), Some(3));
-    assert_eq!(decimal_value('9'), Some(9));
-    assert_eq!(decimal_value('\u{b2}'), None);
 }
 
 /// `os_error_class` names the `OSError` subclass CPython raises, which is what
@@ -212,46 +209,6 @@ fn py_strip_and_split_use_pythons_whitespace() {
     assert_eq!(py_split_whitespace("a\u{1f}b\u{1c}c"), ["a", "b", "c"]);
     assert_eq!(py_split_whitespace("  a   b  "), ["a", "b"]);
     assert!(py_split_whitespace("  \u{1d} ").is_empty());
-}
-
-#[test]
-fn py_set_order_matches_cpython() {
-    // A python vector: `list(set([1116,1065,1066,1080]))`.
-    assert_eq!(
-        py_set_order(&[1116, 1065, 1066, 1080]),
-        vec![1080, 1065, 1066, 1116]
-    );
-    // Duplicates drop keeping the first insert's slot.
-    assert_eq!(py_set_order(&[3, 3, 1, 2, 1]), vec![1, 2, 3]);
-    // A resize past 8 slots re-inserts the old table in slot order:
-    // `list(set(range(1, 12)))` is 1..=11 (small ints land in their own slots).
-    let many: Vec<i64> = (1..=11).collect();
-    assert_eq!(py_set_order(&many), many);
-    // 0 is a key like any other.
-    assert_eq!(py_set_order(&[8, 0]), vec![8, 0]);
-    assert!(py_set_order(&[]).is_empty());
-}
-
-#[test]
-fn py_isdigit_matches_cpython() {
-    // `str.isdigit()` — the class `guard_agent_id` refuses an id by, so an
-    // all-digit name cannot read as a message id in prompt text.
-    assert!(py_isdigit("123"));
-    assert!(py_isdigit("0"));
-    // Nd beyond ASCII: ARABIC-INDIC and DEVANAGARI digits are digits.
-    assert!(py_isdigit("\u{0663}"));
-    assert!(py_isdigit("\u{0966}\u{0967}"));
-    // Numeric_Type=Digit OUTSIDE Nd — python says yes, `is_ascii_digit` says no.
-    assert!(py_isdigit("\u{00b2}")); // SUPERSCRIPT TWO
-    assert!(py_isdigit("\u{2460}")); // CIRCLED DIGIT ONE
-    assert!(py_isdigit("\u{2081}")); // SUBSCRIPT ONE
-                                     // Numeric_Type=Numeric, NOT Digit — python says no, rust's `is_numeric` yes.
-    assert!(!py_isdigit("\u{00bd}")); // VULGAR FRACTION ONE HALF
-    assert!(!py_isdigit("\u{2167}")); // ROMAN NUMERAL EIGHT
-                                      // Mixed and empty.
-    assert!(!py_isdigit("1a"));
-    assert!(!py_isdigit("1 2"));
-    assert!(!py_isdigit(""));
 }
 
 #[test]

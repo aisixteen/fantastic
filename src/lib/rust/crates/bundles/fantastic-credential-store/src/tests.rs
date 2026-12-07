@@ -1112,7 +1112,6 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
-    assert!(src.contains("ctx.agent.reflect()"), "the grants come from its plain reflect: {src}");
     assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
 }
 

@@ -18,7 +18,7 @@ use crate::sys::{self, NotificationsOs};
 
 pub const HANDLER_MODULE: &str = "notifications.tools";
 pub const ID: &str = "notifications";
-/// The agent's renderer (an ES module, `export function mount(ctx)`: canvas spec §1.5).
+/// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/notifications.js");
 
 /// What the agent's view may call.

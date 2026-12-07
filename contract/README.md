@@ -1,20 +1,20 @@
-# `contract/` — what this substrate claims, as DATA
+# `contract/` — what the kernel claims, as DATA
 
-Every assertion in here is runtime-agnostic. A wire-visible property is decidable
-from outside, so it is stated ONCE as data and replayed by each runtime's own
-runner — instead of being written four times in four languages and drifting.
+A wire-visible property is decidable from outside, so it is stated once as data and
+replayed by a runner, instead of being written as code.
 
 ```
 contract/
-  requirements.yaml        the canonical registry — every id this suite can pin
   conformance/
-    cases.json             C21: one envelope, many transports, many runtimes
+    cases.json             C21: one envelope, many transports
+                           (`fantastic-kernel/tests/c21_conformance.rs`)
   memory_store/
-    cases.json             one answer from every memory store (ram, sqlite) in every runtime
+    cases.json             one answer from every memory store (ram, sqlite)
+                           (`fantastic-sqlite-store/tests/contract.rs`)
 ```
 
 The agentic scenarios (a DEPLOYABLE config plus the spec of what it must prove)
-are run by the Rust runner over its own corpus,
+live beside their runner,
 `src/lib/rust/crates/bundles/fantastic-static-loader/tests/agentic_corpus/{configs,specs}`;
 the split and the steps DSL below are its format.
 
@@ -29,41 +29,28 @@ key in either is an error naming the file it was found in.
 ## The steps DSL
 
 A spec's `expect.steps` is an ORDERED list. Order is the point: a flat table can
-state a verdict but never a CAUSE. The two-sided gate is the case that forced it
-— opening one grant half at a time and watching the denial move from `egress` to
-`ingress` is what proves the second half was refusing independently all along,
-invisible behind the first.
+state a verdict but never a CAUSE (grant a line, watch the call pass; revoke it,
+watch it refused).
 
 | verb | meaning |
 |---|---|
 | `reach {from,to,send}` | send AS an agent — GATED. The only evidence about reach. The runner stands in for that agent's handler: identity comes only from dispatch, so the send is made where the agent's own code would make it (the dispatch identity). |
 | `operator {to,send,id?}` | send with operator authority — setup, and side-effect reads. Also the only way to ask about EXISTENCE, since target resolution runs before the gate. `id` rides on the batch item, beside `payload`. |
-| `grant`/`revoke {agent,field,to,verbs}` | sugar over an operator `update_agent`. Merges, because `update_agent` REPLACES a field and a bare write would drop every other grant. |
+| `grant`/`revoke {agent,to,line?}` | sugar over an operator `update_agent` of the agent's `can`: `grant` writes the line on target `to` (default `{call: ["*"]}`), `revoke` removes it. |
 | `reboot {}` | persist + rehydrate |
 | `assert_tree {same_as: before_reboot, disk: true}` | the dehydrated shape |
-| `start` / `await_task` / `collect` | fire a send WITHOUT awaiting it, wait for it in `ps`, then await and assert its Outcome. The cancel rows (C14–C16) need a dispatch that is still running. |
-| `reconcile_grants` / `sweep_undeclared` | COMPUTED sweeps — walk what the manifest declares rather than a hand-written list, so a grant somebody added and forgot to assert is still probed |
+| `start` / `await_task` / `collect` | fire a send WITHOUT awaiting it, wait for it in `ps`, then await and assert its Outcome. The cancel rows need a dispatch that is still running. |
 
-`expect` matchers: `allow`, `side`, `reason`, `status`, `contains`, `mentions` / `absent` (a string anywhere / nowhere in the reply, bytes read as utf-8),
+`expect` matchers: `allow`, `reason`, `status`, `contains`, `mentions` / `absent` (a string anywhere / nowhere in the reply, bytes read as utf-8),
 `not_contains`, `error_contains`. Paths in `contains` are dotted with `*` for
 "any element": `files.*.name`.
 
 `$name.field` references a value an earlier step bound — a `start` binds its
 task, so a later `cancel` can name the pid the kernel minted.
 
-Every step may carry `because: <requirement-id>`, and a spec may not claim a
-requirement no step tags. That guard is what keeps the coverage matrix honest.
+A step may carry `because: <label>`, the property it pins; the runner counts them.
 
-## What a runtime must implement
-
-Six primitives, and nothing else is per-runtime:
-
-`load_spec` · `hydrate` · `reboot` · `dehydrate` · `reach` · `denied`/`denial_side`
-
-plus the step executor and one probe bundle for the scenarios that need a
-cancellable in-flight dispatch.
-
-Two phases run per scenario:
+## Two phases per scenario
 
 - **CORE** (PC-1…PC-5) — the price of being a config at all: the
   hydration verdict on the loud channel, the running tree against the declared
@@ -75,13 +62,5 @@ Core runs first, reboot included, so the steps execute against a kernel that has
 been persisted and rehydrated rather than merely built — and so a scenario that
 deletes an agent cannot make PC-4 fail for the right reason at the wrong target.
 
-## Per-runtime exemptions
-
-A runtime that genuinely does not own a verb skips the case BY NAME with the
-reason recorded in its driver — never silently. Anything not named must pass.
-
-## Root ids differ, deliberately
-
-`$root` in a conformance expectation means THAT RUNTIME'S root (rust `core`). Parity asserts the per-runtime value,
-never equality. The target `kernel` is the alias every runtime resolves to its
-own root.
+`$root` in a config or spec means the root, `kernel_state`; the target `kernel` is
+the alias that resolves to it.

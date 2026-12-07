@@ -16,12 +16,6 @@
 //! * **The gutter is the view row and nothing else.** What the model can see is
 //!   a statement the kernel made, never a guess this file assembles.
 
-// The outline's vocabulary is declared WHOLE — `FoldMark`, `Mark::glyph`,
-// `reconcile_open` — so a re-skin or a new zoom has one place to read. The AI
-// panel consumes it as agents that write folds appear in a roster; nothing here
-// is forgotten code.
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
 
 use crate::kern::model::{AgentId, Row, RowId, Task};
@@ -45,15 +39,6 @@ pub enum Mark {
 }
 
 impl Mark {
-    pub fn glyph(self) -> char {
-        match self {
-            Mark::Full => crate::theme::MARK_FULL,
-            Mark::Stub => crate::theme::MARK_STUB,
-            Mark::Fold => crate::theme::MARK_FOLD,
-            Mark::NotInView => crate::theme::MARK_OUT,
-            Mark::Unknown => '?',
-        }
-    }
 }
 
 /// A root's state, from the task table and settle rows — never from prose.
@@ -78,20 +63,6 @@ pub enum Zoom {
 }
 
 impl Zoom {
-    pub fn next(self) -> Self {
-        match self {
-            Zoom::All => Zoom::Decisions,
-            Zoom::Decisions => Zoom::Roots,
-            Zoom::Roots => Zoom::All,
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Zoom::All => "all",
-            Zoom::Decisions => "decisions",
-            Zoom::Roots => "roots",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -594,13 +565,6 @@ pub fn repair_cursor(o: &Outline, want: Option<RowId>) -> Option<RowId> {
     o.lines.first().map(|l| l.id)
 }
 
-/// Drop `open` entries a new fold has swallowed. A PIN survives — that is the
-/// whole of its meaning.
-pub fn reconcile_open(st: &mut OutlineState, covered: &HashSet<RowId>) {
-    st.open
-        .retain(|id| !covered.contains(id) || st.pins.contains(id));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -938,24 +902,6 @@ mod tests {
         let o = run(&s, &st, &tasks, &[]);
         assert_eq!(o.lines[0].closure, Closure::Running);
         assert_eq!(ids(&o), vec![1, 2], "live work is never hidden from you");
-    }
-
-    #[test]
-    fn pin_survives_a_new_fold_and_open_does_not() {
-        let mut st = OutlineState::default();
-        st.open.insert(1);
-        st.open.insert(2);
-        st.pins.insert(2);
-        let covered: HashSet<RowId> = [1, 2].into_iter().collect();
-        reconcile_open(&mut st, &covered);
-        assert!(
-            !st.open.contains(&1),
-            "an unpinned open row is swallowed by the fold"
-        );
-        assert!(
-            st.open.contains(&2),
-            "a pinned row stays open across a refold"
-        );
     }
 
     #[test]

@@ -302,12 +302,6 @@ impl Chan {
     }
 }
 
-/// The watcher's frame for the Home page's `select {id: null}` call, exactly.
-#[must_use]
-pub fn is_select_home(frame: &Value) -> bool {
-    frame["type"] == "event" && frame.get("payload") == Some(&json!({"type": "select", "id": null}))
-}
-
 // ── the guest ────────────────────────────────────────────────────────────────
 
 /// What the steps use of a guest: its agent, its keyboard, its screen, its forwarders.
@@ -338,33 +332,6 @@ pub trait Guest: Watch {
     /// `path` through the home's forward: 200 with `marker` in the body.
     async fn page_served(&self, port: u16, path: &str, marker: &str) -> bool {
         super::kclient::page_served(port, path, marker, HOME_FORWARD, None).await
-    }
-
-    /// Ctrl+0 every 2 s until the `home` watcher sees the Home page's `select {id: null}`.
-    ///
-    /// # Errors
-    /// The watcher failed, or the key never arrived within `step` s.
-    async fn key_reaches_home(&self, port: u16, step: f64) -> Res<()> {
-        let mut ws = super::kclient::ws_connect(port, "/home/ws", HOME_FORWARD, None, None).await.map_err(|e| fail!("the /home/ws watcher: {e}"))?;
-        let end = Instant::now() + Duration::from_secs_f64(step);
-        loop {
-            self.alive()?;
-            self.send_keys(&["ctrl", "0"]).await?;
-            let until = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < until {
-                let left = until.saturating_duration_since(Instant::now());
-                let Ok(next) = tokio::time::timeout(left, futures_util::StreamExt::next(&mut ws)).await else { break };
-                let m = next.ok_or_else(|| fail!("the /home/ws watcher: the socket closed"))?.map_err(|e| fail!("the /home/ws watcher: {e}"))?;
-                if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
-                    if serde_json::from_str::<Value>(&t).is_ok_and(|f| is_select_home(&f)) {
-                        return Ok(());
-                    }
-                }
-            }
-            if Instant::now() > end {
-                return Err(fail!("Ctrl+0 never reached `home` as select {{id: null}} within {step} s"));
-            }
-        }
     }
 
     /// `sh -c script` in the guest; stdout, or a failure with its output.

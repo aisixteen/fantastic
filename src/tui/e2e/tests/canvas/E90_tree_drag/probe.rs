@@ -20,7 +20,7 @@
 //! the sidebar parts of this probe (zoomed-out place, drag from it, collapse kept across a
 //! reload) are gone.
 //!
-//! Thin client (canvas spec): each terminal is ONE exec agent (the frame's id), placed
+//! Thin client: each terminal is ONE exec agent (the frame's id), placed
 //! under the canvas with `meta` and started by the operator; the tree is a file_bridge
 //! folder view drawn by its renderer in its frame body's shadow root. Hide and delete are
 //! the canvas's own `web_call`s, as the page sends them; a drop is the page's canvas

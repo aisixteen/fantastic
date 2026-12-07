@@ -58,10 +58,6 @@ const PW_VAR: &str = "E2E_RELAY_PASSWORD";
 const REACH: [&str; 5] = ["br", "fb", "dead", "rly", "creds"];
 const SUBPROTOCOL: &str = "fantastic.relay.v1";
 
-fn open() -> Value {
-    json!({"$self": "*", "$parent": "*"})
-}
-
 fn short(v: &Value) -> String {
     vshort(v, 240)
 }
@@ -414,18 +410,13 @@ async fn bridge_checks(tag: &str, x: &HostKernel, y: &HostKernel, ywork: &Path, 
 // ─── the run ────────────────────────────────────────────────────────
 
 async fn setup(k: &HostKernel, peer_port: u16, c: &mut Checks) -> Result<()> {
-    let mut fb_cb = open();
-    fb_cb["ws"] = json!("*");
-    fb_cb["rly"] = json!("*");
-    for (aid, cb) in [("fb", fb_cb), ("fb_closed", open())] {
+    for aid in ["fb", "fb_closed"] {
         let rec = create_raw(k, json!({"parent_id": "rest", "handler_module": "file_bridge.tools", "id": aid,
-                                       "root": "data", "allow": ["."], "callable_by": cb})).await?;
+                                       "root": "data", "allow": ["."]})).await?;
         c.need(rec["id"] == aid, format!(":{} create {aid}: {}", k.port, short(&rec)));
     }
-    let mut cb = open();
-    cb["ws"] = json!("*");
     let rec = create_raw(k, json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": "br",
-                                   "host": "127.0.0.1", "port": peer_port, "peer_id": "ws", "callable_by": cb})).await?;
+                                   "host": "127.0.0.1", "port": peer_port, "peer_id": "ws"})).await?;
     c.need(rec["id"] == "br", format!(":{} create br → :{peer_port}: {}", k.port, short(&rec)));
     Ok(())
 }
@@ -484,7 +475,7 @@ async fn dead_peer_checks(k: &HostKernel, mut p: HostKernel, pspec: &KernelSpec,
     println!("\n── dead peer ──");
     let dead_port = free_port()?;
     let made = create_raw(k, json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": "dead", "host": "127.0.0.1",
-                         "port": dead_port, "peer_id": "ws", "callable_by": open()})).await?;
+                         "port": dead_port, "peer_id": "ws"})).await?;
     c.need(made["id"] == "dead" && !truthy(&made["error"]), format!("create the bridge to a dead port: {}", short(&made)));
     let t = Instant::now();
     let b = send(k, "dead", json!({"type": "boot"})).await?;

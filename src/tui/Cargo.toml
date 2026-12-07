@@ -56,6 +56,7 @@ fantastic-core = { path = "../lib/rust/crates/bundles/fantastic-core" }
 fantastic-web-ws = { path = "../lib/rust/crates/bundles/fantastic-web-ws" }
 fantastic-file = { path = "../lib/rust/crates/bundles/fantastic-file" }
 fantastic-exec-bridge = { path = "../lib/rust/crates/bundles/fantastic-exec-bridge" }
+fantastic-exec = { path = "../lib/rust/crates/fantastic-exec" }
 # `ws_bridge` / `relay_connector`: how a CLI kernel bridges to another kernel's `web_ws` (#469).
 fantastic-bridge = { path = "../lib/rust/crates/bundles/fantastic-bridge" }
 # The MCP leg — a bundle built HERE, outside the kernel tree, against the
@@ -87,6 +88,7 @@ fantastic-py-agent = { path = "../lib/rust/crates/bundles/fantastic-py-agent" }
 # one remote MCP server as an agent: its tools are its verbs (the canvas's "MCP server")
 fantastic-mcp-client = { path = "../lib/rust/crates/bundles/fantastic-mcp-client" }
 fantastic-ai-core = { path = "../lib/rust/crates/bundles/fantastic-ai-core" }
+fantastic-ai = { path = "../lib/rust/crates/fantastic-ai" }
 fantastic-vllm-backend = { path = "../lib/rust/crates/bundles/fantastic-vllm-backend", optional = true }
 fantastic-ollama-backend = { path = "../lib/rust/crates/bundles/fantastic-ollama-backend", optional = true }
 fantastic-openai-backend = { path = "../lib/rust/crates/bundles/fantastic-openai-backend", optional = true }

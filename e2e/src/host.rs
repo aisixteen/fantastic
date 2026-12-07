@@ -280,7 +280,7 @@ impl HostKernel {
         let root_file = w.join("agent.yaml");
         if !root_file.exists() {
             std::fs::create_dir_all(&w)?;
-            std::fs::write(&root_file, dump_yaml(&json!({"id": self.root_id, "handler_module": "kernel_state.tools"}))?)?;
+            std::fs::write(&root_file, dump_yaml(&json!({"id": self.root_id, "handler_module": "kernel_state.tools", "daemon": true}))?)?;
         }
         let rest_dir = w.join("agents/web/agents/rest");
         std::fs::create_dir_all(&rest_dir)?;
@@ -681,6 +681,7 @@ mod tests {
         let read = |p: &str| serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap();
         let root = read(".fantastic/agent.yaml");
         assert_eq!(root["memory_store_id"], "memory");
+        assert_eq!(root["daemon"], json!(true), "the fantastic_kernel binary serves only a root that says so");
         let web = read(".fantastic/agents/web/agent.yaml");
         assert_eq!(web["port"], json!(port));
         assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));

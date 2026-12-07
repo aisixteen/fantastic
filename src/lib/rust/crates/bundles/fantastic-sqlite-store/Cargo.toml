@@ -9,7 +9,7 @@ description = "The DURABLE memory store agent (`sqlite_store.tools`): ram_store'
 [dependencies]
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
-fantastic-ram-store = { path = "../fantastic-ram-store" }
+fantastic-memory-rows = { path = "../../fantastic-memory-rows" }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
@@ -22,5 +22,7 @@ rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
+fantastic-ram-store = { path = "../fantastic-ram-store" }
 futures-util = "0.3"
 tempfile = "3"

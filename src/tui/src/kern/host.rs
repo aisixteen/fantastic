@@ -235,9 +235,6 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_web::HANDLER_MODULE, fantastic_web::WebBundle);
     reg.register(fantastic_canvas_page::HANDLER_MODULE, fantastic_canvas_page::CanvasPageBundle);
     reg.register(fantastic_web_ws::HANDLER_MODULE, fantastic_web_ws::WebWsBundle);
-    // THE BROWSER'S SET-UP PAGE, host side. Registered so the page can create
-    // it; it exists only while that page is open (`kern/setup_agent`).
-    reg.register(crate::kern::setup_agent::HANDLER_MODULE, crate::kern::setup_agent::SetupBundle);
     // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
     // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
     reg.register(crate::kern::sidebar::HANDLER_MODULE, crate::kern::sidebar::SidebarBundle);
@@ -493,8 +490,6 @@ impl Host {
             }
             (Err(e), _) | (_, Err(e)) => notes.push(e),
         }
-        // A browser set-up agent lives only while its page is open: never hydrated.
-        crate::kern::setup_agent::sweep(&host).await;
         for n in notes {
             tracing::warn!("{n}");
         }
@@ -837,7 +832,6 @@ mod tests {
             "sqlite_store.tools",
             "ram_store.tools",
             "user_store.tools",
-            "setup.tools",
             "canvas.tools",
             "exec_bridge.tools",
             "user.tools",
@@ -933,7 +927,6 @@ mod tests {
             "ram_store.tools",
             "relay_connector.tools",
             "scheduler.tools",
-            "setup.tools",
             "sidebar.tools",
             "kernels.tools",
             "agents.tools",

@@ -8,6 +8,9 @@ resolver = "2"
 members = [
     "crates/fantastic-kernel",
     "crates/fantastic-io-bridge",
+    "crates/fantastic-exec",
+    "crates/fantastic-memory-rows",
+    "crates/fantastic-ai",
     "crates/fantastic-bundle",
     "crates/fantastic-cli",
     "crates/bundles/fantastic-core",
@@ -31,7 +34,6 @@ members = [
     "crates/bundles/fantastic-anthropic-backend",
     "crates/bundles/fantastic-vllm-backend",
     "crates/bundles/fantastic-foundation-models-backend",
-    "crates/bundles/fantastic-cli-bundle",
     "crates/bundles/fantastic-scenario-probes",
     "crates/bundles/fantastic-exec-bridge",
 ]
@@ -108,7 +110,7 @@ tracing = "0.1"
 strip = "none"
 
 # The dialect layer renders and parses text through these crates; the property tests in
-# `fantastic-ai-core` (2 000 seeded histories per dialect) spend their time in them, 3x
+# `fantastic-ai` (2 000 seeded histories per dialect) spend their time in them, 3x
 # slower unoptimised. Only the leaf crates, so the build of the rest is unchanged.
 [profile.dev.package.minijinja]
 opt-level = 3

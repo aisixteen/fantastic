@@ -87,6 +87,26 @@ async fn open_view_makes_one_view_per_path() {
     assert!(k.resolve_target("fb").unwrap().record().meta.get("can").is_none());
 }
 
+/// A view is the bridge's own child: a record elsewhere in the tree that names the same
+/// bridge, kind and path is not taken for it (#920: no scan of the whole kernel).
+#[tokio::test]
+async fn open_view_finds_only_the_bridges_own_children() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("notes.md"), "hi\n").unwrap();
+    let r = call(
+        &k,
+        "kernel_state",
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": "elsewhere",
+               "view": "file", "bridge": "fb", "path": "notes.md"}),
+    )
+    .await;
+    assert_eq!(r["id"], "elsewhere", "{r}");
+    let made = open(&k, "file", "notes.md").await;
+    assert_eq!(made["created"], true, "{made}");
+    assert_ne!(made["id"], "elsewhere");
+}
+
 #[tokio::test]
 async fn open_view_refuses_bad_arguments_and_unexposed_paths() {
     let tmp = tempfile::TempDir::new().unwrap();

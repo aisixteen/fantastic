@@ -5,11 +5,6 @@
 //! (you have seen it). Two people watching the same kernel disagree about that,
 //! correctly, and neither writes it into the kernel.
 
-// `contains`/`mark` are the pair `App::mark_seen` drives. The AI panel marks rows
-// as the human reads them, which starts mattering the moment an agent that writes
-// conversation rows is in the roster.
-#![allow(dead_code)]
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +35,7 @@ impl Seen {
         }
     }
 
+    #[cfg(test)]
     pub fn contains(&self, id: RowId) -> bool {
         self.ids.contains(&id)
     }

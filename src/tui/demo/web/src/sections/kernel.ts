@@ -38,7 +38,7 @@ export const kernel: Section = {
           flow: [{ edge: "e_you", label: "send files · read" }, { edge: "e_files", label: "read" }],
         },
         {
-          caption: "Before anything runs, the kernel checks the grant on both sides: the caller's can_call and the target's callable_by. No grant, no call.",
+          caption: "Before anything runs, the kernel checks the caller's can lines: a line for this verb on the target or above it. No line, no call.",
           focus: ["kernel", "files"],
         },
         {

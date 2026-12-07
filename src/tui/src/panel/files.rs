@@ -122,6 +122,7 @@ impl FilesPanel {
         }
     }
 
+    #[cfg(test)]
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -491,7 +492,6 @@ impl Panel for FilesPanel {
     fn needs(&self) -> Needs {
         Needs {
             rows: false,
-            reflect: true,
             // a view is live: its folder re-lists, its file re-reads, on what changes
             watch: matches!(self.mode, Mode::Folder | Mode::File),
         }

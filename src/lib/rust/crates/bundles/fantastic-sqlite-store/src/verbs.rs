@@ -1,12 +1,12 @@
 //! The verbs a durable memory store declares (issue #642): the SAME verbs as
 //! `ram_store` — a caller cannot tell the two apart — declared once, in
-//! `fantastic-ram-store`, and used here as they are; only `boot` is this store's own,
+//! `fantastic-memory-rows`, and used here as they are; only `boot` is this store's own,
 //! since it opens the database file.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-pub use fantastic_ram_store::verbs::{
+pub use fantastic_memory_rows::verbs::{
     Append, CopyRows, Dump, GetBytes, Inject, Order, Prune, PutBytes, Read, Search, StoreTables,
 };
 

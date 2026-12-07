@@ -1,0 +1,111 @@
+//! Context-window budgeting primitives for the overflow strategies — a
+//! char-based token ESTIMATE, deliberately tokenizer-agnostic (exactness
+//! is irrelevant for a fit-to-window budget, and tiktoken would be the
+//! WRONG tokenizer for gemma/nemotron). Plus window/budget resolution off
+//! the agent record meta.
+
+use crate::constants::{BUDGET_FLOOR, CHARS_PER_TOKEN};
+use fantastic_bundle::py_json_dumps;
+use serde_json::{json, Map, Value};
+
+/// Rough token estimate for ONE message — counts the SERIALIZED form, because
+/// role + content + the JSON envelope all consume real context.
+///
+/// It counts what it is given: on the pass path that is the message as the pass sends
+/// it ([`crate::model_format::pass::Pass::tokens`]), so no stored attribute and no
+/// internal key is counted.
+pub fn estimate_one(message: &Value) -> i64 {
+    // THE `json.dumps` SHAPE AND ITS LENGTH: `, `/`: ` separators, `\uXXXX`
+    // escapes (ensure_ascii), and CODE POINTS. `serde_json`'s compact separators
+    // and byte length made every estimate smaller — by 2 chars per
+    // key, and by 5 per non-ASCII character.
+    let n = py_json_dumps(message, true, None).chars().count();
+    n.div_ceil(CHARS_PER_TOKEN) as i64
+}
+
+/// Sum of [`estimate_one`] across a message slice.
+pub fn estimate_tokens(messages: &[Value]) -> i64 {
+    messages.iter().map(estimate_one).sum()
+}
+
+/// The model's usable window, by STATIC precedence (no fallback-chain):
+/// `context_window` (the explicit per-agent override — works on any
+/// backend incl. vllm/responses which have no `num_ctx`) → `num_ctx`
+/// (ollama's real knob) → `model_window`, THE BACKEND'S OWN window
+/// ([`crate::agent_loop::BackendConfig::model_window`]):
+/// [`crate::constants::DEFAULT_CONTEXT_WINDOW`]
+/// for a server whose window the kernel cannot know, the model's real window
+/// where the backend can read it (foundation_models_backend: the SDK's
+/// `contextSize`). Named at every call — a backend's window is never assumed.
+pub fn resolve_context_window(meta: &Map<String, Value>, model_window: i64) -> i64 {
+    for key in ["context_window", "num_ctx"] {
+        if let Some(v) = meta.get(key).and_then(Value::as_i64) {
+            return v;
+        }
+    }
+    model_window
+}
+
+/// Output headroom reserved out of the window: the record's `output_reserve` (its
+/// declared range and default are the record's, see [`crate::record::AiRecord`]).
+pub fn output_reserve(meta: &Map<String, Value>) -> i64 {
+    crate::record::ai::RECORD
+        .get(meta, "output_reserve")
+        .and_then(|v| v.as_i64())
+        .expect("output_reserve declares its default")
+}
+
+/// Token budget for the INPUT (window minus output headroom), floored.
+pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
+    (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
+}
+
+/// The agent's configured `recent_n` (verbatim recent messages kept by
+/// compact/truncate); its range and default are the record's declared ones.
+pub fn recent_n(meta: &Map<String, Value>) -> usize {
+    crate::record::ai::RECORD
+        .get(meta, "recent_n")
+        .and_then(|v| v.as_i64())
+        .expect("recent_n declares its default") as usize
+}
+
+/// Tokens a reply may occupy INLINE in the model's next pass. Above this it is
+/// stored and digested. An eighth of the input budget: a 12k window inlines
+/// ~1.4k tokens (a reflect, an error, a short read) and digests a 6.8KB file
+/// body.
+#[must_use]
+pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
+    (budget(meta, model_window) / 8).max(BUDGET_FLOOR)
+}
+
+/// THE CAP INVARIANT. Every verb an agent calls on itself must answer UNDER the
+/// inline cap, or its answer is stored and digested and the model pulls its own
+/// reply (a large grep result comes back as a receipt and the run drowns in
+/// pulls). Keep items from the front while the
+/// rendered reply fits. Returns `(kept, truncated)`.
+///
+/// MEASURED ON THE SERIALIZED FORM, with headroom for the envelope the verb
+/// wraps around these items (`total`, `next`, …). JSON escaping inflates raw
+/// text by up to ~30% on newline-heavy bodies; the margin is what keeps "fits"
+/// true at the seam.
+#[must_use]
+pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
+    let cap = (cap_tokens as f64 * 0.8) as i64;
+    let mut kept: Vec<Value> = Vec::new();
+    for it in items {
+        // SIGNED, as `len(kept) >= limit` reads it: a NEGATIVE limit is already
+        // satisfied by the empty page, so it returns one — `as u64`/`as usize`
+        // turned `-1` into "no limit" and served every row that fit.
+        if limit.is_some_and(|l| kept.len() as i64 >= l) {
+            return (kept, true);
+        }
+        let mut trial = kept.clone();
+        trial.push(it.clone());
+        let rendered = py_json_dumps(&Value::Array(trial.clone()), true, None);
+        if estimate_one(&json!({"role": "user", "content": rendered})) > cap {
+            return (kept, true);
+        }
+        kept = trial;
+    }
+    (kept, false)
+}

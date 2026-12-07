@@ -909,8 +909,8 @@ pub fn set_marks(payload: &Value) -> Vec<String> {
     }
 }
 
-/// The store's renderer (an ES module, `export function mount(ctx)`): ref names, hosts,
-/// field names and who may use the store — never a value. It re-reads on `stored` /
+/// The store's renderer (an ES module, `export function mount(ctx)`): ref names, hosts
+/// and field names — never a value. It re-reads on `stored` /
 /// `forgotten` (`ctx.agent.on`).
 const RENDERER: &str = include_str!("credentials_renderer.js");
 
@@ -957,7 +957,7 @@ impl Handler for CredentialStoreBundle {
         &record::RECORD
     }
 
-    /// The refs and grants drawn, never a value (`credentials_renderer.js`).
+    /// The refs drawn, never a value (`credentials_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
     }

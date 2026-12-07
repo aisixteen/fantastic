@@ -50,7 +50,7 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::outcome::{body_at, Blob};
 use fantastic_kernel::refusal::{missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED};
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_ram_store::{as_id, may_copy, row_refs, stage_rows, stage_tables};
+use fantastic_memory_rows::{as_id, may_copy, row_refs, stage_rows, stage_tables};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 

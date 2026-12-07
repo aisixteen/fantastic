@@ -272,7 +272,6 @@ is out of scope for this image.
 `boot-check` checks, in the booted image: the run file names a live
 `fantastic-app` with `SHELL` set; the logind session is `wayland` on seat0/tty1
 and active; the app announced its home; `home` `list` answers over `/user/ws`;
-Ctrl+0, sent through QEMU, reaches `home` as the Home page's `select {id: null}`;
 the screen is not blank and changes when a canvas page opens; a canvas started
 from the kiosk runs on the sidecar; and after SIGTERM to the app the kiosk comes
 back (`NRestarts` + 1, a new pid), the canvas keeps its pid and is adopted, and

@@ -30,17 +30,13 @@ HOST kernel (this container: rust)         FRONTEND kernel (browser, ts/)
   scheduler ws_bridge                                  the SAME web_ws WS wire)
 ```
 
-The host **serves** the frontend (a static `file_bridge` agent) and **relays** the WS
-bus — it renders no UI itself. Every panel/tile is a **frontend** agent that the
-canvas iframes. Binding is **weak**: agents reference peers by **id** + duck-typed
-verbs (`get_webapp`, `render_html`, `reload_html`), never by concrete type — so a
-backend runs headless with no view, and a view attaches/detaches freely.
+The host **serves** the canvas page and **relays** the WS bus — it renders no UI
+itself. An agent's view is its bundle's renderer (an ES module, `export function
+mount(ctx)`) that the canvas page mounts in a cell; the view calls its own agent
+(`web_call`) and hears its events. Binding is **weak**: agents reference peers by
+**id**, never by concrete type — so a backend runs headless with no view, and a view
+attaches/detaches freely.
 
-Three view contracts the canvas/host already understand:
-
-- `get_webapp → {url, default_width, default_height, title}` — canvas iframes it as a tile.
-- `render_html → {html}` — duck-typed panel body.
-- `reload_html` event — any agent emits it to reload its connected view.
 - static assets: any `file_bridge` agent serves `GET /<file_id>/file/<path>`.
 
 > **Ported status.** The host bundles below all ship in this image. What is **not** ported
@@ -175,18 +171,17 @@ motif beside a manim animation.)*
 
 ```text
 HOST:      exec_bridge (computes frames/point-clouds) + file_bridge agent (serves js/assets)
-FRONTEND:  gl_agent (WebGL content)  ── fed by the host job; iframed by canvas
+FRONTEND:  a py_agent panel (its renderer draws the WebGL content) ── fed by the host job
 ```
 
-**Wiring:** `gl_agent` renders the shader/point-cloud; the host job streams data to
+**Wiring:** the panel's renderer draws the shader/point-cloud; the host job streams data to
 it by id; static assets via `/<file>/file/<path>`. A separate "explainer" animation
 (e.g. manim) is just a plain `exec_bridge` **render job** — no special agent.
 
-**Hand to an LLM:** *"Create a `gl_agent` with my point-cloud shader; feed it frames
-from an `exec_bridge` job; drop it on the canvas."*
+**Hand to an LLM:** *"Create a `py_agent` panel whose renderer draws my point-cloud
+shader; feed it frames from an `exec_bridge` job."*
 
-**⚠ Today:** `gl_agent` **is** ported (frontend). **Not** ported: your specific
-shaders/`*.js` (app content — you supply them), and **headless/CI WebGL is
+**⚠ Today:** your specific shaders/`*.js` are app content (you supply them), and **headless/CI WebGL is
 disabled** — a GL panel needs a real browser+GPU, not the test-headless path.
 
 ---
@@ -239,7 +234,7 @@ memory anywhere + spawns ai/py **by id**. Each project can also be a **container
 `exec_bridge` job and dial the tunnel's local end).
 
 **Hand to an LLM:** *"For each project dir, create a `local_runner` (or run its
-container); bridge to it; iframe its webapp as a canvas tile. To reach a project on
+container); bridge to it; open its agents as canvas cells. To reach a project on
 another machine, bridge to its `ip:port`."*
 
 **⚠ Today:** fully ported (`local_runner`, `ssh_runner`, `ws_bridge`) — and the

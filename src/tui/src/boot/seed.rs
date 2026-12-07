@@ -12,7 +12,10 @@
 //! disagree.
 //!
 //! THE TREE AND ITS LINES ARE THESE RECORDS (grant model v9): every `can` line the
-//! initial tree holds is written here, and no code writes one later.
+//! initial tree holds is written here, and no code writes one later. An embedder's
+//! blueprint may add lines to an agent an earlier blueprint wrote (a parent entry's
+//! `can`), each checked as the kernel checks a line handed out: the agent's ancestors
+//! hold it (see [`add_lines`]).
 
 use serde_json::{Map, Value};
 
@@ -120,12 +123,13 @@ fn write_level(dir: &std::path::Path, list: &[Value], seen: &mut Written, who: &
 /// - an agent an EARLIER blueprint wrote, or
 /// - the ROOT (`@root`, or the kernel's own root id).
 ///
-/// It carries `id` and `agents:` (written beneath that agent), nothing else: an
-/// agent's lines are in its own record, written once by whoever writes the
-/// record, and no writer adds a line to another agent's.
+/// It carries `id`, `agents:` (written beneath that agent) and, on an agent (not the
+/// root, whose record is the kernel's), `can:`: lines added to that agent's record once
+/// the whole blueprint is written ([`add_lines`]). Nothing else.
 fn write_blueprint(_cli: &std::path::Path, agents_dir: &std::path::Path, list: &[Value], seen: &mut Written, who: &str) -> Result<(), String> {
     let earlier: std::collections::HashSet<String> = seen.ids.keys().cloned().collect();
     let root_id = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
+    let mut lines: Vec<(String, Map<String, Value>)> = Vec::new();
     for entry in list {
         let id = entry
             .as_object()
@@ -139,10 +143,15 @@ fn write_blueprint(_cli: &std::path::Path, agents_dir: &std::path::Path, list: &
         let obj = entry.as_object().expect("an entry with an id is a map");
         let is_root = id == ROOT_PLACEHOLDER || id == root_id;
         let first = seen.ids.get(id).map_or_else(|| "the kernel".to_string(), |(_, f)| f.clone());
-        if let Some(extra) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "agents")) {
+        if let Some(extra) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "agents" | "can") || (is_root && k.as_str() == "can")) {
             return Err(format!(
-                "blueprint: `{id}` in {who} is already written by {first}; as a parent it may carry only `id` and `agents`, not `{extra}`"
+                "blueprint: `{id}` in {who} is already written by {first}; as a parent it may carry only `id`, `agents` and (not on the root) `can`, not `{extra}`"
             ));
+        }
+        match obj.get("can") {
+            None => {}
+            Some(Value::Object(can)) => lines.push((id.to_string(), can.clone())),
+            Some(_) => return Err(format!("blueprint: `{id}.can` must be a map")),
         }
         let under = if is_root {
             agents_dir.to_path_buf()
@@ -155,6 +164,132 @@ fn write_blueprint(_cli: &std::path::Path, agents_dir: &std::path::Path, list: &
             None => {}
             Some(Value::Array(k)) => write_level(&under, k, seen, who)?,
             Some(_) => return Err(format!("blueprint: `{id}.agents` must be a list")),
+        }
+    }
+    add_lines(agents_dir, &lines, seen, who)
+}
+
+/// The ids from the top of the tree down to the agent at `at` (itself last): disk position
+/// is the parent, so the chain is the `…/agents/<id>` steps of its path.
+fn chain(agents_dir: &std::path::Path, at: &std::path::Path) -> Vec<String> {
+    at.strip_prefix(agents_dir)
+        .map(|rel| {
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .filter(|c| c != "agents")
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn record_at(at: &std::path::Path) -> Result<Map<String, Value>, String> {
+    match atomic::read_yaml(&at.join("agent.yaml"))? {
+        Value::Object(m) => Ok(m),
+        _ => Err(format!("blueprint: {} is not a record", at.display())),
+    }
+}
+
+/// Does `held` (a record's line) cover `want` (one key of a line: `call` verbs, or another
+/// level)? `call` verbs are covered verb by verb by a `call` holding them or `*`, and by any
+/// `update` (an update line calls every verb); another level only by the same level, the
+/// same value.
+fn covers(held: &Value, key: &str, want: &Value) -> bool {
+    if key == "call" {
+        let has = |v: &Value| {
+            held.get("call")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.contains(v) || a.contains(&Value::from("*")))
+        };
+        return held.get("update").is_some()
+            || want.as_array().is_some_and(|w| w.iter().all(has));
+    }
+    held.get(key) == Some(want)
+}
+
+/// Add each parent entry's `can` to that agent's record, after the whole blueprint is
+/// written (a line may name an agent the same blueprint writes further down).
+///
+/// A line on a target the record holds no line on is written as given; on a target it
+/// holds one on, the levels are merged: `call` verbs join, another level is added when
+/// the record holds none of it and must be the same when it does.
+///
+/// Each line is checked as the kernel checks a line handed out (ancestor cap): every
+/// ancestor of the agent whose tree does not hold the target holds the line too, on the
+/// target or on one of its ancestors. The root holds every line.
+fn add_lines(agents_dir: &std::path::Path, lines: &[(String, Map<String, Value>)], seen: &Written, who: &str) -> Result<(), String> {
+    let root_id = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
+    let at = |id: &str| seen.ids.get(id).map(|(p, _)| p.clone());
+    // merge first: a line may be held by an ancestor's line this same blueprint adds
+    let mut added: Vec<(String, String, Map<String, Value>)> = Vec::new();
+    for (id, can) in lines {
+        let here = at(id).ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
+        let mut rec = record_at(&here)?;
+        let held = rec
+            .entry("can")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or_else(|| format!("blueprint: `{id}.can` is not a map"))?;
+        for (target, line) in can {
+            let target = if target == ROOT_PLACEHOLDER { root_id.to_string() } else { target.clone() };
+            let line = line
+                .as_object()
+                .ok_or_else(|| format!("blueprint: `{id}.can.{target}` in {who} must be a map"))?;
+            let slot = held
+                .entry(target.clone())
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .ok_or_else(|| format!("blueprint: `{id}.can.{target}` is not a map"))?;
+            for (key, want) in line {
+                match (key.as_str(), slot.get_mut(key)) {
+                    ("call", Some(Value::Array(verbs))) => {
+                        for v in want.as_array().into_iter().flatten() {
+                            if !verbs.contains(v) {
+                                verbs.push(v.clone());
+                            }
+                        }
+                    }
+                    (_, None) => {
+                        slot.insert(key.clone(), want.clone());
+                    }
+                    (_, Some(have)) if have == want => {}
+                    (_, Some(have)) => {
+                        return Err(format!(
+                            "blueprint: `{id}` holds `{key}: {have}` on `{target}`; {who} adds `{want}`, which does not merge into it"
+                        ))
+                    }
+                }
+            }
+            added.push((id.clone(), target, line.clone()));
+        }
+        atomic::write_yaml(&here.join("agent.yaml"), &Value::Object(rec))?;
+    }
+    for (id, target, line) in &added {
+        let holder = chain(agents_dir, &at(id).unwrap_or_default());
+        let target_chain = if target == root_id {
+            Vec::new()
+        } else {
+            chain(agents_dir, &at(target).ok_or_else(|| {
+                format!("blueprint: {who} gives `{id}` a line on `{target}`, which is not written")
+            })?)
+        };
+        // the ancestors of the holder, nearest first; the root (above the top) holds all
+        for a in holder.iter().rev().skip(1) {
+            if target_chain.contains(a) {
+                break; // its tree holds the target, and so does every tree above it
+            }
+            let a_can = record_at(&at(a).unwrap_or_default())?
+                .get("can")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let reach = target_chain.iter().map(String::as_str).chain(std::iter::once(target.as_str()));
+            let held_by = |key: &str, want: &Value| {
+                reach.clone().any(|t| a_can.get(t).is_some_and(|h| covers(h, key, want)))
+            };
+            if let Some((key, want)) = line.iter().find(|(k, w)| !held_by(k, w)) {
+                return Err(format!(
+                    "blueprint: {who} gives `{id}` `{key}: {want}` on `{target}`, which its ancestor `{a}` does not hold"
+                ));
+            }
         }
     }
     Ok(())
@@ -293,7 +428,6 @@ mod tests {
         let kids = list.iter().find(|e| e["id"] == json!(USER)).and_then(|u| u["agents"].as_array()).expect("user holds the tree");
         let mem = kids.iter().find(|e| e["id"] == json!("memory")).expect("the store is in the blueprint");
         assert_eq!(mem["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));
-        assert!(mem.get("operator").is_none(), "the kernel no longer writes the AI store");
         assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
@@ -621,10 +755,57 @@ mod tests {
         assert_eq!(rec(&p, "probe/agent.yaml")["id"], "probe");
         assert!(!p.store.join("agent.yaml").exists(), "the root record stays the kernel's");
         let _ = std::fs::remove_dir_all(&p.work);
-        // a line on a stock agent's record is that record's: no parent entry adds one
-        let (p, r) = seed_with("emb_line", "agents:\n  - id: user\n    can:\n      probe: {call: [ping]}\n");
-        assert!(r.is_err(), "{r:?}");
+        // the root's record is the kernel's: no line is added to it
+        let (p, r) = seed_with("emb_root_can", "agents:\n  - id: '@root'\n    can:\n      user: {call: [reflect]}\n");
+        assert!(r.unwrap_err().contains("`can`"));
         let _ = std::fs::remove_dir_all(&p.work);
+        // a line on an agent no blueprint writes
+        let (p, r) = seed_with("emb_line", "agents:\n  - id: user\n    can:\n      probe: {call: [ping]}\n");
+        assert!(r.unwrap_err().contains("probe"));
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// The page leg of an embedder: its blueprint writes an agent under `user` and gives the
+    /// stock `canvas_ws` a line on it (the stock `web` above it holds the line, on `user`).
+    #[test]
+    fn a_parent_entry_adds_the_lines_its_ancestors_hold_to_a_stock_record() {
+        let plain = sandbox("emb_can_plain");
+        write_all(&plain).unwrap();
+        let bp = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      sidebar: {call: [web_call, list]}\n      '@root': {call: [reflect]}\n";
+        let (p, r) = seed_with("emb_can", "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
+        assert_eq!(r, Ok(true));
+        let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
+        let mut want = rec(&plain, ws);
+        want["can"]["probe"] = json!({"call": ["reflect", "watch"]});
+        assert_eq!(rec(&p, ws), want, "the line is added; every other field and line stays");
+        let _ = std::fs::remove_dir_all(&p.work);
+        // `list` on the sidebar: the stock `web` holds no such verb there, so the leg may not
+        let (p, r) = seed_with("emb_can_cap", bp);
+        let err = r.unwrap_err();
+        assert!(err.contains("canvas_ws") && err.contains("sidebar") && err.contains("`web`"), "{err}");
+        let _ = std::fs::remove_dir_all(&p.work);
+        let _ = std::fs::remove_dir_all(&plain.work);
+    }
+
+    #[test]
+    fn a_parent_entrys_line_merges_into_the_line_the_record_holds() {
+        let plain = sandbox("emb_merge_plain");
+        write_all(&plain).unwrap();
+        let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
+        let held = rec(&plain, ws)["can"]["sidebar"]["call"].as_array().unwrap().clone();
+        // `reflect` is held already, `web_call` too: nothing new, and nothing doubled
+        let (p, r) = seed_with("emb_merge", "agents:\n  - id: canvas_ws\n    can:\n      sidebar: {call: [reflect, web_call]}\n");
+        assert_eq!(r, Ok(true));
+        assert_eq!(rec(&p, ws)["can"]["sidebar"]["call"], Value::Array(held));
+        let _ = std::fs::remove_dir_all(&p.work);
+        // a call line beside a held one: another level is added beside it
+        let p = sandbox("emb_merge_create");
+        let first = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
+        let second = "agents:\n  - id: probe\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
+        assert_eq!(seed_dir_with(&p.store, &[first, second]), Ok(true));
+        assert_eq!(rec(&p, "user/agents/probe/agent.yaml")["can"]["probe"], json!({"call": ["send"], "create": {"who": ["*"], "what": "*"}}));
+        let _ = std::fs::remove_dir_all(&p.work);
+        let _ = std::fs::remove_dir_all(&plain.work);
     }
 
     #[test]

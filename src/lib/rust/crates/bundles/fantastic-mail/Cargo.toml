@@ -7,7 +7,7 @@ license.workspace = true
 description = "Mail agent: IMAP read (list, fetch, mark) and SMTP send behind a person's approval, over mailbox and recipient allowlists."
 
 [dependencies]
-fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
