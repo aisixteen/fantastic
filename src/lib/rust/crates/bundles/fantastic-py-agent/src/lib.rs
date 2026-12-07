@@ -39,6 +39,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 pub mod record;
+mod starter;
 pub mod verbs;
 
 /// What py_agent is for — its one short man text; the verbs are rendered from their
@@ -229,7 +230,7 @@ impl PyAgentBundle {
     }
 
     /// Spawn the instance's program (idempotent while it runs).
-    async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+    pub(crate) async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         if let Some(r) = run_of(kernel, id) {
             if *r.phase.borrow() != Phase::Stopped {
                 return Value::Null;
@@ -239,6 +240,9 @@ impl PyAgentBundle {
             .resolve_target(id.as_str())
             .map(|a| a.record().meta)
             .unwrap_or_default();
+        if record.contains_key("starter") && !record.contains_key("command") {
+            return starter::seed(id, kernel, &record).await;
+        }
         let spec = match Spec::of(&record) {
             Ok(s) => s,
             Err(e) => return refusal(MISSING_ARG, format!("{}: {e}", id.as_str())),
@@ -569,6 +573,10 @@ impl Handler for PyAgentBundle {
     ) -> Option<String> {
         let mut next = record.clone();
         next.extend(meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        // born from a starter: its program settings come at its first boot
+        if next.contains_key("starter") && !next.contains_key("command") {
+            return starter::check(&next).err();
+        }
         Spec::of(&next).err()
     }
 

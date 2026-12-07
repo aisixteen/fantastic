@@ -445,10 +445,11 @@ impl BackendBundle {
         .await;
     }
 
-    /// A starter placed (owner's workflow b): its program files copied into a NEW
-    /// `programs/py_<hex>/` of the state folder, and ONE `py_agent.tools` agent made
-    /// under `canvas_root` whose own record holds the program (`command`, `verbs`,
-    /// `renderer`, `inherit_env`, `folder`).
+    /// A starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
+    /// `canvas_root`, its record naming the `starter` and the NEW folder its program goes
+    /// in (`programs/py_<hex>/` of the state folder), with `PATH` for the program. At its
+    /// first boot the agent writes the starter's files there and takes its program
+    /// settings on its own record.
     async fn spawn_bundle(
         host: &Host,
         by: &By,
@@ -464,14 +465,10 @@ impl BackendBundle {
         };
         let name = format!("py_{}", &hex8()[..6]);
         let id = format!("{name}_1");
-        let fields = match crate::kern::starter::scaffold(&state, kind, &id) {
-            Ok(f) => f,
-            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: {e}"))).await,
-        };
-        let folder = fields.get("folder").and_then(Value::as_str).unwrap_or_default().to_string();
+        let folder = state.join("programs").join(&id).display().to_string();
         let mut spec = stamp;
-        for (k, v) in fields {
-            spec.insert(k, v);
+        for (k, v) in [("starter", json!(kind)), ("folder", json!(folder)), ("inherit_env", json!(["PATH"]))] {
+            spec.insert(k.into(), v);
         }
         for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(fantastic_py_agent::HANDLER_MODULE))] {
             spec.insert(k.into(), v);

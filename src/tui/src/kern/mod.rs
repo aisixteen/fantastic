@@ -11,7 +11,6 @@ pub mod orient;
 pub mod prompt;
 pub mod root_ai;
 pub mod backend;
-pub mod starter;
 pub use fantastic_agents as agents;
 pub mod host;
 pub use fantastic_kernels as kernels;

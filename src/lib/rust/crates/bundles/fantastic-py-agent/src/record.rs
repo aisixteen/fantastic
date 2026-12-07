@@ -30,6 +30,11 @@ pub struct Record {
     pub inherit_env: Option<Vec<String>>,
     /// Environment variables set for the program, over what it inherits.
     pub env: Option<Map<String, Value>>,
+    /// The starter the agent is born from (`python_agent`): at its first boot it writes the
+    /// starter's files into `folder` (a new folder) and takes the starter's `command`,
+    /// `args`, `verbs` and `renderer` on its own record.
+    #[schemars(length(min = 1))]
+    pub starter: Option<String>,
 }
 
 fantastic_kernel::record!(Record, open);

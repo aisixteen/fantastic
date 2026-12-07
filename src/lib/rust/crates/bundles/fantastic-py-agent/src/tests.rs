@@ -534,3 +534,45 @@ fn no_renderer_field_is_name_only() {
     // no folder, no renderer
     assert!(Handler::renderer(&PyAgentBundle, &rec(json!({"renderer": "renderer.js"}))).is_none());
 }
+
+/// An agent born from a starter: its first boot writes the starter's files into its new
+/// folder and its program settings on its own record, then runs the program.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_born_from_a_starter_writes_its_program_and_runs_it() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = tmp.path().join("programs").join("py_s1");
+    let r = create(
+        &kernel,
+        "py_s1",
+        json!({"starter": "python_agent", "folder": folder.to_string_lossy(), "inherit_env": ["PATH"]}),
+    )
+    .await;
+    assert_eq!(r["id"], "py_s1", "{r}");
+    let mut out = Value::Null;
+    for _ in 0..100 {
+        out = call(&kernel, "py_s1", json!({"type": "hello", "name": "s"})).await;
+        if out["greeting"] == "hello, s" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(out["greeting"], "hello, s", "{out}");
+    assert!(folder.join("agent.py").is_file());
+    let meta = kernel.resolve_target("py_s1").unwrap().record().meta;
+    assert_eq!(meta["command"], "python3");
+    assert_eq!(meta["renderer"], "renderer.js");
+    assert!(meta.get("can").is_none(), "a starter sets no grant");
+    delete(&kernel, "py_s1").await;
+}
+
+/// A starter that is not one py_agent ships, or no folder for it, is refused at the create.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_starter_or_no_folder_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let r = create(&kernel, "py_s2", json!({"starter": "nope", "folder": tmp.path().join("x").to_string_lossy()})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("python_agent"), "{r}");
+    let r = create(&kernel, "py_s3", json!({"starter": "python_agent"})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("folder"), "{r}");
+}
