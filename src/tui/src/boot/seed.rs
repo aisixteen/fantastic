@@ -271,7 +271,7 @@ mod tests {
         inset.sort();
         assert_eq!(
             inset,
-            vec!["canvas_root", "credentials", "exec", "files", "home", "memory", "store", "web"]
+            vec!["canvas_root", "cli_credentials", "exec", "files", "home", "memory", "page_credentials", "store", "web"]
         );
 
         assert!(
@@ -323,87 +323,75 @@ mod tests {
         json!({"call": ["web_call", "reflect", "watch"]})
     }
 
+    /// The blueprint's records: `id → (parent id, can)`, `None` for a level-one record,
+    /// a line on `@root` under the kernel's root id, as the writer puts them.
+    fn blueprint_tree() -> std::collections::BTreeMap<String, (Option<String>, Value)> {
+        fn walk(list: &[Value], parent: Option<&str>, out: &mut std::collections::BTreeMap<String, (Option<String>, Value)>) {
+            for e in list {
+                let id = e["id"].as_str().expect("an id").to_string();
+                let mut can = e.get("can").cloned().unwrap_or(Value::Null);
+                if let Some(m) = can.as_object_mut() {
+                    if let Some(v) = m.remove(ROOT_PLACEHOLDER) {
+                        m.insert(ROOT_ID.to_string(), v);
+                    }
+                }
+                out.insert(id.clone(), (parent.map(str::to_string), can));
+                walk(e["agents"].as_array().map(Vec::as_slice).unwrap_or_default(), Some(&id), out);
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(&entries(BLUEPRINT).unwrap(), None, &mut out);
+        out
+    }
+
     #[test]
-    fn the_seeded_tree_and_its_lines_are_the_initial_tree() {
+    fn the_seeded_tree_and_its_lines_are_the_blueprints() {
         let p = sandbox("initial");
         write_all(&p).unwrap();
-        let star = json!({"create": {"who": ["*"], "what": "*"}});
-        let none = Value::Null;
-        let expect: Vec<(&str, Option<&str>, Value)> = vec![
-            ("kernel_memory", None, none.clone()),
-            ("sidebar", None, json!({"files": {"call": ["reflect"]}, ROOT_ID: {"call": ["reflect"]}})),
-            ("kernels", Some("sidebar"), none.clone()),
-            ("agents", Some("sidebar"), json!({"files": {"call": ["reflect"]}, ROOT_ID: {"call": ["reflect"]}})),
-            (
-                USER,
-                None,
-                json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()}),
-            ),
-            ("store", Some(USER), none.clone()),
-            ("prompt_file", Some("store"), json!({"$parent": {"call": ["read", "watch_path", "unwatch_path"]}})),
-            ("memory", Some(USER), none.clone()),
-            ("credentials", Some(USER), none.clone()),
-            ("files", Some(USER), none.clone()),
-            ("static_files", Some("files"), json!({"$parent": {"call": ["list", "read_stream", "watch_path", "unwatch_path"]}})),
-            ("exec", Some(USER), none.clone()),
-            ("home", Some(USER), none.clone()),
-            (
-                "web",
-                Some(USER),
-                json!({
-                    "canvas_root": star.clone(),
-                    "static_files": {"call": ["read", "list", "read_stream"]},
-                    "user": {"call": ["web_call", "reflect", "watch"]},
-                    "sidebar": page_call(),
-                    "kernels": page_call(),
-                    "agents": page_call(),
-                }),
-            ),
-            // every page socket runs as this leg: web_call, reflect and watch on the canvas_root subtree
-            ("canvas_ws", Some("web"), json!({"canvas_root": page_call(), "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})),
-            ("canvas_page", Some("web"), json!({"static_files": {"call": ["read", "list"]}})),
-            (
-                "mcp",
-                Some("web"),
-                json!({
-                    "canvas_root": star.clone(),
-                }),
-            ),
-            ("mcp_config", Some("mcp"), none.clone()),
-            (
-                "canvas_root",
-                Some(USER),
-                json!({
-                    "canvas_root": star.clone(),
-                    "memory": {"call": ["append", "read", "copy", "search", "put_bytes", "get_bytes"]},
-                    "prompt_file": {"call": ["read", "watch"]},
-                    "credentials": {"call": ["get"]},
-                    "user": {"call": ["inquiry", "inquiries", "answer_inquiry"]},
-                    "home": {"call": ["load_tree"]},
-                    "files": {"call": ["list", "read", "watch_path", "unwatch_path", "watch"]},
-                    ROOT_ID: {"call": ["reflect"]},
-                }),
-            ),
-            (
-                "canvas_garage",
-                Some("canvas_root"),
-                json!({
-                    "credentials": {"call": ["get"]},
-                    "memory": {"call": ["append", "read", "copy", "search"]},
-                    "canvas_garage": {"create": {"who": ["*"], "what": {
-                        "ai_chat.tools": {"model": "*"},
-                        "exec_bridge.tools": {"allowed": "*"},
-                        "file_bridge.tools": {"root": "*"},
-                        "anthropic_backend.tools": {"can": {"credentials": {"call": ["get"]}}, "endpoint": "*", "model": "*"},
-                    }}},
-                }),
-            ),
-        ];
-        let want: std::collections::BTreeMap<String, (Option<String>, Value)> = expect
-            .into_iter()
-            .map(|(id, parent, can)| (id.to_string(), (parent.map(str::to_string), can)))
-            .collect();
-        assert_eq!(tree(&p), want);
+        assert_eq!(tree(&p), blueprint_tree());
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// ONE KEY STORE PER TRUST AREA (#918): the page's and the shell's, both beside the
+    /// agents that use them. Each flow's store is named (`credential_store_id`); the main
+    /// canvas holds `get` on both (the cap of the key lines it hands out), the garage on
+    /// the page's only, and no line names any other store.
+    #[test]
+    fn each_trust_area_names_its_own_key_store() {
+        let p = sandbox("stores");
+        write_all(&p).unwrap();
+        let t = tree(&p);
+        for s in ["page_credentials", "cli_credentials"] {
+            assert_eq!(t[s], (Some(USER.to_string()), Value::Null), "{s} sits under user and holds no line");
+            assert_eq!(rec(&p, &format!("user/agents/{s}/agent.yaml"))["handler_module"], json!("credential_store.tools"));
+        }
+        for (rel, store) in [
+            ("user/agent.yaml", "cli_credentials"),
+            ("user/agents/web/agent.yaml", "page_credentials"),
+            ("user/agents/web/agents/mcp/agent.yaml", "cli_credentials"),
+            ("user/agents/canvas_root/agent.yaml", "page_credentials"),
+        ] {
+            assert_eq!(rec(&p, rel)["credential_store_id"], json!(store), "{rel}");
+        }
+        let get = json!({"call": ["get"]});
+        let root = &t["canvas_root"].1;
+        assert_eq!((&root["page_credentials"], &root["cli_credentials"]), (&get, &get));
+        let garage = &t["canvas_garage"].1;
+        assert_eq!(garage["page_credentials"], get);
+        assert!(garage.get("cli_credentials").is_none());
+        assert_eq!(
+            garage["canvas_garage"]["create"]["what"]["anthropic_backend.tools"]["can"],
+            json!({"page_credentials": get})
+        );
+        let stores = ["page_credentials", "cli_credentials"];
+        for (id, (_, can)) in &t {
+            for target in can.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+                assert!(t.contains_key(&target) || target == ROOT_ID || target == "$parent", "{id} names no agent: {target}");
+                if target.ends_with("credentials") {
+                    assert!(stores.contains(&target.as_str()), "{id}: {target}");
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
@@ -472,11 +460,9 @@ mod tests {
         let p = sandbox("grants");
         write_all(&p).unwrap();
         let u = rec(&p, "user/agent.yaml");
-        // the key line
-        assert_eq!(
-            u["can"],
-            json!({"credentials": {"call": ["get"]}, ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call(), "kernels": page_call(), "agents": page_call()})
-        );
+        // the caps of lines outside its tree: the root (read only) and the sidebar; it
+        // holds none on its own tree's key stores
+        assert_eq!(u["can"], json!({ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call()}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

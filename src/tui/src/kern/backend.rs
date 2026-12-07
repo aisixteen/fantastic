@@ -187,13 +187,25 @@ impl By {
     }
 }
 
-/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). ONLY THE SHELL
-/// STORES KEYS (owner, #917): the asker passed the gate to the verb, and its key is
-/// written by the shell's own store flow, as the set-up wizard's
-/// ([`crate::kern::keys::store_as_shell`]). No asker holds a line on the key store, so
-/// none can read a key back.
-async fn store_key(host: &Host, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
-    crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await;
+/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`), stored in `store`
+/// ([`key_store`]). ONLY THE SHELL STORES KEYS (owner, #917): the asker passed the gate
+/// to the verb, and its key is written by the shell's own store flow, as the set-up
+/// wizard's ([`crate::kern::keys::store_as_shell`]). No asker holds a line on a key
+/// store, so none can read a key back.
+async fn store_key(host: &Host, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    crate::kern::keys::store_as_shell(host, store, module, endpoint, key, done).await;
+}
+
+/// THE KEY STORE OF A FLOW AT canvas node `me` (#918): the one its asker names
+/// (`credential_store_id`, its own or its nearest ancestor's: the page leg's web host,
+/// the coding CLI's leg), else, for the operator, the one the canvas names.
+pub(crate) fn key_store(host: &Host, by: &By, me: &AgentId) -> Result<String, String> {
+    match by {
+        By::Asker { asker: Some(a), .. } if a.id().is_some() => {
+            crate::kern::keys::store_for(host, a.id().expect("an asking agent").as_str())
+        }
+        _ => crate::kern::keys::store_for(host, me.as_str()),
+    }
 }
 
 /// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
@@ -522,7 +534,11 @@ impl BackendBundle {
             },
         };
         if !alone {
-            if let Err(e) = crate::kern::keys::attach(host, &handler, &mut spec) {
+            let keys = match key_store(host, by, me) {
+                Ok(k) => k,
+                Err(e) => return done(Err(e)).await,
+            };
+            if let Err(e) = crate::kern::keys::attach(host, &keys, &handler, &mut spec) {
                 return done(Err(e)).await;
             }
         }
@@ -632,9 +648,10 @@ impl BackendBundle {
             can.insert(prov.clone(), json!({"call": PROVIDER_VERBS}));
             let mut prov_can = Map::new();
             prov_can.insert(store.to_string(), json!({"call": STORE_VERBS}));
-            // the key line is written here, by the creator, when the provider names a key
-            if provider.get("credentials").and_then(Value::as_object).is_some_and(|c| c.get("store").and_then(Value::as_str) == Some(crate::kern::keys::STORE)) {
-                prov_can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
+            // the key line is written here, by the creator, on the store the provider's
+            // `credentials` names
+            if let Some(keys) = provider.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str) {
+                prov_can.insert(keys.into(), json!({"call": ["get"]}));
             }
             provider.insert("can".into(), Value::Object(prov_can));
             Some(provider)
@@ -739,9 +756,13 @@ impl BackendBundle {
     /// host; the agent made under this node naming it, holding its line `get` on the store.
     async fn add_mcp(host: &Host, by: &By, me: &AgentId, a: verbs::AddMcp, done: Done<Value>) {
         const MCP: &str = fantastic_mcp_client::HANDLER_MODULE;
+        let keys = match key_store(host, by, me) {
+            Ok(k) => k,
+            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: {e}"))).await,
+        };
         let url = a.url;
         let stored_url = url.clone();
-        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
+        let (h, by2, me2, keys2) = (host.clone(), by.clone(), me.clone(), keys.clone());
         let after_key = move |r: Result<(), String>| async move {
             if let Err(e) = r {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: the key: {e}"))).await;
@@ -757,11 +778,11 @@ impl BackendBundle {
             spec.insert("url".into(), json!(url));
             spec.insert("can".into(), json!({}));
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &r) {
-                    spec.insert("credentials".into(), json!({"store": crate::kern::keys::STORE, "ref": r}));
+                if crate::kern::keys::has(&h, &keys2, &r) {
+                    spec.insert("credentials".into(), json!({"store": keys2, "ref": r}));
                     // its line on the store, written here by the creator: `create_agent` boots it, and its
                     // boot already lists the server's tools with the key
-                    spec.insert("can".into(), json!({crate::kern::keys::STORE: {"call": ["get"]}}));
+                    spec.insert("can".into(), json!({keys2.clone(): {"call": ["get"]}}));
                 }
             }
             create_child(&h, &by2, spec, None, move |r| async move {
@@ -774,7 +795,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -800,8 +821,14 @@ impl BackendBundle {
                 None => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {id:?} records no url"))).await,
             },
         };
+        // the MCP agent's canvas: the node it sits under
+        let at = host.kernel.resolve_target(id.as_str()).and_then(|a| a.parent_id.clone()).unwrap_or_else(|| AgentId::from(id.as_str()));
+        let keys = match key_store(host, by, &at) {
+            Ok(k) => k,
+            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await,
+        };
         let stored_url = url.clone();
-        let (h, by2) = (host.clone(), by.clone());
+        let (h, by2, keys2) = (host.clone(), by.clone(), keys.clone());
         let after_key = move |r: Result<(), String>| async move {
             if let Err(e) = r {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: the key: {e}"))).await;
@@ -811,10 +838,10 @@ impl BackendBundle {
             // canvas's own hand-out (it holds the line; the asker holds none on the store)
             let mut key_line = None;
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &r) {
-                    upd["credentials"] = json!({"store": crate::kern::keys::STORE, "ref": r});
+                if crate::kern::keys::has(&h, &keys2, &r) {
+                    upd["credentials"] = json!({"store": keys2, "ref": r});
                     let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
-                    can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
+                    can.insert(keys2.clone(), json!({"call": ["get"]}));
                     key_line = Some(json!({"type": "update_agent", "id": id, "can": can}));
                 }
             }
@@ -852,7 +879,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }

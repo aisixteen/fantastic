@@ -94,7 +94,7 @@ async fn after(rig: &Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Ma
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     r.insert("key_on_no_record".into(), json!(leaked.is_empty()));
-    let creds = keys_dir(&rig.home).join("credentials.yaml");
+    let creds = keys_dir(&rig.home).join("page_credentials.yaml");
     r.insert("key_in_home".into(), json!(creds.exists() && std::fs::read_to_string(&creds)?.contains(key)));
     // d) a tool answers through the agent
     let ans = result_of(&rig.proj.join(".fantastic"), &aid, json!({"type": "get_weather", "city": "Kyiv"}), 60.0).await;

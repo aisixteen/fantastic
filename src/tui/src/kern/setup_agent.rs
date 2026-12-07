@@ -39,6 +39,12 @@ const MAN: &str = "The canvas's AI set-up cell, host side: what the terminal's s
 #[derive(Default)]
 pub struct SetupBundle;
 
+/// THE KEY STORE OF THE SET-UP CELL'S FLOWS (#918): the one its asker names (the page
+/// leg's: its web host's `credential_store_id`), else the shell's.
+fn key_store(host: &Host, by: &By) -> Result<String, String> {
+    crate::kern::backend::key_store(host, by, &AgentId::from(crate::kern::keys::SHELL_HOLDER))
+}
+
 impl SetupBundle {
     fn host(kernel: &Arc<Kernel>) -> Option<Host> {
         let root = kernel.root()?.id.0.clone();
@@ -115,12 +121,16 @@ impl SetupBundle {
                 };
                 let endpoint = upd.get("endpoint").or_else(|| meta.get("endpoint")).and_then(Value::as_str).unwrap_or("").to_string();
                 if crate::kern::keys::keyed(host, &handler).is_some() {
+                    let keys = match key_store(host, by) {
+                        Ok(k) => k,
+                        Err(e) => bail!(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_ai: {e}"))),
+                    };
                     if let Ok(r) = crate::kern::keys::ref_for(&handler, &endpoint) {
-                        if crate::kern::keys::has(host, &r) {
-                            upd.insert("credentials".into(), json!({"store": crate::kern::keys::STORE, "ref": r}));
+                        if crate::kern::keys::has(host, &keys, &r) {
+                            upd.insert("credentials".into(), json!({"store": keys, "ref": r}));
                             // the configure call writes this line because it changes the agent's key
                             let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
-                            can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
+                            can.insert(keys.clone(), json!({"call": ["get"]}));
                             upd.insert("can".into(), Value::Object(can));
                         }
                     }
@@ -190,8 +200,13 @@ impl SetupBundle {
             // The page's call carries the value unmarked (the page has no secret
             // marks): its rows hold it. The onward `set` is marked.
             Call::StoreKey(a) => {
+                let keys = match key_store(host, by) {
+                    Ok(k) => k,
+                    Err(e) => bail!(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("store_key: {e}"))),
+                };
                 crate::kern::keys::store(
                     host,
+                    &keys,
                     &a.module,
                     &a.endpoint,
                     &a.secret,
@@ -230,7 +245,11 @@ impl SetupBundle {
                 // the backend + every field set — never an id, a key or grants;
                 // the stored key for its endpoint is NAMED (a ref, never the value):
                 // a backend that requires one refuses a saved set-up without it
-                if let Err(e) = crate::kern::keys::attach(host, &a.handler, &mut record) {
+                let keys = match key_store(host, by) {
+                    Ok(k) => k,
+                    Err(e) => bail!(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("save: {e}"))),
+                };
+                if let Err(e) = crate::kern::keys::attach(host, &keys, &a.handler, &mut record) {
                     bail!(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("save: {e}")));
                 }
                 record.insert("handler_module".into(), json!(a.handler));

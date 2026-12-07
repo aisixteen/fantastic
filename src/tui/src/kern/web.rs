@@ -664,7 +664,7 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
         }
         // nothing outside the canvases
-        for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+        for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");

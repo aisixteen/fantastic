@@ -498,8 +498,8 @@ impl Host {
         for n in notes {
             tracing::warn!("{n}");
         }
-        // The credential store's backend, as the user's key mode says (none until chosen).
-        crate::kern::keys::ensure_store(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
+        // Every credential store's backend, as the user's key mode says (none until chosen).
+        crate::kern::keys::ensure_stores(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
             if let Err(e) = r {
                 tracing::warn!("{e}");
             }

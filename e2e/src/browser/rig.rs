@@ -131,7 +131,7 @@ pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
     private_write(&keys_dir(home).join("refs.json"), &json!({ r.clone(): host.clone() }).to_string())?;
     // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
     let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
-    private_write(&keys_dir(home).join("credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
+    private_write(&keys_dir(home).join("page_credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
     Ok(Value::Object(rec))
 }
 

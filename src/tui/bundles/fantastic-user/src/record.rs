@@ -10,6 +10,9 @@ use fantastic_kernel::inquiry::Held;
 pub struct Record {
     /// The questions held for the person, open until answered (written by `user`).
     pub open_inquiries: Option<Vec<Held>>,
+    /// The credential store this agent's key flows use (an agent id, `kern/keys`).
+    #[schemars(length(min = 1))]
+    pub credential_store_id: Option<String>,
 }
 
 fantastic_kernel::record!(Record);

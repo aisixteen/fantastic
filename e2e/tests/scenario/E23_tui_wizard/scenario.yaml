@@ -92,11 +92,11 @@ runs:
         - .fantastic/agents/user/agents/vllm-1_provider/agent.yaml
         - home/user/setups/ai_agent/vllm-1.yaml
         - home/user/setups/ai_agent/.preferred
-        - home/user/keys/credentials.yaml
+        - home/user/keys/cli_credentials.yaml
       file_contains:
         home/user/setups/ai_agent/vllm-1.yaml: ["vllm_backend.tools", "mock-x", "evict"]
         home/user/setups/ai_agent/.preferred: ["vllm-1"]
-        home/user/keys/credentials.yaml: ["sk-e2e-1"]
+        home/user/keys/cli_credentials.yaml: ["sk-e2e-1"]
 
   - name: from_saved
     script: |
