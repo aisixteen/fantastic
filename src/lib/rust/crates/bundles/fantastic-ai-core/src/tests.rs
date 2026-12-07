@@ -1430,7 +1430,7 @@ async fn compact_returns_projection_with_summary() {
     let b = body(10, 80);
     let provider: Arc<dyn Provider> = Arc::new(SummaryProvider("SUMMARY"));
     let pass = crate::model_format::pass::Pass::for_test(Arc::clone(&provider));
-    let proj = crate::model_format::pass::settled(&pass, None, |p| crate::strategies::compact(&b, 4, 1_000_000, p)).await;
+    let proj = crate::model_format::pass::settled(&pass, None, |p| crate::strategies::compact(&b, &[], 4, 1_000_000, p)).await;
     assert_eq!(proj.summary.as_deref(), Some("SUMMARY"));
     assert!(!proj.omitted_marker);
     // recent verbatim, NO fabricated summary message in the body — plus the PINNED first
@@ -4682,8 +4682,8 @@ async fn context_recall_fits_the_head_and_writes_the_view_it_chose() {
     let ids = view.get("ids").and_then(Value::as_array).cloned().unwrap();
     assert_eq!(
         ids.len() as u64,
-        kept,
-        "the view holds exactly what was kept"
+        kept + 1,
+        "the view holds exactly what was kept, and the decision row listed with it"
     );
     // The GOAL is pinned: it is the oldest row, so it is the first thing a
     // newest-first fit would drop.

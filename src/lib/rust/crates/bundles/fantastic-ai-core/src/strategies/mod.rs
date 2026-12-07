@@ -167,10 +167,13 @@ pub(crate) fn safe_summary(pass: &Pass, overflow: &[Value]) -> Result<String, Pe
 
 /// `compact` (DEFAULT): keep the recent messages verbatim + an LLM summary of
 /// the overflow. The summary rides the artifact; the seam wraps it.
-pub(crate) fn compact(body: &[Value], recent: usize, budget: i64, pass: &Pass) -> Result<Projection, Pending> {
+///
+/// `earlier`: the notice rows an earlier compaction stored. The new notice replaces them, so
+/// their summary goes into the new one: it is summarised with the overflow (#868).
+pub(crate) fn compact(body: &[Value], earlier: &[Value], recent: usize, budget: i64, pass: &Pass) -> Result<Projection, Pending> {
     let size = |m: &Value| pass.tokens(m);
     let (overflow, recent_messages) = recent_split(body, recent);
-    if overflow.is_empty() {
+    if overflow.is_empty() && earlier.is_empty() {
         return Ok(Projection {
             body: fit_tail(body, budget, &size),
             summary: None,
@@ -181,7 +184,8 @@ pub(crate) fn compact(body: &[Value], recent: usize, budget: i64, pass: &Pass) -
             unanchored: 0,
         });
     }
-    let summary = safe_summary(pass, &overflow)?;
+    let covered: Vec<Value> = earlier.iter().chain(overflow.iter()).cloned().collect();
+    let summary = safe_summary(pass, &covered)?;
     // Reserve room for the notice the seam prepends: the wrapper envelope +
     // the summary text itself (the seam embeds this exact summary).
     let summary_cost = size(&json!({"role": "user", "content": summary}));

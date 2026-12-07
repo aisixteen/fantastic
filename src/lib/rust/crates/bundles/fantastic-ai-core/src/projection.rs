@@ -2,9 +2,9 @@
 //! agent's token budget via its configured `context_strategy`, prepend the
 //! ONE canonical `[context-notice]`, and push a `context` event to the
 //! caller. The `too_small` failsafe is a failfast (model NOT called) that
-//! also pushes a `context:too_small` event — NOT a fallback. The durable
-//! store is untouched (the notice lives only in the model view). Mirrors the
-//! Python `ai_core/core.py` `_project_context` / `_context_notice`.
+//! also pushes a `context:too_small` event — NOT a fallback. The notice is a stored row
+//! (kind `compaction`) written with the view row, listed first in the view, so every later
+//! request carries it unchanged (#868). Mirrors the Python `ai_core/core.py` `_project_context` / `_context_notice`.
 
 use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{budget as agent_budget, recent_n as cfg_recent_n, resolve_context_window};
@@ -326,12 +326,10 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
     // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
     // part of what a strategy keeps, drops or summarises
-    let body: Vec<Value> = messages
-        .iter()
-        .skip(1)
-        .filter(|m| !crate::model_format::map::shows(m, |p| matches!(p, crate::model_format::map::Piece::Notice { .. })))
-        .cloned()
-        .collect();
+    let is_notice = |m: &Value| crate::model_format::map::shows(m, |p| matches!(p, crate::model_format::map::Piece::Notice { .. }));
+    let body: Vec<Value> = messages.iter().skip(1).filter(|m| !is_notice(m)).cloned().collect();
+    // its summary is not lost: a compaction's summary covers it ([`compact`])
+    let earlier: Vec<Value> = messages.iter().skip(1).filter(|m| is_notice(m)).cloned().collect();
     if body.is_empty() {
         *state.projection.lock().expect("projection poisoned") = Some(json!({"fired": false}));
         return Ok(Fitted::Unfired(messages));
@@ -419,7 +417,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, recent, low, pass)?,
+        _ => compact(&body, &earlier, recent, low, pass)?,
     };
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(
