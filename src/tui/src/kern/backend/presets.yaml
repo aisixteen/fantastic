@@ -1,0 +1,26 @@
+# THE CANVAS'S PRESETS (`presets`, the page reads them): what the page makes, as records
+# and lines. The page holds no record or id of its own; it fills in only what the pick
+# itself says (a coding agent's program, a dropped file's path and name).
+
+# the agent whose renderer is the left column (kernels | agents), beside the canvas
+sidebar: sidebar
+
+records:
+  # a terminal pick: an exec agent in the project dir, with the human's whole
+  # environment and its login shell as the one line it may start
+  terminal:
+    handler_module: exec_bridge.tools
+    cwd: "."
+    inherit_env: ["*"]
+    shell: login
+  # a dropped project file or folder (and the "file tree" pick): a file view on the
+  # project's `files` bridge; the page sets `view`, `path` and `display_name`. Its line
+  # on `files` is what its tree or previewer sends on through it (the canvas holds this
+  # line and hands it out; the canvas reads, it never writes). A tree's agent rows are
+  # the canvas's own reflect, read by the page: canvas_root holds no `reflect` on itself
+  # to hand a `$parent` line.
+  file:
+    handler_module: file_bridge.tools
+    bridge: files
+    can:
+      files: {call: [list, read, watch_path, unwatch_path, watch]}

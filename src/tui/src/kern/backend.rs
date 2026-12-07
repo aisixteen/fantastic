@@ -98,6 +98,16 @@ const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
 /// the window it fits the conversation to.
 const BOTH: [&str; 2] = ["model", "context_window"];
 
+/// THE CANVAS'S PRESETS (`backend/presets.yaml`): the records the page makes (a terminal,
+/// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
+/// the verb's refusal.
+const PRESETS: &str = include_str!("backend/presets.yaml");
+
+/// [`PRESETS`], parsed.
+fn stock_presets() -> Result<Map<String, Value>, String> {
+    serde_yaml::from_str(PRESETS).map_err(|e| format!("backend/presets.yaml: {e}"))
+}
+
 /// THE HUMAN'S PROGRAMS on PATH (`{name: full path}`, `fantastic_user::path::scan`, as
 /// `user path` answers): scanned once, at the first `presets`, and kept. The page picks
 /// the coding agents it knows out of them (`action_popup.ts` `codingAgents`).
@@ -354,12 +364,14 @@ impl BackendBundle {
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
                 let executables = programs().await;
-                done(match r {
-                    Ok(sh) => json!({
-                        "preferred": sh.preferred,
-                        "executables": executables,
-                    }),
-                    Err(e) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
+                done(match (r, stock_presets()) {
+                    (Ok(sh), Ok(mut out)) => {
+                        out.insert("preferred".into(), json!(sh.preferred));
+                        out.insert("executables".into(), executables);
+                        Value::Object(out)
+                    }
+                    (Err(e), _) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
+                    (_, Err(e)) => fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::INVALID_META, e),
                 })
                 .await;
             }),
@@ -1944,5 +1956,17 @@ pub(crate) mod create_tests {
             assert_eq!(chat.get(k), Some(&json!(format!("v_{k}"))), "{k} on the chat");
             assert!(prov.get(k).is_none(), "{k} leaked to the provider: {prov:?}");
         }
+    }
+
+    /// The pages records come from the canvass presets: a terminal is an exec agent with a
+    /// login shell, a file view sits on `files` with its line there, and the sidebar is named.
+    #[test]
+    fn the_presets_name_the_pages_records_and_ids() {
+        let p = stock_presets().expect("presets.yaml parses");
+        assert_eq!(p["records"]["terminal"]["handler_module"], json!("exec_bridge.tools"));
+        assert_eq!(p["records"]["terminal"]["shell"], json!("login"));
+        assert_eq!(p["records"]["file"]["bridge"], json!("files"));
+        assert_eq!(p["records"]["file"]["can"]["files"]["call"], json!(["list", "read", "watch_path", "unwatch_path", "watch"]));
+        assert_eq!(p["sidebar"], json!("sidebar"));
     }
 }

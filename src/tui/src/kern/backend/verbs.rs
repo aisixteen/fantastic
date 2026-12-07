@@ -94,7 +94,7 @@ pub struct Delete {
     pub id: String,
 }
 
-/// The default AI set-up and the coding agents found on PATH. Returns {preferred, executables}.
+/// The default AI set-up, the coding agents found on PATH, and the canvas's presets: the records the page makes and the ids it names. Returns {preferred, executables, records: {terminal, file}, sidebar}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Presets {}

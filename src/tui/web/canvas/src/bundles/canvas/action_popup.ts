@@ -22,6 +22,11 @@ export type Pick =
 export interface Presets {
   /** the known coding agents found on the human's PATH (`user path`) */
   coding?: Array<{ name: string; path: string }>;
+  /** the records a pick makes, as the canvas's presets give them: `terminal` (an exec
+   *  agent), `file` (a file view, its line on the project's files bridge included) */
+  records?: { terminal: Record<string, unknown>; file: Record<string, unknown> };
+  /** the agent whose renderer is the left column (kernels | agents), beside the canvas */
+  sidebar?: string;
 }
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile

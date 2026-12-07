@@ -115,30 +115,18 @@ export function stateOf(raw: unknown, canvas: string): CanvasState {
 /** The background a canvas state draws: its `bg.source`, the stock one when none is set, nothing for "". */
 export const bgSourceOf = (bg: { source: string | null }): string => (bg.source === null ? DEFAULT_BG_SOURCE : bg.source);
 
-/** The exec agent a terminal pick makes: the project dir, the human's whole
- *  environment, and its login shell as the one line it may start. */
-export const TERMINAL_RECORD = { handler_module: "exec_bridge.tools", cwd: ".", inherit_env: ["*"], shell: "login" } as const;
-
-/** A file view's line on the project's `files` bridge: what its tree or previewer sends
- *  on through it (the canvas holds this line and hands it out; the canvas reads, it never writes). */
-export const FILE_LINE = { files: { call: ["list", "read", "watch_path", "unwatch_path", "watch"] } } as const;
-
-/** The file agent a dropped project file or folder becomes (`file_bridge.tools`, `view: file|folder`). */
-export const fileRecord = (kind: "file" | "dir", path: string): Record<string, unknown> => ({
-  handler_module: "file_bridge.tools",
+/** The file agent a dropped project file or folder becomes: the presets' `file` record
+ *  (its bridge and its line there), with the view, path and name the drop says. */
+export const fileRecord = (preset: Record<string, unknown>, kind: "file" | "dir", path: string): Record<string, unknown> => ({
+  ...preset,
   view: kind === "dir" ? "folder" : "file",
   path: path === "" ? "." : path,
-  bridge: "files",
   display_name: path === "" ? "project" : nameOf(path),
-  // a tree's agent rows are the canvas's own reflect, read by the page: canvas_root holds no `reflect` on itself to hand a `$parent` line
-  can: FILE_LINE,
 });
 
 // THE SLOT a dropped item takes around the drop point (#134): the largest cell the tree opens
 const DROP_SLOT = { width: 520, height: 560 };
 const BG_PART = "canvas:bg";
-/** The agent whose renderer is the left column (kernels | agents), beside the canvas. */
-const SIDEBAR = "sidebar";
 
 export interface CanvasOptions {
   ws: Ws;
@@ -513,13 +501,31 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   };
   const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
 
-  // ─── the sidebar: the sidebar agent's own renderer, when the page may draw it ───
+  // THE CANVAS'S PRESETS (its `presets` verb): the records a pick or a drop makes, the
+  // sidebar's id, the coding agents on PATH. Asked when needed; the page holds none of its own.
+  const presets = async (): Promise<Presets | null> => {
+    const r = (await ws.call(CANVAS, { type: "presets" })) as Record<string, unknown> | null;
+    if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
+    const rec = r["records"] as Record<string, unknown> | undefined;
+    const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+    return {
+      ...(obj(r["executables"]) ? { coding: codingAgents(r["executables"]) } : {}),
+      ...(obj(rec) && obj(rec["terminal"]) && obj(rec["file"]) ? { records: { terminal: rec["terminal"], file: rec["file"] } } : {}),
+      ...(typeof r["sidebar"] === "string" ? { sidebar: r["sidebar"] } : {}),
+    };
+  };
+  /** the sidebar's id, once the presets named it */
+  let sidebar: string | null = null;
+  // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   void (async (): Promise<void> => {
-    const r = (await ws.call(CANVAS, { type: "renderer", id: SIDEBAR })) as Record<string, unknown> | null;
+    const id = (await presets())?.sidebar;
+    if (id === undefined) return;
+    sidebar = id;
+    const r = (await ws.call(CANVAS, { type: "renderer", id })) as Record<string, unknown> | null;
     if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return;
     sideMounted = true;
     showSide();
-    await renderers.mount(SIDEBAR, side, { name: SIDEBAR, hasRenderer: true });
+    await renderers.mount(id, side, { name: id, hasRenderer: true });
   })().catch((e: unknown) => console.error("[canvas] the sidebar did not draw:", e));
 
   // ─── frames ──────────────────────────────────────────────────────
@@ -610,7 +616,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   };
   // the list's `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
   bus.on(SIDEBAR_TOPIC, (m, from, remote) => {
-    const id = fitSelect(m, from, remote, [CANVAS, SIDEBAR]);
+    const id = fitSelect(m, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
     if (id !== null) selectFit(id);
     // the list said `ready`: it is told the agent fit shows
     else if (!remote && from !== null && (m as { type?: unknown } | null)?.type === "ready") told = "", tellList(from);
@@ -1008,19 +1014,24 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     placing.add(p);
     void p.finally(() => placing.delete(p));
   };
-  const presets = async (): Promise<Presets | null> => {
-    const r = (await ws.call(CANVAS, { type: "presets" })) as Record<string, unknown> | null;
-    if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
-    return {
-      ...(r["executables"] !== null && typeof r["executables"] === "object" ? { coding: codingAgents(r["executables"] as Record<string, unknown>) } : {}),
+  // the records a pick makes come from the presets the popup was opened with
+  const onPick = (p: Pick, w: { x: number; y: number }, records: Presets["records"]): void => {
+    const need = (): NonNullable<Presets["records"]> | null => {
+      if (records === undefined) toast("✕ the canvas gave no presets: nothing to make");
+      return records ?? null;
     };
-  };
-  const onPick = (p: Pick, w: { x: number; y: number }): void => {
-    if (p.kind === "terminal") make({ type: "create", record: { ...TERMINAL_RECORD }, meta: placeAt(w, { w: 480, h: 320 }) }, []);
+    if (p.kind === "terminal") {
+      const r = need();
+      if (r !== null) make({ type: "create", record: { ...r.terminal }, meta: placeAt(w, { w: 480, h: 320 }) }, []);
+    }
     // a CODING AGENT: the human's own program, started in a terminal (its exec agent runs EXACTLY that line)
-    else if (p.kind === "coding")
-      make({ type: "create", record: { ...TERMINAL_RECORD, display_name: p.name, allowed: [exactLine([p.path])] }, meta: placeAt(w, { w: 760, h: 480 }) }, [p.path]);
-    else if (p.kind === "files") make({ type: "create", record: { ...fileRecord("dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, null);
+    else if (p.kind === "coding") {
+      const r = need();
+      if (r !== null) make({ type: "create", record: { ...r.terminal, display_name: p.name, allowed: [exactLine([p.path])] }, meta: placeAt(w, { w: 760, h: 480 }) }, [p.path]);
+    } else if (p.kind === "files") {
+      const r = need();
+      if (r !== null) make({ type: "create", record: { ...fileRecord(r.file, "dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, null);
+    }
     else if (p.kind === "bundle") make({ type: "spawn", bundle: p.starter, meta: placeAt(w, { w: 480, h: 360 }) }, null);
     else if (p.kind === "mcp") {
       const url = prompt("The MCP server's endpoint")?.trim();
@@ -1037,15 +1048,16 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   });
   const openPopup = async (sx: number, sy: number): Promise<void> => {
     let w = screenToWorld(sx, sy);
+    const got = await presets();
     openActionPopup({
       screenX: sx,
       screenY: sy,
-      presets: await presets(),
+      presets: got,
       title: "add to the canvas",
       onMove: (nx: number, ny: number): void => {
         w = screenToWorld(nx, ny);
       },
-      onPick: (p: Pick): void => onPick(p, w),
+      onPick: (p: Pick): void => onPick(p, w, got?.records),
     });
   };
   canvas.addEventListener("dblclick", (e) => {
@@ -1074,6 +1086,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     // several items sit around the drop point, one slot each (no two overlap)
     const plan = dropPlan(got.items, e.clientX, e.clientY, canvas.getBoundingClientRect(), view, DROP_SLOT);
     void (async (): Promise<void> => {
+      const records = (await presets())?.records;
       for (const { item: it, x, y } of plan) {
         if (it.kind === "agent") {
           const c = cells.get(it.id);
@@ -1085,7 +1098,11 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
           controls.moved(it.id, { x, y, w: c.place.w, h: c.place.h });
           continue;
         }
-        make({ type: "create", record: fileRecord(it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } }, null);
+        if (records === undefined) {
+          toast("✕ the canvas gave no presets: nothing to make");
+          return;
+        }
+        make({ type: "create", record: fileRecord(records.file, it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } }, null);
       }
     })();
   });

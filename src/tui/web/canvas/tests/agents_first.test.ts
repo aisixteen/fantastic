@@ -7,7 +7,7 @@ import vm from "node:vm";
 // THE AGENT LIST (#905): a host with nothing to show (a canvas with no cell) is answered by the list
 // selecting its first agent row, the kernel's root left out.
 
-const JS = fileURLToPath(new URL("../../../src/kern/agents_renderer.js", import.meta.url));
+const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
 const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
 const ctx = vm.createContext({});
 vm.runInContext(`${src}\nthis.api = { firstAgentRow, treeRows };`, ctx);
