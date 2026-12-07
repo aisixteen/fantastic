@@ -5,6 +5,10 @@
 # the agent whose renderer is the left column (kernels | agents), beside the canvas
 sidebar: sidebar
 
+# the agent that finds the coding agents on the person's login PATH: the '+' popup runs
+# its one line when it first opens
+programs: programs
+
 records:
   # a terminal pick: an exec agent in the project dir, with the human's whole
   # environment and its login shell as the one line it may start

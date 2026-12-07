@@ -5,12 +5,9 @@
 //!
 //! Its verbs are declared in [`verbs`] (`reflect` renders them), its record in
 //! [`record`]: `around` (the cells of a canvas near a point: its children, placed where
-//! the canvas's state says), `path` (the human's programs, scanned at boot),
-//! and the person's inquiries (the kernel's `inquiry` module).
+//! the canvas's state says) and the person's inquiries (the kernel's `inquiry` module).
 
-pub mod path;
 pub mod record;
-mod sys;
 pub mod verbs;
 
 use std::sync::Arc;
@@ -25,7 +22,7 @@ pub const HANDLER_MODULE: &str = "user.tools";
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The one human, as an agent: the parent of the user space and the system helpers. It holds the questions agents ask the person, answers `around` (the cells of a canvas near a point), and keeps the human's program list.";
+const MAN: &str = "The one human, as an agent: the parent of the user space and the system helpers. It holds the questions agents ask the person and answers `around` (the cells of a canvas near a point).";
 
 fn refuse(reason: &str, msg: impl Into<String>) -> Value {
     json!({"error": msg.into(), "reason": reason})
@@ -33,10 +30,7 @@ fn refuse(reason: &str, msg: impl Into<String>) -> Value {
 
 /// The `user` bundle.
 #[derive(Default)]
-pub struct UserBundle {
-    /// `path`'s scan, made at boot (RAM only — a stale path is never stored)
-    programs: Arc<tokio::sync::Mutex<Option<Value>>>,
-}
+pub struct UserBundle;
 
 impl UserBundle {
     /// The main canvas: the child of `me` whose record says `main: true`.
@@ -118,15 +112,6 @@ impl UserBundle {
         json!({"canvas": canvas, "members": members.into_iter().map(|(_, m)| m).collect::<Vec<_>>()})
     }
 
-    /// `path {rescan?}` — the scan, made once (at boot) and kept.
-    async fn path(&self, a: &verbs::Path) -> Value {
-        let mut held = self.programs.lock().await;
-        if held.is_none() || a.rescan == Some(true) {
-            *held = Some(path::scan().await);
-        }
-        held.clone().unwrap_or(Value::Null)
-    }
-
     fn reflect(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         json!({
             "id": agent_id.as_str(),
@@ -163,19 +148,7 @@ impl Handler for UserBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         let reply = match call {
-            verbs::Call::Boot(_) => {
-                // the scan starts with `user`, off the boot's path
-                let held = Arc::clone(&self.programs);
-                tokio::spawn(async move {
-                    let mut h = held.lock().await;
-                    if h.is_none() {
-                        *h = Some(path::scan().await);
-                    }
-                });
-                return Ok(None);
-            }
             verbs::Call::Reflect(_) => self.reflect(agent_id, kernel),
-            verbs::Call::Path(a) => self.path(&a).await,
             verbs::Call::Around(a) => Self::around(agent_id, a, kernel).await,
             // THE PERSON'S INQUIRIES: held, listed, answered (the kernel's `inquiry` module)
             verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,

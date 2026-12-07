@@ -8,7 +8,7 @@ real coding agent (it prints a marker, then echoes what is typed).
 | check | what |
 |---|---|
 | bare | a fresh canvas has no top bar, no floating bar, no cell (the sidebar is the page's left column beside the canvas, #904) |
-| coding_listed | the double-click's `host · coding agents` lists the fake, its full path as the hint (`user path`) |
+| coding_listed | the double-click's `host · coding agents` lists the fake, its full path as the hint (the `programs` finder, through the login shell) |
 | coding_clicked · coding_runs · coding_echoes | its tile starts it in a terminal cell; it prints its marker and echoes a typed line |
 | coding_cell · coding_exact | the terminal's exec agent runs the full path (its job); it allows exactly that line |
 | tree_cell · tree_lists_backend | a `file tree` cell from the double-click; the terminal's exec agent is a folder in it (its folders clicked open) |

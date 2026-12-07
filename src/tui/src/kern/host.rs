@@ -213,7 +213,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_bridge::RELAY_HANDLER_MODULE, fantastic_bridge::RelayConnectorBundle);
     // THE HUMAN, as an agent. This is the id the terminal acts as, so every act
     // carries a ledger row naming a person instead of an operator injection.
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     // THE MCP LEG — a bundle from outside the kernel tree; its record is the
     // blueprint's (`web/mcp`).
     reg.register(fantastic_web_mcp::HANDLER_MODULE, fantastic_web_mcp::WebMcpBundle);

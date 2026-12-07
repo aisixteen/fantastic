@@ -385,15 +385,11 @@ impl BackendBundle {
         Some(Host { kernel: Arc::clone(kernel), cfg: ClientCfg::here(), root })
     }
 
-    /// `presets`: the canvas's presets and the saved set-ups' default, answered at once
-    /// (`preferred` left out when the canvas may not read the saved set-ups: a nested canvas
-    /// holds no line on them). Nothing waits on the human's programs: THE HUMAN'S PROGRAMS on
-    /// PATH (`{name: full path}`), the `path` of the person the canvas names (`person_id`),
-    /// called as the canvas once the answer is out, come after it as the canvas's own
-    /// `presets` event `{executables}`. The page picks the coding agents it knows out of them
-    /// (`action_popup.ts` `codingAgents`). No person named, or its `path` refused: no event.
-    async fn presets(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
-        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
+    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes,
+    /// the sidebar's id, the coding agents' finder's id) and the saved set-ups' default,
+    /// `preferred` left out when the canvas may not read the saved set-ups (a nested canvas
+    /// holds no line on them). It runs nothing: the '+' popup asks the finder itself.
+    async fn presets(host: &Host, done: Done<Value>) {
         crate::kern::saved::shelf(
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
@@ -407,19 +403,6 @@ impl BackendBundle {
                     Err(e) => fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::INVALID_META, e),
                 };
                 done(answer).await;
-                let Some(person) = ChatFields::of(&h, me2.as_str()).ok().and_then(|f| f.person) else {
-                    return;
-                };
-                // off this dispatch: the canvas answers its next call while the person scans
-                fantastic_kernel::spawn_inherit(async move {
-                    let (h2, by3, me3) = (h.clone(), by2.clone(), me2.clone());
-                    by2.own(&h, &person, json!({"type": "path"}), move |out| async move {
-                        if let Some(exes) = out.result.get("executables").filter(|v| v.is_object()) {
-                            follow::emit(&h2, &by3, &me3, json!({"type": follow::PRESETS, "executables": exes})).await;
-                        }
-                    })
-                    .await;
-                });
             }),
         )
         .await;
@@ -1279,7 +1262,7 @@ impl BackendBundle {
             }
             verbs::Call::Create(a) => Self::create(host, by, me, a.record, meta, done).await,
             verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
-            verbs::Call::Presets(_) => Self::presets(host, by, me, done).await,
+            verbs::Call::Presets(_) => Self::presets(host, done).await,
             verbs::Call::Spawn(a) => Self::spawn(host, by, me, a, meta, done).await,
             verbs::Call::Keep(a) => Self::keep(host, by, me, a, done).await,
             verbs::Call::Rename(a) => Self::rename(host, by, me, a, done).await,
@@ -1463,7 +1446,7 @@ pub(crate) mod create_tests {
         kernel.bundles.register("ollama_backend.tools", RefusingAi);
         kernel.bundles.register("fake_store.tools", FakeStore::default());
         kernel.bundles.register("file_bridge.tools", fantastic_file::FileBundle::default());
-        kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+        kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
         kernel.bundles.register(
             fantastic_user_home_store::user_store::HANDLER_MODULE,
             fantastic_user_home_store::user_store::UserStore::new(Ok(dir.join("home")), dir.join("project")),
@@ -2023,37 +2006,24 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `presets` answers at once; the programs of the person the canvas names come after it,
-    /// as the canvas's `presets` event (its `path`, called as the canvas). A canvas that may
-    /// not read the saved set-ups, or call `path`, still gets the records and the sidebar.
+    /// `presets` answers the presets and the saved set-ups' default, and runs nothing; a
+    /// canvas that may not read the saved set-ups still gets the records, the sidebar and
+    /// the coding agents' finder.
     #[tokio::test]
-    async fn presets_answers_at_once_and_the_programs_come_after() {
-        let (h, dir) = host("presets_path").await;
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::env::HUMAN, json!({"call": ["path"]}));
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["load_tree"]}));
+    async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
+        let (h, dir) = host("presets_saved").await;
         let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": crate::kern::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
         assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
-        let reader = AgentId::from("w_presets");
-        let mut rx = h.kernel.ensure_inbox(&reader);
-        assert!(fantastic_kernel::send::as_operator(h.kernel.watch(&me, reader)).await.is_none());
         let ask = || {
             let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
             fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]))
         };
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["load_tree"]}));
         let r = ask().await.remove(0).result;
-        assert!(r.get("executables").is_none(), "no program waits in the answer: {r}");
         assert!(r.get("preferred").is_some(), "{r}");
-        assert_eq!(r["records"]["terminal"]["handler_module"], json!("exec_bridge.tools"));
-        let ev = loop {
-            let item = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await.expect("the programs came").expect("open");
-            if item.payload["type"] == follow::PRESETS && item.payload.get("executables").is_some() {
-                break (*item.payload).clone();
-            }
-        };
-        assert!(ev["executables"].is_object(), "{ev}");
-        // no line on the saved set-ups, none on `path`: the records and the sidebar, no `preferred`
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::env::HUMAN, json!({"call": ["inquiry"]}));
+        assert_eq!(r["programs"], json!("programs"));
+        // no line on the saved set-ups: the rest, no `preferred`
         fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["reflect"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("error").is_none() && r.get("preferred").is_none(), "{r}");
@@ -2088,5 +2058,6 @@ pub(crate) mod create_tests {
         assert_eq!(p["records"]["file"]["bridge"], json!("files"));
         assert_eq!(p["records"]["file"]["can"]["files"]["call"], json!(["list", "read", "watch_path", "unwatch_path", "watch"]));
         assert_eq!(p["sidebar"], json!("sidebar"));
+        assert_eq!(p["programs"], json!("programs"), "the coding agents' finder, by its id");
     }
 }

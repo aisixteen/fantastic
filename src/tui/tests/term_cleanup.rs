@@ -30,7 +30,7 @@ fn registry() -> BundleRegistry {
         fantastic_exec_bridge::HANDLER_MODULE,
         fantastic_exec_bridge::ExecBridgeBundle,
     );
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     reg
 }
 

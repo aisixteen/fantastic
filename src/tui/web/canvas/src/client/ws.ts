@@ -187,6 +187,13 @@ export class Ws {
     return this.sendCall(person, { type: "answer_inquiry", re, answer });
   }
 
+  /** `run` `argv` on the exec agent `target` (not a web method), sent as the page's leg
+   *  under its own line: the settle's data (`{job_id, status, exit_code, lines}`), or the
+   *  refusal. Never rejects. */
+  run(target: string, argv: readonly string[]): Promise<Answer> {
+    return this.sendCall(target, { type: "run", command: argv[0], args: argv.slice(1) });
+  }
+
   /** The kernel's own `reflect` of `target` (not a web method): what the page hands a
    *  renderer as `ctx.reflect`. `args` are the reflect's own flags. Never rejects. */
   reflect(target: string, args: Record<string, unknown> = {}): Promise<Answer> {

@@ -28,8 +28,6 @@ pub const FRAME: &str = "frame";
 pub const REDRAW: &str = "redraw";
 pub const DROP: &str = "drop";
 pub const CANVAS: &str = "canvas";
-/// The human's programs, after a `presets` answer: `{type, executables}`.
-pub const PRESETS: &str = "presets";
 
 /// THE COMPILED RENDERER each cell was last described with, as a hash, by agent id: a
 /// bundle's renderer made from its record (a file view's, from its `path`) changes when

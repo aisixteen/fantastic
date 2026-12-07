@@ -351,7 +351,7 @@ pub(crate) mod canvas_tree_tests {
         // the agents the canvas world creates (`create_agent` refuses a handler that is not installed)
         kernel.bundles.register(
             fantastic_user::HANDLER_MODULE,
-            fantastic_user::UserBundle::default(),
+            fantastic_user::UserBundle,
         );
         kernel.bundles.register(
             fantastic_canvas_page::HANDLER_MODULE,
@@ -621,6 +621,31 @@ mod blueprint_grant_tests {
 
     fn may(k: &Kernel, caller: &str, verb: &str, target: &str) -> bool {
         k.may_call(&AgentId::from(caller), verb, &AgentId::from(target))
+    }
+
+    /// The coding agents' finder: the page leg and the main canvas may `run` on it and
+    /// nothing else, and it runs exactly the popup's line (`PROGRAMS_LINE`), no other.
+    #[test]
+    fn the_programs_finder_runs_the_one_line_the_page_asks() {
+        let k = blueprint_kernel();
+        for caller in ["canvas_ws", "canvas_root"] {
+            assert!(may(&k, caller, "run", "programs"), "{caller}");
+            for verb in ["start", "write", "stop", "status"] {
+                assert!(!may(&k, caller, verb, "programs"), "{caller}: no {verb}");
+            }
+        }
+        let meta = k.resolve_target("programs").unwrap().record().meta;
+        let line = |argv: &[&str]| fantastic_exec_bridge::shlex_join(&argv.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
+        let ours = ["sh", "-c", "exec \"$SHELL\" -l -c \"command -v claude codex aider opencode\""];
+        assert_eq!(fantastic_exec_bridge::command_permitted(&meta, &line(&ours)), None, "the popup's line runs");
+        for other in [
+            &["sh", "-c", "exec \"$SHELL\" -l -c \"command -v claude codex aider opencode; rm -rf ~\""][..],
+            &["sh", "-c", "id"][..],
+            &["sh"][..],
+        ] {
+            assert!(fantastic_exec_bridge::command_permitted(&meta, &line(other)).is_some(), "{other:?}");
+        }
+        assert_eq!(meta.get("shell"), Some(&Value::Bool(false)), "no shell line beside it");
     }
 
     #[test]

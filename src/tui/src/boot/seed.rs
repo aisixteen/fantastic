@@ -406,7 +406,7 @@ mod tests {
         inset.sort();
         assert_eq!(
             inset,
-            vec!["canvas_root", "cli_credentials", "exec", "files", "home", "memory", "page_credentials", "store", "web"]
+            vec!["canvas_root", "cli_credentials", "exec", "files", "home", "memory", "page_credentials", "programs", "store", "web"]
         );
 
         assert!(

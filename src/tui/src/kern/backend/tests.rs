@@ -113,7 +113,7 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
     kernel.bundles.register(HANDLER_MODULE, BackendBundle);
     kernel.bundles.register(fantastic_sqlite_store::HANDLER_MODULE, fantastic_sqlite_store::SqliteStoreBundle);
-    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);

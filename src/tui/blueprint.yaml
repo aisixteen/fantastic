@@ -189,6 +189,17 @@ agents:
         # a bare command is found on the CHILD's PATH only, never the kernel's
         inherit_env: ["*"]
 
+      # THE CODING AGENTS ON THE PERSON'S PATH: the '+' popup asks, when it first opens,
+      # where its coding agents are, through the person's login shell (so a tool only on
+      # the login PATH is found). This one line and nothing else (the popup's
+      # `PROGRAMS_LINE`); the canvas's presets name it (`programs`).
+      - id: programs
+        handler_module: exec_bridge.tools
+        cwd: "."
+        inherit_env: ["*"]
+        shell: false
+        allowed: ["sh -c 'exec \"\\$SHELL\" -l -c \"command -v claude codex aider opencode\"'"]
+
       # THE USER'S HOME: saved set-ups, keys and stored fantastic locations
       # (`user_store.tools`, its folder fixed by the binary).
       - id: home
@@ -232,6 +243,8 @@ agents:
           sidebar: {call: [web_call, reflect, watch]}
           # the cap of canvas_ws's answer to the person's questions
           user: {call: [answer_inquiry]}
+          # the cap of canvas_ws's one line on the coding agents' finder
+          programs: {call: [run]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -272,6 +285,8 @@ agents:
               sidebar: {call: [web_call, reflect, watch]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
               user: {call: [answer_inquiry]}
+              # the '+' popup's coding agents: the one line the `programs` agent runs
+              programs: {call: [run]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -331,9 +346,10 @@ agents:
           page_credentials: {call: [get]}
           cli_credentials: {call: [get]}
           # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
-          # hand them down); the person's page answers them (`canvas_ws`). `path`: the
-          # person's programs, which `presets` offers as coding agents
-          user: {call: [inquiry, inquiries, path]}
+          # hand them down); the person's page answers them (`canvas_ws`)
+          user: {call: [inquiry, inquiries]}
+          # the one line that finds the coding agents on the person's login PATH
+          programs: {call: [run]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
           # the project's files: the line its file views (a file tree, a previewer) get from
