@@ -1,13 +1,13 @@
-//! The ws leg's handshake negotiates permessage-deflate as uvicorn's websockets
-//! server does, and then speaks it. Every expected answer was measured against
-//! uvicorn 0.46 / websockets 16.0 with the same raw upgrade request.
+//! The ws leg's handshake negotiates permessage-deflate and then speaks it.
+//! Every expected answer is the one a reference server gave for the same raw
+//! upgrade request.
 
 use super::*;
 use fantastic_io_bridge::ws_deflate::{Params, PerMessageDeflate};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-/// A raw upgrade request (python's capture client's shape), with `offer` as
+/// A raw upgrade request (a capture client's shape), with `offer` as
 /// its `Sec-WebSocket-Extensions` when given.
 async fn upgrade(port: u16, path: &str, offer: Option<&str>) -> (TcpStream, String, Vec<u8>) {
     let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -68,7 +68,7 @@ fn hb(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn the_upgrade_answers_each_offer_as_uvicorn_does() {
+async fn the_upgrade_answers_each_offer_exactly() {
     let tmp = TempDir::new().unwrap();
     let port = free_port();
     let web_id = "web_pmd_hs";
@@ -109,7 +109,7 @@ async fn the_upgrade_answers_each_offer_as_uvicorn_does() {
         want.extend([("date", "<DATE>"), ("server", "uvicorn")]);
         assert_eq!(header_block(&head), hb(&want), "{offer:?}");
     }
-    // what python refuses: its status, its headers (no `server`), its body
+    // what is refused: its status, its headers (no `server`), its body
     for (offer, status, body) in [
         (
             ";;",
@@ -145,7 +145,7 @@ async fn the_upgrade_answers_each_offer_as_uvicorn_does() {
 }
 
 /// After `permessage-deflate` is negotiated the leg speaks it: a deflated call
-/// is understood, and the reply comes back deflated (RSV1, python's sync-flush
+/// is understood, and the reply comes back deflated (RSV1, sync-flush
 /// framing).
 #[tokio::test]
 async fn a_deflated_call_is_answered_deflated() {

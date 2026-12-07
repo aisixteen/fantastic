@@ -2,8 +2,8 @@
 
 use tokio::signal::unix::{signal, Signal, SignalKind};
 
-/// The daemon's stop signals — SIGINT, SIGTERM and SIGHUP, the three python's
-/// `_request_stop` handles. INSTALLED by [`StopSignals::install`]: from the moment
+/// The daemon's stop signals — SIGINT, SIGTERM and SIGHUP, the three the
+/// daemon's stop handler handles. INSTALLED by [`StopSignals::install`]: from the moment
 /// it returns, a delivered signal is HELD until [`StopSignals::recv`] takes it,
 /// however late that await starts. A registration that fails is an error, never a
 /// signal quietly left at its default action.

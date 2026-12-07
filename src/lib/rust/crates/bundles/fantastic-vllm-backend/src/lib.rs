@@ -1,8 +1,6 @@
 //! vLLM LLM bundle — talks to a vLLM server DIRECTLY.
 //!
-//! Mirrors python's `vllm_backend` (`provider.py` + `tools.py`), which is the
-//! canonical reference: every default, refusal text and reflect key here is
-//! python's. It speaks vLLM's own OpenAI-compatible surface —
+//! It speaks vLLM's own OpenAI-compatible surface —
 //! `POST {endpoint}/chat/completions` — with no proxy and no protocol
 //! translation in between. NO native tool-calling: the provider streams raw
 //! text and ai-core reads its calls out of the finished answer through the dialect layer.
@@ -29,21 +27,21 @@
 //! - THE KEY, when the door needs one (an HTTPS door in front of a GPU server
 //!   takes `Authorization: Bearer <key>`). Read before EACH
 //!   request from the record's `credentials` ref in a credential store
-//!   (`fantastic_ai_core::credentials`), never the environment or the record; a
+//!   (`fantastic_ai::credentials`), never the environment or the record; a
 //!   record with no `credentials` sends no header at all, so a local vLLM
 //!   started without `--api-key` keeps working. A 401 or 403 says to name
 //!   `credentials`.
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell, Stalled,
     Unconfigured,
 };
-use fantastic_ai_core::constants::default_max_tokens;
-use fantastic_ai_core::record::Credentials;
-use fantastic_ai_core::think::{decode_openai_delta, ThinkWrap};
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::constants::default_max_tokens;
+use fantastic_ai::record::Credentials;
+use fantastic_ai::think::{decode_openai_delta, ThinkWrap};
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -67,13 +65,13 @@ const CFG: BackendConfig = BackendConfig {
     name: NAME,
     // A server's window is the record's to name (`context_window`); the kernel
     // cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ─── sampling ───────────────────────────────────────────────────────────────
 
 /// THE SAMPLING KNOBS A REQUEST MAY CARRY: the calling chat's (#632: the request knobs are
-/// the chat's, sent with each `complete`), in python's key order. A knob the chat leaves out
+/// the chat's, sent with each `complete`), in a fixed key order. A knob the chat leaves out
 /// is NOT sent: the server's own defaults (the model card) apply. `reasoning_effort` is a
 /// CHAT-TEMPLATE input. The HARD thinking limit is the chat's alone (#782).
 const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "reasoning_effort"];
@@ -108,7 +106,6 @@ pub const READ_TIMEOUT: f64 = 900.0;
 
 /// Seconds a conversation may sit idle before its slot frees itself.
 pub const KV_TTL: f64 = 1800.0;
-pub const KV_OVERFLOWS: [&str; 2] = ["evict", "reject"];
 
 /// The LIVE conversations on ONE vLLM endpoint, least-recently used first.
 ///
@@ -135,7 +132,7 @@ pub struct SessionTable {
 
 impl SessionTable {
     /// Mark `key` live and most-recently used. `Ok(Some(key))` names the
-    /// conversation ROTATED OUT to make room (`evict`); `Err` is python's
+    /// conversation ROTATED OUT to make room (`evict`); `Err` is the
     /// `KvSlotsFull` (`reject`).
     ///
     /// # Errors
@@ -168,10 +165,10 @@ impl SessionTable {
                          (kv_overflow=reject) — retry in ~{retry_after:.0}s, or set \
                          kv_overflow=evict to rotate the least-recently-used out"
                     ),
-                    // python raises its own `KvSlotsFull(RuntimeError)`, and a
+                    // the full table raises its own `KvSlotsFull(RuntimeError)`, and a
                     // raise renders as `<class name>: <message>`.
                     kind: "KvSlotsFull",
-                    class: fantastic_ai_core::provider::ErrorClass::Pass,
+                    class: fantastic_ai::provider::ErrorClass::Pass,
                 });
             }
             if !self.live.is_empty() {
@@ -198,32 +195,45 @@ impl SessionTable {
     }
 }
 
-/// endpoint (normalised) → its table. Process-global, like every per-kernel
-/// map in these bundles (one kernel per process).
-fn tables() -> &'static Mutex<HashMap<String, SessionTable>> {
-    static TABLES: OnceLock<Mutex<HashMap<String, SessionTable>>> = OnceLock::new();
-    TABLES.get_or_init(|| Mutex::new(HashMap::new()))
+/// What this backend keeps for the agents of ONE kernel ([`Kernel::extension`]): two
+/// kernels in one process never see each other's tables, budgets or counts.
+#[derive(Default)]
+struct Shared {
+    /// endpoint (normalised) → its session table.
+    tables: Mutex<HashMap<String, SessionTable>>,
+    /// What the last pass of each agent actually sent as `thinking_token_budget`. The
+    /// provider is rebuilt per call, so it lives here, keyed by agent id, and reflect
+    /// reads it back.
+    last: Mutex<HashMap<String, Option<i64>>>,
+    /// Each agent's counts, keyed by id: the stream adds to it, `usage` and `reflect`
+    /// read it.
+    usage: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
 }
 
-/// Run `f` on `endpoint`'s table, creating it on first use (python
-/// `table_for`, a `setdefault`).
-fn with_table<T>(endpoint: &str, f: impl FnOnce(&mut SessionTable) -> T) -> T {
-    let mut all = tables().lock().expect("vllm tables poisoned");
+/// This backend's state on `kernel`.
+fn shared(kernel: &Kernel) -> Arc<Shared> {
+    kernel.extension::<Shared>("vllm.state")
+}
+
+/// Run `f` on `endpoint`'s table of this kernel, creating it on first use.
+fn with_table<T>(kernel: &Kernel, endpoint: &str, f: impl FnOnce(&mut SessionTable) -> T) -> T {
+    let shared = shared(kernel);
+    let mut all = shared.tables.lock().expect("vllm tables poisoned");
     f(all
         .entry(endpoint.trim_end_matches('/').to_string())
         .or_default())
 }
 
-/// Seconds on a monotonic clock — python `time.monotonic`. Only differences
+/// Seconds on a monotonic clock — only differences
 /// are ever used, so the origin is arbitrary.
 fn monotonic() -> f64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
     ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-/// python `str(m.get("content", ""))`.
+/// The message's `content` as text (empty when absent).
 fn content_text(m: &Value) -> String {
-    m.get("content").map(fantastic_ai_core::helpers::shown).unwrap_or_default()
+    m.get("content").map(fantastic_ai::helpers::shown).unwrap_or_default()
 }
 
 fn role(m: &Value) -> Option<&str> {
@@ -264,7 +274,7 @@ pub const MESSAGE_OVERHEAD: i64 = 16;
 /// An UPPER bound on the prompt's tokens: every byte of each message's role and
 /// content (a byte-level BPE token is at least one byte) plus
 /// [`MESSAGE_OVERHEAD`] per message. Never below the server's count, so a pass it
-/// lets keep its `max_tokens` fits the window. python `prompt_bound`.
+/// lets keep its `max_tokens` fits the window.
 #[must_use]
 pub fn prompt_bound(messages: &[Value]) -> i64 {
     messages
@@ -272,7 +282,7 @@ pub fn prompt_bound(messages: &[Value]) -> i64 {
         .map(|m| {
             let role = m
                 .get("role")
-                .map(fantastic_ai_core::helpers::shown)
+                .map(fantastic_ai::helpers::shown)
                 .unwrap_or_default();
             let content = match m.get("content") {
                 Some(Value::String(s)) => s.len(),
@@ -300,7 +310,7 @@ pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
         .map(|m| {
             let mut m = m.clone();
             if let Some(o) = m.as_object_mut() {
-                o.remove(fantastic_ai_core::caching::CACHE_MARK);
+                o.remove(fantastic_ai::caching::CACHE_MARK);
             }
             m
         });
@@ -312,7 +322,7 @@ pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// python's `f"{x:g}"` for the timeouts a refusal names (`5`, `900`, `2.5`).
+/// A number in its shortest form, for the timeouts a refusal names (`5`, `900`, `2.5`).
 fn py_g(x: f64) -> String {
     if x == 0.0 {
         return "0".to_string();
@@ -337,14 +347,8 @@ fn py_g(x: f64) -> String {
 
 // ─── the thinking budget a pass SENT, per agent ─────────────────────────────
 
-/// What the last pass of each agent actually sent as `thinking_token_budget`
-/// (python `vllm_backend.provider.last_budgets`). The provider is rebuilt per
-/// call, so it lives beside the tables, keyed by agent id, and reflect reads it
-/// back.
-fn last_budgets() -> &'static Mutex<HashMap<String, Option<i64>>> {
-    static LAST: OnceLock<Mutex<HashMap<String, Option<i64>>>> = OnceLock::new();
-    LAST.get_or_init(|| Mutex::new(HashMap::new()))
-}
+// What the last pass of each agent actually sent as `thinking_token_budget` is kept
+// in `Shared`, keyed by agent id.
 
 /// One agent's token counts since its kernel started (RAM — a restart zeroes them),
 /// from the `usage` of each streamed reply, side calls included (#192).
@@ -355,31 +359,26 @@ struct Usage {
     output: i64,
 }
 
-/// Each agent's counts, keyed by id: the stream adds to it, `usage` and `reflect` read it.
-fn usage_table() -> &'static Mutex<HashMap<String, Arc<Mutex<Usage>>>> {
-    static TABLE: OnceLock<Mutex<HashMap<String, Arc<Mutex<Usage>>>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// The agent's running counts — created on first use.
-fn usage_of(agent_id: &str) -> Arc<Mutex<Usage>> {
-    let mut table = usage_table().lock().expect("usage table poisoned");
+fn usage_of(kernel: &Kernel, agent_id: &str) -> Arc<Mutex<Usage>> {
+    let shared = shared(kernel);
+    let mut table = shared.usage.lock().expect("usage table poisoned");
     Arc::clone(table.entry(agent_id.to_string()).or_default())
 }
 
 /// The agent's counts as the `usage` verb and `reflect` show them.
-fn usage_now(agent_id: &str) -> Value {
-    let counts = usage_of(agent_id);
+fn usage_now(kernel: &Kernel, agent_id: &str) -> Value {
+    let counts = usage_of(kernel, agent_id);
     let u = counts.lock().expect("usage poisoned");
     json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output})
 }
 
 /// The `usage` verb's doc.
 /// `usage` — `reset: true` returns the counts, then zeroes them.
-fn usage_reply(agent_id: &str, reset: bool) -> Value {
-    let out = usage_now(agent_id);
+fn usage_reply(kernel: &Kernel, agent_id: &str, reset: bool) -> Value {
+    let out = usage_now(kernel, agent_id);
     if reset {
-        *usage_of(agent_id).lock().expect("usage poisoned") = Usage::default();
+        *usage_of(kernel, agent_id).lock().expect("usage poisoned") = Usage::default();
     }
     out
 }
@@ -392,6 +391,8 @@ fn usage_reply(agent_id: &str, reset: bool) -> Value {
 pub const DIALECTS: [&str; 3] = ["vllm", "strata", "llamacpp"];
 
 struct VllmProvider {
+    /// The kernel whose tables, budgets and counts this pass writes.
+    kernel: Arc<Kernel>,
     agent_id: String,
     endpoint: String,
     model: String,
@@ -405,7 +406,7 @@ struct VllmProvider {
     /// past the window — sends NO max_tokens: vLLM then gives it exactly what the
     /// prompt leaves (a cap of nearly the whole window would be refused once a
     /// prompt is in it).
-    /// python `VllmProvider._window`.
+    /// The server's window.
     window: Option<i64>,
     kv_slots: i64,
     kv_overflow: String,
@@ -426,7 +427,7 @@ struct VllmProvider {
 
 impl VllmProvider {
     /// The `thinking_token_budget` to send on a call bounded by `call_max`
-    /// (python `VllmProvider._budget_for`):
+    /// (`_budget_for`):
     ///
     /// - a MAIN pass sends the chat's budget as it carries it when it is below
     ///   `call_max` — the chat keeps it below its `max_tokens`, so it can fire;
@@ -490,7 +491,8 @@ impl VllmProvider {
             }
         }
         let budget = self.budget_for(call_max, side_call)?;
-        last_budgets()
+        shared(&self.kernel)
+            .last
             .lock()
             .expect("vllm budgets poisoned")
             .insert(self.agent_id.clone(), budget);
@@ -506,7 +508,7 @@ impl VllmProvider {
     }
 
     /// A failed request, said in words: what the socket error MEANS for a
-    /// vLLM box (python maps httpx's exception classes the same way).
+    /// vLLM box.
     fn connection_error(&self, e: &reqwest::Error) -> ProviderError {
         classify(
             e.is_connect(),
@@ -615,7 +617,7 @@ impl Provider for VllmProvider {
             None
         } else {
             let key = conversation_key(messages);
-            with_table(&self.endpoint, |t| {
+            with_table(&self.kernel, &self.endpoint, |t| {
                 t.admit(
                     &key,
                     self.kv_slots,
@@ -631,11 +633,11 @@ impl Provider for VllmProvider {
 
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs_f64(self.connect_timeout))
-            // after connect, one deadline per read — python's httpx read timeout
+            // after connect, one deadline per read
             .read_timeout(Duration::from_secs_f64(self.read_clock))
             .build()
             .map_err(|e| ProviderError::raised(format!("{NAME}: http client: {e}")))?;
-        // THE KEY, read before EACH request (python `await self._key(...)`):
+        // THE KEY, read before EACH request :
         // none on the record ⇒ no `Authorization` header at all.
         let key = self
             .key
@@ -674,7 +676,7 @@ impl Provider for VllmProvider {
         Ok(consume_sse(
             resp,
             Arc::clone(&self.report),
-            usage_of(&self.agent_id),
+            usage_of(&self.kernel, &self.agent_id),
             self.endpoint.clone(),
             (self.connect_timeout, self.read_clock),
             // a MAIN pass (no per-call bound) must not end on a cut — see `end`
@@ -683,9 +685,8 @@ impl Provider for VllmProvider {
     }
 }
 
-/// The SSE body as a LIVE stream of tokens, per line (python's provider is an
-/// async generator over `resp.aiter_lines()`, which reassembles a line a read
-/// split mid-JSON — so does the buffer here).
+/// The SSE body as a LIVE stream of tokens, per line.
+/// A line a read split mid-JSON is reassembled by the buffer.
 fn consume_sse(
     resp: reqwest::Response,
     report: ReportCell,
@@ -753,7 +754,7 @@ fn consume_sse(
                             st.end(&mut pending);
                         } else {
                             // a failure before the finish: said in words, no closing
-                            // marker (python raises straight out of the generator)
+                            // marker (the failure leaves the stream at once)
                             pending.push_back(Err(classify(
                                 false,
                                 false,
@@ -863,14 +864,14 @@ impl SseState {
         if data.is_empty() {
             return Ok(false);
         }
-        // python `json.loads` raises on a malformed line — the pass fails.
+        // A malformed line fails — the pass fails.
         let obj: Value = serde_json::from_str(data).map_err(|e| ProviderError {
             message: e.to_string(),
             kind: "JSONDecodeError",
-            class: fantastic_ai_core::provider::ErrorClass::Pass,
+            class: fantastic_ai::provider::ErrorClass::Pass,
         })?;
         // `usage.prompt_tokens` and a `length` finish → `max_tokens`
-        fantastic_ai_core::think::note_openai_usage(&obj, &self.report);
+        fantastic_ai::think::note_openai_usage(&obj, &self.report);
         if let Some(u) = obj.get("usage").filter(|u| u.is_object()) {
             let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
             let mut counts = self.usage.lock().expect("usage poisoned");
@@ -930,8 +931,7 @@ impl SseState {
         // record's `max_tokens` did not finish, and returned as if it had, it
         // parses as a truncated envelope (or, on vLLM, a pass of pure
         // thinking) and the chain dies downstream with the cause hidden — so it
-        // fails, naming the cut. Same contract as every other backend (python
-        // `VllmProvider.chat`).
+        // fails, naming the cut. Same contract as every other backend.
         let cut = self
             .report
             .lock()
@@ -1000,19 +1000,25 @@ fn read_clock_of(meta: &Map<String, Value>, read_timeout: f64) -> f64 {
 }
 
 /// How this backend reads its key: optional (a keyless local server).
-const KEYS: fantastic_ai_core::remote_provider::Keys =
-    fantastic_ai_core::remote_provider::Keys { backend: NAME, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys =
+    fantastic_ai::remote_provider::Keys { backend: NAME, required: false };
 
 /// [`build_provider`] from a record (`complete` lays the pass's `model` over the agent's)
 /// and the key read for the pass.
-fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
-    match configure(agent_id, &meta, key) {
+fn build_provider_with(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+) -> Arc<dyn Provider> {
+    match configure(kernel, agent_id, &meta, key) {
         Ok(p) => Arc::new(p),
         Err(e) => Arc::new(Unconfigured(e)),
     }
 }
 
 fn configure(
+    kernel: &Arc<Kernel>,
     agent_id: &AgentId,
     meta: &Map<String, Value>,
     key: Arc<dyn KeySource>,
@@ -1037,6 +1043,7 @@ fn configure(
         .and_then(Value::as_i64)
         .unwrap_or_else(|| default_max_tokens(budget, window));
     Ok(VllmProvider {
+        kernel: Arc::clone(kernel),
         agent_id: agent_id.as_str().to_string(),
         endpoint: helpers::required_meta(meta, "endpoint", NAME)?
             .trim_end_matches('/')
@@ -1057,16 +1064,17 @@ fn configure(
     })
 }
 
-/// `reflect` — ai-core's shared base body, then python's `_reflect_extra`: the
+/// `reflect` — ai-core's shared base body, then the extra: the
 /// usage, the timeouts and the endpoint's shared KV session table, so one reflect
 /// shows how many conversations are live. The sampling is each chat's (#632).
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
     let secs = |key: &str| seconds(&meta, key);
-    out.insert("usage".into(), usage_now(agent_id.as_str()));
+    out.insert("usage".into(), usage_now(kernel, agent_id.as_str()));
     // what the last pass actually SENT (the default adapts to small calls)
-    let last = last_budgets()
+    let last = shared(kernel)
+        .last
         .lock()
         .expect("vllm budgets poisoned")
         .get(agent_id.as_str())
@@ -1087,7 +1095,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     kv.insert("ttl".into(), json!(secs("kv_ttl")));
     // shared by every vllm_backend agent on the same endpoint
     if let Some(endpoint) = meta.get("endpoint").and_then(Value::as_str) {
-        kv.extend(with_table(endpoint, |t| t.view()));
+        kv.extend(with_table(kernel, endpoint, |t| t.view()));
     }
     out.insert("kv".into(), Value::Object(kv));
     out.insert(
@@ -1101,7 +1109,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, naming the legal
-/// set — python `validate_meta`, text for text. Checks the MERGED state.
+/// set — checks the MERGED state.
 #[must_use]
 pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Option<String> {
     let mut merged = record.clone();
@@ -1175,7 +1183,7 @@ pub struct VllmRecord {
     #[schemars(schema_with = "read_timeout_seconds", default = "default_read_timeout")]
     pub read_timeout: Option<f64>,
     /// The read clock on the answer stream: seconds with no byte from the server (headers included) before the pass is judged stalled; default read_timeout.
-    #[schemars(schema_with = "fantastic_ai_core::record::positive_seconds")]
+    #[schemars(schema_with = "fantastic_ai::record::positive_seconds")]
     #[serde(default)]
     pub stream_idle_seconds: Option<f64>,
     /// The door's key, when it wants one — absent = no Authorization header.
@@ -1185,7 +1193,7 @@ pub struct VllmRecord {
     /// The models this provider lists.
     pub models: Option<Vec<String>>,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
 }
 
 fn default_kv_ttl() -> Option<f64> {
@@ -1193,7 +1201,7 @@ fn default_kv_ttl() -> Option<f64> {
 }
 
 fn kv_ttl_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(KV_TTL)
+    fantastic_ai::record::positive_seconds_of(KV_TTL)
 }
 
 fn default_connect_timeout() -> Option<f64> {
@@ -1201,7 +1209,7 @@ fn default_connect_timeout() -> Option<f64> {
 }
 
 fn connect_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(CONNECT_TIMEOUT)
+    fantastic_ai::record::positive_seconds_of(CONNECT_TIMEOUT)
 }
 
 fn default_read_timeout() -> Option<f64> {
@@ -1209,7 +1217,7 @@ fn default_read_timeout() -> Option<f64> {
 }
 
 fn read_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-    fantastic_ai_core::record::positive_seconds_of(READ_TIMEOUT)
+    fantastic_ai::record::positive_seconds_of(READ_TIMEOUT)
 }
 
 fantastic_kernel::record!(VllmRecord);
@@ -1224,7 +1232,7 @@ pub struct UsageVerb {
 
 mod declared {
     use super::UsageVerb;
-    use fantastic_ai_core::declared::{Boot, Complete, Models, SetDefaultModel};
+    use fantastic_ai::declared::{Boot, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
         "boot" => Boot,
@@ -1257,10 +1265,6 @@ impl Handler for VllmBundle {
         declared::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        declared::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &RECORD
     }
@@ -1283,49 +1287,49 @@ impl Handler for VllmBundle {
         let reply = match call {
             Call::Reflect(_) => reflect_reply(agent_id, kernel),
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,
-            Call::UsageVerb(a) => usage_reply(agent_id.as_str(), a.reset == Some(true)),
+            Call::UsageVerb(a) => usage_reply(kernel, agent_id.as_str(), a.reset == Some(true)),
             Call::Complete(a) => {
                 // A verb that runs a pass first reads what the record leaves to the server
                 // (with the key read for it, a step); a server that does not answer
                 // refuses the verb, naming the field.
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-                let prepare: fantastic_ai_core::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
+                let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
                     Box::pin(async move {
                         server::resolve(&id, &k, key.as_ref())
                             .await
-                            .map(|write| fantastic_ai_core::remote_provider::Prepared { args, write })
+                            .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
                     })
                 });
-                let id = agent_id.clone();
-                fantastic_ai_core::remote_provider::complete_verb(
+                let (id, k2) = (agent_id.clone(), Arc::clone(kernel));
+                fantastic_ai::remote_provider::complete_verb(
                     agent_id,
                     a,
                     kernel,
                     Some(KEYS),
                     Some(prepare),
-                    move |m, key| build_provider_with(&id, m, key),
-                    fantastic_ai_core::steps::deferred(kernel),
+                    move |m, key| build_provider_with(&k2, &id, m, key),
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null
             }
             Call::Models(_) => {
-                fantastic_ai_core::remote_provider::models_verb(
+                fantastic_ai::remote_provider::models_verb(
                     agent_id,
                     kernel,
                     Some(KEYS),
-                    fantastic_ai_core::remote_provider::NO_LIVE,
-                    fantastic_ai_core::steps::deferred(kernel),
+                    fantastic_ai::remote_provider::NO_LIVE,
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null
             }
             Call::SetDefaultModel(a) => {
-                fantastic_ai_core::remote_provider::set_default_verb(
+                fantastic_ai::remote_provider::set_default_verb(
                     agent_id,
                     &a,
                     kernel,
-                    fantastic_ai_core::steps::deferred(kernel),
+                    fantastic_ai::steps::deferred(kernel),
                 )
                 .await;
                 Value::Null
@@ -1336,12 +1340,15 @@ impl Handler for VllmBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         verbs::on_delete(agent_id, kernel).await;
-        last_budgets()
+        let shared = shared(kernel);
+        shared
+            .last
             .lock()
             .expect("vllm budgets poisoned")
             .remove(agent_id.as_str());
         // this agent's counts go with it: an id re-created later starts clean
-        usage_table()
+        shared
+            .usage
             .lock()
             .expect("usage table poisoned")
             .remove(agent_id.as_str());

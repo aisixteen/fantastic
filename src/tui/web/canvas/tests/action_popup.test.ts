@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COLS, codingAgents, exactLine, layout, move, tiles } from "../src/bundles/canvas/action_popup.ts";
+import { COLS, PROGRAMS_ARGV, codingOf, exactLine, layout, move, tiles, withCoding } from "../src/bundles/canvas/action_popup.ts";
 import type { Presets } from "../src/bundles/canvas/action_popup.ts";
 
 const P: Presets = {};
@@ -53,19 +53,38 @@ test("coding agents found on PATH: their own group, after host, launching the fu
   assert.deepEqual(tiles("cl", { ...P, coding: [{ name: "claude", path: "/c" }] }).filter((x) => x.section === "coding").map((x) => x.label), ["claude"]);
 });
 
-test("codingAgents: the known coding agents among the PATH programs, in their order", () => {
-  const exes = { ls: "/bin/ls", aider: "/u/aider", claude: "/opt/claude", fantastic: "/u/fantastic", codex: 3 };
-  assert.deepEqual(codingAgents(exes), [
-    { name: "fantastic", path: "/u/fantastic" },
-    { name: "claude", path: "/opt/claude" },
-    { name: "aider", path: "/u/aider" },
-  ]);
-  assert.deepEqual(codingAgents({}), []);
-});
-
 test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, regex-escaped)", () => {
   assert.equal(exactLine(["/Users/me/.local/bin/claude"]), "/Users/me/\\.local/bin/claude");
   assert.equal(exactLine(["/opt/my tools/codex", "--x"]), "'/opt/my tools/codex' --x");
   assert.ok(new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/b.c"));
   assert.ok(!new RegExp(`^${exactLine(["/a/b.c"])}$`).test("/a/bxc"));
+});
+
+test("codingOf: the coding agents in `command -v` output, in their order; no path, no tile", () => {
+  const out = ["/opt/homebrew/bin/codex", "alias aider='python -m aider'", "/Users/me/.local/bin/claude", "", "  /usr/bin/opencode  ", "/x/claude", "/u/.local/bin/fantastic"].map((line) => ({ line }));
+  out.push(7 as never, { line: 7 } as never);
+  assert.deepEqual(codingOf(out), [
+    { name: "fantastic", path: "/u/.local/bin/fantastic" },
+    { name: "claude", path: "/Users/me/.local/bin/claude" },
+    { name: "codex", path: "/opt/homebrew/bin/codex" },
+    { name: "opencode", path: "/usr/bin/opencode" },
+  ]);
+  assert.deepEqual(codingOf([]), []);
+  assert.deepEqual(codingOf(undefined), []);
+  assert.deepEqual(codingOf(["/bin/ls"]), [], "not a coding agent");
+});
+
+test("withCoding: the found coding agents fill in the tiles; none yet keeps the presets", () => {
+  const records = { terminal: { handler_module: "exec_bridge.tools" }, file: { handler_module: "file_bridge.tools" } };
+  const got = withCoding({ records, sidebar: "sidebar", programs: "programs" }, [{ name: "claude", path: "/usr/bin/claude" }]);
+  assert.deepEqual(got, { records, sidebar: "sidebar", programs: "programs", coding: [{ name: "claude", path: "/usr/bin/claude" }] });
+  assert.deepEqual(tiles("claude", got).map((x) => x.pick), [{ kind: "coding", name: "claude", path: "/usr/bin/claude" }]);
+  const p = { sidebar: "sidebar" };
+  assert.equal(withCoding(p, undefined), p);
+  assert.equal(withCoding(null, undefined), null);
+  assert.deepEqual(withCoding(null, []), { coding: [] });
+});
+
+test("PROGRAMS_ARGV: the finder's one line, the blueprint's `allowed` entry for it", () => {
+  assert.equal(exactLine([...PROGRAMS_ARGV]), "sh -c 'exec \"\\$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"'");
 });

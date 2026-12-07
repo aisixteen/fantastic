@@ -11,8 +11,8 @@
 //!      kernel's agent, both ways;
 //!   2. THE OUTSIDER: a dial with a DIFFERENT password is refused at the websocket upgrade (the
 //!      connection password is checked once, there); the right password dials;
-//!   3. ASYMMETRIC RULES: sealing P's serving leg (`deny_ingress`) refuses K's tunneled call
-//!      `unauthorized` while P's own call to K still answers; reopened, K's call serves again;
+//!   3. THE SERVING LEG'S LINES: P's leg without its `fb` line refuses K's tunneled call
+//!      `unknown_agent` while P's own call to K still answers; with the line back, K's call serves again;
 //!   4. RECONNECT AFTER A RELAY RESTART: the relay is killed (both legs go `connected: false`) and
 //!      started again on the same port; both legs come back by themselves and a `forward` answers.
 //!
@@ -171,16 +171,16 @@ async fn body(k: &HostKernel, p: &HostKernel, rl: &mut Relayd, c: &mut Checks) -
     let right = dial(rl.port, "g-in", &rl.password).await;
     c.need(right, "a dial with the group password is accepted");
 
-    // 3 · asymmetric rules
-    let u = send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "ingress_rule": "deny_ingress"})).await?;
-    c.need(u["updated"] == true, format!("P's serving leg sealed: {}", short(&u, 160)));
+    // 3 · the serving leg's lines
+    let u = send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "can": relay::lines(false)})).await?;
+    c.need(u["updated"] == true, format!("P's serving leg loses its fb line: {}", short(&u, 160)));
     let r = fwd(k).await?;
-    c.need(r["reason"] == "unauthorized", format!("K→P is refused by the sealed leg: {}", short(&r, 200)));
+    c.need(r["reason"] == "unknown_agent", format!("K→P is refused by the leg's lines: {}", short(&r, 200)));
     let r = fwd(p).await?;
-    c.need(r["id"] == "fb", format!("P→K still answers (K's leg is open): {}", short(&r, 200)));
-    send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "ingress_rule": "allow_all_ingress"})).await?;
+    c.need(r["id"] == "fb", format!("P→K still answers (K's leg holds its line): {}", short(&r, 200)));
+    send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "can": relay::lines(true)})).await?;
     let r = fwd(k).await?;
-    c.need(r["id"] == "fb", format!("K→P serves again once reopened: {}", short(&r, 200)));
+    c.need(r["id"] == "fb", format!("K→P serves again once the line is back: {}", short(&r, 200)));
 
     // 4 · reconnect after the relay restarts
     rl.stop().await;

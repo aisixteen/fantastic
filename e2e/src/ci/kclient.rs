@@ -149,12 +149,6 @@ fn user_frame(target: &str, payload: Value) -> Value {
     json!({"type": "call", "target": "user", "payload": body, "id": crate::ws::token("host-call")})
 }
 
-/// `{type, id}` of a watch frame for `src`.
-#[must_use]
-pub fn watch_frame(src: &str) -> Value {
-    json!({"type": "watch", "src": src})
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

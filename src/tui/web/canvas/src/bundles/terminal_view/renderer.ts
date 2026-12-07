@@ -22,7 +22,6 @@
 import type { FantasticShell } from "../shell.ts";
 
 export type TerminalRenderer = "webgl" | "dom";
-export const RENDERER_CHOICES = ["auto", "webgl", "dom"] as const;
 
 /** WebKit on Linux that is not Chromium, Firefox or Android: WebKitGTK (or WPE).
  *  Headless Chrome says `HeadlessChrome/…`, which `\bChrome\b` does not match. */

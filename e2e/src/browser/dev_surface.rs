@@ -53,22 +53,13 @@ pub fn run_argv(port: u16) -> Vec<String> {
     vec![py(), "-u".into(), "serve.py".into(), port.to_string()]
 }
 
-/// `shlex.join`: each word quoted when it holds anything outside `[A-Za-z0-9@%+=:,./-]`.
+/// The argv as one shell line, each word quoted as [`crate::kernel_fx::pyexec::shlex_quote`] does.
 #[must_use]
 pub fn shlex_join(argv: &[String]) -> String {
-    argv.iter()
-        .map(|a| {
-            if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c)) {
-                a.clone()
-            } else {
-                format!("'{}'", a.replace('\'', "'\"'\"'"))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    argv.iter().map(|a| crate::kernel_fx::pyexec::shlex_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
-/// Python's `re.escape` (3.7+): only the characters a regex can read as special are backslashed.
+/// Regex escape: only the characters a regex can read as special are backslashed.
 #[must_use]
 pub fn re_escape(s: &str) -> String {
     s.chars().map(|c| if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) { format!("\\{c}") } else { c.to_string() }).collect()
@@ -291,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn shlex_quotes_what_python_quotes() {
+    fn shlex_join_quotes_only_what_a_shell_reads() {
         assert_eq!(shlex_join(&["a".into(), "b c".into(), "it's".into(), String::new()]), "a 'b c' 'it'\"'\"'s' ''");
         assert_eq!(re_escape("a b.c_"), "a\\ b\\.c_");
     }

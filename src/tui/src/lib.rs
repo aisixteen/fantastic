@@ -38,7 +38,7 @@ mod env;
 mod ev;
 mod kern;
 mod keys;
-mod local;
+pub mod local;
 mod mcp;
 mod panel;
 mod presence;
@@ -54,8 +54,6 @@ mod store;
 mod sys;
 mod tags;
 mod theme;
-// a GENERATED palette (design/sync.py): every token is emitted, not every one is drawn
-#[allow(dead_code)]
 mod theme_gen;
 mod thread;
 mod tty;
@@ -80,8 +78,13 @@ pub use fantastic_kernel::BundleRegistry;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
-/// The renderer of an agent (its bundle's, for its record): a host finds a child's renderer with it.
-pub use kern::backend::renderer_of;
+/// The web host's address helpers, for a host that serves the canvas page itself: a free
+/// loopback port for a first run that names none, whether a bind address is a wildcard, and the
+/// authority a browser dials for it.
+pub use kern::web::{canvas_authority, free_port, is_wildcard};
+/// The `--port` and `--host` value parsers of fantastic's command line, for a host that takes the
+/// same flags.
+pub use recipe::{bind_of, port_of};
 
 /// BOOT ONE STATE FOLDER IN THIS PROCESS: the stock registry plus `extras`, the kernel's start, the
 /// folder's recorded agents booted and the grant watch started: the same boot the modes run

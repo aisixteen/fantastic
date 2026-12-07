@@ -49,15 +49,15 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use super::Private;
 
-/// python's order of two `WindowsPath`s: their LOWERCASED text, part by part
-/// (`PurePath._parts_normcase` — Windows paths compare case-insensitively).
+/// The order of two Windows paths: their LOWERCASED text, part by part
+/// (Windows paths compare case-insensitively).
 pub(crate) fn path_order(a: &Path, b: &Path) -> Ordering {
     let a = a.to_string_lossy().to_lowercase();
     let b = b.to_string_lossy().to_lowercase();
     a.split('\\').cmp(b.split('\\'))
 }
 
-/// python `os.unlink` (CPython's `Py_DeleteFileW`): a directory symlink or
+/// Unlink: a directory symlink or
 /// junction is removed as the directory entry it is (`RemoveDirectoryW`, which
 /// leaves its target alone), everything else with `DeleteFileW`.
 pub(crate) fn unlink(path: &Path) -> io::Result<()> {
@@ -384,6 +384,7 @@ fn set_dacl(f: &File, acl: &[u32]) -> io::Result<()> {
 /// "chmod": a mode with no group/other bits makes `path` private (the DACL a
 /// private create sets); any other mode grants Everyone read on top — what
 /// [`mode_of`] reads back as `0o644`.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     let f = OpenOptions::new()
         .access_mode(READ_CONTROL | WRITE_DAC)
@@ -394,6 +395,7 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 }
 
 /// The synthesized permission bits of `path`, followed.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mode_of(path: &Path) -> io::Result<u32> {
     let f = OpenOptions::new()
         .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
@@ -404,6 +406,7 @@ pub(crate) fn mode_of(path: &Path) -> io::Result<u32> {
 
 /// The uid a file this process creates is owned by, as [`open_private`]
 /// reports it: the RID of the token's default owner.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn own_uid() -> u32 {
     let (_, default_owner) = token_sids().expect("this process's token is readable");
     rid(default_owner.ptr())

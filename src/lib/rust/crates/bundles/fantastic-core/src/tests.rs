@@ -29,9 +29,6 @@ impl Handler for Noop {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -95,14 +92,14 @@ async fn root_with_handler_reflects_identity() {
     ] {
         assert!(verbs.contains_key(name), "{name} in {v}");
     }
-    // The loader's contribution, python's distilled set.
+    // The loader's contribution, the distilled set.
     assert!(v["persistence"].is_object());
 }
 
 /// The FULL frame's key order — persistence, guid, self_extension — appended after
 /// runtime/env/version.
 #[tokio::test]
-async fn full_root_frame_key_order_is_pythons() {
+async fn full_root_frame_keys_come_in_a_fixed_order() {
     let tmp = TempDir::new().unwrap();
     let kernel = booted(&tmp);
     let v = root_reflect(
@@ -135,7 +132,7 @@ async fn full_root_frame_key_order_is_pythons() {
     );
 }
 
-/// An unknown verb on the loader is python's CODED refusal, verbatim.
+/// An unknown verb on the loader is a CODED refusal, verbatim.
 #[tokio::test]
 async fn unknown_type_refusal_is_verbatim() {
     let tmp = TempDir::new().unwrap();
@@ -242,9 +239,9 @@ async fn the_root_loader_refuses_record_verbs_from_an_agent() {
 }
 
 /// The blob verbs are the LOADER's now — a bare kernel verb set no longer
-/// answers them, and the loader's refusals are python's bare `{error}` shape.
+/// answers them, and the loader's refusals are the bare `{error}` shape.
 #[tokio::test]
-async fn blob_verbs_are_the_loaders_and_refuse_like_python() {
+async fn blob_verbs_are_the_loaders_and_refuse_with_a_bare_error() {
     let tmp = TempDir::new().unwrap();
     let kernel = booted(&tmp);
     let root = kernel.root().expect("root").id.clone();
@@ -288,11 +285,11 @@ async fn blob_verbs_are_the_loaders_and_refuse_like_python() {
     );
 }
 
-/// The catalog NAME is python's entry-point name (`kernel_state`), not the
+/// The catalog NAME is the entry-point name (`kernel_state`), not the
 /// module path: `reflect bundles=all|ids`, its `bundles_next` cursor and the AI
 /// prompt all carry it.
 #[test]
-fn the_catalog_name_is_pythons_entry_point_name() {
+fn the_catalog_name_is_the_entry_point_name() {
     assert_eq!(Handler::name(&KernelStateBundle::default()), "kernel_state");
     assert_eq!(HANDLER_MODULE, "kernel_state.tools");
 }
@@ -322,7 +319,7 @@ async fn open_session(kernel: &Arc<Kernel>, sess_root: &std::path::Path) {
     }
 }
 
-/// §6–7 (rust-only fixes, python `_resolve_path` + `_boot`): a session loader
+/// §6–7 (`_resolve_path` and `_boot` fixes): a session loader
 /// writes NO record of its own under its root, a record it persists nests
 /// directly under its own root (the parent chain stops at the LOADER, not at the
 /// kernel root through `web`), and after a restart `load_tree` returns it.
@@ -385,11 +382,11 @@ async fn a_session_loader_persists_a_canvas_that_survives_a_restart() {
     fantastic_kernel::bootstrap::shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// Records nested under a federated record (python `test_nested_records.py`).
+/// Records nested under a federated record.
 #[path = "tests_nested_records.rs"]
 mod nested_records;
 
-/// Meta bundles: a yaml over a compiled base (python `test_meta_bundles.py`).
+/// Meta bundles: a yaml over a compiled base.
 #[path = "tests_meta_bundles.rs"]
 mod meta_bundles;
 
@@ -419,6 +416,9 @@ async fn make_store(kernel: &Arc<Kernel>, extra: serde_json::Value) {
     }
     let r = root_reflect(kernel, create).await;
     assert_eq!(r["id"], json!("store"), "{r}");
+    // the root names it: the one way a loader has a store
+    let r = root_reflect(kernel, json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"})).await;
+    assert!(r.get("error").is_none(), "{r}");
 }
 
 async fn boot_root(kernel: &Arc<Kernel>) {
@@ -431,7 +431,7 @@ async fn persistence_of(kernel: &Arc<Kernel>) -> serde_json::Value {
     root_reflect(kernel, json!({"type": "reflect", "tree": "none"})).await["persistence"].clone()
 }
 
-/// A discovered store whose `allow` does not expose the records is reported at
+/// The named store whose `allow` does not expose the records is reported at
 /// boot: no provider, and `persistence.error` names the store and the paths.
 #[tokio::test]
 async fn a_store_that_does_not_expose_the_records_is_loud_at_boot() {
@@ -484,7 +484,7 @@ async fn a_refused_write_is_loud_and_clears_when_writes_land() {
         .exists());
 }
 
-/// python `fs.Root(workdir, _root(agent))` on every loader record verb: a
+/// The `Root(workdir, _root(agent))` clamp on every loader record verb: a
 /// session loader whose `root` lies OUTSIDE the running dir raises the clamp's
 /// ValueError — boot (the anchor write), `load_tree`, a `persist_record` of a
 /// record that is not live and `forget_record` alike — and nothing is written or
@@ -548,7 +548,7 @@ async fn loader_record_verbs_are_clamped_to_the_running_dir() {
         .remove(0);
     assert_ne!(out.status, fantastic_kernel::Status::Failed, "{out:?}");
     assert!(!tmp.path().join(".fantastic/near/agent.yaml").exists());
-    // python's reflect reports `str(_root(agent))` — the root as written.
+    // reflect reports the root as written.
     let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("near"),
             json!({"type": "reflect"}),
@@ -559,7 +559,7 @@ async fn loader_record_verbs_are_clamped_to_the_running_dir() {
     assert_eq!(reflect["root"], ".fantastic/near");
 }
 
-/// python `write_record` writes the record, and a write that fails RAISES.
+/// `write_record` writes the record, and a write that fails RAISES.
 #[tokio::test]
 async fn persist_record_writes_the_record_and_raises_on_a_failed_write() {
     let tmp = TempDir::new().unwrap();
@@ -656,11 +656,11 @@ async fn load_tree_reads_the_disk_root_record_when_the_state_folder_has_dotdot()
     assert_eq!(recs[0]["display_name"], "on disk", "{tree}");
 }
 
-/// python: `persist_record` runs `_guard_parent_chain` on a non-None
+/// `persist_record` runs `_guard_parent_chain` on a non-None
 /// `parent_id` (a non-string is `bad_arg`), and `forget_record` with a truthy
 /// non-string id is the id guard's `bad_arg`, not `missing_arg`.
 #[tokio::test]
-async fn loader_verbs_refuse_non_string_ids_like_python() {
+async fn loader_verbs_refuse_non_string_ids() {
     let tmp = TempDir::new().unwrap();
     let kernel = booted(&tmp);
     let root = kernel.root().expect("root").id.clone();
@@ -711,7 +711,7 @@ async fn loader_verbs_refuse_a_missing_id_by_their_declaration() {
     assert!(!tmp.path().join(".fantastic/agents/note").exists());
 }
 
-/// python `_find_store(agent)` searches THE ADDRESSED LOADER's subtree for a
+/// `_find_store(agent)` searches THE ADDRESSED LOADER's subtree for a
 /// store rooted at ITS `_root(agent)`: a session loader with no store of its
 /// own answers the blob verbs "no store wired", and a watching session loader
 /// persists nothing through the ROOT's store — every record is written once.
@@ -786,7 +786,7 @@ async fn a_session_loader_never_writes_through_the_roots_store() {
     assert_eq!(writes, 1, "the record was written by more than one loader");
 }
 
-/// python's loader reflect is `str(_root(agent))`: with no `root` meta that is
+/// The loader reflect reports the root as written: with no `root` meta that is
 /// the agent's own address RELATIVE to the running dir.
 #[tokio::test]
 async fn a_loader_without_a_root_reflects_its_relative_address() {
@@ -812,7 +812,7 @@ async fn a_loader_without_a_root_reflects_its_relative_address() {
     assert_eq!(reflect["root"], "agents/inner");
 }
 
-/// python `str(_root(agent))` = `str(Path(r))` for a `root` meta: an ABSOLUTE
+/// For a `root` meta, reflect reports `str(Path(r))`: an ABSOLUTE
 /// meta is reported absolute — even one inside the running dir — normalized the
 /// way `Path` prints it (no `.` segment, no doubled or trailing separator).
 #[tokio::test]
@@ -844,7 +844,7 @@ async fn a_loader_with_an_absolute_root_meta_reflects_it_as_given() {
 
 /// With no `root` meta the reflect shows the agent's address relative to the
 /// running dir; a kernel WITHOUT a running dir has none to show, and the
-/// reflect RAISES (python's `RuntimeError` text) instead of leaking a raw path.
+/// reflect RAISES (a `RuntimeError` text) instead of leaking a raw path.
 #[tokio::test]
 async fn a_loader_without_a_root_in_a_kernel_with_no_running_dir_raises() {
     let mut reg = BundleRegistry::new();

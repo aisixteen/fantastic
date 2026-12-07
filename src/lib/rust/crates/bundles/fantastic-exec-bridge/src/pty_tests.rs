@@ -10,7 +10,7 @@ use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use crate::sys::ENTER;
+use fantastic_exec::sys::ENTER;
 use crate::{ExecBridgeBundle, HANDLER_MODULE};
 
 /// A tiny program that proves it sits on a terminal: its stdin is a tty, TERM is
@@ -311,7 +311,7 @@ async fn paste_image_types_a_saved_path() {
 async fn the_kernel_env_reaches_a_child_only_by_name() {
     std::env::set_var("FT_SECRET_RS", "s3cret");
     std::env::set_var("FT_OPEN_RS", "open");
-    let (command, args) = crate::sys::print_env_job();
+    let (command, args) = fantastic_exec::sys::print_env_job();
     for (id, inherit, want) in [
         ("env_bare", Value::Null, "none/none"),
         ("env_named", json!(["FT_OPEN_RS"]), "none/open"),
@@ -325,7 +325,7 @@ async fn the_kernel_env_reaches_a_child_only_by_name() {
         .await;
         let done = next_of(&mut rx, "job_done").await;
         // a console program on Windows ends its line with `\r\n`
-        let printed = crate::jobs::printed(&AgentId::from(id), &done, "stdout");
+        let printed = fantastic_exec::jobs::printed(&k, &AgentId::from(id), &done, "stdout");
         assert_eq!(
             json!(printed.replace("\r\n", "\n")),
             json!(format!("{want}\n")),
@@ -351,7 +351,7 @@ async fn a_leg_with_no_cwd_runs_nothing() {
 /// The processes in the job `leader` leads, other than the leader: its session
 /// on unix, its Job Object on Windows.
 fn in_session(leader: u32) -> Vec<u32> {
-    crate::sys::job_members(leader)
+    fantastic_exec::sys::job_members(leader)
 }
 
 /// Is `pid` a process that can still run? A killed process nobody has reaped yet
@@ -407,7 +407,7 @@ fn an_unreaped_zombie_does_not_exist() {
 /// of python `test_every_teardown_kills_the_whole_session`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_teardown_kills_the_whole_session() {
-    let (command, args, env, typed) = crate::sys::interactive_shell();
+    let (command, args, env, typed) = fantastic_exec::sys::interactive_shell();
     for (aid, end) in [("sh_stop", "stop"), ("sh_delete", "delete_agent")] {
         let tmp = TempDir::new().unwrap();
         let k = kernel_with(&tmp, aid, json!({"env": env})).await;
@@ -415,7 +415,7 @@ async fn every_teardown_kills_the_whole_session() {
                    "pty": {"cols": 80, "rows": 24}}))
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = crate::jobs::jobs()
+        let leader = fantastic_exec::jobs::jobs(&k).lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -461,14 +461,14 @@ async fn every_teardown_kills_the_whole_session() {
 /// Twin of python `test_stop_and_delete_kill_everything_a_job_launched`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_and_delete_kill_everything_a_job_launched() {
-    let (command, args, env) = crate::sys::launcher_job();
+    let (command, args, env) = fantastic_exec::sys::launcher_job();
     for (aid, end) in [("pipe_stop", "stop"), ("pipe_delete", "delete_agent")] {
         let tmp = TempDir::new().unwrap();
         let k = kernel_with(&tmp, aid, json!({"env": env})).await;
         let r = start_call(&k, aid, json!({"type": "start", "command": command, "args": args}))
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = crate::jobs::jobs()
+        let leader = fantastic_exec::jobs::jobs(&k).lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -596,7 +596,7 @@ fn first_printed_skips_what_the_terminal_writes_on_its_own() {
 /// first printed output and each change of the backlog showed up, from spawn.
 struct FloodEvidence {
     spawn: tokio::time::Instant,
-    pty: Arc<crate::pty::Pty>,
+    pty: Arc<fantastic_exec::pty::Pty>,
     first_printed: Option<Duration>,
     /// `(since spawn, ring bytes, ack reply)`, one entry per change.
     states: Vec<(Duration, usize, Value)>,
@@ -682,7 +682,7 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
                "pty": {"cols": 80, "rows": 24}}))
     .await;
     let jid = r["job_id"].as_i64().unwrap();
-    let pty = crate::jobs::jobs()
+    let pty = fantastic_exec::jobs::jobs(&k).lock()
         .get(&(AgentId::from(id), fantastic_kernel::TaskId(jid)))
         .and_then(|j| j.pty.clone())
         .expect("pty job row");
@@ -707,7 +707,7 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
     }
     assert!(
         st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}; {ev}"
     );
     call(&k, id, json!({"type": "output", "job_id": jid})).await;
@@ -716,7 +716,7 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
     // the count restarted at 0; the resumed reader may already have counted more
     assert!(
         st["paused"] == json!(false)
-            && st["unacked"].as_u64().unwrap() < crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() < fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}; {ev}"
     );
     // the rest of the flood (under HIGH) arrives with no further ack
@@ -818,7 +818,7 @@ async fn a_flood_during_a_re_attach_grace_does_not_pause_the_reader() {
     .await;
     assert!(
         st["paused"] == json!(false)
-            && st["unacked"].as_u64().unwrap() > crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}"
     );
 }
@@ -861,7 +861,7 @@ async fn a_flood_after_the_first_ack_pauses_the_reader() {
     }
     assert!(
         st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}"
     );
 }
@@ -894,7 +894,7 @@ async fn with_no_attach_a_flood_pauses_the_reader() {
     }
     assert!(
         st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}"
     );
 }
@@ -938,7 +938,7 @@ async fn a_flood_after_the_viewer_stream_ends_pauses_the_reader() {
     assert!(!text.contains("DONE1"), "the reader ran past the flood");
     assert!(
         st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > crate::pty::HIGH_WATERMARK as u64,
+            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
         "{st}"
     );
 }

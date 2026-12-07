@@ -20,9 +20,8 @@
 //! the point and is reported (passes per solver, messages). An AI agent has no standing
 //! instructions on its record, so the solver's role rides in the KICKOFF message.
 //!
-//! WHAT IS NOT THE PYTHON'S: the puzzle's random generator is this module's own (the same
-//! structure, a seed names one puzzle, but not the one Python's `random` made for the same
-//! seed); the builder's passes and the solvers' passes are followed off the kernel's own
+//! THE PUZZLE SEED: the puzzle's random generator is this module's own (a seed names one
+//! puzzle, and only this module's generator maps a seed to it); the builder's passes and the solvers' passes are followed off the kernel's own
 //! events and rows (`ai::passes`, `ai::memstore`).
 
 use super::common::{file_agent, make, Env, Rig};
@@ -203,7 +202,7 @@ pub struct Knobs {
 }
 
 impl Knobs {
-    /// The Python defaults, `UNATTENDED`, `CTX` and `PUZZLE_SEED` from the environment.
+    /// The defaults, `UNATTENDED`, `CTX` and `PUZZLE_SEED` from the environment.
     ///
     /// # Errors
     /// A variable that is set and is not a number.
@@ -649,17 +648,9 @@ chats with ids `{}`, `{}`, `{}`. Each solver is a ",
     ));
     t.push_str(
         "PAIR: a provider `<solver_k>_prov` and the chat `<solver_k>` that completes \
-through it. First send ONE batch of three `create_agent` calls to `kernel`, one \
-provider per solver, each with `parent_id` = `<solver_k>` (UNDER its solver, so \
-the solver reaches it with no line), these fields copied from the `brain_prov` \
-fields below: ",
-    );
-    t.push_str(&ticks(&prov_copy));
-    t.push_str(
-        ", and `can` exactly `{\"creds\": {\"call\": [\"get\"]}}` (the key store line \
-your right to create it forces). Then send ONE batch of three `update_agent` \
-calls to `kernel`, one per solver (`id` = `<solver_k>`), with these fields copied \
-from the `brain` fields below, `provider_id` set to `<solver_k>_prov`: ",
+through it. First send ONE batch of three `update_agent` calls to `kernel`, one per \
+solver (`id` = `<solver_k>`), with these fields copied from the `brain` fields \
+below, `provider_id` set to `<solver_k>_prov`: ",
     );
     t.push_str(&ticks(&copy));
     t.push_str(
@@ -678,10 +669,19 @@ the line too: hand it the one you hold), `send` on EACH of the two other ",
     );
     t.push_str(&format!(
         "solvers, and `send` on `{CREATOR}` (you, its creator; the shell already holds \
-that line, so keep it).\n\
-That is: solver k reaches its own oracle and both peers; its provider is below \
-it. You are their parent, so you reach them with no line.\n\n"
+that line, so keep it). Then send ONE batch of three `create_agent` calls to \
+`kernel`, one provider per solver, each with `parent_id` = `<solver_k>` (UNDER its \
+solver, so the solver reaches it with no line), these fields copied from the \
+`brain_prov` fields below: "
     ));
+    t.push_str(&ticks(&prov_copy));
+    t.push_str(
+        ", and `can` exactly `{\"creds\": {\"call\": [\"get\"]}}` (the key store line \
+your right to create it forces; a child holds only lines its parent holds, so the \
+providers come after the solvers hold `creds`).\n\
+That is: solver k reaches its own oracle and both peers; its provider is below \
+it. You are their parent, so you reach them with no line.\n\n",
+    );
     t.push_str(
         "STEP 2 — KICK OFF ALL THREE AT ONCE: one batch of three `send` calls, one per \
 solver, its `payload` `{\"type\":\"send\",\"client_id\":<the solver's id>,\"text\":…}` and its `routing` \
@@ -737,7 +737,7 @@ pub async fn template_text(k: &HostKernel) -> Result<String> {
     Ok(format!("THE TEMPLATE.\n{}", out.join("\n")))
 }
 
-/// `json.dumps(v, sort_keys=True)`: Python's separators, every map's keys sorted.
+/// Compact JSON with `, ` and `: ` separators, every map's keys sorted.
 fn dumps_sorted(v: &Value) -> String {
     fn sort(v: &Value) -> Value {
         match v {
@@ -1146,7 +1146,7 @@ async fn score(
     Ok(Outcome::of(ok, ""))
 }
 
-/// A Python `repr` of an optional string.
+/// The `repr` spelling of an optional string: `'x'` or `None`.
 fn py_opt(s: Option<&str>) -> String {
     s.map_or_else(|| "None".to_string(), |s| format!("'{s}'"))
 }

@@ -1,12 +1,11 @@
-//! Unit tests for `fantastic-responses-backend` — python
-//! `responses_backend/tests/test_responses_provider.py` is the oracle.
+//! Unit tests for `fantastic-responses-backend`.
 //!
 //! Wiremock serves the Responses event-typed SSE; the provider is driven
 //! directly for the wire and the decoder, and through the kernel for reflect
 //! and a full streamed `send`.
 
 use super::*;
-use fantastic_ai_core::credentials::{CredentialError, KeySource};
+use fantastic_ai::credentials::{CredentialError, KeySource};
 use fantastic_credential_store::test_support as creds;
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
@@ -14,14 +13,14 @@ use std::time::Duration;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -32,7 +31,7 @@ async fn pair_chat(
 }
 
 /// The key reader a provider awaits before each request (in the kernel, the
-/// record's `credentials` read from a credential store — python's `_key`).
+/// record's `credentials` read from a credential store).
 struct FixedKey(&'static str);
 
 #[async_trait]
@@ -42,7 +41,7 @@ impl KeySource for FixedKey {
     }
 }
 
-/// python's `_refused` reader.
+/// A key reader that refuses.
 struct Refused;
 
 #[async_trait]
@@ -93,6 +92,7 @@ fn text(chunks: &[&str], status: &str, reason: Option<&str>) -> String {
 
 fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> ResponsesProvider {
     ResponsesProvider {
+        kernel: Arc::new(Kernel::new()),
         self_id: AgentId::from(format!("resp_{}", endpoint.len()).as_str()),
         endpoint,
         model: "qwen-test".to_string(),
@@ -100,7 +100,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
         max_tokens,
         sampling,
         report: ReportCell::default(),
-        stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     }
 }
 
@@ -201,7 +201,7 @@ async fn a_503_is_a_transport_failure_and_a_401_is_not() {
 /// model no retry mends, a 5xx is the link, a 400 is this request's own failure.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -216,7 +216,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
 }
 
 #[test]
-fn to_responses_matches_python() {
+fn to_responses_spells_the_items_exactly() {
     let (ins, items) = to_responses(&[
         json!({"role": "system", "content": "first"}),
         json!({"role": "system", "content": "last wins"}),
@@ -240,7 +240,7 @@ fn to_responses_matches_python() {
 }
 
 #[tokio::test]
-async fn request_is_stateless_typed_items_no_tools_in_pythons_key_order() {
+async fn request_is_stateless_typed_items_no_tools_in_a_fixed_key_order() {
     let (server, ep) = serve(text(&["ok"], "completed", None)).await;
     let mut sampling = Map::new();
     sampling.insert("temperature".into(), json!(0.2));
@@ -435,7 +435,7 @@ const KEY_REF: &str = "openai";
 
 /// Store (or rotate) the agent's key, bound to the host of its endpoint.
 async fn set_key(kernel: &Arc<Kernel>, tmp: &tempfile::TempDir, id: &AgentId, key: &str) {
-    let endpoint = fantastic_ai_core::helpers::agent_meta(id, kernel)["endpoint"]
+    let endpoint = fantastic_ai::helpers::agent_meta(id, kernel)["endpoint"]
         .as_str()
         .unwrap_or_default()
         .to_string();
@@ -508,7 +508,7 @@ async fn mk_kernel_with(
 }
 
 #[tokio::test]
-async fn reflect_sentence_is_python_verbatim() {
+async fn reflect_sentence_is_exact() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (kernel, id) = mk_kernel(&tmp, "http://127.0.0.1:1/v1/responses").await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(id, json!({"type": "reflect"}))])
@@ -579,7 +579,7 @@ async fn send_streams_tokens_raw_on_both_channels() {
     // the reply is the answer: thinking never leaves the agent (ai-core's
     // business, not this provider's)
     assert_eq!(r["accepted"], json!(true), "{r}");
-    assert!(fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
     assert_eq!(last_answer(&kernel, &id).await, "hello {\"name\":\"done\",\"arguments\":{}}");
 }
 
@@ -758,7 +758,7 @@ async fn send_once(kernel: &Arc<Kernel>, id: &AgentId) -> Value {
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     assert!(
-        fantastic_ai_core::state::settle(kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     ack

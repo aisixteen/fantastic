@@ -66,7 +66,7 @@ fn keyset(ks: &[&str]) -> BTreeSet<String> {
     ks.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// `shlex.quote`.
+/// Quotes one word for a POSIX shell.
 fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c)) {
         s.to_string()
@@ -177,7 +177,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let work = oslayer::mkdtemp("e2e-exec-jobs-")?;
     let run_dir = work.join("run");
     std::fs::create_dir_all(&run_dir)?;
-    let py = fantastic_e2e::kernel_fx::pyexec::python()?;
+    let py = fantastic_e2e::pyexec::python()?.display().to_string();
     let py_line = regex::escape(&shell_quote(&py));
     // A record carrying a BROKEN regex can only arrive from disk (update_agent
     // refuses one): seeded under the rest leg before the kernel boots.

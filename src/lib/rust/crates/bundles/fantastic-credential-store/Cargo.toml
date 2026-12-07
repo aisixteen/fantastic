@@ -7,11 +7,10 @@ license.workspace = true
 description = "Credential store agent: secrets addressed by a ref, each bound to a host, reached by whoever the call gate admits; file (0600), OS keychain or env backend."
 
 [dependencies]
-# python-format helpers: repr/str/strip/json.dumps, python-canonical.
+# text-format helpers: repr, str, strip, JSON dumps.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 # THE ONE DISK SURFACE: the file backend reads, stats and writes through `fs`
-# (python imports `file_bridge.fs` the same way).
 fantastic-file = { path = "../fantastic-file" }
 serde_json = { workspace = true }
 serde = { workspace = true }

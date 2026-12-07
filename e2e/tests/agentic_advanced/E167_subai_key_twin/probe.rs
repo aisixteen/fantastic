@@ -19,10 +19,12 @@
 //!   1. the builder answers `create_agent hour_ai` (its `can`: `memory`, `creds: get`),
 //!      then `create_agent hour_ai_prov` under it (keyed, `credentials` on `creds`), then
 //!      `done`; a tick to `hour_ai` completes on `H` WITH the key, no request refused;
-//!   2. the builder rewrites `hour_ai`'s `can` without the key line, then `done`; a tick
-//!      fails `no agent 'creds'` and reaches `H` not at all (the GPU run's failure);
-//!   3. the builder rewrites it with the line kept, then `done`; a tick completes on `H`
-//!      with the key again.
+//!   2. the builder rewrites `hour_ai`'s `can` without the key line, then `done`; the
+//!      provider's key line goes with it (#918: a narrowed line takes its children's); a
+//!      tick fails `no agent 'creds'` and reaches `H` not at all (the GPU run's failure);
+//!   3. the builder rewrites it with the line kept, and makes the provider again (its
+//!      `can` is forced by the builder's create line, so only a create sets it), then
+//!      `done`; a tick completes on `H` with the key again.
 
 use fantastic_e2e::agentic::new_tool::call;
 use fantastic_e2e::ai::connect::CHAT_MODULE;
@@ -184,6 +186,27 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
     let r = wire::send(hk, &root, json!({"type": "update_agent", "id": AI, "can": held})).await?;
     c.need(r["updated"] == true, format!("the builder's create and key lines: {}", sh(&r)));
 
+    // the provider's create, keyed: its `can` is the one the builder's create line forces
+    let make_prov = || {
+        call(
+            "kernel",
+            "create_agent",
+            &[
+                ("handler_module", json!(PROV_MODULE)),
+                ("parent_id", json!(SUB_AI)),
+                ("id", json!(SUB_PROV)),
+                ("endpoint", json!(h.url())),
+                ("model", json!(MODEL)),
+                ("context_window", json!(262_144)),
+                ("kv_slots", json!(4)),
+                ("kv_overflow", json!("evict")),
+                ("memory_store_id", json!("memory")),
+                ("credentials", credentials(REF)),
+                ("can", Value::Object(key_line())),
+            ],
+        )
+    };
+
     // 1 · the key line handed in the create, before the provider exists
     build(
         hk,
@@ -205,23 +228,7 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
                     ("can", Value::Object(chat_can.clone())),
                 ],
             ),
-            call(
-                "kernel",
-                "create_agent",
-                &[
-                    ("handler_module", json!(PROV_MODULE)),
-                    ("parent_id", json!(SUB_AI)),
-                    ("id", json!(SUB_PROV)),
-                    ("endpoint", json!(h.url())),
-                    ("model", json!(MODEL)),
-                    ("context_window", json!(262_144)),
-                    ("kv_slots", json!(4)),
-                    ("kv_overflow", json!("evict")),
-                    ("memory_store_id", json!("memory")),
-                    ("credentials", credentials(REF)),
-                    ("can", Value::Object(key_line())),
-                ],
-            ),
+            make_prov(),
             DONE.to_string(),
         ],
     )
@@ -255,6 +262,9 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
     .await?;
     let got = sub_can(hk).await?;
     c.need(fantastic_e2e::value::same(&got, &json!({"memory": lines::all()})), format!("the rewrite replaced the field: {}", sh(&got)));
+    let prov = wire::send(hk, SUB_PROV, json!({"type": "reflect"})).await?;
+    c.need(fantastic_e2e::value::or_empty(&prov["can"]).get(CREDS).is_none(),
+           format!("the provider's key line went with the chat's: {}", sh(&prov["can"])));
     let (reqs, rows) = tick(hk, h, c, true).await?;
     c.need(reqs.is_empty(), format!("nothing reached H without the line: {}", kinds(&reqs)));
     c.need(rows.contains(FAILED), format!("the new chat's pass failed on the key store ({FAILED})"));
@@ -264,11 +274,19 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
         hk,
         b,
         c,
-        &[call("kernel", "update_agent", &[("id", json!(SUB_AI)), ("can", Value::Object(chat_can.clone()))]), DONE.to_string()],
+        &[
+            call("kernel", "update_agent", &[("id", json!(SUB_AI)), ("can", Value::Object(chat_can.clone()))]),
+            call("kernel", "delete_agent", &[("id", json!(SUB_PROV))]),
+            make_prov(),
+            DONE.to_string(),
+        ],
     )
     .await?;
     let got = sub_can(hk).await?;
     c.need(fantastic_e2e::value::same(&got, &Value::Object(chat_can)), format!("the line is back: {}", sh(&got)));
+    let prov = wire::send(hk, SUB_PROV, json!({"type": "reflect"})).await?;
+    c.need(fantastic_e2e::value::same(&fantastic_e2e::value::or_empty(&prov["can"]), &Value::Object(key_line())),
+           format!("the provider made again holds its key line: {}", sh(&prov["can"])));
     let (reqs, _) = tick(hk, h, c, false).await?;
     let passes: Vec<&Request> = reqs.iter().filter(|q| q.kind == Kind::Pass).collect();
     c.need(

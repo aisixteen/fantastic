@@ -1,6 +1,5 @@
 //! #34–#37 — the execution ledger, as a CALLER sees it through `send`.
 //!
-//! Ports the assertions of python `tests/kernel/test_execution_ledger.py`.
 //! In-process invariants: a named id runs once and only once, a concurrent
 //! re-send JOINS rather than re-running, a retry budget re-dispatches under the
 //! same handle, and a spent budget parks the row as a dead letter that is never
@@ -108,8 +107,8 @@ async fn an_unnamed_execution_is_ledgered_under_its_pid() {
 }
 
 #[tokio::test]
-async fn ledger_row_key_order_matches_python() {
-    // Python's row is exactly `{id, target, attempts, retries, named,
+async fn ledger_row_keys_come_in_a_fixed_order() {
+    // The row is exactly `{id, target, attempts, retries, named,
     // name?, status, outcome?}` — `name` OMITTED (not `null`) when the
     // execution is unnamed.
     let sh = Arc::new(Shared::default());
@@ -260,7 +259,7 @@ async fn a_joiner_timeout_bounds_only_its_own_wait() {
         .await
         .remove(0);
     assert_eq!(joined.status, Status::TimedOut);
-    // Python's prose, verbatim — the JOINED execution's id (bare
+    // The prose, verbatim — the JOINED execution's id (bare
     // digits, not this joiner's own pid-less dispatch), plus `task_id`.
     let execution_id = joined.result["task_id"]
         .as_i64()

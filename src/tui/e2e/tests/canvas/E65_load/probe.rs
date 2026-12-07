@@ -87,12 +87,12 @@ fn env_is(k: &str, v: &str) -> bool {
     fantastic_e2e::probe::knob(k).as_deref() == Some(v)
 }
 
-/// Python's `round(x)` (banker's) as an integer.
+/// `x` rounded half to even, as an integer.
 fn rnd(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
 
-/// Python's `round(x, 1)`.
+/// `x` rounded half to even to one decimal.
 fn rnd1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
 }
@@ -118,7 +118,7 @@ async fn start_shells(rig: &Rig, ids: &[String]) -> Result<bool> {
         let gate = &gate;
         async move {
             let _p = gate.acquire().await.map_err(|e| e.to_string())?;
-            Result::Ok(rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await.get("error").is_none())
+            Result::Ok(rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await.map_err(|e| e.to_string())?.get("error").is_none())
         }
     });
     Ok(futures_util::future::join_all(futs).await.into_iter().collect::<Result<Vec<_>>>()?.into_iter().all(|x| x))
@@ -310,7 +310,7 @@ async fn trace(pg: &Page, secs: f64) -> Result<Map<String, Value>> {
     Ok(trace_top(&pg.trace().0, secs))
 }
 
-/// Python's `statistics.median` of a sorted list.
+/// The median of a sorted list.
 fn median(sorted: &[f64]) -> f64 {
     let n = sorted.len();
     if n % 2 == 1 {
@@ -397,10 +397,10 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let ops: &Rig = rig;
     let stream = |i: usize| async move {
         let bid = format!("exec_bridge_load{i:04}");
-        let st = ops.op(&bid, json!({"type": "status"})).await;
+        let st = ops.cell_call(&bid, json!({"type": "status"})).await?;
         let job = st["jobs"].as_array().into_iter().flatten().find(|j| truthy(&j["pty"]) && j["status"] == "running").map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Result::Ok(false) };
-        let w = ops.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
+        let w = ops.cell_call(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
         Ok(w.get("error").is_none())
     };
     // at most AT_ONCE at a time: N connections at once overran the host's listen backlog
@@ -606,7 +606,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn python_rounding_and_statistics() {
+    fn rounding_is_half_to_even_and_median_is_the_middle() {
         assert_eq!(rnd(2.5), 2);
         assert_eq!(rnd(3.5), 4);
         assert_eq!(rnd1(0.25), 0.2);

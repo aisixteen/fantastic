@@ -3,9 +3,8 @@
 //! The workdir lock is a `LockFileEx` byte-range lock. Windows range locks are
 //! MANDATORY — a locked byte cannot be read by anyone else — so the lock sits
 //! on one byte far past the end of the file, [`LOCK_OFFSET`], and the pid the
-//! file holds stays readable to the process that is refused (python reads it
-//! to name the holder). Like `flock`, the lock belongs to the open handle and
-//! goes when it closes.
+//! file holds stays readable to the process that is refused (it names the holder). Like `flock`, the lock belongs to the
+//! open handle and goes when it closes.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Error, ErrorKind};
@@ -47,7 +46,7 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 }
 
 /// The permission bits a file created through `opts` gets. Windows files have
-/// none (python's `os.open` mode sets only the read-only flag, and every mode
+/// none (the mode sets only the read-only flag, and every mode
 /// passed here is writable): `opts` as it is.
 pub(crate) fn set_create_mode(opts: &mut OpenOptions, _mode: u32) -> &mut OpenOptions {
     opts

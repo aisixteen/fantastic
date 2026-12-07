@@ -1,6 +1,6 @@
-//! CONNECTED PEER KERNELS — cross-kernel addressing. Python
-//! `PeerRoute` + `Kernel.peers` / `register_peer` / `unregister_peer` /
-//! `peer_rows` (`kernel/_kernel.py`).
+//! CONNECTED PEER KERNELS — cross-kernel addressing.
+//! Holds `PeerRoute` + `Kernel.peers` / `register_peer` / `unregister_peer` /
+//! `peer_rows`.
 //!
 //! An agent on another kernel is addressed `<guid>|<agent id>` and called with an
 //! ordinary `send`. When that guid is registered here, the send hands the call to
@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 /// What one peer call comes back with: the peer's reply, and the raw body AT ITS
 /// SLOT of the reply when the reply carried one (the binary channel rides beside
-/// the JSON, as it does everywhere in this runtime — python's reply dict simply
+/// the JSON, as it does everywhere in this runtime — the reply dict simply
 /// holds the bytes, at whatever key the peer's handler put them).
 pub type PeerReply = (Value, Option<Blob>);
 
@@ -93,7 +93,7 @@ type PeerWatchFn = dyn Fn(String, bool) -> PeerEmitFuture + Send + Sync;
 /// carrying it (the root reflect reports it); the call delivers one call and
 /// resolves with the peer's reply — or a refusal when the connection ends first.
 ///
-/// Held as an `Arc`: a route is compared by IDENTITY (python `is`), so a
+/// Held as an `Arc`: a route is compared by IDENTITY, so a
 /// connection unregisters its own route and no other.
 pub struct PeerRoute {
     /// The transport agent carrying this peer.
@@ -154,8 +154,8 @@ impl PeerRoute {
     }
 }
 
-/// An agent on a CONNECTED PEER KERNEL, as ONE send sees it — python's
-/// `RemoteTarget`. Carried on an unregistered [`Agent`] so the send pipeline
+/// An agent on a CONNECTED PEER KERNEL, as ONE send sees it.
+/// Carried on an unregistered [`Agent`] so the send pipeline
 /// treats it like any target (a ledger row, a task-table row, a settled outcome),
 /// except that its dispatch hands the call to the peer's route instead of a
 /// handler here. The peer judges the call as the leg that serves it there.
@@ -170,7 +170,7 @@ pub(crate) struct RemoteRef {
 }
 
 /// The kernel's peer table — guid → its live routes in registration order,
-/// SORTED by guid so `peer_rows` reads in python's `sorted(self.peers.items())`
+/// SORTED by guid so `peer_rows` reads in guid
 /// order.
 pub(crate) type PeerTable = std::sync::Mutex<BTreeMap<String, Vec<Arc<PeerRoute>>>>;
 
@@ -380,8 +380,7 @@ impl Kernel {
 
     /// `<guid>|<agent id>`: this kernel's own guid names a LOCAL agent; the guid
     /// of a CONNECTED PEER names an agent there (a remote target the send hands
-    /// to that peer's route); anything else names nothing. Python
-    /// `Agent._qualified_target`.
+    /// to that peer's route); anything else names nothing.
     pub(crate) fn qualified_target(&self, target_id: &str) -> Option<Arc<Agent>> {
         let (guid, agent_id) = target_id.split_once('|')?;
         if guid.is_empty() || agent_id.is_empty() || agent_id.contains('|') {
@@ -416,7 +415,7 @@ impl Kernel {
 /// dispatch ends once the frames are out. The first answer settles the execution, its
 /// reply verbatim (`errored` when refusal-shaped, as a handler's reply), with the
 /// reply's own secret marks; a later answer is late. A dispatch that cannot defer (a
-/// bookkeeping run) answers the refusal now. Python `RemoteTarget._dispatch_task`.
+/// bookkeeping run) answers the refusal now.
 pub(crate) async fn call_peer(kernel: &Arc<Kernel>, remote: &RemoteRef, payload: Value, body: Option<Blob>) -> PeerReply {
     let d = match kernel.defer() {
         Ok(d) => d,
@@ -491,7 +490,7 @@ impl Drop for AskOnce {
 /// An emit to a remote target: hand it to EVERY live route of the peer (each tab
 /// of one identity). GATED LIKE A SEND when an agent emits: its lines must
 /// grant `emit` on `<guid>|<agent>` (egress; the peer gates its own agents). A
-/// refused emit is dropped — an emit has no reply. Python `Agent._emit_remote`.
+/// refused emit is dropped — an emit has no reply.
 pub(crate) async fn emit_peer(
     kernel: &Arc<Kernel>,
     target: &Arc<Agent>,

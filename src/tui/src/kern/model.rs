@@ -159,8 +159,6 @@ pub struct Record {
     pub display_name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
-    pub ingress_rule: Option<String>,
     /// `text_file` → the `file_bridge` it writes through.
     #[serde(default)]
     pub target_id: Option<String>,

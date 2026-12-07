@@ -96,6 +96,10 @@ function rig(sources: Record<string, string | null>, modules: Record<string, { m
       if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
     },
+    answer: async (person, re, answer) => {
+      sent.push([person, { type: "answer_inquiry", re, answer }]);
+      return { answered: true };
+    },
     reflect: async (target, args) => {
       reflected.push([target, args]);
       return { id: target, sentence: `${target} reflected`, n: reflected.length };
@@ -189,6 +193,15 @@ test("agent_call_wraps_web_call", async () => {
   r.unmount("term_1");
   await flush();
   assert.deepEqual(r.keys(), []);
+});
+
+test("page_answer_goes_to_the_person_not_the_agent", async () => {
+  let ctx: RendererCtx | null = null;
+  const { r, sent } = rig({ chat_1: "C" }, { C: { mount: (c) => void (ctx = c) } });
+  await r.mount("chat_1", new El("div") as unknown as HTMLElement, { name: "c" });
+  const out = await (ctx as unknown as RendererCtx).page.answer("user", 7, "yes");
+  assert.deepEqual(sent[sent.length - 1], ["user", { type: "answer_inquiry", re: 7, answer: "yes" }], "the page's own call on the person, not a web_call on the chat");
+  assert.deepEqual(out, { answered: true });
 });
 
 test("ctx_reflect_is_the_plain_reflect_read_before_mount", async () => {

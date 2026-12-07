@@ -20,13 +20,21 @@ export type Pick =
   | { kind: "coding"; name: string; path: string };
 
 export interface Presets {
-  /** the known coding agents found on the human's PATH (`user path`) */
+  /** the known coding agents found on the person's login PATH (the finder's answer) */
   coding?: Array<{ name: string; path: string }>;
+  /** the coding agents' finder: the exec agent that runs [`PROGRAMS_ARGV`] */
+  programs?: string;
+  /** the records a pick makes, as the canvas's presets give them: `terminal` (an exec
+   *  agent), `file` (a file view, its line on the project's files bridge included) */
+  records?: { terminal: Record<string, unknown>; file: Record<string, unknown> };
+  /** the agent whose renderer is the left column (kernels | agents), beside the canvas */
+  sidebar?: string;
 }
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile
  *  starts the human's own installed program, interactive, in a terminal cell;
- *  nothing is automated, no login is touched. Found by name on `user path`.
+ *  nothing is automated, no login is touched. Found by name on the person's login PATH
+ *  (the presets' `programs` finder, [`PROGRAMS_ARGV`]).
  *  Their glyphs are the menu's own outline icons, never a vendor's logo. */
 export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: Section }> = [
   // fantastic itself FIRST among the coding agents (owner 2026-10-12)
@@ -37,13 +45,34 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
   { name: "opencode", icon: "opencode" },
 ];
 
-/** The coding agents among the human's programs on PATH (`{name: full path}`, the
- *  canvas's `presets` `executables`), in [`CODING_AGENTS`] order. Pure. */
-export function codingAgents(exes: Record<string, unknown>): Array<{ name: string; path: string }> {
-  return CODING_AGENTS.filter((a) => typeof exes[a.name] === "string").map((a) => ({ name: a.name, path: exes[a.name] as string }));
+/** THE ONE LINE the coding agents' finder runs (its record's one `allowed` entry, in the
+ *  blueprint): `command -v` for each through the person's own login shell, so a tool that
+ *  is only on the login PATH is found. */
+export const PROGRAMS_ARGV: readonly string[] = ["sh", "-c", 'exec "$SHELL" -l -c "command -v fantastic claude codex aider opencode"'];
+
+/** The coding agents in the finder's output `lines` (the exec agent's rows, `{line}`:
+ *  `command -v` prints one full path per found program), in [`CODING_AGENTS`] order; a line that is no path (an alias, a
+ *  function, a shell's noise) is passed over. Pure. */
+export function codingOf(lines: unknown): Array<{ name: string; path: string }> {
+  const found = new Map<string, string>();
+  for (const row of Array.isArray(lines) ? lines : []) {
+    const l = row !== null && typeof row === "object" ? (row as Record<string, unknown>)["line"] : undefined;
+    if (typeof l !== "string") continue;
+    const path = l.trim();
+    if (!path.startsWith("/")) continue;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    if (!found.has(name)) found.set(name, path);
+  }
+  return CODING_AGENTS.filter((a) => found.has(a.name)).map((a) => ({ name: a.name, path: found.get(a.name)! }));
 }
 
-/** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
+/** `p` with the coding agents the finder found (kept from an earlier open, or just
+ *  landed); `p` as it is while none came. Pure. */
+export function withCoding(p: Presets | null, coding: Presets["coding"]): Presets | null {
+  return coding === undefined ? p : { ...(p ?? {}), coding };
+}
+
+/** The exec leg's `allowed` entry for EXACTLY `argv` (shell-quoted, space-joined, regex-
  *  escaped) — `kern/terminal.rs` `line_record`. */
 export function exactLine(argv: string[]): string {
   const quote = (a: string): string => (a !== "" && /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`);
@@ -223,6 +252,8 @@ export function openActionPopup(opts: {
   screenX: number;
   screenY: number;
   presets: Presets | null;
+  /** the coding agents, when the finder answers after the popup opened: the tiles fill in */
+  programs?: Promise<Presets["coding"]>;
   /** the popup's title (the selector agent's record) */
   title: string;
   onPick: (p: Pick) => void;
@@ -296,8 +327,14 @@ export function openActionPopup(opts: {
     close();
     opts.onPick(t.pick);
   };
+  let presets = opts.presets;
+  void opts.programs?.then((coding) => {
+    if (done) return;
+    presets = withCoding(presets, coding);
+    render();
+  });
   const render = (): void => {
-    current = tiles(input.value, opts.presets);
+    current = tiles(input.value, presets);
     sel = Math.min(sel, Math.max(0, current.length - 1));
     const parts: HTMLElement[] = [];
     let i = 0;

@@ -13,8 +13,8 @@ disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
 3. `src/new.txt` written on disk appears in the open folder, no reload;
 4. `src/one.txt` rewritten ("two") shows in the pinned preview's `.pv-code`;
 5. `src/new.txt` removed: its row goes;
-6. `update_agent {id: prev_follow, path: docs/a.md}` replies `updated` and the
-   follower renders an `h1`;
+6. (an AI-style select has no page route: the file bundle's unit test
+   `a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all` covers it);
 7. the tree's agent rows are its canvas's reflect: `files` has its row with a badge;
 9. (no editing: the canvas holds no `write`; 8 and 9 are gone)
    the filter field ("one.txt") narrows the loaded tree and hides `docs`;

@@ -5,12 +5,11 @@
 //! lands under its real parents, and an existing record is placed where it is —
 //! never by the payload's parent. WHO may write is the grant alone: any agent
 //! granted the record verbs on the loader writes any record.
-//! The twin of python `kernel_state/tests/test_nested_records.py`.
 
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
-/// A stand-in for the legs (python uses `file_bridge` agents): it only has to
+/// A stand-in for the legs: it only has to
 /// exist and boot.
 struct Leg;
 
@@ -25,9 +24,6 @@ impl Handler for Leg {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::no_verbs()
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -56,7 +52,7 @@ fn booted_with_legs(tmp: &TempDir) -> Arc<Kernel> {
     .kernel
 }
 
-/// The session loader's root (python's `.fantastic/web`).
+/// The session loader's root (`.fantastic/web`).
 fn web_root(tmp: &TempDir) -> std::path::PathBuf {
     tmp.path().join(".fantastic/web")
 }

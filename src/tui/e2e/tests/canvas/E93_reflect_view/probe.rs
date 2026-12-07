@@ -1,6 +1,6 @@
 //! E93 reflect_view — an agent's renderer draws its frame, and a renderer change redraws it (#483).
 //!
-//! Thin client (canvas spec §1.5): the agent is a py_agent panel whose bundle names a
+//! Thin client: the agent is a py_agent panel whose bundle names a
 //! `renderer`; the canvas serves it (`web_call renderer {id}`) and the page mounts it in
 //! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.
 
@@ -21,7 +21,6 @@ const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 const ID: &str = "e92_drawn";
 const BUNDLE: &str = "e93_drawn";
 const CANVAS: &str = "canvas_root";
-const TWO: &str = "renderer_two.js";
 
 fn body(text: &str) -> String {
     format!("<p id='e92'>{text}</p>")
@@ -61,10 +60,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("2 it is placed", placed.get("w").is_some());
         info.insert("placed".into(), placed);
         r.set("3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
-        std::fs::write(rig.panel_folder(BUNDLE).join(TWO), renderer("from reflect two"))?;
-        let upd = rig.op("kernel", json!({"type": "update_agent", "id": ID, "renderer": TWO})).await;
-        info.insert("update".into(), upd);
-        r.set("4 a changed view redraws the cell", drawn(&pg, "from reflect two", 30.0).await?);
+        // a changed view redrawing the cell is a unit check: the canvas's `changed_renderer_emits_redraw`
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("5 no page errors", errors.is_empty());
         info.insert("page_errors".into(), json!(errors));

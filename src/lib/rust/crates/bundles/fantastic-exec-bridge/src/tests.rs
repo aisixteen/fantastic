@@ -24,7 +24,7 @@ fn find_real_python() -> Option<PathBuf> {
         .ok()
 }
 
-/// Generate a unique-per-test agent id. The job table is process-global; sharing
+/// Generate a unique-per-test agent id. The declared-verb lists are process-wide; sharing
 /// one id across parallel tests would race.
 fn agent_id_for(tmp: &TempDir) -> String {
     format!(
@@ -79,7 +79,7 @@ fn base_env() -> Map<String, Value> {
 /// What a child spawned straight through `spawn_job` printed, `(stdout,
 /// stderr)`, once it has exited — both pipes read together, so neither can fill
 /// and stall it.
-async fn output_of(child: &mut crate::sys::Child) -> (Vec<u8>, Vec<u8>) {
+async fn output_of(child: &mut fantastic_exec::sys::Child) -> (Vec<u8>, Vec<u8>) {
     use tokio::io::AsyncReadExt;
     let mut so = child.stdout.take().expect("piped stdout");
     let mut se = child.stderr.take().expect("piped stderr");
@@ -452,7 +452,7 @@ async fn only_a_line_on_the_bridge_lets_an_agent_run_a_job() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    assert!(crate::jobs::printed(&a, &done, "stdout").contains('x'), "{done}");
+    assert!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout").contains('x'), "{done}");
 }
 
 /// SIGINT reaches the job — the program catches it and exits cleanly.
@@ -491,7 +491,7 @@ for _ in range(300):
         .await
         .expect("no job_done after interrupt");
     assert!(
-        json!(crate::jobs::printed(&pid, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &pid, &done, "stdout"))
             .as_str()
             .unwrap_or("")
             .contains("CAUGHT"),
@@ -578,7 +578,7 @@ print("fd", fd, "sock", s.type == socket.SOCK_STREAM, "self", os.environ["FANTAS
     ];
     let mut env = base_env();
     env.insert("MYVAR".to_string(), json!("hello"));
-    let mut sp = crate::spawn::spawn_job(&argv, "owner_agent", &env, ".").expect("spawn");
+    let mut sp = fantastic_exec::spawn::spawn_job(&argv, "owner_agent", &env, ".").expect("spawn");
     let (out, _) = output_of(&mut sp.child).await;
     let text = String::from_utf8_lossy(&out);
     assert!(
@@ -611,7 +611,7 @@ async fn the_child_self_reaps_when_the_control_socket_closes() {
         "-c".to_string(),
         program,
     ];
-    let mut sp = crate::spawn::spawn_job(&argv, "owner_agent", &base_env(), ".").expect("spawn");
+    let mut sp = fantastic_exec::spawn::spawn_job(&argv, "owner_agent", &base_env(), ".").expect("spawn");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         sp.child.try_wait().expect("try_wait").is_none(),
@@ -683,9 +683,9 @@ async fn wait_drains(kernel: &Arc<Kernel>, owner: &AgentId, drains: &[&str], sec
 
 /// Waits until the running program has declared its verbs (mail is refused by name
 /// before that).
-async fn wait_declared(owner: &AgentId, secs: u64) {
+async fn wait_declared(kernel: &Kernel, owner: &AgentId, secs: u64) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
-    while crate::mail::declared(owner).is_empty() {
+    while fantastic_exec::mail::declared(kernel, owner).is_empty() {
         assert!(
             tokio::time::Instant::now() < deadline,
             "{owner} never declared its verbs"
@@ -701,7 +701,7 @@ async fn wait_declared(owner: &AgentId, secs: u64) {
 async fn a_bare_command_is_found_on_the_childs_path_only() {
     let tmp = TempDir::new().unwrap();
     let bin = TempDir::new().unwrap();
-    crate::sys::echo_script(bin.path(), "ft_only_here", "found-by-child-path");
+    fantastic_exec::sys::echo_script(bin.path(), "ft_only_here", "found-by-child-path");
     let mut extra = Map::new();
     extra.insert("allowed".to_string(), json!([".*"]));
     let (kernel, a) = mk_kernel_with(&tmp, extra.clone()).await;
@@ -725,7 +725,7 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
         .await
         .expect("job_done");
     // a console program on Windows ends its line with `\r\n`
-    let printed = crate::jobs::printed(&b, &done, "stdout");
+    let printed = fantastic_exec::jobs::printed(&k2, &b, &done, "stdout");
     assert_eq!(
         json!(printed.replace("\r\n", "\n")),
         json!("found-by-child-path\n"),
@@ -782,11 +782,11 @@ async fn progress_streams_per_line_with_a_shared_counter() {
         .await
         .expect("no job_done");
     assert_eq!(done["ok"], true, "job failed: {done}");
-    assert!(json!(crate::jobs::printed(&a, &done, "stdout"))
+    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
         .as_str()
         .unwrap()
         .contains("o1"));
-    assert!(json!(crate::jobs::printed(&a, &done, "stderr"))
+    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr"))
         .as_str()
         .unwrap()
         .contains("e1"));
@@ -812,7 +812,7 @@ async fn the_program_can_send_to_another_agent_and_read_the_reply() {
         .await
         .expect("no job_done");
     assert!(
-        json!(crate::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("GOT kernel_state"),
@@ -888,7 +888,7 @@ threading.Event().wait()
 "#;
     let _ = started(&kernel, &a.clone(), py_start(&py, code, true)).await;
     // Sent as soon as the program declared `ping`: it is still in its 2.5 s startup sleep.
-    wait_declared(&a, 30).await;
+    wait_declared(&kernel, &a, 30).await;
     let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
         .await
         .remove(0)
@@ -940,10 +940,10 @@ async fn declare_verbs_needs_a_running_job_and_a_free_name() {
         .remove(0)
         .result;
     assert_eq!(r["reason"], "not_found", "{r}");
-    assert!(crate::mail::declared(&a).is_empty());
+    assert!(fantastic_exec::mail::declared(&kernel, &a).is_empty());
     // a name the agent answers is refused by the shared registry
     let list = json!([{"name": "start", "description": "x", "inputSchema": {"type": "object"}}]);
-    let r = crate::mail::declare_for_test_result(&a, &list).expect_err("reserved");
+    let r = crate::mail::declare_for_test_result(&kernel, &a, &list).expect_err("reserved");
     assert!(r["error"].as_str().unwrap().contains("already a verb"), "{r}");
 }
 
@@ -981,7 +981,7 @@ async fn the_program_is_gated_as_its_runner_not_as_the_operator() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = crate::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(
         out.contains("SIB unknown_agent"),
@@ -1030,9 +1030,6 @@ impl Handler for BlobStore {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         blob_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        blob_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -1139,7 +1136,7 @@ async fn a_stream_chunk_crosses_the_wire_raw() {
         .await
         .expect("no job_done");
     assert!(
-        json!(crate::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("WROTE 768 READ 768 True bytes"),
@@ -1201,7 +1198,7 @@ async fn a_text_sends_bytes_reply_comes_back_raw() {
         .await
         .expect("no job_done");
     assert!(
-        json!(crate::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("READ None bytes True"),
@@ -1314,18 +1311,18 @@ fn wire(
     owner: &AgentId,
     job_id: i64,
 ) -> (
-    crate::sys::CtrlStream,
+    fantastic_exec::sys::CtrlStream,
     Arc<tokio::sync::Notify>,
     tokio::task::JoinHandle<()>,
 ) {
-    let (parent, child) = crate::sys::ctrl_pair().expect("socketpair");
-    let parent = crate::sys::ctrl_stream(parent).expect("async parent end");
-    let child = crate::sys::ctrl_stream(child).expect("async child end");
+    let (parent, child) = fantastic_exec::sys::ctrl_pair().expect("socketpair");
+    let parent = fantastic_exec::sys::ctrl_stream(parent).expect("async parent end");
+    let child = fantastic_exec::sys::ctrl_stream(child).expect("async child end");
     let (rd, wr) = parent.into_split();
     let stop = Arc::new(tokio::sync::Notify::new());
     let relay = tokio::spawn(fantastic_kernel::test_support::as_agent(
         owner.clone(),
-        crate::relay::serve(
+        fantastic_exec::relay::serve(
             rd,
             wr,
             owner.clone(),
@@ -1333,12 +1330,13 @@ fn wire(
             Arc::clone(kernel),
             Arc::clone(&stop),
             None,
+            crate::mail::is_mail,
         ),
     ));
     (child, stop, relay)
 }
 
-async fn wire_write(child: &mut crate::sys::CtrlStream, v: &Value) {
+async fn wire_write(child: &mut fantastic_exec::sys::CtrlStream, v: &Value) {
     use tokio::io::AsyncWriteExt;
     let body = [b"T".as_slice(), &serde_json::to_vec(v).unwrap()].concat();
     child
@@ -1347,7 +1345,7 @@ async fn wire_write(child: &mut crate::sys::CtrlStream, v: &Value) {
         .expect("write");
 }
 
-async fn wire_read(child: &mut crate::sys::CtrlStream) -> Value {
+async fn wire_read(child: &mut fantastic_exec::sys::CtrlStream) -> Value {
     use tokio::io::AsyncReadExt;
     let mut head = [0u8; 4];
     tokio::time::timeout(Duration::from_secs(5), child.read_exact(&mut head))
@@ -1450,7 +1448,7 @@ async fn mail_without_a_line_never_reaches_the_program() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     callers(&kernel, &a);
-    crate::mail::declare_for_test(&a, &["probe_mail", "after"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail", "after"]);
     let (mut child, stop, relay) = wire(&kernel, &a, 9006);
     wire_write(&mut child, &json!({"op": "onmessage"})).await;
     // the owner proxy's drain runs: mail sent from here reaches the program (its
@@ -1491,7 +1489,7 @@ fn manual_owner_inbox(
 ) -> fantastic_kernel::inbox::InboxReceiver {
     let proxy = AgentId::from(format!("_xbself_{job}").as_str());
     let rx = kernel.ensure_inbox(&proxy);
-    crate::relay::register_owner_inbox_for_test(owner, TaskId(job), &proxy);
+    fantastic_exec::relay::register_owner_inbox_for_test(kernel, owner, TaskId(job), &proxy);
     rx
 }
 
@@ -1509,7 +1507,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     callers(&kernel, &a);
-    crate::mail::declare_for_test(&a, &["probe_mail", "after"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail", "after"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9101);
     let proxy = AgentId::from("_xbself_9101");
     assert!(fantastic_kernel::send::as_operator(kernel.watch(&a, proxy)).await.is_none());
@@ -1519,7 +1517,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     let first = rx.recv().await.expect("after queued");
     assert_eq!(*first.payload, json!({"type": "after"}));
     assert_eq!(
-        crate::relay::drain_verdict(&first.payload, &a),
+        fantastic_exec::relay::drain_verdict(&kernel, &first.payload, &a, crate::mail::is_mail),
         Some(json!({"op": "inbox", "payload": {"type": "after"}}))
     );
 }
@@ -1530,7 +1528,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
 async fn a_builtin_verb_is_never_mail() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    crate::mail::declare_for_test(&a, &["probe_mail"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9104);
     assert!(fantastic_kernel::send::as_operator(kernel
         .watch(&a, AgentId::from("_xbself_9104")))
@@ -1539,7 +1537,7 @@ async fn a_builtin_verb_is_never_mail() {
     let w = json!({"type": "write", "job_id": 1, "data": "keys\n"});
     send_to(&kernel, &a, w).await;
     let it = rx.recv().await.expect("write queued");
-    assert_eq!(crate::relay::drain_verdict(&it.payload, &a), None);
+    assert_eq!(fantastic_exec::relay::drain_verdict(&kernel, &it.payload, &a, crate::mail::is_mail), None);
 }
 
 /// The fanout mirrors every payload sent to the leg into the owner inbox; the program
@@ -1550,7 +1548,7 @@ async fn a_builtin_verb_is_never_mail() {
 async fn the_inbox_hands_the_program_only_its_declared_mail() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    crate::mail::declare_for_test(&a, &["mail"]);
+    crate::mail::declare_for_test(&kernel, &a, &["mail"]);
     let (mut child, stop, relay) = wire(&kernel, &a, 9008);
     wire_write(&mut child, &json!({"op": "onmessage"})).await;
     // the owner proxy's drain runs: mail sent from here reaches the program (its
@@ -1673,7 +1671,7 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs()
+        let done = jobs::jobs(&kernel).lock()
             .get(&(a.clone(), job_id))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -1721,7 +1719,7 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
     // the dropped pump's guards write the row: wait on that (the deadline only
     // bounds a failure)
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while jobs::jobs()[&(a.clone(), job_id)].status == "stopping" {
+    while jobs::jobs(&kernel).lock()[&(a.clone(), job_id)].status == "stopping" {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the row never left `stopping`"
@@ -1729,13 +1727,14 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
         tokio::task::yield_now().await;
     }
     let (status, code, closed) = {
-        let g = jobs::jobs();
+        let table = jobs::jobs(&kernel);
+    let g = table.lock();
         let j = &g[&(a.clone(), job_id)];
         (j.status.clone(), j.exit_code, j.monitors_closed)
     };
     assert_eq!(
         (status.as_str(), code, closed),
-        ("stopped", Some(crate::sys::KILLED_EXIT_CODE), true)
+        ("stopped", Some(fantastic_exec::sys::KILLED_EXIT_CODE), true)
     );
 }
 
@@ -1746,7 +1745,7 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn job_started_comes_before_the_jobs_first_output() {
     let tmp = TempDir::new().unwrap();
-    let sh = crate::sys::fake_shell(tmp.path(), "fakesh");
+    let sh = fantastic_exec::sys::fake_shell(tmp.path(), "fakesh");
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
     let of_a_job = |v: &Value| {
@@ -1764,7 +1763,7 @@ async fn job_started_comes_before_the_jobs_first_output() {
         let first = until(&mut rx, of_a_job, 20).await.expect("an event of the job");
         assert_eq!(first["type"], "job_started", "{first}");
         let jid = first["job_id"].clone();
-        let w = json!({"type": "write", "job_id": jid, "data": format!("x{}", crate::sys::ENTER)});
+        let w = json!({"type": "write", "job_id": jid, "data": format!("x{}", fantastic_exec::sys::ENTER)});
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), w)]).await;
         until(&mut rx, |v| v["type"] == "job_done" && v["job_id"] == jid, 20)
             .await
@@ -2154,7 +2153,7 @@ async fn a_named_clear_refuses_a_running_job() {
         )
     );
     assert!(
-        jobs::jobs().contains_key(&(a.clone(), TaskId(jid))),
+        jobs::jobs(&kernel).lock().contains_key(&(a.clone(), TaskId(jid))),
         "the row stays"
     );
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -2164,7 +2163,7 @@ async fn a_named_clear_refuses_a_running_job() {
         .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs()
+        let done = jobs::jobs(&kernel).lock()
             .get(&(a.clone(), TaskId(jid)))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -2202,7 +2201,7 @@ async fn output_is_collected_raw_like_python() {
         .expect("no job_done");
     // the ring keeps LINES: `\r` stays, a last line without `\n` gets one
     assert_eq!(
-        json!(crate::jobs::printed(&a, &done, "stdout")),
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout")),
         "a\r\nb\u{fffd}\n",
         "{done}"
     );
@@ -2223,14 +2222,14 @@ async fn an_overlong_line_is_read_whole() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = crate::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(
         out.starts_with(&"x".repeat(200_000)),
         "stdout len {}",
         out.len()
     );
-    assert_eq!(json!(crate::jobs::printed(&a, &done, "stderr")), "");
+    assert_eq!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr")), "");
     assert!(done.get("error").is_none(), "{done}");
 }
 
@@ -2256,7 +2255,7 @@ async fn a_killed_job_reports_negative_signal_exit_code() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 20)
         .await
         .expect("no job_done");
-    assert_eq!(done["exit_code"], crate::sys::KILLED_EXIT_CODE, "{done}");
+    assert_eq!(done["exit_code"], fantastic_exec::sys::KILLED_EXIT_CODE, "{done}");
     assert_eq!(done["ok"], false, "{done}");
 }
 
@@ -2282,7 +2281,7 @@ async fn liveness_is_process_exit_not_pipe_eof() {
         1,
         "reflect counts a live process whose pipes are closed"
     );
-    crate::mail::declare_for_test(&a, &["ping"]);
+    crate::mail::declare_for_test(&kernel, &a, &["ping"]);
     let mail = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
         .await
         .remove(0)
@@ -2331,7 +2330,7 @@ async fn a_missing_cwd_is_named_not_the_command() {
         json!(format!(
             "exec_bridge: spawn failed: {}",
             fantastic_bundle::os_error_str(
-                crate::sys::MISSING_CWD_ERRNO,
+                fantastic_exec::sys::MISSING_CWD_ERRNO,
                 Some(&gone.to_string_lossy())
             )
         )),
@@ -2365,7 +2364,7 @@ async fn caller_env_cannot_override_the_control_vars() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = crate::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(out.contains(&format!("ID {a} ")), "{done}");
     assert!(
@@ -2494,7 +2493,7 @@ async fn a_watching_program_holds_drain_task_rows() {
 /// CSPRNG, naming a pasted image's scratch file (a JOB's id is its task id).
 #[test]
 fn paste_names_are_pythons_token_hex_4_and_random() {
-    let ids: Vec<String> = (0..64).map(|_| crate::rand_hex8()).collect();
+    let ids: Vec<String> = (0..64).map(|_| fantastic_exec::rand_hex8()).collect();
     for id in &ids {
         assert_eq!(id.len(), 8, "{id}");
         assert!(
@@ -2863,7 +2862,7 @@ async fn a_run_past_its_deadline_times_out_and_its_job_dies() {
     assert!(t0.elapsed() < Duration::from_secs(5), "took {:?}", t0.elapsed());
     let mut live = true;
     for _ in 0..50 {
-        live = jobs::jobs().values().any(|j| j.owner == a && jobs::alive(j));
+        live = jobs::jobs(&kernel).lock().values().any(|j| j.owner == a && jobs::alive(j));
         if !live {
             break;
         }

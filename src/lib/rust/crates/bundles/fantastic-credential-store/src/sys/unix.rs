@@ -1,6 +1,6 @@
-//! Unix (macOS, Linux): libc, and python's `posixpath` grammar.
+//! Unix (macOS, Linux): libc, and the POSIX path grammar.
 
-/// python `posixpath.expanduser` of a path starting `~`: `~` is `$HOME` (the
+/// Home expansion of a path starting `~`: `~` is `$HOME` (the
 /// password database when unset), `~user` that user's home; `None` when there
 /// is no home to expand to.
 pub(crate) fn expanduser(p: &str) -> Option<String> {
@@ -18,7 +18,7 @@ pub(crate) fn expanduser(p: &str) -> Option<String> {
     Some(if out.is_empty() { "/".to_string() } else { out })
 }
 
-/// pathlib's split of a path into (parent, name): empty and `.` parts dropped,
+/// Split of a path into (parent, name): empty and `.` parts dropped,
 /// `..` kept, the parent of a bare name `.` (or `/` under the root).
 pub(crate) fn split_path(p: &str) -> (String, String) {
     let absolute = p.starts_with('/');

@@ -3,8 +3,8 @@
 //! a) a fresh canvas is its background alone — no top bar, no floating bar, no cell (the sidebar
 //!    is the page's left column beside the canvas, #904: the double-clicks land on the canvas);
 //! b) the double-click's `host · coding agents` group lists a coding agent found on
-//!    PATH (`user path`), with its full path — a FAKE `claude` this probe puts
-//!    first on PATH (no real agent runs);
+//!    the login PATH (the `programs` finder), by its name — a FAKE `claude` this probe puts
+//!    first on PATH, the host's HOME holding no profile that would put another first (no real agent runs);
 //! c) its tile starts EXACTLY that program in a terminal cell, interactive (it
 //!    echoes what is typed);
 //! d) `file tree` is a cell placed from the double-click (the canvas-list cell is
@@ -124,12 +124,12 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let cell = pg.js(&format!("{FRAMES}.find(f=>{READ_TERM}.includes('{MARK}'))?.dataset.id")).await?;
     // the terminal's frame IS its exec agent: what it runs is that agent's job
     let backend = cell.as_str().unwrap_or("").to_string();
-    let status = rig.op(&backend, json!({"type": "status"})).await;
+    let status = rig.cell_call(&backend, json!({"type": "status"})).await?;
     info.insert("coding_jobs".into(), json!(job_lines(&status)));
     r.insert("coding_cell".into(), json!(job_lines(&status).contains(&json!([fake.to_string_lossy()]))));
     // the exact line: ONE pattern, the shell-joined argv (a Windows path is
     // quoted) with every character literal — unescaped, it is that line
-    // (the escaper is rust's, which leaves `-` bare where python's does not)
+    // (the escaper leaves `-` bare)
     let line = shlex_join(&[fake.to_string_lossy().into_owned()]);
     let pats: Vec<String> = rig.host_record(&backend).map(|h| h["allowed"].as_array().cloned().unwrap_or_default()).unwrap_or_default().iter().map(|v| v.as_str().unwrap_or("").to_string()).collect();
     let literal = pats.len() == 1 && is_literal(&pats[0]);
@@ -211,6 +211,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut paths = vec![fake_dir.clone()];
     paths.extend(std::env::split_paths(&old));
     std::env::set_var("PATH", std::env::join_paths(paths)?);
+    // the finder asks the person's LOGIN shell, which puts the profile's own directories (a real
+    // `claude` in ~/.local/bin) before this PATH: the host's HOME holds no profile
+    let login_home = rig.proj.parent().expect("art dir").join("login_home");
+    std::fs::create_dir_all(&login_home)?;
+    std::env::set_var("HOME", &login_home);
     // g) both flags together: refused before anything is written
     let bare = rig.proj.parent().expect("art dir").join("refuse");
     std::fs::create_dir_all(&bare)?;

@@ -1,6 +1,6 @@
 //! static_loader — a DECLARATIVE YAML roster loader.
 //!
-//! Mirror of the python canonical `static_loader.tools`. A `fantastic.yaml`
+//! A `fantastic.yaml`
 //! manifest declares the agents; on `boot` this loader reads it and hydrates
 //! them — the root's `create_agent` / `update_agent`, sent AS THE LOADER — as its
 //! own children, each carrying the `can` the manifest names (nothing is stamped).
@@ -8,9 +8,9 @@
 //!
 //! ONCE LOADED, A BUNDLE IS AN AGENT LIKE ANY OTHER: the pass is the loader's own
 //! sends, checked against its own lines, whoever booted it (its create, a restart,
-//! a `boot` verb). So a loader builds only what its record's `can` allows — a
-//! create line on itself for its roster, and in writing every line the manifest
-//! hands out — and an agent-created loader holds only what its creator could give.
+//! a `boot` verb). Its roster sits in its own tree, so position creates it with no
+//! create line; every line the manifest hands out it must hold in writing — and an
+//! agent-created loader holds only what its creator could give.
 //!
 //! After boot the roster is CLOSED: deny-all means a roster agent cannot
 //! `create_agent`, so the manifest IS the roster. Idempotent by id (a reboot
@@ -72,8 +72,7 @@ fn manifest_meta(agent: &Agent) -> Value {
 /// to the kernel's state folder `base` ([`Kernel::state_dir`]); a loader's
 /// manifest is never read against the work folder — the same one-time
 /// bring-up path as the root loader's tree read (before any file_bridge agent
-/// can exist), and through the SAME disk surface: `fantastic_file::fs`, as
-/// python imports `file_bridge.fs`.
+/// can exist), and through the SAME disk surface: `fantastic_file::fs`.
 fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, String> {
     let raw = manifest_meta(agent);
     let path = match raw.as_str() {
@@ -91,7 +90,7 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
             py_repr(&path)
         )
     })?;
-    // python `yaml.safe_load` — PyYAML's YAML 1.1, the kernel's one reader.
+    // YAML 1.1, the kernel's one reader.
     let data = yaml_io::load(&text).map_err(|e| {
         format!(
             "static_loader: manifest {} is not valid YAML: {e}",
@@ -335,13 +334,13 @@ fn reflect_reply(agent: &Agent) -> Value {
     json!({
         "id": agent.id.0,
         "sentence": MAN,
-        // python `agent.display_name or id`: an EMPTY name is no name.
+        // The display name, else the id: an EMPTY name is no name.
         "display_name": agent
             .display_name()
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| agent.id.0.clone()),
         "loader": true,
-        // The RAW record value, as python reports it — not filtered to a string.
+        // The RAW record value, as recorded — not filtered to a string.
         "manifest": manifest_meta(agent),
     })
 }
@@ -360,10 +359,6 @@ impl Handler for StaticLoaderBundle {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         declared::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        declared::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {

@@ -2,9 +2,7 @@
 //! resolution is first-match-wins, so the second declaration of the same literal
 //! `(kind, method, path)` could never answer. ONE catch-all websocket
 //! pattern per host: a second `/{host_id}/ws` leg is refused the same way,
-//! naming both legs (#559). The twin of python
-//! `web/tests/test_mount.py::test_two_children_declaring_the_same_literal_route_path_are_refused_at_boot`
-//! and the four tests beside it.
+//! naming both legs (#559).
 
 use super::*;
 use crate::routes::{resolve, Resolved};
@@ -27,9 +25,6 @@ impl fantastic_kernel::Handler for DupLeg {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         dup_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        dup_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

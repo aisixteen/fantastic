@@ -3,7 +3,7 @@
 //! `send([{target, payload, id: "job-1"}])` registers the dispatch under
 //! `job-1`, never a freshly minted pid the caller has never seen — so `ps` shows
 //! the caller's id and `cancel task_id="job-1"` stops the execution it just
-//! named. Python registers named work under `execution_id`.
+//! named.
 
 use async_trait::async_trait;
 use fantastic_kernel::{Agent, AgentId, BundleRegistry, Handler, Item, Kernel, Reply, Status};
@@ -27,9 +27,6 @@ impl Handler for Slow {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         slow_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        slow_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

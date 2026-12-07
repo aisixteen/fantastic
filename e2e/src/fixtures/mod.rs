@@ -37,7 +37,7 @@ pub async fn sleep_ms(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-/// `json.dumps(v, ensure_ascii=False)`: Python's `", "` and `": "` separators, non-ASCII
+/// JSON text with `", "` and `": "` separators, non-ASCII
 /// kept. A size is measured on this text (a mock reports a prompt a quarter of its characters).
 #[must_use]
 pub fn py_dumps(v: &Value) -> String {
@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn python_dumps_spacing() {
+    fn dumps_spacing_is_comma_and_colon_space() {
         assert_eq!(py_dumps(&json!([{"a": 1, "b": [1, 2]}, "é\n"])), "[{\"a\": 1, \"b\": [1, 2]}, \"é\\n\"]");
         assert_eq!(py_dumps(&json!({})), "{}");
     }

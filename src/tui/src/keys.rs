@@ -967,11 +967,12 @@ mod tests {
         let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
         let sidebar = TreeNode {
-            handler_module: Some(crate::kern::sidebar::HANDLER_MODULE.into()),
-            children: vec![TreeNode { handler_module: Some(crate::kern::agents::HANDLER_MODULE.into()), ..leaf("agents") }],
+            handler_module: Some(fantastic_sidebar::HANDLER_MODULE.into()),
+            children: vec![TreeNode { handler_module: Some(fantastic_agents::HANDLER_MODULE.into()), ..leaf("agents") }],
             ..leaf("sidebar")
         };
         app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
+        app.records = crate::ui::sidebar::records_with("sidebar", &["agents"]);
         app.reflow();
         app.focus = Focus::Composer;
         let a = crate::ui::frame::areas(&app, app.screen);

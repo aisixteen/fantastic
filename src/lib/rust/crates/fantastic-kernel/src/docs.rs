@@ -1,5 +1,5 @@
 //! HOW TO CALL an agent — the verb docs a `reflect` carries, and the reflect
-//! subtree filters (python `kernel/_docs.py`).
+//! subtree filters.
 //!
 //! A reflect says what an agent IS and which verbs it answers, one line each. How
 //! to call it in full is the same reflect with `tier`, `verb` or `part`
@@ -154,7 +154,7 @@ fn local_docs(kernel: &Arc<Kernel>, target: &Arc<Agent>, ask: &Value) -> Value {
         .and_then(|hm| kernel.bundles.get(hm));
     let dynamic = bundle
         .as_ref()
-        .map(|b| b.dynamic_verbs(target))
+        .map(|b| b.dynamic_verbs(target, kernel))
         .unwrap_or_default();
     let lists = crate::reflect::verb_lists(target, bundle.as_deref());
     let rows = crate::verbs::rows(&lists, &dynamic);
@@ -186,7 +186,7 @@ fn within(kernel: &Kernel, agent: &Agent, ancestor: &Agent) -> bool {
 }
 
 /// Check `show_subtrees` / `ignore_subtrees` of a reflect of `target` against the
-/// tree — python `_docs.subtree_filter`. `Ok((show, ignore))`: the branch roots to
+/// tree. `Ok((show, ignore))`: the branch roots to
 /// answer with (empty: the whole subtree of `target`) and the ids pruned to a
 /// stub; `Err` a coded refusal when an id is not an agent in `target`'s tree. A shown id
 /// under another shown id is not repeated. An id `sight` does not cover is
@@ -258,7 +258,7 @@ pub(crate) fn subtree_filter(
 }
 
 /// What an ignored branch leaves in the tree: its id and how many agents it
-/// holds (itself included) that `sight` covers. Python `_docs.pruned_stub`.
+/// holds (itself included) that `sight` covers.
 #[must_use]
 pub(crate) fn pruned_stub(agent: &Agent, sight: &crate::reflect::Sight) -> Value {
     json!({"id": agent.id.0, "pruned": crate::reflect::descendant_ids(agent, sight).len()})

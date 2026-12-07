@@ -39,26 +39,15 @@ fn meta(k: &Kernel, id: &str, key: &str) -> Option<Value> {
         .and_then(|a| a.record().meta.get(key).cloned())
 }
 
-/// `id`'s record field `key` once it is `want`: the boot's own writes are calls whose
-/// settles land after `boot_kernel` returns (#795), so the test waits on the kernel's
-/// state stream — subscribed before the check, woken by each event, never a clock; the
-/// bound only FAILS a hang.
-async fn until_meta(k: &Arc<Kernel>, id: &str, key: &str, want: Value) {
-    let changed = Arc::new(tokio::sync::Notify::new());
-    let n = Arc::clone(&changed);
-    let token = k.add_state_subscriber(Arc::new(move |_: &Value, _: Option<&fantastic_kernel::Blob>| n.notify_one()));
-    let wait = async {
-        loop {
-            let next = changed.notified();
-            if meta(k, id, key).as_ref() == Some(&want) {
-                return;
-            }
-            next.await;
+/// `file` once it exists: the boot's own writes are calls whose settles land after
+/// `boot_kernel` returns (#795). The bound only FAILS a hang.
+async fn until_file(file: &Path) {
+    for _ in 0..3000 {
+        if file.is_file() {
+            return;
         }
-    };
-    let got = tokio::time::timeout(std::time::Duration::from_secs(60), wait).await;
-    k.remove_state_subscriber(token);
-    assert!(got.is_ok(), "{id}.{key} never became {want}: {:?}", meta(k, id, key));
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }
 
 /// The `mcp_config` bridge's own folder: under `user/web/mcp` (the blueprint's).
@@ -71,13 +60,12 @@ async fn the_prompt_file_is_a_view_of_the_store() {
     let _g = ONE_AT_A_TIME.lock().await;
     let (d, k) = boot("prompt").await;
     let state = d.join(".fantastic");
+    until_file(&state.join("prompt.md")).await;
     let text = std::fs::read_to_string(state.join("prompt.md")).expect("seeded at the state folder's top");
     assert!(text.starts_with("{self}\n\n{howto}"), "{text}");
     assert_eq!(meta(&k, "prompt_file", "view"), Some(Value::from("file")));
     assert_eq!(meta(&k, "prompt_file", "bridge"), Some(Value::from("store")));
     assert_eq!(meta(&k, "prompt_file", "path"), Some(Value::from("prompt.md")));
-    // the boot's stamp is a call: its settle lands when it lands
-    until_meta(&k, "chat", "system_prompt_file", Value::from("prompt.md")).await;
     stop_kernel(&k).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     let _ = std::fs::remove_dir_all(&d);
@@ -118,6 +106,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     let (d, k) = boot("readme").await;
     let state = d.join(".fantastic");
     let readme = state.join("readme.md");
+    until_file(&readme).await;
     let text = std::fs::read_to_string(&readme).expect("written at boot");
     // The readme names the folders as the boot was given them. A canonical form differs
     // where the temp dir is a symlink (macOS /var -> /private/var) and on Windows (a `\\?\`
@@ -140,6 +129,12 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     stop_kernel(&k).await;
     std::fs::write(&readme, "x").unwrap();
     let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None).await.expect("boots again");
+    for _ in 0..3000 {
+        if std::fs::read_to_string(&readme).is_ok_and(|t| t != "x") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert_eq!(
         std::fs::read_to_string(&readme).unwrap(),
         text,

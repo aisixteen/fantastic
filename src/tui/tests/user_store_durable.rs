@@ -47,7 +47,7 @@ fn registry(home: &std::path::Path, here: &std::path::Path) -> BundleRegistry {
     reg.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     reg.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     reg.register(user_store::HANDLER_MODULE, UserStore::new(Ok(home.to_path_buf()), here.to_path_buf()));
     reg
 }
@@ -81,7 +81,7 @@ async fn the_switch_and_the_name_are_on_disk_when_the_verbs_answer() {
     let kernel = std::sync::Arc::clone(&booted.kernel);
     fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
-            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"kernel_memory"}),
+            json!({"type":"update_agent","id":bootstrap::DEFAULT_ROOT_ID,"memory_store_id":"kernel_memory","store_id":"store"}),
         )])
         .await;
     let out = kernel.start(false).await;

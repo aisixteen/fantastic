@@ -1,9 +1,8 @@
 //! THE TWO-WAY LEG (issue #476), on the wire: a `ws_bridge` says `hello {guid,
 //! leg}` first at every boot, and serves an inbound `watch` of a local agent —
-//! gated by its ingress rule and its own `watch` grant — by streaming that
+//! gated by the leg's own `watch` grant — by streaming that
 //! agent's events back until `unwatch`. The far end here is the test, holding the
-//! memory transport's other half. The twin of python
-//! `ws_bridge/tests/test_two_way_leg.py`; the whole round trip against a real
+//! memory transport's other half. The whole round trip against a real
 //! `web_ws` is `fantastic-web`'s `tests_two_way.rs`.
 
 use super::*;
@@ -18,10 +17,10 @@ async fn next(peer: &Arc<dyn BridgeTransport>) -> Value {
         .into_value()
 }
 
-/// A ws leg `bid` (SEALED, no grants) on a kernel with `guid`, booted on a
+/// A ws leg `bid` (no grants) on a kernel with `guid`, booted on a
 /// memory half, and a plain agent `notes_<bid>` to watch. Returns the far end,
 /// its hello already read.
-async fn sealed_leg(
+async fn plain_leg(
     tmp: &TempDir,
     tag: &str,
 ) -> (Arc<Kernel>, String, String, Arc<dyn BridgeTransport>) {
@@ -58,7 +57,7 @@ async fn sealed_leg(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hello_goes_first_at_every_boot_and_only_with_a_guid() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, bid, _notes, _peer) = sealed_leg(&tmp, "tw_hello").await;
+    let (kernel, bid, _notes, _peer) = plain_leg(&tmp, "tw_hello").await;
     // a redial says it again, on the new link
     let peer = inject_one(&AgentId::from(bid.as_str()));
     let r = ask(&kernel, &bid, json!({"type": "reconnect"})).await;
@@ -97,19 +96,10 @@ async fn hello_goes_first_at_every_boot_and_only_with_a_guid() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, bid, notes, peer) = sealed_leg(&tmp, "tw_watch").await;
+    let (kernel, bid, notes, peer) = plain_leg(&tmp, "tw_watch").await;
     let watch = json!({"type": "watch", "src": notes});
 
-    // sealed: the ingress rule refuses, and says so
-    peer.send_frame(watch.clone()).await.unwrap();
-    let refused = next(&peer).await;
-    assert_eq!(
-        (&refused["type"], &refused["src"], &refused["reason"]),
-        (&json!("error"), &json!(notes), &json!("unauthorized")),
-        "{refused}"
-    );
-    // opened, but the leg holds no `watch` on the agent: the kernel's gate refuses
-    patch(&kernel, &bid, "ingress_rule", json!("allow_all_ingress"));
+    // the leg holds no `watch` on the agent: the kernel's gate refuses
     peer.send_frame(watch.clone()).await.unwrap();
     let ungranted = next(&peer).await;
     assert_eq!(ungranted["reason"], "unknown_agent", "the unknown answer: {ungranted}");
@@ -174,8 +164,7 @@ async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_follows_the_events_its_call_produced() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, bid, notes, peer) = sealed_leg(&tmp, "tw_order").await;
-    patch(&kernel, &bid, "ingress_rule", json!("allow_all_ingress"));
+    let (kernel, bid, notes, peer) = plain_leg(&tmp, "tw_order").await;
     fantastic_kernel::test_support::grant(&kernel, &bid, &notes, json!({"call": ["*"]}));
     peer.send_frame(json!({"type": "watch", "src": notes}))
         .await

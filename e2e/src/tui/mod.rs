@@ -44,7 +44,7 @@ pub fn variant_name(features: &[String]) -> String {
     format!("fantastic-tui-{}", if f.is_empty() { "none".to_string() } else { f.join("+") })
 }
 
-/// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the Python
+/// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the other
 /// runners lock too), held while the returned file lives.
 ///
 /// # Errors
@@ -361,14 +361,14 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
             "key_stored_is" => {
                 // every api_key in the run's credential file equals the named variable's
                 // value (length + equality only — a key is never printed)
-                let f = cwd.join("home").join("user").join("keys").join("credentials.yaml");
+                let f = cwd.join("home").join("user").join("keys").join("cli_credentials.yaml");
                 let doc = if f.is_file() { disk::read_yaml(&f).unwrap_or_else(|_| json!({})) } else { json!({}) };
                 let got: Vec<String> = doc["refs"].as_object().into_iter().flatten().map(|(_, e)| e["fields"]["api_key"].as_str().unwrap_or("").to_string()).collect();
                 let name = want.as_str().unwrap_or("");
                 // the run's own value (a key read from a file never sits in this process's env)
                 let want_v = env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok()).unwrap_or_default();
                 if got.is_empty() {
-                    bad.push("no key stored in credentials.yaml".to_string());
+                    bad.push("no key stored in cli_credentials.yaml".to_string());
                 }
                 for v in got {
                     if v != want_v {
@@ -506,10 +506,11 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
                 .kill_on_drop(true);
             oslayer::group_tokio(&mut cmd);
             let mut h = cmd.spawn()?;
-            let endpoint = cwd.join(run["statedir"].as_str().unwrap_or(".fantastic")).join("cli").join("tui.yaml");
-            wait_for(&endpoint, &mut h).await;
-            if !endpoint.exists() {
-                let rel = endpoint.strip_prefix(&cwd).unwrap_or(&endpoint).display().to_string();
+            let state = cwd.join(run["statedir"].as_str().unwrap_or(".fantastic"));
+            let endpoint = || crate::mcp::session::channel(&state, "tui.sock");
+            wait_for(endpoint, &mut h).await;
+            if !endpoint().exists() {
+                let rel = endpoint().display().to_string();
                 failures.push(format!("{rname}/host: no {rel} (host exit {:?})", h.try_wait().ok().flatten().map(client::exit_code)));
             }
             host = Some(h);

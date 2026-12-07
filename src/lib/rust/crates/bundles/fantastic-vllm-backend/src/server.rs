@@ -1,5 +1,4 @@
-//! What a record leaves out is READ FROM THE SERVER — python
-//! `vllm_backend/server.py`, text for text.
+//! What a record leaves out is READ FROM THE SERVER.
 //!
 //! `model`, `context_window` and `kv_slots` may be left off the
 //! record. Before `complete`, the verb that runs a pass, every one still absent
@@ -25,9 +24,9 @@
 //! A server that does not answer refuses the verb, naming the field, the URL and
 //! what came back. The key goes only to the endpoint's host, as on a chat request.
 
-use fantastic_ai_core::credentials::KeySource;
+use fantastic_ai::credentials::KeySource;
 use crate::seconds;
-use fantastic_ai_core::helpers;
+use fantastic_ai::helpers;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
@@ -375,7 +374,7 @@ pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySour
             let reason = if e.field == "credentials" {
                 fantastic_kernel::refusal::UNAUTHORIZED
             } else {
-                fantastic_ai_core::provider::read_reason(e.status)
+                fantastic_ai::provider::read_reason(e.status)
             };
             let mut r = refusal(reason, e.message);
             with(&mut r, "arg", json!(e.field));

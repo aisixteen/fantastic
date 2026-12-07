@@ -342,7 +342,7 @@ impl App {
 
     /// The left pane: the tree's sidebar agent's children it draws (`ui/sidebar.rs`), in order.
     pub fn side_parts(&self) -> Vec<crate::ui::sidebar::Part> {
-        crate::ui::sidebar::parts(self.tree.as_ref())
+        crate::ui::sidebar::parts(self.tree.as_ref(), &self.records)
     }
 
     /// The width of one part of the left pane: the kernel list's column, or the agent list in
@@ -539,7 +539,7 @@ impl App {
         let p = self
             .reflects
             .get(agent)?
-            .get(fantastic_ai_core::remote_provider::PROVIDER_FIELD)?
+            .get(fantastic_ai::remote_provider::PROVIDER_FIELD)?
             .as_str()?;
         self.reflects.get(p)
     }
@@ -753,7 +753,7 @@ impl App {
                 self.last_rows.remove(&agent);
                 self.last_ps = None;
             }
-            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
                 && self.kernels_id().as_ref() == Some(&agent) =>
             {
                 self.reflect_asked.remove(&agent);
@@ -889,7 +889,7 @@ impl App {
                 // a chat's backend state is its provider's: each read of the chat reads the
                 // provider it names too, so the two are as of the same moment
                 if let Some(p) = reply
-                    .get(fantastic_ai_core::remote_provider::PROVIDER_FIELD)
+                    .get(fantastic_ai::remote_provider::PROVIDER_FIELD)
                     .and_then(Value::as_str)
                     .filter(|p| *p != agent.as_str())
                 {
@@ -903,13 +903,6 @@ impl App {
             }
             Got::Sent { target, reply } => {
                 self.on_reply(&target, &reply);
-            }
-            Got::Cancelled { killed } => {
-                if killed.is_empty() {
-                    self.note("nothing to cancel — that task had already settled.");
-                } else {
-                    self.note(format!("cancelled {} task(s).", killed.len()));
-                }
             }
             Got::Backends(b) => {
                 if let Some(p) = self.panels.get_mut(SETUP_ID) {

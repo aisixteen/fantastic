@@ -7,11 +7,11 @@ license.workspace = true
 description = "Declarative YAML roster loader — hydrates the declared agents as operator at boot."
 
 [dependencies]
-# python-format helpers: repr/str/truthiness, python-canonical.
+# Spelling helpers: repr/str/truthiness.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 # The running-dir clamp: `fs` is the one disk surface, and the cold manifest
-# read is not exempt (python does the same — static_loader imports file_bridge.fs).
+# read is not exempt.
 fantastic-file = { path = "../fantastic-file" }
 serde_json = { workspace = true }
 serde = { workspace = true }
@@ -22,7 +22,7 @@ async-trait = { workspace = true }
 fantastic-credential-store = { path = "../fantastic-credential-store", features = ["test-support"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 # The agentic corpus is TEST data (`tests/agentic_corpus/`), read by the agentic
-# runner — not a manifest, so it needs no PyYAML semantics.
+# runner — not a manifest, so it needs no manifest semantics.
 serde_yaml = "0.9"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

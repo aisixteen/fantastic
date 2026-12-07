@@ -1,5 +1,4 @@
-//! mcp_client — ONE remote MCP server as an agent. Python
-//! `mcp_client/tools.py`, text for text.
+//! mcp_client — ONE remote MCP server as an agent.
 //!
 //! `create_agent handler_module=mcp_client.tools url=<the server's MCP endpoint>
 //! credentials={store, ref}` (optional — a keyless server takes none). Its `boot`
@@ -30,9 +29,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use base64::Engine;
-use fantastic_ai_core::credentials::key_reader;
-use fantastic_ai_core::steps::Settle;
-use fantastic_ai_core::record::Credentials;
+use fantastic_ai::credentials::key_reader;
+use fantastic_ai::steps::Settle;
+use fantastic_ai::record::Credentials;
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::agent::Agent;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -512,7 +511,7 @@ impl Handler for McpClientBundle {
 
     /// THE SERVER'S CURRENT TOOL LIST: each tool is a verb of this agent, its arguments
     /// the tool's own `inputSchema`, checked by the one engine like any declared verb.
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<DynVerb> {
+    fn dynamic_verbs(&self, agent: &Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<DynVerb> {
         let no_schema = Map::new();
         self.get(agent.id.as_str())
             .tools
@@ -569,14 +568,14 @@ impl Handler for McpClientBundle {
             // the key is read from its store (a step, #795): the verb settles once the
             // server answered
             Call::Boot(_) => {
-                self.boot(agent_id, kernel, fantastic_ai_core::steps::deferred(kernel)).await;
+                self.boot(agent_id, kernel, fantastic_ai::steps::deferred(kernel)).await;
                 Ok((None, None))
             }
             // A TOOL of the server, its arguments already checked against its schema
             Call::Dynamic(tool) => {
                 let st = self.get(agent_id.as_str());
                 let mirrors = st.mirrors.get(&tool.name).cloned().unwrap_or_default();
-                let settle = fantastic_ai_core::steps::deferred(kernel);
+                let settle = fantastic_ai::steps::deferred(kernel);
                 let url = url_of(kernel, agent_id);
                 let (me, aid, k) = (self.clone(), agent_id.clone(), Arc::clone(kernel));
                 read_key(agent_id, kernel, &url.clone(), settle, move |settle, key| async move {

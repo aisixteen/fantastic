@@ -258,6 +258,15 @@ pub mod kernel {
     #[serde(deny_unknown_fields)]
     pub struct KernelStop {}
 
+    /// The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`). Needs a line on that agent (any verb). Returns {id, source}, `source` null when its bundle draws nothing.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Renderer {
+        /// The agent whose renderer is read.
+        #[schemars(length(min = 1))]
+        pub id: String,
+    }
+
     crate::verbs! {
         @own
         "create_agent" => CreateAgent,
@@ -270,6 +279,7 @@ pub mod kernel {
         "cancel" => Cancel,
         "shutdown_agents" => ShutdownAgents,
         "kernel_stop" => KernelStop,
+        "renderer" => Renderer,
     }
 }
 
@@ -383,7 +393,7 @@ pub mod record {
         pub display_name: Option<String>,
         /// One line saying what the agent is for; every reflect shows it.
         pub description: Option<String>,
-        /// What this agent may do outside its own tree: a map of target (an agent id or `$parent`) → one level, `{call: [verbs]}`, `{update: [fields]}` or `{create: {who: [ids], what: "*" | {bundle: {field: value | "*"}}}}`; `*` means everything in any slot. Sent WHOLE.
+        /// What this agent may do outside its own tree: a map of target (an agent id or `$parent`) → one level, `{call: [verbs]}`, `{update: [fields]}` or `{create: {who: [ids], what: "*" | {bundle: {field: value | "*"}}}}`, or `call` and `create` together; `*` means everything in any slot. Sent WHOLE.
         #[serde(default)]
         #[schemars(schema_with = "can_map")]
         pub can: Option<Value>,
@@ -399,11 +409,22 @@ pub mod record {
         pub memory_store_id: Option<String>,
     }
 
-    /// The schema of `can`: each target holds exactly one level — `call` (a list
-    /// of verbs), `update` (a list of fields) or `create` (`who`, a list of ids,
-    /// and `what`, `"*"` or a map of bundle → field → value).
+    /// The schema of `can`: each target holds one level — `call` (a list of
+    /// verbs), `update` (a list of fields) or `create` (`who`, a list of ids, and
+    /// `what`, `"*"` or a map of bundle → field → value) — or `call` and `create`
+    /// together.
     fn can_map(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
         let names = serde_json::json!({"type": "array", "items": {"type": "string"}});
+        let create = serde_json::json!({
+            "type": "object", "required": ["who", "what"], "additionalProperties": false,
+            "properties": {
+                "who": names,
+                "what": {"anyOf": [
+                    {"enum": ["*"]},
+                    {"type": "object", "additionalProperties": {"type": "object"}}
+                ]}
+            }
+        });
         serde_json::from_value(serde_json::json!({
             "type": ["object", "null"],
             "additionalProperties": {
@@ -413,16 +434,9 @@ pub mod record {
                     {"type": "object", "required": ["update"], "additionalProperties": false,
                      "properties": {"update": names}},
                     {"type": "object", "required": ["create"], "additionalProperties": false,
-                     "properties": {"create": {
-                        "type": "object", "required": ["who", "what"], "additionalProperties": false,
-                        "properties": {
-                            "who": names,
-                            "what": {"anyOf": [
-                                {"enum": ["*"]},
-                                {"type": "object", "additionalProperties": {"type": "object"}}
-                            ]}
-                        }
-                     }}}
+                     "properties": {"create": create}},
+                    {"type": "object", "required": ["call", "create"], "additionalProperties": false,
+                     "properties": {"call": names, "create": create}}
                 ]
             }
         }))

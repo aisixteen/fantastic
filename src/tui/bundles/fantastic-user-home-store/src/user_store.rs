@@ -205,10 +205,10 @@ impl Place {
     fn list(&self, me: &Me) -> Result<Value, Value> {
         let home = self.home()?;
         let keys: Vec<Value> = Secrets::new(Ok(home.to_path_buf()))
-            .refs()
+            .every_ref()
             .map_err(|e| refusal(BAD_ARG, format!("user_store: {e}")))?
             .into_iter()
-            .map(|(r, h)| json!({"ref": r, "host": h}))
+            .map(|(s, r, h)| json!({"store": s, "ref": r, "host": h}))
             .collect();
         let tdir = saved_dir(home);
         let mut saved: Vec<String> = fs::read_dir(&tdir)
@@ -506,10 +506,6 @@ impl Handler for UserStore {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
@@ -588,7 +584,7 @@ mod tests {
         (k, id)
     }
 
-    async fn call(s: &UserStore, k: &Arc<Kernel>, id: &AgentId, p: Value) -> Value {
+    async fn call(_s: &UserStore, k: &Arc<Kernel>, id: &AgentId, p: Value) -> Value {
         // THROUGH A DISPATCH, `s` the agent's bundle: the call is checked against the
         // declared verbs, its own record writes are its own calls, and a verb that
         // defers until its write settled answers then (#795)
@@ -960,11 +956,11 @@ mod tests {
         let h = home();
         let s = Secrets::new(Ok(h.clone()));
         s.set_mode(crate::secrets::Mode::Plain).unwrap();
-        s.remember_ref("vllm/box:8000", "box:8000").unwrap();
+        s.remember_ref("page_credentials", "vllm/box:8000", "box:8000").unwrap();
         let st = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let me = Me { guid: Some("g".into()), on: false, name: None };
         let l = st.place.list(&me).unwrap();
-        assert_eq!(l["keys"], json!([{"ref": "vllm/box:8000", "host": "box:8000"}]));
+        assert_eq!(l["keys"], json!([{"store": "page_credentials", "ref": "vllm/box:8000", "host": "box:8000"}]));
         assert!(h.join("user/keys/refs.json").exists());
     }
 

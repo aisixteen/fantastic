@@ -54,8 +54,6 @@ pub const FOLDER: &str = "agents/user/agents/canvas_root";
 pub const GARAGE: &str = "canvas_garage";
 /// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
 pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
-/// How long an operator call waits for its settle.
-pub const OP_SECS: f64 = 60.0;
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
 pub const DEFAULT_SIZE: (u32, u32) = (1500, 950);
 /// The narrowest page that takes over the Chrome `init()` left up.
@@ -128,10 +126,10 @@ pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
     }
     let (r, host) = (format!("{provider}/{}", host_of(&endpoint)), host_of(&endpoint));
     private_write(&keys_dir(home).join("mode"), "plain")?;
-    private_write(&keys_dir(home).join("refs.json"), &json!({ r.clone(): host.clone() }).to_string())?;
+    private_write(&keys_dir(home).join("refs.json"), &json!({"page_credentials": { r.clone(): host.clone() }}).to_string())?;
     // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
     let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
-    private_write(&keys_dir(home).join("credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
+    private_write(&keys_dir(home).join("page_credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
     Ok(Value::Object(rec))
 }
 
@@ -488,11 +486,12 @@ impl Rig {
         self.port = url.split_once("://").map_or("", |(_, r)| r).split('/').next().unwrap_or("").rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(self.port); // what the host really serves on
         self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
-        let mcp = self.proj.join(".fantastic").join("cli").join("mcp.yaml");
-        // the MCP channel is a file the host writes once it listens: its creation is the event
-        let fantastic_dir = self.proj.join(".fantastic");
+        let state = self.proj.join(".fantastic");
+        // the MCP channel is a socket the host binds in this user's channel folder once it
+        // listens: its creation there is the event
+        let folder = crate::mcp::session::channel_watch(&state)?;
         let opened = tokio::select! {
-            ok = crate::fswatch::until(&fantastic_dir, || mcp.exists(), 120.0) => ok,
+            ok = crate::fswatch::until(&folder, || crate::mcp::session::channel(&state, "mcp.sock").exists(), 120.0) => ok,
             code = host.exit() => {
                 return Err(format!("the host exited {code}: {}", tail_of(&read_lossy(&self.log), 800)).into());
             }
@@ -552,30 +551,36 @@ impl Rig {
     }
 
     /// A fresh project, then SEEDED: first boot (inits the dir), the tree cell closed
-    /// unless `tree`, and with `tree` placed when the canvas has none (the blueprint seeds
+    /// (its record removed) unless `tree`, and with `tree` seeded when the canvas has none (the blueprint seeds
     /// no sidebar: a view that needs the tree makes it a cell, [`TREE_CELL`]); then —
     /// when there are any — each of `cells` (a child of the main canvas, its
     /// [`GEOMETRY`] left out) and the `host_agents` written to disk with the
     /// host stopped, and a second boot (the canvas places them in free space). A seed's
-    /// `can` lines are records, as the blueprint's are: the operator's leg holds no line
-    /// to hand them out (a file view's line on `files`). Each cell that named a
-    /// [`GEOMETRY`] is then moved there (operator `update_agent {id, meta}`). Last, one
-    /// page load ([`Rig::touch`]) leaves a Chrome up for [`Rig::page`].
+    /// `can` lines are records, as the blueprint's are: no leg hands them out (a file
+    /// view's line on `files`). Each cell that named a [`GEOMETRY`] is then moved there
+    /// as the page moves a frame (the canvas's `move`). Last, one page load
+    /// ([`Rig::touch`]) leaves a Chrome up for [`Rig::page`].
     ///
     /// # Errors
     /// The host or the page failed, or a seed could not be written or moved.
     pub async fn init(&mut self, cells: &[Value], host_agents: &[(String, Value)], tree: bool) -> crate::Result<()> {
         self.start().await?;
-        if !tree {
-            self.close_tree().await?;
-        } else if self.tree_cells().is_empty() {
-            let (x, y, w, h) = TREE_CELL.1;
-            self.place(CANVAS, &json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE}), x, y, w, h).await?;
-        }
         self.hide_garage().await?;
-        if !cells.is_empty() || !host_agents.is_empty() {
+        let trees = self.tree_cells();
+        let mut cells = cells.to_vec();
+        if tree && trees.is_empty() {
+            let (x, y, w, h) = TREE_CELL.1;
+            cells.insert(0, json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "x": x, "y": y, "w": w, "h": h}));
+        }
+        let closing = if tree { Vec::new() } else { trees };
+        if !cells.is_empty() || !host_agents.is_empty() || !closing.is_empty() {
             self.stop().await;
-            for c in cells {
+            for id in &closing {
+                if let Some(d) = self.host_files(id).into_iter().next().and_then(|f| f.parent().map(Path::to_path_buf)) {
+                    std::fs::remove_dir_all(d)?;
+                }
+            }
+            for c in &cells {
                 let (fields, _) = split_place(c);
                 self.seed_host_agent(FOLDER, &Value::Object(fields))?;
             }
@@ -583,10 +588,10 @@ impl Rig {
                 self.seed_host_agent(parent, rec)?;
             }
             self.start().await?;
-            for c in cells {
+            for c in &cells {
                 if let (fields, Some(meta)) = split_place(c) {
-                    let id = fields.get("id").cloned().unwrap_or(Value::Null);
-                    self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": meta})).await?;
+                    let id = fields.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    self.move_cell(CANVAS, &id, &meta).await?;
                 }
             }
         }
@@ -619,81 +624,116 @@ impl Rig {
         Ok(())
     }
 
-    // ── the operator: the shell's own channel (`fantastic send`) ─────────────
-    /// ONE operator call (the `send` tool on `.fantastic/cli/mcp.yaml`): the settled
-    /// result, or `{error}`.
-    pub async fn op(&self, target: &str, payload: Value) -> Value {
-        crate::mcp::session::result_of(&self.state(), target, payload, OP_SECS).await
+    // ── the page ───────────────────────────────────────────────────────────
+    // a test's agents are seeded as records ([`Rig::seed`], [`Rig::place`]) and driven
+    // through the page ([`Rig::cell_call`], [`Rig::page_call`]), as the person drives them
+
+    /// A cell's own page route on the main canvas: the `web_call` its renderer makes
+    /// ([`Rig::web_call`] on [`CANVAS`]), its answer (a refusal is data).
+    ///
+    /// # Errors
+    /// As [`Rig::web_call`].
+    pub async fn cell_call(&self, id: &str, payload: Value) -> crate::Result<Value> {
+        self.web_call(CANVAS, id, payload).await
     }
 
-    /// [`Rig::op`] that fails on an `{error}` answer.
-    async fn op_ok(&self, target: &str, payload: Value) -> crate::Result<Value> {
-        let r = self.op(target, payload.clone()).await;
+    /// A raw call the page of `canvas` sends itself (`{type: call, target, payload}`, no
+    /// `web_call` around it: a person's answer to `user`), judged as that canvas's page
+    /// leg; the settle's data (a refusal is data).
+    ///
+    /// # Errors
+    /// The socket refused, or no answer in 30 s.
+    pub async fn page_call(&self, canvas: &str, target: &str, payload: Value) -> crate::Result<Value> {
+        let frame = json!({"type": "call", "target": target, "payload": payload, "id": crate::ws::token("page-call")});
+        super::canvas::call_on(self.port, &format!("/{canvas}/ws"), frame, Some(&format!("http://127.0.0.1:{}", self.port)), Duration::from_secs(30)).await
+    }
+
+    /// Move cell `id` of `canvas` to `meta` (`{x, y, w, h}`), as the page moves a frame
+    /// (the canvas's `move`).
+    ///
+    /// # Errors
+    /// The move was refused.
+    pub async fn move_cell(&self, canvas: &str, id: &str, meta: &Value) -> crate::Result<Value> {
+        let mut p = json!({"type": "move", "id": id});
+        for k in GEOMETRY {
+            p[k] = meta.get(k).cloned().unwrap_or(json!(0));
+        }
+        let r = self.web_call(canvas, canvas, p).await?;
         if r.get("error").is_some() {
-            return Err(format!("{target} {}: {r}", payload["type"].as_str().unwrap_or("?")).into());
+            return Err(format!("{canvas} move {id}: {r}").into());
         }
         Ok(r)
     }
 
-    /// Create `rec` as a child of `canvas` at (x, y), w x h: operator `create_agent
-    /// {parent_id: canvas, …rec, meta: {x, y, w, h}}` (the canvas reads `meta`).
+    /// Seed `rec` as a child of `canvas` at (x, y), w x h: its record written with the
+    /// host stopped, loaded at the next boot (the operator's, at load), then moved
+    /// there as the page moves a frame.
     ///
     /// # Errors
-    /// The create was refused.
+    /// A file cannot be written, the host did not come back, or the move was refused.
     #[allow(clippy::too_many_arguments)]
-    pub async fn place(&self, canvas: &str, rec: &Value, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
+    pub async fn place(&mut self, canvas: &str, rec: &Value, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
         let (fields, _) = split_place(rec);
         self.create_under(canvas, fields, Some(json!({"x": x, "y": y, "w": w, "h": h}))).await
     }
 
-    /// Create a seeded record as a child of `canvas`: its [`GEOMETRY`] keys become the
-    /// create's `meta`; with none the canvas picks free space at its default size.
+    /// Seed a record as a child of `canvas`: its [`GEOMETRY`] keys become its place; with
+    /// none the canvas picks free space at its default size.
     ///
     /// # Errors
-    /// The create was refused.
-    pub async fn seed(&self, canvas: &str, rec: &Value) -> crate::Result<Value> {
+    /// As [`Rig::place`].
+    pub async fn seed(&mut self, canvas: &str, rec: &Value) -> crate::Result<Value> {
         let (fields, meta) = split_place(rec);
         self.create_under(canvas, fields, meta).await
     }
 
-    async fn create_under(&self, canvas: &str, fields: Map<String, Value>, meta: Option<Value>) -> crate::Result<Value> {
-        let mut p = Map::new();
-        p.insert("type".into(), json!("create_agent"));
-        p.insert("parent_id".into(), json!(canvas));
-        for (k, v) in fields {
-            if k != "parent_id" {
-                p.insert(k, v);
-            }
-        }
+    async fn create_under(&mut self, canvas: &str, mut fields: Map<String, Value>, meta: Option<Value>) -> crate::Result<Value> {
+        fields.shift_remove("parent_id");
+        let id = fields.get("id").and_then(Value::as_str).ok_or("a seeded agent names its id")?.to_string();
+        let folder = self.folder_of(canvas)?;
+        self.stop().await;
+        self.seed_host_agent(&folder, &Value::Object(fields))?;
+        self.start().await?;
         if let Some(m) = meta {
-            p.insert("meta".into(), m);
+            self.move_cell(canvas, &id, &m).await?;
         }
-        self.op_ok("kernel", Value::Object(p)).await
+        Ok(json!({"id": id}))
     }
 
-    /// Move or resize child `id` of its canvas: operator `update_agent {id, meta}`.
-    ///
-    /// # Errors
-    /// The update was refused.
-    pub async fn move_cell(&self, id: &str, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
-        self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": {"x": x, "y": y, "w": w, "h": h}})).await
+    /// The state-relative folder of agent `id`'s record (the main canvas: [`FOLDER`]).
+    fn folder_of(&self, id: &str) -> crate::Result<String> {
+        if id == CANVAS {
+            return Ok(FOLDER.to_string());
+        }
+        let f = self.host_files(id).into_iter().next().ok_or_else(|| format!("no record {id} on disk"))?;
+        let dir = f.parent().ok_or("a record sits in a folder")?;
+        Ok(dir.strip_prefix(self.state())?.to_string_lossy().into_owned())
     }
 
-    /// Remove child `id` (its frame goes with it): operator `delete_agent {id}`.
+    /// Remove child `id` (its frame goes with it): its record folder removed with the
+    /// host stopped, then the host started again.
     ///
     /// # Errors
-    /// The delete was refused.
-    pub async fn remove_cell(&self, id: &str) -> crate::Result<Value> {
-        self.op_ok("kernel", json!({"type": "delete_agent", "id": id})).await
+    /// No such record, a folder cannot be removed, or the host did not come back.
+    pub async fn remove_cell(&mut self, id: &str) -> crate::Result<Value> {
+        let f = self.host_files(id).into_iter().next().ok_or_else(|| format!("no record {id} on disk"))?;
+        self.stop().await;
+        std::fs::remove_dir_all(f.parent().ok_or("a record sits in a folder")?)?;
+        self.start().await?;
+        Ok(json!({"deleted": true, "id": id}))
     }
 
     /// Start `argv` on terminal agent `id` (an exec agent placed on a canvas, see
-    /// [`super::term_probe::term_cell`]): operator `start` on an 80 x 24 PTY, its ack.
+    /// [`super::term_probe::term_cell`]): its page route `start` on an 80 x 24 PTY, its ack.
     ///
     /// # Errors
     /// The start was refused.
     pub async fn start_term(&self, id: &str, argv: &[String]) -> crate::Result<Value> {
-        self.op_ok(id, super::term_probe::start_payload(argv, 80, 24)).await
+        let r = self.cell_call(id, super::term_probe::start_payload(argv, 80, 24)).await?;
+        if r.get("error").is_some() {
+            return Err(format!("{id} start: {r}").into());
+        }
+        Ok(r)
     }
 
     /// Seed a PANEL: its program folder (`renderer.js`, `agent.py`, the helper
@@ -705,7 +745,7 @@ impl Rig {
     /// # Errors
     /// A file cannot be written or the create was refused.
     #[allow(clippy::too_many_arguments)]
-    pub async fn panel(&self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
+    pub async fn panel(&mut self, id: &str, name: &str, rect: [i64; 4], renderer_js: &str, verbs_yaml: &str, program_py: &str, web: &Value) -> crate::Result<Value> {
         let rec = self.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
         self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3]).await
     }
@@ -818,7 +858,7 @@ impl Rig {
     ///
     /// # Errors
     /// A delete was refused.
-    pub async fn close_tree(&self) -> crate::Result<()> {
+    pub async fn close_tree(&mut self) -> crate::Result<()> {
         for id in self.tree_cells() {
             self.remove_cell(&id).await?;
         }
@@ -1302,12 +1342,6 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
     say(pg, text, 0).await?;
     let done = wait_quiet(pg, total, quiet, 0).await?;
     Ok((done, answer(pg, 0).await?))
-}
-
-/// The per-OS shell line value (a `{posix, nt}` map) as this OS's text.
-#[must_use]
-pub fn line_for_os(v: &Value) -> String {
-    oslayer::for_os(v).as_str().unwrap_or("").to_string()
 }
 
 #[cfg(test)]

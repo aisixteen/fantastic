@@ -7,7 +7,7 @@ license.workspace = true
 description = "mcp_client: one remote MCP server (Streamable HTTP, protocol 2026-07-28) as an agent — its tools are the agent's verbs."
 
 [dependencies]
-fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }

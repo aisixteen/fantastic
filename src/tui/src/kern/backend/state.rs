@@ -300,8 +300,8 @@ pub async fn with_doc(host: &Host, by: &By, me: &AgentId, edit: Edit) {
 /// `by`): no store, no row (`not_found`) or bytes that are no document is an empty
 /// canvas. Any other refusal (the store not up yet, a timeout, a refused line) is the
 /// error: never an empty canvas, which a save would write over the stored one.
-pub async fn load(host: &Host, by: &By, _me: &AgentId, done: crate::kern::cps::Done<Result<Doc, String>>) {
-    let Ok(store) = host.ai_store() else {
+pub async fn load(host: &Host, by: &By, me: &AgentId, done: crate::kern::cps::Done<Result<Doc, String>>) {
+    let Ok(store) = super::chat_store(host, me) else {
         return done(Ok(Doc::default())).await;
     };
     let item = Item::new(AgentId::from(store.as_str()), json!({"type": "get_bytes", "ref": REF}));
@@ -325,7 +325,7 @@ fn read_doc(result: &Value, bytes: Option<&[u8]>) -> Result<Doc, String> {
 /// the JSON as the body, as `by`). Nothing loaded, or no store: nothing is written.
 /// `done` gets the store's refusal, if any.
 pub async fn save(host: &Host, by: &By, me: &AgentId, done: crate::kern::cps::Done<Result<(), String>>) {
-    if cached(&host.kernel, me).is_none() || host.ai_store().is_err() {
+    if cached(&host.kernel, me).is_none() || super::chat_store(host, me).is_err() {
         return done(Ok(())).await;
     }
     {
@@ -359,7 +359,7 @@ fn saves(kernel: &Kernel) -> Arc<Saves> {
 fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'static, ()> {
     use futures_util::FutureExt;
     async move {
-        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), host.ai_store()) else {
+        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), super::chat_store(&host, &me)) else {
             let _ = saves(&host.kernel).0.lock().expect("canvas saves poisoned").remove(me.as_str());
             for d in dones {
                 d(Ok(())).await;

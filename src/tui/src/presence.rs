@@ -5,10 +5,6 @@
 //! FACT: a task table row, an unanswered message, a settled root. There is
 //! nothing to guess, so `Unknown` does not exist.
 
-// `label` names the four states for a legend. Declared with them so the set stays
-// in one place.
-#![allow(dead_code)]
-
 use crate::kern::model::{AgentId, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,14 +20,6 @@ pub enum Presence {
 }
 
 impl Presence {
-    pub fn label(self) -> &'static str {
-        match self {
-            Presence::Working => "working",
-            Presence::Blocked => "blocked",
-            Presence::Done => "done",
-            Presence::Idle => "idle",
-        }
-    }
 }
 
 /// Task labels the kernel's own plumbing holds open for the life of an agent.

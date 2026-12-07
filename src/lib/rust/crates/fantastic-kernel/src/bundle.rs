@@ -17,8 +17,7 @@
 //! ([`Parse::parse`](crate::verbs::Parse)) first. A call the agent does not answer, or
 //! whose arguments are not the declared ones, is refused by that entry as the agent's own
 //! reply; the handler runs only on a checked, typed call. Bundle authors return `None`
-//! to mean "no reply" (fire-and-forget — the Python equivalent is returning `None`
-//! from the handler).
+//! to mean "no reply" (fire-and-forget).
 //!
 //! Lifecycle hooks:
 //! - `on_delete` fires depth-first during cascade-delete BEFORE the
@@ -72,7 +71,7 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     fn verbs(&self) -> &'static [crate::verbs::Verb];
 
     /// The verbs this agent carries beside the builtin ones, built at runtime.
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb>;
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb>;
 
     /// The record the bundle's agents carry, declared.
     fn record(&self) -> &'static crate::verbs::RecordDecl;
@@ -132,7 +131,7 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     fn reply_secret(&self, payload: &Value, reply: &Value) -> Vec<String>;
 
     /// THE DISPATCH — the kernel calls this for EVERY call, a request body or not;
-    /// python's one `handle`, whose reply dict may hold `bytes` at any key. Raw bytes
+    /// the one handler, whose reply may hold `bytes` at any key. Raw bytes
     /// flow in BOTH directions, never base64. `header` is the payload with NOTHING at
     /// the request body's path, SHARED with the call's other holders (its row, its
     /// mirrors) — read in place, taken whole only when nothing else holds it;
@@ -141,7 +140,7 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     ///
     /// The generated entry parses and checks `header` first; its refusal is the reply
     /// and no handler runs. The reply body is an `Option<Blob>` — the chunk AND ITS SLOT
-    /// in the reply, as python's reply dict holds a `bytes` value at a key; every wire
+    /// in the reply, as a reply holds a `bytes` value at a key; every wire
     /// leg answers binary exactly when it is `Some`.
     async fn handle_binary(
         &self,
@@ -201,8 +200,8 @@ impl<T: Handler> Bundle for T {
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         Handler::verbs(self)
     }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        Handler::dynamic_verbs(self, agent)
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+        Handler::dynamic_verbs(self, agent, kernel)
     }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         Handler::record(self)
@@ -239,7 +238,7 @@ impl<T: Handler> Bundle for T {
                 None,
             ));
         };
-        let dynamic = Handler::dynamic_verbs(self, &agent);
+        let dynamic = Handler::dynamic_verbs(self, &agent, kernel);
         match <T::Call as Parse>::parse_shared(&agent_id.0, header, &dynamic) {
             Err(refused) => Ok((Some(refused), None)),
             Ok(call) => {
@@ -348,11 +347,11 @@ pub trait Handler: Send + Sync + 'static {
     ///
     /// A record carries meta only its bundle understands, so the substrate cannot
     /// judge it — but the bundle can. Default: accept everything (most bundles have
-    /// nothing to check). Mirrors python's duck-typed `validate_meta(meta, record)`.
+    /// nothing to check).
     ///
     /// Accepting a value you cannot honour AND reporting success is the worst of
-    /// both: an agent setting `ingress_rule="password:kernel-internal-transcripts"`
-    /// would believe a security control was in place that no resolver implements.
+    /// both: an agent setting a field to a value no code reads would believe a
+    /// control was in place that nothing implements.
     ///
     /// `record` is the agent's CURRENT meta (empty at create), so a bundle
     /// validates the state the write WILL produce, not the patch in isolation —
@@ -377,9 +376,12 @@ pub trait Handler: Send + Sync + 'static {
     /// THE VERBS THIS AGENT carries beside the builtin ones: built at runtime for the
     /// agent instance (an MCP client's tools), the same schema shape as a builtin
     /// verb's and checked by the same engine. `reflect` renders them with
-    /// the builtin ones. Required: a bundle with none returns the explicit empty
-    /// list its `verbs!` generates (`verbs::dynamic_verbs`).
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb>;
+    /// the builtin ones. `kernel` is the agent's own: what the agent's running program
+    /// declared lives there. A bundle that does not implement it carries none.
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+        let _ = (agent, kernel);
+        Vec::new()
+    }
 
     /// THE RECORD this bundle's agents carry, DECLARED (`record!` in its `record.rs`):
     /// the fields `create_agent` / `update_agent` may set on them, beside the fields
@@ -389,7 +391,8 @@ pub trait Handler: Send + Sync + 'static {
 
     /// THE RENDERER: the ES module the page mounts for an agent of this bundle
     /// (`export function mount(ctx)`), or `None` (the canvas then shows the agent's
-    /// name). `record` is the agent's record. Nothing else in the kernel reads it.
+    /// name). `record` is the agent's record. The kernel only answers it, through the
+    /// `renderer` verb ([`crate::Kernel::renderer_of`]).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         None
     }
@@ -447,8 +450,7 @@ pub trait Handler: Send + Sync + 'static {
     }
 
     /// LAND THE PENDING WRITES, before the teardown walk and while every
-    /// provider child is still alive (python's duck-typed
-    /// `flush_pending(agent)` on the root's module). Only the ROOT loader
+    /// provider child is still alive. Only the ROOT loader
     /// implements it; every other bundle's default is a no-op.
     async fn flush_pending(
         &self,
@@ -468,15 +470,13 @@ pub trait Handler: Send + Sync + 'static {
         Ok(())
     }
 
-    /// THE ROOT LOADER'S COLD PASS, before the tree loads — python
-    /// `main._bootstrap` → `kernel_state.load_bundles`: the root's bundle reads
+    /// THE ROOT LOADER'S COLD PASS, before the tree loads: the root's bundle reads
     /// what the kernel needs registered first (its meta bundles) from its own
     /// root, `fantastic_dir`. Default: nothing.
     fn cold_boot(&self, _kernel: &Kernel, _fantastic_dir: &std::path::Path) {}
 
     /// Duck-typed ROOT-reflect contribution, merged by the substrate on the
-    /// ROOT only (python `_agent.py`: `importlib.import_module(handler_module)
-    /// .reflect_root_extra(target, full=full)`).
+    /// ROOT only.
     ///
     /// The root's handler_module (the loader) contributes root-only fields the
     /// substrate cannot compute without coupling to bundle logic —
@@ -485,8 +485,8 @@ pub trait Handler: Send + Sync + 'static {
     /// `Ok(None)`.
     ///
     /// `Err` = the hook RAISED — the raised reply (`{"error": "<Class>:
-    /// <message>", "raised": true}`), which fails the whole reflect, as python's
-    /// bare hook call does — never swallowed, which would drop `persistence` and
+    /// <message>", "raised": true}`), which fails the whole reflect —
+    /// never swallowed, which would drop `persistence` and
     /// `guid` with nothing to say so.
     fn reflect_root_extra(
         &self,
@@ -504,9 +504,9 @@ pub trait Handler: Send + Sync + 'static {
 /// Populated by the binary's `main()` before kernel bootstrap. Cloned
 /// `Arc<dyn Bundle>` references go into the kernel's lookup table.
 ///
-/// TWO KINDS OF ENTRY, as python has two: an INSTALLED bundle (python's
+/// TWO KINDS OF ENTRY: an INSTALLED bundle (a
 /// `fantastic.bundles` entry point) dispatches AND is listed in the reflect
-/// catalog; an UNLISTED one (python's `register_unlisted` — a module with no
+/// catalog; an UNLISTED one (`register_unlisted` — a module with no
 /// entry point, the e2e scenario probes) dispatches only. The catalog tells a
 /// caller what it may `create_agent` from, so a test fixture must not appear in
 /// it.
@@ -542,8 +542,8 @@ impl BundleRegistry {
             .insert(handler_module.to_string(), Arc::new(bundle));
     }
 
-    /// Register a bundle that DISPATCHES but is not installable — python's
-    /// `register_unlisted`: a module without a `fantastic.bundles` entry point
+    /// Register a bundle that DISPATCHES but is not installable:
+    /// a module without a `fantastic.bundles` entry point
     /// (the e2e scenario probes). It never appears in the `bundles` catalog.
     pub fn register_unlisted<B: Bundle + 'static>(&mut self, handler_module: &str, bundle: B) {
         self.unlisted.insert(handler_module.to_string());
@@ -816,7 +816,7 @@ impl BundleRegistry {
             .any(|(hm, b)| hm == name || hm.split('.').next() == Some(name) || b.name() == name)
     }
 
-    /// The INSTALLED (handler_module, bundle) pairs — python's entry-point
+    /// The INSTALLED (handler_module, bundle) pairs, from the entry-point
     /// scan. The `reflect bundles=all|ids` catalog; unlisted bundles are
     /// skipped.
     pub fn catalog(&self) -> impl Iterator<Item = (&str, &Arc<dyn Bundle>)> {

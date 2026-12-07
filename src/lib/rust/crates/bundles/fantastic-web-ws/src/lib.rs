@@ -9,7 +9,7 @@
 //! - `get_routes` — declares `{routes:[{kind:"websocket", path:"/{host_id}/ws"}]}`
 //!   (the catch-all), or the record's `route` literal when set
 //! - `inbound_call` / `inbound_emit` / `inbound_watch` / `inbound_state_subscribe`
-//!   — the INBOUND half (`fantastic_io_bridge::inbound`): the socket loop hands
+//!   — the INBOUND half (`fantastic_io_bridge::leg`): the socket loop hands
 //!   each admitted frame to this leg, which acts AS ITSELF, gated as the leg
 //!
 //! Every socket runs as this leg, whatever page it serves: a canvas page, or any
@@ -19,7 +19,6 @@
 
 #![deny(missing_docs)]
 
-pub mod inbound;
 pub mod record;
 pub mod verbs;
 
@@ -52,7 +51,7 @@ async fn serve(
     kernel: &Arc<Kernel>,
 ) -> (Reply, Option<Blob>) {
     match call {
-        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id, kernel)), None),
+        verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id)), None),
         verbs::Call::GetRoutes(_) => (
             Some(json!({
                 "routes": [{
@@ -62,15 +61,15 @@ async fn serve(
             })),
             None,
         ),
-        verbs::Call::InboundCall(a) => match inbound::call(a, body, kernel).await {
+        verbs::Call::InboundCall(a) => match fantastic_io_bridge::leg::call(a, body, kernel).await {
             Some((v, b)) => (Some(v), b),
             // deferred: the onward settle settles the leg's call
             None => (Some(Value::Null), None),
         },
-        verbs::Call::InboundEmit(a) => (Some(inbound::emit(a, body, kernel).await), None),
-        verbs::Call::InboundWatch(a) => (Some(inbound::watch(a, kernel).await), None),
+        verbs::Call::InboundEmit(a) => (Some(fantastic_io_bridge::leg::emit(a, body, kernel).await), None),
+        verbs::Call::InboundWatch(a) => (Some(fantastic_io_bridge::leg::watch(a, kernel).await), None),
         verbs::Call::InboundStateSubscribe(a) => {
-            (Some(inbound::state_subscribe(a, agent_id, kernel)), None)
+            (Some(fantastic_io_bridge::leg::state_subscribe(a, agent_id, kernel)), None)
         }
     }
 }
@@ -89,10 +88,6 @@ impl Handler for WebWsBundle {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -138,23 +133,10 @@ fn mount_path(agent_id: &AgentId, kernel: &Kernel) -> String {
 
 /// `reflect` — identity, what the leg is for and its auth posture; the path it
 /// mounts is `get_routes`' alone.
-fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
+fn reflect_reply(agent_id: &AgentId) -> Value {
     let mut out = Map::new();
     out.insert("id".into(), json!(agent_id.as_str()));
     out.insert("sentence".into(), json!(MAN));
-    // The leg is a CHANNEL — surface its auth posture so discovery-through-denial
-    // has something to discover (the door + the pointer to how to open it).
-    let meta = kernel.resolve_target(agent_id.as_str())
-        .map(|a| a.record().meta.clone())
-        .unwrap_or_default();
-    if let Some(posture) = fantastic_io_bridge::authorizer::Rules::of(&meta)
-        .unwrap_or_default()
-        .describe()
-        .as_object() {
-        for (k, v) in posture {
-            out.insert(k.clone(), v.clone());
-        }
-    }
     Value::Object(out)
 }
 

@@ -1,14 +1,15 @@
 //! Call security — the grant model (v9, #754).
 //!
 //! - **One field.** An agent's grants are one record field, `can`: lines, each a
-//!   target (a literal local agent id, or `$parent`) and the one level held there
-//!   — `call: [verbs]`, `update: [fields]` (which includes calling every verb) or
+//!   target (a literal local agent id, or `$parent`) and a level held there
+//!   (one per target, or `call` and `create` together) — `call: [verbs]`, `update: [fields]` (which includes calling every verb) or
 //!   `create: {who, what}` (creating agents of `what`'s bundles with ids matching
 //!   `who` under the target, and updating, calling and deleting the agents
 //!   strictly under it that it selects). `*` means everything in any slot; a
 //!   target is never a wildcard. Nothing is inherited and nothing is stamped.
-//! - **Position.** An agent calls its own tree, itself included, with no line.
-//!   Anything outside it needs a line, the parent included. Nothing changes or
+//! - **Position.** An agent calls its own tree, itself included, creates under
+//!   it, and updates and deletes the agents below it, with no line. Anything
+//!   outside it needs a line, the parent included. Nothing changes or
 //!   deletes its own record or an ancestor's; `id`, `parent` and
 //!   `handler_module` are not fields.
 //! - **The caller's lines and the cap.** The kernel checks every call against

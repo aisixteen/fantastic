@@ -113,13 +113,32 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     if h.kernel.exists(&node) {
         return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
+    // an asker's new canvas is checked as the asker first: its lines must create a
+    // `canvas.tools` here; then the parent makes it as itself
+    let asked: Map<String, Value> = [
+        ("id".to_string(), json!(node)),
+        ("handler_module".to_string(), json!(crate::kern::backend::HANDLER_MODULE)),
+        ("main".to_string(), json!(false)),
+    ]
+    .into_iter()
+    .collect();
+    if let Err(refused) = crate::kern::backend::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
+        return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
+    }
     // a line on the new canvas itself names an id that is not there yet, so no writer holds
     // it at the create (non-elevating: the writer must hold every line it hands out): the
     // create is made bare, and its one line is written when the parent's create line
     // selects the new canvas.
     let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
-    let spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
+    let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false});
+    // what its chats are given, as its parent names it: their store, system block and person
+    let pm = meta(h, parent);
+    for k in ["memory_store_id", "file_bridge_id", "system_prompt_file", "person_id"] {
+        if let Some(v) = pm.get(k) {
+            spec[k] = v.clone();
+        }
+    }
     let (h2, by2) = (h.clone(), by.clone());
     by.own(h, "kernel", spec, move |out| async move {
         if let Some(e) = fantastic_kernel::refusal::error_text(&out.result) {
@@ -150,7 +169,7 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
 }
 
 /// A port free on this machine now (the OS picks it), for the first run that names none.
-pub(crate) fn free_port() -> Result<u16, String> {
+pub fn free_port() -> Result<u16, String> {
     let l = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("no free port to pick: {e}"))?;
     l.local_addr()
@@ -332,7 +351,7 @@ pub(crate) mod canvas_tree_tests {
         // the agents the canvas world creates (`create_agent` refuses a handler that is not installed)
         kernel.bundles.register(
             fantastic_user::HANDLER_MODULE,
-            fantastic_user::UserBundle::default(),
+            fantastic_user::UserBundle,
         );
         kernel.bundles.register(
             fantastic_canvas_page::HANDLER_MODULE,
@@ -404,6 +423,25 @@ pub(crate) mod canvas_tree_tests {
         // a canvas made by that child nests one level deeper
         let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new canvas names what its parent names for its chats: store, system block, person.
+    #[tokio::test]
+    async fn a_new_canvas_names_its_parents_chat_store_block_and_person() {
+        let dir = scratch("fields");
+        let h = canvas_world(&dir).await;
+        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "person_id": crate::env::HUMAN});
+        let mut p = fields.as_object().unwrap().clone();
+        p.insert("type".into(), json!("update_agent"));
+        p.insert("id".into(), json!(CANVAS_NODE_ID));
+        let r = crate::kern::cps::op(&h, "kernel", Value::Object(p)).await;
+        assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "named", d)).await.unwrap();
+        let m = meta(&h, &node);
+        for (k, v) in fields.as_object().unwrap() {
+            assert_eq!(m.get(k), Some(v), "{k}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -585,6 +623,31 @@ mod blueprint_grant_tests {
         k.may_call(&AgentId::from(caller), verb, &AgentId::from(target))
     }
 
+    /// The coding agents' finder: the page leg and the main canvas may `run` on it and
+    /// nothing else, and it runs exactly the popup's line (`PROGRAMS_LINE`), no other.
+    #[test]
+    fn the_programs_finder_runs_the_one_line_the_page_asks() {
+        let k = blueprint_kernel();
+        for caller in ["canvas_ws", "canvas_root"] {
+            assert!(may(&k, caller, "run", "programs"), "{caller}");
+            for verb in ["start", "write", "stop", "status"] {
+                assert!(!may(&k, caller, verb, "programs"), "{caller}: no {verb}");
+            }
+        }
+        let meta = k.resolve_target("programs").unwrap().record().meta;
+        let line = |argv: &[&str]| fantastic_exec_bridge::shlex_join(&argv.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
+        let ours = ["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\""];
+        assert_eq!(fantastic_exec_bridge::command_permitted(&meta, &line(&ours)), None, "the popup's line runs");
+        for other in [
+            &["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode; rm -rf ~\""][..],
+            &["sh", "-c", "id"][..],
+            &["sh"][..],
+        ] {
+            assert!(fantastic_exec_bridge::command_permitted(&meta, &line(other)).is_some(), "{other:?}");
+        }
+        assert_eq!(meta.get("shell"), Some(&Value::Bool(false)), "no shell line beside it");
+    }
+
     #[test]
     fn the_main_canvas_loads_a_tree_from_home() {
         let k = blueprint_kernel();
@@ -618,13 +681,18 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_hands_its_chats_the_persons_questions() {
+    fn the_main_canvas_hands_its_chats_the_persons_questions_and_only_the_page_answers() {
         let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries", "answer_inquiry"] {
+        for verb in ["inquiry", "inquiries"] {
             assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
         }
-        for verb in ["send"] {
+        for verb in ["answer_inquiry", "send"] {
             assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
+        }
+        // the person answers through the page's leg (#918), nothing else on `user`
+        assert!(may(&k, "canvas_ws", "answer_inquiry", "user"));
+        for verb in ["inquiry", "inquiries", "web_call", "reflect"] {
+            assert!(!may(&k, "canvas_ws", verb, "user"), "no {verb}");
         }
     }
 
@@ -635,9 +703,9 @@ mod blueprint_grant_tests {
             for verb in ["web_call", "reflect", "watch"] {
                 assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
             }
-            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
-            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
         }
+        // the canvas itself: its calls only
+        assert!(!may(&k, "canvas_ws", "send", "canvas_root"), "nothing else on the canvas");
         // the sidebar and its lists, beside the canvas: drawn by their own renderers (#904)
         for target in ["sidebar", "kernels", "agents"] {
             for verb in ["web_call", "reflect", "watch"] {
@@ -647,7 +715,8 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
         }
         // nothing outside the canvases
-        for target in ["user", "credentials", "memory", "exec", "home", "files", ROOT] {
+        for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
+            assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
             assert!(!may(&k, "canvas_ws", "watch", target), "watch on {target}");

@@ -40,9 +40,6 @@ impl fantastic_kernel::Handler for Webby {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         webby_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        webby_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -131,7 +128,7 @@ async fn stage(tmp: &TempDir, port: u16) -> Arc<Kernel> {
                                   "port": port, "can": page_line()})).await;
     assert_eq!(w["id"], json!(web), "{w}");
     let l = make(&kernel, json!({"parent_id": web, "handler_module": "web_ws.tools", "id": leg,
-                                  "ingress_rule": "allow_all_ingress", "can": leg_lines()})).await;
+                                  "can": leg_lines()})).await;
     assert_eq!(l["id"], json!(leg), "{l}");
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(web.as_str()), json!({"type": "boot"}))])
         .await

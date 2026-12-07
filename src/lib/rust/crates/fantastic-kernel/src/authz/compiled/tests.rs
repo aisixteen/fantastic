@@ -296,7 +296,7 @@ fn put_remote(k: &Kernel, id: &str) {
 }
 
 fn set_can(k: &Kernel, id: &str, can: Value) {
-    k.edit_can(&aid(id), None, |c, _| {
+    k.edit_can(&aid(id), |c, _| {
         *c = can.as_object().cloned().unwrap_or_default();
         Ok(true)
     })

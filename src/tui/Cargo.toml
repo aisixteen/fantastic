@@ -62,6 +62,10 @@ fantastic-bridge = { path = "../lib/rust/crates/bundles/fantastic-bridge" }
 # kernel's public API only. Compile-time linked; `src/lib` is not edited.
 fantastic-web-mcp = { path = "bundles/fantastic-web-mcp" }
 fantastic-user = { path = "bundles/fantastic-user" }
+# THE SIDEBAR'S THREE AGENTS (#871): the column and its two lists, bundles of their own.
+fantastic-agents = { path = "bundles/fantastic-agents" }
+fantastic-kernels = { path = "bundles/fantastic-kernels" }
+fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
 fantastic-sqlite-store = { path = "../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-ram-store = { path = "../lib/rust/crates/bundles/fantastic-ram-store" }
 # `scheduler.tools` (#507): interval calls an agent can schedule; registered like the stores.
@@ -87,6 +91,7 @@ fantastic-py-agent = { path = "../lib/rust/crates/bundles/fantastic-py-agent" }
 # one remote MCP server as an agent: its tools are its verbs (the canvas's "MCP server")
 fantastic-mcp-client = { path = "../lib/rust/crates/bundles/fantastic-mcp-client" }
 fantastic-ai-core = { path = "../lib/rust/crates/bundles/fantastic-ai-core" }
+fantastic-ai = { path = "../lib/rust/crates/fantastic-ai" }
 fantastic-vllm-backend = { path = "../lib/rust/crates/bundles/fantastic-vllm-backend", optional = true }
 fantastic-ollama-backend = { path = "../lib/rust/crates/bundles/fantastic-ollama-backend", optional = true }
 fantastic-openai-backend = { path = "../lib/rust/crates/bundles/fantastic-openai-backend", optional = true }
@@ -111,6 +116,8 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Globalization",
+  "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_System_Console",
 ] }
 

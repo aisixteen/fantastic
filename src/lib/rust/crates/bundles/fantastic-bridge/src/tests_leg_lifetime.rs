@@ -1,10 +1,5 @@
-//! A bridge leg across its LIFETIME: a live record change, a sender restart — the
-//! twin of python `ws_bridge/tests/test_leg_lifetime.py`.
+//! A bridge leg across its LIFETIME: a sender restart.
 //!
-//!   - The leg reads its rules off the record per frame — never resolved once at
-//!     boot and cached — so an operator's `update_agent
-//!     ingress_rule=deny_ingress` on a LIVE leg changes what the gate does the
-//!     moment it is written, in both directions.
 //!   - A forward's frame id names the execution on the receiver, so every boot
 //!     mints a nonce into the ids: a restarted sender's first forward must never
 //!     reuse an id the long-lived receiver already settled (it would be JOINED to
@@ -12,157 +7,6 @@
 
 use super::*;
 use std::sync::atomic::AtomicBool;
-
-/// One leg on a kernel (guid `local-g`), its raw peer end in hand; `notes` (a
-/// child of the leg) accepts its parent — the leg, which serves every inbound
-/// call AS ITSELF.
-async fn leg(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, String, Arc<dyn BridgeTransport>) {
-    let kernel = mk_kernel_guid(tmp, "local-g").await;
-    let bid = id_for(tag, tmp);
-    create_bridge(&kernel, &bid, "stand_in", "memory").await;
-    let notes = ask(
-        &kernel,
-        "kernel_state",
-        json!({"type": "create_agent", "parent_id": bid, "handler_module": "file_bridge.tools",
-               "id": format!("notes_{bid}"), "root": tmp.path().to_string_lossy()}),
-    )
-    .await;
-    assert!(notes.get("error").is_none(), "{notes}");
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let booted = ask(&kernel, &bid, json!({"type": "boot"})).await;
-    assert_eq!(booted["booted"], true, "{booted}");
-    // the leg's first frame names its kernel to the far side
-    let hello = peer.recv_frame().await.expect("hello").into_value();
-    assert_eq!(
-        hello,
-        json!({"type": "hello", "guid": "local-g", "leg": bid})
-    );
-    (kernel, bid, peer)
-}
-
-async fn inbound(peer: &Arc<dyn BridgeTransport>, bid: &str, n: u32) -> Value {
-    peer.send_frame(json!({"type": "call", "id": format!("peer-call-{n}"),
-                           "target": format!("notes_{bid}"), "payload": {"type": "reflect"}}))
-        .await
-        .unwrap();
-    let reply = tokio::time::timeout(std::time::Duration::from_secs(30), super::answer(&**peer))
-        .await
-        .expect("a reply")
-        .expect("a frame")
-        .into_value();
-    reply["data"].clone()
-}
-
-async fn op(kernel: &Arc<Kernel>, payload: Value) -> Value {
-    ask(kernel, "kernel_state", payload).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resealing_a_live_leg_refuses_the_next_inbound_call() {
-    let tmp = TempDir::new().unwrap();
-    let (k, bid, peer) = leg(&tmp, "brg_reseal").await;
-    assert_eq!(inbound(&peer, &bid, 1).await["id"], format!("notes_{bid}"));
-    let sealed = op(
-        &k,
-        json!({"type": "update_agent", "id": bid, "ingress_rule": "deny_ingress"}),
-    )
-    .await;
-    assert_eq!(sealed["updated"], true, "{sealed}");
-    let shown = ask(&k, &bid, json!({"type": "reflect"})).await;
-    assert_eq!(shown["ingress_rule"], "deny_ingress", "{shown}");
-    let out = inbound(&peer, &bid, 2).await;
-    assert_eq!(out["reason"], "unauthorized", "{out}");
-    assert!(
-        out.get("id").is_none(),
-        "a sealed leg dispatches nothing: {out}"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn opening_a_live_sealed_leg_admits_the_next_inbound_call() {
-    let tmp = TempDir::new().unwrap();
-    let (k, bid, peer) = leg(&tmp, "brg_reopen").await;
-    op(
-        &k,
-        json!({"type": "update_agent", "id": bid, "ingress_rule": "deny_ingress"}),
-    )
-    .await;
-    assert_eq!(inbound(&peer, &bid, 1).await["reason"], "unauthorized");
-    let opened = op(
-        &k,
-        json!({"type": "update_agent", "id": bid, "ingress_rule": "allow_all_ingress"}),
-    )
-    .await;
-    assert_eq!(opened["updated"], true, "{opened}");
-    assert_eq!(inbound(&peer, &bid, 2).await["id"], format!("notes_{bid}"));
-}
-
-/// Run one forward and hand back the frame that went on the wire.
-async fn forward_frame(k: &Arc<Kernel>, bid: &str, peer: &Arc<dyn BridgeTransport>) -> Value {
-    let kk = Arc::clone(k);
-    let id = bid.to_string();
-    let task = tokio::spawn(async move {
-        ask(
-            &kk,
-            &id,
-            json!({"type": "forward", "target": "x", "payload": {"type": "reflect"}}),
-        )
-        .await
-    });
-    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), peer.recv_frame())
-        .await
-        .expect("a frame")
-        .expect("a frame")
-        .into_value();
-    peer.send_frame(json!({"type": "reply", "id": frame["id"], "data": {"ok": true}}))
-        .await
-        .unwrap();
-    assert_eq!(task.await.unwrap(), json!({"ok": true}));
-    frame
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_live_egress_change_stamps_the_next_frame() {
-    let env = "FANTASTIC_GROUP_TOKEN_LEG_LIVE";
-    std::env::set_var(env, "grp-1");
-    let tmp = TempDir::new().unwrap();
-    let (k, bid, peer) = leg(&tmp, "brg_egress").await;
-    assert!(forward_frame(&k, &bid, &peer)
-        .await
-        .get("auth_token")
-        .is_none());
-    op(
-        &k,
-        json!({"type": "update_agent", "id": bid,
-               "egress_rule": "password_egress", "token_env": env}),
-    )
-    .await;
-    assert_eq!(forward_frame(&k, &bid, &peer).await["auth_token"], "grp-1");
-    op(
-        &k,
-        json!({"type": "update_agent", "id": bid, "egress_rule": "silent_egress"}),
-    )
-    .await;
-    assert!(forward_frame(&k, &bid, &peer)
-        .await
-        .get("auth_token")
-        .is_none());
-}
-
-/// An egress rule no list spells is refused at the write: the record keeps the
-/// rule it had, so no forward ever meets an unknown one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unknown_egress_rule_is_refused_at_the_write() {
-    let tmp = TempDir::new().unwrap();
-    let (k, bid, _peer) = leg(&tmp, "brg_badegress").await;
-    let r = op(
-        &k,
-        json!({"type": "update_agent", "id": bid, "egress_rule": "nope_egress"}),
-    )
-    .await;
-    assert_eq!(r["reason"], "bad_arg", "{r}");
-    assert_eq!(r["arg"], "egress_rule", "{r}");
-}
 
 /// `<bridge id>-<boot nonce>-<n>`: the id keeps bridges apart, the nonce keeps
 /// BOOTS apart — the counter restarts at every boot, and a frame id names the
@@ -260,9 +104,6 @@ impl Handler for PassProbe {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         pass_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        pass_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

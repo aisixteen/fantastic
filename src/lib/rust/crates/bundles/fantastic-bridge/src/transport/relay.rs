@@ -1,6 +1,5 @@
 //! Relay-kernel router transport — `tokio-tungstenite` to `../fantastic_relay`.
 //!
-//! Mirrors `python/bundled_agents/io/relay_connector/_relay.py::RelayTransport`.
 //! The relay is itself a kernel: we dial `ws://<host>/<guid>` (subprotocol
 //! `fantastic.relay.v1`, header `X-Fantastic-Auth: <group password>` checked once
 //! at the WS upgrade) and reach a fixed `partner` GUID. The password is a SECRET
@@ -66,8 +65,7 @@ pub const SUBPROTOCOL: &str = "fantastic.relay.v1";
 
 /// The relay's own directory agent: a directory request is addressed `target` to
 /// it, and a directory event reaches the engine as an `event` frame from `src` it
-/// — so `watch_directory` subscribes the leg to it like any watched agent (python
-/// `_relay.DIRECTORY_SRC`).
+/// — so `watch_directory` subscribes the leg to it like any watched agent.
 pub const DIRECTORY_SRC: &str = "relay";
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -106,7 +104,7 @@ where
     };
     match tokio::time::timeout(SEND_TIMEOUT, s.send(msg)).await {
         Ok(Ok(())) => Ok(()),
-        // python's `str(e)` — the library's text, with no prefix of ours.
+        // The library's text, with no prefix of ours.
         Ok(Err(e)) => Err(SendFail::Failed(e.to_string())),
         Err(_elapsed) => {
             guard.take();
@@ -131,7 +129,7 @@ enum SendFail {
 impl From<SendFail> for TransportError {
     fn from(f: SendFail) -> Self {
         match f {
-            // python `ConnectionClosed("relay_connector: not connected")`.
+            // `ConnectionClosed("relay_connector: not connected")`.
             SendFail::NotConnected => {
                 Self::ConnectionClosed("relay_connector: not connected".into())
             }
@@ -140,8 +138,7 @@ impl From<SendFail> for TransportError {
     }
 }
 
-/// python's `spawn=lambda name, coro: kernel.ctx.spawn_task(rec["id"], name, coro)`
-/// — the heartbeat is the connector's OWN registered work, so it has a `ps` row
+/// The heartbeat is the connector's OWN registered work, so it has a `ps` row
 /// and a `cancel` that reaches it.
 #[derive(Clone)]
 pub struct RelaySpawn {
@@ -178,8 +175,7 @@ pub struct RelayTransport {
     connected: Arc<AtomicBool>,
     /// The supervisor's current step (it pumps the socket, then re-dials as a step).
     supervisor: Running,
-    /// Fired by `close` so the registered heartbeat task ends at once (python
-    /// cancels its `_hb_task`).
+    /// Fired by `close` so the registered heartbeat task ends at once.
     stop_heartbeat: Arc<tokio::sync::Notify>,
     relay_pending: RelayPending,
     relay_next_id: AtomicU64,
@@ -187,11 +183,11 @@ pub struct RelayTransport {
 }
 
 /// What runs with the relay password once it is read: the password, or why not
-/// (`Err` names the store and the ref, python's `CredentialError`).
+/// (`Err` names the store and the ref).
 pub type PasswordNext =
     Box<dyn FnOnce(Result<String, String>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
-/// The relay password, read at dial time — python `PasswordReader`, `() -> str` — as
+/// The relay password, read at dial time, as
 /// a STEP (#795): the reader sends its read and returns; the read's settle runs the
 /// [`PasswordNext`] it was handed.
 pub type PasswordReader =
@@ -203,8 +199,7 @@ type DialNext =
 
 /// One dial: the password read at USE time, every (re)dial — a rotated password
 /// reaches the relay on the next connect, and no copy outlives this call — then the
-/// socket opened (the transport's own I/O); `next` gets it. Python
-/// `_default_dialer`'s `dial`.
+/// socket opened (the transport's own I/O); `next` gets it.
 async fn dial(url: String, password: &PasswordReader, next: DialNext) {
     password(Box::new(move |token| {
         Box::pin(async move {
@@ -223,7 +218,7 @@ async fn dial(url: String, password: &PasswordReader, next: DialNext) {
 pub type ConnectNext =
     Box<dyn FnOnce(Result<Arc<RelayTransport>, TransportError>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
-/// THE network dial — the one place a relay socket opens (python `_open_ws`):
+/// THE network dial — the one place a relay socket opens:
 /// the WS upgrade request (path GUID + subprotocol + auth header).
 async fn open_ws(url: &str, token: &str) -> Result<WsStream, TransportError> {
     let mut req = url
@@ -320,7 +315,7 @@ impl RelayTransport {
                             None
                         }
                     };
-                    // python's `_on_socket_open`: the beat, then the announce — BOTH only
+                    // On socket open: the beat, then the announce — BOTH only
                     // where a socket came up. Each later reconnect repeats the pair (in
                     // `supervise`).
                     if initial.is_some() {
@@ -343,8 +338,8 @@ impl RelayTransport {
     /// and await the correlated `{type:"reply", id, data}`. Bypasses the partner
     /// tunnel. Returns an error object if disconnected / timed out.
     async fn relay_request(&self, mut frame: Value, timeout_s: f64) -> Value {
-        // python: no socket ⇒ `not_connected` BEFORE an id is spent; then
-        // `self._relay_next_id += 1; rid = f"dir_{n}"` — the first id is `dir_1`.
+        // No socket ⇒ `not_connected` BEFORE an id is spent; then the id
+        // counter is bumped and the id is `dir_{n}` — the first id is `dir_1`.
         if self.sink.lock().await.is_none() {
             return json!({"error":"relay_connector: not connected","reason":"not_connected"});
         }
@@ -410,7 +405,7 @@ async fn pump(
 ) {
     while let Some(msg) = source.next().await {
         let frame = match msg {
-            // STRICT: python `decode_frame` → `io_bridge.loads`.
+            // STRICT: `decode_frame` → `io_bridge.loads`.
             Ok(Message::Text(t)) => match fantastic_io_bridge::codec::loads(&t) {
                 Ok(env) => classify_text(env, partner, relay_pending),
                 Err(_) => None,
@@ -432,8 +427,7 @@ async fn pump(
 }
 
 /// Tunnel one bridge frame to `partner`: the relay envelope `{type:"send",
-/// target:<partner>, payload:<frame>}` as a TEXT frame — python
-/// `RelayTransport.send`.
+/// target:<partner>, payload:<frame>}` as a TEXT frame.
 async fn send_to_partner(
     sink: &SharedSink,
     connected: &AtomicBool,
@@ -441,7 +435,7 @@ async fn send_to_partner(
     frame: Value,
 ) -> Result<(), TransportError> {
     let env = json!({"type":"send","target":partner,"payload":frame});
-    // python's `encode_frame` text half.
+    // The text half of `encode_frame`.
     let text = fantastic_io_bridge::codec::encode_frame(&env);
     send_bounded(sink, connected, Message::Text(text))
         .await
@@ -480,7 +474,7 @@ fn classify_text(env: Value, partner: &str, relay_pending: &RelayPending) -> Opt
             }
             None
         }
-        // python skips ANY event whose payload is not a dict, directory included.
+        // ANY event is skipped whose payload is not a dict, directory included.
         RelayEnv::Event { payload, .. } if !payload.as_ref().is_some_and(Value::is_object) => None,
         // Directory event → an `event` from the directory, which the engine
         // re-emits on the connector inbox while `watch_directory` holds it in
@@ -563,8 +557,8 @@ impl Sup {
 /// re-dial after the backoff — the dial's password read is a step, and its socket
 /// starts the next pump. Terminal on explicit close (or one-shot drop) — pushes
 /// ConnectionClosed so `recv_frame` (the engine read loop) ends. `dial_now`: a failed
-/// EAGER dial re-dials AT ONCE (python's `recv()` finds `_ws` None and
-/// `_reconnect_ws` dials before any sleep) — the backoff only follows a failure or a
+/// EAGER dial re-dials AT ONCE (`recv()` finds no socket and
+/// the reconnect dials before any sleep) — the backoff only follows a failure or a
 /// drop.
 fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: bool) {
     let running = sup.running.clone();
@@ -603,7 +597,7 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
                             let (s, source) = stream.split();
                             *sup.sink.lock().await = Some(s);
                             sup.connected.store(true, Ordering::SeqCst);
-                            // python `_on_socket_open` again: re-beat, then re-advertise
+                            // On socket open again: re-beat, then re-advertise
                             // (the relay drops our state on disconnect).
                             sup.beat();
                             send_announce(&sup.sink, &sup.connected, &sup.identity).await;
@@ -641,9 +635,9 @@ async fn send_announce(sink: &SharedSink, connected: &AtomicBool, identity: &Sha
 
 /// Send the relay's no-reply `keepalive` verb every `HEARTBEAT_SECS` while
 /// connected, refreshing the peer's `last_seen` so it stays `green`.
-/// python `_start_heartbeat`: cancel whatever beat is running, then spawn a new
+/// Cancel whatever beat is running, then spawn a new
 /// one — and `heartbeat <= 0` means OFF. Called from the socket-open path ONLY:
-/// python starts it in `_on_socket_open`, so a leg whose dial failed carries no
+/// it starts on socket open, so a leg whose dial failed carries no
 /// heartbeat task and no `relay_heartbeat` row in `ps`.
 fn start_heartbeat(
     spawn: &RelaySpawn,
@@ -656,7 +650,7 @@ fn start_heartbeat(
     if every_secs <= 0.0 {
         return;
     }
-    // python cancels `_hb_task` before replacing it — one beat per transport.
+    // The running beat is cancelled before it is replaced — one beat per transport.
     stop.notify_waiters();
     spawn.spawn(
         "relay_heartbeat",
@@ -677,7 +671,7 @@ async fn heartbeat_loop(
     stop: Arc<tokio::sync::Notify>,
     every_secs: f64,
 ) {
-    // python sends `json.dumps({"type": "keepalive"})` — WITH the space.
+    // The keepalive frame carries a space after the colon.
     let beat = fantastic_io_bridge::codec::encode_frame(&json!({"type": "keepalive"}));
     let period = Duration::from_secs_f64(every_secs);
     loop {
@@ -697,8 +691,7 @@ async fn heartbeat_loop(
 
 /// A binary relay event from our partner → the inner bridge frame: its body one
 /// step down, the envelope's `["payload", …p]` becoming the inner frame's `p`.
-/// A delivery whose `payload` is not an object is skipped (python
-/// `isinstance(payload, dict)`); a body that did not sit inside it is not part of
+/// A delivery whose `payload` is not an object is skipped; a body that did not sit inside it is not part of
 /// the inner frame, which is then a plain envelope.
 fn unwrap_binary(f: BinaryFrame, partner: &str) -> Option<Frame> {
     let BinaryFrame {
@@ -750,13 +743,13 @@ impl BridgeTransport for RelayTransport {
         }
     }
 
-    /// python `RelayTransport.closed` — EXPLICIT close only; a transient drop is
+    /// EXPLICIT close only; a transient drop is
     /// healed by `recv` (reconnect), so the leg stays alive across blips.
     fn closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// python `RelayTransport.is_live`.
+    /// Whether the transport is live.
     fn is_live(&self) -> bool {
         RelayTransport::is_live(self)
     }
@@ -862,10 +855,10 @@ mod tests {
 
 
 
-    /// python starts the beat in `_on_socket_open`, so a leg whose eager dial
+    /// The beat starts on socket open, so a leg whose eager dial
     /// FAILED has no `relay_heartbeat` task at all — and no `ps` row for one.
-    /// Rust spawned it at construction, so an unreachable relay carried a row
-    /// python never shows (caught by the `kernel ps` wire probe).
+    /// An unreachable relay must not carry a row
+    /// (caught by the `kernel ps` wire probe).
     #[tokio::test]
     async fn a_failed_dial_starts_no_heartbeat() {
         let kernel = Arc::new(Kernel::new());
@@ -889,9 +882,8 @@ mod tests {
         assert!(!t.is_live());
     }
 
-    /// python: a failed EAGER dial is retried AT ONCE (`recv()` → `_reconnect_ws`
-    /// dials before any sleep), and the first directory request id is `dir_1`
-    /// (`self._relay_next_id += 1`). The fake relay refuses the first TCP
+    /// A failed EAGER dial is retried AT ONCE (`recv()` reconnects
+    /// before any sleep), and the first directory request id is `dir_1`. The fake relay refuses the first TCP
     /// connection and serves the second; with a 60 s backoff only an immediate
     /// re-dial can come up within the test's window.
     #[tokio::test]
@@ -957,11 +949,11 @@ mod tests {
         server.abort();
     }
 
-    /// python `send()`: no socket raises `ConnectionClosed("relay_connector: not
-    /// connected")`; a failed write raises `ConnectionClosed(str(e))` — the
-    /// library's text with no prefix.
+    /// `send()`: no socket raises `ConnectionClosed("relay_connector: not
+    /// connected")`; a failed write raises `ConnectionClosed` with the
+    /// library's text and no prefix.
     #[tokio::test]
-    async fn send_failure_texts_are_pythons() {
+    async fn send_failure_texts_are_exact() {
         let sink: SharedSinkOf<StalledSink> = Arc::new(Mutex::new(None));
         let connected = AtomicBool::new(false);
         let err = send_bounded(&sink, &connected, Message::Text("x".into()))

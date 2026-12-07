@@ -43,7 +43,7 @@ const AI: &str = "ai";
 const BOSS: &str = "boss";
 const MODEL: &str = "mock-scripted";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
-const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/bundles/fantastic-ai-core/src/constants.rs)
+const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/fantastic-ai/src/constants.rs)
 const REPORT: &str = "[malformed call — nothing ran]";
 const B90: Duration = Duration::from_secs(90);
 
@@ -60,7 +60,7 @@ fn stop_reason() -> String {
     format!("{ATTEMPTS} attempts in a row wrote malformed calls or no call, so the harness stopped the pass.")
 }
 
-/// A value as Python's `str()` shows it.
+/// A value as text: a string as is, null as `None`, anything else as its JSON.
 fn pys(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),

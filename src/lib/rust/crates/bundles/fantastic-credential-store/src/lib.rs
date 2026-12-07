@@ -1,8 +1,6 @@
 //! credential_store — secrets an agent USES but never keeps.
 //!
-//! A rule-for-rule port of python's
-//! `bundled_agents/security/credential_store/src/credential_store/tools.py`,
-//! which is canonical — the verbs, the refusals and their texts, the record and
+//! The verbs, the refusals and their texts, the record and
 //! the on-disk file.
 //!
 //! A credential is addressed by a REF (`openai/main`) and is bound to its HOST: a
@@ -24,8 +22,8 @@
 //!     ([`fs::read_private`]: `O_NOFOLLOW`, then `fstat` of that descriptor), so no
 //!     swap can land between the check and the read. The document is
 //!     `{refs: {ref: {host, fields: {field: value}}}}`, keys
-//!     sorted, block style, written through the kernel's own YAML writer so python
-//!     reads it and it reads python's.
+//!     sorted, block style, written through the kernel's own YAML writer so other
+//!     readers read it and it reads theirs.
 //!   * `keychain`: the OS keychain ([`keychain::OsKeychain`]), one item per ref,
 //!     under the namespace `keychain_namespace` (default `fantastic` — macOS calls
 //!     it the item's "service"), account `<store id>/<ref>`, `{host, fields}` as a
@@ -46,8 +44,9 @@
 //! the operator's and only `update_agent` writes or removes it:
 //! `set` stores the value of a DECLARED ref, never creates one and
 //! takes no `host` (an undeclared ref answers "no such ref", to the operator too;
-//! a `host` on the call is refused); `forget` drops the value and keeps the
-//! declaration. Any caller the kernel's call gate admits may `set`, `get` and
+//! a `host` on the call is refused); `get` REQUIRES the `host` the value is sent
+//! to and reads nothing for a host the ref is not bound to; `forget` drops the
+//! value and keeps the declaration. Any caller the kernel's call gate admits may `set`, `get` and
 //! `forget` a declared ref — there are no per-ref access lists. `fields` on a ref
 //! are the stored value's NAMES: `set` writes them, `forget` drops them.
 //!
@@ -64,8 +63,8 @@
 //!
 //! WHO MAY CALL is the kernel's call gate alone.
 //!
-//! A python RAISE is a bundle error rendered `"<Class>: <message>"`, which the
-//! kernel settles `failed` with `raised: true` — exactly the record python's
+//! A RAISE is a bundle error rendered `"<Class>: <message>"`, which the
+//! kernel settles `failed` with `raised: true` — exactly the record a
 //! dispatch makes of an exception.
 
 #![deny(missing_docs)]
@@ -91,7 +90,7 @@ use serde_json::{json, Map, Value};
 
 use crate::keychain::{Keychain, OsKeychain};
 
-/// The `handler_module` this bundle answers to — python's package path.
+/// The `handler_module` this bundle answers to — the package path.
 pub const HANDLER_MODULE: &str = "credential_store.tools";
 
 const NAME: &str = "credential_store";
@@ -101,14 +100,14 @@ const KEYCHAIN_NAMESPACE: &str = "fantastic";
 /// What the bundle is for — its one short man text.
 const MAN: &str = "A store of secrets by ref, each bound to its host (or hosts): a value is stored under a declared ref, read back only for the host it is bound to, and never shown by reflect or list.";
 
-// ─── python raises ─────────────────────────────────────────────────
+// ─── raises ─────────────────────────────────────────────────
 
-/// A python exception out of a verb: `"<Class>: <message>"`.
+/// An exception out of a verb: `"<Class>: <message>"`.
 fn raise(class: &str, msg: impl std::fmt::Display) -> BundleError {
     format!("{class}: {msg}").into()
 }
 
-/// A failure out of the `fs` surface, as the exception python's `fs` raises: an
+/// A failure out of the `fs` surface, as the exception the `fs` surface raises: an
 /// `OSError` leads with `[Errno N]` (its class follows from the errno), a utf-8
 /// decode is `UnicodeDecodeError`, a clamp refusal is the `ValueError`.
 fn raise_fs(msg: String) -> BundleError {
@@ -136,7 +135,7 @@ fn refs_of(rec: &Map<String, Value>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// One ref's grant entry as a map (python indexes it with `.get`).
+/// One ref's grant entry as a map.
 fn entry_map(entry: &Value) -> Map<String, Value> {
     entry.as_object().cloned().unwrap_or_default()
 }
@@ -147,7 +146,7 @@ fn no_such_ref(r: &str) -> Value {
     out
 }
 
-/// The `netloc` python's `urllib.parse.urlsplit` finds in `url`: the scheme is
+/// The `netloc` of `url`: the scheme is
 /// taken only when it is a valid one (an ASCII letter, then letters, digits,
 /// `+-.`), and the netloc is what follows `//` up to the first `/?#`.
 fn netloc(url: &str) -> String {
@@ -180,7 +179,7 @@ fn netloc(url: &str) -> String {
 }
 
 /// A host as stored and compared: the `host[:port]` of a URL or of a bare host,
-/// lowercased. Python `_host`.
+/// lowercased.
 fn host(h: Option<&Value>) -> Option<String> {
     let s = py_strip(h?.as_str()?);
     if s.is_empty() {
@@ -237,8 +236,8 @@ fn backend_kind(rec: &Map<String, Value>) -> Result<record::BackendKind, BundleE
 
 // ─── where the values live ───────────────────────────────────────
 
-/// The `file` backend's path when the record names none — python
-/// `default_file`: `<home>/user/credentials/<store id>.yaml`.
+/// The `file` backend's path when the record names none —
+/// `<home>/user/credentials/<store id>.yaml`.
 ///
 /// # Errors
 /// A relative `FANTASTIC_HOME` with no readable current dir.
@@ -248,17 +247,17 @@ pub fn default_file(store_id: &str) -> Result<String, BundleError> {
     Ok(format!("{home}/{CREDENTIALS_DIR}/{store_id}.yaml"))
 }
 
-/// python `Path.expanduser`: a leading `~` or `~user` expanded by the OS's
+/// A leading `~` or `~user` expanded by the OS's
 /// `os.path.expanduser` ([`sys::expanduser`]).
 fn expanduser(p: &str) -> Result<String, BundleError> {
     if !p.starts_with('~') {
         return Ok(p.to_string());
     }
-    // pathlib raises when nothing expanded the `~`.
+    // A failure is raised when nothing expanded the `~`.
     sys::expanduser(p).ok_or_else(|| raise("RuntimeError", "Could not determine home directory."))
 }
 
-/// python `sort_keys=True`: every mapping's keys in order, all the way down.
+/// Every mapping's keys in order, all the way down.
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
@@ -277,7 +276,7 @@ fn sorted(v: &Value) -> Value {
 
 /// THE host-mismatch refusal: the ref is bound to `bound`, not `other`. One shape
 /// for a `get {ref, host}` naming another host and a value stored for another
-/// host — or for none. Python `_host_mismatch`.
+/// host — or for none.
 fn host_mismatch(r: &str, bound: &Value, other: Option<&str>) -> Value {
     let mut out = refusal(
         BAD_ARG,
@@ -293,7 +292,7 @@ fn host_mismatch(r: &str, bound: &Value, other: Option<&str>) -> Value {
 }
 
 /// The refusal for a stored value whose host is not the declared one — or that
-/// carries none — or `None`. Python `_host_at_rest`.
+/// carries none — or `None`.
 fn host_at_rest(r: &str, stored: Option<&Value>, declared: Option<Vec<String>>) -> Option<Value> {
     let at_rest = hosts(stored);
     if let (Some(a), Some(d)) = (&at_rest, &declared) {
@@ -385,7 +384,7 @@ impl FileBackend {
 
     fn drop_ref(&self, r: &str) -> Result<(), BundleError> {
         let mut refs = self.load()?;
-        // python `refs.pop(ref, None) is not None` — a stored null is "absent"
+        // A stored null is "absent"
         if refs.shift_remove(r).is_some_and(|v| !v.is_null()) {
             self.save(refs)?;
         }
@@ -402,7 +401,7 @@ struct KeychainBackend {
     prefix: String,
 }
 
-/// A keychain failure, raised as python's `keyring` errors are.
+/// A keychain failure, raised as `keyring` errors are.
 fn raise_keychain(e: String) -> BundleError {
     if e.starts_with("credential_store: the keychain backend has no OS keychain") {
         raise("RuntimeError", e)
@@ -499,7 +498,7 @@ fn env_get(rec: &Map<String, Value>, r: &str) -> Result<Option<Map<String, Value
     Ok(Some(out))
 }
 
-/// The record's backend, built for one call — python `_backend(agent)`.
+/// The record's backend, built for one call.
 enum Backend {
     File(FileBackend),
     Keychain(KeychainBackend),
@@ -516,7 +515,7 @@ impl Backend {
     }
 
     /// Store `fields` WITH `host`: the value at rest is
-    /// `{host, fields}` — python's `put(ref, host, fields)`.
+    /// `{host, fields}`.
     fn put(
         &self,
         r: &str,
@@ -527,7 +526,7 @@ impl Backend {
         match self {
             Self::File(b) => b.put(r, at_rest),
             Self::Keychain(b) => b.put(r, at_rest),
-            // python's `_Env` has no `put`; `set` refuses the env backend first.
+            // The env backend has no `put`; `set` refuses the env backend first.
             Self::Env(_) => Err(raise(
                 "AttributeError",
                 "'_Env' object has no attribute 'put'",
@@ -555,8 +554,7 @@ impl Backend {
 pub struct CredentialStoreBundle {
     keychain: Arc<dyn Keychain>,
     /// ONE WRITE AT A TIME. `set`/`forget` read the backend and the record,
-    /// change them and write both back; python runs that with no await in
-    /// between, so it is atomic on its event loop. Dispatches here run on many
+    /// change them and write both back. Dispatches here run on many
     /// threads, so the same read-modify-write is serialized explicitly — two
     /// rotations must not lose one another's ref. The record write is a call
     /// (#795), so each `set`/`forget` is a JOB of a serial queue: the next starts when
@@ -714,7 +712,7 @@ impl CredentialStoreBundle {
         if matches!(backend, record::BackendKind::File) {
             let file = match rec.get("file").filter(|v| !v.is_null()) {
                 Some(v) => v.clone(),
-                // python's `default_file`, which raises where this cannot be read
+                // the default file, which raises where this cannot be read
                 None => json!(default_file(&id.0).unwrap_or_else(|e| e.to_string())),
             };
             out.insert("file".into(), file);
@@ -777,16 +775,16 @@ impl CredentialStoreBundle {
         let Some(entry) = refs.get(r).filter(|v| !v.is_null()).map(entry_map) else {
             return Ok(no_such_ref(r));
         };
-        if let Some(asked) = &args.host {
-            let want = host(Some(&json!(asked)));
-            let declared = hosts(entry.get("host"));
-            if !want.as_ref().is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w))) {
-                return Ok(host_mismatch(
-                    r,
-                    entry.get("host").unwrap_or(&Value::Null),
-                    want.as_deref(),
-                ));
-            }
+        // THE HOST IS REQUIRED (#918): a read names where the value goes, and is
+        // refused unless the ref is bound to it
+        let want = host(Some(&json!(args.host)));
+        let declared = hosts(entry.get("host"));
+        if !want.as_ref().is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w))) {
+            return Ok(host_mismatch(
+                r,
+                entry.get("host").unwrap_or(&Value::Null),
+                want.as_deref(),
+            ));
         }
         let backend = self.backend(id, &rec)?;
         let mut fields = backend.get(r)?;
@@ -908,8 +906,8 @@ pub fn set_marks(payload: &Value) -> Vec<String> {
     }
 }
 
-/// The store's renderer (an ES module, `export function mount(ctx)`): ref names, hosts,
-/// field names and who may use the store — never a value. It re-reads on `stored` /
+/// The store's renderer (an ES module, `export function mount(ctx)`): ref names, hosts
+/// and field names — never a value. It re-reads on `stored` /
 /// `forgotten` (`ctx.agent.on`).
 const RENDERER: &str = include_str!("credentials_renderer.js");
 
@@ -935,7 +933,7 @@ fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> 
 impl Handler for CredentialStoreBundle {
     type Call = verbs::Call;
 
-    /// The CATALOG name — python's entry-point name.
+    /// The CATALOG name — the entry-point name.
     fn name(&self) -> &str {
         NAME
     }
@@ -948,15 +946,11 @@ impl Handler for CredentialStoreBundle {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
 
-    /// The refs and grants drawn, never a value (`credentials_renderer.js`).
+    /// The refs drawn, never a value (`credentials_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
     }

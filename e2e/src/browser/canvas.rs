@@ -208,12 +208,6 @@ pub async fn canvas_state(port: u16, canvas: &str) -> crate::Result<Value> {
     web_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
 }
 
-/// ONE operator call on the project's running kernel (`fantastic send`'s channel): the
-/// settled result, or `{error}`.
-pub async fn operator(cwd: &Path, target: &str, payload: Value) -> Value {
-    crate::mcp::session::result_of(&cwd.join(".fantastic"), target, payload, 30.0).await
-}
-
 // ── disk ──────────────────────────────────────────────────────────────────────
 /// A YAML file as a JSON value (`{}` for an empty file).
 ///
@@ -818,19 +812,6 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
 pub fn window(w: &Value) -> crate::Result<(u32, u32)> {
     let side = |k: &str| w[k].as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(|| format!("the scenario's window names no {k}"));
     Ok((side("width")?, side("height")?))
-}
-
-/// Chrome for the scenario's window, attached to its page.
-///
-/// # Errors
-/// No Chrome, or it never attached.
-pub async fn launch_attached(tmp: &Path, window: (u32, u32), name: &str) -> crate::Result<(Chrome, Page)> {
-    let exe = chrome_path()?;
-    let port = free_port()?;
-    let argv = launch_argv(&exe, false, window.0, window.1, port, &tmp.join(name), &[]);
-    let mut br = Chrome::launch(argv, &tmp.join(format!("{name}.log")), port)?;
-    let page = attach(&mut br, Duration::from_secs(30)).await?;
-    Ok((br, page))
 }
 
 /// Run the scenario's runs; whether every one was green.

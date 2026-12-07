@@ -70,7 +70,7 @@ pub struct Required {
     pub master_input_chars_max: usize,
 }
 
-/// Everything [`play`] takes: the knobs of the Python probe, so a scripted run shortens
+/// Everything [`play`] takes: the knobs of the probe, so a scripted run shortens
 /// each wait.
 #[derive(Debug, Clone)]
 pub struct Opts {
@@ -274,8 +274,8 @@ fn count(v: &Value) -> i64 {
     v.as_i64().unwrap_or(0)
 }
 
-/// The run with the optional knobs read from the environment, as the Python probe's
-/// module-level defaults did (`QUEUE_SIZE`, `CTX`, `UNATTENDED`, `SAMPLE_EVERY`, the
+/// The run with the optional knobs read from the environment, as the probe's
+/// defaults do (`QUEUE_SIZE`, `CTX`, `UNATTENDED`, `SAMPLE_EVERY`, the
 /// limits, `E2E_RUN_DIR`).
 ///
 /// # Errors

@@ -1,5 +1,4 @@
-//! The WebSocket frame loop — the rust port of python's
-//! `PB/io/web_ws/src/web_ws/_proxy.py::run`.
+//! The WebSocket frame loop.
 //!
 //! ```text
 //! C→S {type:"call",  target, payload, id, secret?}
@@ -57,29 +56,20 @@
 //! is special.
 //!
 //! Every server→client TEXT frame leaves through
-//! [`fantastic_io_bridge::codec::encode_frame`] — python's
-//! `json.dumps(envelope, default=str)`, `, `/`: ` separators and
+//! [`fantastic_io_bridge::codec::encode_frame`] — JSON with `, `/`: ` separators and
 //! `ensure_ascii` — so a `·` or a `↑` in a reply is `·` / `↑` on the
-//! wire exactly as python sends it.
+//! wire.
 //!
-//! **IDENTITY.** Every frame runs as the web_ws LEG (`leg_agent_id`), the
-//! child agent whose record carries the `ingress_rule` this face is gated by —
-//! never as the URL host and never as the operator, or a browser would inherit
-//! the origin root of trust. The two tasks the loop registers still belong to
-//! the HOST (`ws_drain`, `ws_call`), which is what python's
-//! `spawn_task(host_id, …)` does.
-//!
-//! **THE LEG GATE.** Python resolves the leg's ingress rule PER FRAME, so
-//! opening the edge (`update_agent ingress_rule=allow_all_ingress`) takes effect
-//! without a reconnect, and an ABSENT rule is SEALED. A denied `call` is
-//! answered (`{error, reason:'unauthorized', hint?, see?}` inside the reply's
-//! `data`) because discovery-through-denial is the point; every other kind is
-//! dropped silently, the connect-time auto-watch included — a sealed leg that
-//! auto-watched would leak the host's whole event stream to anyone who completed
-//! the handshake.
+//! **IDENTITY.** Every frame runs as the web_ws LEG (`leg_agent_id`): its calls,
+//! emits, watches and state taps are handed to the leg, which sends them AS
+//! ITSELF, so the leg's `can` lines are the one fence — never the URL host and
+//! never the operator, or a browser would inherit the origin root of trust. The
+//! two tasks the loop registers still belong to the HOST (`ws_drain`, `ws_call`),
+//! spawned with `spawn_task(host_id, …)`. The connect-time watch
+//! of the host is the leg's own watch too: a leg that holds nothing on the host
+//! is refused it, as any watch.
 
 use crate::AppState;
-use fantastic_io_bridge::authorizer::{ingress, Action, Decision, Rules};
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_frame};
 use fantastic_io_bridge::ws_deflate::DeflateStream;
 use fantastic_kernel::{AgentId, Kernel};
@@ -95,25 +85,24 @@ use tokio_tungstenite::tungstenite::Message;
 #[path = "ws_peer.rs"]
 mod peer;
 
-/// uvicorn's `ws_ping_interval` (`config.py:191`) — the server pings an idle
+/// The ping interval — the server pings an idle
 /// socket every 20 s.
 pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(20);
-/// uvicorn's `ws_ping_timeout` (`config.py:192`) — no pong inside this window
-/// closes the socket `1011 keepalive ping timeout`
-/// (`websockets/legacy/protocol.py:1213-1252`).
+/// The ping timeout — no pong inside this window
+/// closes the socket `1011 keepalive ping timeout`.
 pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(20);
 /// The close code websockets uses when the keepalive ping goes unanswered.
 pub(crate) const CLOSE_INTERNAL_ERROR: u16 = 1011;
 /// The close reason websockets sends with it.
 pub(crate) const KEEPALIVE_TIMEOUT_REASON: &str = "keepalive ping timeout";
 
-/// The envelope key a reply's body sits under — python's `find_bytes_path` walks
-/// `{type:reply, id, data:{…bytes…}}` and finds the chunk below `data`, at the
+/// The envelope key a reply's body sits under: the walk
+/// of `{type:reply, id, data:{…bytes…}}` finds the chunk below `data`, at the
 /// reply's own slot (`["data", "bytes"]` for a `read_stream`).
 const REPLY_KEY: &str = "data";
 
 /// The envelope key an inbound binary frame's body must sit under for it to
-/// reach the target — at ANY path there, which is where python's `set_path` puts
+/// reach the target — at ANY path there, which is where the decode puts
 /// it before `kernel.send` (`["payload", "data"]` for `paste_image`,
 /// `["payload", "bytes"]` for `write_stream`, `["payload", "a.b"]` for the key
 /// `"a.b"`).
@@ -161,69 +150,10 @@ pub(crate) struct Envelope {
     src: Option<String>,
     id: Option<Value>,
     secret: Option<Value>,
-    auth_token: Option<String>,
     payload: Option<Value>,
 }
 
-impl Envelope {
-    /// The envelope of a watch of `src`, as the connect-time auto-watch judges it.
-    fn watch_of(src: &str) -> Envelope {
-        Envelope {
-            ty: "watch".to_string(),
-            target: None,
-            src: Some(src.to_string()),
-            id: None,
-            secret: None,
-            auth_token: None,
-            payload: None,
-        }
-    }
-}
-
-/// The verb of a call's payload: its `type`.
-#[derive(Deserialize)]
-struct Verbed {
-    #[serde(rename = "type")]
-    verb: Option<String>,
-}
-
-/// python `_gate` — the leg's INGRESS rule, resolved off the LEG's record on
-/// every frame. A missing record, or a record with no rule, is SEALED.
-///
-/// `kind` ∈ call|emit|watch|state_subscribe; for `call` the verb is the
-/// payload's `type`, otherwise the verb IS the kind (python `gate_inbound`).
-/// The credential rides the frame ENVELOPE (`auth_token`), never the payload.
-fn gate_leg(kernel: &Arc<Kernel>, leg: &AgentId, kind: &str, env: &Envelope) -> Decision {
-    let rules = match kernel.resolve_target(leg.as_str()) {
-        Some(a) => Rules::of(&a.record().meta).unwrap_or_default(),
-        None => Rules::default(),
-    };
-    let verb = if kind == "call" {
-        env.payload
-            .as_ref()
-            .and_then(|p| Verbed::deserialize(p).ok())
-            .and_then(|v| v.verb)
-            .unwrap_or_default()
-    } else {
-        kind.to_string()
-    };
-    // python `frame.get("target") or frame.get("src") or ""` — a falsy target
-    // falls through to `src`, which is what a watch frame carries.
-    let addr = env
-        .target
-        .as_deref()
-        .filter(|t| !t.is_empty())
-        .or(env.src.as_deref())
-        .unwrap_or("");
-    ingress::resolve(&rules).authorize(&Action {
-        kind,
-        target: addr,
-        verb: &verb,
-        token: env.auth_token.as_deref(),
-    })
-}
-
-/// python `bad("frame", "frame", "a well-formed call/emit/watch envelope")`
+/// The refusal of a frame that is not a well-formed call/emit/watch envelope,
 /// under a `type: error` head — the ONE answer to every undecodable frame, sent
 /// BEFORE any gate (a sealed leg answers it too) and with the socket KEPT.
 fn frame_error() -> Value {
@@ -252,20 +182,19 @@ struct Inbound {
     answer_body: Option<fantastic_kernel::Blob>,
 }
 
-/// python `decode_inbound` + `isinstance(frame, dict)`: parse a text frame as
-/// JSON or a binary frame as `[4B len | header | body]`, pop `_binary_path` and
+/// Parse a text frame as JSON or a binary frame as `[4B len | header | body]`,
+/// pop `_binary_path` and place the body there.| header | body]`, pop `_binary_path` and
 /// place the body there. `Err` is the ONE malformed-frame answer.
 fn decode_inbound(msg: InboundRaw) -> Result<Inbound, ()> {
     let (envelope, path, bytes) = match msg {
-        // STRICT: python `decode_frame` → `io_bridge.loads`.
+        // STRICT: the codec's `loads`.
         InboundRaw::Text(t) => (
             fantastic_io_bridge::codec::loads(&t).map_err(|_| ())?,
             None,
             Vec::new(),
         ),
-        // python `decode_frame` performs `set_path(head, path, body)` and a bad
-        // path is the frame error; the codec places a `null` in the same slot
-        // (rust cannot store the bytes in the `Value`) and keeps the body beside.
+        // A bad path is the frame error; the codec places a `null` in the body's slot
+        // (the `Value` cannot store bytes) and keeps the body beside.
         InboundRaw::Binary(b) => {
             let f = decode_binary_frame(&b).map_err(|_| ())?;
             (f.head, f.path, f.body)
@@ -275,7 +204,7 @@ fn decode_inbound(msg: InboundRaw) -> Result<Inbound, ()> {
         return Err(());
     }
     // No path ⇒ a plain envelope; a body that came with one is dropped, exactly
-    // as python drops it (nothing names where it would go).
+    // as it is dropped (nothing names where it would go).
     let Some(path) = path else {
         return Ok(Inbound {
             envelope,
@@ -310,7 +239,7 @@ enum InboundRaw {
 
 /// Send one server→client envelope, picking the frame kind from the CARRIER:
 /// an envelope whose `key` value holds a body is a binary frame whose head
-/// keeps `null` at the body's slot, in its python position, and names it in
+/// keeps `null` at the body's slot, in its place, and names it in
 /// `_binary_path` (`[key, …the body's own steps]`).
 async fn send_envelope(
     out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
@@ -326,8 +255,7 @@ async fn send_envelope(
 }
 
 /// `envelope[key]` holding `body` at its slot, as one binary frame: `null` placed
-/// there (in place when the slot exists, appended when not — python's
-/// `set_path`), `_binary_path` naming `[key, …steps]`.
+/// there (in place when the slot exists, appended when not), `_binary_path` naming `[key, …steps]`.
 fn binary_out(mut envelope: Value, body: &fantastic_kernel::Blob, key: &str) -> Vec<u8> {
     let path = body.nested_in(key);
     // a carrier's slot resolves in its own value; a reply that is not an object
@@ -337,11 +265,11 @@ fn binary_out(mut envelope: Value, body: &fantastic_kernel::Blob, key: &str) -> 
 }
 
 /// One queued payload → one `{type:"event", payload}` frame on the OUTBOUND
-/// sink — python's `drain_outbound` body. `false` once the sink is gone.
+/// sink. `false` once the sink is gone.
 ///
-/// A QUEUED PAYLOAD HOLDING BYTES IS A BINARY FRAME — python's `encode_outbound`
-/// finds the bytes inside the payload dict and sends `[4B len | head with
-/// _binary_path | body]`. The rust carrier keeps the body beside the payload, so
+/// A QUEUED PAYLOAD HOLDING BYTES IS A BINARY FRAME: the bytes inside the payload
+/// are found and sent as `[4B len | head with
+/// _binary_path | body]`. The carrier keeps the body beside the payload, so
 /// the path is the item's own path nested under this envelope's `payload`.
 async fn forward_event(
     out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
@@ -361,9 +289,8 @@ async fn forward_event(
     }
 }
 
-/// python `web_ws._proxy._make_client_id` — `f"_ws_{secrets.token_hex(3)}"`:
-/// 3 bytes from the OS CSPRNG as 6 lowercase hex. The process-global counter
-/// this replaced minted an ASCENDING `_ws_000000` family, a shape no python
+/// A client id `_ws_<6 hex>`: 3 bytes from the OS CSPRNG as 6 lowercase hex. The process-global counter
+/// this replaced minted an ASCENDING `_ws_000000` family, a shape no
 /// consumer (or capture diff) expects. A failure is FATAL — no second source.
 pub(crate) fn make_client_id() -> String {
     let mut buf = [0u8; 3];
@@ -393,11 +320,10 @@ pub(crate) async fn ws_loop(
     // Hook the synthetic client inbox into the kernel. THE READER REGISTERS
     // FIRST; its queue is unbounded, so a delivery never waits for the browser.
     //
-    // ONE OUTBOUND ORDER, PYTHON'S. Both python and rust fan a payload into this
+    // ONE OUTBOUND ORDER. A payload is fanned into this
     // client's queue BEFORE the target's handler runs, so at the moment a reply
-    // exists the watch event is already queued — and python's cooperative loop
-    // puts it on the wire FIRST (the drain task was made runnable at the fanout,
-    // long before `_on_call` resumed). Rust's drain is a PARALLEL task, so the
+    // exists the watch event is already queued — and a single-threaded loop
+    // would put it on the wire FIRST. The drain is a PARALLEL task, so the
     // reply could overtake the event it must follow. The lock below makes
     // flush-then-reply ONE step: every payload queued when the handler settled
     // reaches `out_tx` before the reply does, with no sleep and no yield.
@@ -412,21 +338,6 @@ pub(crate) async fn ws_loop(
     // stamped with the `src` it came from; a bridge on the other end re-emits
     // only what it subscribed to). A reply flushes them ALL first.
     let readers: Readers = Arc::new(std::sync::Mutex::new(vec![(None, Arc::clone(&inbox_rx))]));
-
-    // THE CONNECT-TIME AUTO-WATCH IS GATED. Only mirror the host's inbox when
-    // THIS leg's rule admits an inbound `watch` with NO credential (an open
-    // `allow_all` leg). On a sealed or credentialed leg a client that merely
-    // completed the handshake would otherwise receive every event the host sees
-    // without ever passing the gate.
-    let admits_autowatch = matches!(
-        gate_leg(
-            &state.kernel,
-            &leg_agent_id,
-            "watch",
-            &Envelope::watch_of(&host_agent_id.0),
-        ),
-        Decision::Allow
-    );
 
     // THE CONNECTION, shared with the steps and the continuations its frames make
     // (#795): nothing here is a local of the loop, because a settle arrives as a
@@ -444,7 +355,7 @@ pub(crate) async fn ws_loop(
     });
     let order = Order::new();
 
-    // REGISTERED, under the HOST: python spawns the drain as the kernel task
+    // REGISTERED, under the HOST: the drain is spawned as the kernel task
     // `ws_drain` on `host_agent_id`, so an open socket is visible in `ps` and
     // its pump is cancellable like any other work. A KEEPALIVE loop: the
     // operator's stop cancels the calls in flight, and their settles still reach
@@ -508,7 +419,7 @@ pub(crate) async fn ws_loop(
     // THE CONNECT-TIME AUTO-WATCH of the endpoint the socket named — through the
     // one watch path, so a refusal is an `error` frame, never silence. The first
     // step of the connection's order: every frame after it runs once it is live.
-    if admits_autowatch {
+    {
         let (c, src) = (Arc::clone(&conn), host_agent_id.0.clone());
         order.push(Box::new(move |next| Box::pin(c.watch(src, json!(""), next))));
     }
@@ -568,9 +479,9 @@ pub(crate) async fn ws_loop(
             let _ = out_tx.send(Out::Text(encode_frame(&frame_error())));
             continue;
         };
-        // python `frame.get("target", "")` — the URL host is NEVER the default.
+        // The URL host is NEVER the default.
         let target = AgentId::from(env.target.as_deref().unwrap_or_default());
-        // python `frame.get("id", "")` — kept RAW (any JSON type) and always
+        // Kept RAW (any JSON type) and always
         // echoed; only a non-empty STRING names the execution.
         let fid = env.id.take().unwrap_or_else(|| json!(""));
         let secret = env.secret.take();
@@ -579,27 +490,18 @@ pub(crate) async fn ws_loop(
         let out = out_tx.clone();
         match env.ty.as_str() {
             "call" => {
-                let denial = match gate_leg(&kernel, &leg, "call", &env) {
-                    Decision::Allow => None,
-                    // TEACHING DENIAL: the caller's promise resolves with the
-                    // reason plus the pointer that says how to
-                    // open the edge.
-                    Decision::Deny(d) => Some(d.to_refusal()),
-                };
                 // the marks are a list of paths: anything else is refused here,
                 // before the call runs
-                let denial = denial.or_else(|| {
-                    secret
-                        .as_ref()
-                        .is_some_and(|m| !m.is_array())
-                        .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"))
-                });
+                let denial = secret
+                    .as_ref()
+                    .is_some_and(|m| !m.is_array())
+                    .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"));
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
                     let _ = out.send(Out::Text(encode_frame(&f)));
                     continue;
                 }
-                // python `frame.get("payload", {})`.
+                // The payload, `{}` when absent.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
                 // THE FRAME ID IS THE EXECUTION ID. One id space: the same
                 // id arriving twice — a double-click, a second tab, a
@@ -615,13 +517,13 @@ pub(crate) async fn ws_loop(
                 if let Some(m) = secret {
                     item.insert("secret".into(), m);
                 }
-                // ONLY A BINARY FRAME OVERWRITES THE KEY. python's
+                // ONLY A BINARY FRAME OVERWRITES THE KEY.
                 // `payload[field] = body` runs where a body EXISTS; a TEXT
                 // frame's `bytes` reaches the target as the JSON value the
                 // client sent, and `write_stream` answers `missing_arg` for
                 // it (an ABSENT key stays an empty chunk). The decode left
-                // `null` in the slot python's `set_path` fills — kept, so the
-                // call row and the watcher frame keep python's key order.
+                // `null` in the slot the body fills — kept, so the
+                // call row and the watcher frame keep their key order.
                 //
                 // The SETTLE needs nothing from the call: any verb whose reply
                 // carries a body answers a binary frame (`send_envelope`),
@@ -635,7 +537,7 @@ pub(crate) async fn ws_loop(
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
                 order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, next))));
             }
-            "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
+            "hello" => peer.hello(&kernel, &leg, &out, &frame, &fid).await,
             // An answer to one of the host's calls INTO a dialing kernel — never gated:
             // it only settles a call this leg itself sent.
             "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
@@ -643,14 +545,11 @@ pub(crate) async fn ws_loop(
             // never gated: it only answers a watch this leg itself sent.
             "event" => peer.event(&kernel, &frame, inbound.body),
             "emit" => {
-                if !matches!(gate_leg(&kernel, &leg, "emit", &env), Decision::Allow) {
-                    continue;
-                }
-                // python `frame.get("payload", {})`.
+                // The payload, `{}` when absent.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
                 // HANDED TO THE LEG (`inbound_emit`), which emits AS ITSELF. The
                 // body rides at ITS path below `payload`; the decode already left
-                // `null` in that slot, in python's position.
+                // `null` in that slot.
                 let body = inbound
                     .body
                     .map(|b| fantastic_kernel::Blob::new(b.nested_in("payload"), b.bytes));
@@ -659,26 +558,14 @@ pub(crate) async fn ws_loop(
                 order.push(Box::new(move |next| Box::pin(c.emit(hand, body, next))));
             }
             "watch" => {
-                if !matches!(gate_leg(&kernel, &leg, "watch", &env), Decision::Allow) {
-                    continue;
-                }
                 let (c, src) = (Arc::clone(&conn), env.src.clone().unwrap_or_default());
                 order.push(Box::new(move |next| Box::pin(c.watch(src, fid, next))));
             }
             "unwatch" => {
-                // NO GATE — python gates the four inbound actions and leaves
-                // `unwatch` (a client giving something up) ungated.
                 let (c, src) = (Arc::clone(&conn), env.src.clone().unwrap_or_default());
                 order.push(Box::new(move |next| Box::pin(c.unwatch(src, next))));
             }
             "state_subscribe" => {
-                // A SEALED LEG LEAKS NO TELEMETRY, not merely no dispatch.
-                if !matches!(
-                    gate_leg(&kernel, &leg, "state_subscribe", &env),
-                    Decision::Allow
-                ) {
-                    continue;
-                }
                 let (c, node) = (Arc::clone(&conn), AgentId::from(env.src.as_deref().unwrap_or("")));
                 order.push(Box::new(move |next| Box::pin(c.state_subscribe(node, fid, next))));
             }
@@ -691,9 +578,9 @@ pub(crate) async fn ws_loop(
         }
     }
 
-    // ─── Cleanup on disconnect (python's `finally` block) ──────────
+    // ─── Cleanup on disconnect ──────────
     // 0. The dialing kernel is gone: drop its address and settle every host call
-    //    still waiting on it (python does this first, before anything is cancelled).
+    //    still waiting on it (this comes first, before anything is cancelled).
     let peer_guid = peer.guid();
     peer.close(&state.kernel);
     // 1. Cancel any in-flight `call` so its execution unwinds; its settle then
@@ -954,7 +841,7 @@ impl Conn {
     }
 
     /// A call's SETTLE, told to this connection — after every event the watches
-    /// of this socket already queued (PYTHON'S ORDER: the watch events a dispatch
+    /// of this socket already queued (the watch events a dispatch
     /// produced are flushed under the drains' own locks, so no drain is
     /// mid-forward, and only then the settle goes out; one sink, one order).
     async fn settled(&self, fid: &Value, out: fantastic_kernel::Outcome) {
@@ -991,7 +878,7 @@ impl Conn {
     }
 
     /// THE ONE WATCH PATH — the connect-time auto-watch and an explicit `watch`
-    /// frame both come here. Python `web_ws._proxy._watch`.
+    /// frame both come here.
     ///
     /// FAIL LOUD: a name that resolves to no agent, or a gate refusal, is answered
     /// with an `error` frame and NOT recorded as watched — a name the kernel's
@@ -1052,7 +939,7 @@ impl Conn {
     ) {
         if fantastic_kernel::refusal::error_text(asked).is_some() {
             self.kernel.remove_inbox(&reader);
-            // python `{"type":"error", "id":…, **denial}` — the denial's keys are
+            // The denial's keys are
             // FLATTENED onto the frame, not wrapped in `data`.
             self.send_text(&error_frame(fid, asked)).await;
             return;
@@ -1168,20 +1055,18 @@ impl Conn {
                 else {
                     return;
                 };
-                // `type` FIRST, then the event's own keys — python's
-                // `{"type": "state_event", **event}`, which is the byte
+                // `type` FIRST, then the event's own keys, which is the byte
                 // order a frame diff reads.
                 let mut frame = serde_json::Map::new();
                 frame.insert("type".to_string(), Value::String("state_event".into()));
                 for (k, v) in ev {
                     frame.insert(k, v);
                 }
-                // Lazy `name` fill — python derives it from the agent
+                // Lazy `name` fill — derived from the agent
                 // record when the event lacks one, so the browser always
                 // renders one shape. An agent already gone falls back to
-                // its id rather than dropping the key. Python's
-                // `rec.get("display_name") or agent_id`: the RAW value,
-                // by truthiness.
+                // its id rather than dropping the key. The name is
+                // `display_name` or the id: the RAW value, by truthiness.
                 if !frame.contains_key("name") {
                     if let Some(aid) = frame.get("agent_id").and_then(Value::as_str) {
                         let name = kernel_for_cb.resolve_target(aid)
@@ -1231,7 +1116,7 @@ impl Conn {
     }
 }
 
-/// One registered watch — python's `watching[src] = (aid, reader, drain)`.
+/// One registered watch: the target, the reader and the drain, keyed by `src`.
 pub(crate) struct WatchEntry {
     target: AgentId,
     reader: AgentId,
@@ -1262,7 +1147,7 @@ async fn drop_watch(
         .retain(|(s, _)| s.as_deref() != Some(src));
 }
 
-/// python `{"type": "error", "id": <id or "">, **denial}` — the denial's own
+/// The denial's own
 /// keys are flattened onto the frame.
 fn error_frame(fid: &Value, denial: &Value) -> Value {
     let mut out = Map::new();

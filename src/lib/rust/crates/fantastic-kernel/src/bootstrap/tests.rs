@@ -32,9 +32,6 @@ impl Handler for Noop {
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -84,7 +81,7 @@ fn bootstrap_hydrates_persisted_children() {
         rt.block_on(async {
             // THE ROOT BOOTS FIRST (registration order), so the record writer
             // is subscribed before the store agent exists — which is how the
-            // store persists ITSELF through itself, as python's does.
+            // store persists ITSELF through itself.
             boot_root(&kernel).await;
             crate::test_support::wire_fake_store(&kernel, &store_root).await;
             let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":"child_a"}))])
@@ -132,7 +129,7 @@ fn edit_can_publishes_one_updated_event_only_when_something_changed() {
         }
     }));
     kernel
-        .edit_can(&id, None, |cb, _| {
+        .edit_can(&id, |cb, _| {
             cb.insert("v".to_string(), json!({"call": ["*"]}));
             Ok(true)
         })
@@ -143,7 +140,7 @@ fn edit_can_publishes_one_updated_event_only_when_something_changed() {
         assert_eq!(evs[0]["agent_id"], "evt");
         assert_eq!(evs[0]["changed"], json!(["can"]));
     }
-    kernel.edit_can(&id, None, |_, _| Ok(false)).unwrap();
+    kernel.edit_can(&id, |_, _| Ok(false)).unwrap();
     assert_eq!(
         events.lock().unwrap().len(),
         1,
@@ -171,14 +168,19 @@ fn edit_can_persists_every_line_across_a_restart() {
             crate::test_support::wire_fake_store(&kernel, &store_root).await;
             let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":"child_m"}))])
                 .await.remove(0).result;
+            // the agents its lines name (a line naming no agent refuses the next load)
+            for v in ["view_a", "view_b"] {
+                let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":v}))])
+                    .await.remove(0).result;
+            }
             let id = AgentId::from("child_m");
             // settle the create's own write, so only the edits can make the record dirty again
             kernel.flush_records().await;
-            let _ = kernel.edit_can(&id, None, |cb, _| {
+            let _ = kernel.edit_can(&id, |cb, _| {
                 cb.insert("view_a".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             });
-            let _ = kernel.edit_can(&id, None, |cb, _| {
+            let _ = kernel.edit_can(&id, |cb, _| {
                 cb.insert("view_b".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             });
@@ -255,13 +257,13 @@ async fn concurrent_edit_can_keeps_every_line() {
         let (a, b) = (Arc::clone(&kernel), Arc::clone(&kernel));
         let (ida, idb) = (id.clone(), id.clone());
         let ta = tokio::spawn(async move {
-            a.edit_can(&ida, None, |cb, _| {
+            a.edit_can(&ida, |cb, _| {
                 cb.insert("view_a".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             })
         });
         let tb = tokio::spawn(async move {
-            b.edit_can(&idb, None, |cb, _| {
+            b.edit_can(&idb, |cb, _| {
                 cb.insert("view_b".to_string(), json!({"call": ["*"]}));
                 Ok(true)
             })
@@ -312,6 +314,11 @@ fn concurrent_edit_can_persists_every_line_across_a_restart() {
                 let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":format!("child_{round}")}))])
                     .await.remove(0).result;
             }
+            // the agents its lines name (a line naming no agent refuses the next load)
+            for v in ["view_a", "view_b"] {
+                let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":v}))])
+                    .await.remove(0).result;
+            }
             // settle the creates' own writes, so only the edits can make the records dirty again
             kernel.flush_records().await;
             for round in 0..ROUNDS {
@@ -323,7 +330,7 @@ fn concurrent_edit_can_persists_every_line_across_a_restart() {
                     let id = AgentId::from(format!("child_{round}").as_str());
                     handles.push(tokio::spawn(async move {
                         b.wait();
-                        k.edit_can(&id, None, |cb, _| {
+                        k.edit_can(&id, |cb, _| {
                             cb.insert(key.to_string(), json!({"call": ["*"]}));
                             Ok(true)
                         })
@@ -379,7 +386,7 @@ fn edit_can_holds_the_record_lock_while_it_edits() {
         .map(|e| Arc::clone(&e))
         .unwrap();
     let mut held = false;
-    let r = kernel.edit_can(&AgentId::from("locked"), None, |cb, _| {
+    let r = kernel.edit_can(&AgentId::from("locked"), |cb, _| {
         // a reader or writer from outside would block here: the record is locked for the edit
         held = agent.meta.try_read().is_err();
         cb.insert("view_a".to_string(), json!({"call": ["*"]}));
@@ -408,7 +415,7 @@ fn a_can_edit_the_write_time_checks_refuse_writes_nothing() {
         .meta
         .get("can")
         .cloned();
-    let refused = kernel.edit_can(&AgentId::from("guarded"), None, |cb, _| {
+    let refused = kernel.edit_can(&AgentId::from("guarded"), |cb, _| {
         cb.insert("x".to_string(), json!(5));
         Ok(true)
     });
@@ -484,7 +491,7 @@ fn boot_mints_a_32hex_guid_and_persists_it_stably() {
     let store_root = tmp.path().join(".fantastic");
     let rt = tokio::runtime::Runtime::new().unwrap();
     // First boot mints the guid IN THE LOADER'S `boot` and lets the record
-    // writer carry it to the store (python: `kernel.update` → `updated` event →
+    // writer carry it to the store (`kernel.update` → `updated` event →
     // write_stream), which is why the store is wired before the root boots.
     let g1 = {
         let mut reg = with_loader(BundleRegistry::new());
@@ -580,10 +587,10 @@ fn root_is_the_kernel_state_loader_and_the_seed_is_the_constructed_record() {
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// The root's meta is `guid` alone — APPENDED by the loader's boot; nothing is
-/// stamped.
+/// The root's meta is `guid` — APPENDED by the loader's boot — beside the
+/// `store_id` the test wired; nothing else is stamped.
 #[test]
-fn root_meta_is_the_guid_alone() {
+fn root_meta_is_the_guid_and_the_store() {
     let tmp = TempDir::new().unwrap();
     let store_root = tmp.path().join(".fantastic");
     let mut reg = with_loader(BundleRegistry::new());
@@ -601,13 +608,15 @@ fn root_meta_is_the_guid_alone() {
         kernel.flush_records().await;
     });
     let meta = kernel.root().unwrap().meta.read().unwrap().clone();
-    let keys: Vec<&str> = meta.keys().map(String::as_str).collect();
-    assert_eq!(keys, vec!["guid"], "{keys:?}");
+    let mut keys: Vec<&str> = meta.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    // the guid, and the store the test wired (`store_id`)
+    assert_eq!(keys, vec!["guid", "store_id"], "{keys:?}");
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
 /// A root record that is MISSING or not JSON reseeds like a virgin dir and
-/// STILL hydrates the children under `agents/` (python `read_tree`).
+/// STILL hydrates the children under `agents/`.
 #[test]
 fn a_missing_root_record_reseeds_and_keeps_children() {
     let tmp = TempDir::new().unwrap();
@@ -638,7 +647,7 @@ fn a_missing_root_record_reseeds_and_keeps_children() {
 }
 
 /// A root record that is THERE but does not parse is never written over: the
-/// boot refuses and the file stays as it was (python `main._bootstrap`).
+/// boot refuses and the file stays as it was.
 #[test]
 fn an_unreadable_root_record_refuses_the_boot_and_is_left_alone() {
     let tmp = TempDir::new().unwrap();
@@ -696,7 +705,7 @@ fn the_root_records_next_id_resumes_the_counter_and_the_load_writes_nothing() {
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// python `_bootstrap` is `kernel.load(read_tree(…))`, and `load` VALIDATES
+/// Boot is `kernel.load(read_tree(…))`, and `load` VALIDATES
 /// before it builds: a record on disk with an id `create_agent` would refuse,
 /// a reserved key, or a duplicate refuses the boot instead of loading as-is.
 #[test]
@@ -747,7 +756,7 @@ fn bootstrap_refuses_a_tree_that_fails_validation() {
     );
 }
 
-/// python `Kernel.load` reads `children_dir` off the ROOT record and every
+/// `Kernel::load` reads `children_dir` off the ROOT record and every
 /// agent's address follows it: hydration walks `<root>/<children_dir>/`, and a
 /// child created later lands under it too.
 #[test]
@@ -821,7 +830,7 @@ fn daemon_keeps_lock_records_and_store_in_the_state_dir_given() {
                     "handler_module": "file_bridge.tools", "allow": ["."],
                     "id": "store", "root": ".",
                 }),
-            )])
+            ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
             .await;
         assert_eq!(
             crate::persistence::find_store(&kernel),

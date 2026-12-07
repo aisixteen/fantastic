@@ -50,18 +50,19 @@ rm -f "$WORKDIR/.fantastic/.wtest" 2>/dev/null || true
 # loader). The kernel boots whatever the bind-mounted workdir already contains —
 # a real project carries its own web stack; a fresh/empty
 # workdir serves nothing until you (or an LLM driving the kernel) compose one.
-# We only DETECT a web host (by handler_module, so a suffixed id like web_ab12cd
-# counts) to print a helpful note — we create nothing.
-has_web() { grep -rqs '"handler_module"[[:space:]]*:[[:space:]]*"web.tools"' .fantastic/agents 2>/dev/null; }
-if ! has_web; then
-  echo "entrypoint: no web agent in $WORKDIR/.fantastic — this image composes nothing." >&2
+# The kernel stays up only when the root record says `daemon: true`; we only READ
+# that field to print a helpful note — we create nothing.
+is_daemon() { grep -Eqs '^daemon:[[:space:]]*true|"daemon"[[:space:]]*:[[:space:]]*true' .fantastic/agent.yaml 2>/dev/null; }
+if ! is_daemon; then
+  echo "entrypoint: the root in $WORKDIR/.fantastic does not say daemon: true — this image composes nothing." >&2
   echo "  Mount a project that carries its own web stack, or compose one explicitly:" >&2
   echo "    $BIN $ROOT create_agent handler_module=web.tools id=web port=$PORT host=0.0.0.0 allowed_origins=http://localhost:$PORT" >&2
   echo "    $BIN web create_agent handler_module=web_ws.tools id=web_ws" >&2
   echo "    $BIN web create_agent handler_module=web_rest.tools id=rest" >&2
+  echo "    $BIN $ROOT update_agent id=$ROOT daemon=true" >&2
   echo "  Host guard (audit W-2, owner-accepted): a host=0.0.0.0 web answers only Host 0.0.0.0:$PORT —" >&2
   echo "  a port-mapped (-p → localhost/127.0.0.1), LAN or tunnel name is refused (403)." >&2
-  echo "  (without a web host the kernel boots, has nothing to serve, and exits.)" >&2
+  echo "  (without daemon: true on the root the kernel boots nothing and exits.)" >&2
 fi
 
 echo "entrypoint: exec the rust kernel — workdir $WORKDIR (binds the port of the web you composed)"

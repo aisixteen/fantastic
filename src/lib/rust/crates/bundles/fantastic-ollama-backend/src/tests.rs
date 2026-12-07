@@ -4,7 +4,7 @@
 //! / state / assembly behaviour is tested in `fantastic-ai-core`.
 
 use super::*;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
 use serde_json::Map;
@@ -13,14 +13,14 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -215,7 +215,7 @@ async fn send_streams_tokens_and_emits_done() {
 
 /// An envelope in the completion DISPATCHES, over the real NDJSON transport.
 ///
-/// Python's ai_core parses and dispatches this envelope, and ai-core owns the
+/// ai-core parses and dispatches this envelope, and owns the
 /// parse. What the transport owes is the OTHER half — the text reaches the
 /// caller verbatim, markers and all, so a mid-thought call survives the trip.
 ///
@@ -252,7 +252,7 @@ async fn an_envelope_dispatches_and_streams_verbatim() {
         .remove(0)
         .result;
     assert_eq!(reply["accepted"], json!(true), "{reply:#?}");
-    assert!(fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
     assert_eq!(last_answer(&kernel, &backend).await, envelope, "verbatim text");
 
     let routed = tmp.path().join(".fantastic").join("routed");
@@ -432,9 +432,9 @@ async fn a_chat_with_no_max_tokens_sends_the_bounded_num_predict() {
 
 #[tokio::test]
 async fn list_models_is_unknown_type() {
-    // `list_models` was a rust-only verb. Python's ollama backend never had
-    // one, so a model that read it off `reflect` was taught a probe that does not
-    // exist on the canonical runtime — it is now an unknown type like any other.
+    // `list_models` is not a verb of this backend, so a model that read it off
+    // `reflect` would be taught a probe that does not exist — it is an unknown
+    // type like any other.
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let (kernel, backend) = mk_kernel(&tmp, "lm", &server.uri()).await;
@@ -508,7 +508,7 @@ async fn history_persists_and_round_trips() {
         if dones >= 1 {
             rows = fantastic_kernel::test_support::as_agent(
                 chat.clone(),
-                fantastic_ai_core::memory::load_history(&chat, &kernel, true),
+                fantastic_ai::memory::load_history(&chat, &kernel, true),
             )
             .await
             .expect("store read");
@@ -542,7 +542,7 @@ async fn history_persists_and_round_trips() {
     // the conversation's; the provider and the kernel keep none.
     let none = fantastic_kernel::test_support::as_agent(
         backend.clone(),
-        fantastic_ai_core::memory::load_history(&backend, &kernel, true),
+        fantastic_ai::memory::load_history(&backend, &kernel, true),
     )
     .await
     .expect("store read");
@@ -580,7 +580,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         think: None,
         key: Arc::new(crate::tests_server::NoKey),
         report: Default::default(),
-        stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     };
     let err = match p
         .chat(&[json!({"role": "user", "content": "hi"})], None)
@@ -592,7 +592,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
     assert!(err.is_transient(), "expected transport: {}", err.message);
 }
 
-/// NO guessy default (mirror of the Python provider test): an empty model never
+/// NO guessy default: an empty model never
 /// reaches the wire — the request path fails loud, naming `model`.
 #[tokio::test]
 async fn an_empty_model_fails_loud_in_chat() {
@@ -606,7 +606,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             think: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
-            stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p
             .chat(&[json!({"role": "user", "content": "hi"})], None)
@@ -623,8 +623,8 @@ async fn an_empty_model_fails_loud_in_chat() {
 }
 
 #[tokio::test]
-async fn reflect_extras_match_python() {
-    // python `_reflect_extra`: `num_ctx`/`think` are null unless SET on the record
+async fn reflect_extras_are_null_unless_set() {
+    // `num_ctx`/`think` are null unless SET on the record
     // (the sampling is each chat's, #632). They
     // land AFTER `generating`, exactly as `out.update(extra)` does.
     let tmp = TempDir::new().unwrap();
@@ -674,12 +674,11 @@ async fn reflect_extras_match_python() {
     assert_eq!(r["think"], false);
 }
 
-/// Python `handler`'s `{name}: unknown type {t!r}`: python's repr (single
-/// quotes), and `shutdown` is NOT in the VERBS map, so it is unknown like
-/// anything else. The prefix is the BACKEND's name — rust answered `ollama:`
-/// where python answers `ollama_backend:`.
+/// The handler's `{name}: unknown type {t!r}`: the repr uses single
+/// quotes, and `shutdown` is NOT in the VERBS map, so it is unknown like
+/// anything else. The prefix is the BACKEND's name, `ollama_backend:`.
 #[tokio::test]
-async fn unknown_type_is_pythons_repr_and_shutdown_is_unknown() {
+async fn unknown_type_uses_single_quote_repr_and_shutdown_is_unknown() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "unk", "http://127.0.0.1:1").await;
     for (verb, want) in [
@@ -704,7 +703,7 @@ async fn unknown_type_is_pythons_repr_and_shutdown_is_unknown() {
 /// bound (`max_tokens`) — what a fold reads to refuse a cut summary.
 #[test]
 fn ndjson_usage_reports_prompt_tokens_and_a_cut_as_max_tokens() {
-    let report = fantastic_ai_core::provider::ReportCell::default();
+    let report = fantastic_ai::provider::ReportCell::default();
     note_usage(
         &json!({"message": {"content": "x"}, "done": false}),
         &report,
@@ -837,7 +836,7 @@ async fn send_once(kernel: &Arc<Kernel>, backend: &AgentId, client: &str) -> Val
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     assert!(
-        fantastic_ai_core::state::settle(kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     ack
@@ -994,7 +993,7 @@ async fn every_pass_opens_its_own_connection() {
 }
 
 /// The chat's `system_prompt` is refused AT THE WRITE unless it is a non-blank
-/// string; null clears it. Python `ai_core/schema.py:validate`.
+/// string; null clears it.
 #[tokio::test]
 async fn a_bad_system_prompt_is_refused_at_the_write() {
     let tmp = TempDir::new().unwrap();
@@ -1131,7 +1130,7 @@ fn stream_idle_seconds_is_validated_at_the_write() {
 /// model (ollama's 404) no retry mends, a 503 is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -1154,7 +1153,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             think: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
-            stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p
             .chat(&[json!({"role": "user", "content": "hi"})], None)

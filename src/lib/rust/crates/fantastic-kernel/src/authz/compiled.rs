@@ -787,11 +787,15 @@ impl Kernel {
         let mine = || {
             (target == caller || slot.node.chain.contains(caller)) && self.local(caller)
         };
+        // strictly below the caller: position updates (never a structure field) and deletes
+        let below = || target != caller && slot.node.chain.contains(caller) && self.local(caller);
         let e = || slot.by.get(caller);
         Some(match act {
             Act::Call(v) => mine() || e().is_some_and(|e| e.call.get(v)),
-            Act::Update(f) => e().is_some_and(|e| e.update.get(f)),
-            Act::Delete => e().is_some_and(|e| e.delete),
+            Act::Update(f) => {
+                (below() && !STRUCTURE.contains(&f.as_str())) || e().is_some_and(|e| e.update.get(f))
+            }
+            Act::Delete => below() || e().is_some_and(|e| e.delete),
             Act::Create { .. } => return None,
         })
     }
@@ -821,6 +825,19 @@ impl Kernel {
             return Held::Own;
         }
         s.by.get(caller).map_or(Held::Nothing, |e| e.held)
+    }
+
+    /// The principals whose lines name any of `ids` as a literal target (the
+    /// index keeps a target whether it is registered or not).
+    pub(crate) fn line_holders(&self, ids: &[AgentId]) -> Vec<AgentId> {
+        let c = self.grants.lock();
+        let mut out: HashSet<AgentId> = HashSet::new();
+        for id in ids {
+            if let Some(ps) = c.by_target.get(id) {
+                out.extend(ps.iter().cloned());
+            }
+        }
+        out.into_iter().collect()
     }
 
     /// The cold direct check (a create with a real id, the writer's written and

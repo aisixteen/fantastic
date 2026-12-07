@@ -1,4 +1,4 @@
-// THE FRAME'S CONTROLS, as the canvas's own `web_call`s (canvas_spec §5, waves §1.3).
+// THE FRAME'S CONTROLS, as the canvas's own `web_call`s.
 // The page holds no CRUD: every control is one call to the opened canvas, which
 // does the `update_agent` / `delete_agent` and its `user/memory`
 // writes under its own lines. A move or a resize is sent ONCE, when the drag ends
@@ -39,8 +39,6 @@ export function frameControls(send: Send) {
     delete: (id: string): void => send({ type: "delete", id }),
   };
 }
-
-export type FrameControls = ReturnType<typeof frameControls>;
 
 /** The box a drag puts the frame at: a MOVE shifts it; a RESIZE moves the corner
  *  dragged (`se`, `sw`, `ne`, `nw`) and keeps the opposite one. `dx`/`dy` are

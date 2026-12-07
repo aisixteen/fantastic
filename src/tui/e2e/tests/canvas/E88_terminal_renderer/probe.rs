@@ -8,7 +8,7 @@
 //! measures it again.
 //!
 //! lane runs through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says what
-//! that changes against the `gi` window the Python twin opens.
+//! that changes.
 
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
@@ -128,7 +128,7 @@ fn step(t0: Instant, what: &str) {
     eprintln!("E88 +{:.0}s {what}", t0.elapsed().as_secs_f64());
 }
 
-/// Python's `round()` of a float to an int (ties to even).
+/// A float rounded to an int, ties to even.
 fn rnd(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
@@ -238,10 +238,10 @@ impl Scene<'_> {
     /// Through each exec agent (its live PTY job's `write`), as E65 does: operator calls.
     async fn stream(&self, i: usize) -> Result<bool> {
         let bid = format!("cell_load{i:04}");
-        let st = self.rig.op(&bid, json!({"type": "status"})).await;
+        let st = self.rig.cell_call(&bid, json!({"type": "status"})).await?;
         let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| truthy(&j["pty"]) && j["status"] == "running")).map(|j| j["job_id"].clone());
         let Some(job) = job.filter(|j| !j.is_null()) else { return Ok(false) };
-        let w = self.rig.op(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await;
+        let w = self.rig.cell_call(&bid, json!({"type": "write", "job_id": job, "data": format!("{}\r", py_typed(&["ticker.py"]))})).await?;
         Ok(w.get("error").is_none())
     }
 
@@ -346,7 +346,7 @@ impl Scene<'_> {
     async fn webkitgtk_steps(&mut self, wk: &mut WebKitGtk, cids: &[String]) -> Result<()> {
         self.info.insert("webkitgtk_ua".into(), json!(wk.ua));
         let mut lane = Lane::Gtk(wk);
-        // the page's viewport, as the window gave it (the Python twin's window was 1400 x 900)
+        // the page's viewport, as the window gave it
         let size = lane.js("[innerWidth, innerHeight]").await?;
         self.info.insert("webkitgtk_viewport".into(), size);
         lane.until("!!document.getElementById('canvas')", 30.0).await?;
@@ -424,12 +424,23 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let linux = cfg!(target_os = "linux");
     let t0 = Instant::now();
     let res: Result<()> = async {
-        rig.init(&[], &[], false).await?;
-        for (rec, [x, y, w, h]) in &terms {
-            rig.place(CANVAS, rec, *x, *y, *w, *h).await?;
+        // all terminals seeded in one load, with their geometry
+        let cells: Vec<Value> = terms
+            .iter()
+            .map(|(rec, [x, y, w, h])| {
+                let mut c = rec.clone();
+                c["x"] = json!(x);
+                c["y"] = json!(y);
+                c["w"] = json!(w);
+                c["h"] = json!(h);
+                c
+            })
+            .collect();
+        rig.init(&cells, &[], false).await?;
+        for (rec, _) in &terms {
             let id = rec["id"].as_str().unwrap_or("");
             // the login shell on a terminal: `stream` types the ticker into it
-            let started = rig.op(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+            let started = rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
             info.insert(format!("start_{id}"), started);
         }
         let pg = rig.page(1400, 900, &[]).await?;
@@ -486,7 +497,6 @@ mod tests {
         assert_eq!(t[2].1, [20, 190, 240, 160]);
         assert_eq!(t[3].0["id"], "cell_load0003");
         assert_eq!(t[3].0["handler_module"], "exec_bridge.tools");
-        assert!(t[3].0.get("can_call").is_none());
     }
 
     #[test]
@@ -503,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn python_statistics() {
+    fn median_p95_and_rounding_are_exact() {
         // int(32 * 0.95) - 1 = 29: the 30th of 32
         let v: Vec<f64> = (1..=32).map(f64::from).collect();
         let s = stats(&v);

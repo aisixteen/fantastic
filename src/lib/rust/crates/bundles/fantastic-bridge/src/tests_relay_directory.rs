@@ -1,5 +1,5 @@
 //! Relay DIRECTORY events reach the connector's inbox through the engine — the
-//! twin of python `test_watch_directory_re_emits_directory_events_on_the_connector_inbox`.
+//! watch-directory re-emit of directory events on the connector inbox.
 //!
 //! The relay transport tags a directory event `src:"relay"` (the engine re-emits
 //! only a subscribed `src`), `watch_directory` subscribes the leg to it (the

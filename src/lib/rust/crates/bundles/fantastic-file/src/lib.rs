@@ -155,7 +155,7 @@ impl Handler for FileBundle {
 
     /// A VIEW answers verbs of its own beside the bridge's (`watch`, for a folder
     /// `reveal`, and `web_call`); every other record has none.
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
         views::dynamic_verbs(&agent.record().meta)
     }
 
@@ -180,8 +180,8 @@ impl Handler for FileBundle {
 
     /// The kernel's dispatch for every verb: `read_stream` (reply BODY = the raw
     /// chunk, whatever the call carried) and `write_stream` (the body at `bytes`
-    /// = the raw chunk → status reply, no body). Symmetric with Python's
-    /// `bytes`-in-the-dict; never base64. A text verb takes its document from the
+    /// = the raw chunk → status reply, no body). Never base64.
+    /// A text verb takes its document from the
     /// body at `bytes`, or from `bytes` as text. A body placed under another key is
     /// not a chunk.
     async fn handle_binary(
@@ -200,7 +200,7 @@ impl Handler for FileBundle {
             None => return Ok((Some(json!({"error": format!("no agent {agent_id}")})), None)),
         };
         let meta = agent.record().meta.clone();
-        // A VIEW is answered by its own verbs (python `file_bridge.tools.handler`).
+        // A VIEW is answered by its own verbs.
         if let Some(kind) = agent
             .record()
             .meta
@@ -222,7 +222,7 @@ impl Handler for FileBundle {
         ) {
             return Ok((Some(rf::missing(verb, "path")), None));
         }
-        // THE PATH GATE FOR A VIEW CALLER — python `tools._view_scope`.
+        // THE PATH GATE FOR A VIEW CALLER.
         if let Some(rel) = scoped_path(&call) {
             if let Some(refused) =
                 view_scope(kernel, agent_id, current_origin().as_ref(), verb, rel)
@@ -243,11 +243,11 @@ impl Handler for FileBundle {
             // bytes/root itself, so it rides without a clamp.
             Call::Pump(a) => pump_reply(agent_id, a, kernel).await,
             // THE RUNNING-DIR LAW. The clamp is resolved here but applied
-            // AFTER each verb's argument checks — python reaches `fs` only
+            // AFTER each verb's argument checks — `fs` is reached only
             // once the arguments are good, so a bad argument on a bridge with
             // an escaping root answers `bad_arg`, not `transport_error`.
             // DENY-ALL AT THE PATH LEVEL — after each verb's own argument
-            // checks (python's order), before any disk access.
+            // checks, before any disk access.
             other => {
                 if let Some(refused) = exposure(other, &root, &meta, readonly) {
                     return Ok((Some(refused), None));
@@ -315,7 +315,7 @@ impl Handler for FileBundle {
     }
 }
 
-/// python `tools._view_scope`: a VIEW caller reaches only inside its own path, whatever
+/// A VIEW caller reaches only inside its own path, whatever
 /// its grant names. None admits; a refusal is returned. An operator or a plain agent is
 /// not path-scoped here.
 fn view_scope(
@@ -347,7 +347,7 @@ fn view_scope(
     Some(r)
 }
 
-/// The clamped root, or the transport refusal python answers when the configured
+/// The clamped root, or the transport refusal answered when the configured
 /// root escapes the running dir. Every data verb reaches it only after its
 /// argument checks.
 pub(crate) fn clamped(root: &Result<PathBuf, String>) -> Result<&Path, Value> {
@@ -365,7 +365,7 @@ pub(crate) fn readonly_flag(meta: &Map<String, Value>) -> bool {
         .expect("readonly declares a default")
 }
 
-/// python's `_root_str`: the configured root string (`rec.get("root", "") or ""`).
+/// The configured root string (`rec.get("root", "") or ""`).
 fn root_str(meta: &Map<String, Value>) -> String {
     meta.get("root")
         .and_then(Value::as_str)
@@ -384,13 +384,12 @@ fn clamp_root(meta: &Map<String, Value>, kernel: &Kernel, own: &Path) -> Result<
 
 /// The SOURCE half — read ONE raw chunk at `offset`; the chunk is the reply
 /// BODY, at the reply's `bytes` key. Stateless cursor (no open handle): pull
-/// the next chunk by calling again with `offset=next_offset`. Mirrors py
-/// `_read_stream`.
+/// the next chunk by calling again with `offset=next_offset`.
 ///
-/// THE `bytes` KEY STILL EXISTS, holding `null`, IN ITS PYTHON POSITION between
-/// `offset` and `next_offset` — python's reply dict always has it and the codec
+/// THE `bytes` KEY STILL EXISTS, holding `null`, IN A FIXED POSITION between
+/// `offset` and `next_offset` — the reply always has it and the codec
 /// nulls it in place when it lifts the value onto the wire, so a binary frame's
-/// head keeps python's dict shape.
+/// head keeps the reply's shape.
 fn read_stream_reply(
     agent_id: &AgentId,
     root: &Result<PathBuf, String>,
@@ -427,7 +426,7 @@ fn read_stream_reply(
     let mut out = Map::new();
     out.insert("path".to_string(), json!(path_str));
     out.insert("offset".to_string(), json!(offset));
-    // the slot python's dict holds the chunk in; the chunk is the reply body
+    // the slot the chunk is held in; the chunk is the reply body
     out.insert("bytes".to_string(), Value::Null);
     out.insert("next_offset".to_string(), json!(next_offset));
     out.insert("eof".to_string(), json!(next_offset >= size));
@@ -469,7 +468,7 @@ fn target_arg<'a>(
 
 /// The SINK half — write ONE raw chunk at `offset` (default: append at end).
 /// `truncate:true` on the first chunk starts fresh. Returns
-/// `{path, written, offset, size}`. Mirrors py `_write_stream`.
+/// `{path, written, offset, size}`.
 fn write_stream_reply(
     root: &Result<PathBuf, String>,
     a: &verbs::WriteStream,
@@ -510,7 +509,7 @@ fn write_stream_reply(
 /// the bridge's own lines decide (its own tree it reaches by position, so a pump
 /// within itself needs no line). Each end SELF-clamps — the pump only coordinates, never touching bytes, so
 /// an end that refuses refuses the pump. A pump ONTO ITS OWN SOURCE (the sink is the source and
-/// `sink_path` names the same file) is refused. Mirrors py `_pump`.
+/// `sink_path` names the same file) is refused.
 async fn pump_reply(agent_id: &AgentId, a: &verbs::Pump, kernel: &Arc<Kernel>) -> Value {
     // an end the call leaves out is this bridge; the sink file is the source's by default
     let src = a.source.clone().unwrap_or_else(|| agent_id.0.to_string());
@@ -521,8 +520,7 @@ async fn pump_reply(agent_id: &AgentId, a: &verbs::Pump, kernel: &Arc<Kernel>) -
     if src == sink && one_file(&spath, &dpath) {
         // The first write's `truncate` empties the file the next read comes from:
         // everything past the first chunk would be lost under a success reply —
-        // the bare `{source_path}` form, sink and sink_path defaulted (python
-        // `_pump`).
+        // the bare `{source_path}` form, sink and sink_path defaulted.
         return rf::bad(
             "pump",
             "sink_path",
@@ -612,9 +610,9 @@ where
     }
 }
 
-/// TWO ORDINARY SENDS per chunk, python's: each end is a call (pid, rows, `ps`
+/// TWO ORDINARY SENDS per chunk: each end is a call (pid, rows, `ps`
 /// row), the read taking its chunk back raw, the write carrying it at `bytes` in
-/// python's key order. Both are THIS BRIDGE's sends, gated as the bridge.
+/// a fixed key order. Both are THIS BRIDGE's sends, gated as the bridge.
 fn pump_step(p: Pumping) -> PumpStep {
     Box::pin(async move {
         let kernel = Arc::clone(&p.kernel);
@@ -633,8 +631,8 @@ fn pump_step(p: Pumping) -> PumpStep {
 fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
     Box::pin(async move {
         let (rmeta, body) = (read.result, read.body);
-        // python tests the reply for a `bytes` chunk (`isinstance(r["bytes"],
-        // bytes)`); on this channel the chunk rides the body, so the carrier
+        // The reply is tested for a `bytes` chunk;
+        // on this channel the chunk rides the body, so the carrier
         // answers the same question — `None`, or a chunk at another slot, is
         // "no chunk came back".
         let Some(body) = body
@@ -698,7 +696,7 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
 }
 
 /// Do two pump paths name ONE file — equal once normalised (`./x` is `x`)?
-/// python `_one_file`: only a root-relative path to something inside the root is
+/// Only a root-relative path to something inside the root is
 /// judged; anything else (absent, absolute, climbing out, the root itself) is its
 /// end's to refuse.
 fn one_file(a: &str, b: &str) -> bool {
@@ -707,13 +705,13 @@ fn one_file(a: &str, b: &str) -> bool {
 
 // ─── the allow list (what this bridge exposes) ──────────────────
 //
-// DENY-ALL AT THE PATH LEVEL — python `file_bridge` is canonical. The record's
+// DENY-ALL AT THE PATH LEVEL — the record's
 // `allow` list names what the bridge EXPOSES, relative to `root`: a file, or
 // everything under a directory (`.` = the whole root). No list exposes NOTHING.
 // Every path verb sees only exposed paths; anything else is `not_found` whether
 // or not it exists, and `list` also shows the directories on the way to one.
 
-/// python `posixpath.normpath(path or ".")` of a ROOT-RELATIVE path; `None` when
+/// The normalised form of a ROOT-RELATIVE path (empty is `.`); `None` when
 /// it is absolute ([`is_absolute`]) or climbs out.
 pub(crate) fn norm(path: &str) -> Option<String> {
     if is_absolute(path) {
@@ -755,8 +753,8 @@ pub(crate) fn exposed(allow: &[String], path: &str) -> bool {
         .any(|s| s == "." || *s == p || p.starts_with(&format!("{s}/")))
 }
 
-/// The kernel's own state folder (`.fantastic/`: records, the CLI channel
-/// token `cli/mcp.yaml`). No `allow` list exposes it, at any depth.
+/// The kernel's own state folder (`.fantastic/`: records and their lines, the
+/// local channels). No `allow` list exposes it, at any depth.
 pub(crate) fn is_state_path(norm_path: &str) -> bool {
     norm_path.split('/').any(|s| s == ".fantastic")
 }
@@ -800,7 +798,7 @@ fn unexposed(verb: &str, path: &str) -> Value {
     v
 }
 
-/// THE CLAMP FIRST, then the list, on BOTH ends — python `_gate_path`.
+/// THE CLAMP FIRST, then the list, on BOTH ends.
 pub(crate) fn gate_path(
     verb: &str,
     root: &Result<PathBuf, String>,
@@ -818,7 +816,7 @@ pub(crate) fn gate_path(
     (!(exposed(allow, path) && lands_exposed(r, allow, path))).then(|| unexposed(verb, path))
 }
 
-/// The exposure check for one path verb, placed where python places it: after
+/// The exposure check for one path verb, placed after
 /// that verb's own argument checks (an argument fault answers first — `None`
 /// here lets the verb report it), before any disk access.
 fn exposure(
@@ -892,7 +890,7 @@ fn keep_exposed(out: &mut Value, allow: &[String], root: &Result<PathBuf, String
     }
 }
 
-/// How an edit is written — python `_reflect`'s `edit_grammar`, verbatim.
+/// How an edit is written.
 const EDIT_GRAMMAR: &str = "one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / \
      <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. \
      `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides \
@@ -911,8 +909,8 @@ const COMPOSE: &str = "every content-carrying verb (`write`, `edit`, `append`) t
      is needed. An edit names its files as an array in the payload: \
      `\"edits\": [{\"path\": \"a.py\", \"hunks\": 2}]`.";
 
-/// python's `_reflect`: identity + the resolved root + the readonly flag + the
-/// auth posture, in python's key order. It NEVER refuses — a root that escapes
+/// The reflect: identity + the resolved root + the readonly flag + the
+/// auth posture, in a fixed key order. It NEVER refuses — a root that escapes
 /// the running dir is shown as configured, with the violation in `root_error`.
 fn reflect_reply(
     agent_id: &AgentId,
@@ -950,7 +948,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
         Ok(r) => r,
         Err(e) => return e,
     };
-    // Python's branches, in python's order: absent ⇒ not_found (+path); present
+    // The branches, in order: absent ⇒ not_found (+path); present
     // but not a dir ⇒ bad_arg; the OS refusing the walk ⇒ transport_error.
     let entries = match list_entries(root, path_str) {
         Ok(Listing::Entries(e)) => e,
@@ -975,7 +973,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
     for entry in entries {
         let name = fs::file_name(&entry);
         // The entry's path AS A CALLER NAMES IT — under the listed dir, links not
-        // followed (python `posixpath.join(_norm(path) or ".", entry.name)`), so an
+        // followed (the normalised path joined with the entry name), so an
         // exposed symlinked dir lists what it serves.
         let rel = match norm(path_str).as_deref() {
             None | Some(".") => name.clone(),
@@ -988,7 +986,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
             obj.insert("type".to_string(), json!("dir"));
         } else {
             obj.insert("type".to_string(), json!("file"));
-            // python: a stat that fails (a dangling symlink) reports -1.
+            // A stat that fails (a dangling symlink) reports -1.
             let size = std::fs::metadata(&entry).map_or(-1, |m| m.len() as i64);
             obj.insert("size".to_string(), json!(size));
         }
@@ -1003,7 +1001,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
     })
 }
 
-/// What `list` found at the path — python's three branches, told apart before
+/// What `list` found at the path — three branches, told apart before
 /// any of them is rendered.
 enum Listing {
     Absent,
@@ -1023,7 +1021,7 @@ fn list_entries(root: &Path, path: &str) -> Result<Listing, String> {
 
 /// `delete path recursive?` — a file, an EMPTY dir, or (`recursive:true`) a
 /// dir tree. A symlink is UNLINKED, never followed (so a dangling one is still
-/// a deletable name). A bare delete on a populated dir refuses like python's
+/// a deletable name). A bare delete on a populated dir refuses like
 /// `rmdir`.
 fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: bool) -> Value {
     if readonly {

@@ -173,9 +173,10 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;
+        // the panel first: fit draws the first agent alone
         rig.panel("a", "e87_a", [120, 120, 320, 200], PANEL, "", IDLE, &json!({})).await?;
         rig.place(CANVAS, &terminal(), 520, 120, 360, 220).await?;
-        let start = rig.op(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+        let start = rig.cell_call(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         info.insert("start".into(), start);
         // the background's source is the canvas's state: check 6 reads it back
         info.insert("bg_set".into(), rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
@@ -229,11 +230,10 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_is_one_exec_agent_with_no_grant_fields() {
+    fn the_terminal_is_one_exec_agent() {
         let t = terminal();
         assert_eq!(t["id"], CELL);
         assert_eq!(t["handler_module"], "exec_bridge.tools");
-        assert!(t.get("can_call").is_none() && t.get("callable_by").is_none());
         assert!(PANEL.starts_with("export function mount(ctx)"));
     }
 }

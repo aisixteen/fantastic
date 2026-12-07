@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 // THE KERNEL LIST RENDERER (#871): its pure shaping (the agent's `kernels` -> rows).
 
-const JS = fileURLToPath(new URL("../../../src/kern/kernels_renderer.js", import.meta.url));
+const JS = fileURLToPath(new URL("../../../bundles/fantastic-kernels/src/kernels_renderer.js", import.meta.url));
 const src = readFileSync(JS, "utf8");
 const from = src.indexOf("// pure\n");
 const to = src.indexOf("// end pure");

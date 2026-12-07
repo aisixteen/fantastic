@@ -22,14 +22,13 @@ use tokio::sync::Notify;
 
 /// ONE queued payload — the whole payload, bytes included.
 ///
-/// Python queues the payload DICT, so a `write_stream`'s `bytes` value rides on
-/// the inbox like any other field and a drainer encodes the queued dict straight
-/// through `encode_frame`. A `serde_json::Value` cannot hold bytes, so the rust
-/// carrier splits: `payload` is the head (null at the bytes field) and `body` is
+/// A `write_stream`'s `bytes` value must ride on the inbox like any other field,
+/// and a drainer encodes the queued payload through `encode_frame`. A
+/// `serde_json::Value` cannot hold bytes, so the carrier splits: `payload` is the head (null at the bytes field) and `body` is
 /// a [`Blob`] — the steps WITHIN the payload to where the value lived (a literal
 /// key stays one step), which is exactly what `_binary_path` names below
 /// `payload` once a drainer nests the payload in its own envelope. Without this
-/// half a watcher could never receive the binary frame python sends it.
+/// half a watcher could never receive the binary frame.
 #[derive(Clone, Debug)]
 pub struct InboxItem {
     /// The payload dict, SHARED: the call's own payload, its mirrors to every
@@ -319,7 +318,7 @@ mod tests {
     async fn a_queued_item_keeps_its_raw_body() {
         // A payload carrying bytes rides the inbox WHOLE — the head with
         // `null` at the bytes field, the raw body alongside — so a drainer can
-        // rebuild the binary frame python sends.
+        // rebuild the binary frame.
         let (tx, mut rx) = inbox();
         tx.send(InboxItem::binary(
             json!({"type": "write_stream", "bytes": null}),

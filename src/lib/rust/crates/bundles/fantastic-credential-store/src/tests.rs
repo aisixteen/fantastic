@@ -1,6 +1,6 @@
 //! credential_store: secrets by ref, bound to a host, read by whoever the call
-//! gate admits — the twin of python
-//! `credential_store/tests/test_credential_store.py`. Tests never touch the real
+//! gate admits.
+//! Tests never touch the real
 //! keychain or home: the file backend writes under a temp dir, the keychain
 //! backend runs on an in-memory keychain.
 
@@ -44,7 +44,7 @@ impl Fixture {
     }
 }
 
-/// python `_mk`: a kernel with a guid, four plain agents each holding a line on
+/// A kernel with a guid, four plain agents each holding a line on
 /// `creds`, and the store (file under the temp dir).
 async fn mk(meta: Value) -> Fixture {
     let keychain = Arc::new(MemoryKeychain::default());
@@ -95,7 +95,6 @@ async fn mk(meta: Value) -> Fixture {
     Fixture { k, keychain, tmp }
 }
 
-/// python `_call`.
 async fn call(k: &Arc<Kernel>, payload: Value, as_: Option<&str>) -> Outcome {
     let item = Item::new(AgentId::from("creds"), payload);
     match as_ {
@@ -121,7 +120,7 @@ async fn op(k: &Arc<Kernel>, payload: Value) -> Value {
         .result
 }
 
-/// python `_declare`: declare refs the ONE way there is — the operator's
+/// Declares refs the ONE way there is — the operator's
 /// `update_agent` on the store's `refs`. It replaces the map, so the refs already
 /// there ride along.
 async fn declare(k: &Arc<Kernel>, refs: Value) {
@@ -140,7 +139,7 @@ async fn declare(k: &Arc<Kernel>, refs: Value) {
     assert_eq!(out["updated"], json!(true), "{out}");
 }
 
-/// python `_seed`: the operator declares `openai/main` — alice its reader, bob its
+/// The operator declares `openai/main` — alice its reader, bob its
 /// writer — then stores its value.
 async fn seed(k: &Arc<Kernel>) -> Outcome {
     declare(k, json!({"openai/main": {"host": "api.openai.com"}})).await;
@@ -192,11 +191,11 @@ async fn set_stores_the_value_0600_and_the_record_keeps_only_metadata() {
     assert_eq!(rec["refs"]["openai/main"]["fields"], json!(["api_key"]));
 }
 
-/// THE FILE IS PYTHON'S, BYTE FOR BYTE — the kernel's YAML emitter over every
+/// THE FILE IS BYTE-EXACT — the kernel's YAML emitter over every
 /// map's keys sorted, each ref's entry `{fields, host}` (the host stored WITH the
-/// value), so either runtime reads the other's.
+/// value).
 #[tokio::test]
-async fn the_file_is_pythons_bytes() {
+async fn the_file_is_byte_exact() {
     let f = mk(json!({})).await;
     declare(
         &f.k,
@@ -221,7 +220,7 @@ async fn the_file_is_pythons_bytes() {
          h.example\n  openai/main:\n    fields:\n      api_key: sk-live-0123456789abcdef\n    \
          host: h.example\n"
     );
-    // and a python-written file reads back
+    // and a hand-written file reads back
     std::fs::write(
         f.file(),
         "refs:\n  openai/main:\n    fields:\n      api_key: sk-from-python\n    host: \
@@ -229,7 +228,7 @@ async fn the_file_is_pythons_bytes() {
     )
     .unwrap();
     set_mode(f.file(), 0o600).unwrap();
-    let got = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "h.example"}), None).await;
     assert_eq!(got.result["fields"], json!({"api_key": "sk-from-python"}));
 }
 
@@ -254,7 +253,7 @@ async fn set_never_creates_a_ref_update_agent_declares_it() {
     declare(&f.k, json!({"mine": {"host": "x.example"}})).await;
     let made = call(&f.k, put.clone(), Some("maker")).await;
     assert_eq!(made.result["stored"], json!(true), "{}", made.result);
-    let got = call(&f.k, json!({"type": "get", "ref": "mine"}), Some("maker")).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "mine", "host": "x.example"}), Some("maker")).await;
     assert_eq!(
         got.result["fields"],
         json!({"token": KEY}),
@@ -296,7 +295,7 @@ async fn forget_drops_the_value_and_keeps_the_declaration() {
     // a reader now finds the ref declared and empty
     let empty = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         Some("alice"),
     )
     .await;
@@ -315,7 +314,7 @@ async fn forget_drops_the_value_and_keeps_the_declaration() {
     assert_eq!(back.result["stored"], json!(true), "{}", back.result);
     let got = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         Some("alice"),
     )
     .await;
@@ -445,7 +444,7 @@ async fn a_file_others_can_read_is_refused_loud() {
     let f = mk(json!({})).await;
     seed(&f.k).await;
     set_mode(f.file(), 0o644).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     let uid = own_uid();
     assert_eq!(
@@ -462,7 +461,7 @@ async fn a_file_others_can_read_is_refused_loud() {
     let real = f.tmp.path().join("real.yaml");
     std::fs::rename(f.file(), &real).unwrap();
     symlink(&real, f.file()).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     assert!(out.result["error"]
         .as_str()
@@ -556,7 +555,7 @@ async fn the_keychain_backend_keeps_one_item_per_ref() {
             ))
         );
         assert!(!f.file().exists(), "no file is written");
-        let got = call(&f.k, json!({"type": "get", "ref": "openai/main"}), None).await;
+        let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
         assert_eq!(got.result["fields"], json!({"api_key": KEY}));
         call(&f.k, json!({"type": "forget", "ref": "openai/main"}), None).await;
         assert!(f.keychain.accounts().is_empty());
@@ -589,7 +588,7 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     }))
     .await;
     std::env::set_var(var, KEY);
-    let got = call(&f.k, json!({"type": "get", "ref": "ci/key"}), Some("alice")).await;
+    let got = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
     assert_eq!(
         got.result,
         json!({"ref": "ci/key", "host": "api.example", "fields": {"api_key": KEY}})
@@ -602,7 +601,7 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     .await;
     assert_eq!(w.result["arg"], json!("backend"), "{}", w.result);
     std::env::remove_var(var);
-    let gone = call(&f.k, json!({"type": "get", "ref": "ci/key"}), Some("alice")).await;
+    let gone = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
     assert_eq!(gone.status.as_str(), "failed", "{}", gone.result);
     assert_eq!(
         gone.result["error"],
@@ -696,7 +695,7 @@ async fn one_ref_bound_to_several_hosts_reads_for_each_and_refuses_a_third() {
 
 // ─── the host at rest ────────────────────────────────────────────────────────
 
-/// python `_at_rest` — the `get {ref, host}` host-mismatch shape: bound to the
+/// The `get {ref, host}` host-mismatch shape: bound to the
 /// declared host, not the stored one.
 fn at_rest(r: &str, stored: &str, declared: &str) -> Value {
     json!({
@@ -721,7 +720,6 @@ async fn a_redeclared_host_reads_nothing_until_the_value_is_set_again() {
     entry["host"] = json!("attacker.example");
     declare(&f.k, json!({"openai/main": entry})).await;
     for payload in [
-        json!({"type": "get", "ref": "openai/main"}),
         json!({"type": "get", "ref": "openai/main", "host": "attacker.example"}),
     ] {
         let out = call(&f.k, payload, Some("alice")).await;
@@ -745,7 +743,7 @@ async fn a_redeclared_host_reads_nothing_until_the_value_is_set_again() {
     );
     let got = call(
         &f.k,
-        json!({"type": "get", "ref": "openai/main"}),
+        json!({"type": "get", "ref": "openai/main", "host": "attacker.example"}),
         Some("alice"),
     )
     .await;
@@ -817,7 +815,7 @@ async fn a_stored_value_without_a_host_is_refused() {
         }
         let out = call(
             &f.k,
-            json!({"type": "get", "ref": "openai/main"}),
+            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
             Some("alice"),
         )
         .await;
@@ -827,7 +825,7 @@ async fn a_stored_value_without_a_host_is_refused() {
 }
 
 #[test]
-fn host_is_pythons_urlsplit_netloc_lowercased() {
+fn host_is_the_netloc_lowercased() {
     let h = |s: &str| host(Some(&json!(s)));
     assert_eq!(
         h("https://api.openai.com/v1").as_deref(),
@@ -924,7 +922,9 @@ async fn missing_args_and_unknown_verbs_are_refused_by_the_agents_entry() {
     let f = mk(json!({})).await;
     for (payload, reason, arg) in [
         (json!({"type": "set", "fields": {"k": "v"}}), "missing_arg", "ref"),
-        (json!({"type": "get", "ref": ""}), "bad_arg", "ref"),
+        (json!({"type": "get", "ref": "", "host": "h"}), "bad_arg", "ref"),
+        (json!({"type": "get", "ref": "openai/main"}), "missing_arg", "host"),
+        (json!({"type": "get", "ref": "openai/main", "host": ""}), "bad_arg", "host"),
         (json!({"type": "forget"}), "missing_arg", "ref"),
         (json!({"type": "set", "host": "h", "ref": "r", "fields": {"k": "v"}}), "bad_arg", "host"),
     ] {
@@ -950,8 +950,8 @@ async fn missing_args_and_unknown_verbs_are_refused_by_the_agents_entry() {
     assert_eq!(unk["verb"], json!("nonsense"), "{unk}");
 }
 
-/// Concurrent writes lose nothing: python's read-modify-write runs with no await
-/// in between; here dispatches run on many threads, so the store serializes it.
+/// Concurrent writes lose nothing: the read-modify-write runs with no await
+/// in between, and dispatches run on many threads, so the store serializes it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_sets_lose_no_ref() {
     let f = mk(json!({})).await;
@@ -1009,7 +1009,7 @@ async fn a_set_and_a_get_leave_the_value_in_no_row_event_or_store() {
         AgentId::from("alice"),
         fantastic_kernel::test_support::send_settled(&f.k, vec![Item::new(
             AgentId::from("creds"),
-            json!({"type": "get", "ref": "openai/main"}),
+            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
         )
         .with_id("get-1")]),
     )
@@ -1111,7 +1111,6 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(src.contains("call({ type: \"list\" })"), "it reads through its web_call: {src}");
-    assert!(src.contains("ctx.agent.reflect()"), "the grants come from its plain reflect: {src}");
     assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
 }
 

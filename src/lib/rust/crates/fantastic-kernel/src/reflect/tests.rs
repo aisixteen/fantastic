@@ -220,7 +220,7 @@ async fn tree_ids_is_paged_and_the_cursor_walks_the_whole_tree() {
         .remove(0)
         .result;
     assert_eq!(all["tree"].as_array().unwrap().len(), 6); // self + 5
-                                                          // No further page ⇒ no cursor key at all (python inserts `next` only
+                                                          // No further page ⇒ no cursor key at all (`next` is inserted only
                                                           // when one exists; there is no `tree_next`).
     assert!(all.get("next").is_none(), "{all}");
     assert!(all.get("tree_next").is_none(), "{all}");
@@ -293,7 +293,7 @@ async fn an_agent_can_read_its_own_authority() {
 
     // ...and the same `can` key rides every WIRING tree node (`detail:full`), so
     // the whole authorization landscape is readable from ONE root reflect. The
-    // distilled roster carries purpose, not posture (python `_PURPOSE_KEYS`).
+    // distilled roster carries purpose, not posture.
     let tree = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "reflect", "detail": "full"}),
@@ -312,7 +312,7 @@ async fn an_agent_can_read_its_own_authority() {
 
 #[tokio::test]
 async fn tree_children_keep_creation_order() {
-    // Python's `_children` is a plain dict, so the tree frame, `tree=ids` and
+    // The children are kept in a plain insertion-ordered map, so the tree frame, `tree=ids` and
     // the descendant walk all read insertion order — never sorted by id.
     let kernel = Arc::new(Kernel::new());
     let root = mk_agent("kernel_state", None);
@@ -367,7 +367,7 @@ async fn tree_children_keep_creation_order() {
     );
 }
 
-// ─── The reflect flags are python's ─────────────
+// ─── The reflect flags ─────────────
 
 /// A bundle whose reflect names a sentence and a `mode` (or raises, for the
 /// agent named `boom`).
@@ -385,9 +385,6 @@ impl crate::bundle::Handler for RosterBundle {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         rosterbundle_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        rosterbundle_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -540,7 +537,7 @@ async fn reflect_carries_the_declared_verbs_and_no_other_docs() {
         .map(String::as_str)
         .collect();
     assert_eq!(shown, ["boom", "modeless", "ping", "reflect"], "{c}");
-    // Python order: `tree`, `next`, `bundles`.
+    // Key order: `tree`, `next`, `bundles`.
     let r = kernel_reflect(
         &kernel,
         json!({"type": "reflect", "tree": "ids", "limit": 1, "bundles": "ids"}),
@@ -556,7 +553,7 @@ async fn reflect_carries_the_declared_verbs_and_no_other_docs() {
 async fn distilled_tree_reflect_echoes_to_node_watchers() {
     // The per-node reflect is a REAL dispatch: the node's watchers hear
     // `{type:'reflect'}`, and an `internal` call row is written that nothing
-    // settles. Python `_run_dispatch`.
+    // settles.
     let (kernel, root) = roster_kernel();
     let node = probe_child(&kernel, "watched", &root, json!({}));
     let watcher = mk_agent("tap", Some(root.id.clone()));
@@ -603,7 +600,7 @@ async fn distilled_tree_reflect_echoes_to_node_watchers() {
 
 #[tokio::test]
 async fn a_raising_roster_node_fails_the_reflect() {
-    // python: the exception propagates out of `_roster` and `_settle_once`
+    // The exception propagates out of the roster and the settle
     // records the whole reflect `failed`.
     let (kernel, root) = roster_kernel();
     let _boom = probe_child(&kernel, "boom", &root, json!({}));
@@ -934,9 +931,6 @@ impl crate::bundle::Handler for Named {
     fn verbs(&self) -> &'static [crate::Verb] {
         named_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        named_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -951,7 +945,7 @@ impl crate::bundle::Handler for Named {
 }
 
 #[tokio::test]
-async fn bundles_page_like_python() {
+async fn bundles_page_in_name_order() {
     let mut kernel = Kernel::new();
     let mut reg = crate::bundle::BundleRegistry::new();
     reg.register("charlie.tools", Named("charlie"));
@@ -1048,7 +1042,7 @@ async fn bundles_page_like_python() {
 
 #[tokio::test]
 async fn a_probe_registered_bundle_is_absent_from_the_catalog() {
-    // Python lists entry-point bundles only; a fixture imported without
+    // Only entry-point bundles are listed; a fixture imported without
     // one dispatches but is not installable.
     let (kernel, root) = roster_kernel();
     let ids = kernel_reflect(
@@ -1176,9 +1170,6 @@ impl crate::bundle::Handler for Schemaed {
     fn verbs(&self) -> &'static [crate::Verb] {
         schemaed_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        schemaed_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         &schemaed_record::RECORD
     }
@@ -1192,7 +1183,7 @@ impl crate::bundle::Handler for Schemaed {
     }
 }
 
-/// Python `_available_bundles(schemas=True)`: `bundles=all` carries a bundle's
+/// `bundles=all` carries a bundle's
 /// `schema` — its declared record, after `name`/`handler_module`, and only
 /// there; the cheap `bundles=ids` listing stays names.
 #[tokio::test]
@@ -1251,9 +1242,6 @@ impl crate::bundle::Handler for Free {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         free_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        free_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -1461,8 +1449,9 @@ async fn reflect_at_create_level_adds_creatable_bundles_with_schemas() {
 #[tokio::test]
 async fn a_creator_reads_the_catalog_on_its_own_reflect_and_none_on_the_root() {
     let kernel = v9_kernel();
-    // the line on the root, held by the creator and by each ancestor that caps it
-    for holder in ["canvas_garage", "canvas_root", "user"] {
+    // the line on the root, held by each ancestor that caps it and by the creator
+    // (ancestors first: a line written over a narrower ancestor is trimmed)
+    for holder in ["user", "canvas_root", "canvas_garage"] {
         crate::test_support::grant(
             &kernel,
             holder,
@@ -1515,15 +1504,16 @@ async fn a_hidden_node_is_omitted_and_its_visible_children_lifted_with_their_rea
     let chat1 = handler_child(&kernel, "chat1", "chat", &garage, json!({}));
     let canvas1 = handler_child(&kernel, "canvas1", "canvas", &chat1, json!({}));
     handler_child(&kernel, "chat2", "chat", &canvas1, json!({}));
+    // the caps first: a line written on a cap trims the lines below it
+    for cap in ["team_1", "t1_lead"] {
+        crate::test_support::grant(&kernel, cap, "canvas_garage", json!({"call": ["ping"]}));
+    }
     crate::test_support::grant(
         &kernel,
         "t1_w1",
         "canvas_garage",
         json!({"create": {"who": ["*"], "what": {"chat": {}}}}),
     );
-    for cap in ["t1_lead", "team_1"] {
-        crate::test_support::grant(&kernel, cap, "canvas_garage", json!({"call": ["ping"]}));
-    }
     assert_eq!(
         kernel.held(&AgentId::from("t1_w1"), &AgentId::from("canvas1")),
         Held::Nothing

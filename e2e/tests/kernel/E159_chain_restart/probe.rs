@@ -22,7 +22,7 @@
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::kernel_fx::pyexec::{allowed_dash_c, python};
+use fantastic_e2e::kernel_fx::pyexec::allowed_dash_c;
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable, DB};
 use fantastic_e2e::kernel_fx::{last_user, until};
 use fantastic_e2e::lines::{all};
@@ -120,7 +120,7 @@ async fn make_ai(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, can: V
 
 async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut HostKernel, lead_m: &Mock, work_m: &Mock, c: &mut Checks) -> Result<()> {
     let token = fantastic_e2e::ws::token("t");
-    let py = python()?;
+    let py = fantastic_e2e::pyexec::python()?.display().to_string();
     let resumed = format!("print('resumed-{token}')");
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "exec_bridge.tools", "id": EX, "cwd": work.display().to_string(),

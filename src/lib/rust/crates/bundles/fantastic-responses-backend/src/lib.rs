@@ -5,11 +5,11 @@
 //! assembly, the one-pass loop (incl. RAW tool-call parsing), status phase
 //! machine and history persistence live in ai-core.
 //!
-//! Python `responses_backend` is canonical. Responses-local extras:
+//! Responses-local extras:
 //!
 //! - the key is read before EACH request from the record's `credentials: {store,
 //!   ref}` — a ref in a `credential_store`, sent only to the ref's host
-//!   (`fantastic_ai_core::credentials`) — never from the environment or the
+//!   (`fantastic_ai::credentials`) — never from the environment or the
 //!   record. `credentials` is REQUIRED; a refused read fails the pass, naming
 //!   the store and the ref. No key-storage verb, no sidecar.
 //! - NO guessed host and NO guessed model: `endpoint` (the full `…/v1/responses`
@@ -26,14 +26,14 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::provider::{
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::record::{Credentials, ProviderRecord};
-use fantastic_ai_core::{agent_loop::BackendConfig, helpers, verbs};
+use fantastic_ai::declared::provider;
+use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
@@ -42,7 +42,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// `handler_module` key under which this bundle registers.
@@ -57,14 +57,13 @@ pub const DEFAULT_MAX_TOKENS: i64 = 8192;
 /// EDGE TRANSPORT FAILURES. A 4xx, or any 5xx
 /// carrying a JSON body, is the endpoint deliberately answering and stays loud;
 /// these codes with a NON-JSON body are a CDN/proxy error page and are retried,
-/// bounded. Python `provider.py`'s `TRANSPORT_CODES`.
+/// bounded.
 const TRANSPORT_CODES: [u16; 8] = [502, 503, 504, 520, 521, 522, 523, 524];
 
-/// Attempts spent on a transport code before giving up — python `RETRIES`.
+/// Attempts spent on a transport code before giving up.
 const RETRIES: u32 = 2;
 
-/// Seconds slept between transport attempts, times the attempt number — python
-/// `BACKOFF`.
+/// Seconds slept between transport attempts, times the attempt number.
 const BACKOFF: f64 = 1.5;
 
 /// Reasoning deltas: raw chain of thought (an open-weights model behind a proxy)
@@ -83,27 +82,18 @@ const CFG: BackendConfig = BackendConfig {
     name: "responses_backend",
     // A server's window is the record's to name (`context_window`); the kernel
     // cannot read it.
-    model_window: fantastic_ai_core::constants::DEFAULT_CONTEXT_WINDOW,
+    model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
 // ── HTTP client cache (the key rides each request, never the client) ─
 
-static HTTP_CLIENTS: OnceLockHttpMap = OnceLockHttpMap::new();
-
 /// Per agent: its client.
 type ClientMap = HashMap<AgentId, Arc<reqwest::Client>>;
 
-struct OnceLockHttpMap(OnceLock<Mutex<ClientMap>>);
-impl OnceLockHttpMap {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, ClientMap> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("HTTP_CLIENTS poisoned")
-    }
+/// The clients of the agents of `kernel` ([`Kernel::extension`]): two kernels in one
+/// process never share a client.
+fn http_clients(kernel: &Kernel) -> Arc<Mutex<ClientMap>> {
+    kernel.extension::<Mutex<ClientMap>>("responses.http_clients")
 }
 
 /// An error WITH ITS CAUSES — reqwest's `Display` prints only the outer layer.
@@ -127,8 +117,8 @@ fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .default_headers(headers)
         .connect_timeout(Duration::from_secs(15))
-        // A fresh connection per request and HTTP/1.1 only — python opens a new
-        // `httpx.AsyncClient` per pass; a pooled or h2 connection through the
+        // A fresh connection per request and HTTP/1.1 only: a new
+        // client per pass, since a pooled or h2 connection through the
         // CloudFront proxy can die mid-request.
         .pool_max_idle_per_host(0)
         .http1_only()
@@ -138,27 +128,29 @@ fn build_client() -> Result<reqwest::Client, String> {
 
 /// The cached client for this agent — the transport only: the key is read per
 /// request and rides that request's headers.
-fn get_or_build_client(self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
-    if let Some(c) = HTTP_CLIENTS.lock().get(self_id).cloned() {
+fn get_or_build_client(kernel: &Kernel, self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
+    let clients = http_clients(kernel);
+    if let Some(c) = clients.lock().expect("http clients poisoned").get(self_id).cloned() {
         return Ok(c);
     }
     let client = Arc::new(build_client()?);
-    HTTP_CLIENTS
+    clients
         .lock()
+        .expect("http clients poisoned")
         .insert(self_id.clone(), Arc::clone(&client));
     Ok(client)
 }
 
-fn drop_cached_client(self_id: &AgentId) {
-    HTTP_CLIENTS.lock().remove(self_id);
+fn drop_cached_client(kernel: &Kernel, self_id: &AgentId) {
+    http_clients(kernel).lock().expect("http clients poisoned").remove(self_id);
 }
 
 // ── plain messages → Responses translation ──────────────────────────
 
-/// Python `responses_backend.provider._to_responses`: ai-core's messages →
+/// ai-core's messages →
 /// (`instructions`, typed input items).
 ///
-/// The LAST system message wins (an assignment in python) and a falsy one means
+/// The LAST system message wins and a falsy one means
 /// no `instructions` key at all; a falsy user/assistant content becomes
 /// `(no content)`; every other role is dropped. Tool calls and replies are already
 /// inline text, so there is no function_call/function_call_output translation.
@@ -199,6 +191,8 @@ fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
 // ── the provider ────────────────────────────────────────────────────
 
 struct ResponsesProvider {
+    /// The kernel whose client cache this provider uses.
+    kernel: Arc<Kernel>,
     self_id: AgentId,
     endpoint: String,
     model: String,
@@ -206,7 +200,7 @@ struct ResponsesProvider {
     key: Arc<dyn KeySource>,
     max_tokens: i64,
     /// The record's `sampling` object, merged VERBATIM into the body after the
-    /// fixed fields (python `body.update(self._sampling)`); it may not name a
+    /// fixed fields; it may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
     sampling: Map<String, Value>,
     /// The endpoint's reported prompt size and the last stop reason — ai_core
@@ -242,7 +236,7 @@ impl Provider for ResponsesProvider {
         messages: &[Value],
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
-        // Python's order: the endpoint, then the model, then the key (read
+        // The order: the endpoint, then the model, then the key (read
         // inside the pass, before the request).
         if self.endpoint.is_empty() {
             return Err(ProviderError::raised(
@@ -257,7 +251,7 @@ impl Provider for ResponsesProvider {
                  one. Name a model on the agent record (model=...).",
             ));
         }
-        // PYTHON'S KEY ORDER — `model, input, max_output_tokens, stream, store,
+        // THE KEY ORDER — `model, input, max_output_tokens, stream, store,
         // instructions`, then the record's sampling knobs.
         let (instructions, items) = to_responses(messages);
         let mut body = Map::new();
@@ -278,8 +272,8 @@ impl Provider for ResponsesProvider {
             body.insert(k.clone(), v.clone());
         }
         let body = Value::Object(body);
-        // THE KEY, read before EACH request (python `await self._key(...)` in
-        // the headers): a refused read raises inside the pass.
+        // THE KEY, read before EACH request
+        // in the headers; a refused read raises inside the pass.
         let key = self.key.key(&self.endpoint).await?.unwrap_or_default();
         let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
             .map_err(|e| ProviderError::raised(format!("api_key has illegal header chars: {e}")))?;
@@ -290,7 +284,7 @@ impl Provider for ResponsesProvider {
 
         let mut attempt: u32 = 0;
         let resp = loop {
-            let client = get_or_build_client(&self.self_id).map_err(ProviderError::raised)?;
+            let client = get_or_build_client(&self.kernel, &self.self_id).map_err(ProviderError::raised)?;
             let req = client
                 .post(&self.endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth.clone())
@@ -360,11 +354,11 @@ struct SseState {
     final_response: Option<Value>,
     /// Set once the terminal event arrived: nothing after it is read.
     stop: bool,
-    /// The `type` of every `response.output_item.added` item, in order — python's
-    /// `kinds`. The one fact that tells "the model wrote a native call" from "the
+    /// The `type` of every `response.output_item.added` item, in order.
+    /// The one fact that tells "the model wrote a native call" from "the
     /// connection died before any content". A missing type appends `None`.
     kinds: Vec<Value>,
-    wrap: fantastic_ai_core::think::ThinkWrap,
+    wrap: fantastic_ai::think::ThinkWrap,
     report: ReportCell,
     /// A BOUNDED side call (`max_tokens` given): stopping at the bound is an
     /// ANSWER, not a fault — the caller reads `stop_reason`.
@@ -378,7 +372,7 @@ impl SseState {
             final_response: None,
             stop: false,
             kinds: Vec::new(),
-            wrap: fantastic_ai_core::think::ThinkWrap::new(),
+            wrap: fantastic_ai::think::ThinkWrap::new(),
             report,
             bounded,
         }
@@ -402,7 +396,7 @@ impl SseState {
     }
 
     /// The stream ended: record the stop reason, then the terminality verdict.
-    /// Python: `"max_tokens" if reason == "max_output_tokens" else (reason or
+    /// The stop reason: `"max_tokens" if reason == "max_output_tokens" else (reason or
     /// status)`; a bounded side call cut at its bound is an answer; anything but
     /// `completed` is a loud error naming what the stream contained.
     fn finish(&self) -> Option<String> {
@@ -521,10 +515,10 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|r| r.get("error"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            return Err(format!("responses stream failed: {}", fantastic_ai_core::helpers::shown(&err)));
+            return Err(format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)));
         }
         "error" => {
-            return Err(format!("responses stream error: {}", fantastic_ai_core::helpers::shown(&obj)));
+            return Err(format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)));
         }
         _ => {} // created / in_progress / *.done / content_part.* — ignored
     }
@@ -532,12 +526,12 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
 }
 
 /// `FANTASTIC_AI_WIRE=1` prints the outgoing budget and each completion's terminal
-/// status with its item types — python `provider.py`'s two lines, nothing else.
+/// status with its item types — two lines, nothing else.
 fn wire_on() -> bool {
     std::env::var("FANTASTIC_AI_WIRE").as_deref() == Ok("1")
 }
 
-/// python `f"[wire] -> max_output_tokens={…} items={len(items)}"`.
+/// The request line, `[wire] -> max_output_tokens={…} items={n}`.
 fn wire_request_line(body: &Value, items: usize) -> String {
     format!(
         "[wire] -> max_output_tokens={} items={}",
@@ -545,7 +539,7 @@ fn wire_request_line(body: &Value, items: usize) -> String {
     )
 }
 
-/// python `f"[wire] <- status={status!r} reason={reason!r} items={kinds!r}"`.
+/// The reply line, `[wire] <- status=… reason=… items=…`.
 fn wire_reply_line(st: &SseState) -> String {
     format!(
         "[wire] <- status={} reason={} items={}",
@@ -663,9 +657,9 @@ pub struct ResponsesRecord {
     pub model: Option<String>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
-    pub clock: fantastic_ai_core::record::StreamClock,
+    pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Runner params merged verbatim into the request body.
     pub sampling: Option<Map<String, Value>>,
     /// The credential store and ref holding the key, read at each request.
@@ -699,10 +693,6 @@ impl Handler for ResponsesBundle {
         provider::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &RECORD
     }
@@ -714,17 +704,17 @@ impl Handler for ResponsesBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai_core::remote_provider::Keys { backend: BACKEND, required: true }),
+            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: true }),
             None,
             {
-                let id = agent_id.clone();
-                move |m, key| build_provider_with(&id, m, key)
+                let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+                move |m, key| build_provider_with(&k, &id, m, key)
             },
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
         .await
@@ -742,18 +732,23 @@ impl Handler for ResponsesBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        drop_cached_client(agent_id);
+        drop_cached_client(kernel, agent_id);
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
 }
 
 /// The provider this agent is configured for — built per call from the record
-/// (python `make_provider`) with the key read for the pass from the record's
+/// with the key read for the pass from the record's
 /// `credentials` (a step before it, #795).
 /// The record is passed in (`complete` lays the pass's `model` over the agent's).
-fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
-    // python's argument order: `endpoint`, `model`, `max_tokens`, then the
+fn build_provider_with(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+) -> Arc<dyn Provider> {
+    // The argument order: `endpoint`, `model`, `max_tokens`, then the
     // provider's own check of `sampling`.
     // `endpoint` and `model` are REQUIRED on the record — nothing is guessed.
     let (endpoint, model) = match (
@@ -795,6 +790,7 @@ fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dy
         .unwrap_or_default();
     let stream_idle = stream_idle_of(&meta);
     Arc::new(ResponsesProvider {
+        kernel: Arc::clone(kernel),
         self_id: agent_id.clone(),
         endpoint,
         model,
@@ -806,8 +802,7 @@ fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dy
     })
 }
 
-/// Request-body keys this provider sets itself; `sampling` may not touch them
-/// (python `provider._OWNED_KEYS`).
+/// Request-body keys this provider sets itself; `sampling` may not touch them.
 const OWNED_KEYS: [&str; 6] = [
     "model",
     "input",
@@ -817,7 +812,7 @@ const OWNED_KEYS: [&str; 6] = [
     "store",
 ];
 
-/// `reflect` — python `_make_reflect` with no `reflect_extra`.
+/// `reflect` with no extra fields.
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(verbs::reflect_base(
         agent_id,

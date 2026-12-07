@@ -1,10 +1,8 @@
 //! The request handlers behind the ordered route table.
 //!
-//! One `dispatch` walks the table exactly as starlette's `Router.app` walks
-//! `app.routes` (first FULL match, then the first PARTIAL as `405`, then the
-//! trailing-slash toggle as `307`, then FastAPI's `404`), and each handler
-//! mirrors its python twin in `PB/web/host/src/web/app.py` and
-//! `PB/io/web_rest/src/web_rest/tools.py`.
+//! One `dispatch` walks the table in order (first FULL match, then the first
+//! PARTIAL as `405`, then the trailing-slash toggle as `307`, then `404`), and
+//! each handler answers one route.
 
 use crate::routes::{self, Handler, Resolved, RouteTable};
 use crate::{mimetypes, ws, AppState, FAVICON_PNG};
@@ -18,8 +16,8 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock as AsyncRwLock;
 
-/// Header carrying a caller-chosen execution id on a REST POST. Mirrors
-/// `X-Fantastic-Auth`: dispatch metadata rides the carrier, never the body.
+/// Header carrying a caller-chosen execution id on a REST POST: dispatch
+/// metadata rides the carrier, never the body.
 const EXEC_ID_HEADER: &str = "x-fantastic-execution-id";
 /// `secret` marks — comma-separated paths into the body, shown as `[secret]`.
 const SECRET_HEADER: &str = "x-fantastic-secret";
@@ -28,21 +26,18 @@ const SECRET_HEADER: &str = "x-fantastic-secret";
 /// rest of the envelope is JSON on `X-Fantastic-Payload`, and the one
 /// bytes-valued field is named by `X-Fantastic-Bytes-Field` (default `bytes`).
 const OCTET_CT: &str = "application/octet-stream";
-/// The INGRESS credential on the http modality — the http envelope is the
-/// request HEADER, so the dispatched payload never carries the token.
-const AUTH_HEADER: &str = "x-fantastic-auth";
 const PAYLOAD_HEADER: &str = "x-fantastic-payload";
 /// Header naming the one bytes-valued field on an octet request/reply.
 const BYTES_FIELD_HEADER: &str = "x-fantastic-bytes-field";
 
 /// The most body bytes a rest leg reads from one request: io_bridge's one frame
-/// cap. Python `web_rest.MAX_BODY`.
+/// cap.
 pub(crate) const MAX_BODY: usize = fantastic_io_bridge::codec::MAX_FRAME;
 
 /// The ws leg's socket: a MESSAGE, like a frame, is at most io_bridge's one frame
 /// cap. tungstenite's default message cap is 64 MiB, so a message
 /// fragmented into frames under the frame cap would be buffered and parsed at
-/// four times what python's server (uvicorn's `ws_max_size`) allows.
+/// four times the frame cap.
 pub(crate) fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
     tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
         max_message_size: Some(fantastic_io_bridge::codec::MAX_FRAME),
@@ -54,7 +49,7 @@ pub(crate) fn ws_config() -> tokio_tungstenite::tungstenite::protocol::WebSocket
 /// The request body — at most `limit` bytes, read chunk by chunk; `None` when it
 /// is larger, with nothing past the bound read (a `declared` Content-Length over
 /// it is refused before one byte). A stream that fails mid-read is an empty body,
-/// as the unbounded read before it answered. Python `_read_body`.
+/// as the unbounded read before it answered.
 pub(crate) async fn read_capped(
     body: Body,
     declared: Option<u64>,
@@ -78,10 +73,10 @@ pub(crate) async fn read_capped(
     Some(buf)
 }
 
-/// One chunk of the file proxy, python's `length: 262144`.
+/// One chunk of the file proxy: `length: 262144`.
 const CHUNK: u64 = 262_144;
 
-/// starlette's `Router.app` over the live table.
+/// Walk the live route table.
 pub(crate) async fn dispatch(
     state: AppState,
     table: Arc<AsyncRwLock<RouteTable>>,
@@ -102,7 +97,7 @@ pub(crate) async fn dispatch(
         Some(Ok((handler, caps))) => run(state, handler, caps, &query, req).await,
         Some(Err(allow)) => routes::method_not_allowed(&allow),
         None => {
-            // starlette's `redirect_slashes`: http only, never for `/`.
+            // Toggle the trailing slash: http only, never for `/`.
             if !websocket && path != "/" {
                 let toggled = if path.ends_with('/') {
                     path.trim_end_matches('/').to_string()
@@ -145,12 +140,12 @@ async fn run(
         }
         Handler::RestReflectRoot(owner) => {
             let q = query.to_string();
-            rest_reflect(state, owner, "kernel".to_string(), q, req.headers().clone()).await
+            rest_reflect(state, owner, "kernel".to_string(), q).await
         }
         Handler::RestReflectTarget(owner) => {
             let target = caps.first().cloned().unwrap_or_default();
             let q = query.to_string();
-            rest_reflect(state, owner, target, q, req.headers().clone()).await
+            rest_reflect(state, owner, target, q).await
         }
         Handler::Ws(leg) => ws_upgrade(state, leg, caps, req).await,
     }
@@ -158,7 +153,7 @@ async fn run(
 
 // ─── `GET /{agent_id}/file/{path:path}` ─────────────────────────────
 
-/// python `agent_file` — any agent answering `read_stream{path,offset,length}`
+/// Any agent answering `read_stream{path,offset,length}`
 /// becomes an HTTP file server. The request is handed to the web host
 /// (`fetch_file` — this route is the transport, the operator) and the HOST reads
 /// each chunk AS ITSELF, so `web`'s own lines judge it; anything that does not answer with a chunk is a 404, and only an
@@ -172,8 +167,8 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
     let web = state.web_agent_id.clone();
     let kernel = Arc::clone(&state.kernel);
     let (meta, first) = read_chunk(&kernel, &web, &target, &path, json!(0)).await;
-    // PYTHON'S TEST IS THE CHUNK, not the absence of an error:
-    // `isinstance(first.get("bytes"), (bytes, bytearray))`. Anything that did
+    // THE TEST IS THE CHUNK, not the absence of an error: the reply must carry
+    // raw bytes under `bytes`. Anything that did
     // not answer with a chunk — a denial, a missing file, an agent that is not
     // a SOURCE at all — is a 404.
     let Some(first) = first else {
@@ -198,16 +193,15 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
         return routes::respond(StatusCode::NOT_FOUND, &[], None, Vec::new());
     };
     let ct = mimetypes::content_type(&path);
-    // python: `headers={"content-length": str(size)} if size else None` — a
-    // zero size sends NO content-length and the body is chunked.
+    // A zero size sends NO content-length and the body is chunked.
     let size = meta.get("size").and_then(Value::as_u64).filter(|n| *n != 0);
     let kernel = Arc::clone(&state.kernel);
     // hyper polls the body after this handler returned, outside its scope: each
     // later read runs with the server's identity again
     let inherited = state.inherited.clone();
-    // python's generator: yield the chunk; stop on a TRUTHY `eof`; else read on
-    // at `chunk["next_offset"]` — a chunk without one raises KeyError, which
-    // aborts the body mid-stream.
+    // Yield the chunk; stop on a TRUTHY `eof`; else read on
+    // at `chunk["next_offset"]` — a chunk without one aborts the body
+    // mid-stream.
     let stream = futures_util::stream::unfold(
         (Some(Step::Yield(meta, first)), kernel, target, path, web),
         move |(step, kernel, target, path, web)| {
@@ -228,8 +222,8 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
                             (None, kernel, target, path, web),
                         ));
                     };
-                    // Every chunk is handed to the host the same way; python
-                    // breaks on anything that is not a chunk.
+                    // Every chunk is handed to the host the same way; anything
+                    // that is not a chunk ends the body.
                     let (m2, body) = inherited
                         .scope(read_chunk(&kernel, &web, &target, &path, n))
                         .await;
@@ -250,7 +244,7 @@ enum Step {
     Next(Value),
 }
 
-/// ONE file-proxy chunk, THROUGH THE BATCH (C37/C40): python `_fetch` hands
+/// ONE file-proxy chunk, THROUGH THE BATCH (C37/C40): the route hands
 /// `fetch_file` to the web host — this route is the transport, so the hand-in
 /// is the operator's — and the host's handler sends `read_stream` as itself, so
 /// `web`'s own lines judge it. The chunk comes
@@ -277,7 +271,7 @@ async fn read_chunk(
     let Some(out) = browser_read(|then| kernel.call(item, then)).await else {
         return (Value::Null, None);
     };
-    // python takes the chunk at the reply's `bytes` key; one anywhere else is
+    // The chunk is at the reply's `bytes` key; one anywhere else is
     // not a chunk
     (out.result, out.body.and_then(|b| b.into_at("bytes")))
 }
@@ -319,8 +313,8 @@ where
 
 // ─── `POST /<rest_id>/{target_id}` ──────────────────────────────────
 
-/// python `_rest_call` — the REST verb channel, JSON leg and octet leg.
-/// python `_too_large` — the 413 for a body past [`MAX_BODY`].
+/// The REST verb channel, JSON leg and octet leg.
+/// The 413 for a body past [`MAX_BODY`].
 fn too_large() -> Response {
     let mut r = fantastic_kernel::refusal::refusal(
         fantastic_kernel::refusal::TRANSPORT_ERROR,
@@ -338,14 +332,10 @@ fn too_large() -> Response {
     )
 }
 
-/// GATE FIRST, THEN THE BODY. A POST is judged by the
-/// leg's ingress rule on what the request says up front — its target and its
-/// `X-Fantastic-Auth` credential — and only an admitted request's body is read,
-/// at most [`MAX_BODY`] bytes (io_bridge's `MAX_FRAME`); a larger body is refused
-/// 413, loud, with nothing past the bound read (a declared `Content-Length` over
-/// it is refused unread). Reading and parsing the whole body before the gate
-/// would let a client the leg is about to refuse make the kernel buffer any
-/// amount of data. Python `_rest_call`.
+/// THE BODY, BOUNDED. At most [`MAX_BODY`] bytes are read (io_bridge's
+/// `MAX_FRAME`); a larger body is refused 413, loud, with nothing past the bound
+/// read (a declared `Content-Length` over it is refused unread). The call is then
+/// sent as the leg, and the leg's `can` lines judge it.
 async fn rest_post(
     state: AppState,
     owner: AgentId,
@@ -361,13 +351,7 @@ async fn rest_post(
         .filter(|v| !v.is_empty())
         .map(|v| v.split(',').map(|m| m.trim().to_string()).collect());
     let content_type = header_str(header::CONTENT_TYPE.as_str()).unwrap_or_default();
-    let auth_token = header_str(AUTH_HEADER);
-    // THE GATE FIRST, on what the request says before its body: the target and
-    // the `X-Fantastic-Auth` credential. A refused client's body is never read.
-    if let Some(denial) = rest_gate(&state, &owner, &target_id, "", auth_token.as_deref()) {
-        return denial;
-    }
-    // python `declared.isdigit()` — a Content-Length that is not plain digits
+    // A Content-Length that is not plain digits
     // declares nothing
     let declared = header_str(header::CONTENT_LENGTH.as_str())
         .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
@@ -377,11 +361,11 @@ async fn rest_post(
     };
 
     if content_type.starts_with(OCTET_CT) {
-        // python `json.loads(headers.get(...) or "{}")` — an EMPTY header value
+        // An EMPTY header value
         // is an empty envelope, not a parse error.
         let raw = header_str(PAYLOAD_HEADER).filter(|v| !v.is_empty());
         let payload: Value = match raw {
-            // STRICT: python `strict_loads` — what not every runtime can
+            // STRICT: what not every runtime can
             // hold is "not valid JSON".
             Some(s) => match fantastic_io_bridge::codec::loads(&s) {
                 Ok(v) => v,
@@ -400,17 +384,17 @@ async fn rest_post(
                 "web_rest: X-Fantastic-Payload must be a JSON object",
             );
         };
-        // python binds the body under the NAMED field (`payload[header or
-        // "bytes"] = body`) — ONE LITERAL TOP-LEVEL KEY, never a path: `a.b` is
+        // The body is bound under the NAMED field (the header, or
+        // `bytes`) — ONE LITERAL TOP-LEVEL KEY, never a path: `a.b` is
         // the key `"a.b"`, and a nested `a.b` the envelope already holds is left
         // as sent (a WS frame's `_binary_path` names the same key `["payload",
         // "a.b"]`). Each
         // handler reads its OWN key (`paste_image` reads `data`, `write_stream`
         // reads `bytes`). The kernel's binary channel carries the body under that
         // key (`Item::with_binary_key`), so the target finds it exactly where
-        // python's dict holds it. The slot keeps its place (or is appended) —
-        // overwriting any header value there, as python's assignment does — so
-        // the call row lists the field where python's dict holds it. An absent
+        // the payload holds it. The slot keeps its place (or is appended) —
+        // overwriting any header value there — so
+        // the call row lists the field there. An absent
         // or empty header is `bytes`.
         let field = header_str(BYTES_FIELD_HEADER)
             .filter(|v| !v.is_empty())
@@ -418,8 +402,8 @@ async fn rest_post(
         obj.insert(field.clone(), Value::Null);
         let payload = Value::Object(obj);
         // THROUGH THE BATCH, with the header's execution id NAMING the execution
-        // — python builds `{target, payload+bytes}`, sets `item["id"]`
-        // from `X-Fantastic-Execution-Id`, and HANDS it to this leg
+        // — the item `{target, payload+bytes}` takes its `id`
+        // from `X-Fantastic-Execution-Id` and is HANDED to this leg
         // (`inbound_call`), whose handler sends it onward as the leg — so a
         // repeated id on the same target REPLAYS instead of re-running.
         let body = fantastic_kernel::Blob::new(
@@ -443,18 +427,17 @@ async fn rest_post(
     let payload: Value = if body.is_empty() {
         json!({})
     } else {
-        // CPython `json.loads(bytes)` DETECTS THE ENCODING first, so a
+        // The JSON text's encoding is DETECTED first, so a
         // UTF-8 BOM, a UTF-16 or a UTF-32 body all parse; `serde_json` reads
         // UTF-8 only. A body that will not decode at
-        // all is a MALFORMED BODY — python catches its `UnicodeDecodeError`
-        // beside `JSONDecodeError` and answers the same 400.
+        // all is a MALFORMED BODY — answered with the same 400 as a parse error.
         let Some(text) = decode_json_bytes(&body) else {
             return json_error(
                 StatusCode::BAD_REQUEST,
                 "web_rest: request body is not valid JSON",
             );
         };
-        // STRICT: python `strict_loads(body)`.
+        // STRICT.
         match fantastic_io_bridge::codec::loads(&text) {
             Ok(v) => v,
             // Don't echo the parser exception back — generic message only
@@ -531,22 +514,15 @@ fn inbound_call(
 
 // ─── `GET /<rest_id>/_reflect[/{target_id}]` ────────────────────────
 
-/// python `_reflect_target` / `_reflect_kernel` — the browser-pastable reflect
+/// The browser-pastable reflect
 /// shortcuts, composed from the query flags; a null reply is a bare 404.
 async fn rest_reflect(
     state: AppState,
     owner: AgentId,
     target_id: String,
     query: String,
-    headers: HeaderMap,
 ) -> Response {
     let payload = routes::reflect_payload(&query);
-    let token = headers
-        .get(AUTH_HEADER)
-        .map(|v| routes::latin1(v.as_bytes()));
-    if let Some(denial) = rest_gate(&state, &owner, &target_id, "reflect", token.as_deref()) {
-        return denial;
-    }
     let target = AgentId::from(target_id.as_str());
     // A BROWSER'S GET, like the file proxy's chunk (`read_chunk`): the hand-in acks,
     // and its settle is the HTTP response the browser reads — the one HTTP boundary
@@ -566,15 +542,14 @@ async fn rest_reflect(
     )
 }
 
-/// CPython `json.detect_encoding` + `b.decode(<enc>, "surrogatepass")` — the
-/// first half of `json.loads(bytes)`. `None` = the bytes do not decode,
-/// which in python is an uncaught `UnicodeDecodeError` (a 500).
+/// Detect the encoding of the JSON bytes and decode them (surrogates allowed).
+/// `None` = the bytes do not decode.
 ///
-/// A HEADER goes through `json.loads(str)` instead, which does NOT detect an
-/// encoding and REFUSES a leading BOM — so this is the body's path only.
+/// A HEADER is parsed as text, with NO encoding detection, and a leading BOM is
+/// REFUSED — so this is the body's path only.
 ///
-/// RESIDUAL: python decodes with `surrogatepass`, so a lone surrogate survives
-/// into the `str` it parses. A rust `String` cannot hold one, so such a body
+/// RESIDUAL: a lone surrogate would survive decoding, but a
+/// `String` cannot hold one, so such a body
 /// reads as undecodable here instead of parsing.
 fn decode_json_bytes(b: &[u8]) -> Option<String> {
     const BOM_UTF8: &[u8] = &[0xEF, 0xBB, 0xBF];
@@ -583,7 +558,7 @@ fn decode_json_bytes(b: &[u8]) -> Option<String> {
     const BOM_UTF16_BE: &[u8] = &[0xFE, 0xFF];
     const BOM_UTF16_LE: &[u8] = &[0xFF, 0xFE];
 
-    // python's ladder, in its order: a UTF-32 BOM before a UTF-16 one (the
+    // The ladder, in order: a UTF-32 BOM before a UTF-16 one (the
     // UTF-32-LE BOM starts with the UTF-16-LE BOM), then UTF-8, then the
     // null-byte pattern of a BOM-less body.
     if b.starts_with(BOM_UTF32_BE) {
@@ -666,8 +641,8 @@ fn decode_utf32(b: &[u8], big_endian: bool) -> Option<String> {
 
 // ─── shared REST pieces ─────────────────────────────────────────────
 
-/// A dispatched reply is 200 even when it carries `{error}` (python parity);
-/// only the INGRESS gate and a malformed request are 4xx, and a `None` reply
+/// A dispatched reply is 200 even when it carries `{error}`;
+/// only a malformed or oversized request is 4xx, and a `None` reply
 /// is `204`.
 pub(crate) fn json_reply(reply: Value) -> Response {
     if reply.is_null() {
@@ -690,56 +665,19 @@ fn json_error(status: StatusCode, message: &str) -> Response {
     )
 }
 
-/// The INGRESS gate on a REST leg — python parity (`web_rest/tools.py::_gate`).
-/// A leg carrying NO `ingress_rule` is SEALED, like every other io leg, and the
-/// denial names the true cause instead of an egress refusal.
-fn rest_gate(
-    state: &AppState,
-    owner: &AgentId,
-    target: &str,
-    verb: &str,
-    token: Option<&str>,
-) -> Option<Response> {
-    use fantastic_io_bridge::authorizer::{ingress, Action, Decision, Rules};
-
-    let rules = match state.kernel.resolve_target(owner.as_str()) {
-        Some(a) => Rules::of(&a.record().meta).unwrap_or_default(),
-        // No record for the mounting leg ⇒ nothing granted it anything. Sealed.
-        None => Rules::default(),
-    };
-    let decision = ingress::resolve(&rules).authorize(&Action {
-        kind: "call",
-        target,
-        verb,
-        token,
-    });
-    match decision {
-        Decision::Allow => None,
-        Decision::Deny(denial) => {
-            let body = denial.to_refusal();
-            Some(routes::respond(
-                StatusCode::FORBIDDEN,
-                &[],
-                Some("application/json"),
-                body.to_string().into_bytes(),
-            ))
-        }
-    }
-}
-
 // ─── the WS upgrade ─────────────────────────────────────────────────
 
-/// The upgrade, as uvicorn's websockets server answers it: axum checks the
+/// The upgrade: axum checks the
 /// request (method, `Connection`, `Upgrade`, version, key — its own refusals),
-/// then `Sec-WebSocket-Extensions` is negotiated as python's
-/// `ServerPerMessageDeflateFactory()` does ([`ws_deflate::server_negotiate`]),
-/// and the `101` goes out in uvicorn's header order (`Upgrade, Connection,
+/// then `Sec-WebSocket-Extensions` is negotiated as the
+/// per-message deflate factory does ([`ws_deflate::server_negotiate`]),
+/// and the `101` goes out in this header order (`Upgrade, Connection,
 /// Sec-WebSocket-Accept, Sec-WebSocket-Extensions?, date, server`). The
 /// upgraded socket runs [`ws::ws_loop`] over a [`ws_deflate::DeflateStream`]
 /// carrying what was negotiated.
 ///
-/// A header python cannot parse is its `400`, a compressor its zlib cannot
-/// build (a 256-byte server window) its `500` — each with python's body.
+/// A header that cannot be parsed is a `400`, a compressor zlib cannot
+/// build (a 256-byte server window) a `500`.
 async fn ws_upgrade(
     state: AppState,
     leg: AgentId,
@@ -822,7 +760,7 @@ async fn ws_upgrade(
     resp
 }
 
-/// python's aborted handshake (`legacy/server.py`): the status, `Date`,
+/// An aborted handshake: the status, `Date`,
 /// `Content-Length`, `Content-Type: text/plain`, `Connection: close` and the
 /// body — no `server` header.
 fn handshake_refused(status: StatusCode, body: String) -> Response {

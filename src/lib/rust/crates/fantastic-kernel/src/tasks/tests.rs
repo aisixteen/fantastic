@@ -1,7 +1,5 @@
 //! The TASK TABLE — `ps` + `cancel`, the kernel's process table.
 //!
-//! Mirrors Python's `tests/test_task_table.py` (the canonical contract).
-//!
 //! The unit is a TASK (ONE in-flight dispatch), not an agent: `"<agent>:<n>"`
 //! is a pid, and tasks form a TREE through the send chain (a `send` issued
 //! inside a handler is a CHILD of that handler's task). `ps` reads the live
@@ -75,9 +73,6 @@ impl Handler for SlowBundle {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         slowbundle_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        slowbundle_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -770,9 +765,9 @@ async fn on_cancel_hook_runs_and_releases_its_resource() {
 }
 
 #[tokio::test]
-async fn on_cancel_failure_prints_python_line() {
-    // Python `print(f"  [cancel] {self.id} bundle on_cancel raised:
-    // {e}")` (`_agent.py:2858-2859`) — STDOUT, and cancel is not refusable:
+async fn on_cancel_failure_prints_a_stdout_line() {
+    // The kernel prints `  [cancel] <id> bundle on_cancel raised:
+    // <e>` — STDOUT, and cancel is not refusable:
     // the abort still happens even though the hook errored. (The line
     // itself is reviewed by inspection — see the note on the state-
     // subscriber twin about capturing process stdout under parallel tests.)
@@ -1091,7 +1086,7 @@ async fn a_keepalive_loop_is_neither_waited_for_nor_cancelled() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_forked_service_loop_is_not_waited_for_but_is_cancelled() {
-    // python `Kernel.shutdown_agents`: the quiet wait ignores `_keepalive` AND
+    // `Kernel.shutdown_agents`: the quiet wait ignores `_keepalive` AND
     // `_forked`. A forked service loop (a PTY reader, a subprocess pump) never
     // ends, so waiting for one spent the WHOLE `QUIET_TIMEOUT` on every stop
     // and then cancelled it anyway. The cancel step still takes it — unlike a
@@ -1207,9 +1202,9 @@ async fn spawn_task_writes_a_task_row() {
 }
 
 /// A task whose parent has already ended keeps NAMING it — never dropped to
-/// `None` (python `_kernel.py:602-616`): a task put outside every subtree cannot
+/// `None`: a task put outside every subtree cannot
 /// be reached by `cancel` on the caller that forked it, and `ps` would answer
-/// `parent: null` where python names the dispatch that spawned it.
+/// `parent: null` instead of naming the dispatch that spawned it.
 #[tokio::test]
 async fn a_task_keeps_a_parent_that_has_already_ended() {
     let sh = Arc::new(Shared::default());
@@ -1240,7 +1235,7 @@ async fn a_task_keeps_a_parent_that_has_already_ended() {
         "the id survives the parent — `null` would put it outside every subtree"
     );
     // And it is therefore NOT a root, so the shutdown sweep leaves it to the
-    // subtree it belongs to (python's `roots only` skip).
+    // subtree it belongs to (the `roots only` skip).
     assert!(!kernel.tasks.is_root(&forked));
 }
 
@@ -1257,8 +1252,8 @@ mod per_instance_verbs {
     }
 }
 
-/// DYNAMIC VERBS — python
-/// `test_docs_of_an_agent_read_its_own_table_when_its_bundle_names_one`: a bundle
+/// DYNAMIC VERBS:
+/// the docs of an agent read its own table when its bundle names one: a bundle
 /// whose agents serve different verbs declares them per agent instance
 /// (`dynamic_verbs`); the verb docs of its `reflect` render them beside the builtin
 /// ones.
@@ -1277,7 +1272,7 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
         fn verbs(&self) -> &'static [crate::Verb] {
             per_instance_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &Agent) -> Vec<crate::DynVerb> {
+        fn dynamic_verbs(&self, agent: &Agent, _kernel: &crate::Kernel) -> Vec<crate::DynVerb> {
             if agent.id.as_str() == "plain" {
                 return Vec::new();
             }

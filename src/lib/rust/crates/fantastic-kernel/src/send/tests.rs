@@ -52,7 +52,7 @@ fn summarize_never_truncates() {
 fn summarize_short_payload_unchanged() {
     let v = json!({"type": "ping"});
     let s = summarize_payload(&v, None);
-    // python `json.dumps` separators: `, ` and `: `, not rust's compact form.
+    // Separators are `, ` and `: `, not the compact form.
     assert_eq!(s, r#"{"type": "ping"}"#);
 }
 
@@ -116,7 +116,7 @@ async fn watch_then_emit_fans_payload_to_watcher() {
     crate::send::as_operator(kernel
         .emit(&AgentId::from("src"), json!({"type": "hello", "k": 1})))
         .await;
-    // Watcher receives the RAW emit payload (python parity — see
+    // Watcher receives the RAW emit payload (see
     // `Kernel::fanout`). A state subscriber gets the `kind:"emit"` event;
     // a watcher sees what was actually emitted.
     let got = tokio::time::timeout(std::time::Duration::from_millis(100), rx_watcher.recv())
@@ -227,9 +227,6 @@ async fn a_binary_item_routes_through_bundle_handle_binary() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -286,7 +283,7 @@ async fn a_binary_item_routes_through_bundle_handle_binary() {
 
 #[tokio::test]
 async fn binary_dispatch_refusals_match_the_text_channel() {
-    // Python has ONE dispatch path for both channels, so a binary send to
+    // There is ONE dispatch path for both channels, so a binary send to
     // a bare agent (no handler_module) or one whose bundle is not installed
     // answers the exact same UNHANDLED shape + `verb` the text channel does —
     // not a different, binary-only wording.
@@ -352,9 +349,6 @@ async fn a_binary_bundle_error_settles_raised() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -432,10 +426,10 @@ async fn reflect_tree_ids_lists_every_agent_of_the_tree() {
 }
 
 #[tokio::test]
-async fn handler_module_not_installed_is_the_python_unhandled_shape() {
+async fn handler_module_not_installed_is_the_unhandled_shape() {
     // `agent <id!r>: handler_module <hm!r> cannot be imported in this
     // runtime: <tail>` — the stable PREFIX is pinned; the exception tail is
-    // not (python's own wording drifts between runs), so only the prefix and
+    // not (its own wording drifts between runs), so only the prefix and
     // the `reason`/`verb` machine fields are checked.
     let kernel = Arc::new(Kernel::new());
     let root = make_agent("kernel_state");
@@ -493,9 +487,6 @@ async fn a_handler_reads_its_caller_not_itself() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -900,9 +891,6 @@ impl crate::bundle::Handler for C36Bundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         c36bundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        c36bundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -918,7 +906,7 @@ impl crate::bundle::Handler for C36Bundle {
                 json!({"error": "х".repeat(300), "reason": "not_found", "extra": 1}),
             )),
             // Echoes back WHATEVER `error` value the caller sent, so one
-            // handler can probe every falsy shape python's truthiness admits.
+            // handler can probe every falsy shape truthiness admits.
             "echo_error" => Ok(Some(
                 json!({"error": payload.get("error").cloned().unwrap_or(Value::Null)}),
             )),
@@ -959,7 +947,7 @@ async fn a_dispatch_writes_a_call_row_with_outcome() {
     let rows = crate::test_support::rows_about(&kernel, &worker.id);
     assert_eq!(rows.len(), 1, "one call row on the TARGET: {rows:?}");
     let call = &rows[0];
-    // PYTHON'S KEY ORDER: the row as it was written, then the two keys the store
+    // THE KEY ORDER: the row as it was written, then the two keys the store
     // adds (`{**row, "id": rid, "agent": agent_id}` — `id` keeps its place).
     // The whole call goes down — the payload verbatim, the retry budget, the
     // attempt count, the deadline — and is what the kernel flushes into its
@@ -976,7 +964,7 @@ async fn a_dispatch_writes_a_call_row_with_outcome() {
     assert_eq!(call["named"], json!(true));
     assert_eq!(call["retries"], json!(0));
     assert_eq!(call["attempts"], json!(1));
-    // NO DEADLINE ⇒ `null` in RAM — python's row carries the key the same way.
+    // NO DEADLINE ⇒ `null` in RAM — the row carries the key the same way.
     assert_eq!(call["timeout"], Value::Null);
     assert!(crate::yaml_io::row_to_doc(call).contains("\ntimeout: null\n"));
     assert_eq!(call["kind"], json!("call"));
@@ -999,7 +987,7 @@ async fn a_dispatch_writes_a_call_row_with_outcome() {
 
 #[tokio::test]
 async fn an_unnamed_kernel_reflect_writes_no_row() {
-    // Python's UNNAMED `kernel` reflect fast path (`_agent.py:846`) — a
+    // The UNNAMED `kernel` reflect fast path — a
     // pure identity read with no ledger entry, no call row, no task-table
     // row, and the outcome's pid is None.
     let (kernel, _worker) = c36_kernel();
@@ -1025,7 +1013,7 @@ async fn an_unnamed_kernel_reflect_writes_no_row() {
 #[tokio::test]
 async fn a_named_kernel_reflect_still_opens_the_ledger() {
     // Contrast: an `id` in the payload (named or joining) still opens the
-    // ledger (`_agent.py:816`) — ONLY the unnamed path skips it.
+    // ledger — ONLY the unnamed path skips it.
     let (kernel, _worker) = c36_kernel();
     let out = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel"),
@@ -1051,7 +1039,7 @@ async fn a_named_kernel_reflect_still_opens_the_ledger() {
 }
 
 #[tokio::test]
-async fn an_errored_call_row_stamps_the_python_error_and_reason() {
+async fn an_errored_call_row_stamps_the_error_and_reason() {
     let (kernel, worker) = c36_kernel();
     crate::test_support::send_settled(&kernel, vec![Item::new(worker.id.clone(), json!({"type": "nope"}))])
         .await;
@@ -1101,8 +1089,8 @@ async fn only_a_null_or_empty_error_settles_completed() {
 }
 
 /// THE SETTLE ROW keeps what `stored_outcome` keeps — an UNNAMED call's
-/// `{status, bytes}` (its body went to its caller; python's growth fix, §3) —
-/// and the final attempts. The live call row keeps the python STAMP.
+/// `{status, bytes}` (its body went to its caller) —
+/// and the final attempts. The live call row keeps the STAMP.
 #[tokio::test]
 async fn the_settle_row_keeps_what_stored_outcome_keeps() {
     let (kernel, worker) = c36_kernel();
@@ -1138,7 +1126,7 @@ async fn the_settle_row_keeps_what_stored_outcome_keeps() {
 
 #[tokio::test]
 async fn a_refusal_that_opened_no_call_row_appends_no_settle() {
-    // `pid is None` ⟺ nothing reached the task table; python's `_stamp_call`
+    // `pid is None` ⟺ nothing reached the task table; `_stamp_call`
     // returns on the same test, so no ending is written for a beginning that
     // was never written down.
     let (kernel, _worker) = c36_kernel();
@@ -1174,7 +1162,7 @@ async fn a_nested_send_names_its_caller_as_parent() {
 #[tokio::test]
 async fn a_registered_agent_without_a_reader_cannot_be_a_watcher() {
     // C28/C29: being in the registry is not being a READER. `watch` refuses,
-    // with python's text, hint, `watcher` and `src` — it does not invent a
+    // with its text, hint, `watcher` and `src` — it does not invent a
     // consumer on the caller's behalf.
     let kernel = Arc::new(Kernel::new());
     kernel.register(make_agent("src"));
@@ -1220,9 +1208,6 @@ impl crate::bundle::Handler for PeekInbox {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         sent_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        sent_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -1309,7 +1294,7 @@ async fn send_payload_reaches_the_targets_own_registered_inbox() {
 #[tokio::test]
 async fn emit_to_a_non_agent_id_is_a_noop() {
     // A synthetic id (a browser client `_ws_<hex>`) is not an agent. No
-    // inbox put, no state event — python resolves the agent first and returns.
+    // inbox put, no state event — the agent is resolved first and the call returns.
     let kernel = Arc::new(Kernel::new());
     let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let sink = Arc::clone(&seen);
@@ -1339,17 +1324,17 @@ async fn a_fork_is_rowed_before_the_dispatch_settles_and_its_body_runs_under_it(
     //   `task` row that names it.
     //
     // WHAT IT DOES NOT GUARANTEE, and this test therefore does not assert:
-    // that the body's FIRST row lands before `settle`. Python's FIFO ready queue
-    // runs the body before the settle resumes; rust has no such ordering: the
+    // that the body's FIRST row lands before `settle`. A FIFO ready queue
+    // runs the body before the settle resumes; here there is no such ordering: the
     // body is a `tokio::spawn` and the dispatch settles without waiting on it.
     // On an idle runtime the body usually runs first — tokio parks a fresh spawn
     // in the spawning worker's LIFO slot and runs it at that worker's next
     // yield — but under load it may not have run at all when `send` returns.
-    // Making python's order a GUARANTEE is a kernel change, not something a
+    // Making that order a GUARANTEE is a kernel change, not something a
     // test can assume.
     //
-    // A deeper chain (a spawned body that itself spawns) diverges from python's
-    // id order too; a single `yield_now()` at python's await point in `settle`
+    // A deeper chain (a spawned body that itself spawns) diverges from the expected
+    // id order too; a single `yield_now()` at the await point in `settle`
     // fixes one class (`deliver_reply` rows) and worsens another (`call send`
     // rows), and one worker thread is worse still.
     use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
@@ -1369,9 +1354,6 @@ async fn a_fork_is_rowed_before_the_dispatch_settles_and_its_body_runs_under_it(
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1448,7 +1430,7 @@ async fn a_fork_is_rowed_before_the_dispatch_settles_and_its_body_runs_under_it(
 async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
     // The binary channel's payload rides the inbox WHOLE. The watcher gets
     // the head with `bytes` nulled AND the raw body — which is what the WS drain
-    // re-encodes into the binary frame python sends.
+    // re-encodes into the binary frame.
     use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
     struct Sink;
     #[async_trait::async_trait]
@@ -1462,9 +1444,6 @@ async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1529,10 +1508,10 @@ async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
     assert_eq!(got.body, Some(Blob::key("bytes", vec![1, 2, 3, 4, 5])));
 }
 
-/// A BODY RIDES AT ITS PATH of the payload — where python's dict holds the
+/// A BODY RIDES AT ITS PATH of the payload — where the payload map holds the
 /// bytes (`data` for `paste_image`, `bytes` for `write_stream`). The handler gets
 /// it at that path and a header with NOTHING there; a watcher gets it at that
-/// path with `null` in python's position; the call row records `{len}` there.
+/// path with `null` in its position; the call row records `{len}` there.
 /// A path that names no slot of the payload is refused before anything runs.
 #[tokio::test]
 async fn a_binary_body_rides_at_its_payload_path() {
@@ -1549,9 +1528,6 @@ async fn a_binary_body_rides_at_its_payload_path() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1598,7 +1574,7 @@ async fn a_binary_body_rides_at_its_payload_path() {
     let mut rx = kernel.ensure_inbox(&AgentId::from("tap"));
     assert!(crate::send::as_operator(kernel.watch(&echo.id, AgentId::from("tap"))).await.is_none());
 
-    // the caller names the slot (`data: null`) to keep python's key order
+    // the caller names the slot (`data: null`) to keep the key order
     let out = crate::test_support::send_settled(&kernel, vec![Item::new(
             echo.id.clone(),
             json!({"type": "paste_image", "job_id": 1, "data": null, "mime": "image/png"}),
@@ -1670,10 +1646,10 @@ async fn a_binary_body_rides_at_its_payload_path() {
 }
 
 /// A body bound to ONE LITERAL KEY (`Item::with_binary_key` — the REST octet
-/// leg's `X-Fantastic-Bytes-Field`, python's `payload[field] = body`): `a.b` is
+/// leg's `X-Fantastic-Bytes-Field`): `a.b` is
 /// the key `"a.b"`, never `payload["a"]["b"]`. The handler gets it at that key
 /// with a nested `a.b` left as sent; the watcher and the call row hold the key
-/// where python's dict does; an envelope with no `a` is no refusal.
+/// where a plain map does; an envelope with no `a` is no refusal.
 #[tokio::test]
 async fn a_literal_key_body_is_one_top_level_key() {
     use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
@@ -1689,9 +1665,6 @@ async fn a_literal_key_body_is_one_top_level_key() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1781,7 +1754,7 @@ async fn a_literal_key_body_is_one_top_level_key() {
 
 #[tokio::test]
 async fn binary_dispatch_runs_the_same_pre_bundle_path_as_text() {
-    // python's `handle` is ONE path: the root answers `reflect` with the
+    // `handle` is ONE path: the root answers `reflect` with the
     // substrate identity whether the payload carried bytes or not. The binary
     // channel takes the same path, so an octet `reflect` on the ROOT describes
     // the kernel, never the loader.
@@ -1798,9 +1771,6 @@ async fn binary_dispatch_runs_the_same_pre_bundle_path_as_text() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1843,8 +1813,8 @@ async fn binary_dispatch_runs_the_same_pre_bundle_path_as_text() {
 }
 
 #[tokio::test]
-async fn state_summary_is_python_json_dumps() {
-    // `json.dumps(shrunk, ensure_ascii=False)` — `, `/`: ` separators, raw
+async fn state_summary_has_spaced_separators_and_raw_non_ascii() {
+    // JSON text with `, `/`: ` separators, raw
     // non-ASCII, bytes as `<bytes:N>`, never truncated.
     let kernel = Arc::new(Kernel::new());
     kernel.register(make_agent("tgt"));
@@ -1881,8 +1851,8 @@ async fn a_bytes_payload_summarizes_as_bytes_n() {
     assert_eq!(s, r#"{"type": "write_stream", "bytes": "<bytes:12>"}"#);
 }
 
-/// The marker sits at the body's LITERAL key, as python's `_shrink` writes it in
-/// the dict: `a.b` is the key `"a.b"`, its nested twin `a` → `b` untouched. A
+/// The marker sits at the body's LITERAL key, as the summary writes it in
+/// the map: `a.b` is the key `"a.b"`, its nested twin `a` → `b` untouched. A
 /// nested and a list slot are their own steps.
 #[tokio::test]
 async fn a_literal_dotted_key_summarizes_at_that_key() {
@@ -1909,8 +1879,8 @@ async fn a_literal_dotted_key_summarizes_at_that_key() {
 
 // ─── The kernel's own verbs are DECLARED, and the root's reflect renders them ───
 
-/// The kernel's verbs in declaration order (python's `_SYSTEM_VERB_DOCS` order).
-const KERNEL_VERB_NAMES: [&str; 10] = [
+/// The kernel's verbs in declaration order.
+const KERNEL_VERB_NAMES: [&str; 11] = [
     "create_agent",
     "update_agent",
     "delete_agent",
@@ -1921,13 +1891,14 @@ const KERNEL_VERB_NAMES: [&str; 10] = [
     "cancel",
     "shutdown_agents",
     "kernel_stop",
+    "renderer",
 ];
 
 /// What the root's reflect renders for EVERY kernel verb: `(verb, one-line tier, detailed
 /// tier)`, in declaration order. The one-line tier is the argument list, then the first
 /// sentence of the verb's doc; the detailed tier the whole doc, then each argument with
 /// its type, whether it is required (or its default) and its description.
-const KERNEL_VERB_TEXT: [(&str, &str, &str); 10] = [
+const KERNEL_VERB_TEXT: [(&str, &str, &str); 11] = [
     (
         "create_agent",
         r####"args: handler_module:string of at least 1 character(s) (req), parent_id:string of at least 1 character(s) (req), id:string matching /^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$/?, meta:object? — Creates a CHILD OF `parent_id` — any agent you name (your own id grows your own subtree); 'kernel_state' for top-level"####,
@@ -2013,6 +1984,14 @@ No args."####,
 
 No args."####,
     ),
+    (
+        "renderer",
+        r####"args: id:string of at least 1 character(s) (req) — The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`)"####,
+        r####"The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`). Needs a line on that agent (any verb). Returns {id, source}, `source` null when its bundle draws nothing.
+
+args:
+  id:string of at least 1 character(s) (req) — The agent whose renderer is read."####,
+    ),
 ];
 
 #[test]
@@ -2032,7 +2011,7 @@ fn kernel_verbs_are_declared_in_order_and_rendered() {
 }
 
 #[tokio::test]
-async fn reflect_of_the_root_serves_the_rendered_text_of_all_ten_kernel_verbs() {
+async fn reflect_of_the_root_serves_the_rendered_text_of_all_eleven_kernel_verbs() {
     let kernel = Arc::new(Kernel::new());
     let root = make_agent("kernel_state");
     kernel.register(Arc::clone(&root));
@@ -2047,10 +2026,10 @@ async fn reflect_of_the_root_serves_the_rendered_text_of_all_ten_kernel_verbs() 
         .result;
         assert_eq!(out["tier"], tier, "{out}");
         let verbs = out["verbs"].as_object().expect("verbs");
-        // the ten kernel verbs, then the one every agent answers
+        // the eleven kernel verbs, then the one every agent answers
         let names: Vec<&str> = verbs.keys().map(String::as_str).collect();
-        assert_eq!(names[..10], KERNEL_VERB_NAMES, "{tier}: {out}");
-        assert_eq!(names[10..], ["reflect"], "{tier}: {out}");
+        assert_eq!(names[..11], KERNEL_VERB_NAMES, "{tier}: {out}");
+        assert_eq!(names[11..], ["reflect"], "{tier}: {out}");
         for entry in KERNEL_VERB_TEXT {
             let want = if pick == 1 { entry.1 } else { entry.2 };
             assert_eq!(verbs[entry.0], want, "{tier} {}", entry.0);
@@ -2237,9 +2216,6 @@ impl crate::bundle::Handler for NoReply {
     fn verbs(&self) -> &'static [crate::Verb] {
         noreply_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        noreply_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -2378,9 +2354,6 @@ impl crate::bundle::Handler for Hop {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         sent_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        sent_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -2568,7 +2541,7 @@ async fn while_draining_shutdown_traffic_and_live_work_pass_and_new_roots_do_not
     let (kernel, log) = hop_chain();
     let _ = kernel.shutdown_agents().await;
     assert!(kernel.draining());
-    // a new root — operator or agent — is refused, coded, with python's text
+    // a new root — operator or agent — is refused, coded, with the exact text
     for sender in [None, Some("h_a")] {
         let fut = crate::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("h_b"),
@@ -2718,9 +2691,6 @@ async fn a_marked_value_is_shown_never_kept() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -2810,9 +2780,6 @@ async fn a_bundle_names_its_own_secret_paths() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -2914,9 +2881,6 @@ async fn a_call_error_echoing_a_secret_is_shown_in_the_row() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -2986,9 +2950,6 @@ async fn a_handler_noting_reply_secret_marks_its_settle_row() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -3067,9 +3028,6 @@ async fn two_agents_sending_to_each_other_from_their_handlers_both_finish_losing
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -3133,7 +3091,7 @@ async fn two_agents_sending_to_each_other_from_their_handlers_both_finish_losing
 }
 
 /// While draining, a FORK starting a send is new work: refused. A keepalive fork
-/// (a persister) still sends (python `drain_admits`).
+/// (a persister) still sends.
 #[tokio::test]
 async fn while_draining_a_fork_is_refused_and_a_keepalive_fork_is_not() {
     let (kernel, _log) = hop_chain();
@@ -3262,9 +3220,6 @@ async fn a_web_call_typed_reflect_is_the_handlers_answer_only() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             webonly_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            webonly_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -3450,9 +3405,6 @@ mod shared_payloads {
             }
             fn verbs(&self) -> &'static [crate::Verb] {
                 sent_verbs::VERBS
-            }
-            fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-                sent_verbs::dynamic_verbs(agent)
             }
             fn record(&self) -> &'static crate::RecordDecl {
                 crate::fixture_record!()

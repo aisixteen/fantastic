@@ -83,8 +83,8 @@ impl Handler for GatedStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         Handler::verbs(&*self.inner)
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        Handler::dynamic_verbs(&*self.inner, agent)
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        Handler::dynamic_verbs(&*self.inner, agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         Handler::record(&*self.inner)
@@ -182,9 +182,6 @@ impl Handler for Rec {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         rec_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        rec_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

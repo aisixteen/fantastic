@@ -39,11 +39,3 @@ path = "src/main.rs"
 fantastic-tui = { workspace = true }
 fantastic-kernel = { workspace = true }
 fantastic-system-agents = { path = "src/fantastic-system-agents" }
-serde_json = "1"
-
-[dev-dependencies]
-fantastic-core = { workspace = true }
-fantastic-user = { workspace = true }
-fantastic-system = { path = "src/fantastic-system" }
-async-trait = "0.1"
-tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

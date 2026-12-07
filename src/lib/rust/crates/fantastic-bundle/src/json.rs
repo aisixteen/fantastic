@@ -1,4 +1,4 @@
-//! CPython `json.dumps`.
+//! JSON text with `, ` / `: ` separators, ASCII-escaped on request.
 
 use std::fmt::Write as _;
 
@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::repr::number_json;
 
-/// `json.dumps(v, ensure_ascii=…, indent=…)` with CPython's defaults for
+/// JSON text of `v` (ASCII-escaped and indented on request) with these defaults for
 /// everything else: `, ` and `: ` separators (`,` + newline under `indent`),
 /// insertion order, float repr, and `\uXXXX` escapes (surrogate pairs above the
 /// BMP) under `ensure_ascii`.
@@ -17,7 +17,7 @@ pub fn py_json_dumps(v: &Value, ensure_ascii: bool, indent: Option<usize>) -> St
     out
 }
 
-/// `len(json.dumps(v, ensure_ascii=…))` — the length [`py_json_dumps`] would
+/// The length [`py_json_dumps`] would
 /// answer with no indent, counted without building the text.
 #[must_use]
 pub fn py_json_dumps_len(v: &Value, ensure_ascii: bool) -> usize {

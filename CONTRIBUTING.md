@@ -52,7 +52,7 @@ the full detail.
 
 | runtime | build / run | test | lint / format |
 |---|---|---|---|
-| **rust** (`rust/`) | `cargo build` · `cargo run` (on macOS the build also runs `swift build` for the Foundation Models bridge: Xcode with a macOS 26+ SDK) | `cargo test` | `cargo fmt --check` · `cargo clippy` · `cargo deny check` |
+| **rust** (`src/lib/rust/`, `src/tui/`) | `cargo build` · `cargo run` (on macOS the build also runs `swift build` for the Foundation Models bridge: Xcode with a macOS 26+ SDK) | `cargo test` | `cargo fmt --check` · `cargo clippy` · `cargo deny check` |
 | **canvas page** (`src/tui/web/canvas/`) | pack: `sh scripts/pack.sh` (pinned esbuild, no npm) | `node --test "tests/**/*.test.ts"` | `sh scripts/tsgo.sh -p tsconfig.json` (pinned typescript-go, no npm) |
 
 Container changes: `sh container/build.sh` then `sh container/test/build_smoke.sh`.

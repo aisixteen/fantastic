@@ -1,7 +1,6 @@
-// credential_store's renderer (`export function mount(ctx)`): ref NAMES, hosts, field
-// NAMES and who may use the store. NEVER A VALUE: its `web_call` answers `list`
-// (metadata only), the grants come from its plain `reflect` (`ctx.agent.reflect`),
-// never `get`; the model below keeps three
+// credential_store's renderer (`export function mount(ctx)`): ref NAMES, hosts and field
+// NAMES. NEVER A VALUE: its `web_call` answers `list` (metadata only), never `get`;
+// the model below keeps three
 // whitelisted things per ref, so nothing else of a reply can reach a row.
 // THE READ-ONLY VIEW BODY (one copy per renderer: a renderer is one module, no
 // imports): a header with ⟳, rows drawn as TEXT (never markup), and the agent's
@@ -123,16 +122,7 @@ function credentialsState(reply) {
   return { refs, loaded: d !== null && Array.isArray(d.refs), refusal: refusalOf(reply) };
 }
 
-/** caller -> verbs, from the store's own reflect (the baseline `$…` keys are left out). */
-function grantsOf(reflect) {
-  const m = asDict(asDict(reflect)?.callable_by);
-  if (m === null) return [];
-  return Object.entries(m)
-    .filter(([k]) => !k.startsWith("$"))
-    .map(([k, v]) => [k, typeof v === "string" ? v : asList(v).filter((x) => typeof x === "string").join(", ")]);
-}
-
-function credentialRows(s, grants) {
+function credentialRows(s) {
   const out = [];
   if (s.refusal !== null) out.push(err(`refused: ${s.refusal}`));
   out.push(head("REFS"));
@@ -141,9 +131,6 @@ function credentialRows(s, grants) {
     out.push(line(`${r.name}  host ${r.host ?? "-"}`, 1));
     out.push(dim(`fields: ${r.fields.join(", ")}`, 2));
   }
-  out.push(head("GRANTS · who may use the store"));
-  if (grants.length === 0) out.push(dim("nobody named", 1));
-  for (const [who, verbs] of grants) out.push(line(`${who}: ${verbs}`, 1));
   return out;
 }
 
@@ -153,9 +140,8 @@ export function mount(ctx) {
     // a ref stored or forgotten — the store publishes the ref's name, never a value
     events: ["stored", "forgotten"],
     async load(call) {
-      const [list, reflect] = await Promise.all([call({ type: "list" }), ctx.agent.reflect()]);
-      return { list, reflect };
+      return { list: await call({ type: "list" }) };
     },
-    shape: (d) => credentialRows(credentialsState(d.list), grantsOf(d.reflect)),
+    shape: (d) => credentialRows(credentialsState(d.list)),
   });
 }

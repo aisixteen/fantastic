@@ -129,7 +129,6 @@ impl Runner {
             Cmd::Quit | Cmd::Jump { .. } => {}
 
             Cmd::Watch(agent) => self.watch(agent).await,
-            Cmd::Unwatch(agent) => self.unwatch(agent).await,
 
             Cmd::Stream { agent, payload } => {
                 let (tx, what) = (self.tx.clone(), cmd.what());
@@ -170,7 +169,7 @@ impl Runner {
                 let r = crate::kern::keys::mode().map(|(m, w)| (m.map(|m| m.name().to_string()), w));
                 self.got(Got::KeyMode(r)).await
             }
-            Cmd::Keys => self.got(Got::Keys(crate::kern::keys::stored())).await,
+            Cmd::Keys => self.got(Got::Keys(crate::kern::keys::shell_stored(&self.host))).await,
             Cmd::Saved => send_shelf(Arc::clone(&self.host), self.tx.clone(), false).await,
             Cmd::Prefer { name } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
@@ -342,26 +341,6 @@ impl Runner {
             Cmd::Send { target, payload } => self.act_send(&cmd, target, payload.clone()).await,
             // typed writes are chained per agent ([`Runner::type_in`]), never run here
             Cmd::Typed { .. } => {}
-
-            Cmd::Cancel { task_id } => {
-                // Through the front door, so `on_cancel` hooks run and the subtree
-                // is killed post-order.
-                let (host, tx, what) = (Arc::clone(&self.host), self.tx.clone(), cmd.what());
-                self.host
-                    .operator_then(&self.host.root.clone(), json!({"type":"cancel","task_id":task_id}), move |out| async move {
-                        match Host::read(out) {
-                            Ok(v) => {
-                                let killed = serde_json::from_value(v.get("killed").cloned().unwrap_or(json!([]))).unwrap_or_default();
-                                let _ = tx.send(Ev::Got(Got::Cancelled { killed })).await;
-                                let _ = tx.send(Ev::Got(Got::Ps(host.tasks()))).await;
-                            }
-                            Err(err) => {
-                                let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
-                            }
-                        }
-                    })
-                    .await;
-            }
         }
     }
 
@@ -480,7 +459,7 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
         &h,
         done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-            let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::stored()))).await;
+            let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
             let _ = tx.send(Ev::Got(Got::Created(r))).await;
         }),
     )
@@ -489,12 +468,13 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
 
 /// The shelf, read (a call), then told to the shell; the keys with it when `keys`.
 async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
+    let h = Arc::clone(&host);
     crate::kern::saved::shelf(
-        &host,
+        &h,
         done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
             if keys {
-                let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::stored()))).await;
+                let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
             }
         }),
     )
@@ -604,7 +584,7 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
         // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
         // an agent's, so the pane reads it again
         if v.get("kind").and_then(Value::as_str) == Some("emit")
-            && v.pointer("/payload/type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+            && v.pointer("/payload/type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
         {
             if let (Some(agent), Some(payload)) = (v.get("agent_id").and_then(Value::as_str), v.get("payload")) {
                 let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));

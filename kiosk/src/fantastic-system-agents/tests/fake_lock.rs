@@ -13,7 +13,7 @@ use fantastic_kernel::{
     AgentId, BundleRegistry, Item, Kernel,
 };
 use fantastic_system::lock::{Call, Event, Pin, PinChange, Read};
-use fantastic_system_agents::lock::{LockBundle, HANDLER_MODULE, VERBS};
+use fantastic_system_agents::lock::{LockBundle, HANDLER_MODULE};
 use fantastic_system_agents::sys::{LockOs, OsError};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -326,14 +326,14 @@ async fn lock_is_reachable_by_user_only() {
             .kernel,
     );
     let root = k.root().unwrap().id.0.clone();
-    // what `kern/system` writes: the lock answers `user` and nobody else; `user`
-    // and an AI both name it in their `can_call` (the AI's own egress is open)
-    for (id, can_call) in [("user", json!({"lock": "*"})), ("ai", json!({"lock": "*"}))] {
+    // the kiosk's tree: the lock is `user`'s child, so `user` calls it by position; an AI
+    // beside `user` holds no line on it
+    for id in ["user", "ai"] {
         let r = op(
             &k,
             &root,
             json!({"type": "create_agent", "parent_id": root, "id": id,
-                                     "handler_module": "relay.tools", "can_call": can_call}),
+                                     "handler_module": "relay.tools"}),
         )
         .await;
         assert!(r.get("error").is_none(), "{r}");
@@ -342,7 +342,7 @@ async fn lock_is_reachable_by_user_only() {
         &k,
         &root,
         json!({"type": "create_agent", "parent_id": "user", "id": "lock",
-                                 "handler_module": HANDLER_MODULE, "callable_by": {"user": VERBS}}),
+                                 "handler_module": HANDLER_MODULE}),
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
@@ -353,7 +353,7 @@ async fn lock_is_reachable_by_user_only() {
     assert_eq!(r["locked"], true, "{r}");
     let r = op(&k, "user", call("state")).await;
     assert_eq!(r["available"], true, "{r}");
-    // an AI that may call out to it: refused by the kernel, nothing reached the agent
+    // an AI with no line on it: refused by the kernel, nothing reached the agent
     let before = fake.calls.lock().unwrap().len();
     for verb in ["unlock", "state", "clear_pin", "set_pin"] {
         let r = op(&k, "ai", call(verb)).await;

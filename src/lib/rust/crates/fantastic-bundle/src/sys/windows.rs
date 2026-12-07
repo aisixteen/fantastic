@@ -1,8 +1,7 @@
 //! The Windows side of [`crate::sys`].
 //!
-//! An OS error here is a Win32 code; python's `OSError` carries the errno
-//! CPython maps it to (`PC/errmap.h` `winerror_to_errno`), with the errno
-//! numbers python's `errno` module has on Windows (the C runtime's, and the
+//! An OS error here is a Win32 code, mapped to an errno (see `winerror_to_errno`),
+//! with the errno numbers Windows uses (the C runtime's, and the
 //! Winsock codes for the socket names). The text is the C runtime's message for
 //! that errno — `[Errno 2] No such file or directory` reads the same on every OS.
 
@@ -11,7 +10,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use crate::oserror::os_error_str;
 
-// The C runtime's errno numbers (python's `errno` on Windows).
+// The C runtime's errno numbers (as on Windows).
 const EPERM: i32 = 1;
 const ENOENT: i32 = 2;
 const ESRCH: i32 = 3;
@@ -33,7 +32,7 @@ const EPIPE: i32 = 32;
 const E2BIG: i32 = 7;
 const ENOTEMPTY: i32 = 41;
 const EILSEQ: i32 = 42;
-// The socket errno names python's `errno` binds to their Winsock codes.
+// The socket errno names, bound to their Winsock codes.
 const EWOULDBLOCK: i32 = 10035;
 const EINPROGRESS: i32 = 10036;
 const EALREADY: i32 = 10037;
@@ -43,13 +42,12 @@ const ESHUTDOWN: i32 = 10058;
 const ETIMEDOUT: i32 = 10060;
 const ECONNREFUSED: i32 = 10061;
 
-/// The errno python's `OSError` carries for this OS error: the Win32 code
-/// mapped by CPython's `winerror_to_errno`.
+/// The errno for this OS error: the Win32 code mapped by `winerror_to_errno`.
 pub(crate) fn errno_of(e: &std::io::Error) -> Option<i32> {
     e.raw_os_error().map(winerror_to_errno)
 }
 
-/// CPython `PC/errmap.h` `winerror_to_errno`.
+/// The Win32 code to errno table.
 fn winerror_to_errno(code: i32) -> i32 {
     // A FACILITY_WIN32 HRESULT wraps a Win32 code.
     let code = if (code as u32) & 0xFFFF_0000 == 0x8007_0000 {
@@ -86,7 +84,7 @@ fn winerror_to_errno(code: i32) -> i32 {
 }
 
 /// The C runtime's message for `errno`; a Winsock code's is the system's
-/// message for it, as CPython prints it (trailing period dropped).
+/// message for it (trailing period dropped).
 pub(crate) fn strerror(errno: i32) -> String {
     if errno >= 10000 {
         let text = std::io::Error::from_raw_os_error(errno).to_string();
@@ -107,8 +105,8 @@ pub(crate) fn strerror(errno: i32) -> String {
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
-/// The `OSError` subclass CPython raises for `errno` (its errno numbers on
-/// Windows); everything outside its fixed set stays `OSError`.
+/// The `OSError` subclass for `errno` (its errno numbers on Windows);
+/// everything outside the fixed set stays `OSError`.
 pub(crate) fn os_error_class(errno: i32) -> &'static str {
     match errno {
         EAGAIN | EALREADY | EINPROGRESS | EWOULDBLOCK => "BlockingIOError",
@@ -129,8 +127,8 @@ pub(crate) fn os_error_class(errno: i32) -> &'static str {
     }
 }
 
-/// Does `p` start with a drive (`C:`) or UNC (`\\server\share`) prefix —
-/// `ntpath.splitdrive` finding a drive, either separator?
+/// Does `p` start with a drive (`C:`) or UNC (`\\server\share`) prefix,
+/// with either separator?
 pub(crate) fn has_drive(p: &str) -> bool {
     matches!(Path::new(p).components().next(), Some(Component::Prefix(_)))
 }
@@ -140,9 +138,9 @@ pub(crate) fn as_posix(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-// ── ntpath.realpath ─────────────────────────────────────────────────────────
+// ── realpath ─────────────────────────────────────────────────────────
 
-/// python `ntpath.realpath(p, strict=False)`: the OS resolves the path
+/// Resolve a path, the missing tail kept as written: the OS resolves the path
 /// (`GetFinalPathNameByHandleW`, here `std::fs::canonicalize`); when it cannot,
 /// the longest prefix it can is resolved and the rest joined on literally — a
 /// dangling symlink followed to where it points. The `\\?\` prefix the OS hands
@@ -152,7 +150,7 @@ pub(crate) fn realpath(p: &Path) -> Result<PathBuf, String> {
     let path = if had_prefix {
         p.to_path_buf()
     } else {
-        // `ntpath.abspath`: joined to the cwd, then normalized lexically.
+        // Joined to the cwd, then normalized lexically.
         std::path::absolute(p)
             .map_err(|e| errno_of(&e).map_or_else(|| e.to_string(), |n| os_error_str(n, None)))?
     };
@@ -164,11 +162,11 @@ pub(crate) fn realpath(p: &Path) -> Result<PathBuf, String> {
         return Ok(path);
     }
     let stripped = strip_verbatim(&path);
-    // python keeps the prefix when the stripped form fails with another code
+    // The prefix is kept when the stripped form fails with another code
     // than the first look did. Here another THREAD saves between the two looks —
     // a folder made or deleted, a file mid-replace — and each changes the code;
     // the `\\?\` left on then put the path outside its root (`escapes root`,
-    // python's one-threaded kernel never sees it). The input had no prefix, so
+    // a single-threaded run would never see it). The input had no prefix, so
     // the stripped form is what it named: kept unless it resolves elsewhere.
     let strip = match final_path(&stripped) {
         Ok(again) => again == path,
@@ -201,7 +199,7 @@ fn deleted(p: &Path) -> bool {
     names.next().as_deref() == Some("$extend") && names.next().as_deref() == Some("$deleted")
 }
 
-/// python `ntpath._getfinalpathname_nonstrict`: walk up until the OS can
+/// Walk up until the OS can
 /// resolve a prefix, following a dangling link by hand on the way.
 fn final_path_nonstrict(mut path: PathBuf) -> PathBuf {
     let mut tail: Vec<OsString> = Vec::new();
@@ -230,7 +228,7 @@ fn final_path_nonstrict(mut path: PathBuf) -> PathBuf {
     }
 }
 
-/// python `ntpath._readlink_deep`: follow `path` while it is a symlink; a
+/// Follow `path` while it is a symlink; a
 /// relative target resolves against the link's own directory.
 fn readlink_deep(path: &Path, seen: &mut Vec<PathBuf>) -> PathBuf {
     let mut path = path.to_path_buf();

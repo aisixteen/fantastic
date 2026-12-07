@@ -12,12 +12,12 @@
 //! the call (`Kernel::call`, its settle ships the reply), a `reply` settles
 //! the pending forward it answers (#795).
 //!
-//! PYTHON'S CLIENT, ON THE WIRE. `websockets.connect` offers
+//! THE CLIENT ON THE WIRE. It offers
 //! `permessage-deflate; client_max_window_bits` and deflates every message once
-//! the server accepts; here the socket runs over a
-//! [`fantastic_io_bridge::ws_deflate::DeflateStream`] that makes the same offer
+//! the server accepts; the socket runs over a
+//! [`fantastic_io_bridge::ws_deflate::DeflateStream`] that makes the offer
 //! and applies what the server's `101` settled. A send on a closed connection
-//! fails with the text python's `ConnectionClosed` carries (`received 1001
+//! fails with the text `ConnectionClosed` carries (`received 1001
 //! (going away) peer going away; then sent 1001 (going away) peer going away`).
 
 use super::{BridgeTransport, Frame, TransportError};
@@ -42,11 +42,11 @@ use tokio_tungstenite::WebSocketStream;
 
 type WsStream = WebSocketStream<DeflateStream<TcpStream>>;
 
-/// python `websockets.connect`'s `close_timeout`: how long `close()` waits for
+/// The `close_timeout`: how long `close()` waits for
 /// the peer's close frame.
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// python `websockets.frames.Close.__str__`: `<code> (<explanation>)`, then the
+/// The close text: `<code> (<explanation>)`, then the
 /// reason when there is one.
 fn close_text(code: u16, reason: &str) -> String {
     let explanation = match code {
@@ -76,8 +76,8 @@ fn close_text(code: u16, reason: &str) -> String {
     }
 }
 
-/// The closing handshake as this connection saw it — python's `close_rcvd`,
-/// `close_sent` and `close_rcvd_then_sent` — and whether the socket has ended.
+/// The closing handshake as this connection saw it — what was received, what was
+/// sent and which came first — and whether the socket has ended.
 #[derive(Default)]
 struct Closing {
     rcvd: Option<(u16, String)>,
@@ -88,8 +88,8 @@ struct Closing {
 }
 
 impl Closing {
-    /// A close frame arrived; if none was sent, it is ECHOED (python echoes the
-    /// frame's own code and reason, and so does tungstenite).
+    /// A close frame arrived; if none was sent, it is ECHOED (with the
+    /// frame's own code and reason, as tungstenite does).
     fn received(&mut self, code: u16, reason: String) {
         if self.sent.is_none() {
             self.sent = Some((code, reason.clone()));
@@ -98,13 +98,13 @@ impl Closing {
         self.rcvd = Some((code, reason));
     }
 
-    /// python `websockets`' `state in (CLOSING, CLOSED)`: a close frame was
+    /// Closing or closed: a close frame was
     /// sent or received, or the socket is gone.
     fn is_closed(&self) -> bool {
         self.rcvd.is_some() || self.sent.is_some() || self.ended
     }
 
-    /// python `str(ConnectionClosed(rcvd, sent, rcvd_then_sent))`.
+    /// The text of `ConnectionClosed` for what was received and sent.
     fn text(&self) -> String {
         let fmt = |c: &(u16, String)| close_text(c.0, &c.1);
         match (&self.rcvd, &self.sent) {
@@ -120,7 +120,7 @@ impl Closing {
 }
 
 /// tokio-tungstenite's `connect_async`, over a [`DeflateStream`] and with
-/// python's offer on the request: the URL, the host, the TCP connect and the
+/// the offer on the request: the URL, the host, the TCP connect and the
 /// handshake fail with the same error texts.
 async fn connect_offering_deflate(url: &str) -> Result<WsStream, String> {
     let text = |e: WsError| e.to_string();
@@ -162,16 +162,14 @@ async fn connect_offering_deflate(url: &str) -> Result<WsStream, String> {
     Ok(stream)
 }
 
-/// python `logger.warning("ws_bridge: skipping malformed frame: %s", e)`
-/// (`ws_bridge/_ws.py:78`). python configures no logging handler, so the record
-/// reaches `logging.lastResort` and the BARE message lands on stderr. The `<e>`
+/// The warning `ws_bridge: skipping malformed frame: <e>`. No logging handler is
+/// configured, so the BARE message lands on stderr. The `<e>`
 /// tail is the codec's own text.
 fn skip_malformed(err: &str) {
     eprintln!("ws_bridge: skipping malformed frame: {err}");
 }
 
-/// python `logger.warning("ws_bridge: skipping non-object frame")`
-/// (`ws_bridge/_ws.py:81`) — a frame that decoded, but not to a dict.
+/// The warning `ws_bridge: skipping non-object frame` — a frame that decoded, but not to a dict.
 fn skip_non_object() {
     eprintln!("ws_bridge: skipping non-object frame");
 }
@@ -223,13 +221,13 @@ impl WsTransport {
                 let frame_result = match msg {
                     // Text WS message → a plain JSON envelope. A frame that does
                     // not decode, or decodes to a non-object, is SKIPPED with
-                    // python's line and the reader keeps going — the peer
+                    // the warning line and the reader keeps going — the peer
                     // is remote, so bad bytes are an input, not a bug. Raising
                     // here killed the engine read loop while `closed` stayed
                     // false, leaving a bridge that reflects `connected:true` and
                     // answers every forward with a timeout that never names the
                     // dead reader.
-                    // STRICT: python `decode_frame` → `io_bridge.loads`.
+                    // STRICT: `decode_frame` → `io_bridge.loads`.
                     Ok(Message::Text(t)) => match fantastic_io_bridge::codec::loads(&t) {
                         Ok(v) if v.is_object() => Ok(Frame::Text(v)),
                         Ok(_) => {
@@ -243,7 +241,7 @@ impl WsTransport {
                     },
                     // Binary WS message → the `[4B len|header|body]` codec frame
                     // (a read_stream/write_stream chunk — raw bytes, no base64).
-                    // A frame that named no slot places no body — python's
+                    // A frame that named no slot places no body — the
                     // decode returns the plain envelope.
                     Ok(Message::Binary(b)) => match decode_binary_frame(&b) {
                         Ok(f) if f.head.is_object() => Ok(match f.path {
@@ -260,7 +258,7 @@ impl WsTransport {
                         }
                     },
                     Ok(Message::Close(frame)) => {
-                        // python's `Close.parse(b"")` for an empty close frame
+                        // An empty close frame parses as 1005 with no reason.
                         let (code, reason) = frame.map_or((1005, String::new()), |f| {
                             (u16::from(f.code), f.reason.into_owned())
                         });
@@ -273,8 +271,8 @@ impl WsTransport {
                             )))
                             .await;
                         // KEEP READING until the socket ends: tungstenite sends
-                        // the queued echo of a close on its next read (python
-                        // echoes at once), and the peer then drops the socket.
+                        // the queued echo of a close on its next read (an
+                        // immediate echo is not made), and the peer then drops the socket.
                         while let Some(Ok(_)) = source.next().await {}
                         break;
                     }
@@ -299,7 +297,7 @@ impl WsTransport {
         }))
     }
 
-    /// A failed send, as python reports it: on a closed (or broken)
+    /// A failed send: on a closed (or broken)
     /// connection, `ConnectionClosed`'s text — what was received and sent in
     /// the closing handshake; anything else, the library's own text.
     fn send_error(&self, e: &WsError) -> TransportError {
@@ -324,12 +322,12 @@ impl WsTransport {
 #[async_trait]
 impl BridgeTransport for WsTransport {
     async fn send_frame(&self, frame: Value) -> Result<(), TransportError> {
-        // python's `encode_frame` text half.
+        // The text half of `encode_frame`.
         let text = fantastic_io_bridge::codec::encode_frame(&frame);
         let mut sink = self.sink.lock().await;
         sink.send(Message::Text(text))
             .await
-            // python `ConnectionClosed(str(e))` — the library's text, no prefix.
+            // `ConnectionClosed` with the library's text, no prefix.
             .map_err(|e| self.send_error(&e))
     }
 
@@ -341,7 +339,7 @@ impl BridgeTransport for WsTransport {
             .map_err(|e| self.send_error(&e))
     }
 
-    /// python `WSTransport.closed` — the socket's own state, so a leg whose
+    /// The socket's own state, so a leg whose
     /// remote dropped reflects `connected:false` and `boot` dials again.
     fn closed(&self) -> bool {
         self.closing.lock().expect("closing poisoned").is_closed()
@@ -358,8 +356,8 @@ impl BridgeTransport for WsTransport {
     }
 
     async fn close(&self) {
-        // Tear down sink first so any in-flight send fails fast. python
-        // `ws.close()` closes with 1000 and no reason — unless the peer's close
+        // Tear down sink first so any in-flight send fails fast. The close
+        // is sent with 1000 and no reason — unless the peer's close
         // already arrived, which it has echoed.
         {
             let mut sink = self.sink.lock().await;
@@ -381,7 +379,7 @@ impl BridgeTransport for WsTransport {
             }
             let _ = sink.close().await;
         }
-        // python's `close()` WAITS for the peer's close frame (its
+        // `close()` WAITS for the peer's close frame (the
         // `close_timeout`, 10 s) before it lets the connection go — so a send
         // after it reports `sent 1000 (OK); then received 1000 (OK)`.
         if let Some(handle) = self.reader_task.lock().await.take() {

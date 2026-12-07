@@ -22,8 +22,8 @@
 //!      oneliner for every verb it declares, `reflect` included (a kind that cannot
 //!      be instantiated is named in `NO_INSTANCE` with its reason, catalog row only).
 //!
-//!   7. THE EXPECTED LIST (replaces the comparison with a packaged python reference
-//!      kernel, gone with the Python runtime, #779): the kind set, each kind's docs
+//!   7. THE EXPECTED LIST (#779):
+//!      the kind set, each kind's docs
 //!      verbs and its schema field names equal the constant `EXPECTED`.
 
 use fantastic_e2e::host::{ensure_runtime, free_port, runtime, HostKernel, KernelSpec};
@@ -61,20 +61,18 @@ const NO_INSTANCE: [(&str, &str); 2] = [
 ];
 
 /// The shipped kinds the artifact is expected to describe, each with its docs verbs and its
-/// record-schema field names (replacing the former comparison with a Python reference kernel):
+/// record-schema field names:
 /// a kind added, dropped or reshaped is a finding to be decided, then written here.
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("ai_chat", &["boot", "cache_usage", "context_clear", "context_fold", "context_forget", "context_recall", "context_status", "embed", "fork", "fork_points", "grep", "history", "inquiry", "mark", "pause", "recall", "reflect", "resume", "rows", "send", "status", "stop", "unembed", "unwatch", "watch", "web_call"],
      &["cache_primer_until", "caching", "context_async", "context_strategy", "context_titles", "context_window", "file_bridge_id", "frequency_penalty", "image_max_bytes", "image_max_pixels", "line_summaries", "max_tokens", "min_p", "model", "no_repeat_ngram_size", "output_reserve", "post_system_prompt", "pre_system_prompt", "presence_penalty", "provider_capabilities", "provider_id", "reasoning_effort", "recent_n", "render_cache_bytes", "repetition_penalty", "seed", "stop", "system_prompt", "system_prompt_file", "temperature", "thinking_token_budget", "top_k", "top_p", "transport_retries"]),
-    ("anthropic_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model", "usage", "usage_reset"],
+    ("anthropic_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model", "usage"],
      &["caching", "context_window", "credentials", "effort", "endpoint", "long_context_tokens", "memory_store_id", "model", "models", "price_cache_write_1h_per_mtok", "price_input_long_per_mtok", "price_output_long_per_mtok", "prices", "stream_idle_seconds", "thinking_budget", "thinking_display", "usage_log"]),
-    ("cli", &["booted", "context", "done", "error", "intro_booting", "reflect", "say", "status", "token"],
-     &[]),
     ("credential_store", &["forget", "get", "list", "reflect", "set", "web_call"],
      &["backend", "file", "keychain_namespace", "refs"]),
     ("exec_bridge", &["ack", "clear", "connector", "declare_verbs", "grep", "interrupt", "monitor", "monitors", "output", "paste_image", "reflect", "resize", "run", "shutdown", "start", "status", "stop", "tail", "unmonitor", "web_call", "write"],
-     &["allowed", "cwd", "env", "inherit_env", "shell"]),
+     &["allowed", "cwd", "env", "inherit_env", "last_cmd", "shell"]),
     ("file_bridge", &["append", "delete", "edit", "list", "mkdir", "open_view", "pump", "read", "read_stream", "reflect", "rename", "undo", "unwatch_path", "watch_path", "write", "write_stream"],
      &["allow", "bridge", "path", "readonly", "root"]),
     ("foundation_models_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
@@ -90,7 +88,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("ram_store", &["append", "copy", "dump", "get_bytes", "inject", "prune", "put_bytes", "read", "reflect", "search", "web_call"],
      &[]),
     ("relay_connector", &["boot", "forward", "list_peers", "reconnect", "reflect", "set_identity", "shutdown", "unwatch_directory", "unwatch_remote", "watch_directory", "watch_remote"],
-     &["credentials", "egress_rule", "exposes", "guid", "heartbeat", "ingress_rule", "owner_guid", "partner_guid", "reconnect", "relay_url", "role", "token_env", "transport"]),
+     &["credentials", "exposes", "guid", "heartbeat", "owner_guid", "partner_guid", "reconnect", "relay_url", "role", "transport"]),
     ("responses_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
      &["caching", "context_window", "credentials", "endpoint", "memory_store_id", "model", "models", "prices", "sampling", "stream_idle_seconds"]),
     ("scheduler", &["boot", "history", "list", "pause", "reflect", "resume", "schedule", "shutdown", "tick_now", "unschedule", "web_call"],
@@ -102,13 +100,13 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("vllm_backend", &["boot", "complete", "models", "reflect", "set_default_model", "usage"],
      &["caching", "connect_timeout", "context_window", "credentials", "endpoint", "kv_overflow", "kv_slots", "kv_ttl", "memory_store_id", "metrics_url", "model", "models", "read_timeout", "server_dialect", "stream_idle_seconds"]),
     ("web", &["boot", "fetch_file", "mount", "reflect", "request", "shutdown", "stop", "unmount"],
-     &["allowed_origins", "bind", "host", "port", "request_allow"]),
+     &["allowed_origins", "bind", "credential_store_id", "host", "port", "request_allow"]),
     ("web_rest", &["get_routes", "inbound_call", "reflect"],
-     &["ingress_rule", "token_env"]),
+     &[]),
     ("web_ws", &["get_routes", "inbound_call", "inbound_emit", "inbound_state_subscribe", "inbound_watch", "reflect"],
-     &["ingress_rule", "route", "token_env"]),
+     &["route"]),
     ("ws_bridge", &["boot", "forward", "reconnect", "reflect", "shutdown", "unwatch_remote", "watch_remote"],
-     &["egress_rule", "host", "ingress_rule", "peer_id", "port", "token_env", "transport"]),
+     &["host", "peer_id", "port", "transport"]),
 ];
 /// Kinds that only appear as catalog rows (see `NO_INSTANCE`).
 const CATALOG_ONLY: [&str; 2] = ["kernel_state", "py_agent"];

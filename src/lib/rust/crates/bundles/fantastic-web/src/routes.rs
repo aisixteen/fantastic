@@ -1,17 +1,17 @@
-//! The ordered route table and starlette's matching rules.
+//! The ordered route table and its matching rules.
 //!
-//! python mounts FOUR baked routes on one `FastAPI` app and then APPENDS each
-//! child surface's `get_routes` specs (`web/tools.py::_mount_surface`). Every
-//! request walks `app.routes` IN ORDER: the first path+method match handles it,
+//! The host mounts FOUR baked routes in one table and then APPENDS each
+//! child surface's `get_routes` specs. Every
+//! request walks the table IN ORDER: the first path+method match handles it,
 //! the first path-only match answers `405` with that route's `Allow`, and when
-//! neither hits, starlette toggles the trailing slash and answers `307` if the
-//! toggled path matches anything (`starlette/routing.py::Router.app`). A miss
-//! is FastAPI's `{"detail":"Not Found"}`.
+//! neither hits, the host toggles the trailing slash and answers `307` if the
+//! toggled path matches anything. A miss
+//! is the JSON `{"detail":"Not Found"}`.
 //!
 //! axum's `Router` cannot express that: it matches per-path with its own
 //! `MethodRouter` shadowing, has no ordered fallback and no slash toggle, and
 //! caps request bodies at 2 MiB. So the host owns its matcher — one ordered
-//! `Vec<Route>`, walked exactly as starlette walks it.
+//! `Vec<Route>`, walked in order.
 
 use axum::body::Body;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode};
@@ -23,9 +23,9 @@ use fantastic_kernel::AgentId;
 pub(crate) enum Seg {
     /// A literal segment; compares exactly.
     Lit(String),
-    /// `{name}` — starlette's `str` convertor, `[^/]+`.
+    /// `{name}` — the `str` convertor, `[^/]+`.
     Param,
-    /// `{name:path}` — starlette's `path` convertor, `.*`, always last.
+    /// `{name:path}` — the `path` convertor, `.*`, always last.
     Rest,
 }
 
@@ -51,10 +51,10 @@ pub(crate) enum Handler {
 #[derive(Clone, Debug)]
 pub(crate) struct Route {
     /// `Some(method)` for an http route, `None` for a websocket route.
-    /// starlette matches http routes only on an http scope and websocket
+    /// Http routes match only on an http scope and websocket
     /// routes only on a websocket scope, so the two never shadow each other.
     pub method: Option<Method>,
-    /// The mounted path, python spelling (`/{host_id}/ws`).
+    /// The mounted path (`/{host_id}/ws`).
     pub path: String,
     segs: Vec<Seg>,
     pub handler: Handler,
@@ -88,7 +88,7 @@ impl Route {
     }
 }
 
-/// Compile a python/starlette path into segments. `{name}` → [`Seg::Param`],
+/// Compile a route path into segments. `{name}` → [`Seg::Param`],
 /// `{name:path}` → [`Seg::Rest`], everything else a literal.
 fn compile(path: &str) -> Vec<Seg> {
     path.split('/')
@@ -144,21 +144,20 @@ fn match_segs(segs: &[Seg], path: &str) -> Option<Vec<String>> {
     }
 }
 
-/// The live ordered route table: python's four baked routes, then each mounted
-/// child's specs in mount order (`web/tools.py` keeps `routes_by_child` beside
-/// the one `app.routes` list; unmount removes that child's entries) — then
+/// The live ordered route table: the four baked routes, then each mounted
+/// child's specs in mount order (children are tracked beside
+/// the one route list; unmount removes that child's entries) — then
 /// ORDERED, a literal path before a pattern (see [`RouteTable::order`]).
 #[derive(Default)]
 pub(crate) struct RouteTable {
     base: Vec<Route>,
     children: Vec<(AgentId, Vec<Route>)>,
-    /// What resolution walks: `base` + `children`, ordered. Python's
-    /// `app.router.routes` after `_order_routes`.
+    /// What resolution walks: `base` + `children`, ordered.
     live: Vec<Route>,
 }
 
 impl RouteTable {
-    /// python `make_app` — the baked routes, in FastAPI's declaration order. No
+    /// The baked routes, in declaration order. No
     /// `/`: the host renders nothing of its own, so an undeclared `/` is a 404.
     pub(crate) fn base() -> Self {
         let mut t = Self {
@@ -182,12 +181,12 @@ impl RouteTable {
         self.live.iter()
     }
 
-    /// A LITERAL PATH BEATS A PATTERN — python `_order_routes`. Routing is
+    /// A LITERAL PATH BEATS A PATTERN. Routing is
     /// first-match-wins in list order, and legs append their routes in MOUNT
     /// order, which on a hydrated host is the children's folder order. A `web_ws`
     /// leg declares the catch-all `/{host_id}/ws`; mounted before a leg that
     /// declares the literal `/web_ui/ws`, it swallowed it. So the live table is
-    /// ordered by how many PARAMETERS a path has (python counts its `{`) — fewer
+    /// ordered by how many PARAMETERS a path has (counted by its `{`) — fewer
     /// first; equal counts keep their mount order (`sort_by_key` is stable).
     fn order(&mut self) {
         let mut all: Vec<Route> = self
@@ -200,8 +199,7 @@ impl RouteTable {
         self.live = all;
     }
 
-    /// The paths currently mounted for one child (python's
-    /// `handle.routes_by_child[child_id]`).
+    /// The paths currently mounted for one child.
     pub(crate) fn paths_for(&self, child: &AgentId) -> Vec<String> {
         self.children
             .iter()
@@ -210,14 +208,13 @@ impl RouteTable {
             .unwrap_or_default()
     }
 
-    /// The mounted child ids, in mount order (python's
-    /// `list(handle.routes_by_child.keys())`).
+    /// The mounted child ids, in mount order.
     pub(crate) fn child_ids(&self) -> Vec<String> {
         self.children.iter().map(|(c, _)| c.0.clone()).collect()
     }
 
-    /// Replace one child's routes; an empty `routes` mounts nothing (python
-    /// only records a child that returned at least one mountable spec).
+    /// Replace one child's routes; an empty `routes` mounts nothing:
+    /// a child is recorded only when it returned at least one mountable spec).
     pub(crate) fn mount(&mut self, child: AgentId, routes: Vec<Route>) {
         self.children.retain(|(c, _)| *c != child);
         if !routes.is_empty() {
@@ -269,14 +266,14 @@ impl RouteTable {
         None
     }
 
-    /// python `_unmount_surface` — drop every route belonging to a child.
+    /// Drop every route belonging to a child.
     pub(crate) fn unmount(&mut self, child: &AgentId) {
         self.children.retain(|(c, _)| c != child);
         self.order();
     }
 }
 
-/// One route resolution, starlette's outcome set.
+/// One route resolution, the outcome set.
 pub(crate) enum Resolved<'a> {
     /// `Match.FULL` — this route handles the request.
     Full(&'a Route, Vec<String>),
@@ -286,7 +283,7 @@ pub(crate) enum Resolved<'a> {
     None,
 }
 
-/// starlette `Router.app`: first FULL wins, else the FIRST partial, else none.
+/// First FULL wins, else the FIRST partial, else none.
 pub(crate) fn resolve<'a>(
     table: &'a RouteTable,
     path: &str,
@@ -323,8 +320,8 @@ pub(crate) fn resolve<'a>(
     }
 }
 
-/// Does ANY route match the toggled path (starlette checks `!= Match.NONE`,
-/// so a method mismatch still redirects)?
+/// Does ANY route match the toggled path?
+/// A method mismatch still redirects.
 pub(crate) fn any_match(table: &RouteTable, path: &str, websocket: bool) -> bool {
     table
         .iter()
@@ -333,14 +330,14 @@ pub(crate) fn any_match(table: &RouteTable, path: &str, websocket: bool) -> bool
 
 // ─── responses ──────────────────────────────────────────────────────
 //
-// uvicorn writes `date` then its `encoded_headers` (`server: uvicorn`) ahead of
-// the response's own (`server.py:248`, `config.py:429`), and starlette's
-// `init_headers` emits the handler's explicit headers, THEN `content-length`,
-// THEN `content-type` (`responses.py:55-81`). `http::HeaderMap` iterates in
+// The wire block is `date`, then `server`, ahead of the response's own headers:
+// the handler's explicit headers, THEN `content-length`,
+// THEN `content-type`.
+// `http::HeaderMap` iterates in
 // insertion order, so building the map in that order puts the wire block in
-// python's order.
+// this order.
 
-/// RFC 7231 IMF-fixdate, uvicorn's `date` value.
+/// RFC 7231 IMF-fixdate, the `date` value.
 pub(crate) fn http_date() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -371,7 +368,7 @@ pub(crate) fn http_date() -> String {
     )
 }
 
-/// Build a response with python's header block: `date`, `server`, the
+/// Build a response with the fixed header block: `date`, `server`, the
 /// handler's own headers, `content-length`, `content-type`.
 pub(crate) fn respond(
     status: StatusCode,
@@ -389,7 +386,7 @@ pub(crate) fn respond(
             headers.insert(name.clone(), v);
         }
     }
-    // starlette skips content-length on 1xx/204/304 exactly as here.
+    // content-length is skipped on 1xx/204/304.
     let sizeless =
         status.as_u16() < 200 || status == StatusCode::NO_CONTENT || status.as_u16() == 304;
     if !sizeless {
@@ -433,7 +430,7 @@ pub(crate) fn respond_stream(
     resp
 }
 
-/// FastAPI's `http_exception_handler` body for a status with no route.
+/// The JSON body for a status with no route.
 pub(crate) fn not_found() -> Response {
     respond(
         StatusCode::NOT_FOUND,
@@ -443,7 +440,7 @@ pub(crate) fn not_found() -> Response {
     )
 }
 
-/// starlette's `Route.handle` 405 → FastAPI's JSON body + the route's `Allow`.
+/// The 405: a JSON body + the route's `Allow`.
 pub(crate) fn method_not_allowed(allow: &Method) -> Response {
     respond(
         StatusCode::METHOD_NOT_ALLOWED,
@@ -453,7 +450,7 @@ pub(crate) fn method_not_allowed(allow: &Method) -> Response {
     )
 }
 
-/// starlette's `redirect_slashes` answer: `307` to the toggled path, the
+/// The slash-toggle answer: `307` to the toggled path, the
 /// `Host` header carried through, `content-length: 0`.
 pub(crate) fn redirect_slash(headers: &HeaderMap, toggled: &str, query: Option<&str>) -> Response {
     let host = headers
@@ -477,7 +474,7 @@ pub(crate) fn redirect_slash(headers: &HeaderMap, toggled: &str, query: Option<&
     )
 }
 
-/// starlette's `RedirectResponse` quoting (`responses.py:204-213`).
+/// The quoting of a redirect's `location`.
 fn quote_location(url: &str) -> String {
     const SAFE: &str = ":/%#?=@[]!$&'()*+,;";
     let mut out = String::with_capacity(url.len());
@@ -492,14 +489,14 @@ fn quote_location(url: &str) -> String {
     out
 }
 
-/// starlette decodes every request header value as latin-1
-/// (`datastructures.py:546-550`) — byte for byte, never UTF-8.
+/// Every request header value is decoded as latin-1
+/// byte for byte, never UTF-8.
 pub(crate) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| b as char).collect()
 }
 
-/// uvicorn percent-decodes the request path ONCE before the ASGI scope
-/// (`h11_impl.py:201`); the query string is never part of the match.
+/// The request path is percent-decoded ONCE before matching;
+/// the query string is never part of the match.
 pub(crate) fn percent_decode(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -519,10 +516,9 @@ pub(crate) fn percent_decode(path: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// starlette `request.query_params.get(key)` — `parse_qsl(qs,
-/// keep_blank_values=True)` splitting on `&` ONLY (`;` is part of a value), `+`
-/// as space, `%XX` decoded, and the LAST value for a repeated key (the multidict's
-/// `get`).
+/// The value of `key` in a query string:
+/// blank values kept, splitting on `&` ONLY (`;` is part of a value), `+`
+/// as space, `%XX` decoded, and the LAST value for a repeated key.
 pub(crate) fn query_get(query: &str, key: &str) -> Option<String> {
     let mut found = None;
     for pair in query.split('&') {
@@ -537,8 +533,8 @@ pub(crate) fn query_get(query: &str, key: &str) -> Option<String> {
     found
 }
 
-/// Is this request an ASGI `websocket` scope? uvicorn hands h11 the upgrade
-/// only for a `GET` carrying `Upgrade: websocket`.
+/// Is this request a websocket upgrade? Only
+/// a `GET` carrying `Upgrade: websocket` is one.
 pub(crate) fn is_websocket(req: &Request<Body>) -> bool {
     req.method() == Method::GET
         && req
@@ -570,9 +566,8 @@ pub(crate) fn reflect_payload(query: &str) -> serde_json::Value {
     serde_json::Value::Object(out)
 }
 
-/// Build the routes one child's `get_routes` reply declares. python mounts by
-/// `(kind, method, path)`; a spec without a usable path is skipped exactly as
-/// `_mount_surface` skips one without a callable endpoint.
+/// Build the routes one child's `get_routes` reply declares. Mounting is by
+/// `(kind, method, path)`; a spec without a usable path is skipped.
 pub(crate) fn routes_from_spec(child: &AgentId, reply: &serde_json::Value) -> Vec<Route> {
     let Some(specs) = reply.get("routes").and_then(|r| r.as_array()) else {
         return Vec::new();
@@ -605,7 +600,7 @@ pub(crate) fn routes_from_spec(child: &AgentId, reply: &serde_json::Value) -> Ve
         } else if path.contains("/_reflect/") {
             Handler::RestReflectTarget(child.clone())
         } else {
-            // python skips an unmountable route SILENTLY (`web/tools.py:66-81`).
+            // An unmountable route is skipped SILENTLY.
             continue;
         };
         out.push(Route::http(method, path, handler));

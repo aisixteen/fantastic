@@ -39,22 +39,24 @@ freeport() {
 
 # The image performs NO agent autocreation — the OPERATOR composes the web stack.
 # These one-shots (entrypoint bypassed) seed web+web_ws+rest into a workdir, the
-# way a project/LLM would, before the daemon boots it. The call legs (web_ws,
-# web_rest) are io_bridge derivations — SEALED by default to their HTTP/WS clients —
-# so we open them with ingress_rule=allow_all_ingress, exactly as the operator must.
-# A file_bridge carries no rule (the callers' `can` lines decide).
+# way a project/LLM would, before the daemon boots it. Every leg is fenced by its
+# own `can` lines alone.
 # $1=workdir $2=bin $3=root $4=port
 RUSTBIN=/opt/fantastic/bin/fantastic-rust
 compose_web() {
-  # Wire the persistence PROVIDER first — a file_bridge@.fantastic (open). The rust
-  # kernel auto-persists records ONLY through a discovered store now (RAM if
-  # unwired), so without this the web/web_ws/rest one-shots would never reach disk
-  # and the daemon would boot empty. The store self-persists (survives to the next
-  # one-shot). Idempotent across the calls below.
+  # Wire the persistence PROVIDER first — a file_bridge@.fantastic (open), named by
+  # the root's `store_id`. The rust kernel persists records ONLY through the store
+  # its root names (RAM if none), so without this the web/web_ws/rest one-shots would
+  # never reach disk and the daemon would boot empty. The root record naming it is
+  # written first (no store persists it yet); the store then self-persists (survives
+  # to the next one-shot). Idempotent across the calls below.
+  $ENGINE run --rm -v "$1:/work" --entrypoint sh "$TAG" -c "mkdir -p /work/.fantastic && [ -f /work/.fantastic/agent.yaml ] || printf '{\"id\": \"%s\", \"handler_module\": \"kernel_state.tools\", \"store_id\": \"store\"}' '$3' > /work/.fantastic/agent.yaml" >/dev/null 2>&1
   $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" "$3" create_agent handler_module=file_bridge.tools id=store root=.fantastic 'allow=["."]' >/dev/null 2>&1
   $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" "$3" create_agent handler_module=web.tools id=web "port=$4" >/dev/null 2>&1
-  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_ws.tools id=web_ws ingress_rule=allow_all_ingress >/dev/null 2>&1
-  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_rest.tools id=rest ingress_rule=allow_all_ingress >/dev/null 2>&1
+  # the root says the kernel stays up and serves
+  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" "$3" update_agent "id=$3" daemon=true >/dev/null 2>&1
+  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_ws.tools id=web_ws >/dev/null 2>&1
+  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_rest.tools id=rest >/dev/null 2>&1
 }
 
 # Serve the head page the ONE gated way — `/head/file/index.html` via read_stream,

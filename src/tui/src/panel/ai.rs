@@ -177,6 +177,7 @@ impl AiPanel {
     }
 
     /// Whether a thinking part is open (the mask flashes).
+    #[cfg(test)]
     fn thinking_open(&self) -> bool {
         self.drafts.iter().any(|(_, d)| d.kind == "thinking")
     }
@@ -523,7 +524,6 @@ impl Panel for AiPanel {
     fn needs(&self) -> Needs {
         Needs {
             rows: true,
-            reflect: true,
             watch: true,
         }
     }

@@ -1,4 +1,4 @@
-//! The execution-row table's contract — python `tests/kernel/test_memory_store.py`
+//! The execution-row table's contract —
 //! (the tail, the id counter's block reservation) at the table level.
 
 use super::*;

@@ -244,17 +244,6 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
         Some(match n {
             0 => SOLVERS
                 .iter()
-                .map(|sid| {
-                    let mut f = prov.clone();
-                    f.shift_remove("id");
-                    f.insert("memory_store_id".into(), json!("memory"));
-                    f.insert("can".into(), json!({"creds": {"call": ["get"]}}));
-                    send_call("kernel", joined(json!({"type": "create_agent", "parent_id": sid, "id": format!("{sid}_prov")}), f))
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            1 => SOLVERS
-                .iter()
                 .enumerate()
                 .map(|(k, sid)| {
                     let mut f = serde_json::Map::new();
@@ -277,6 +266,17 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
                     f.insert("can".into(), Value::Object(can));
                     f.insert("description".into(), json!(format!("solver {} holds the ledger of {}", k + 1, ORACLES[k])));
                     send_call("kernel", joined(json!({"type": "update_agent", "id": sid}), f))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            1 => SOLVERS
+                .iter()
+                .map(|sid| {
+                    let mut f = prov.clone();
+                    f.shift_remove("id");
+                    f.insert("memory_store_id".into(), json!("memory"));
+                    f.insert("can".into(), json!({"creds": {"call": ["get"]}}));
+                    send_call("kernel", joined(json!({"type": "create_agent", "parent_id": sid, "id": format!("{sid}_prov")}), f))
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),

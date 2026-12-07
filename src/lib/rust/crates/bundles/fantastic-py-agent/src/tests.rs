@@ -2,7 +2,6 @@
 //! speaking the canonical reference helper), each run by an agent created directly.
 
 use super::*;
-use fantastic_kernel::bundle::Bundle;
 use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Agent, Item};
 use std::time::Duration;
@@ -499,6 +498,28 @@ async fn an_agent_draws_the_renderer_its_record_names() {
     delete(&kernel, "rs_dr1").await;
 }
 
+/// A live agent's `update_agent {renderer}` (a coding agent's new renderer): the record
+/// holds the new name and the bundle reads the new file, so the canvas's `redraw` (and a
+/// reload) draws it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_updated_renderer_is_the_one_drawn() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_dr2", WEB);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) { /* v1 */ }\n").unwrap();
+    std::fs::write(folder.join("renderer_v2.js"), "export function mount(ctx) { /* v2 */ }\n").unwrap();
+    let mut f = fields(&folder, echo_only());
+    f["renderer"] = json!("renderer.js");
+    create(&kernel, "rs_dr2", f).await;
+    let up = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_dr2", "renderer": "renderer_v2.js"})).await;
+    assert_eq!(up["updated"], true, "{up}");
+    let record = kernel.resolve_target("rs_dr2").unwrap().record().meta;
+    assert_eq!(record["renderer"], "renderer_v2.js", "{record:?}");
+    let source = kernel.bundles.get(HANDLER_MODULE).unwrap().renderer(&record);
+    assert_eq!(source.as_deref(), Some("export function mount(ctx) { /* v2 */ }\n"));
+    delete(&kernel, "rs_dr2").await;
+}
+
 #[test]
 fn renderer_refuses_a_path_outside_the_folder() {
     let tmp = TempDir::new().unwrap();
@@ -534,4 +555,46 @@ fn no_renderer_field_is_name_only() {
     assert!(Handler::renderer(&PyAgentBundle, &r).is_none());
     // no folder, no renderer
     assert!(Handler::renderer(&PyAgentBundle, &rec(json!({"renderer": "renderer.js"}))).is_none());
+}
+
+/// An agent born from a starter: its first boot writes the starter's files into its new
+/// folder and its program settings on its own record, then runs the program.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_born_from_a_starter_writes_its_program_and_runs_it() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = tmp.path().join("programs").join("py_s1");
+    let r = create(
+        &kernel,
+        "py_s1",
+        json!({"starter": "python_agent", "folder": folder.to_string_lossy(), "inherit_env": ["PATH"]}),
+    )
+    .await;
+    assert_eq!(r["id"], "py_s1", "{r}");
+    let mut out = Value::Null;
+    for _ in 0..100 {
+        out = call(&kernel, "py_s1", json!({"type": "hello", "name": "s"})).await;
+        if out["greeting"] == "hello, s" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(out["greeting"], "hello, s", "{out}");
+    assert!(folder.join("agent.py").is_file());
+    let meta = kernel.resolve_target("py_s1").unwrap().record().meta;
+    assert_eq!(meta["command"], "python3");
+    assert_eq!(meta["renderer"], "renderer.js");
+    assert!(meta.get("can").is_none(), "a starter sets no grant");
+    delete(&kernel, "py_s1").await;
+}
+
+/// A starter that is not one py_agent ships, or no folder for it, is refused at the create.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_starter_or_no_folder_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let r = create(&kernel, "py_s2", json!({"starter": "nope", "folder": tmp.path().join("x").to_string_lossy()})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("python_agent"), "{r}");
+    let r = create(&kernel, "py_s3", json!({"starter": "python_agent"})).await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("folder"), "{r}");
 }

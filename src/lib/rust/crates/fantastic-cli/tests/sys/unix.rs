@@ -18,7 +18,7 @@ pub fn sleeper() -> Child {
         .expect("spawn a live pid")
 }
 
-/// SIGTERM — one of the three signals python installs a handler for.
+/// SIGTERM — one of the three signals the kernel installs a handler for.
 pub fn stop(child: &Child) {
     // Safety: `child.id()` is a live pid this process owns; kill only delivers
     // the signal.

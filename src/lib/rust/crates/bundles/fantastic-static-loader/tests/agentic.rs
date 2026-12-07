@@ -1,11 +1,8 @@
-//! THE AGENTIC RUNNER — rust's runner over rust's OWN corpus, in the grant model
-//! (v9, `can` lines).
+//! THE AGENTIC RUNNER — the runner over its corpus, in the grant model (`can`
+//! lines).
 //!
-//! Reads `tests/agentic_corpus/{configs,specs}` beside this file. The shared
-//! `contract/agentic` corpus is python's (its two-sided gate, `callable_by`
-//! and the ingress half are not this runtime's model) and stays as it is
-//! until python is updated or retired. A scenario is DATA; the runner is the only
-//! per-runtime part.
+//! Reads `tests/agentic_corpus/{configs,specs}` beside this file. A scenario is
+//! DATA; the runner is the only code.
 //!
 //! `$root` in a config or spec means this runtime's root, `kernel_state`.
 //!
@@ -59,8 +56,7 @@ fn subst_root(v: &Value) -> Value {
 /// own tmp dir). It is how a config names an absolute path that is still the
 /// test's: a credential_store's `file` is refused relative, and the user's home is
 /// never touched. Substituted when the manifest is written — the one moment the
-/// dir is known; keys and `manifest_text` are left as written. Python
-/// `_subst_workdir`.
+/// dir is known; keys and `manifest_text` are left as written.
 const WORKDIR: &str = "$workdir";
 
 fn subst_workdir(v: &Value, cwd: &Path) -> Value {
@@ -87,7 +83,7 @@ struct Scenario {
 /// Scenarios whose CONFIG is a POSIX system, not run on Windows: `exec_shell`
 /// passes `SHELL=/bin/sh` down and permits `$SHELL -l` — a unix shell, its env
 /// var and its login flag. Its Windows twin (COMSPEC, no login mode) is
-/// exec_bridge's `shell_tests`; python skips the same scenario the same way.
+/// exec_bridge's `shell_tests`.
 const POSIX_CONFIGS: &[&str] = &["exec_shell"];
 
 fn load_scenarios() -> Vec<Scenario> {
@@ -149,9 +145,6 @@ impl fantastic_kernel::bundle::Handler for LifecycleProbe {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe::VERBS
-    }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &probe::RECORD
@@ -322,8 +315,7 @@ async fn operator(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
 }
 
 /// The `operator` STEP: the batch item's own `id` rides beside the payload, and
-/// the whole outcome comes back — `status` lives only there. Python
-/// `run_steps`' operator branch.
+/// the whole outcome comes back — `status` lives only there.
 async fn operator_item(kernel: &Arc<Kernel>, args: &Value) -> Outcome {
     let target = args["to"].as_str().unwrap().to_string();
     let payload = args.get("send").cloned().unwrap_or(json!({}));
@@ -339,8 +331,8 @@ async fn operator_item(kernel: &Arc<Kernel>, args: &Value) -> Outcome {
 /// so they ride the kernel's BINARY channel; everything else is a plain send.
 /// `bytes_utf8` in a write spec becomes the outbound blob; a read reply folds
 /// its returned blob back into `bytes` (utf-8) so the `contains:{bytes:…}`
-/// matcher sees streamed content — the mirror of python `_engine`'s
-/// `_decode_bytes_fields` + its bytes-path decode. Runs under whatever
+/// matcher sees streamed content.
+/// Runs under whatever
 /// identity the caller runs under (an agent's, or none: the operator), so the
 /// send gate applies.
 async fn dispatch(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
@@ -357,8 +349,8 @@ async fn dispatch_item(
     fields: &Map<String, Value>,
 ) -> Outcome {
     // A request body when the payload carries content (`bytes_utf8` — the
-    // file_bridge text verbs: write/edit/append, and `write_stream`); the mirror
-    // of python, where real bytes ride the payload in-process. Any reply body
+    // file_bridge text verbs: write/edit/append, and `write_stream`).
+    // Any reply body
     // comes back with nothing declared.
     let blob = payload
         .as_object_mut()
@@ -446,11 +438,11 @@ fn resolve(v: &Value, bound: &BTreeMap<String, Value>) -> Value {
     }
 }
 
-/// Python-parity value equality for the corpus matchers. JSON separates bool
-/// from number, but the specs are authored against python, where `True == 1`
-/// and `False == 0`. A spec that expects `written: true` means "a truthy count
-/// came back" and passes in python via that equivalence; mirror it (true↔1,
-/// false↔0) so the shared DATA reads identically here. Otherwise plain `==`.
+/// Value equality for the corpus matchers. JSON separates bool
+/// from number, but the specs are authored so that `true == 1`
+/// and `false == 0`. A spec that expects `written: true` means "a truthy count
+/// came back" and passes via that equivalence; it holds here (true↔1,
+/// false↔0) so the shared DATA reads the same. Otherwise plain `==`.
 fn py_eq(g: &Value, want: &Value) -> bool {
     if g == want {
         return true;
@@ -463,8 +455,8 @@ fn py_eq(g: &Value, want: &Value) -> bool {
     }
 }
 
-/// Every string, number and bool in `x`, joined — keys too, as python's
-/// `_flat_text` (a body is already folded into `bytes` as utf-8 text).
+/// Every string, number and bool in `x`, joined — keys too
+/// (a body is already folded into `bytes` as utf-8 text).
 fn flat_text(x: &Value) -> String {
     match x {
         Value::Null => String::new(),
@@ -481,7 +473,7 @@ fn flat_text(x: &Value) -> String {
 
 /// Apply one step's matchers. Panics naming the step, the matcher and the reply
 /// — a spec failure has to be readable without opening the runner. `status`
-/// lives on the OUTCOME (python `_match`'s `outcome`), which only the steps that
+/// lives on the OUTCOME (the `outcome`), which only the steps that
 /// await one — `operator`, `collect` — carry.
 fn match_step(name: &str, expect: &Value, reply: &Value, status: Option<&str>) {
     let fail = |why: String| -> ! {
@@ -617,7 +609,7 @@ async fn run_steps(h: &Hydration, sc: &Scenario, pinned: &mut BTreeMap<String, u
             .unwrap_or("<step>")
             .to_string();
         let expect = resolve(&step.get("expect").cloned().unwrap_or(json!({})), &bound);
-        // The OUTCOME's status, for the steps that await one (python `_match`'s
+        // The OUTCOME's status, for the steps that await one (the
         // `outcome`).
         let mut status: Option<String> = None;
         let reply: Value = if let Some(a) = step.get("reach") {
@@ -797,8 +789,7 @@ fn booted(h: &Hydration, lid: &str) -> bool {
     h.boots.get(lid).and_then(|r| r.get("booted")) == Some(&json!(true))
 }
 
-/// What this hydration ACTUALLY did, in the config's own vocabulary (python
-/// `Hydration.outcome`).
+/// What this hydration ACTUALLY did, in the config's own vocabulary.
 fn outcome(h: &Hydration, sc: &Scenario) -> &'static str {
     let lids = loader_ids(sc);
     if lids.iter().any(|l| !created(h, l)) {
@@ -810,8 +801,7 @@ fn outcome(h: &Hydration, sc: &Scenario) -> &'static str {
     "ok"
 }
 
-/// The message the refusal carried, whichever channel refused (python
-/// `Hydration.outcome_error`).
+/// The message the refusal carried, whichever channel refused.
 fn outcome_error(h: &Hydration, sc: &Scenario) -> String {
     let text = |v: Option<&Value>| match v {
         None | Some(Value::Null) => String::new(),
@@ -832,7 +822,7 @@ fn outcome_error(h: &Hydration, sc: &Scenario) -> String {
 /// — the loader never became an agent) and the explicit boot's (a manifest
 /// that cannot build: `create_agent` boots its child and swallows the failure,
 /// so the create reply looks clean). They are different verdicts and a config
-/// declares which one it expects (python `core_the_hydration_verdict_matches_the_declaration`).
+/// declares which one it expects.
 fn the_hydration_verdict_matches_the_declaration(
     h: &Hydration,
     sc: &Scenario,
@@ -928,12 +918,11 @@ fn the_hydration_verdict_matches_the_declaration(
 async fn the_rust_agentic_corpus_holds() {
     // RUN INSIDE A TEMP DIR. The manifest is read under the state folder `<cwd>/.fantastic` (`fs`
     // is the one disk surface, and a cold bring-up read is not exempt), and the
-    // discovered store roots at `<cwd>/.fantastic` — so a runner left in the
+    // store roots at `<cwd>/.fantastic` — so a runner left in the
     // crate directory writes `.fantastic` INTO THE SOURCE TREE on every run.
     //
     // `chdir` is process-global and would be a race in a shared test binary;
-    // this binary holds exactly one test, so it owns the cwd. Python gets the
-    // same effect per-worker because xdist forks a process each.
+    // this binary holds exactly one test, so it owns the cwd.
     let scenarios = load_scenarios(); // resolved from CARGO_MANIFEST_DIR, before the chdir
     let workdir = tempfile::Builder::new()
         .prefix("agentic_run_")

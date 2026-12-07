@@ -1,6 +1,6 @@
 import type { Bus, ScopedBus } from "./bus.ts";
 
-// THE RENDERER MOUNT (canvas_spec §3-4, waves §1.5). An agent's view is its
+// THE RENDERER MOUNT. An agent's view is its
 // bundle's `renderer`: a plain ES module the page loads from the canvas's
 // `renderer` reply (a Blob URL `import()`), mounted into a SHADOW ROOT on the
 // frame body, so its ids and CSS never clash with the page or another frame.
@@ -33,6 +33,8 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
 //   ctx.page.skin               the current skin token block (CSS text)
+//   ctx.page.answer(person, re, answer)  the person's answer to question `re`, sent by
+//                               the page's leg to `person` (`answer_inquiry`, its own line)
 //
 // No renderer (or the canvas answers `source: null`): the frame shows the agent's
 // name and nothing else. A `redraw` swaps the module IN PLACE: the old unmount
@@ -45,6 +47,8 @@ export interface Calls {
   /** the kernel's plain `reflect` of `target` (not a web_call) */
   reflect(target: string, args?: Record<string, unknown>): Promise<unknown>;
   watch(src: string, fn: (payload: Record<string, unknown>) => void): () => void;
+  /** the person's answer to question `re`: `answer_inquiry` on `person` (not a web_call) */
+  answer(person: string, re: number, answer: unknown): Promise<unknown>;
 }
 
 export interface AgentApi {
@@ -88,6 +92,8 @@ export interface EmbedOptions {
 export interface PageApi extends PageServices {
   mount(id: string, el: HTMLElement, o?: EmbedOptions): Unmount;
   open(target: OpenTarget): void;
+  /** the person's answer to question `re`, sent by the page's leg to `person` */
+  answer(person: string, re: number, answer: unknown): Promise<unknown>;
 }
 
 /** What `ctx.fit` measured (and asked the canvas for). */
@@ -337,6 +343,7 @@ export class Renderers {
         return services.skin;
       },
       open: (target) => this.open(m, target),
+      answer: (person, re, answer) => calls.answer(person, re, answer),
       // an embed ends with the frame that made it, even when its renderer forgets to
       mount: (id, el, eo) => {
         const off = this.embed(id, el, { frame: m, ...(eo?.open !== undefined ? { open: eo.open } : {}) });

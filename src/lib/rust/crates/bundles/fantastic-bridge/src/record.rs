@@ -1,7 +1,7 @@
 //! The fields the two bridge derivations' records carry, beside the ones every record
 //! has (issue #642).
 
-use fantastic_ai_core::record::Credentials;
+use fantastic_ai::record::Credentials;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,9 +51,6 @@ pub struct WsRecord {
     /// The id of the `web_ws` leg on the far kernel (the URL's first segment).
     #[schemars(length(min = 1))]
     pub peer_id: Option<String>,
-    /// The leg's ingress, egress and token rules.
-    #[serde(flatten)]
-    pub rules: fantastic_io_bridge::authorizer::Rules,
 }
 
 /// Seconds a forward or a directory read waits for its reply, when the call names none.
@@ -101,9 +98,6 @@ pub struct RelayRecord {
     pub owner_guid: Option<String>,
     /// What this peer exposes, as the directory lists it.
     pub exposes: Option<Vec<String>>,
-    /// The leg's ingress, egress and token rules.
-    #[serde(flatten)]
-    pub rules: fantastic_io_bridge::authorizer::Rules,
 }
 
 /// The ws_bridge's record declaration.

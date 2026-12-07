@@ -159,8 +159,8 @@ fn a_state_subscriber_may_change_the_subscribers_and_publish_while_it_is_called(
 
 #[test]
 fn a_raising_state_subscriber_prints_and_others_still_receive() {
-    // Python `publish_state` wraps each subscriber call in its own
-    // try/except and keeps going (`_kernel.py:1060-1068`); a rust subscriber
+    // `publish_state` wraps each subscriber call in its own
+    // catch and keeps going; a subscriber
     // has no `Result` to fail with, so the equivalent of "raised" is a
     // panic — caught around EACH call so one broken tap never silences the
     // rest, for this event or any later one. (The printed line itself, "
@@ -310,11 +310,9 @@ fn a_reserved_key_is_refused_before_anything_is_torn_down() {
     }
 }
 
-/// A record from before the one `can` field is refused at load, with no
-/// conversion (the folder is re-seeded), and so is a `can` outside the legal
-/// shape; the live tree stays.
+/// A `can` outside the legal shape is refused at load, and the live tree stays.
 #[test]
-fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
+fn a_record_with_a_bad_can_is_refused_at_load() {
     let kernel = Kernel::new();
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -326,28 +324,22 @@ fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
     );
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    for (key, value) in [
-        ("can_call", json!({"x": "*"})),
-        ("callable_by", json!({"$self": "*"})),
-        ("can", json!({"$self": {"call": ["*"]}})),
-    ] {
-        let mut meta = Map::new();
-        meta.insert(key.to_string(), value);
-        let state = KernelState {
-            agents: vec![AgentRecord {
-                id: "kernel_state".into(),
-                handler_module: None,
-                parent_id: None,
-                meta,
-            }],
-        };
-        let err = kernel.load(state).expect_err("{key} must be refused");
-        assert!(format!("{err}").contains("kernel_state"), "{key}: {err}");
-        assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
-    }
+    let mut meta = Map::new();
+    meta.insert("can".to_string(), json!({"$self": {"call": ["*"]}}));
+    let state = KernelState {
+        agents: vec![AgentRecord {
+            id: "kernel_state".into(),
+            handler_module: None,
+            parent_id: None,
+            meta,
+        }],
+    };
+    let err = kernel.load(state).expect_err("a bad can must be refused");
+    assert!(format!("{err}").contains("kernel_state"), "{err}");
+    assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
     // a record in the one-field shape loads
     let mut meta = Map::new();
-    meta.insert("can".to_string(), json!({"x": {"call": ["ping"]}}));
+    meta.insert("can".to_string(), json!({"kernel_state": {"call": ["ping"]}}));
     let ok = KernelState {
         agents: vec![AgentRecord {
             id: "kernel_state".into(),
@@ -363,10 +355,10 @@ fn a_record_with_can_call_or_callable_by_is_refused_at_load() {
 
 #[test]
 fn state_snapshot_is_registration_order_with_in_flight() {
-    // Python walks `self.agents.values()` — the registry's own order — and
-    // reports `_in_flight`, the handler dispatches running now. Rust sorted by
-    // id and answered `backlog: 0` for everyone, so it described a registry and
-    // a workload python never describes.
+    // The snapshot walks the registry in its own order and
+    // reports the handler dispatches running now. Sorting by
+    // id with `backlog: 0` for everyone would describe a registry and
+    // no workload.
     let k = Kernel::new();
     for id in ["zeta", "alpha", "middle"] {
         k.register(make_agent(id));
@@ -402,10 +394,10 @@ fn state_snapshot_is_registration_order_with_in_flight() {
 }
 
 #[tokio::test]
-async fn state_events_are_python_shape() {
+async fn state_events_have_a_fixed_shape() {
     // `{agent_id, kind, backlog, sender, summary, payload}` + a `ts` stamped
     // last, then `{agent_id, kind:"drain", backlog}` once the handler returned.
-    // The port sent `{type, sender, target, verb, summary}` — a different shape
+    // Not `{type, sender, target, verb, summary}` — a different shape
     // with a different vocabulary, and `sender` was the TARGET's own id whenever
     // an operator sent.
     let kernel = Arc::new(Kernel::new());
@@ -476,7 +468,7 @@ async fn state_events_are_python_shape() {
 
 // ─── `Kernel::shutdown()` ────────────────────────────────────────────
 //
-// Python's `Kernel.shutdown`: `shutdown_agents` (drain, the verb,
+// `Kernel.shutdown`: `shutdown_agents` (drain, the verb,
 // quiet), the ROOT bundle's `flush_pending`, then the DEPTH-FIRST walk.
 
 /// Records the order hooks fire in, so a test can read the walk.
@@ -511,9 +503,6 @@ impl crate::Handler for Hooked {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         hooked_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        hooked_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -602,9 +591,6 @@ impl crate::Handler for OnlyDelete {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         onlydelete_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        onlydelete_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -709,11 +695,11 @@ async fn shutdown_continues_on_a_raising_hook() {
 
 // ─── the shutdown sweep writes NOTHING ───────────────────────────────
 //
-// python `_kernel.py:870` asks `a.advertises("shutdown")`, which reads the
+// The sweep asks `a.advertises("shutdown")`, which reads the
 // bundle module's `VERBS` table — no dispatch, so no message id, no call row,
 // no task, no ledger execution. A `send({type:reflect})` to every agent for the
 // same answer would write one `call`/`reflect` row per agent plus an `internal`
-// roster row per node of the tree, which python does not have.
+// roster row per node of the tree.
 
 /// Declares no verb of its own, and counts how often the handler is asked anything.
 struct DeclaresNone {
@@ -738,9 +724,6 @@ impl crate::Handler for DeclaresNone {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -767,9 +750,6 @@ impl crate::Handler for DeclaresShutdown {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         declares_shutdown_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()

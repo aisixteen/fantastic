@@ -99,6 +99,8 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
 async fn desktop(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
+    // the sidebar comes after the frames and moves the canvas over once drawn: measure after it is drawn
+    pg.until("(s => !!s && !s.hidden && s.getBoundingClientRect().width > 1)(document.getElementById('side'))", 20.0).await?;
     pg.settled().await?;
     info.insert("desk_a".into(), left_top(&pg, "a").await?);
     rig.close_page(pg).await

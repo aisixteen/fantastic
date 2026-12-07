@@ -3,9 +3,8 @@
 //! runs under the leg's own identity, and a refusal is an `error` frame — never
 //! silence, and never recorded as watched — a watch that did not resolve must
 //! not be recorded and then skip the explicit watch that follows as a duplicate.
-//! The twin of python
-//! `web_ws/tests/test_watch_path.py` (a `file_bridge` stands in for python's
-//! `exec_bridge`: any agent whose inbox has events will do).
+//! A `file_bridge` stands in as the watched agent: any agent whose inbox has events
+//! will do.
 
 use super::*;
 use futures_util::{SinkExt, StreamExt};
@@ -24,18 +23,13 @@ async fn watched_agent(kernel: &Arc<Kernel>, tmp: &TempDir, leg: &str, grant: bo
     let r = call(kernel, "kernel", rec).await;
     assert_eq!(r["id"], json!("files"), "{r}");
     if grant {
-        let g = call(
-            kernel,
-            "kernel",
-            json!({"type": "update_agent", "id": leg,
-                   "can": {"kernel_state": {"call": ["*"]}, "files": {"call": ["*"]}}}),
-        )
-        .await;
-        assert!(g.get("error").is_none(), "grant the leg: {g}");
-        // and its host, which caps it
+        let lines = json!({"kernel_state": {"call": ["*"]}, "files": {"call": ["*"]}});
+        // its host first, which caps it
         if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
-            super::host_holds_legs_lines(kernel, host.as_str());
+            super::host_holds(kernel, host.as_str(), lines.clone());
         }
+        let g = call(kernel, "kernel", json!({"type": "update_agent", "id": leg, "can": lines})).await;
+        assert!(g.get("error").is_none(), "grant the leg: {g}");
     }
 }
 

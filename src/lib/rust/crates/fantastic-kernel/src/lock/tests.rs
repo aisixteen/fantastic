@@ -18,7 +18,7 @@ fn pid_alive_clearly_dead_returns_false() {
 
 #[test]
 fn pid_zero_is_not_alive() {
-    // Python `_pid_alive`: `pid <= 0` is dead, no syscall at all — unlike
+    // `pid <= 0` is dead, no syscall at all — unlike
     // unix `kill(0, 0)`, which signals the CALLER'S OWN process group and
     // would read back as "alive" without the explicit `pid == 0` guard.
     assert!(!pid_alive(0));
@@ -164,8 +164,8 @@ fn release_when_missing_is_noop() {
 
 #[test]
 fn release_keeps_a_malformed_lock() {
-    // Python `release_lock`'s `_read_lock()` returns `None` on ANY parse
-    // failure, so `cur and cur.get("pid") == os.getpid()` is false and the
+    // Reading the lock returns `None` on ANY parse
+    // failure, so the pid never matches ours and the
     // file is left ALONE — release must never blindly `remove_file` a lock it
     // could not verify it owns.
     let tmp = TempDir::new().unwrap();
@@ -177,8 +177,8 @@ fn release_keeps_a_malformed_lock() {
 }
 
 #[test]
-fn lock_held_text_is_python_verbatim() {
-    // Python `_lock.py:52-64`'s exact 3 lines — `RCLI/src/main.rs`
+fn lock_held_text_is_exact() {
+    // The exact 3 lines — `RCLI/src/main.rs`
     // prints this as `[kernel] {e}`, never the generic error wrapper.
     let err = KernelError::LockHeld { pid: 4242 };
     assert_eq!(
@@ -190,8 +190,8 @@ fn lock_held_text_is_python_verbatim() {
 }
 
 #[test]
-fn lock_bytes_are_python_yaml_dump() {
-    // python `yaml.dump({"pid": os.getpid()}, CSafeDumper, sort_keys=False)`.
+fn lock_bytes_are_a_yaml_pid_mapping() {
+    // The file is exactly `pid: <n>`, a YAML block mapping.
     let tmp = TempDir::new().unwrap();
     let path = acquire(&tmp.path().join(".fantastic")).unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();

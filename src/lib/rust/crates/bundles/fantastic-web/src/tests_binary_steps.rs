@@ -1,5 +1,4 @@
-//! `_binary_path` is a LIST OF STEPS on the web legs — the twins of python
-//! `io_bridge/tests/test_binary_path_steps.py`,
+//! `_binary_path` is a LIST OF STEPS on the web legs: the
 //! web half: (b) a ws_bridge forward through web_ws, both ways, and (d) web_rest's
 //! literal binding forwarded to a peer kernel as `P-g|echo`, its reply named by
 //! `X-Fantastic-Bytes-Field`. The relay forward is in `fantastic-bridge`'s
@@ -11,7 +10,7 @@
 //! the receiver rebuild a NESTED `a` → `b` slot. A string step is an object key,
 //! taken literally; an integer step is a list index.
 //!
-//! A bridge leg's far end is a REAL socket into web_ws (python's `_WsEnd`), so
+//! A bridge leg's far end is a REAL socket into web_ws, so
 //! every frame crosses the io_bridge codec; the test keeps every binary head that
 //! crossed, both ways, as it crossed.
 
@@ -30,7 +29,7 @@ const RAW: &[u8] = b"\x00raw\xff";
 /// What the probe was handed: the header, and the body's steps and bytes.
 type Got = Arc<Mutex<Vec<Value>>>;
 
-/// python `_echo`: keeps what arrived and answers with bytes at the LITERAL key
+/// Keeps what arrived and answers with bytes at the LITERAL key
 /// `x.y` beside a nested `x` → `y`, so the reply crosses the same way back.
 struct BinEcho(Got);
 
@@ -50,9 +49,6 @@ impl fantastic_kernel::Handler for BinEcho {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         echo_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        echo_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -82,7 +78,7 @@ impl fantastic_kernel::Handler for BinEcho {
             return Ok((self.handle(id, call, kernel).await?, None));
         }
         let header = call.payload();
-        // python `sorted(payload)` — the header's keys and the body's own key
+        // Sorted — the header's keys and the body's own key
         let mut keys: Vec<String> = header
             .as_object()
             .map(|m| m.keys().cloned().collect())
@@ -106,7 +102,7 @@ impl fantastic_kernel::Handler for BinEcho {
     }
 }
 
-/// python `_got == [SENT]`: the body reached the far handler at the literal
+/// The body reached the far handler at the literal
 /// key, the nested twin as sent.
 fn assert_got_sent(got: &Got) {
     assert_eq!(
@@ -222,7 +218,7 @@ pub(super) async fn until(what: &str, pred: impl Fn() -> bool) {
     }
 }
 
-/// python `_WsEnd`: a bridge leg's memory half whose far end is a REAL socket
+/// A bridge leg's memory half whose far end is a REAL socket
 /// into `web_id`'s web_ws — every frame crosses the codec. Returns the binary
 /// heads that crossed, both ways, in order, `_binary_path` and all (the TEST's
 /// capture). The leg says its own `hello` at boot, which makes its kernel the
@@ -304,7 +300,7 @@ async fn a_literal_key_crosses_a_ws_bridge_forward_both_ways() {
         &kb,
         &b_web,
         &[json!({"handler_module": "web_ws.tools", "id": b_ws,
-                 "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "echo": {"call": ["*"]}}})],
+                 "can": {"$parent": {"call": ["watch"]}, "echo": {"call": ["*"]}}})],
     )
     .await;
     let made = create(
@@ -366,7 +362,7 @@ async fn a_literal_key_crosses_a_ws_bridge_forward_both_ways() {
 /// `hello`, so H reaches P's agents as `P-g|<agent>`. A REST post binds the body
 /// to the literal key `a.b`; H forwards it to `P-g|echo` over the socket; the
 /// reply's bytes at `x.y` come back the same way and out as the octet body,
-/// `X-Fantastic-Bytes-Field` naming THAT key (python `_first_bytes_field`).
+/// `X-Fantastic-Bytes-Field` naming THAT key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "peers parked: the follow-up issue to #754 designs peer lines"]
 async fn web_rest_literal_binding_stays_literal_across_a_bridge() {
@@ -384,10 +380,9 @@ async fn web_rest_literal_binding_stays_literal_across_a_bridge() {
         &kh,
         &h_web,
         &[
-            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws,
-                   "ingress_rule": "allow_all_ingress"}),
+            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws}),
             json!({"handler_module": "web_rest.tools", "id": h_rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"P-g|echo": {"call": ["*"]}}}),
+                   "can": {"P-g|echo": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -395,7 +390,7 @@ async fn web_rest_literal_binding_stays_literal_across_a_bridge() {
         &kp,
         json!({"handler_module": fantastic_bridge::WS_HANDLER_MODULE, "id": p_leg,
                "transport": "memory", "peer_id": h_web,
-               "ingress_rule": "allow_all_ingress", "can": {"echo": {"call": ["*"]}}}),
+               "can": {"echo": {"call": ["*"]}}}),
     )
     .await;
     assert_eq!(made["id"], json!(p_leg), "{made}");

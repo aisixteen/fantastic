@@ -31,7 +31,7 @@ async fn embedder_agents_hydrate_under_their_written_ids_and_disk_parents() {
     reg.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     reg.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
 
     let booted = bootstrap::bootstrap(reg, BootstrapOptions::daemon(dir.join(".fantastic"), &dir))
         .expect("boots over the seeded dir");

@@ -1,7 +1,6 @@
 //! THE SHARED MEMORY-STORE CASES (`contract/memory_store/cases.json`), replayed
-//! against both rust stores: every step must answer as the case says, and the two
-//! stores' transcripts must be identical. The python stores replay the same file
-//! (`bundled_agents/memory/sqlite_store/tests/test_memory_store_cases.py`).
+//! against both stores: every step must answer as the case says, and the two
+//! stores' transcripts must be identical.
 
 use std::sync::{Arc, Once};
 
@@ -88,8 +87,8 @@ async fn replay(handler: &str, scenario: &Value) -> Vec<Value> {
     out
 }
 
-/// The shared file is also the python stores' contract, and python still coerces
-/// text into numbers and accepts the old `keep` string/dict forms; these stores do
+/// The shared file also holds steps that coerce text into numbers and accept the
+/// old `keep` string/dict forms; these stores do
 /// not (alpha: a wrongly typed argument is refused, never coerced). So the steps
 /// that rely on coercion are left out here, and every refusal the declared
 /// verbs now give is asserted in its refusal form instead.

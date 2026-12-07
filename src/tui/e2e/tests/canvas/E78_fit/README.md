@@ -7,7 +7,8 @@ canvas `move` with the new w/h, resolves `{width, height, overflowed}`).
 Three py_agent panels (`Rig::panel`): `sb` and `tb` draw a 640×360 box, `tx` a long
 paragraph; each body has 8 px padding. Each panel's verb `fit` emits `{type: fit}` to
 its renderer, which calls `ctx.fit` and reports the result through its `web_call`
-(`fitted`); the probe reads it with the panel's `fitted` verb.
+(`fitted`). The probe asks as the page does: the panel's web verbs `fit` and `last`
+through the canvas's `web_call`.
 
 1. `sb`, `tb`: fitted to 656×376 (the box plus the padding), not overflowed; the
    frame on the page is that size; `tb`'s frame body no longer overflows;

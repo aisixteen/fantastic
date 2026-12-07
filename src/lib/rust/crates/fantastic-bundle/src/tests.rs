@@ -1,10 +1,10 @@
-//! Every pin below was measured with CPython 3.11.
+//! Every pin below is an exact expected text.
 
 use super::*;
 use serde_json::json;
 
 #[test]
-fn py_repr_matches_cpython() {
+fn py_repr_spells_each_value_exactly() {
     for (input, want) in [
         ("it's", "\"it's\""),
         ("a\\b", "'a\\\\b'"),
@@ -28,7 +28,7 @@ fn py_repr_matches_cpython() {
 }
 
 #[test]
-fn py_float_repr_matches_cpython() {
+fn py_float_repr_spells_each_float_exactly() {
     for (f, want) in [
         (1.0, "1.0"),
         (1e16, "1e+16"),
@@ -53,7 +53,7 @@ fn py_float_repr_matches_cpython() {
 }
 
 #[test]
-fn py_json_dumps_matches_cpython() {
+fn py_json_dumps_spells_each_value_exactly() {
     assert_eq!(
         py_json_dumps(&json!({"a": 1, "b": "\u{2014}"}), true, None),
         "{\"a\": 1, \"b\": \"\\u2014\"}"
@@ -87,7 +87,7 @@ fn py_json_dumps_matches_cpython() {
 }
 
 #[test]
-fn os_error_str_matches_cpython() {
+fn os_error_str_spells_each_error_exactly() {
     assert_eq!(
         os_error_str(2, Some("/no/such/x")),
         "[Errno 2] No such file or directory: '/no/such/x'"
@@ -103,7 +103,7 @@ fn os_error_str_matches_cpython() {
         "[Errno 66] Directory not empty: '/abs'"
     );
     // The OS's own code for "not a directory": ENOTDIR on unix, ERROR_DIRECTORY
-    // on Windows — both read as python's errno 20.
+    // on Windows — both read as errno 20.
     let raw = if cfg!(windows) { 267 } else { 20 };
     let e = std::io::Error::from_raw_os_error(raw);
     assert_eq!(
@@ -113,7 +113,7 @@ fn os_error_str_matches_cpython() {
 }
 
 #[test]
-fn utf8_decode_error_str_matches_cpython() {
+fn utf8_decode_error_str_spells_each_error_exactly() {
     for (bytes, want) in [
         (
             &b"\xff"[..],
@@ -162,18 +162,15 @@ fn utf8_decode_error_str_matches_cpython() {
 }
 
 #[test]
-fn unicode_predicates_match_cpython() {
+fn unicode_predicates_classify_each_character_exactly() {
     assert!(is_printable(' ') && is_printable('é') && !is_printable('\u{a0}'));
     assert!(is_space('\u{1c}') && is_space('\u{3000}') && !is_space('\u{200b}'));
-    assert_eq!(decimal_value('\u{663}'), Some(3));
-    assert_eq!(decimal_value('9'), Some(9));
-    assert_eq!(decimal_value('\u{b2}'), None);
 }
 
-/// `os_error_class` names the `OSError` subclass CPython raises, which is what
+/// `os_error_class` names the `OSError` subclass of an error, which is what
 /// a kernel's raised reply prints before the message.
 #[test]
-fn os_error_class_names_cpythons_subclass() {
+fn os_error_class_names_the_subclass() {
     assert_eq!(os_error_class(libc::ENOENT), "FileNotFoundError");
     assert_eq!(os_error_class(libc::EACCES), "PermissionError");
     assert_eq!(os_error_class(libc::EPERM), "PermissionError");
@@ -183,11 +180,11 @@ fn os_error_class_names_cpythons_subclass() {
     assert_eq!(os_error_class(libc::EINVAL), "OSError");
 }
 
-// ── text splitters (CPython 3.11 vectors) ───────────────────────────
+// ── text splitters ───────────────────────────
 
 #[test]
-fn py_splitlines_matches_cpython() {
-    // The boundary set is python's, not rust's `lines()`: `\r`, `\v`, `\f` and the
+fn py_splitlines_splits_on_the_exact_boundaries() {
+    // The boundaries are not `str::lines`'s: `\r`, `\v`, `\f` and the
     // information separators `\x1c`–`\x1e` all split, `\r\n` is ONE boundary, and
     // `\x1f` is whitespace but NOT a boundary.
     assert_eq!(
@@ -207,7 +204,7 @@ fn py_splitlines_matches_cpython() {
 }
 
 #[test]
-fn py_strip_and_split_use_pythons_whitespace() {
+fn py_strip_and_split_use_the_exact_whitespace() {
     assert_eq!(py_strip(" \u{1f} a \u{1c} "), "a");
     assert_eq!(py_split_whitespace("a\u{1f}b\u{1c}c"), ["a", "b", "c"]);
     assert_eq!(py_split_whitespace("  a   b  "), ["a", "b"]);
@@ -215,51 +212,11 @@ fn py_strip_and_split_use_pythons_whitespace() {
 }
 
 #[test]
-fn py_set_order_matches_cpython() {
-    // A python vector: `list(set([1116,1065,1066,1080]))`.
-    assert_eq!(
-        py_set_order(&[1116, 1065, 1066, 1080]),
-        vec![1080, 1065, 1066, 1116]
-    );
-    // Duplicates drop keeping the first insert's slot.
-    assert_eq!(py_set_order(&[3, 3, 1, 2, 1]), vec![1, 2, 3]);
-    // A resize past 8 slots re-inserts the old table in slot order:
-    // `list(set(range(1, 12)))` is 1..=11 (small ints land in their own slots).
-    let many: Vec<i64> = (1..=11).collect();
-    assert_eq!(py_set_order(&many), many);
-    // 0 is a key like any other.
-    assert_eq!(py_set_order(&[8, 0]), vec![8, 0]);
-    assert!(py_set_order(&[]).is_empty());
-}
-
-#[test]
-fn py_isdigit_matches_cpython() {
-    // `str.isdigit()` — the class `guard_agent_id` refuses an id by, so an
-    // all-digit name cannot read as a message id in prompt text.
-    assert!(py_isdigit("123"));
-    assert!(py_isdigit("0"));
-    // Nd beyond ASCII: ARABIC-INDIC and DEVANAGARI digits are digits.
-    assert!(py_isdigit("\u{0663}"));
-    assert!(py_isdigit("\u{0966}\u{0967}"));
-    // Numeric_Type=Digit OUTSIDE Nd — python says yes, `is_ascii_digit` says no.
-    assert!(py_isdigit("\u{00b2}")); // SUPERSCRIPT TWO
-    assert!(py_isdigit("\u{2460}")); // CIRCLED DIGIT ONE
-    assert!(py_isdigit("\u{2081}")); // SUBSCRIPT ONE
-                                     // Numeric_Type=Numeric, NOT Digit — python says no, rust's `is_numeric` yes.
-    assert!(!py_isdigit("\u{00bd}")); // VULGAR FRACTION ONE HALF
-    assert!(!py_isdigit("\u{2167}")); // ROMAN NUMERAL EIGHT
-                                      // Mixed and empty.
-    assert!(!py_isdigit("1a"));
-    assert!(!py_isdigit("1 2"));
-    assert!(!py_isdigit(""));
-}
-
-#[test]
-fn a_non_finite_and_a_wide_int_keep_their_python_spelling() {
+fn a_non_finite_and_a_wide_int_keep_their_text() {
     // An arbitrary-precision number keeps the TEXT it was built from,
     // and `as_f64()` answers `None` for exactly the two shapes an `f64` cannot
     // hold. Routing them through `unwrap_or(0.0)` would print `0.0` for
-    // `Infinity` and `1.2345678901234568e+29` for a 30-digit int, where python's
+    // `Infinity` and `1.2345678901234568e+29` for a 30-digit int, where
     // `kernel create_agent … big2=… inf=inf nan=nan` keeps the text.
     let raw = |s: &str| {
         serde_json::Value::Number(serde_json::Number::from_string_unchecked(s.to_string()))
@@ -271,7 +228,7 @@ fn a_non_finite_and_a_wide_int_keep_their_python_spelling() {
         (raw("NaN"), "NaN", "nan"),
         (raw(wide), wide, wide),
     ] {
-        // `json.dumps(..., allow_nan=True)` — the kernel's default.
+        // JSON text with bare non-finite tokens — the kernel's default.
         assert_eq!(py_json_dumps(&v, true, None), dumps, "dumps {v}");
         // `repr()` spells a non-finite float differently.
         assert_eq!(py_repr_value(&v), repr, "repr {v}");
@@ -283,7 +240,7 @@ fn a_non_finite_and_a_wide_int_keep_their_python_spelling() {
     );
 }
 
-/// python `io_bridge._codec.set_path` over a `_binary_path` LIST OF STEPS: a
+/// `set_path` over a `_binary_path` LIST OF STEPS: a
 /// string step is an object key taken literally, an int step a list index; the
 /// last object key is set in place or appended; the typed steps come back.
 #[test]
@@ -321,10 +278,10 @@ fn set_path_places_at_literal_keys_and_list_indices() {
     );
 }
 
-/// Every malformed `_binary_path` is ONE refusal, python's `ValueError` text
-/// word for word (`test_binary_path_steps.py`).
+/// Every malformed `_binary_path` is ONE refusal, a `ValueError` text
+/// word for word.
 #[test]
-fn set_path_refuses_a_malformed_path_with_python_s_text() {
+fn set_path_refuses_a_malformed_path_with_the_exact_text() {
     let cases: [(serde_json::Value, &str); 13] = [
         (json!("payload.bytes"), "not a list of steps"),
         (json!([]), "an empty path names no slot"),

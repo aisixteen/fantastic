@@ -47,15 +47,17 @@ fn hash_of(src: &str) -> u64 {
     h.finish()
 }
 
-/// Did `id`'s compiled renderer change since its cell was last described? Records the new one.
+/// Did `id`'s renderer appear or change since this canvas last read it? Records the new one.
+/// A renderer an agent writes late (a py_agent's program, written at its first boot) is one
+/// that appears: its cell is drawn again.
 fn compiled_changed(kernel: &Kernel, id: &str) -> bool {
-    let Some(src) = super::renderer_of(kernel, id) else {
+    let Some(src) = kernel.renderer_of(id) else {
         return false;
     };
     let now = hash_of(&src);
     let d = drawn(kernel);
     let mut all = d.0.lock().expect("canvas drawn poisoned");
-    all.insert(id.to_string(), now).is_some_and(|was| was != now)
+    all.insert(id.to_string(), now) != Some(now)
 }
 
 /// Each canvas's follower on this kernel.
@@ -97,7 +99,7 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
     let has_renderer = match meta.get("renderer") {
         Some(Value::String(f)) => !f.is_empty(),
         Some(_) => false,
-        None => match super::renderer_of(kernel, id) {
+        None => match kernel.renderer_of(id) {
             Some(src) => {
                 drawn(kernel).0.lock().expect("canvas drawn poisoned").insert(id.to_string(), hash_of(&src));
                 true

@@ -98,6 +98,10 @@ runs:
       key down
       wait 200
       key down
+      wait 200
+      key down
+      wait 200
+      key down
       key down
       wait 300
       key enter
@@ -108,11 +112,11 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty down (pinned against the frame, 2026-12-05)
+      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-two down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
       live: {contains: [exec, files, user, "✉ Activity"], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
-        contains: ["mcp  ● open", "LINES · may reach", "VERBS"]
+        contains: ["  mcp  ", "LINES · may reach", "VERBS"]
     after_exit:
       exit_code: 0
       lock_released: true
@@ -231,13 +235,13 @@ runs:
       lock_released: true
 
   # ── 7 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty rows below the kernel's,
-  #       is screen row 21; the agent list starts after the 9-column kernel list,
+  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's,
+  #       is screen row 23; the agent list starts after the 9-column kernel list,
   #       #871 — pinned against the frame, 2026-12-05)
   - name: mouse
     script: |
       wait 2500
-      click 17 21
+      click 17 23
       wait 800
       shot clicked
       key ctrl-c
@@ -245,7 +249,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      clicked: {contains: ["mcp  ● open", "╭", "╰"]}
+      clicked: {contains: ["  mcp  ", "LINES · may reach", "╭", "╰"]}
     after_exit:
       exit_code: 0
       lock_released: true

@@ -62,8 +62,8 @@ use crate::kernel::Kernel;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-/// `n` bytes from the OS CSPRNG — the source class python's `secrets` module
-/// and `uuid.uuid4()` draw from (`os.urandom`). A failure is FATAL: there is
+/// `n` bytes from the OS CSPRNG — the source class ids and secrets
+/// should draw from. A failure is FATAL: there is
 /// no second source, and a clock/pid mixer is not random at all.
 pub(crate) fn os_random(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
@@ -78,21 +78,20 @@ pub fn fill_random(buf: &mut [u8]) {
     crate::sys::fill_random(buf);
 }
 
-/// Lowercase hex, python's `bytes.hex()` spelling.
+/// Lowercase hex.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// python `secrets.token_hex(n)` — `n` CSPRNG bytes as lowercase hex.
+/// `n` CSPRNG bytes as lowercase hex.
 #[must_use]
 pub fn token_hex(n: usize) -> String {
     hex(&os_random(n))
 }
 
 /// Mint a fresh id from `handler_module` (`<bundle>.tools` →
-/// `<bundle>_<hex6>`) — python `_agent.py`'s
-/// `f"{bundle}_{secrets.token_hex(3)}"`, where `bundle` is the SECOND-LAST
-/// dotted segment (`handler_module.split(".")[-2]`), whatever the last one is:
+/// `<bundle>_<hex6>`), where `bundle` is the SECOND-LAST
+/// dotted segment of `handler_module`, whatever the last one is:
 /// `a.b.tools` → `b_…`, `pkg.ts` → `pkg_…`. A dotless module is used whole.
 pub fn mint_id(handler_module: &str) -> String {
     let parts: Vec<&str> = handler_module.split('.').collect();
@@ -104,8 +103,8 @@ pub fn mint_id(handler_module: &str) -> String {
     format!("{bundle}_{}", hex(&os_random(3)))
 }
 
-/// Mint a stable 32-hex-char (lowercase) kernel instance guid — python
-/// `kernel_state.tools`' `uuid.uuid4().hex`: 16 OS-random bytes carrying
+/// Mint a stable 32-hex-char (lowercase) kernel instance guid:
+/// 16 OS-random bytes carrying
 /// uuid4's version nibble and the RFC-4122 variant bits. Called once at boot
 /// when the root record carries no `guid`; an explicit/existing guid wins.
 pub fn mint_guid() -> String {
@@ -242,7 +241,8 @@ fn mint_for(kernel: &Kernel, caller: &AgentId, parent: &AgentId, bundle: &str) -
 
 /// Rule 8 at a create by `caller`: every key of `meta` (bundle defaults included)
 /// must be named by a matching line of the caller AND of every capping ancestor
-/// (each ancestor whose tree does not hold `parent`), or be `can`. The values
+/// (each ancestor whose tree does not hold `parent`), or be `can`. A caller whose
+/// own tree holds `parent` names every field by position (no line to write). The values
 /// those lines force are written over `meta`; two forced values that differ
 /// refuse. Answers the forced values (a forced `can` was checked when its create
 /// line was written, so the create does not check it again), or the refusal.
@@ -307,15 +307,18 @@ fn apply_create_lines(
     for (k, v) in &forced {
         meta.insert(k.clone(), v.clone());
     }
-    // no field, no set: every key named by the caller's lines and the cap's
+    // no field, no set: every key named by the caller's lines and the cap's; the
+    // caller (holders[0]) in its own tree by position
+    let own = kernel.in_tree(parent, caller);
     for k in meta.keys() {
         if k == "can" {
             continue;
         }
-        let named = per.iter().all(|lines| {
-            lines
-                .iter()
-                .any(|(_, what)| field_rule(what, bundle, k) != FieldRule::Unnamed)
+        let named = per.iter().enumerate().all(|(i, lines)| {
+            (i == 0 && own)
+                || lines
+                    .iter()
+                    .any(|(_, what)| field_rule(what, bundle, k) != FieldRule::Unnamed)
         });
         if !named {
             return Err(bad_field(
@@ -511,7 +514,7 @@ pub(crate) async fn create_agent(
     let parent = &parent;
 
     // A supplied id — even "" — is the caller's choice and is validated as one
-    // by the declaration; only an ABSENT id is minted (python parity).
+    // by the declaration; only an ABSENT id is minted.
     let id = match supplied_id {
         Some(v) => v,
         None => match caller {
@@ -577,7 +580,7 @@ pub(crate) async fn create_agent(
     // RULE 7: the new agent's first `can` (the creator's and the bundle's default
     // lines alike) holds only what the creator's own written lines hold, cap
     // included. A `can` a create line forces was checked when that line was
-    // written, and is not checked again.
+    // written, and is not checked again as the creator's hand-out.
     if let (Some(c), false) = (caller, can_forced) {
         if let Some(can) = meta.get("can") {
             let recipient = crate::authz::glue::Recipient::Pending { parent: &parent.id };
@@ -586,6 +589,22 @@ pub(crate) async fn create_agent(
                     return refused;
                 }
             }
+        }
+    }
+    // LIVE AT BIRTH (#918): every line of the new agent, forced ones included, is
+    // live under its parent — what a load would refuse is never written. An agent's
+    // create with a dead line is refused; the operator stays ungated, and the new
+    // agent is born without its lines over the parent's cap (trimmed as a narrowed
+    // line trims).
+    if let Some(can) = meta.get("can").cloned() {
+        if caller.is_some() {
+            if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, None) {
+                let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
+                crate::refusal::with(&mut r, "arg", json!("can"));
+                return r;
+            }
+        } else {
+            meta.insert("can".to_string(), crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can));
         }
     }
 
@@ -640,10 +659,10 @@ pub(crate) async fn create_agent(
 
     // NO INLINE PERSIST. The record reaches disk through the ROOT LOADER's
     // `persist_writer`, which consumes the `added` event published below and
-    // debounces it — python's `_FlushLoop`. A kernel with no loader booted (or no store
+    // debounces it. A kernel with no loader booted (or no store
     // wired) keeps the record in RAM, which is the auto-flush law.
 
-    // LIFECYCLE SHAPE, python's: `{agent_id, kind, …}` like every other state
+    // LIFECYCLE SHAPE: `{agent_id, kind, …}` like every other state
     // event, so one subscriber reads one shape. `created` with a `handler_module`
     // was a rust-only kind nothing else answers; `name` is what a view renders.
     let event = json!({
@@ -662,7 +681,7 @@ pub(crate) async fn create_agent(
     // loaded, a bundle is an agent like any other: its origin is the child ITSELF,
     // as at every later boot (a restart, a reload), so its hook has the same
     // authority whenever it runs — its own lines, never its creator's. Failures
-    // are logged but don't abort the create — matches Python.
+    // are logged but don't abort the create.
     //
     // Wrap in Box::pin because boot may call create_agent recursively (a boot
     // hook may create a child agent); the resulting async future is recursive
@@ -670,8 +689,8 @@ pub(crate) async fn create_agent(
     let boot = Box::pin(kernel.announce(&new_agent, json!({"type": "boot"}))).await;
     let new_id = new_agent.id.clone();
     // BRANCH ON THE OUTCOME STATUS, not on the reply shape. A handler that
-    // RAISED settles `failed` and is the one case python prints — on stdout,
-    // with the result's `str()`. A boot that merely answered `{error:…}`
+    // RAISED settles `failed` and is the one case that prints — on stdout,
+    // with the result's text. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
         println!(
@@ -683,8 +702,7 @@ pub(crate) async fn create_agent(
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
     // put on the parent's inbox and mirrored to its watchers directly (the
-    // fanout), never a gated emit. Python
-    // `parent._fanout(..., kind="emit")`. EACH RECEIVER gets the new record cut
+    // fanout), never a gated emit. EACH RECEIVER gets the new record cut
     // to what it holds on the new agent (rule 9, the reflect cut): the parent
     // holds it whole (its own tree), a watcher of the parent only its identity
     // and the fields it holds `update` on, a watcher that holds nothing on it no
@@ -703,7 +721,7 @@ pub(crate) async fn create_agent(
     };
     kernel
         .fanout_each(
-            &parent,
+            parent,
             "emit",
             event(identity.clone()),
             |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {
@@ -719,8 +737,7 @@ pub(crate) async fn create_agent(
 
 /// DFS through `target`'s subtree looking for the first agent (including
 /// `target` itself) whose `delete_lock` meta is true. Returns the locked
-/// agent's id, or `None` if the whole subtree is clear. Mirrors Python's
-/// `Agent._find_locked_descendant`.
+/// agent's id, or `None` if the whole subtree is clear.
 fn find_locked_descendant(kernel: &Kernel, target: &Arc<Agent>) -> Option<AgentId> {
     if target.is_delete_locked() {
         return Some(target.id.clone());
@@ -803,9 +820,9 @@ pub(crate) async fn delete_agent(
     // THE ROOT IS NOT DELETABLE. It owns the persistence surface and answers
     // every kernel verb, so cascading it empties the kernel and leaves a process
     // with no control surface at all — `{"deleted": true}` and an empty tree.
-    // PYTHON'S PROSE, verbatim (`<id>` raw, no repr
+    // THE PROSE, verbatim (`<id>` raw, no repr
     // quoting) — key order `error, reason, arg, id, deleted` (`arg`/`id`/
-    // `deleted` all ride python's `**extra`, in the order the call names them).
+    // `deleted` are the extras, in the order the call names them).
     if target.parent_id.is_none() {
         let mut r = crate::refusal::refusal(
             crate::refusal::BAD_ARG,
@@ -821,13 +838,13 @@ pub(crate) async fn delete_agent(
     }
     // Refuse the cascade if ANY agent in the subtree (including the
     // target itself) carries `delete_lock=true`. Walking the subtree
-    // matches Python's `_find_locked_descendant` — without this, the
+    // finds the blocker — without this, the
     // caller learns "delete refused" but not which descendant blocks
     // them. Returns the first locked id so the caller can clear it
     // (`update_agent id=<blocker> delete_lock=null`) before retrying.
     if let Some(blocker) = find_locked_descendant(kernel, &target) {
         // THE ONE REFUSAL SHAPE, never a bare `locked: true` flag without a
-        // `reason`. PYTHON'S PROSE, verbatim (both ids `py_repr`-quoted); key
+        // `reason`. THE PROSE, verbatim (both ids `py_repr`-quoted); key
         // order `error, reason, hint, blocked_by, id`.
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::LOCKED,
@@ -876,6 +893,7 @@ pub(crate) async fn delete_agent(
             .extend(gone.iter().cloned());
     }
     cascade_delete(kernel, &target).await;
+    drop_lines_on(kernel, &gone);
     if keep {
         let mut set = kept.0.lock().expect("keep_memory poisoned");
         for g in &gone {
@@ -918,6 +936,25 @@ pub(crate) async fn delete_agent(
     json!({ "deleted": true, "id": id.0 })
 }
 
+/// NO LINE OUTLIVES ITS TARGET (#918): every line naming a deleted id goes from
+/// the record that holds it (the kernel's own edit), so an id made again later
+/// inherits no old line.
+fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
+    for holder in kernel.line_holders(gone) {
+        if gone.contains(&holder) {
+            continue;
+        }
+        let dropped = kernel.edit_can(&holder, |can, _| {
+            let before = can.len();
+            can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
+            Ok(can.len() != before)
+        });
+        if let Err(e) = dropped {
+            eprintln!("  [delete_agent] the lines of {} on a deleted agent stay: {e}", holder.0);
+        }
+    }
+}
+
 fn subtree_ids(kernel: &Arc<Kernel>, agent: &Arc<Agent>, out: &mut Vec<AgentId>) {
     out.push(agent.id.clone());
     for cid in agent.child_ids() {
@@ -938,8 +975,8 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
             Box::pin(cascade_delete(kernel, &child)).await;
         }
     }
-    // on_delete hook. Python's exact stdout line (`_agent.py:2835`,
-    // `print(f"  [cascade] {self.id} bundle on_delete raised: {e}")`) — a
+    // on_delete hook. The exact stdout line
+    // (`  [cascade] <id> bundle on_delete raised: <e>`) — a
     // hook that raises is logged and the cascade still continues; delete is
     // not refusable. The hook is the agent's own code, so the kernel runs it AS
     // THE AGENT (its own id is the sender), whoever asked for the delete — like
@@ -960,7 +997,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
     }
     // Unregister + drop inbox.
     kernel.unregister(&target.id);
-    // Disk cleanup THROUGH the discovered provider (its recursive `delete`
+    // Disk cleanup THROUGH the named provider (its recursive `delete`
     // verb) — the substrate owns no `fs` surface here. No-op without a wired
     // provider or in InMemory mode (the dir, if any, was never ours to remove).
     // NO INLINE FORGET: the `removed` event below is what the root loader's

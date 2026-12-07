@@ -33,9 +33,6 @@ impl Handler for CountingBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         countingbundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        countingbundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -70,9 +67,6 @@ impl Handler for FakeStore {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -163,7 +157,7 @@ async fn wire(kernel: &Arc<Kernel>, store_root: &Path, desk: &str) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
+        ), Item::new(AgentId::from("kernel"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await;
     let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),
@@ -265,9 +259,9 @@ async fn an_agent_cannot_write_another_agents_namespace() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_walk_that_escapes_the_root_raises_the_blob_verb() {
-    // Outcome parity. A namespace that is not live is placed by walking
-    // the loader's persisted tree; python's walk (`_blob_reldir` → `_resolve_path`
-    // → `_disk_parents` → `_walk`) has no `try`, so an entry linked outside the
+    // Outcome. A namespace that is not live is placed by walking
+    // the loader's persisted tree; the walk has no `try`,
+    // so an entry linked outside the
     // root RAISES and the verb settles `failed` — not a `completed` reply.
     let tmp = TempDir::new().unwrap();
     let store = tmp.path().join(".fantastic");

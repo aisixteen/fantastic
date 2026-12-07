@@ -7,8 +7,8 @@ license.workspace = true
 description = "Recurring-task scheduler — tokio interval tick fires kernel.send on schedule."
 
 [dependencies]
-# python-format helpers (`py_repr`, `py_str`, `py_truthy`, `py_json_dumps`) — the
-# sidecar bytes and every refusal text are CPython's, so there is one spelling.
+# Format helpers (`py_repr`, `py_str`, `py_truthy`, `py_json_dumps`) — the
+# sidecar bytes and every refusal text use them, so there is one spelling.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
@@ -16,7 +16,7 @@ serde_json = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
 tokio = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `secrets` module.
+# `getentropy` — the OS CSPRNG.
 libc = { workspace = true }
 futures-util = { workspace = true }
 

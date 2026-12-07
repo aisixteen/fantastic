@@ -4,15 +4,15 @@ name = "fantastic-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "HTTP host — serves python's four rendering routes and mounts child call surfaces."
+description = "HTTP host — serves the four rendering routes and mounts child call surfaces."
 
 [dependencies]
-# python-format helpers: `{x!r}`, `int()`, truthiness, `json.dumps`.
+# Format helpers: `{x!r}`, `int()`, truthiness, JSON dumps.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 fantastic-io-bridge = { path = "../../fantastic-io-bridge" }
 tokio = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `secrets` module.
+# `getentropy` — the OS CSPRNG.
 libc = { workspace = true }
 axum = { workspace = true }
 # The WS upgrade is answered here (permessage-deflate is negotiated before the
@@ -30,8 +30,6 @@ futures-util = "0.3"
 # The outbound `request` verb: the same HTTP client the other bundles use.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 base64 = "0.22"
-# The credential store's handler module and verbs the outbound request reads a host's key through.
-fantastic-credential-store = { path = "../fantastic-credential-store" }
 
 [dev-dependencies]
 fantastic-bridge = { path = "../fantastic-bridge", features = ["test-support"] }
@@ -51,4 +49,4 @@ fantastic-exec-bridge = { path = "../fantastic-exec-bridge", features = ["test-s
 fantastic-ram-store = { path = "../fantastic-ram-store" }
 # The two-way bridge (#476): a scripted AI agent — the real ai_core verb table, a
 # canned provider — whose stream a connected kernel watches.
-fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
+fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }

@@ -6,7 +6,7 @@
 //! over a pluggable transport. Weak binding: remote agents are
 //! addressed by URL + path only; no shared Rust types across kernels.
 //!
-//! WS-only; the dialer owns the link (matches the canonical Python kernel). Transports:
+//! WS-only; the dialer owns the link. Transports:
 //! - `memory`  — in-process paired channels (tests only)
 //! - `ws`      — `tokio-tungstenite` client against a remote `web_ws` surface
 //!   (`host` explicit). The bridge spawns nothing: an ssh tunnel is an
@@ -19,7 +19,7 @@
 //!
 //! | verb | payload | reply |
 //! |---|---|---|
-//! | `reflect` | none | `{id, sentence, transport, connected, host?, port?, peer_id?, ingress, egress, auth, pending_count, verbs, emits}` |
+//! | `reflect` | none | `{id, sentence, transport, connected, host?, port?, peer_id?, pending_count, verbs, emits}` |
 //! | `boot` | none | `{booted, transport}` or `{error, already}` |
 //! | `shutdown` | none | `{stopped:true}` (runs the `on_delete` cascade) |
 //! | `reconnect` | none | shutdown + boot (the manual redial; a dropped `ws` link redials by itself) |
@@ -31,7 +31,7 @@
 //!
 //! Ships **raw** call frames to the remote's `web_ws`, which dispatches
 //! `kernel.send` exactly like a browser frame. No peer bridge needed.
-//! Matches Python ws_bridge + fantastic-web WS server:
+//! The frames, as the fantastic-web WS server reads them:
 //!
 //! ```text
 //! outbound  {type:"hello", guid, leg}   — `ws_bridge` only, first, at every boot
@@ -56,8 +56,7 @@
 //!                                        with the ack `{type:"reply", id, data}`,
 //!                                        then the settle event, as `web_ws` answers
 //! inbound   {type:"watch"|"unwatch", src} — the remote watching a local agent: the
-//!                                        leg's ingress rule, then the leg's own
-//!                                        `watch` grant on `src`; each event of
+//!                                        leg's own `watch` grant on `src`; each event of
 //!                                        `src` goes back `{type:"event", src,
 //!                                        payload}` until `unwatch` or the link
 //!                                        drops (a refusal is `{type:"error", src, …}`)
@@ -67,10 +66,6 @@
 //! bridge id keeps bridges apart, the nonce (minted at every boot) keeps BOOTS
 //! apart. The frame id NAMES the execution on the receiver, so an id reused by a
 //! restarted sender would join a settled execution there and never run.
-//!
-//! A leg's rules (`ingress_rule`/`egress_rule`/`auth`) are read off the LIVE
-//! record per frame — never cached at boot — so what `reflect` reports is what the
-//! gate enforces the moment `update_agent` writes it.
 //!
 //! IDENTITY: an inbound `call` frame is served by the read loop — a task this
 //! leg's own `boot` spawned — so it is sent AS THE LEG and gated as the leg (its
@@ -91,14 +86,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::Mutex as AsyncMutex;
 
-// The authorization rule registries live in the shared `fantastic-io-bridge` base
-// (every io derivation imports them).
-use fantastic_io_bridge::authorizer;
 pub mod record;
 pub mod transport;
 pub mod verbs;
 
-use authorizer::{Action, Decision};
 #[cfg(any(test, feature = "test-support"))]
 use transport::memory::MemoryTransport;
 use verbs::{CallFrame, FrameId, WatchFrame};
@@ -132,7 +123,7 @@ impl Family {
     }
 }
 
-/// python `relay_connector` fixes the directory watch timeout at 10 s.
+/// The directory watch timeout is fixed at 10 s.
 const DIRECTORY_WATCH_TIMEOUT_SECS: f64 = 10.0;
 
 /// Live bridge state, keyed by bridge-agent id.
@@ -269,7 +260,7 @@ async fn directory_reply(agent_id: &AgentId, op: DirectoryOp) -> Result<Value, B
     let state = BRIDGES.lock().get(agent_id).cloned();
     let live = state.as_ref().filter(|s| !s.transport.closed());
     let Some(state) = live else {
-        // python: `unwatch_directory` on a leg with no transport is simply `ok`.
+        // `unwatch_directory` on a leg with no transport is simply `ok`.
         if let DirectoryOp::Unwatch = op {
             return Ok(json!({"ok": true}));
         }
@@ -281,7 +272,7 @@ async fn directory_reply(agent_id: &AgentId, op: DirectoryOp) -> Result<Value, B
     };
     Ok(match op {
         DirectoryOp::ListPeers(timeout) => state.transport.list_peers(timeout).await,
-        // python passes NO timeout here — the transport's own 10 s stands.
+        // No timeout is passed here — the transport's own 10 s stands.
         DirectoryOp::Watch => {
             // The leg SUBSCRIBES to the directory as `watch_remote` does to a
             // remote agent — before asking: the read loop may hand the engine an
@@ -378,13 +369,13 @@ async fn set_identity_reply(
 
 /// `forward` — the one verb that carries bytes either way: the local caller sends
 /// `{type:forward, target, payload}`, a request body (if any)
-/// inside the INNER payload (`Item::with_binary(["payload", …], …)` — python's
+/// inside the INNER payload (`Item::with_binary(["payload", …], …)` — the
 /// forward payload holds the bytes there); the bridge ships a `call` frame (binary
 /// when it carries that body, text otherwise) and returns `(reply, reply_body)` —
 /// the reply body at its slot of the reply (`["bytes"]` for a `read_stream`
 /// forward, the peer's own key otherwise), whenever the peer answered one,
 /// whatever verb it was. A body anywhere else is not part of the forwarded call,
-/// exactly as python's inner payload would not hold it. `None`: the call frame went
+/// exactly as the inner payload would not hold it. `None`: the call frame went
 /// out and the reply frame settles the call later.
 async fn forward_call(
     agent_id: &AgentId,
@@ -394,7 +385,7 @@ async fn forward_call(
 ) -> Option<(Value, Option<Blob>)> {
     // A body INSIDE the forwarded `payload` — its path below the step `payload`.
     // One bound to the literal top-level key `payload.x` (the REST octet leg) is
-    // a different key, never inside it: python's `payload[field] = body` puts it
+    // a different key, never inside it: it sits
     // beside `payload`, not in it.
     let carried = body.and_then(|b| b.under("payload"));
     forward_core(
@@ -447,10 +438,6 @@ macro_rules! bridge_handler {
 
             fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
                 verbs::$m::VERBS
-            }
-
-            fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-                verbs::$m::dynamic_verbs(agent)
             }
 
             fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -574,7 +561,7 @@ bridge_handler!(
 
 // ── the relay password (a credential_store ref, never a record field) ──
 
-/// The credential field that holds the relay group password. Python `FIELD`.
+/// The credential field that holds the relay group password.
 pub const RELAY_PASSWORD_FIELD: &str = "password";
 
 /// The `read() -> password` a dial runs first — every dial, nothing cached — as a
@@ -582,8 +569,7 @@ pub const RELAY_PASSWORD_FIELD: &str = "password";
 /// ref's `password`, pinned to the relay URL's host (the store refuses a ref bound
 /// elsewhere); its settle runs the dial. The read is the connector's own call (its
 /// `boot`, or the reconnect supervisor carrying its identity), gated as it. `Err`
-/// names the store and the ref on any refusal or a missing field (python's
-/// `CredentialError`). Python `password_reader`.
+/// names the store and the ref on any refusal or a missing field.
 fn password_reader(
     self_id: &AgentId,
     kernel: &Arc<Kernel>,
@@ -591,7 +577,7 @@ fn password_reader(
 ) -> transport::relay::PasswordReader {
     // The shared read: the store read, its host pin and its texts live in ai_core.
     let reader =
-        fantastic_ai_core::credentials::key_reader(self_id, kernel, "relay_connector", true);
+        fantastic_ai::credentials::key_reader(self_id, kernel, "relay_connector", true);
     let url = relay_url.to_string();
     Arc::new(move |next: transport::relay::PasswordNext| {
         let (reader, url) = (reader.clone(), url.clone());
@@ -618,8 +604,8 @@ fn meta_string(agent_id: &AgentId, kernel: &Kernel, key: &str) -> Option<String>
     meta.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// `<bridge id>-<12 hex>`: a fresh nonce per BOOT (python `_new_corr_prefix`,
-/// `secrets.token_hex(6)`; ts's `mintPrefix` width). The counter under it
+/// `<bridge id>-<12 hex>`: a fresh nonce per BOOT (6 random bytes,
+/// as wide as ts's `mintPrefix`). The counter under it
 /// restarts at every boot, so without the nonce a restarted sender's `<leg>-1`
 /// would name an execution the receiver had already settled — the new call
 /// joined to it and never run. A failure is FATAL — no second source.
@@ -630,8 +616,8 @@ pub(crate) fn new_corr_prefix(id: &AgentId) -> String {
     format!("{id}-{hex}")
 }
 
-/// Mint an opaque relay GUID (32 hex) — python `relay_connector._relay`'s
-/// `uuid.uuid4().hex`: 16 bytes from the OS CSPRNG carrying uuid4's version
+/// Mint an opaque relay GUID (32 hex):
+/// 16 bytes from the OS CSPRNG carrying uuid4's version
 /// nibble and the RFC-4122 variant bits. A failure is FATAL — there is no
 /// second source (the time+pid+counter mixer this replaced was not random).
 fn mint_guid() -> String {
@@ -676,16 +662,6 @@ fn meta_value(agent_id: &AgentId, kernel: &Kernel, key: &str) -> Option<Value> {
     meta.get(key).cloned()
 }
 
-/// The leg's rules, read off the LIVE record. A record that holds what no rule is
-/// (edited past its schema) seals the leg.
-fn rules_of(agent_id: &AgentId, kernel: &Kernel) -> authorizer::Rules {
-    let Some(agent) = kernel.resolve_target(agent_id.as_str()) else {
-        return authorizer::Rules::default();
-    };
-    let meta = agent.record().meta;
-    authorizer::Rules::of(&meta).unwrap_or_default()
-}
-
 // ── verb implementations ────────────────────────────────────────────
 
 fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
@@ -695,7 +671,7 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
         Some(b) => json!(b.transport_kind),
         None => meta_value(agent_id, kernel, "transport").unwrap_or(Value::Null),
     };
-    // python's engine: the transport EXISTS and is not closed. The relay leg
+    // The transport EXISTS and is not closed. The relay leg
     // overrides it in `reflect_fields` with the LIVE socket state.
     let connected = match bridge.as_ref() {
         None => false,
@@ -711,18 +687,7 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
     out.insert("transport".into(), json!(transport_kind));
     out.insert("connected".into(), json!(connected));
     out.insert("pending_count".into(), json!(pending));
-    // Read-key == write-key (py parity): `ingress_rule`/`egress_rule`, so a
-    // `reflect` → `update_agent` edit is a direct mirror. No `auth` in the
-    // reflect. `sealed` = the leg still
-    // denies inbound (the conscious-open signal). The SAME `describe` every leg
-    // reflects with (python `**describe(rec)`) — the gate's own scoping, so a
-    // bridge never reports a rule its gate resolves differently.
-    if let Some(posture) = rules_of(agent_id, kernel).describe().as_object() {
-        for (k, v) in posture {
-            out.insert(k.clone(), v.clone());
-        }
-    }
-    // The family's own `reflect_fields` — python's `out.update(...)`, so these
+    // The family's own `reflect_fields` — so these
     // land after the shared block, in their own order.
     match family {
         Family::Ws => {
@@ -765,7 +730,7 @@ async fn boot_call(family: Family, agent_id: &AgentId, kernel: &Arc<Kernel>, rec
     match family {
         Family::Ws => Some(boot_ws(agent_id, kernel, HashSet::new()).await),
         Family::Relay => {
-            let settle = fantastic_ai_core::steps::deferred(kernel);
+            let settle = fantastic_ai::steps::deferred(kernel);
             boot_relay(
                 agent_id,
                 kernel,
@@ -780,16 +745,13 @@ async fn boot_call(family: Family, agent_id: &AgentId, kernel: &Arc<Kernel>, rec
 /// What a boot is before its transport: the record's `transport` kind, or the answer
 /// now (an open leg is `already`; no kind is refused).
 fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
-    // python: idempotent only while the transport is OPEN — a closed leg is
+    // Idempotent only while the transport is OPEN — a closed leg is
     // rebuilt in place.
     if let Some(existing) = BRIDGES.lock().get(agent_id).cloned() {
         if !existing.transport.closed() {
             return Err(json!({"already": true, "transport": existing.transport_kind}));
         }
     }
-    // The leg's rules are NOT cached here: the gate and `forward` read them off
-    // the live record per frame.
-
     // The record declares its `transport` (required); the builder is chosen by
     // the derivation, not by the kind.
     meta_string(agent_id, kernel, "transport")
@@ -956,7 +918,7 @@ fn booted<'a>(
     })
 }
 
-/// python `ws_bridge._ws.build_transport` — `host` explicit, nothing guessed.
+/// Build the ws transport — `host` explicit, nothing guessed.
 async fn build_ws_transport(
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
@@ -975,7 +937,7 @@ async fn build_ws_transport(
         .map_err(|e| transport_error_text(&e))
 }
 
-/// python `relay_connector._relay.build_transport` — validates BEFORE minting
+/// Build the relay transport — validates BEFORE minting
 /// the guid, so a refused boot leaves no identity behind. A guid minted now is written
 /// to the leg's own record first (a step, #795), and the dial follows its settle.
 async fn build_relay_transport(agent_id: &AgentId, kernel: &Arc<Kernel>, next: BuiltNext) {
@@ -1070,15 +1032,15 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
     Ok(RelayArgs { relay_url, guid, partner, reconnect, heartbeat, minted })
 }
 
-/// The bare message a python `ConnectionClosed`/`ValueError` carries — rust's
-/// `Display` prefixes the variant, python prints only the text.
+/// The bare message a transport error carries — `Display`
+/// would prefix the variant; this is only the text.
 fn transport_error_text(e: &TransportError) -> String {
     match e {
         TransportError::ConnectionClosed(m) | TransportError::Other(m) => m.clone(),
     }
 }
 
-/// python's read-loop `finally`: ONE `bridge_down` per boot, whether the loop
+/// The read loop's tail: ONE `bridge_down` per boot, whether the loop
 /// ended by itself or a teardown cancelled it.
 async fn emit_bridge_down(agent_id: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kernel>) {
     if state
@@ -1115,11 +1077,11 @@ async fn shutdown_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // the cancelled loop never reaches its tail: the far side's watches go here
     drop_served(&state, kernel).await;
     state.transport.close().await;
-    // The cancelled read loop never reaches its own tail — python's `finally`
-    // does, so the leg still announces exactly one `bridge_down`.
+    // The cancelled read loop never reaches its own tail —
+    // this call does, so the leg still announces exactly one `bridge_down`.
     emit_bridge_down(agent_id, &state, kernel).await;
-    // Reject every in-flight forward — same semantics as the
-    // Python branch: callers see a ConnectionError flavour.
+    // Reject every in-flight forward:
+    // callers see a ConnectionError flavour.
     fail_pending(kernel, &state, "bridge shut down");
     json!({"stopped": true})
 }
@@ -1155,9 +1117,6 @@ async fn forward_core(
             ))
         }
     };
-    // The leg's EGRESS rule, off the live record per forward (never a boot-time
-    // copy): an operator's `update_agent egress_rule=…` stamps the next frame.
-    let egress = authorizer::egress::resolve(&rules_of(agent_id, kernel));
     let n = state.corr_counter.fetch_add(1, Ordering::SeqCst) + 1;
     // DASH, not colon: `<agent>:<hex>` is the kernel's minted-pid namespace, and
     // a bridge correlator that borrowed it would read as a REFERENCE to an
@@ -1175,29 +1134,23 @@ async fn forward_core(
         .expect("pending poisoned")
         .insert(corr.clone(), deferred);
 
-    // The body's slot in the inner payload is `null` on the wire, in python's
+    // The body's slot in the inner payload is `null` on the wire, in its original
     // position (`encode_frame` nulls the bytes where they sat); the kernel
     // admitted the path at launch.
     if let Some(b) = &body {
         let _ = b.place(&mut inner, Value::Null);
     }
     // Raw call frame straight to the remote's web_ws — no `forward`
-    // envelope, no peer_id addressing (asymmetric; matches the canonical Python
-    // kernel). The far kernel judges it as the leg that serves it there.
-    let mut frame = json!({
+    // envelope, no peer_id addressing (asymmetric).
+    // The far kernel judges it as the leg that serves it there.
+    let frame = json!({
         "type": "call",
         "id": corr,
         "target": target,
         "payload": inner,
     });
-    // Stamp this leg's EGRESS credential on the envelope, if its rule presents one
-    // (password ⇒ the group token; silent ⇒ None ⇒ no field, wire unchanged). The
-    // dispatched `payload` stays clean — the target never sees the token.
-    if let Some(token) = egress.credential() {
-        frame["auth_token"] = json!(token);
-    }
     let send_res = match body {
-        // The request body rides raw at `["payload", …its path]` (a python peer
+        // The request body rides raw at `["payload", …its path]` (a peer
         // reinserts it there; the inner payload's slot stays null on the wire).
         Some(b) => {
             let at = Blob::new(b.nested_in("payload"), b.bytes);
@@ -1274,8 +1227,8 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 // ── read loop ───────────────────────────────────────────────────────
 
 /// Serve ONE inbound `call` frame — `{type:'call', id, target, payload}` — and
-/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG `leg`: this runs in
-/// a task the leg's own read loop spawned, so the gate judges the leg.
+/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG: this runs in a task
+/// the leg's own read loop spawned, so the kernel's `can` check judges the leg.
 ///
 /// NOTHING WAITS (#795): the local call goes out through [`Kernel::call`] and its
 /// settle — a message to the leg — ships the reply frame. `open` holds the frame
@@ -1291,7 +1244,6 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 /// locks first): a watcher never sees a call's reply overtake the events the
 /// call produced.
 async fn serve_inbound_call(
-    leg: AgentId,
     state: Arc<BridgeState>,
     kernel: Arc<Kernel>,
     frame: Value,
@@ -1305,7 +1257,6 @@ async fn serve_inbound_call(
         id: corr_id,
         target,
         payload,
-        auth_token,
     } = match serde_json::from_value::<CallFrame>(frame.clone()) {
         Ok(f) => f,
         Err(e) => {
@@ -1321,26 +1272,8 @@ async fn serve_inbound_call(
             return;
         }
     };
-    let verb = payload.verb.clone();
     let inner = payload.into_value();
-    // AUTH GATE — the single choke point. The leg's INGRESS rule — read off the
-    // LIVE record, per frame, as every web/file/exec leg does — decides whether
-    // this inbound call dispatches locally; on deny we reply {error,
-    // reason:"unauthorized"} (fail-fast, not a silent drop).
-    let decision = authorizer::ingress::resolve(&rules_of(&leg, &kernel))
-        .authorize(&Action {
-            kind: "call",
-            target: &target,
-            verb: &verb,
-            // the `auth_token` rides the frame envelope, not the payload
-            token: auth_token.as_deref(),
-        });
-    if let Decision::Deny(denial) = decision {
-        let _ = state
-            .transport
-            .send_frame(json!({"type":"reply","id":corr_id,"data":denial.to_refusal()}))
-            .await;
-    } else {
+    {
         // THE FRAME ID IS THE EXECUTION ID. The correlator a peer already sends
         // NAMES the execution, so a reconnect that replays its queue joins the
         // original instead of running the side effect twice. No second `execution_id`
@@ -1348,10 +1281,10 @@ async fn serve_inbound_call(
         // `["payload", …path]` (the frame's `_binary_path`) and rides the SAME
         // batch item — pid, call/settle rows, `ps` row, dedup — on the binary
         // channel, at that path of the payload. A body the frame put anywhere else
-        // is not in the payload python's decoder hands the kernel.
+        // is not in the payload the decoder hands the kernel.
         let mut item = Item::from_frame(AgentId::from(target.as_str()), inner, Some(corr_id.as_str()));
         // Whatever frame asked — text or binary — the reply carries a body
-        // whenever the verb answered one: python's reply dict holds bytes at a
+        // whenever the verb answered one: the reply holds bytes at a
         // key, and the frame kind follows from that alone.
         if let Some(b) = body.and_then(|b| b.under("payload")) {
             item = item.with_binary(b.path, b.bytes);
@@ -1420,7 +1353,7 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
         Some(reply_body) => {
             // Binary settle frame — the body rides raw at `["payload", "data", …its
             // slot]` (`…, "bytes"]` for a `read_stream` chunk), `null` there on the
-            // head in python's position (appended when the reply did not name the
+            // head in its position (appended when the reply did not name the
             // slot).
             let at = Blob::new(
                 Blob::new(reply_body.nested_in("data"), Vec::new()).nested_in("payload"),
@@ -1496,8 +1429,7 @@ async fn refuse_watch(state: &Arc<BridgeState>, id: Option<Value>, src: &str, r:
 }
 
 /// Serve ONE inbound `{type:"watch", src}`: the far side asks to watch the
-/// local agent `src` through this leg. The leg's INGRESS rule first (kind
-/// `watch`, read off the live record per frame), then the kernel's own gate AS
+/// local agent `src` through this leg. The kernel's own gate AS
 /// THE LEG — this runs in the leg's read loop, so the leg must hold `watch` on `src`
 /// (by a line, or by position). Registered, the
 /// agent's events stream back as `{type:"event", src, payload}` until `unwatch`
@@ -1505,11 +1437,7 @@ async fn refuse_watch(state: &Arc<BridgeState>, id: Option<Value>, src: &str, r:
 /// `error` frame and nothing is registered. Inline in the read loop, so a call
 /// frame that follows it is served after the watch is in place.
 async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kernel>, frame: &Value) {
-    let WatchFrame {
-        id,
-        src,
-        auth_token,
-    } = WatchFrame::deserialize(frame).unwrap_or_default();
+    let WatchFrame { id, src } = WatchFrame::deserialize(frame).unwrap_or_default();
     let src = src.as_deref().unwrap_or("");
     if src.is_empty()
         || state
@@ -1518,17 +1446,6 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
             .expect("served poisoned")
             .contains_key(src)
     {
-        return;
-    }
-    let decision = authorizer::ingress::resolve(&rules_of(leg, kernel))
-        .authorize(&Action {
-            kind: "watch",
-            target: src,
-            verb: "watch",
-            token: auth_token.as_deref(),
-        });
-    if let Decision::Deny(denial) = decision {
-        refuse_watch(state, id, src, &denial.to_refusal()).await;
         return;
     }
     let Some(target) = kernel.resolve_target(src) else {
@@ -1673,7 +1590,6 @@ async fn read_loop(
                 let call_kernel = Arc::clone(&kernel);
                 calls.retain(|h| !h.is_finished());
                 calls.push(fantastic_kernel::spawn_inherit(serve_inbound_call(
-                    agent_id.clone(),
                     call_state,
                     call_kernel,
                     frame,
@@ -1754,7 +1670,7 @@ async fn read_loop(
                 }
             }
             Wire::Error { id, error } => {
-                // python RESOLVES the pending future with this value — the
+                // The pending future RESOLVES with this value — the
                 // forward returns it verbatim, with no `bridge.forward:` prefix.
                 let err = fantastic_kernel::refusal::error_text(&json!({ "error": error })).unwrap_or_default();
                 let d = state.pending.lock().expect("pending poisoned").remove(&id);
@@ -1891,7 +1807,7 @@ pub fn inject_pair(a_id: &AgentId, b_id: &AgentId) {
 /// Test seam: inject one half for `agent_id` and return the peer half
 /// so a test can drive the wire directly — read what the bridge sends
 /// (`recv_frame`) and push synthetic inbound frames (`send_frame`).
-/// Mirrors Python's `MemoryTransport.pair()` + single-side injection.
+/// One side of a memory transport pair, with single-side injection.
 #[cfg(any(test, feature = "test-support"))]
 pub fn inject_one(agent_id: &AgentId) -> Arc<dyn BridgeTransport> {
     let (a, b) = MemoryTransport::pair();
@@ -1916,8 +1832,8 @@ fn injected_for(kind: &str, agent_id: &AgentId) -> Option<Result<Arc<dyn BridgeT
 #[cfg(test)]
 mod tests;
 
-/// The ws transport on the wire, against a peer speaking as python's
-/// `websockets.serve` does (deflate negotiation, closing handshake text).
+/// The ws transport on the wire, against a peer speaking as a stock
+/// websocket server does (deflate negotiation, closing handshake text).
 #[cfg(test)]
 #[path = "tests_ws_wire.rs"]
 mod tests_ws_wire;
@@ -1928,14 +1844,12 @@ mod tests_ws_wire;
 #[path = "tests_ws_message_cap.rs"]
 mod tests_ws_message_cap;
 
-/// `_binary_path` as a list of steps across a bridge (python
-/// `io_bridge/tests/test_binary_path_steps.py`, bridge half).
+/// `_binary_path` as a list of steps across a bridge (the bridge half).
 #[cfg(test)]
 #[path = "tests_binary_steps.rs"]
 mod binary_steps;
 
-/// Relay directory events reach the connector's inbox (python
-/// `relay_connector/tests/test_relay_connector.py`, the engine half).
+/// Relay directory events reach the connector's inbox (the engine half).
 #[cfg(test)]
 #[path = "tests_relay_directory.rs"]
 mod relay_directory;

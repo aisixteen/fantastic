@@ -1,6 +1,6 @@
 //! Guards on the ROOT and on the record fields that name substrate wiring.
 //!
-//! Python-canonical, ported:
+//! The guards:
 //!
 //! - `delete_agent id=<root>` is refused — cascading the whole tree would leave
 //!   a process with no control surface.
@@ -30,9 +30,6 @@ impl Handler for Noop {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         noop_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        noop_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

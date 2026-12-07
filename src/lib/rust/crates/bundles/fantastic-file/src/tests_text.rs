@@ -1,5 +1,4 @@
 //! file_bridge's TEXT verbs — `read` / `write` / `edit` / `append` / `undo`.
-//! Ported from python `file_bridge/tests/test_text_verbs.py`.
 //!
 //! A caller edits with its own grants on the bridge, so there is no deputy. The
 //! readonly posture is answered by the bridge itself; who may call is the caller's
@@ -534,9 +533,9 @@ async fn a_numeric_if_match_is_refused_by_name() {
     assert_eq!(text_of(&tmp, "n.txt"), "one\n");
 }
 
-/// The per-edit mismatch keys come in python's order.
+/// The per-edit mismatch keys come in a fixed order.
 #[tokio::test]
-async fn version_mismatch_key_order_is_pythons() {
+async fn version_mismatch_keys_come_in_a_fixed_order() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp, json!({})).await;
     seed(&k, "v.txt", "one\n").await;

@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: scheduler_view
 group: canvas
-title: "the canvas scheduler view shows a real scheduler.tools job, its fire and its removal (#507)"
+title: "the canvas scheduler view of a seeded scheduler.tools lists through the page and draws nothing scheduled (#507)"
 runner: probe.rs
 costs: free
 limits: {seconds: 300}

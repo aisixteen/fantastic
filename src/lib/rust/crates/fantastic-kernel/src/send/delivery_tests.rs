@@ -71,9 +71,6 @@ impl Handler for Rcv {
     fn verbs(&self) -> &'static [crate::Verb] {
         rcv_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<crate::DynVerb> {
-        rcv_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }

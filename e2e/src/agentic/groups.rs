@@ -27,7 +27,7 @@ pub fn practice() -> PathBuf {
     crate::repo_root().join("tmp/repos/polyglot-benchmark/python/exercises/practice")
 }
 
-/// `json.dumps(v)` (ASCII only, Python's `", "` and `": "` separators), keys sorted when
+/// The JSON text of `v` (ASCII only, `", "` and `": "` separators), keys sorted when
 /// `sort`.
 #[must_use]
 pub fn py_json(v: &Value, sort: bool) -> String {
@@ -90,7 +90,7 @@ pub struct PromptSpec<'a> {
 }
 
 impl<'a> PromptSpec<'a> {
-    /// A spec with the defaults of the Python function (prefix `g`, master `ai`).
+    /// A spec with the defaults (prefix `g`, master `ai`).
     #[must_use]
     pub fn new(max_groups: u64, worker_model: &'a str, queue_dir: &'a str) -> Self {
         Self {
@@ -420,7 +420,7 @@ mod tests {
         assert!(p.contains("max_groups = 3. Never have more than 3 groups alive at once."));
         assert!(p.contains("`/w/queue`"));
         assert!(p.contains("set `model` = `the-model` and `provider_id` = `g<k>_worker_prov`"));
-        // the fields go in verbatim, keys sorted, Python's separators
+        // the fields go in verbatim, keys sorted, `", "` and `": "` separators
         assert!(p.contains(r#"{"handler_module": "ai_chat.tools", "memory_store_id": "memory"}"#));
         assert!(p.contains(r#"{"endpoint": "http://x/v1", "handler_module": "vllm_backend.tools"}"#));
         assert!(p.contains(r#"{"type": "start", "command": "/usr/bin/python3", "args": ["-m", "pytest", "-q"]}"#));

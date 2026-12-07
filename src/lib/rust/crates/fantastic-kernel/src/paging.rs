@@ -1,7 +1,5 @@
 //! `page` — apply `limit` + an opaque `after` cursor to one list reply.
 //!
-//! Port of python `kernel/_kernel.py:page` (canonical).
-//!
 //! UNBOUNDED LIST REPLIES ARE A REAL COST, not a conformance box: reflect bulk
 //! can be a large share of an AI agent's context, which is what forced
 //! `dedupe_stale_reads`, the reflect stub and the point-of-use

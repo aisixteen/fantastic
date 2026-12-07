@@ -8,6 +8,9 @@ resolver = "2"
 members = [
     "crates/fantastic-kernel",
     "crates/fantastic-io-bridge",
+    "crates/fantastic-exec",
+    "crates/fantastic-memory-rows",
+    "crates/fantastic-ai",
     "crates/fantastic-bundle",
     "crates/fantastic-cli",
     "crates/bundles/fantastic-core",
@@ -31,7 +34,6 @@ members = [
     "crates/bundles/fantastic-anthropic-backend",
     "crates/bundles/fantastic-vllm-backend",
     "crates/bundles/fantastic-foundation-models-backend",
-    "crates/bundles/fantastic-cli-bundle",
     "crates/bundles/fantastic-scenario-probes",
     "crates/bundles/fantastic-exec-bridge",
 ]
@@ -56,9 +58,9 @@ serde = { version = "1", features = ["derive"] }
 # validates and renders from (issue #642).
 schemars = { version = "0.8", features = ["preserve_order"] }
 # `preserve_order` so `serde_json::Map` round-trips JSON object key
-# order — matches Python's `dict` insertion-order semantics. Without
+# order, in insertion order. Without
 # it, agent.yaml fields shuffle to alphabetical (BTreeMap), making
-# cross-runtime byte-for-byte parity flaky.
+# the bytes on disk flaky.
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 
 # Concurrent combinators. The kernel needs `join_all` for the batch send: a
@@ -83,7 +85,7 @@ tokio-tungstenite = "0.24"
 # none of it) and the tokio adapter around the upgraded IO.
 hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
-# permessage-deflate (RFC 7692), which python's websockets negotiates on every
+# permessage-deflate (RFC 7692), which peers negotiate on every
 # WS leg. zlib-rs (pure rust) because the negotiated LZ77 window
 # (`*_max_window_bits`) needs zlib's `windowBits`, which flate2's default
 # miniz backend cannot set.
@@ -108,7 +110,7 @@ tracing = "0.1"
 strip = "none"
 
 # The dialect layer renders and parses text through these crates; the property tests in
-# `fantastic-ai-core` (2 000 seeded histories per dialect) spend their time in them, 3x
+# `fantastic-ai` (2 000 seeded histories per dialect) spend their time in them, 3x
 # slower unoptimised. Only the leaf crates, so the build of the rest is unchanged.
 [profile.dev.package.minijinja]
 opt-level = 3

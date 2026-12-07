@@ -1,5 +1,4 @@
-//! A `removed` forgets only a dir the record writer may have written
-//! (python `kernel_state._FlushLoop._unwritten`).
+//! A `removed` forgets only a dir the record writer may have written.
 //!
 //! An agent created and deleted between two drains has nothing on disk: the
 //! drain sends its store no `delete` for it (a real `file_bridge` answers a
@@ -34,9 +33,6 @@ impl Handler for DeleteLog {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -78,9 +74,6 @@ impl Handler for Plain {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::no_verbs()
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

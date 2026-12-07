@@ -37,7 +37,7 @@
 //! `subai_graph` (E31) runs the SAME fixture and the SAME [`score`] with an extra task text,
 //! the builder's key line written beside its `create` line, and that line named as handed.
 //!
-//! Python's `live_subai` dropped here: the in-process provider seam (`Spy`, `WRAPS`, the
+//! Left out: the in-process provider seam (`Spy`, `WRAPS`, the
 //! per-pass `PASS_CHARS`/`PASS_SECONDS` caps, `Watch.examine`) — over the wire the
 //! transcript is the agent's own rows ([`crate::ai::transcript`]) and the drive loop
 //! ([`crate::ai::drive`]) is the loop; and its dead code (`find_value`, `wait_for`,
@@ -112,7 +112,7 @@ pub const MINE: [&str; 16] = [
     MEMORY,
 ];
 
-/// The task text, byte for byte the Python probe's (`{template}` is filled by [`play`]).
+/// The task text (`{template}` is filled by [`play`]).
 #[must_use]
 pub fn task() -> String {
     [
@@ -155,8 +155,7 @@ pub fn task() -> String {
 }
 
 /// E31's extra constraints: the state-graph decomposition, the `brain` consultation, the
-/// durable store, and the key line the builder hands `hour_ai` in the create. Byte for byte
-/// the Python probe's.
+/// durable store, and the key line the builder hands `hour_ai` in the create.
 #[must_use]
 pub fn graph_extra() -> String {
     [
@@ -219,7 +218,7 @@ pub struct Opts {
     /// The banner's second half.
     pub banner: String,
     /// The builder's own lines written once it exists, in place of the stock ones
-    /// (`wire_builder` of the Python): `(plug, builder id) -> lines`.
+    /// `(plug, builder id) -> lines`.
     pub wire_builder: Option<WireBuilder>,
     /// Lines the task tells the creator to hand each sub-AI from its own.
     pub handed: Option<Map<String, Value>>,
@@ -242,7 +241,7 @@ fn num<T: std::str::FromStr>(k: &str, default: T) -> Result<T> {
 }
 
 impl Opts {
-    /// The options from the environment, with the Python probe's defaults (`IDLE` 240,
+    /// The options from the environment, with these defaults (`IDLE` 240,
     /// `MAX_PASSES` 40, `NO_PROGRESS` 8, `CTX`, `BUILDER_CTX`, `TICK` 3, `UNATTENDED` 90,
     /// `CYCLES` 3).
     ///

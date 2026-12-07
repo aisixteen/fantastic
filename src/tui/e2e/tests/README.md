@@ -52,7 +52,7 @@ with `src/tui/e2e/wipe.sh`.
 | E156 `scheduler_view` | scripted, browser: a real `scheduler.tools` under the canvas (create, schedule, tick, unschedule) shows its job, its run and last result in its renderer | #507: the scheduler view | scripted |
 | E158 `sidebar_render` | scripted, browser: the tree cell (the agent list under the canvas) draws the agent list's renderer as the one tree widget: header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
 
-The Home page and its host are gone (canvas spec §6), and the Home twins E83–E86 with them. The canvas twins below
+The Home page and its host are gone, and the Home twins E83–E86 with them. The canvas twins below
 run on the canvas rig like the rows above.
 
 | id | capability | inferred from | kind |

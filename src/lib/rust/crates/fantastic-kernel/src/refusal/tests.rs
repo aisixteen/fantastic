@@ -35,7 +35,7 @@ fn missing_and_bad_name_the_argument() {
 fn not_here_points_at_the_root() {
     let v = not_here("create_agent", "some_child");
     assert_eq!(v["reason"], "not_here");
-    // PYTHON'S WORDS. One code must not mean two sentences across runtimes.
+    // THE WORDS ARE FIXED. One code must not mean two sentences.
     assert_eq!(
         v["error"],
         "create_agent is a kernel verb — some_child does not answer it"
@@ -71,25 +71,25 @@ fn extra_facts_ride_at_the_top_level() {
     assert_eq!(v["reason"], "unauthorized");
 }
 
-// ─── python repr, not rust Debug ───────────────────────────────
+// ─── repr spelling, not Debug ───────────────────────────────
 
 #[test]
-fn py_repr_matches_python() {
-    // The kernel's refusal texts are python's, byte for byte: python's `!r`
-    // prefers SINGLE quotes and rust's `{:?}` always uses double ones, so the
-    // two runtimes said different sentences on the same refusal.
+fn py_repr_spells_each_value_exactly() {
+    // The kernel's refusal texts are byte-exact: the `!r` spelling
+    // prefers SINGLE quotes and `{:?}` always uses double ones, so the
+    // two spellings would say different sentences on the same refusal.
     assert_eq!(py_repr("ghost"), "'ghost'");
     // Double quotes only when the text carries a `'` and no `"`.
     assert_eq!(py_repr("it's"), "\"it's\"");
     assert_eq!(py_repr("both'\""), "'both\\'\"'");
-    // `\t`/`\r`/`\n` escape; `é` stays raw (rust Debug would emit `\u{e9}`).
+    // `\t`/`\r`/`\n` escape; `é` stays raw (Debug would emit `\u{e9}`).
     assert_eq!(py_repr("a\tb\r\n"), "'a\\tb\\r\\n'");
     assert_eq!(py_repr("café"), "'café'");
 }
 
 #[test]
-fn unknown_agent_error_is_python_repr() {
-    // `no agent 'ghost'` (python's repr quoting) — never Debug's `no agent
+fn unknown_agent_error_quotes_the_id_with_single_quotes() {
+    // `no agent 'ghost'` (repr quoting) — never Debug's `no agent
     // "ghost"`.
     let v = unknown_agent("ghost");
     assert_eq!(v["error"], "no agent 'ghost'");
@@ -122,7 +122,7 @@ fn the_declared_id_pattern_refuses_the_unsafe_and_accepts_colons() {
 /// Every builder's KEY ORDER, as text —
 /// `preserve_order` makes it part of the wire, and `Value` equality ignores it.
 #[test]
-fn every_builder_serializes_in_pythons_key_order() {
+fn every_builder_serializes_in_a_fixed_key_order() {
     let s = |v: Value| serde_json::to_string(&v).unwrap();
     assert_eq!(
         s(refusal(BAD_ARG, "x: y")),

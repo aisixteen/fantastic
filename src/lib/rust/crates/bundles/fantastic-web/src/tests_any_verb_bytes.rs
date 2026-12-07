@@ -1,5 +1,4 @@
-//! ANY verb whose reply carries raw bytes answers binary — the twins of python
-//! `io_bridge/tests/test_any_verb_bytes_reply.py`.
+//! ANY verb whose reply carries raw bytes answers binary.
 //!
 //! There is no list of binary verbs. A bundle's own verb — here `events`, the
 //! shape of a terminal-output poll — is called by a TEXT call (no bytes in the
@@ -33,7 +32,7 @@ const CHUNK: &[u8] = b"\x1b[31mred\x1b[0m\x00\xff\r\n";
 /// The verbs the probe was asked, in order (lifecycle verbs aside).
 type Calls = Arc<Mutex<Vec<String>>>;
 
-/// python `_probe`: a bundle's OWN verbs, nothing declared anywhere.
+/// A bundle's OWN verbs, nothing declared anywhere.
 struct Probe(Calls);
 
 fantastic_kernel::stand_in_verbs!(probe_verbs {
@@ -54,9 +53,6 @@ impl fantastic_kernel::Handler for Probe {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -157,9 +153,9 @@ async fn one() -> One {
         &web,
         &[
             json!({"handler_module": "web_ws.tools", "id": ws,
-                   "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}}),
+                   "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}}),
             json!({"handler_module": "web_rest.tools", "id": rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"probe": {"call": ["*"]}}}),
+                   "can": {"probe": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -342,7 +338,7 @@ async fn e_web_rest_bytes_inside_a_list_ride_the_settle() {
 /// (`_binary_path` and all), and the raw body of a binary one.
 type Crossed = Arc<Mutex<Vec<(&'static str, &'static str, Value, Vec<u8>)>>>;
 
-/// python `_WsEnd`: a bridge leg's memory half whose far end is a REAL socket
+/// A bridge leg's memory half whose far end is a REAL socket
 /// into `web_id`'s web_ws — every frame crosses the codec, and every frame is
 /// kept as it crossed. The leg says its own `hello` at boot, which makes its
 /// kernel the host's peer.
@@ -446,7 +442,7 @@ async fn c_a_ws_bridge_forward_text_call_binary_reply() {
         &kb,
         &b_web,
         &[json!({"handler_module": "web_ws.tools", "id": b_ws,
-                 "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
+                 "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
     )
     .await;
     let made = create(
@@ -519,10 +515,9 @@ async fn d_a_peer_bridge_engine_answers_a_text_call_with_bytes() {
         &kh,
         &h_web,
         &[
-            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws,
-                   "ingress_rule": "allow_all_ingress"}),
+            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws}),
             json!({"handler_module": "web_rest.tools", "id": h_rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"P-g|probe": {"call": ["*"]}}}),
+                   "can": {"P-g|probe": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -530,7 +525,7 @@ async fn d_a_peer_bridge_engine_answers_a_text_call_with_bytes() {
         &kp,
         json!({"handler_module": fantastic_bridge::WS_HANDLER_MODULE, "id": p_leg,
                "transport": "memory", "peer_id": h_web,
-               "ingress_rule": "allow_all_ingress", "can": {"probe": {"call": ["*"]}}}),
+               "can": {"probe": {"call": ["*"]}}}),
     )
     .await;
     assert_eq!(made["id"], json!(p_leg), "{made}");

@@ -1,5 +1,4 @@
-//! mcp_client — python `mcp_client/tests/test_mcp_client.py`, case for case:
-//! against a fake 2026-07-28 server (wiremock) that enforces the spec's request
+//! mcp_client: against a fake 2026-07-28 server (wiremock) that enforces the spec's request
 //! rules (headers mirror the body, `_meta` on every request, the Bearer key),
 //! through a real credential store (file backend under a temp dir).
 

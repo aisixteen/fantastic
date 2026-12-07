@@ -1,8 +1,6 @@
 //! The EXECUTION LEDGER, process side — one entry per execution still in RAM: in
 //! flight, or settled and not yet flushed.
 //!
-//! Port of python `kernel/_kernel.py`'s `executions`/`ledger_put`/`names` (canonical).
-//!
 //! A batch item's optional `id` NAMES the execution — ENSURE-semantics, exactly
 //! what a supplied `create_agent` id already means, applied to dispatch:
 //!
@@ -101,8 +99,7 @@ struct Inner {
     /// outside callers supply names, the kernel makes ids, and an id arriving
     /// from outside is a reference to check, never a claim.
     names: HashMap<String, i64>,
-    /// Insertion order, for the ring: place → id. Mirrors python's dict
-    /// ordering; a row leaves it by its place, never by a scan.
+    /// Insertion order, for the ring: place → id. A row leaves it by its place, never by a scan.
     order: BTreeMap<u64, i64>,
     /// The next place in [`Self::order`].
     next_seq: u64,
@@ -143,7 +140,7 @@ impl Ledger {
     ///
     /// `execution_id` is the KERNEL's id. `caller_id` is the CALLER's raw id as
     /// given — a string name or an int — used ONLY to render the rebind
-    /// refusal in python's exact words; `name` is `Some` only for the
+    /// refusal in its exact words; `name` is `Some` only for the
     /// string-name case (only a named row is a dedup contract, and the ring
     /// evicts the unnamed first).
     #[allow(clippy::too_many_arguments)]
@@ -164,7 +161,7 @@ impl Ledger {
             // a different intent wearing the same name — returning the other
             // execution's outcome would be silently wrong, so it refuses.
             //
-            // PYTHON'S PROSE, verbatim (BOTH ledgers render the
+            // THE PROSE, verbatim (BOTH ledgers render the
             // CALLER's raw id, never the minted execution_id — `py_repr` for a
             // string, bare digits for an int; the target names via `py_repr`
             // too; no `bound_to`).
@@ -459,8 +456,7 @@ impl Ledger {
         }
     }
 
-    /// The RAM half of the `ledger` PROJECTION, oldest first — python
-    /// `ledger_entries`' overlay loop. Each entry carries its originator as
+    /// The RAM half of the `ledger` PROJECTION, oldest first. Each entry carries its originator as
     /// `_caller` for the verb to scope by; a settled one carries what the settle
     /// row KEEPS (`stored_outcome`) — the same shape flushed or not.
     #[must_use]
@@ -509,8 +505,7 @@ impl Ledger {
             .collect()
     }
 
-    /// PUT BACK ONE FLUSHED, SETTLED EXECUTION — the durable half of dedup, python
-    /// `recall_executions`' `ledger_put`. `call` is its `call` row (target at
+    /// PUT BACK ONE FLUSHED, SETTLED EXECUTION — the durable half of dedup. `call` is its `call` row (target at
     /// `agent`, the payload, the retry budget, the name, the caller) and
     /// `outcome` the settle row's `outcome`: a NAMED call's settle kept its
     /// `result`; any other kept only what `stored_outcome` keeps — and the result
@@ -667,7 +662,7 @@ mod tests;
 
 /// The dead endings — an execution that settled one of these is a DEAD LETTER:
 /// announced (`on_deadletter`), listed by `ledger`, never retried silently, and
-/// retired by `ack_deadletter`. Python `DEAD_STATUSES`.
+/// retired by `ack_deadletter`.
 #[must_use]
 pub fn is_dead(status: Status) -> bool {
     matches!(
@@ -676,8 +671,7 @@ pub fn is_dead(status: Status) -> bool {
     )
 }
 
-/// WHAT A SETTLE ROW KEEPS of an outcome — the one definition (python
-/// `stored_outcome`).
+/// WHAT A SETTLE ROW KEEPS of an outcome — the one definition.
 ///
 /// A NAMED call keeps its whole result: its name is a dedup contract, and a
 /// re-send returns the recorded outcome. A DEAD LETTER keeps its error text:
@@ -690,7 +684,7 @@ pub fn is_dead(status: Status) -> bool {
 /// `ledger` call. And a reply body is not persisted anyway: its
 /// receiver holds it in RAM with the one-line `origin` that gets it again.
 ///
-/// `body_as` says how a raw reply body is written where python's dict holds the
+/// `body_as` says how a raw reply body is written where the reply holds the
 /// bytes: `{len: N}` for the store (`_store_safe`), `<bytes:N>` for the wire
 /// (`_json_safe`).
 #[must_use]
@@ -722,7 +716,7 @@ pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::Body
         }
         return Value::Object(kept);
     }
-    // `len(json.dumps(_store_safe(res), default=str))` — python's separators and
+    // The JSON length with `py_json_dumps` separators and
     // ASCII escaping, measured over the STORE form (bytes as `{len}`).
     // counted, not written out; the result is copied only to place a body's `{len}`
     let size = match out.body.as_ref() {

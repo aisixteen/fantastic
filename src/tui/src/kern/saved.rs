@@ -170,23 +170,6 @@ async fn persist(host: &Host, name: &str, record: Value, done: Done<Result<Strin
     .await;
 }
 
-/// Forget saved set-up `name`, its chat share with it (the chat's forgotten when the set-up's was).
-pub async fn forget(host: &Host, name: &str, done: Done<Result<(), String>>) {
-    let (h, chat) = (host.clone(), chat_name(name));
-    forget_one(
-        host,
-        name,
-        false,
-        crate::kern::cps::done(move |r: Result<(), String>| async move {
-            match r {
-                Ok(()) => forget_one(&h, &chat, true, done).await,
-                Err(e) => done(Err(e)).await,
-            }
-        }),
-    )
-    .await;
-}
-
 async fn forget_one(host: &Host, name: &str, if_any: bool, done: Done<Result<(), String>>) {
     host.operator_then(HOME_ID, json!({"type": "forget_record", "name": name}), move |out| async move {
         let r = out.result;

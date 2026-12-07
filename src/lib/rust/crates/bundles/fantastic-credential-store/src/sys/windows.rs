@@ -1,9 +1,9 @@
-//! Windows: python's `ntpath` grammar.
+//! Windows path grammar.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-/// python `ntpath.expanduser` of a path starting `~`: the home is
+/// Expand a path starting `~`: the home is
 /// `%USERPROFILE%`, else `%HOMEDRIVE%` joined with `%HOMEPATH%`; `~user` other
 /// than `%USERNAME%` is the sibling of that home named `user` — guessed only
 /// when the home's own name is `%USERNAME%`. `None` when nothing expands.
@@ -34,7 +34,7 @@ pub(crate) fn expanduser(p: &str) -> Option<String> {
     Some(format!("{home}{}", &p[i..]))
 }
 
-/// `ntpath.split`: (head, tail) around the last separator, the head's trailing
+/// Split into (head, tail) around the last separator, the head's trailing
 /// separators dropped — never into its drive and root.
 fn split(p: &str) -> (&str, &str) {
     let anchor = anchor_len(p);
@@ -56,10 +56,9 @@ fn anchor_len(p: &str) -> usize {
     len
 }
 
-/// pathlib's split of a `WindowsPath` into (parent, name): the drive and root
+/// Split a Windows path into (parent, name): the drive and root
 /// kept, `/` and `\` both separators, empty and `.` parts dropped, `..` kept,
-/// the parent of a bare name `.`; the parent written with `\`, as python's
-/// `str(path.parent)`.
+/// the parent of a bare name `.`; the parent written with `\`.
 pub(crate) fn split_path(p: &str) -> (String, String) {
     let mut anchor = PathBuf::new();
     let mut parts: Vec<&OsStr> = Vec::new();

@@ -122,7 +122,7 @@ impl Handler for Tools {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         tools_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(&self, agent: &Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
         let meta = agent.record().meta;
         meta.get("tools")
             .and_then(Value::as_array)
@@ -154,7 +154,7 @@ impl Handler for Tools {
             tools_verbs::Call::Tools0(_) => {
                 let agent = kernel.resolve_target(id.as_str()).unwrap();
                 Ok(Some(
-                    json!({"tools": Handler::dynamic_verbs(self, &agent).len()}),
+                    json!({"tools": Handler::dynamic_verbs(self, &agent, kernel).len()}),
                 ))
             }
             tools_verbs::Call::Dynamic(c) => Ok(Some(json!({"ran": c.name, "args": c.args}))),
@@ -173,9 +173,6 @@ impl Handler for Probe {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &probe_record::RECORD
@@ -227,9 +224,6 @@ impl Handler for Open {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         open_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        open_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &open_record::RECORD
@@ -333,7 +327,7 @@ async fn a_tree_verb_sent_to_an_agent_hints_the_kernel() {
     }
 }
 
-/// The refusal of an unknown verb echoes the RAW `type` — python `verb=t`: `null` when
+/// The refusal of an unknown verb echoes the RAW `type`: `null` when
 /// it is absent, the number for `5`, the empty string for `""`. `send` refuses those
 /// payloads before any handler runs (`send: payload.type must be a non-empty string`),
 /// so the kernel's own dispatch is driven directly, as for a bundle that forwards a

@@ -1,4 +1,4 @@
-//! The non-finite number python writes must survive being embedded.
+//! A non-finite number must survive being embedded.
 
 use super::{obj, record_value};
 use crate::agent::AgentRecord;
@@ -46,7 +46,7 @@ fn a_record_with_a_non_finite_meta_value_still_serializes() {
         meta,
         parent_id: Some("kernel_state".to_string()),
     };
-    // python's key order: id, handler_module, meta, parent_id — and the record
+    // Key order: id, handler_module, meta, parent_id — and the record
     // is the reply `create_agent` answers with, so `null` here is the bug.
     assert_eq!(
         record_value(&rec).to_string(),

@@ -10,10 +10,9 @@
 //! conversation and no files; what it has is a reflect, and this shows it.
 //!
 //! THE DEFAULT VIEW (design decision): what the agent IS and WHO IT TALKS TO —
-//! header (id, open or sealed, its sentence), the last call, its LINES (`can`:
-//! one line per target, as the kernel wrote it; its own tree it reaches by
-//! position, never written), a wire leg's `ingress_rule` (or "sealed" to external
-//! clients), its verbs, and its rows.
+//! header (id, its sentence), the last call, its LINES (`can`: one line per
+//! target, as the kernel wrote it; its own tree it reaches by position, never
+//! written), its verbs, and its rows.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -82,21 +81,11 @@ impl GenericPanel {
             ))
         };
 
-        // HEADER: who, and whether it answers at all.
-        let sealed = r
-            .get("ingress_rule")
-            .and_then(Value::as_str)
-            .is_some_and(|i| i != "allow_all_ingress");
-        out.push(Line::from(vec![
-            Span::styled(
-                format!("  {}  ", self.agent),
-                Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                if sealed { "○ sealed" } else { "● open" },
-                Style::default().fg(if sealed { theme::DIM } else { theme::WORKING }),
-            ),
-        ]));
+        // HEADER: who.
+        out.push(Line::from(vec![Span::styled(
+            format!("  {}  ", self.agent),
+            Style::default().fg(theme::FG).add_modifier(Modifier::BOLD),
+        )]));
         if let Some(s) = r.get("sentence").and_then(Value::as_str) {
             out.push(Line::from(Span::styled(
                 format!("  {s}"),
@@ -146,22 +135,6 @@ impl GenericPanel {
                 Span::styled(format!("    {target:<14}"), Style::default().fg(theme::FG)),
                 Span::styled(shown, Style::default().fg(theme::DIM)),
             ]));
-        }
-        if let Some(v) = r.get("ingress_rule").and_then(Value::as_str) {
-            out.push(Line::from(Span::styled(
-                format!("    ingress_rule  {v}"),
-                Style::default().fg(theme::DIM),
-            )));
-        }
-        // SEALED is the agent's own word (its reflect says so), never an
-        // inference from a missing rule: sealed-by-default is a property of the
-        // wire legs' outside door (HTTP/WS clients), not of every agent; in-kernel
-        // callers are judged by their lines alone.
-        if sealed {
-            out.push(Line::from(Span::styled(
-                "    sealed — external HTTP/WS clients are refused; agents call by their lines",
-                Style::default().fg(theme::DIM),
-            )));
         }
         out.push(Line::from(""));
 
@@ -245,7 +218,6 @@ impl Panel for GenericPanel {
         // an agent with none costs an empty list.
         Needs {
             rows: true,
-            reflect: true,
             watch: false,
         }
     }
@@ -372,24 +344,11 @@ mod tests {
         let a: AgentId = "files".into();
         let cx = Cx { agent: &a, store: &store, tasks: &[], seen: &seen, reflect: Some(&r), provider: None };
         let t = text(&p.lines(&cx));
-        for want in ["files  ● open", "LINES · may reach", "read_stream", "VERBS"] {
+        for want in ["files", "LINES · may reach", "read_stream", "VERBS"] {
             assert!(t.contains(want), "default view lacks {want:?}:\n{t}");
         }
         assert!(t.contains("exec          call: read_stream"), "a line shows its level and verbs:\n{t}");
         assert!(t.contains("memory        call: append, read"), "{t}");
-        assert!(!t.contains("sealed —"), "an open agent is never called sealed:\n{t}");
-    }
-
-    #[test]
-    fn a_sealed_agent_says_so_from_its_own_reflect() {
-        let r = json!({"ingress_rule": "deny_ingress", "can": {}});
-        let p = GenericPanel::new("leg".into());
-        let store = crate::store::Store::default();
-        let seen = std::collections::HashSet::new();
-        let a: AgentId = "leg".into();
-        let cx = Cx { agent: &a, store: &store, tasks: &[], seen: &seen, reflect: Some(&r), provider: None };
-        let t = text(&p.lines(&cx));
-        assert!(t.contains("○ sealed") && t.contains("sealed — external HTTP/WS clients are refused"), "{t}");
     }
 
     #[test]

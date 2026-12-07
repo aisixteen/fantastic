@@ -46,9 +46,6 @@ impl Handler for BinEcho {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         echo_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        echo_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -105,7 +102,7 @@ fn head_of(frame: &[u8]) -> Value {
 }
 
 /// One frame off the parent end: `(kind, rest)`.
-async fn read_frame(ctrl: &mut crate::sys::CtrlStream) -> (u8, Vec<u8>) {
+async fn read_frame(ctrl: &mut fantastic_exec::sys::CtrlStream) -> (u8, Vec<u8>) {
     use tokio::io::AsyncReadExt;
     let mut head = [0u8; 4];
     tokio::time::timeout(Duration::from_secs(10), ctrl.read_exact(&mut head))
@@ -117,14 +114,14 @@ async fn read_frame(ctrl: &mut crate::sys::CtrlStream) -> (u8, Vec<u8>) {
     (body[0], body[1..].to_vec())
 }
 
-fn spawn_program(py: &Path, code: &str) -> crate::spawn::Spawned {
+fn spawn_program(py: &Path, code: &str) -> fantastic_exec::spawn::Spawned {
     let argv = vec![
         py.to_string_lossy().to_string(),
         "-u".to_string(),
         "-c".to_string(),
         format!("{CONNECTOR_SRC}{code}"),
     ];
-    crate::spawn::spawn_job(&argv, "owner_agent", &super::base_env(), ".").expect("spawn")
+    fantastic_exec::spawn::spawn_job(&argv, "owner_agent", &super::base_env(), ".").expect("spawn")
 }
 
 /// The frame a program writes names the literal key; a kind-B reply placed by
@@ -285,7 +282,7 @@ async fn a_job_round_trips_a_literal_key_through_the_kernel() {
         .expect("no job_done");
     assert_eq!(done["exit_code"], 0, "{done}");
     assert!(
-        json!(crate::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap_or("")
             .contains("GOT ['a', 'a.b', 'type'] True {'y': 'kept'}"),

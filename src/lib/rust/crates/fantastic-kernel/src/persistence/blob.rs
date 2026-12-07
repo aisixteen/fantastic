@@ -1,8 +1,5 @@
 //! THE BLOB CHANNEL — an agent's sidecars, persisted THROUGH the loader.
 //!
-//! Port of python `kernel_state._persist_blob`/`_load_blob` (canonical),
-//! `tmp/pychanges.md` #10.
-//!
 //! A dumb BYTE authority: no data semantics — the caller owns its format. What
 //! the consumer gets is that it never computes a path and never wires a provider
 //! of its own; it names ITSELF and a filename, and the loader puts the bytes at
@@ -30,13 +27,13 @@ fn reserved_name(name: &str) -> bool {
 }
 
 /// Store-relative dir for an agent's sidecars — `agents/<id>`, or `""` for the
-/// loader itself — relative to THE ADDRESSED LOADER's root (python
-/// `_blob_reldir(agent, aid)`). Prefers the LIVE agent's own `root_path`; a
+/// loader itself — relative to THE ADDRESSED LOADER's root.
+/// Prefers the LIVE agent's own `root_path`; a
 /// record that is no longer (or not yet) live resolves by walking its parent
-/// chain under that loader, as python's `_resolve_path` does.
+/// chain under that loader.
 ///
-/// A WALK THAT REFUSES RAISES. Python's `_blob_reldir` → `_resolve_path` →
-/// `_disk_parents` → `_walk` has no `try`, so an entry that escapes the loader's
+/// A WALK THAT REFUSES RAISES. The path walk catches nothing, so an entry
+/// that escapes the loader's
 /// root fails the verb (`ValueError: fs: path '<rel>' escapes root`, settled
 /// `failed`) — it is not a reply the handler composed.
 fn blob_reldir(kernel: &Arc<Kernel>, loader: &Agent, aid: &str) -> Result<String, BundleError> {
@@ -82,7 +79,7 @@ fn resolve(
             "a name other than a kernel-managed file",
         )));
     }
-    // THE ADDRESSED LOADER's store (python `_find_store(agent)`), never another's.
+    // THE ADDRESSED LOADER's store, never another's.
     let Some(store) = super::find_store_for(kernel, loader) else {
         return Ok(Err(crate::refusal::refusal(
             crate::refusal::NOT_FOUND,
@@ -113,7 +110,7 @@ pub async fn persist_blob(
         Ok(v) => v,
         Err(e) => return Ok(e),
     };
-    // The loader writing to its OWN discovered store is persistence bookkeeping —
+    // The loader writing to its OWN named store is persistence bookkeeping —
     // a side effect of this already-authorized verb, not the loader reaching out
     // as an agent — so the store's handler runs directly, like create_agent's boot.
     let reply = super::store_write(
@@ -128,7 +125,7 @@ pub async fn persist_blob(
             "error": format!("persist_blob: {e}"),
         });
         // Carry the provider's own machine fields through — a gate denial on the
-        // store must not be relabelled, and python copies each only when truthy.
+        // store must not be relabelled, and each is copied only when truthy.
         for k in ["reason", "hint"] {
             if let Some(v) = reply.get(k).filter(|v| !v.is_null() && v.as_str() != Some("")) {
                 out[k] = v.clone();

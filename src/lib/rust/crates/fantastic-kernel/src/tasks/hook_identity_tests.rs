@@ -1,5 +1,4 @@
-//! The task table's hook identity and service tasks — the twin of
-//! python `tests/kernel/test_hook_identity_service_tasks_quiet_flush.py`.
+//! The task table's hook identity and service tasks.
 //!
 //! - Every `on_cancel` hook — the `cancel` verb's path and an item's own
 //!   deadline alike — and every `on_delete` hook runs AS THE AGENT ITSELF (its own
@@ -32,9 +31,6 @@ impl Handler for IdBundle {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         idbundle_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        idbundle_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()

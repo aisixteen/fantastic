@@ -32,7 +32,7 @@ pub(crate) fn strerror(errno: i32) -> String {
         .into_owned()
 }
 
-/// The `OSError` subclass CPython raises for `errno`; everything outside its
+/// The `OSError` subclass name for `errno`; everything outside its
 /// fixed set stays `OSError`.
 pub(crate) fn os_error_class(errno: i32) -> &'static str {
     match errno {
@@ -76,14 +76,15 @@ pub(crate) fn has_drive(_p: &str) -> bool {
 
 // ── posixpath.realpath ──────────────────────────────────────────────────────
 
-/// python `posixpath.realpath(p, strict=False)`.
+/// Resolve `p`: symlinks are followed as far as the path exists, and the
+/// missing tail is kept as written.
 pub(crate) fn realpath(p: &Path) -> Result<PathBuf, String> {
     let mut seen: HashMap<Vec<u8>, Option<Vec<u8>>> = HashMap::new();
     let (path, _ok) = join_realpath(Vec::new(), os_bytes(p.as_os_str()).to_vec(), &mut seen);
     abspath(path)
 }
 
-/// python `posixpath._joinrealpath` — returns `(path, ok)`; `ok` is false when a
+/// The resolving walk — returns `(path, ok)`; `ok` is false when a
 /// symlink loop stopped the walk, and the caller keeps the rest unresolved.
 fn join_realpath(
     mut path: Vec<u8>,
@@ -125,8 +126,8 @@ fn join_realpath(
                 path = resolved.clone();
                 continue;
             }
-            // Seen but unresolved ⇒ a symlink loop: python returns the already
-            // resolved part joined with the rest, unresolved.
+            // Seen but unresolved ⇒ a symlink loop: the already resolved part
+            // is joined with the rest, unresolved.
             Some(None) => return (join(&newpath, &rest), false),
             None => {}
         }
@@ -145,7 +146,7 @@ fn join_realpath(
     (path, true)
 }
 
-/// python `posixpath.abspath` — absolutize against the process cwd, then
+/// Absolutize against the process cwd, then
 /// `normpath`.
 fn abspath(path: Vec<u8>) -> Result<PathBuf, String> {
     let path = if path.first() == Some(&b'/') {
@@ -158,7 +159,7 @@ fn abspath(path: Vec<u8>) -> Result<PathBuf, String> {
     Ok(bytes_path(&normpath(&path)))
 }
 
-/// python `posixpath.normpath` — fold `//`, `.` and `..` lexically.
+/// Fold `//`, `.` and `..` lexically.
 fn normpath(path: &[u8]) -> Vec<u8> {
     if path.is_empty() {
         return b".".to_vec();
@@ -190,7 +191,7 @@ fn normpath(path: &[u8]) -> Vec<u8> {
     }
 }
 
-/// python `posixpath.join(a, b)`.
+/// Join `a` and `b`: an absolute `b` replaces `a`.
 fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
     if b.first() == Some(&b'/') {
         return b.to_vec();
@@ -203,7 +204,7 @@ fn join(a: &[u8], b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// python `posixpath.split(p)`.
+/// Split `p` into `(head, tail)` at the last `/`.
 fn split(p: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let i = p.iter().rposition(|b| *b == b'/').map_or(0, |i| i + 1);
     let (head, tail) = p.split_at(i);
@@ -216,7 +217,7 @@ fn split(p: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (head, tail.to_vec())
 }
 
-/// python `str.partition(sep)` over bytes, returning `(before, after)`.
+/// Partition bytes at the first `sep`, returning `(before, after)`.
 fn partition(s: &[u8], sep: u8) -> (Vec<u8>, Vec<u8>) {
     match s.iter().position(|b| *b == sep) {
         Some(i) => (s[..i].to_vec(), s[i + 1..].to_vec()),

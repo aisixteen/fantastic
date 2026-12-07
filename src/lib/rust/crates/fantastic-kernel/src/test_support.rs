@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A JSON number python writes bare and Rust's `f64` cannot hold: `NaN`,
+/// A JSON number written bare that an `f64` cannot hold: `NaN`,
 /// `Infinity` or `-Infinity`, as the exact token (see [`crate::jsonsafe`]).
 #[must_use]
 pub fn non_finite(token: &str) -> Value {
@@ -45,7 +45,7 @@ pub struct AnyRecord {}
 /// A stand-in's declared verbs, each with the arguments it really takes:
 /// `stand_in_verbs!(name_verbs { Ping "ping" {}, Work "work" { ms: Option<i64> } })`
 /// is a module `name_verbs` with one struct per verb (closed: an unknown argument is
-/// refused) and the `verbs!` list — `VERBS`, `Call`, `Call::parse`, `dynamic_verbs`.
+/// refused) and the `verbs!` list — `VERBS`, `Call`, `Call::parse`.
 #[macro_export]
 macro_rules! stand_in_verbs {
     ($m:ident { $( $S:ident $name:literal { $( $(#[$fm:meta])* $f:ident : $t:ty ),* $(,)? } ),+ $(,)? }) => {
@@ -98,12 +98,6 @@ impl crate::verbs::Parse for NoCall {
         crate::verbs::resolve_builtin(agent, payload, &[crate::declared::common::VERBS])?;
         crate::verbs::decode("reflect", payload).map(NoCall::Reflect)
     }
-}
-
-/// A stand-in with no verbs built at runtime: the explicit empty list.
-#[must_use]
-pub fn no_dynamic(_agent: &crate::Agent) -> Vec<crate::DynVerb> {
-    Vec::new()
 }
 
 /// `fixture_record!()` — a freeform record: a `&'static RecordDecl` for [`Bundle::record`].
@@ -349,9 +343,6 @@ impl Handler for FakeStore {
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         declared_fixtures::store_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        declared_fixtures::store_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         &declared_fixtures::store_record::RECORD
     }
@@ -382,7 +373,7 @@ impl Handler for FakeStore {
                 Err(_) => Ok((Some(json!({"error": "not found"})), None)),
             },
             Call::WriteStream(a) => {
-                // the chunk is the payload's `bytes` — python's `payload.get("bytes", b"")`
+                // the chunk is the payload's `bytes`
                 let blob = crate::outcome::body_at(body.as_ref(), "bytes").unwrap_or_default();
                 let target = self.root.join(&a.path);
                 if let Some(parent) = target.parent() {
@@ -428,9 +419,6 @@ impl Handler for RootLoader {
     }
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         declared_fixtures::loader_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        declared_fixtures::loader_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         &declared_fixtures::loader_record::RECORD
@@ -539,7 +527,7 @@ pub async fn wire_fake_store(kernel: &Arc<Kernel>, store_root: &Path) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )],
+        ), crate::outcome::Item::new("kernel", json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))],
     )
     .await;
 }
@@ -611,7 +599,7 @@ pub fn grant(kernel: &Arc<Kernel>, holder: &str, target: &str, level: Value) {
         .resolve_target(holder)
         .unwrap_or_else(|| panic!("grant: no agent {holder}"));
     kernel
-        .edit_can(&agent.id, None, |can, _| {
+        .edit_can(&agent.id, |can, _| {
             can.insert(target.to_string(), level);
             Ok(true)
         })
@@ -628,14 +616,14 @@ pub fn revoke(kernel: &Arc<Kernel>, holder: &str, target: &str) -> bool {
         .resolve_target(holder)
         .unwrap_or_else(|| panic!("revoke: no agent {holder}"));
     kernel
-        .edit_can(&agent.id, None, |can, _| Ok(can.remove(target).is_some()))
+        .edit_can(&agent.id, |can, _| Ok(can.remove(target).is_some()))
         .unwrap_or_else(|e| panic!("revoke: {holder} -> {target}: {e}"))
 }
 
 /// The test standing in for `agent`'s HANDLER: the sends `work` makes are that
 /// agent's, exactly as when the kernel runs the agent's own code (the dispatch
 /// identity — the only identity there is). A send made outside it is the
-/// operator's. Python `_testkit.as_agent`. A test driver, never a product path.
+/// operator's. A test driver, never a product path.
 pub async fn as_agent<F: std::future::Future>(agent: impl Into<AgentId>, work: F) -> F::Output {
     // a dispatch carries an origin scope; the agent's caller here is the operator
     let origin = crate::send::origin_scope().unwrap_or(None);

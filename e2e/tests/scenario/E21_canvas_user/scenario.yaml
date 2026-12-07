@@ -4,11 +4,10 @@
 # is no web token. Single user: no other users, no per-user page grants, no tab sync.
 
 id: canvas_user
-title: the canvas's one user — a tab places a cell (a child of the canvas), and `user around` finds it
+title: the canvas's one user — a tab places a cell (a child of the canvas)
 runtimes: [canvas_user]
 costs: free
 window: {width: 1280, height: 800}
 
 runs:
   - tab-gets-in              # a tab gets in: a popup cell placed, a child of the canvas on disk
-  - around-from-records      # the host's `around` finds it (the canvas's children and their placement)

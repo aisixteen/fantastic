@@ -4,7 +4,6 @@
 //! The FoundationModels calls live in ONE implementation, the swift
 //! `FantasticFMCore` in this crate's `swift/` package; this crate links it as a
 //! static library through `FantasticFMBridge`'s C ABI (`build.rs`, [`system`]).
-//! Python has none (Apple-only native).
 //!
 //! A thin shell over `fantastic-ai-core`, like every backend: this crate supplies
 //! the [`Provider`] (messages -> one FMCore request, raw text out) and the
@@ -34,12 +33,12 @@ pub mod system;
 
 use async_trait::async_trait;
 use engine::{unavailable_message, FmEngine, FmEvent, FmMessage, FmRequest, FmStream};
-use fantastic_ai_core::constants::default_max_tokens;
-use fantastic_ai_core::provider::{
+use fantastic_ai::constants::default_max_tokens;
+use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell,
 };
-use fantastic_ai_core::declared::provider;
-use fantastic_ai_core::{agent_loop::BackendConfig, verbs};
+use fantastic_ai::declared::provider;
+use fantastic_ai::{agent_loop::BackendConfig, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
@@ -140,7 +139,7 @@ const MAN: &str = "The on-device Apple Foundation Models provider: it streams on
 #[derive(Debug, JsonSchema)]
 pub struct FoundationRecord {
     /// How the conversation is kept in the model's view.
-    pub caching: Option<fantastic_ai_core::record::CachingMode>,
+    pub caching: Option<fantastic_ai::record::CachingMode>,
     /// The memory store agent that keeps this agent's settings (e.g. a ram_store).
     pub memory_store_id: String,
     /// The model's window (tokens), no larger than the on-device model's.
@@ -164,10 +163,6 @@ impl Handler for FoundationModelsBackendBundle {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         provider::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -200,7 +195,7 @@ impl Handler for FoundationModelsBackendBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
-        fantastic_ai_core::remote_provider::handle(
+        fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
@@ -211,7 +206,7 @@ impl Handler for FoundationModelsBackendBundle {
                 let engine = Arc::clone(&self.engine);
                 move |m, _key| Self::build_provider_with(&engine, &m)
             },
-            fantastic_ai_core::remote_provider::NO_LIVE,
+            fantastic_ai::remote_provider::NO_LIVE,
             || self.reflect_reply(agent_id, kernel),
         )
         .await
@@ -266,7 +261,7 @@ impl FoundationModelsProvider {
         max_tokens: Option<i64>,
     ) -> Result<FmRequest, ProviderError> {
         let role = |m: &Value| m.get("role").cloned().unwrap_or(Value::Null);
-        let content = |m: &Value| m.get("content").map_or_else(String::new, fantastic_ai_core::helpers::shown);
+        let content = |m: &Value| m.get("content").map_or_else(String::new, fantastic_ai::helpers::shown);
         let is_system = |m: &Value| m.get("role").and_then(Value::as_str) == Some("system");
         let instructions: Vec<String> = messages
             .iter()
@@ -280,7 +275,7 @@ impl FoundationModelsProvider {
         else {
             let r = rest
                 .last()
-                .map_or_else(|| "none".to_string(), |m| fantastic_ai_core::helpers::shown(&role(m)));
+                .map_or_else(|| "none".to_string(), |m| fantastic_ai::helpers::shown(&role(m)));
             return Err(ProviderError::raised(format!(
                 "{NAME}: the last message is not a user message (role {r}) — the on-device \
                  session answers a prompt"
@@ -291,7 +286,7 @@ impl FoundationModelsProvider {
             messages: earlier
                 .iter()
                 .map(|m| FmMessage {
-                    role: fantastic_ai_core::helpers::shown(&role(m)),
+                    role: fantastic_ai::helpers::shown(&role(m)),
                     content: content(m),
                 })
                 .collect(),

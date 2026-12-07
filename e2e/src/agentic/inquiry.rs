@@ -57,8 +57,7 @@ pub struct Arm {
 
 /// One fresh kernel + AI, driven through inquiry → answer → act.
 ///
-/// The AI id is UNIQUE PER ARM (the Python probe needed it: in-process state keyed by bare
-/// agent id; here it is harmless and keeps the two arms' rows apart).
+/// The AI id is UNIQUE PER ARM (it keeps the two arms' rows apart).
 ///
 /// # Errors
 /// A setup step that is refused, or a transport failure.

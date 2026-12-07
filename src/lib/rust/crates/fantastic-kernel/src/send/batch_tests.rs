@@ -1,6 +1,6 @@
 //! #29 — the ARRAY-ONLY batch send.
 //!
-//! Ports the assertions of python `tests/kernel/test_batch_send.py`. These are
+//! These are
 //! IN-PROCESS invariants: input order, real concurrency, the timeout killing
 //! through the front door so `on_cancel` runs BEFORE the abort, a third-party
 //! cancel touching only its own item, and a handler panic settling as an
@@ -106,7 +106,7 @@ async fn a_timeout_kills_through_the_front_door() {
     assert_eq!(out[0].status, Status::TimedOut);
     assert_eq!(out[0].result["reason"], "timeout");
     assert!(out[0].pid.is_some(), "it DID reach the task table");
-    // Python's prose, verbatim — target id RAW, verb `py_repr`-quoted,
+    // The prose, verbatim — target id RAW, verb `py_repr`-quoted,
     // plus `task_id`.
     let pid = out[0].pid.expect("checked above").0;
     assert_eq!(
@@ -287,7 +287,7 @@ async fn an_empty_batch_is_an_empty_answer() {
 // handler has STARTED. Run one after the other, A could never see that and
 // gives up after 3 s ("no overlap"). Run together, B's start releases A. The
 // arrival order — the order the items reach their targets (the `send` fanout)
-// — is the batch's input order, python's effective order.
+// — is the batch's input order.
 
 /// A releases on B's start. `notify_one` keeps a permit, so B starting BEFORE A
 /// waits still counts.
@@ -307,9 +307,6 @@ impl crate::bundle::Handler for Overlap {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         overlap_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        overlap_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -431,9 +428,9 @@ async fn the_overlap_holds_on_a_multi_threaded_runtime() {
 
 #[tokio::test]
 async fn a_returned_raised_dict_settles_errored_not_failed() {
-    // python marks FAILED only when the handler RAISES; a returned dict — even
+    // FAILED is marked only when the handler RAISES; a returned dict — even
     // `{error, raised: true}`, a relayed peer's answer — settles ERRORED: not
-    // retried, not a dead letter (`_agent.py` `_settle_once`).
+    // retried, not a dead letter.
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "b_raised").await;
@@ -450,7 +447,7 @@ async fn a_returned_raised_dict_settles_errored_not_failed() {
 
 #[tokio::test]
 async fn the_unnamed_kernel_reflect_honours_its_timeout() {
-    // python awaits even the pid-less identity read under `asyncio.wait(timeout)`:
+    // The pid-less identity read is bounded by the timeout too:
     // on expiry it is cancelled and settles `timed_out` with `task_id: "-"`.
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
@@ -522,7 +519,7 @@ async fn timeout_prose_and_row_keep_the_number_the_caller_gave() {
 
 #[tokio::test]
 async fn a_named_kernel_reflect_is_ledgered_but_not_dispatched() {
-    // python's caller-NAMED `kernel` reflect opens the ledger and then runs the
+    // A caller-NAMED `kernel` reflect opens the ledger and then runs the
     // flags-applied identity read as a bare task: no task row, no watcher
     // fanout, no `send`/`drain` state events (`_launch`'s `flags_done` branch).
     let sh = Arc::new(Shared::default());
@@ -584,7 +581,7 @@ async fn a_named_kernel_reflect_is_ledgered_but_not_dispatched() {
 
 #[tokio::test]
 async fn a_dead_letter_of_a_departed_caller_is_announced_on_the_root() {
-    // python `announce_deadletter` calls `src._fanout(entry, kind="emit")`
+    // `announce_deadletter` calls `src._fanout(entry, kind="emit")`
     // directly — never gated. When the caller has left the tree the src falls
     // back to the root; a GATED emit asked the departed caller's grant (none)
     // and dropped the announcement.

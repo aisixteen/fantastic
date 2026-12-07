@@ -1,9 +1,8 @@
-//! The `_call_stack` recursion rule an AI backend's `send` applies (python
-//! `ai_core`): REFUSE a hop on a cycle (own id already present) or depth >
-//! [`MAX_CALL_DEPTH`]. [`check_call_stack`] READS an inbound call's stack and says
+//! The `_call_stack` recursion rule an AI backend's `send` applies: REFUSE a hop on a cycle (own id already
+//! present) or depth > [`MAX_CALL_DEPTH`]. [`check_call_stack`] READS an inbound call's stack and says
 //! whether the next hop may happen — it never tags or propagates the chain.
 //! Nothing else tags a payload: the kernel's `send` and the program relays carry
-//! a payload untouched, as python's do.
+//! a payload untouched.
 
 /// Max `_call_stack` depth before an AI backend refuses a `send`.
 pub const MAX_CALL_DEPTH: usize = 8;

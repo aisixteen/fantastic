@@ -619,14 +619,6 @@ pub fn program_files(env: &Env) -> Result<Vec<(String, String)>> {
     Ok(vec![(format!("{FOLDER}/agent.py"), agent_py()), (format!("{FOLDER}/fantastic_agent.py"), helper)])
 }
 
-/// The interpreter the record's `command` names.
-///
-/// # Errors
-/// No interpreter on the `PATH`.
-pub fn python() -> Result<String> {
-    Ok(crate::pyexec::python()?.display().to_string())
-}
-
 /// E162: a scripted model plays the AI of E160 on the packaged kernel, and every step is
 /// checked, [`score`] included.
 ///
@@ -675,7 +667,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     // written once the AI exists
     let own = (AID, lines::create(&["*"], json!({"py_agent.tools": {"*": "*"}})));
     let files = program_files(env)?;
-    let py = python()?;
+    let py = crate::pyexec::python()?.display().to_string();
     let script: Vec<String> = vec![
         // 1 · the program folder, two files at once
         format!(

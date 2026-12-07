@@ -31,7 +31,7 @@ pub struct Record {
     /// The SMTP server mail is sent through.
     pub smtp: Option<Endpoint>,
     /// The credential store and ref holding the login: the fields `username` and `password` (an app password where the provider needs one).
-    pub credentials: Option<fantastic_ai_core::record::Credentials>,
+    pub credentials: Option<fantastic_ai::record::Credentials>,
     /// The folders the agent may read or mark, by name; none listed, none allowed.
     #[schemars(inner(length(min = 1)))]
     pub mailboxes: Option<Vec<String>>,

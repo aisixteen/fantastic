@@ -57,9 +57,6 @@ impl Handler for Probe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -289,6 +286,28 @@ async fn one_line_in_the_callers_can_is_the_whole_edge() {
     // the other way: b holds no line on a
     let out = as_agent(&k, "b", "a", json!({"type": "ping"})).await;
     assert_eq!(out.result, unknown("a"));
+}
+
+/// A target may hold a `call` line and a `create` line together: each part
+/// is checked as if it stood alone.
+#[tokio::test]
+async fn a_call_line_and_a_create_line_on_one_target_each_hold() {
+    let (_t, k) = mk();
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(
+        &k,
+        "kernel_state",
+        "a",
+        json!({"can": {"b": {"call": ["ping"], "create": {"who": ["b_*"], "what": {MOD: {}}}}}}),
+    )
+    .await;
+    assert!(reached(&as_agent(&k, "a", "b", json!({"type": "ping"})).await, "b"));
+    let out = as_agent(&k, "a", "b", json!({"type": "send"})).await;
+    assert!(names(&out.result, "send"), "{}", out.result);
+    let r = create_as(&k, "a", "b", "b_kid", MOD).await;
+    assert_eq!(r["id"], json!("b_kid"), "{r}");
+    let r = create_as(&k, "a", "b", "other", MOD).await;
+    assert!(r.get("error").is_some() && !k.exists("other"), "{r}");
 }
 
 #[tokio::test]
@@ -651,24 +670,30 @@ async fn parent_line_gives_send_on_the_parent_and_no_create() {
 #[tokio::test]
 async fn a_create_line_selects_by_who_and_what() {
     let k = mk_v9();
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w3", "worker").await;
+    // a line outside the holder's own tree (in it, position creates anything): t1_tasks,
+    // t1_lead's sibling, on t1_lead
+    grant(&k, "t1_tasks", "t1_lead", json!({"create": {"who": ["t1_w*"], "what": {"worker": {}}}}));
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w3", "worker").await;
     assert_eq!(r["id"], "t1_w3", "{r}");
     // an id outside `who`
-    let r = create_as(&k, "t1_lead", "t1_lead", "x_w3", "worker").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "x_w3", "worker").await;
     assert!(names(&r, "id"), "{r}");
     // a bundle outside `what`
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w4", "exec_bridge").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w4", "exec_bridge").await;
     assert!(names(&r, "handler_module"), "{r}");
     assert!(!k.exists("x_w3") && !k.exists("t1_w4"));
     // allowed once the line's `what` names it
     grant(
         &k,
-        "t1_lead",
+        "t1_tasks",
         "t1_lead",
         json!({"create": {"who": ["t1_w*"], "what": {"worker": {}, "exec_bridge": {}}}}),
     );
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w4", "exec_bridge").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w4", "exec_bridge").await;
     assert_eq!(r["id"], "t1_w4", "{r}");
+    // under itself the lead needs no line at all
+    let r = create_as(&k, "t1_lead", "t1_lead", "x_w3", "exec_bridge").await;
+    assert_eq!(r["id"], "x_w3", "{r}");
 }
 
 #[tokio::test]
@@ -841,7 +866,7 @@ async fn delete_needs_the_right_on_the_target_only_and_a_locked_descendant_refus
 }
 
 #[tokio::test]
-async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
+async fn a_bare_agent_is_created_by_the_operator_only_and_deleted_from_above() {
     let k = mk_v9();
     // no handler: refused by the declaration, for every sender
     let bare = json!({"type": "create_agent", "parent_id": "t1_lead", "handler_module": "",
@@ -849,7 +874,8 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
     let r = as_agent(&k, "t1_lead", "kernel", bare.clone()).await.result;
     assert!(r.get("error").is_some(), "{r}");
     assert!(!k.exists("t1_wbare"));
-    // a bare agent the operator placed: the lead's line never covers it
+    // a bare agent the operator placed under the lead: its line never covers it, but the
+    // lead deletes what is below it by position
     let a = Agent::new(
         AgentId::from("t1_wbare"),
         None,
@@ -859,11 +885,13 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
         true,
     );
     fantastic_kernel::test_support::adopt(&k, a);
+    let r = as_agent(&k, "t1_w1", "kernel", json!({"type": "delete_agent", "id": "t1_wbare"}))
+        .await
+        .result;
+    assert_eq!(r["deleted"], false, "a sibling deletes nothing: {r}");
     let r = as_agent(&k, "t1_lead", "kernel", json!({"type": "delete_agent", "id": "t1_wbare"}))
         .await
         .result;
-    assert_eq!(r["deleted"], false, "{r}");
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "t1_wbare"})).await;
     assert_eq!(r["deleted"], true, "{r}");
 }
 
@@ -871,9 +899,8 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
 /// runs with the agent ITSELF as its origin — inside `create_agent`, whoever the
 /// creator, and after a restart ([`Kernel::announce`], as `kernel_start` and the
 /// shell boot) — so a hook has the same authority whenever it runs: the agent's own
-/// lines. A loader with no create line on itself builds nothing, even when the
-/// operator made it; one whose record holds the line builds its roster at create
-/// and again after load.
+/// lines and its position. A loader builds its roster under itself with no line,
+/// whoever made it, at create and again after load.
 #[tokio::test]
 async fn every_boot_runs_as_the_agent_itself() {
     let k = mk_v9();
@@ -915,19 +942,17 @@ async fn every_boot_runs_as_the_agent_itself() {
     for id in ["sl_1", "sl_2", "sl_3"] {
         assert!(BOOTS.lock().unwrap().contains(&(id.to_string(), Some(id.to_string()))), "{id}");
     }
-    assert!(!k.exists("sl_1_hydrated"));
-    assert!(!k.exists("sl_2_hydrated"));
-    assert!(k.exists("sl_3_hydrated"));
-    // after load: the same pass
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "sl_3_hydrated"})).await;
-    assert_eq!(r["deleted"], true, "{r}");
     for id in ["sl_1", "sl_2", "sl_3"] {
+        assert!(k.exists(&format!("{id}_hydrated")), "{id}");
+    }
+    // after load: the same pass
+    for id in ["sl_1", "sl_2", "sl_3"] {
+        let r = op(&k, "kernel", json!({"type": "delete_agent", "id": format!("{id}_hydrated")})).await;
+        assert_eq!(r["deleted"], true, "{r}");
         let a = k.resolve_target(id).expect(id);
         k.announce(&a, json!({"type": "boot"})).await.expect("boot declared");
+        assert!(k.exists(&format!("{id}_hydrated")), "{id}");
     }
-    assert!(!k.exists("sl_1_hydrated"));
-    assert!(!k.exists("sl_2_hydrated"));
-    assert!(k.exists("sl_3_hydrated"));
 }
 
 #[tokio::test]
@@ -942,13 +967,15 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
     let inner = |parent: &str, id: &str| {
         json!({"type": "create_agent", "parent_id": parent, "handler_module": "worker", "id": id})
     };
-    // canvas_root may create a worker there, yet the boot's create is bm_1's own
+    // the boot creates beside itself, under canvas_root (outside its own tree, where
+    // position gives nothing): canvas_root may create a worker there, yet the boot's
+    // create is bm_1's own
     let r = as_agent(
         &k,
         "canvas_root",
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_1", "boot_create": inner("bm_1", "bm_1_kid")}),
+               "id": "bm_1", "boot_create": inner("canvas_root", "bm_1_kid")}),
     )
     .await
     .result;
@@ -959,7 +986,7 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
         &k,
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_2", "boot_create": inner("bm_2", "bm_2_kid")}),
+               "id": "bm_2", "boot_create": inner("canvas_root", "bm_2_kid")}),
     )
     .await;
     assert_eq!(r["id"], "bm_2", "{r}");
@@ -969,8 +996,8 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
         &k,
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_3", "boot_create": inner("bm_3", "bm_3_kid"),
-               "can": {"bm_3": {"create": {"who": ["*"], "what": {"worker": {}}}}}}),
+               "id": "bm_3", "boot_create": inner("canvas_root", "bm_3_kid"),
+               "can": {"canvas_root": {"create": {"who": ["*"], "what": {"worker": {}}}}}}),
     )
     .await;
     assert_eq!(r["id"], "bm_3", "{r}");
@@ -1252,4 +1279,54 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
     // the operator is unaffected: its ordinary write lands
     let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;
     assert_eq!(r["updated"], true, "{r}");
+}
+
+/// Each part of a target holding `call` and `create` is its own line: a `call`
+/// line gives no create under its target, and a `create` line no call on the
+/// target itself.
+#[tokio::test]
+async fn a_call_line_gives_no_create_and_a_create_line_no_call_on_its_target() {
+    let (_t, k) = mk();
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(&k, "kernel_state", "caller", json!({"can": {"b": {"call": ["*"]}}})).await;
+    create(&k, "kernel_state", "maker", json!({"can": {"b": {"create": {"who": ["*"], "what": {MOD: {}}}}}})).await;
+    let r = create_as(&k, "caller", "b", "b_kid", MOD).await;
+    assert!(r.get("error").is_some() && !k.exists("b_kid"), "a call line creates nothing: {r}");
+    let out = as_agent(&k, "maker", "b", json!({"type": "ping"})).await;
+    assert!(!reached(&out, "b"), "a create line calls nothing on its target: {}", out.result);
+    let r = create_as(&k, "maker", "b", "b_kid", MOD).await;
+    assert_eq!(r["id"], json!("b_kid"), "{r}");
+}
+
+/// Each part of a `call` + `create` target is capped by the ancestor alone: of a
+/// pair whose create part the parent does not hold, the operator's write keeps the
+/// call part only and an agent's write is refused; when the parent holds both, so
+/// may the child; when the parent drops one part, the child's same part goes and
+/// the other stays.
+#[tokio::test]
+async fn each_part_of_a_call_and_create_target_is_capped_alone() {
+    let (_t, k) = mk();
+    let both = json!({"b": {"call": ["ping"], "create": {"who": ["*"], "what": {MOD: {}}}}});
+    let call_only = json!({"b": {"call": ["ping"]}});
+    let create_only = json!({"b": {"create": {"who": ["*"], "what": {MOD: {}}}}});
+    let can_of = |id: &str| k.resolve_target(id).unwrap().record().meta.get("can").cloned();
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(&k, "kernel_state", "hub", json!({"can": call_only.clone()})).await;
+    create(&k, "hub", "kid", json!({"can": both.clone()})).await;
+    assert_eq!(can_of("kid"), Some(call_only.clone()), "the create part over hub's cap is trimmed");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "kid", "can": both.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(can_of("kid"), Some(call_only.clone()), "still over hub's cap: trimmed again");
+    let out = as_agent(&k, "hub", "kernel", json!({"type": "update_agent", "id": "kid", "can": both.clone()})).await;
+    assert!(out.result.get("error").is_some(), "an agent's write over the cap is refused: {}", out.result);
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "hub", "can": both.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "kid", "can": both.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert!(reached(&as_agent(&k, "kid", "b", json!({"type": "ping"})).await, "b"));
+    let r = create_as(&k, "kid", "b", "b_one", MOD).await;
+    assert_eq!(r["id"], json!("b_one"), "{r}");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "hub", "can": create_only.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(k.resolve_target("kid").unwrap().record().meta["can"], create_only, "the call part went, the create part stayed");
 }

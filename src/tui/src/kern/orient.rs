@@ -1,43 +1,45 @@
 //! The state folder's `readme.md`, rewritten from the live values at every boot.
+//!
+//! What it says about the tree is READ with calls (the root's `reflect`, the MCP config
+//! bridge's `reflect`), and the file is WRITTEN with a call to the persistence bridge's `write`
+//! (the root's `store_id`): the shell touches no file. Every call is the operator's, answered
+//! in its continuation; nothing waits.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use serde_json::{json, Value};
 
 use crate::kern::host::Host;
 
-/// The folder of bridge `id` (where its file lives).
-fn folder_of(h: &Host, id: &str) -> Option<PathBuf> {
-    h.kernel.resolve_target(id).map(|a| a.root_path.clone())
-}
-
-/// `- <id> (<handler_module>) <display name>` for each child of `parent`, sorted.
-fn children_of(h: &Host, parent: &str) -> Vec<String> {
-    let Some(p) = h.kernel.resolve_target(parent) else {
-        return Vec::new();
-    };
-    let mut rows: Vec<String> = p
-        .child_ids()
-        .iter()
-        .filter_map(|id| h.kernel.resolve_target(id.as_str()))
-        .map(|a| {
-            let handler = a.handler_module.clone().unwrap_or_default();
-            let name = a.display_name().unwrap_or_default();
-            format!("- `{}` ({handler}) {name}", a.id.0)
+/// `- <id> (<handler_module>) <display name>` for each child of node `id` in the reflected
+/// `tree`, sorted.
+fn children_of(tree: &Value, id: &str) -> Vec<String> {
+    fn find<'a>(n: &'a Value, id: &str) -> Option<&'a Value> {
+        if n["id"].as_str() == Some(id) {
+            return Some(n);
+        }
+        n["children"].as_array()?.iter().find_map(|c| find(c, id))
+    }
+    let mut rows: Vec<String> = find(tree, id)
+        .and_then(|n| n["children"].as_array())
+        .map(|kids| {
+            kids.iter()
+                .map(|a| {
+                    let handler = a["handler_module"].as_str().unwrap_or_default();
+                    let name = a["display_name"].as_str().unwrap_or_default();
+                    format!("- `{}` ({handler}) {name}", a["id"].as_str().unwrap_or_default())
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     rows.sort();
     rows
 }
 
-/// (Re)write `<state>/readme.md` from the live values, atomically, on every boot:
-/// the two folders, the state layout, where `prompt.md` and `.mcp.json` are, how
-/// to reach the running kernel, and the main agents.
-pub fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
-    let at = |bridge: &str, file: &str| {
-        folder_of(h, bridge).map_or_else(|| format!("(the `{bridge}` agent is missing)"), |d| d.join(file).display().to_string())
-    };
+/// The readme's text from the live values.
+fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> String {
     // `prompt.md` is in the state folder itself: its view's `path` on the `store` bridge
     let prompt = state.join(crate::kern::prompt::FILE).display().to_string();
-    let mcp = at(crate::kern::mcp_config::BRIDGE, crate::kern::mcp_config::FILE);
     let bin = std::env::current_exe().map_or_else(|_| "fantastic".to_string(), |p| p.display().to_string());
     let mut body = format!(
         "# This state folder belongs to a live AISixteen Fantastic kernel\n\n\
@@ -62,12 +64,70 @@ pub fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
         state = state.display(),
         work = work.display(),
     );
-    for (title, parent) in [("The root's agents", h.root.as_str()), ("`user`'s agents", crate::env::HUMAN)] {
+    for (title, parent) in [("The root's agents", root), ("`user`'s agents", crate::env::HUMAN)] {
         body.push_str(&format!("\n## {title}\n"));
-        for r in children_of(h, parent) {
+        for r in children_of(tree, parent) {
             body.push_str(&r);
             body.push('\n');
         }
     }
-    crate::atomic::write(&state.join("readme.md"), body.as_bytes())
+    body
+}
+
+/// (Re)write `<state>/readme.md` from the live values, on every boot: the two folders, the
+/// state layout, where `prompt.md` and `.mcp.json` are, how to reach the running kernel, and
+/// the main agents. Each call is answered in its continuation; a trouble is logged when its
+/// call settles. A root naming no store is the one answer at once.
+pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
+    let Some(store) = h.store_id() else {
+        return Err("the root names no `store_id`: the readme has no bridge".to_string());
+    };
+    let (state, work) = (state.to_path_buf(), work.to_path_buf());
+    let host = h.clone();
+    h.operator_then(&h.root, json!({"type": "reflect", "tree": "all", "detail": "full"}), move |out| async move {
+        let tree = out.result["tree"].clone();
+        let bridge = crate::kern::mcp_config::BRIDGE;
+        let host2 = host.clone();
+        let write = move |mcp: String| async move {
+            let body = body_of(&tree, host2.root.as_str(), &mcp, &state, &work);
+            host2
+                .operator_then(&store, json!({"type": "write", "path": "readme.md", "bytes": body}), |out| async move {
+                    if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+                        tracing::warn!("readme.md: {e}");
+                    }
+                })
+                .await;
+        };
+        if !host.kernel.exists(bridge) {
+            return write(format!("(the `{bridge}` agent is missing)")).await;
+        }
+        host.operator_then(bridge, json!({"type": "reflect", "tree": "none"}), move |out| async move {
+            let mcp = out.result["root"]
+                .as_str()
+                .map_or_else(|| format!("(the `{bridge}` agent has no root)"), |d| Path::new(d).join(crate::kern::mcp_config::FILE).display().to_string());
+            write(mcp).await;
+        })
+        .await;
+    })
+    .await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_readme_lists_the_children_of_the_roots_and_the_users_agents_from_the_reflected_tree() {
+        let tree = json!({"id": "kernel", "children": [
+            {"id": "user", "handler_module": "user.tools", "display_name": "user", "children": [
+                {"id": "web", "handler_module": "web.tools", "display_name": "web", "children": []},
+            ]},
+            {"id": "store", "handler_module": "file_bridge.tools", "display_name": "store", "children": []},
+        ]});
+        let body = body_of(&tree, "kernel", "/s/.mcp.json", Path::new("/s"), Path::new("/w"));
+        assert!(body.contains("- `store` (file_bridge.tools) store"), "{body}");
+        assert!(body.contains("- `web` (web.tools) web"), "{body}");
+        assert!(body.contains("`/s/.mcp.json`"), "{body}");
+    }
 }

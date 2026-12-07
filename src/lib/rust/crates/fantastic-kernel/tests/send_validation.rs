@@ -1,6 +1,6 @@
 //! `send` validates the ITEM before anything is resolved, gated or minted.
 //!
-//! Python-canonical, ported: a payload without `type` is a coded refusal before
+//! A payload without `type` is a coded refusal before
 //! the gate and the target; a non-string `type` is refused, never raised out of
 //! `send`; nothing is minted for a caller-supplied `""` id.
 
@@ -24,9 +24,6 @@ impl Handler for Noop {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         noop_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        noop_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -99,8 +96,7 @@ async fn missing_type_is_missing_arg_before_gate() {
 async fn non_string_type_is_bad_arg() {
     let (_t, kernel) = mk();
     create(&kernel, "a", json!({})).await;
-    // A non-string is named by its TYPE, never echoed — python's
-    // `type(verb).__name__`.
+    // A non-string is named by its TYPE, never echoed.
     for (bad, got) in [
         (json!(["x"]), "list"),
         (json!(7), "int"),
@@ -122,7 +118,7 @@ async fn non_string_type_is_bad_arg() {
 }
 
 /// A RAW BODY sent AS `type` (the octet REST leg's `X-Fantastic-Bytes-Field:
-/// type`, a binary frame's `_binary_path: [payload, type]`) is python's `bytes`
+/// type`, a binary frame's `_binary_path: [payload, type]`) is `bytes`
 /// there: named by its type, never echoed — a repr would make a 1 MiB body a
 /// 5 MiB refusal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

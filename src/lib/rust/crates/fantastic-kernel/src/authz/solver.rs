@@ -40,9 +40,11 @@ action create appliesTo { principal: Agent, resource: Agent, context: { bundle: 
 action delete appliesTo { principal: Agent, resource: Agent };
 "#;
 
-/// Position: every agent calls every verb on its own tree.
+/// Position: every agent calls every verb on its own tree and creates under it, and
+/// updates and deletes the agents below it ([`FORBIDS`] keeps its own record and its
+/// ancestors' out, and the structure fields).
 const POSITION: &str =
-    "permit(principal, action == Action::\"call\", resource) when { resource in principal };\n";
+    "permit(principal, action in [Action::\"call\", Action::\"create\", Action::\"update\", Action::\"delete\"], resource) when { resource in principal };\n";
 
 /// The structure of a record: set once, by `create_agent`, never updated
 /// ([`FORBIDS`] names the same three).

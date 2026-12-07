@@ -136,7 +136,7 @@ pub fn share(rows: &[Value]) -> (usize, usize) {
         if r["role"] != "user" {
             continue;
         }
-        // split before each `\n\n[reply to <id> · ` (a lookahead in the Python)
+        // split before each `\n\n[reply to <id> · `
         let mut cuts: Vec<usize> = vec![0];
         let mut ends: Vec<usize> = Vec::new();
         for m in sep.find_iter(text) {

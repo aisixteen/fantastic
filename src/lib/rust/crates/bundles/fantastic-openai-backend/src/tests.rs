@@ -99,7 +99,7 @@ impl KeySource for NoKey {
     async fn key(
         &self,
         _e: &str,
-    ) -> Result<Option<String>, fantastic_ai_core::credentials::CredentialError> {
+    ) -> Result<Option<String>, fantastic_ai::credentials::CredentialError> {
         Ok(None)
     }
 }
@@ -108,7 +108,7 @@ impl KeySource for NoKey {
 /// model no retry mends, a 503 is the link, a 400 is this request's own failure.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};

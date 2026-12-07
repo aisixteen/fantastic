@@ -1,7 +1,7 @@
 //! sys — the OS boundary of the clamped disk surface ([`crate::fs`]).
 //!
-//! Everything [`crate::fs`] needs beyond portable `std::fs`: the order python
-//! sorts a listing's paths in, python's `os.unlink`, the exclusive no-follow
+//! Everything [`crate::fs`] needs beyond portable `std::fs`: the order a
+//! listing's paths sort in, `unlink`, the exclusive no-follow
 //! create with a permission mode, and the private-file open — ONE open that
 //! never follows a link in the leaf's place, judged on its own handle. Plus the
 //! private-file fixtures [`crate::test_support`] hands the tests (a mode set, a

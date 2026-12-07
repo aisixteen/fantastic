@@ -909,7 +909,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "fantastic-ai-core"
+name = "fantastic-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-core",
+ "fantastic-kernel",
+ "futures-util",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "fantastic-ai"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -931,12 +946,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-ai-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-kernel",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-anthropic-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -952,7 +978,7 @@ name = "fantastic-bridge"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-credential-store",
  "fantastic-io-bridge",
@@ -998,7 +1024,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_yaml",
 ]
 
 [[package]]
@@ -1018,10 +1043,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "fantastic-exec-bridge"
+name = "fantastic-exec"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "encoding_rs",
  "fancy-regex",
  "fantastic-bundle",
@@ -1036,6 +1060,21 @@ dependencies = [
  "serde_json",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fantastic-exec-bridge"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fancy-regex",
+ "fantastic-bundle",
+ "fantastic-exec",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1060,7 +1099,7 @@ name = "fantastic-foundation-models-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1116,12 +1155,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-kernels"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-agents",
+ "fantastic-core",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-mcp-client"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1133,11 +1186,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-memory-rows"
+version = "0.1.0"
+dependencies = [
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fantastic-ollama-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1153,7 +1216,7 @@ name = "fantastic-openai-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1170,7 +1233,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
- "fantastic-exec-bridge",
+ "fantastic-exec",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",
@@ -1185,6 +1248,7 @@ dependencies = [
  "async-trait",
  "fantastic-bundle",
  "fantastic-kernel",
+ "fantastic-memory-rows",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -1196,7 +1260,7 @@ name = "fantastic-responses-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1223,13 +1287,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-sidebar"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-agents",
+ "fantastic-core",
+ "fantastic-kernel",
+ "fantastic-kernels",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-sqlite-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
  "fantastic-kernel",
- "fantastic-ram-store",
+ "fantastic-memory-rows",
  "rusqlite",
  "schemars 0.8.22",
  "serde",
@@ -1244,6 +1323,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "crossterm 0.29.0",
+ "fantastic-agents",
+ "fantastic-ai",
  "fantastic-ai-core",
  "fantastic-anthropic-backend",
  "fantastic-bridge",
@@ -1255,6 +1336,7 @@ dependencies = [
  "fantastic-foundation-models-backend",
  "fantastic-home",
  "fantastic-kernel",
+ "fantastic-kernels",
  "fantastic-mcp-client",
  "fantastic-ollama-backend",
  "fantastic-openai-backend",
@@ -1262,6 +1344,7 @@ dependencies = [
  "fantastic-ram-store",
  "fantastic-responses-backend",
  "fantastic-scheduler",
+ "fantastic-sidebar",
  "fantastic-sqlite-store",
  "fantastic-user",
  "fantastic-user-home-store",
@@ -1294,12 +1377,10 @@ name = "fantastic-user"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-core",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_yaml",
  "tokio",
 ]
 
@@ -1323,7 +1404,7 @@ name = "fantastic-vllm-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-ai-core",
+ "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1344,7 +1425,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "fantastic-bundle",
- "fantastic-credential-store",
  "fantastic-io-bridge",
  "fantastic-kernel",
  "futures-util",

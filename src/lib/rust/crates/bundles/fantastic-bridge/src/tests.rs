@@ -8,7 +8,6 @@
 
 use super::*;
 use fantastic_kernel::bundle::Bundle;
-use fantastic_io_bridge::authorizer;
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
 use fantastic_kernel::Step;
@@ -97,8 +96,6 @@ fn id_for(prefix: &str, tmp: &TempDir) -> String {
 }
 
 async fn create_bridge(kernel: &Arc<Kernel>, id: &str, peer_id: &str, transport: &str) {
-    // io legs SEAL by default; these functional round-trip helpers open the leg so the
-    // receiver dispatches inbound frames (mirrors py's _wire_memory_pair allow_all).
     let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
@@ -107,7 +104,6 @@ async fn create_bridge(kernel: &Arc<Kernel>, id: &str, peer_id: &str, transport:
                 "id": id,
                 "peer_id": peer_id,
                 "transport": transport,
-                "ingress_rule": "allow_all_ingress",
             }),
         )])
         .await
@@ -454,7 +450,7 @@ async fn pending_futures_rejected_on_close() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     // Delete A — its read loop tears down in `on_delete` and every pending
     // forward fails with a close-flavoured reply. Through DELETE, not a
-    // `shutdown` verb: as in python, `shutdown` is a lifecycle no-op a caller
+    // `shutdown` verb: `shutdown` is a lifecycle no-op a caller
     // may send and nothing tears down behind it.
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
@@ -650,183 +646,6 @@ async fn ws_boot_fails_cleanly_on_unreachable_host() {
 // symmetric-serving path it reuses is covered by the memory-transport tests
 // above; the full live path is e2e `kernel/real_relay` (E274).
 
-// ── authorization seam (ingress/egress rules) ───────────────────────
-
-/// Build a `call` Action carrying an optional envelope token, for the unit tests.
-fn call_action(token: Option<&str>) -> Action<'_> {
-    Action {
-        kind: "call",
-        target: "t",
-        verb: "reflect",
-        token,
-    }
-}
-
-/// The rules a record spells.
-fn rules(record: Value) -> authorizer::Rules {
-    authorizer::Rules::of(record.as_object().expect("a record")).expect("rules")
-}
-
-#[test]
-fn ingress_resolves_allow_and_deny() {
-    use authorizer::ingress::resolve;
-    // no rule set => DenyInbound (SEALED by default)
-    assert!(matches!(
-        resolve(&authorizer::Rules::default()).authorize(&call_action(None)),
-        Decision::Deny(_)
-    ));
-    // explicit allow_all_ingress opens it
-    assert!(matches!(
-        resolve(&rules(json!({"ingress_rule": "allow_all_ingress"}))).authorize(&call_action(None)),
-        Decision::Allow
-    ));
-    let sealed = resolve(&rules(json!({"ingress_rule": "deny_ingress"})));
-    match sealed.authorize(&call_action(None)) {
-        Decision::Deny(d) => assert_eq!(d.reason, "edge sealed by policy"),
-        Decision::Allow => panic!("deny_ingress must seal"),
-    }
-    // The SEAL refuses EVERY inbound kind: dispatch AND telemetry (allowing `watch`
-    // would make the seal partial and let a "sealed" leg leak state to watchers).
-    let watch = sealed.authorize(&Action {
-        kind: "watch",
-        target: "t",
-        verb: "watch",
-        token: None,
-    });
-    assert!(matches!(watch, Decision::Deny(_)));
-}
-
-#[test]
-fn ingress_password_checks_envelope_token() {
-    use authorizer::ingress::resolve;
-    // test-unique env var so parallel tests don't clobber each other
-    let env = "FANTASTIC_GROUP_TOKEN_RS_ING";
-    std::env::set_var(env, "s3cret");
-    let p = resolve(&rules(json!({"ingress_rule": "password_ingress", "token_env": env})));
-    assert!(matches!(
-        p.authorize(&call_action(Some("s3cret"))),
-        Decision::Allow
-    ));
-    assert!(matches!(
-        p.authorize(&call_action(Some("nope"))),
-        Decision::Deny(_)
-    ));
-    assert!(matches!(p.authorize(&call_action(None)), Decision::Deny(_)));
-    // fail-closed when the env var is unset
-    std::env::remove_var(env);
-    assert!(matches!(
-        p.authorize(&call_action(Some("s3cret"))),
-        Decision::Deny(_)
-    ));
-}
-
-#[test]
-fn egress_resolves_and_presents() {
-    use authorizer::egress::resolve;
-    // no rule set => Silent (present nothing)
-    assert!(resolve(&authorizer::Rules::default()).credential().is_none());
-    // password => presents the env token
-    let env = "FANTASTIC_GROUP_TOKEN_RS_EG";
-    std::env::set_var(env, "abc");
-    let p = resolve(&rules(json!({"egress_rule": "password_egress", "token_env": env})));
-    assert_eq!(p.credential().as_deref(), Some("abc"));
-    std::env::remove_var(env);
-    assert!(p.credential().is_none()); // unset => presents nothing
-}
-
-/// A name from the other direction's list is no rule: the record is refused, never
-/// read as a seal of the wrong kind.
-#[test]
-fn a_name_from_the_other_direction_is_no_rule() {
-    assert!(authorizer::Rules::of(json!({"ingress_rule": "silent_egress"}).as_object().unwrap()).is_err());
-    assert!(authorizer::Rules::of(json!({"egress_rule": "deny_ingress"}).as_object().unwrap()).is_err());
-}
-
-#[test]
-fn password_rules_are_symmetric() {
-    // password on both directions => ingress checks AND egress presents (group member)
-    let env = "FANTASTIC_GROUP_TOKEN_RS_SYM";
-    std::env::set_var(env, "k");
-    let r = rules(json!({
-        "ingress_rule": "password_ingress",
-        "egress_rule": "password_egress",
-        "token_env": env,
-    }));
-    let ing = authorizer::ingress::resolve(&r);
-    let eg = authorizer::egress::resolve(&r);
-    assert!(matches!(
-        ing.authorize(&call_action(Some("k"))),
-        Decision::Allow
-    ));
-    assert_eq!(eg.credential().as_deref(), Some("k"));
-    std::env::remove_var(env);
-}
-
-/// Create a bridge agent carrying an `ingress_rule`.
-async fn create_bridge_with_ingress(kernel: &Arc<Kernel>, id: &str, peer_id: &str, rule: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({
-                "type": "create_agent", "parent_id": "kernel",
-                "handler_module": WS_HANDLER_MODULE, "can": {"$parent": {"call": ["*"]}},
-                "id": id,
-                "peer_id": peer_id,
-                "transport": "memory",
-                "ingress_rule": rule,
-            }),
-        )])
-        .await
-        .remove(0)
-        .result;
-}
-
-#[tokio::test]
-async fn deny_inbound_refuses_inbound_call() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp).await;
-    let bid = id_for("brg_deny", &tmp);
-    create_bridge_with_ingress(&kernel, &bid, "stand_in", "deny_ingress").await;
-    // Inject A's half; keep the peer half to push a synthetic inbound call.
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    // reflect surfaces the policy back (read-key == write-key, py parity).
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(reflect["ingress_rule"], "deny_ingress");
-
-    peer.send_frame(json!({
-        "type": "call",
-        "id": "c1",
-        "target": "kernel_state",
-        "payload": {"type": "reflect"},
-    }))
-    .await
-    .unwrap();
-    let reply = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(reply["type"], "reply");
-    assert_eq!(reply["id"], "c1");
-    assert_eq!(reply["data"]["reason"], "unauthorized", "reply: {reply}");
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-}
-
 #[tokio::test]
 async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
     // 4b: a read_stream/write_stream forwarded over the bridge carries RAW BYTES
@@ -850,7 +669,7 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
         .remove(0)
         .result;
     let bid = id_for("brg_bin", &tmp);
-    create_bridge_with_ingress(&kernel, &bid, "stand_in", "allow_all_ingress").await;
+    create_bridge(&kernel, &bid, "stand_in", "memory").await;
     // the leg serves the inbound calls AS ITSELF: `fb` accepts the leg
     grant_edge(&kernel, &bid, "fb").await;
     let peer = inject_one(&AgentId::from(bid.as_str()));
@@ -900,7 +719,7 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
 
     // A BINARY call is an ordinary execution: the frame id NAMES it, so the same
     // id replayed (a reconnect re-sending its queue) joins the recorded outcome
-    // and writes nothing — python `_engine` sets `item["id"]` for every call.
+    // and writes nothing — every call carries `item["id"]`.
     peer.send_binary(
         json!({"type":"call","id":"w1","target":"fb",
                "payload":{"type":"write_stream","path":"blob.bin","truncate":true,"bytes":null}}),
@@ -943,270 +762,6 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
         .result;
 }
 
-#[tokio::test]
-async fn deny_inbound_default_refuses_inbound_call() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp).await;
-    let bid = id_for("brg_sealed", &tmp);
-    // No `ingress_rule` meta ⇒ DenyInbound (SEALED by default).
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({
-                "type": "create_agent", "parent_id": "kernel",
-                "handler_module": WS_HANDLER_MODULE, "can": {"$parent": {"call": ["*"]}},
-                "id": bid,
-                "peer_id": "stand_in",
-                "transport": "memory",
-            }),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(reflect["ingress_rule"], "deny_ingress");
-
-    peer.send_frame(json!({
-        "type": "call",
-        "id": "c2",
-        "target": "kernel_state",
-        "payload": {"type": "reflect"},
-    }))
-    .await
-    .unwrap();
-    let reply = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(reply["type"], "reply");
-    assert_eq!(
-        reply["data"]["reason"], "unauthorized",
-        "sealed-by-default leg must deny: {reply}"
-    );
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-}
-
-#[tokio::test]
-async fn password_gate_checks_inbound_and_presents_on_forward() {
-    // Unique env var so parallel tests don't collide (codebase pattern).
-    let env = "FANTASTIC_GROUP_TOKEN_RS_INTEG";
-    std::env::set_var(env, "s3cret");
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp).await;
-    let bid = id_for("brg_pw", &tmp);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({
-                "type": "create_agent",
-                "parent_id": "kernel",
-                "handler_module": WS_HANDLER_MODULE, "can": {"$parent": {"call": ["*"]}},
-                "id": bid,
-                "peer_id": "stand_in",
-                "transport": "memory",
-                "ingress_rule": "password_ingress",
-                "egress_rule": "password_egress",
-                "token_env": env,
-            }),
-        )])
-        .await
-        .remove(0)
-        .result;
-    // the leg serves the inbound calls AS ITSELF: the root accepts the leg
-    grant_edge(&kernel, &bid, "kernel_state").await;
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    // reflect surfaces only the policy NAME (never the env-var config).
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(reflect["ingress_rule"], "password_ingress");
-
-    // (1) inbound call WITH the matching envelope token dispatches.
-    peer.send_frame(json!({
-        "type": "call", "id": "ok", "target": "kernel_state",
-        "payload": {"type": "reflect"}, "auth_token": "s3cret",
-    }))
-    .await
-    .unwrap();
-    let good = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(
-        good["data"]["id"], "kernel_state",
-        "valid token should dispatch: {good}"
-    );
-
-    // (2) inbound call with a WRONG token is refused unauthorized.
-    peer.send_frame(json!({
-        "type": "call", "id": "bad", "target": "kernel_state",
-        "payload": {"type": "reflect"}, "auth_token": "WRONG",
-    }))
-    .await
-    .unwrap();
-    let bad = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(bad["data"]["reason"], "unauthorized", "wrong token: {bad}");
-
-    // (3) the leg PRESENTS its group token on its own outbound forward (envelope,
-    //     not the dispatched payload). Drive forward concurrently, read the frame,
-    //     then answer it so the forward resolves.
-    let kc = Arc::clone(&kernel);
-    let bid2 = bid.clone();
-    let fwd = tokio::spawn(async move {
-        fantastic_kernel::test_support::send_settled(&kc, vec![Item::new(
-            AgentId::from(bid2.as_str()),
-            json!({"type": "forward", "target": "remote", "payload": {"type": "reflect"}}),
-        )])
-        .await
-        .remove(0)
-        .result
-    });
-    let out = peer
-        .recv_frame()
-        .await
-        .expect("an outbound call frame")
-        .into_value();
-    assert_eq!(out["type"], "call");
-    assert_eq!(
-        out["auth_token"], "s3cret",
-        "leg should present its group token: {out}"
-    );
-    assert!(
-        out["payload"].get("auth_token").is_none(),
-        "payload must stay clean"
-    );
-    peer.send_frame(json!({"type": "reply", "id": out["id"], "data": {"ok": true}}))
-        .await
-        .unwrap();
-    let fwd_reply = fwd.await.unwrap();
-    assert_eq!(fwd_reply["ok"], true);
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    std::env::remove_var(env);
-}
-
-#[tokio::test]
-async fn asymmetric_ingress_egress_via_engine() {
-    // A hub leg: refuse INBOUND calls, but still PRESENT a group token outbound.
-    let env = "FANTASTIC_GROUP_TOKEN_RS_ASYM";
-    std::env::set_var(env, "fleet");
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp).await;
-    let bid = id_for("brg_asym", &tmp);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({
-                "type": "create_agent",
-                "parent_id": "kernel",
-                "handler_module": WS_HANDLER_MODULE, "can": {"$parent": {"call": ["*"]}},
-                "id": bid,
-                "peer_id": "stand_in",
-                "transport": "memory",
-                "ingress_rule": "deny_ingress",
-                "egress_rule": "password_egress",
-                "token_env": env,
-            }),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    // reflect surfaces both directions independently.
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(reflect["ingress_rule"], "deny_ingress");
-    assert_eq!(reflect["egress_rule"], "password_egress");
-    // no `auth` in reflect — a WRITE shorthand only (py parity)
-    assert!(reflect.get("auth").is_none());
-
-    // inbound is refused even with a token (ingress = deny_inbound, not password)
-    peer.send_frame(json!({
-        "type": "call", "id": "in", "target": "kernel_state",
-        "payload": {"type": "reflect"}, "auth_token": "fleet",
-    }))
-    .await
-    .unwrap();
-    let denied = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(
-        denied["data"]["reason"], "unauthorized",
-        "deny inbound: {denied}"
-    );
-
-    // outbound still presents the egress group token
-    let kc = Arc::clone(&kernel);
-    let bid2 = bid.clone();
-    let fwd = tokio::spawn(async move {
-        fantastic_kernel::test_support::send_settled(&kc, vec![Item::new(
-            AgentId::from(bid2.as_str()),
-            json!({"type": "forward", "target": "remote", "payload": {"type": "reflect"}}),
-        )])
-        .await
-        .remove(0)
-        .result
-    });
-    let out = peer
-        .recv_frame()
-        .await
-        .expect("an outbound call frame")
-        .into_value();
-    assert_eq!(out["auth_token"], "fleet", "egress should present: {out}");
-    peer.send_frame(json!({"type": "reply", "id": out["id"], "data": {"ok": true}}))
-        .await
-        .unwrap();
-    let _ = fwd.await.unwrap();
-
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    std::env::remove_var(env);
-}
-
 // ── the re-entrant round trip + inbound identity ────────────────────
 
 /// A bundle whose one verb forwards BACK over the bridge that just called it.
@@ -1229,9 +784,6 @@ impl Handler for BouncerBundle {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         bouncer_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        bouncer_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -1402,7 +954,7 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
         .result;
 }
 
-// ─── python parity (plan §2 A7) ──────────────────────────────────
+// ─── wire behaviour (plan §2 A7) ──────────────────────────────────
 
 /// Create a bridge agent of either derivation with arbitrary record meta.
 async fn create_leg(kernel: &Arc<Kernel>, handler: &str, id: &str, meta: Value) {
@@ -1489,48 +1041,8 @@ async fn unknown_type_is_refused_by_the_leg_s_entry() {
     }
 }
 
-/// A bridge reflects exactly what its gate enforces: the rule names the record
-/// holds.
-#[tokio::test]
-async fn a_bridge_reflects_exactly_what_its_gate_enforces() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_two_family_kernel(&tmp).await;
-    for (i, (record, ingress, egress)) in [
-        (json!({}), "deny_ingress", "silent_egress"),
-        (
-            json!({"ingress_rule": "allow_all_ingress"}),
-            "allow_all_ingress",
-            "silent_egress",
-        ),
-        (
-            json!({"ingress_rule": "password_ingress", "egress_rule": "password_egress", "token_env": "X"}),
-            "password_ingress",
-            "password_egress",
-        ),
-        (
-            json!({"ingress_rule": "deny_ingress"}),
-            "deny_ingress",
-            "silent_egress",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = id_for(&format!("br_gate{i}"), &tmp);
-        let mut fields = record.as_object().unwrap().clone();
-        fields.insert("transport".into(), json!("memory"));
-        create_leg(&kernel, WS_HANDLER_MODULE, &id, Value::Object(fields)).await;
-        let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
-        assert_eq!(
-            (&r["ingress_rule"], &r["egress_rule"]),
-            (&json!(ingress), &json!(egress)),
-            "{record}: {r}"
-        );
-    }
-}
-
 /// Reflect's key order, sentence, default
-/// transport, family fields, verbs and emits are python's.
+/// transport, family fields, verbs and emits are pinned here.
 #[tokio::test]
 async fn reflect_key_order_per_family() {
     let tmp = TempDir::new().unwrap();
@@ -1553,7 +1065,7 @@ async fn reflect_key_order_per_family() {
         .unwrap()
         .keys()
         .map(String::as_str)
-        .take(10)
+        .take(8)
         .collect();
     assert_eq!(
         keys,
@@ -1563,8 +1075,6 @@ async fn reflect_key_order_per_family() {
             "transport",
             "connected",
             "pending_count",
-            "ingress_rule",
-            "egress_rule",
             "host",
             "peer_id",
             "port",
@@ -1589,7 +1099,7 @@ async fn reflect_key_order_per_family() {
         .unwrap()
         .keys()
         .map(String::as_str)
-        .take(14)
+        .take(12)
         .collect();
     assert_eq!(
         keys,
@@ -1599,8 +1109,6 @@ async fn reflect_key_order_per_family() {
             "transport",
             "connected",
             "pending_count",
-            "ingress_rule",
-            "egress_rule",
             "relay_url",
             "guid",
             "partner_guid",
@@ -1647,10 +1155,10 @@ async fn reflect_key_order_per_family() {
     );
 }
 
-/// Boot's error texts are python's, and a relay leg that is
+/// Boot's error texts are pinned, and a relay leg that is
 /// missing `partner_guid` mints no guid.
 #[tokio::test]
-async fn boot_error_texts_match_python() {
+async fn boot_error_texts_are_exact() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_two_family_kernel(&tmp).await;
 
@@ -1668,7 +1176,7 @@ async fn boot_error_texts_match_python() {
         json!({"error": "bridge: memory transport requires test injection"})
     );
 
-    // ws with no peer_id / no port — python's ValueError texts, wrapped.
+    // ws with no peer_id / no port — the ValueError texts, wrapped.
     let ws = id_for("a713_ws", &tmp);
     create_leg(&kernel, WS_HANDLER_MODULE, &ws, json!({"transport": "ws"})).await;
     assert_eq!(
@@ -1699,19 +1207,6 @@ async fn boot_error_texts_match_python() {
     .await;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
     assert_eq!(r["arg"], json!("transport"), "{r}");
-
-    // an egress rule no list spells is refused at the write, by the record's declaration
-    let bad = id_for("a713_bad", &tmp);
-    let r = ask(
-        &kernel,
-        "kernel",
-        json!({"type": "create_agent", "parent_id": "kernel", "id": bad,
-               "handler_module": WS_HANDLER_MODULE, "transport": "memory",
-               "egress_rule": "nope_egress"}),
-    )
-    .await;
-    assert_eq!(r["reason"], json!("bad_arg"), "{r}");
-    assert_eq!(r["arg"], json!("egress_rule"), "{r}");
 }
 
 /// A relay boot that fails validation mints NO guid.
@@ -1738,9 +1233,9 @@ async fn relay_boot_missing_partner_mints_no_guid() {
         Value::Null,
         "a refused boot leaves no identity behind"
     );
-    // A bad `role` is python's ValueError text, ROLES repr and all. The guid is
+    // A bad `role` gives the ValueError text, ROLES repr and all. The guid is
     // minted BEFORE that check, through `kernel.update` — so the `updated` state
-    // event the root loader persists from is published (python `_relay.py`).
+    // event the root loader persists from is published.
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let sink = Arc::clone(&seen);
     let _tap = kernel.add_state_subscriber(Arc::new(move |ev, _| {
@@ -1804,7 +1299,7 @@ async fn reflect_connected_false_after_peer_close_and_boot_rebuilds() {
         json!(false),
         "a peer that hung up is not connected"
     );
-    // …and a closed leg boots again (python: `already` only while open).
+    // …and a closed leg boots again (`already` only while open).
     inject_pair(&AgentId::from(bid.as_str()), &AgentId::from("a710_peer2"));
     assert_eq!(
         ask(&kernel, &bid, json!({"type": "boot"})).await,
@@ -1812,9 +1307,9 @@ async fn reflect_connected_false_after_peer_close_and_boot_rebuilds() {
     );
 }
 
-/// Forward's refusals and error texts are python's.
+/// Forward's refusals and error texts are pinned.
 #[tokio::test]
-async fn forward_error_texts_match_python() {
+async fn forward_error_texts_are_exact() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("a715", &tmp);
@@ -1849,7 +1344,7 @@ async fn forward_error_texts_match_python() {
     let st = ask(&kernel, &bid, json!({"type": "reflect"})).await;
     assert_eq!(st["pending_count"], 0, "a timed-out forward leaves the pending table: {st}");
 
-    // an inbound `error` frame RESOLVES the forward with python's text.
+    // an inbound `error` frame RESOLVES the forward with the peer's text.
     let call = peer
         .recv_frame()
         .await
@@ -1928,9 +1423,9 @@ async fn a_forward_settles_from_the_remote_settle_frame() {
     assert_eq!(st["pending_count"], 0, "{st}");
 }
 
-/// The directory replies are python's shapes.
+/// The directory replies have fixed shapes.
 #[tokio::test]
-async fn directory_replies_match_python() {
+async fn directory_replies_have_fixed_shapes() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_two_family_kernel(&tmp).await;
     let relay = id_for("a716", &tmp);
@@ -1986,7 +1481,7 @@ async fn reconnect_emits_bridge_down_then_bridge_up() {
         }
     }
     // A reader on the bridge's OWN inbox sees the REQUESTS too, each mirrored
-    // BEFORE its handler runs — python's `>reconnect reconnect bridge_down
+    // BEFORE its handler runs — `>reconnect reconnect bridge_down
     // bridge_up` — so the echo never lands behind the events the handler emits.
     assert_eq!(
         kinds,
@@ -1995,11 +1490,11 @@ async fn reconnect_emits_bridge_down_then_bridge_up() {
     );
 }
 
-/// A booted leg's work is registered as python names it: `read_loop`
+/// A booted leg's work is registered under one name: `read_loop`
 /// (both derivations), and each registration is a `task` ROW under the
 /// id `ps` reports.
 #[tokio::test]
-async fn booted_bridge_ps_rows_match_python() {
+async fn booted_bridge_ps_rows_name_read_loop() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("a718", &tmp);
@@ -2142,8 +1637,8 @@ async fn a_remote_event_flows_only_for_a_subscribed_src() {
 }
 
 /// A frame that does not decode (or decodes to a non-object) is SKIPPED
-/// and the reader keeps going, exactly as python's `WSTransport.recv` loops
-/// (`ws_bridge/_ws.py:67-81`). Before the fix the first bad frame became a
+/// and the reader keeps going.
+/// Before the fix the first bad frame became a
 /// `TransportError::Other` that broke the engine read loop while the transport
 /// still reported `connected:true`.
 #[tokio::test]
@@ -2188,8 +1683,8 @@ async fn a_malformed_frame_is_skipped_and_the_reader_survives() {
         "the first DECODABLE frame is what recv hands back"
     );
     t.close().await;
-    // python `_ws.send` raises `ConnectionClosed(str(e))`: the library's text,
-    // with no `ws send:` prefix of the port's own.
+    // A send on a closed socket raises `ConnectionClosed` with the library's text,
+    // with no `ws send:` prefix of its own.
     match t.send_frame(json!({"type": "ping"})).await {
         Err(transport::TransportError::ConnectionClosed(m)) => {
             assert!(!m.starts_with("ws send"), "a rust-only prefix: {m}");
@@ -2242,7 +1737,7 @@ async fn an_unknown_verb_is_refused_by_the_leg_on_both_families() {
     assert_eq!(r["verb"], json!("list_peers"), "{r}");
 }
 
-/// A relay leg's minted `guid` is python's
+/// A relay leg's minted `guid` is
 /// `uuid.uuid4().hex` — 32 lowercase hex, version nibble 4, RFC-4122 variant.
 #[tokio::test]
 async fn a_minted_relay_guid_is_a_uuid4_hex() {
@@ -2292,7 +1787,7 @@ async fn booted_leg(
 ) {
     let kernel = mk_kernel_guid(tmp, "g-local").await;
     let bid = id_for(tag, tmp);
-    create_bridge_with_ingress(&kernel, &bid, "stand_in", "allow_all_ingress").await;
+    create_bridge(&kernel, &bid, "stand_in", "memory").await;
     let peer = inject_one(&AgentId::from(bid.as_str()));
     let booted = ask(&kernel, &bid, json!({"type": "boot"})).await;
     assert!(booted.get("error").is_none(), "{booted}");
@@ -2359,7 +1854,7 @@ async fn a_binary_non_forward_verb_is_answered_by_the_text_dispatch() {
 
 /// A binary `forward` ships ONE binary `call` frame — the body raw beside the
 /// header at the path it had inside the forwarded payload (`_binary_path:
-/// ["payload", "bytes"]`, `bytes: null` in python's position) — and a binary
+/// ["payload", "bytes"]`, `bytes: null` in its original position) — and a binary
 /// reply's body comes back as the reply body, at its slot of the reply.
 #[tokio::test]
 async fn a_binary_forward_ships_raw_bytes_and_returns_the_reply_body() {
@@ -2461,7 +1956,7 @@ async fn a_binary_forward_before_boot_is_not_connected() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("s4_bin_nc", &tmp);
-    create_bridge_with_ingress(&kernel, &bid, "stand_in", "allow_all_ingress").await;
+    create_bridge(&kernel, &bid, "stand_in", "memory").await;
     let out = send_bin(
         &kernel,
         &bid,
@@ -2538,13 +2033,11 @@ async fn both_family_shells_share_one_behaviour() {
     }
 }
 
-/// A leg across its lifetime: a live record change, a sender restart (python
-/// `ws_bridge/tests/test_leg_lifetime.py`).
+/// A leg across its lifetime: a live record change, a sender restart.
 #[path = "tests_leg_lifetime.rs"]
 mod leg_lifetime;
 
-/// The relay password lives in a credential_store (python
-/// `relay_connector/tests/test_relay_credentials.py`).
+/// The relay password lives in a credential_store.
 #[path = "tests_relay_credentials.rs"]
 mod relay_credentials;
 
@@ -2553,57 +2046,9 @@ mod relay_credentials;
 mod redial;
 
 /// The two-way leg (#476): `hello` at every boot, an inbound `watch` gated and
-/// streamed back (python `ws_bridge/tests/test_two_way_leg.py`).
+/// streamed back.
 #[path = "tests_two_way.rs"]
 mod two_way;
-
-/// A record can still carry a malformed rule (written below the verbs, or by hand
-/// on disk): the leg is sealed and the inbound call is ANSWERED with the seal's denial.
-#[tokio::test]
-async fn a_malformed_rule_on_the_record_seals_the_leg() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = mk_kernel(&tmp).await;
-    let bid = id_for("brg_malformed", &tmp);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({
-                "type": "create_agent", "parent_id": "kernel",
-                "handler_module": WS_HANDLER_MODULE, "can": {"$parent": {"call": ["*"]}},
-                "id": bid,
-                "peer_id": "stand_in",
-                "transport": "memory",
-            }),
-        )])
-        .await
-        .remove(0)
-        .result;
-    patch(&kernel, &bid, "ingress_rule", json!(7));
-    let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    peer.send_frame(json!({
-        "type": "call",
-        "id": "c7",
-        "target": "kernel_state",
-        "payload": {"type": "reflect"},
-    }))
-    .await
-    .unwrap();
-    let reply = answer(&*peer).await.expect("a reply frame").into_value();
-    assert_eq!(reply["id"], "c7");
-    assert_eq!(reply["data"]["error"], "edge sealed by policy");
-    assert_eq!(reply["data"]["reason"], "unauthorized");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "shutdown"}),
-        )])
-        .await;
-}
 
 /// Every bridge verb is checked by its declaration before it runs: an unknown
 /// argument, a missing one, a wrongly typed one is refused by name, on both families.

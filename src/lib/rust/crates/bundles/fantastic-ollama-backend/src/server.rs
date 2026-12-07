@@ -1,5 +1,4 @@
-//! A record that leaves `model` out has it READ FROM THE SERVER — python
-//! `ollama_backend/server.py`, text for text.
+//! A record that leaves `model` out has it READ FROM THE SERVER.
 //!
 //! Before `complete`, the verb that runs a pass, an absent `model` is read from
 //! the server the record's `endpoint` names — the ONE model `GET {endpoint}/api/tags`
@@ -11,8 +10,8 @@
 //! request's `num_ctx`, else the Modelfile's, else the server's default — and that
 //! default is not in the API, so nothing about the window is read.
 
-use fantastic_ai_core::credentials::KeySource;
-use fantastic_ai_core::helpers;
+use fantastic_ai::credentials::KeySource;
+use fantastic_ai::helpers;
 use fantastic_kernel::refusal::{refusal, with};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
@@ -43,7 +42,7 @@ pub fn served_model(body: &str, url: &str) -> Result<String, String> {
         _ => {
             let served = names
                 .iter()
-                .map(fantastic_ai_core::helpers::shown)
+                .map(fantastic_ai::helpers::shown)
                 .collect::<Vec<_>>()
                 .join(", ");
             let served = if served.is_empty() {
@@ -125,7 +124,7 @@ pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySour
             Ok(patch)
         }
         Err((status, e)) => {
-            let mut r = refusal(fantastic_ai_core::provider::read_reason(status), e);
+            let mut r = refusal(fantastic_ai::provider::read_reason(status), e);
             with(&mut r, "arg", json!("model"));
             Err(r)
         }

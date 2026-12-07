@@ -11,14 +11,11 @@
 //!    on seat0/tty1, active; the app announced its home
 //! 4. the home kernel's loopback port, forwarded out of the guest
 //! 5. the kernel answers `home` `list` over /user/ws (`fantastic.home` v1)
-//! 6. the Home page, in the app's window, answers a key press: Ctrl+0 goes in through QEMU,
-//!    and `select {id: null}` comes out of the page through the kernel (this check never
-//!    sends it itself; only the Home page turns Ctrl+0 into that call)
 //! 7. the screen shows something (QMP screendump, not uniform)
 //! 8. a canvas started from the kiosk runs on the bundled sidecar, and the screen changes
 //!    when its page slides in
 //! 9. SIGTERM to the app: the kiosk comes back by itself, the canvas keeps its pid and is
-//!    adopted, and 5-7 pass again
+//!    adopted, and 5 and 7 pass again
 //!
 //! The QEMU parts ([`Vm`], the channels, the /user/ws client) are [`super::qemu`]'s, shared
 //! with [`super::system`].
@@ -217,13 +214,6 @@ pub async fn check_kernel<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<V
     Ok(state)
 }
 
-/// Step 6: Ctrl+0 through QEMU reaches `home` as the Home page's `select {id: null}`.
-pub async fn check_keys<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<()> {
-    vm.key_reaches_home(run.port, step_s).await?;
-    log("step 6: Ctrl+0 reached home as the Home page's select {id: null}");
-    Ok(())
-}
-
 /// Step 7: the screen is not uniform (and kept as <name>.ppm / .png).
 pub async fn check_screen<G: Guest>(vm: &G, name: &str) -> Res<Image> {
     let img = vm.screendump(name).await?;
@@ -347,8 +337,6 @@ pub async fn check_restart<G: Guest>(vm: &G, run: &RunFile, canvas_pid: i64, ste
         return Err(fail!("after the restart {CANVAS_DIR} is {}, wanted running with pid {canvas_pid}", row.map_or_else(|| "None".to_string(), |r| r.to_string())));
     }
     log(&format!("step 9: the canvas still runs as pid {canvas_pid}, adopted by the new app"));
-    at("9, after the restart: 6");
-    check_keys(vm, &new, step_s).await?;
     at("9, after the restart: 7");
     check_screen(vm, "screen-restart").await?;
     Ok(())
@@ -408,8 +396,6 @@ async fn run_check(vm: &Vm, timeout: f64, step_s: f64) -> Res<()> {
     log("step 4: the Home document is served through the forward");
     at("5");
     check_kernel(vm, &run, step_s).await?;
-    at("6");
-    check_keys(vm, &run, step_s).await?;
     at("7");
     let home_img = check_screen(vm, "screen-home").await?;
 
@@ -460,7 +446,6 @@ pub fn main(argv: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::qemu::is_select_home;
     use super::super::Watch;
     use super::*;
     use std::sync::Mutex;
@@ -502,23 +487,6 @@ mod tests {
         }
         for url in ["http://localhost:1/", "http://127.0.0.1:2/", "https://127.0.0.1:1/", "http://127.0.0.1:1"] {
             assert!(parse_run_file(&format!("pid: 1\nport: 1\nurl: {url}\n")).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn the_select_home_frame() {
-        assert!(is_select_home(&json!({"type": "event", "payload": {"type": "select", "id": null}})));
-        for f in [
-            json!({"type": "event", "payload": {"type": "select", "id": "g-1"}}),
-            json!({"type": "event", "payload": {"type": "state", "seq": 1}}),
-            json!({"type": "event", "payload": {"type": "select", "id": null, "extra": 1}}),
-            json!({"type": "event", "payload": {"type": "select"}}),
-            json!({"type": "reply", "payload": {"type": "select", "id": null}}),
-            json!({"type": "event"}),
-            json!(["event"]),
-            Value::Null,
-        ] {
-            assert!(!is_select_home(&f), "{f}");
         }
     }
 
@@ -601,7 +569,6 @@ mod tests {
         comm: String,
         new_run: Option<String>,
         old_gone: bool,
-        keys: Mutex<usize>,
         screens: Mutex<usize>,
     }
 
@@ -616,7 +583,6 @@ mod tests {
                 comm: "fantastic-app".into(),
                 new_run: Some("pid: 11\nport: 4001\nurl: http://127.0.0.1:4001/\n".into()),
                 old_gone: true,
-                keys: Mutex::new(0),
                 screens: Mutex::new(0),
             }
         }
@@ -683,11 +649,6 @@ mod tests {
 
         async fn page_served(&self, _port: u16, _path: &str, _marker: &str) -> bool {
             true
-        }
-
-        async fn key_reaches_home(&self, _port: u16, _step: f64) -> Res<()> {
-            *self.keys.lock().unwrap() += 1;
-            Ok(())
         }
     }
 
@@ -772,12 +733,11 @@ mod tests {
         let vm = Stub::new(listing(5));
         let e = check_restart(&vm, &run(), 99, 5.0).await.unwrap_err();
         assert!(e.0.contains("after the restart") && e.0.contains("wanted running with pid 99"), "{e}");
-        assert_eq!(*vm.keys.lock().unwrap(), 0, "the keys are not tried");
+        assert_eq!(*vm.screens.lock().unwrap(), 0, "the screen is not tried");
         let vm = Stub::new(listing(99));
         // the screen the stub dumps is uniform: the last step is the one to refuse it
         let e = check_restart(&vm, &run(), 99, 5.0).await.unwrap_err();
         assert!(e.0.contains("uniform"), "{e}");
-        assert_eq!(*vm.keys.lock().unwrap(), 1);
         assert_eq!(*vm.screens.lock().unwrap(), 1);
     }
 
