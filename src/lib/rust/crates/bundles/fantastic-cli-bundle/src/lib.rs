@@ -296,7 +296,7 @@ impl Handler for CliBundle {
         &self,
         agent_id: &AgentId,
         call: Self::Call,
-        kernel: &Arc<Kernel>,
+        _kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         use declared::Call;
         match call {

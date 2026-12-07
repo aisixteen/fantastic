@@ -20,7 +20,7 @@ pub mod smoke;
 
 use serde_json::{Map, Value};
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// `folder`'s canvas run file (`<folder>/.fantastic/cli/canvas.yaml`), or `None`.

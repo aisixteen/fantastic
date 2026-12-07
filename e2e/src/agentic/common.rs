@@ -18,7 +18,7 @@ use crate::value::truthy;
 use crate::verdict::Outcome;
 use crate::{oslayer, Result};
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The runtime under test and the staged kernel that runs it.
 #[derive(Debug, Clone)]

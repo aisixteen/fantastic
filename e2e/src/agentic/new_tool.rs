@@ -667,7 +667,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     // written once the AI exists
     let own = (AID, lines::create(&["*"], json!({"py_agent.tools": {"*": "*"}})));
     let files = program_files(env)?;
-    let py = python()?;
+    let py = crate::pyexec::python()?.display().to_string();
     let script: Vec<String> = vec![
         // 1 · the program folder, two files at once
         format!(

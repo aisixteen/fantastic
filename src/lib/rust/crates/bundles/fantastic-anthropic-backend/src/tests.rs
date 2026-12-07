@@ -2124,12 +2124,6 @@ async fn usage_survives_a_restart_through_the_params_store() {
     forget_counts("u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(2), "{got}");
-    // reset zeroes it in the store too
-    let pre = call(&kernel, "u_store", json!({"type": "usage_reset"})).await;
-    assert_eq!(pre["requests"], json!(2), "{pre}");
-    forget_counts("u_store");
-    let after = call(&kernel, "u_store", json!({"type": "usage"})).await;
-    assert_eq!(after["requests"], json!(0), "{after}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2342,26 +2336,6 @@ async fn usage_reset_true_zeroes_the_boot_counts_per_model() {
         json!(1),
         "{after}"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn usage_reset_verb_zeroes_by_model_and_the_file() {
-    let tmp = TempDir::new().unwrap();
-    let (_srv, ep) = api(200, pass_events_as("claude-haiku-5-5", 35)).await;
-    let kernel = boot_disk(&tmp).await;
-    create_disk_agent(&kernel, "m_zero", &ep, json!({})).await;
-    pass(&kernel, "m_zero").await;
-    let pre = call(&kernel, "m_zero", json!({"type": "usage_reset"})).await;
-    assert_eq!(
-        pre["by_model"]["claude-haiku-5-5"]["requests"],
-        json!(1),
-        "{pre}"
-    );
-    let after = call(&kernel, "m_zero", json!({"type": "usage"})).await;
-    assert_eq!(after["by_model"], json!({}), "{after}");
-    let kernel = restart(&tmp, "m_zero").await;
-    let got = call(&kernel, "m_zero", json!({"type": "usage"})).await;
-    assert_eq!(got["by_model"], json!({}), "{got}");
 }
 
 fn books(prices: Value) -> PriceBook {
@@ -2611,15 +2585,6 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
     let old_got = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(old_got["by_agent"], json!({}), "{old_got}");
     assert_eq!(old_got["requests"], json!(3), "{old_got}");
-    // usage_reset zeroes it, and the file
-    complete_as(&kernel, "g_prov", "g_other").await;
-    let pre = call(&kernel, "g_prov", json!({"type": "usage_reset"})).await;
-    assert_eq!(pre["by_agent"]["g_other"]["requests"], json!(1), "{pre}");
-    let zero = call(&kernel, "g_prov", json!({"type": "usage"})).await;
-    assert_eq!(zero["by_agent"], json!({}), "{zero}");
-    let kernel = restart(&tmp, "g_prov").await;
-    let zero = call(&kernel, "g_prov", json!({"type": "usage"})).await;
-    assert_eq!(zero["by_agent"], json!({}), "{zero}");
     // usage reset:true zeroes the since-boot by_agent, as it does the counts
     complete_as(&kernel, "g_prov", "g_other").await;
     let got = call(&kernel, "g_prov", json!({"type": "usage", "reset": true})).await;

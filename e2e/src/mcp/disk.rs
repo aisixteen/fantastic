@@ -5,7 +5,7 @@
 use crate::value::same;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A scenario value that differs by OS: a map with exactly the keys `posix` and `nt`
 /// is this OS's value; any other value is itself.
