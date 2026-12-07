@@ -144,7 +144,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let res: Result<()> = async {
         rig.init(&[term()], &[], false).await?;
         // its login shell on a PTY (no command: the record's shell line); the page attaches
-        let st = rig.op("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await;
+        let st = rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         if let Some(e) = st.get("error") {
             return Err(format!("term: no shell: {e}").into());
         }

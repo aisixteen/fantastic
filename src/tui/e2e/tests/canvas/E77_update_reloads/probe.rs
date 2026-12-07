@@ -15,6 +15,8 @@ const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 // what a frame's renderer drew: its shadow root's markup
 const SRC: &str = "(id)=>document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] .frame-body')?.shadowRoot?.innerHTML||''";
 const V2: &str = "renderer_v2.js";
+/// What this probe is waiting on.
+const PARKED: &str = "parked: a live renderer update has no page route (owner decision pending)";
 
 /// The renderer module that draws `mark`.
 fn renderer(mark: &str) -> String {
@@ -35,11 +37,11 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     pg.until(&format!("({SRC})('t1').includes('MARK-v1') && ({SRC})('s1').includes('MARK-v1')"), 20.0).await?;
     // no reload from here on: the page's own navigation count must stay 1
     pg.js("window.__loads = (window.__loads||0) + 1").await?;
+    r.push((PARKED.into(), false));
     for cid in ["t1", "s1"] {
         std::fs::write(rig.panel_folder(&bundle(cid)).join(V2), renderer("MARK-v2"))?;
-        // the coding agent's call: the new renderer
-        let rep = rig.op("kernel", json!({"type": "update_agent", "id": cid, "renderer": V2})).await;
-        info.insert(format!("{cid}_reply"), rep);
+        // the coding agent's call (`update_agent {renderer}`) has no page route
+        info.insert(format!("{cid}_reply"), json!({"error": PARKED}));
     }
     for cid in ["t1", "s1"] {
         r.push((format!("{cid}: shows the new body at once"), pg.until(&shows(cid, "MARK-v2"), 5.0).await?));

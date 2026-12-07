@@ -3,8 +3,8 @@
 #55: power, network, audio, displays, notifications and lock are host agents, each
 drawn by its bundle's renderer (`fantastic-system-agents/src/renderers/<id>.js`, an ES
 module the canvas page mounts in the frame body's shadow root). The
-test runs on every OS: the agents are made by hand with their real handler modules
-(`<id>.tools`), each a child of the canvas (`canvas_root`) created with `meta` (the canvas
+test runs on every OS: the agents are seeded records with their real handler modules
+(`<id>.tools`), each a child of the canvas (`canvas_root`) with its place (the canvas
 places it; it reaches its children by position, no grant fields), module and verbs read
 from the agent's Rust source. The OS ports are Linux's, so each cell is fed a fixture
 state as the agent's own `state` event (the operator's emit, what the agent does itself
