@@ -108,7 +108,8 @@ async fn programs() -> Value {
 
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
 /// as. The shell's own calls (the root AI, the saved set-ups) are the operator's. A verb
-/// that acts for an asker is checked as the asker, rule 5 included (gm rule 7, Q39):
+/// that acts for an asker — the page's leg among them, judged by its own lines like any
+/// other — is checked as the asker, rule 5 included (gm rule 7, Q39):
 ///
 /// - its CREATES are the canvas node's own, checked as the asker too
 ///   ([`create_child`]): the asker's lines must allow the child as asked, and the canvas
@@ -127,10 +128,6 @@ pub(crate) enum By {
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
     Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
-    /// The canvas node itself, for its page (`web_call` from `canvas_ws`): the page's leg
-    /// holds no CRUD lines (only `web_call`, `reflect` and `watch`), and the canvas does
-    /// the work under its own `can` lines (spec §5).
-    Own { agent: fantastic_kernel::Inherited },
 }
 
 impl By {
@@ -143,24 +140,11 @@ impl By {
         matches!(self, By::Asker { .. })
     }
 
-    /// The same dispatch, acting as the canvas node itself ([`By::Own`]) when its asker is
-    /// the page's leg (`canvas_ws`, [`super::web::CANVAS_WS_ID`]): what a page asks is the
-    /// canvas's own work (spec §5). Any other asker (another holder of `web_call`, the
-    /// operator) stays itself, so the asker checks judge it, never the canvas.
-    pub(crate) fn for_page(&self) -> Self {
-        match self {
-            By::Asker { asker: Some(a), agent } if a.id().is_some_and(|id| id.0 == super::web::CANVAS_WS_ID) => {
-                By::Own { agent: agent.clone() }
-            }
-            other => other.clone(),
-        }
-    }
-
     /// `work` under the running agent's own identity (nothing for the operator).
     async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
         match self {
             By::Operator => work.await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(work).await,
+            By::Asker { agent, .. } => agent.clone().scope(work).await,
         }
     }
 
@@ -173,7 +157,7 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 
@@ -186,7 +170,7 @@ impl By {
     {
         match self {
             By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } | By::Own { agent } => agent.clone().scope(host.kernel.call_then(item, then)).await,
+            By::Asker { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
@@ -199,20 +183,27 @@ impl By {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
             By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
-            By::Own { agent } => agent.clone().scope(host.agent_then(target, payload, then)).await,
         }
     }
 }
 
-/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). From the page's leg
-/// ([`By::Own`]: the person at the page) or the shell it is the shell's store, as the
-/// set-up wizard's ([`crate::kern::keys::store_as_shell`]); any other asker's store runs
-/// in the canvas's dispatch, under its own lines (which do not reach the key store).
-async fn store_key(host: &Host, by: &By, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
-    match by {
-        By::Operator | By::Own { .. } => crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await,
-        By::Asker { .. } => crate::kern::keys::store(host, module, endpoint, key, done).await,
+/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`). ONLY THE SHELL
+/// STORES KEYS (owner, #917): the asker passed the gate to the verb, and its key is
+/// written by the shell's own store flow, as the set-up wizard's
+/// ([`crate::kern::keys::store_as_shell`]). No asker holds a line on the key store, so
+/// none can read a key back.
+async fn store_key(host: &Host, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    crate::kern::keys::store_as_shell(host, module, endpoint, key, done).await;
+}
+
+/// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
+/// create the canvas node then sends as itself; the operator's passes. `Ok` carries the
+/// id to make.
+pub(crate) async fn asker_may_create(host: &Host, by: &By, parent: &AgentId, record: &Map<String, Value>) -> Result<String, Value> {
+    if !by.is_asker() {
+        return Ok(record.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
     }
+    by.within(async { host.kernel.check_asker_create(parent, record) }).await.map(|ok| ok.id)
 }
 
 /// Send `payload` to the root as `by`; `then` gets the reply. For [`By::Asker`]: as the asker.
@@ -782,7 +773,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -815,35 +806,52 @@ impl BackendBundle {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: the key: {e}"))).await;
             }
             let mut upd = json!({"type": "update_agent", "id": id, "url": url});
-            // the key for the url's host, when one is stored — named, with its line `get`
+            // the key for the url's host, when one is stored — named; its line `get` is the
+            // canvas's own hand-out (it holds the line; the asker holds none on the store)
+            let mut key_line = None;
             if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
                 if crate::kern::keys::has(&h, &r) {
                     upd["credentials"] = json!({"store": crate::kern::keys::STORE, "ref": r});
-                    // the configure call writes this line because it changes the agent's key
                     let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
                     can.insert(crate::kern::keys::STORE.into(), json!({"call": ["get"]}));
-                    upd["can"] = Value::Object(can);
+                    key_line = Some(json!({"type": "update_agent", "id": id, "can": can}));
                 }
             }
             let (h2, by3) = (h.clone(), by2.clone());
-            to_kernel(&h, &by2, upd, move |r| async move {
-                if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await;
-                }
-                // the reconnect is the asker's too: it updated the agent, it boots it
-                by3.asker(&h2, &id.clone(), json!({"type": "boot"}), move |b| async move {
+            // the reconnect is the asker's too: it updated the agent, it boots it
+            let reboot = move |done: Done<Value>| async move {
+                let (h5, by5) = (h2.clone(), by3.clone());
+                by5.asker(&h5, &id.clone(), json!({"type": "boot"}), move |b| async move {
                     if let Some(e) = b.result.get("error").and_then(Value::as_str) {
                         return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: reconnecting: {e}"))).await;
                     }
                     done(json!({"id": id, "url": url})).await;
                 })
                 .await;
+            };
+            let (h4, by4) = (h.clone(), by2.clone());
+            to_kernel(&h, &by2, upd, move |r| async move {
+                if let Some(e) = r.get("error").and_then(Value::as_str) {
+                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: {e}"))).await;
+                }
+                match key_line {
+                    None => reboot(done).await,
+                    Some(line) => {
+                        by4.own(&h4, "kernel", line, move |out| async move {
+                            if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+                                return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("configure_mcp: the key line: {e}"))).await;
+                            }
+                            reboot(done).await;
+                        })
+                        .await;
+                    }
+                }
             })
             .await;
         };
         match a.key {
             Some(key) => {
-                store_key(host, by, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }

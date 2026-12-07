@@ -113,6 +113,18 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     if h.kernel.exists(&node) {
         return done(Err(format!("a canvas `{node}` already exists"))).await;
     }
+    // an asker's new canvas is checked as the asker first: its lines must create a
+    // `canvas.tools` here; then the parent makes it as itself
+    let asked: Map<String, Value> = [
+        ("id".to_string(), json!(node)),
+        ("handler_module".to_string(), json!(crate::kern::backend::HANDLER_MODULE)),
+        ("main".to_string(), json!(false)),
+    ]
+    .into_iter()
+    .collect();
+    if let Err(refused) = crate::kern::backend::asker_may_create(h, by, &AgentId::from(parent), &asked).await {
+        return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
+    }
     // a line on the new canvas itself names an id that is not there yet, so no writer holds
     // it at the create (non-elevating: the writer must hold every line it hands out): the
     // create is made bare, and its one line is written when the parent's create line
