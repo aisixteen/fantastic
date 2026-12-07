@@ -271,7 +271,11 @@ async fn ended<R, F, Fut>(
         .chain(sh.out_body.iter().filter_map(|m| {
             m.get("id")
                 .and_then(Value::as_i64)
-                .map(|id| json!({"id": id, "res": res_of(m)}))
+                .map(|id| {
+                    // an image row made a placeholder is listed so, and stays one
+                    let res = if res_of(m) == "full" && m.get("image_form").and_then(Value::as_str) == Some(crate::images::Form::Anchor.name()) { "anchor" } else { res_of(m) };
+                    json!({"id": id, "res": res})
+                })
         }))
         .collect();
     let why = format!("projection: {}", sh.strat_name);
@@ -315,7 +319,13 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     } else {
         agent_budget(&meta, model_window)
     };
-    if total(&messages) <= (b as f64 * TRIGGER) as i64 {
+    // A NEW IMAGE PAST THE MODEL'S LIMIT IS A COMPACTION (#868, owner 2026-12-07): the images
+    // the request would carry are counted; over the limit, the compaction runs as for a full
+    // window and the older image rows become placeholders in it
+    let max_images = if crate::images::can(&meta, crate::images::NEEDS) { crate::images::limits(&meta).max_images } else { None };
+    let image_count: i64 = messages.iter().filter_map(|m| m.get("images").and_then(Value::as_array)).map(|a| a.len() as i64).sum();
+    let images_over = max_images.is_some_and(|n| image_count > n);
+    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
             "fired": false,
             "trigger": TRIGGER,
@@ -454,6 +464,9 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     while out_body.len() > 1 && over(&out_body) {
         out_body = out_body[1..].to_vec();
     }
+    if images_over {
+        anchor_old_images(&mut out_body);
+    }
     Ok(Fitted::Shaped(Shaped {
         system_block,
         notice,
@@ -464,6 +477,25 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         calib,
         body_len: body.len(),
     }))
+}
+
+/// THE OLDER IMAGES BECOME PLACEHOLDERS: every image row up to the last answer is shown as
+/// its anchor; the rows after it (the messages this pass reads, the new image among them)
+/// stay whole.
+fn anchor_old_images(body: &mut [Value]) {
+    let Some(last_answer) = body.iter().rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant")) else {
+        return;
+    };
+    for m in body.iter_mut().take(last_answer) {
+        if m.get("images").is_none() {
+            continue;
+        }
+        let info = m.get("image_info").and_then(Value::as_array).cloned().unwrap_or_default();
+        let id = m.get("id").and_then(Value::as_i64);
+        let mut anchored = crate::images::render(m.take(), &info, id, crate::images::Form::Anchor);
+        anchored["form"] = json!(crate::images::Form::Anchor.name());
+        *m = anchored;
+    }
 }
 
 /// A shaped projection whose view row is written: the minted fold ids shown, the

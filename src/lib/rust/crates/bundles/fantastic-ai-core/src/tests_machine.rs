@@ -471,6 +471,86 @@ async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
     assert!(text_of(carrying[1]).contains("[reply to "), "{}", text_of(carrying[1]));
 }
 
+/// A chat whose model takes `limit` images per request; `recall_at`: the request at which the
+/// model recalls the first image row.
+async fn limit_chat(tag: &str, limit: i64, recall_at: Option<usize>) -> (Rig, Arc<AtomicUsize>) {
+    let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
+    let o2 = Arc::clone(&own);
+    let first = Arc::new(AtomicUsize::new(0));
+    let f2 = Arc::clone(&first);
+    let rig = Rig::new(
+        tag,
+        None,
+        Box::new(move |n, _| match f2.load(Ordering::SeqCst) {
+            id if Some(n) == recall_at && id > 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64),
+            _ => done(n),
+        }),
+    )
+    .await;
+    *own.lock().unwrap() = Some(rig.agent.clone());
+    rig.update(json!({
+        "file_bridge_id": format!("ff_{}", rig.agent),
+        "provider_capabilities": {"provider": "x", "model": "test-model",
+            "capabilities": {"images": true, "max_images": limit, "max_bytes": 5_000_000, "max_pixels": 1_150_000}},
+    }))
+    .await;
+    let dir = rig._tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("pic.png"), png(64, 48)).unwrap();
+    (rig, first)
+}
+
+async fn say_image(rig: &Rig, text: &str) -> Option<i64> {
+    let r = rig.verb(json!({"type": "send", "text": text, "images": [{"path": "pic.png"}], "client_id": "probe"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(crate::tests::settle(&rig.kernel).await);
+    rig.rows().await.iter().rev().find(|r| r["images"].is_array()).and_then(|r| r["id"].as_i64())
+}
+
+/// S20 N whole images, then a new one: ONE compaction, the new image whole, the old ones
+/// placeholders, and the requests after it extend each other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s20_a_new_image_past_the_limit_is_one_compaction_and_the_old_ones_become_placeholders() {
+    let (rig, _) = limit_chat("mc_limit", 3, None).await;
+    for n in 0..3 {
+        say_image(&rig, &format!("pic {n}")).await;
+    }
+    assert_append_only(&rig.s, 1);
+    say_image(&rig, "pic new").await;
+    rig.say("after one").await;
+    rig.say("after two").await;
+    let reqs = rig.chats();
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![3], "one compaction, at the new image's request: {:#?}", breaks(&reqs));
+    for (k, r) in reqs.iter().enumerate().skip(3) {
+        let whole: Vec<&str> = r.iter().filter(|m| m.get("images").is_some()).map(text_of).collect();
+        assert_eq!(whole.len(), 1, "request {k}: only the new image is whole: {whole:?}");
+        assert!(whole[0].contains("pic new"), "request {k}: {whole:?}");
+        let anchors = r.iter().filter(|m| text_of(m).contains("<image id=")).count();
+        assert_eq!(anchors, 3, "request {k}: the three old ones are placeholders");
+    }
+}
+
+/// S21 a recall of an old image at the limit shows the image: its reply row is whole, the
+/// older image rows become placeholders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s21_a_recall_of_an_old_image_at_the_limit_shows_the_image() {
+    let (rig, first) = limit_chat("mc_limit_recall", 2, Some(2)).await;
+    let id = say_image(&rig, "pic 0").await.expect("the image row");
+    first.store(id as usize, Ordering::SeqCst);
+    say_image(&rig, "pic 1").await;
+    rig.say("recall it").await;
+    rig.say("and on").await;
+    let reqs = rig.chats();
+    let last = reqs.last().unwrap();
+    let whole: Vec<&Value> = last.iter().filter(|m| m.get("images").is_some()).collect();
+    assert_eq!(whole.len(), 1, "only the recall's reply row is whole: {whole:?}");
+    assert!(text_of(whole[0]).contains("[reply to "), "{}", text_of(whole[0]));
+    assert!(last.iter().filter(|m| text_of(m).contains("<image id=")).count() >= 2, "the older rows are placeholders");
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at.len(), 1, "one compaction: {at:?}");
+}
+
 // ─── planned transitions ────────────────────────────────────────────────────
 
 /// A clear is a planned rewrite: the break is at the clear and nowhere else.

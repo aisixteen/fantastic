@@ -637,6 +637,13 @@ pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, fo
     }
     if let Some(m) = message.as_object_mut() {
         m.insert("image_form".into(), json!(form.name()));
+        // the whole image keeps what names it, for the compaction that makes it a placeholder
+        // from the message in flight (same bytes as a later request's, #868)
+        if form == Form::Image {
+            m.insert("image_info".into(), Value::Array(info.to_vec()));
+        } else {
+            m.remove("image_info");
+        }
     }
     message
 }

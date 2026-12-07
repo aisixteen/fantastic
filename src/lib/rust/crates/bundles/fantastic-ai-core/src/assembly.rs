@@ -624,9 +624,9 @@ fn on_top(message: Value, markers: Vec<Piece>) -> Value {
 
 /// What decides how the image rows of a request show: what the chat's model can take, and
 /// how many images it takes in one request. An image row is whole in EVERY request, from its
-/// first send, until a compaction makes the row a placeholder (owner, 2026-12-07); the
-/// rows that fit the count are the OLDEST, so what a request carries never changes when a
-/// row is added after it.
+/// first send, until a compaction makes the row a placeholder (owner, 2026-12-07). A new
+/// image that would pass the model's limit triggers that compaction
+/// ([`crate::projection`]): the older rows go to `anchor`, the new one stays whole.
 struct Pictures {
     sees: bool,
     limits: crate::images::Limits,
@@ -647,14 +647,11 @@ impl Pictures {
         if !sees {
             return out;
         }
-        let mut room = limits.max_images.map(|n| n.max(0));
+        // every row at full resolution is whole: the model's image limit is kept by a
+        // compaction when a new image would pass it (#868), which lists the older rows at
+        // `anchor`, never by dropping the newest here
         for r in rendered {
-            let Some(parts) = crate::images::parts_of(&store[r.idx]) else {
-                continue;
-            };
-            let n = parts.len() as i64;
-            if room.is_none_or(|left| n <= left) {
-                room = room.map(|left| left - n);
+            if r.res == "full" && crate::images::parts_of(&store[r.idx]).is_some() {
                 out.whole.insert(r.idx);
             }
         }
