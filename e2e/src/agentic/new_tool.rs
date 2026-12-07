@@ -619,14 +619,6 @@ pub fn program_files(env: &Env) -> Result<Vec<(String, String)>> {
     Ok(vec![(format!("{FOLDER}/agent.py"), agent_py()), (format!("{FOLDER}/fantastic_agent.py"), helper)])
 }
 
-/// The interpreter the record's `command` names.
-///
-/// # Errors
-/// No interpreter on the `PATH`.
-pub fn python() -> Result<String> {
-    Ok(crate::pyexec::python()?.display().to_string())
-}
-
 /// E162: a scripted model plays the AI of E160 on the packaged kernel, and every step is
 /// checked, [`score`] included.
 ///

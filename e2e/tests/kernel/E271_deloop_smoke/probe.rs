@@ -16,7 +16,7 @@
 //!      the emergent-loop seat receives its messages through `on_message`.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::kernel_fx::{poll, pyexec};
+use fantastic_e2e::kernel_fx::poll;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -44,7 +44,7 @@ while True:
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let name = runtime(&ctx.runtime)?;
     let spec = ensure_runtime(&ctx.repo, &name)?;
-    let py = pyexec::python()?;
+    let py = fantastic_e2e::pyexec::python()?.display().to_string();
     let work = oslayer::mkdtemp("e2e-deloop-smoke-")?;
     let mut c = Checks::new();
     let mut hk = HostKernel::boot(&spec, &work).await?;
