@@ -148,6 +148,7 @@ fn provider_idle(
         stream_idle,
         long_context_tokens: None,
         usage_log: None,
+        file_bridge_id: None,
         agent_id: "a1".into(),
         caller: None,
         images: Images::default(),
@@ -1273,6 +1274,64 @@ async fn without_long_prices_the_long_bucket_uses_the_base_prices() {
     assert!((s["cost_usd"].as_f64().unwrap() - cost).abs() < 1e-12);
 }
 
+/// A kernel with one file bridge, `fb`, serving `tmp`, and the backend agent `ant`
+/// that holds `grant` on it (a line of its record's `can`; none when `grant` is null).
+async fn file_bridge_kernel(tmp: &TempDir, grant: Value) -> Arc<Kernel> {
+    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    kernel.bundles.register(fantastic_file::HANDLER_MODULE, fantastic_file::FileBundle::default());
+    kernel.bundles.register(HANDLER_MODULE, AnthropicBundle);
+    kernel.bundles.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        fantastic_ram_store::RamStoreBundle::default(),
+    );
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let payload = json!({
+        "type": "create_agent", "parent_id": "kernel", "handler_module": fantastic_file::HANDLER_MODULE,
+        "id": "fb", "root": tmp.path().display().to_string(), "allow": ["."],
+    });
+    let r = call(&kernel, "kernel_state", payload).await;
+    assert_eq!(r["id"], json!("fb"), "{r}");
+    let mut payload = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": "ant"});
+    let mut record = rec(json!({"usage_log": "usage.jsonl", "file_bridge_id": "fb", "context_window": 200000}));
+    record.insert("endpoint".into(), json!("http://127.0.0.1:1/"));
+    record.extend(fantastic_ram_store::test_support::memory_meta(&kernel, "ant", json!({})).await);
+    for (k, v) in record {
+        payload[k] = v;
+    }
+    let r = call(&kernel, "kernel_state", payload).await;
+    assert_eq!(r["id"], json!("ant"), "{r}");
+    if !grant.is_null() {
+        fantastic_kernel::test_support::grant(&kernel, "ant", "fb", grant);
+    }
+    kernel
+}
+
+/// Wait (bounded) until `path` holds `lines` lines: the append is a call nobody waits for.
+async fn lines_in(path: &std::path::Path, lines: usize, usage: &Arc<Mutex<Usage>>) -> Vec<Value> {
+    for _ in 0..200 {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if raw.lines().count() >= lines {
+                return raw.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{} never got {lines} lines: {:?}", path.display(), usage.lock().unwrap().log_error);
+}
+
 #[tokio::test]
 async fn the_usage_log_gets_one_line_per_request() {
     let tmp = TempDir::new().unwrap();
@@ -1284,17 +1343,16 @@ async fn the_usage_log_gets_one_line_per_request() {
     let (_s1, ep1) = api(200, sse(&first)).await;
     let (_s2, ep2) = api(200, sse(&second)).await;
     let mut p = provider(&ep1, Arc::new(NoKey));
+    p.kernel = file_bridge_kernel(&tmp, json!({"call": ["append"]})).await;
     p.usage = fresh_usage();
-    p.usage_log = Some(path.clone());
+    p.usage_log = Some("usage.jsonl".into());
+    p.file_bridge_id = Some("fb".into());
     p.agent_id = "a1".into();
-    drain(&p, None).await.unwrap();
+    fantastic_kernel::test_support::as_agent("ant", drain(&p, None)).await.unwrap();
+    lines_in(&path, 1, &p.usage).await;
     p.endpoint = ep2;
-    drain(&p, None).await.unwrap();
-    let raw = std::fs::read_to_string(&path).unwrap();
-    let lines: Vec<Value> = raw
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    fantastic_kernel::test_support::as_agent("ant", drain(&p, None)).await.unwrap();
+    let lines = lines_in(&path, 2, &p.usage).await;
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["input_tokens"], json!(100));
     assert_eq!(lines[0]["output_tokens"], json!(35));
@@ -1303,6 +1361,42 @@ async fn the_usage_log_gets_one_line_per_request() {
     assert_eq!(lines[1]["output_tokens"], json!(20));
     assert_eq!(lines[1]["long_context"], json!(false));
     assert_eq!(lines[1]["agent"], json!("a1"));
+}
+
+/// No `append` line on the bridge: the log is refused by the gate, said in the usage report, and the pass is not failed.
+#[tokio::test]
+async fn a_usage_log_with_no_line_on_the_bridge_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let mut events = vec![usage_start(10, 0, 0), text("a")];
+    events.extend(usage_stop(5));
+    let (_s, ep) = api(200, sse(&events)).await;
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.kernel = file_bridge_kernel(&tmp, Value::Null).await;
+    p.usage = fresh_usage();
+    p.usage_log = Some("usage.jsonl".into());
+    p.file_bridge_id = Some("fb".into());
+    assert_eq!(
+        fantastic_kernel::test_support::as_agent("ant", drain(&p, None)).await.unwrap(),
+        "a"
+    );
+    let err = p.usage.lock().unwrap().log_error.clone().unwrap_or_default();
+    assert!(err.contains("usage.jsonl"), "{err}");
+    assert!(!tmp.path().join("usage.jsonl").exists());
+}
+
+#[tokio::test]
+async fn a_usage_log_with_no_file_bridge_is_reported_not_written() {
+    let tmp = TempDir::new().unwrap();
+    let mut events = vec![usage_start(10, 0, 0), text("a")];
+    events.extend(usage_stop(5));
+    let (_s, ep) = api(200, sse(&events)).await;
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.usage = fresh_usage();
+    p.usage_log = Some("usage.jsonl".into());
+    drain(&p, None).await.unwrap();
+    let err = p.usage.lock().unwrap().log_error.clone().unwrap_or_default();
+    assert!(err.contains("no file_bridge_id"), "{err}");
+    assert!(!tmp.path().join("usage.jsonl").exists());
 }
 
 #[test]
