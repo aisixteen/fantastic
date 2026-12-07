@@ -147,7 +147,8 @@ pub struct HostKernel {
     env: Vec<(String, String)>,
     /// The tree under test (the kernel's cwd).
     pub workdir: PathBuf,
-    /// Ids OUTSIDE `rest`'s tree that the legs call (lines seeded on the legs).
+    /// Ids OUTSIDE `rest`'s tree that the legs call (lines seeded on the legs, for
+    /// the ids the tree holds a record of when it is seeded).
     pub reach: Vec<String>,
     /// `ws` and `web` also hold `watch` on the root.
     pub watch_root: bool,
@@ -268,9 +269,11 @@ impl HostKernel {
         Err(format!("kernel did not serve on :{}", k.port).into())
     }
 
-    /// Write the faces the driver needs, before the daemon starts. The seed is the
-    /// operator: it may write lines naming ids that do not exist yet. A REOPEN (the
-    /// same tree booted again) keeps the stores the first seed wrote.
+    /// Write the faces the driver needs, before the daemon starts. A line must name an
+    /// agent the tree holds (#918: a line naming no agent is refused at load), so a
+    /// `reach` id gets its lines only once its record is in the tree: an agent the
+    /// fixture makes later sits in `rest`'s tree, which `rest` reaches by position.
+    /// A REOPEN (the same tree booted again) keeps the stores the first seed wrote.
     fn seed(&self) -> Result<u16> {
         let port = match self.fixed_port {
             Some(p) => p,
@@ -308,7 +311,7 @@ impl HostKernel {
         }
         let mut reach = Map::new();
         for t in &self.reach {
-            if t != &self.root_id && t != "kernel" {
+            if t != &self.root_id && t != "kernel" && self.stored(t)?.as_object().is_some_and(|m| !m.is_empty()) {
                 reach.insert(t.clone(), lines::all());
             }
         }
@@ -670,7 +673,7 @@ mod tests {
             root_id: lines::ROOT.into(),
             env: vec![],
             workdir: wd.clone(),
-            reach: vec!["outside".into(), lines::ROOT.into()],
+            reach: vec!["outside".into(), "later".into(), lines::ROOT.into()],
             watch_root: true,
             port: 0,
             fixed_port: None,
@@ -679,6 +682,8 @@ mod tests {
             dumped: true,
             settles: OnceCell::new(),
         };
+        std::fs::create_dir_all(wd.join(".fantastic/agents/outside")).unwrap();
+        std::fs::write(wd.join(".fantastic/agents/outside/agent.yaml"), "id: outside\n").unwrap();
         let port = k.seed().unwrap();
         let read = |p: &str| serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap();
         let root = read(".fantastic/agent.yaml");
@@ -688,6 +693,7 @@ mod tests {
         assert_eq!(web["port"], json!(port));
         assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
         assert_eq!(web["can"]["outside"], lines::all());
+        assert!(web["can"].get("later").is_none(), "an id the tree holds no record of gets no line yet");
         let ws = read(".fantastic/agents/web/agents/ws/agent.yaml");
         assert_eq!(ws["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
         assert_eq!(ws["can"]["rest"], lines::all());

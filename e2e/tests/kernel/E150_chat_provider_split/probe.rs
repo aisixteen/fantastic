@@ -14,7 +14,7 @@
 //!      watch provider …`) and the server sees no request from it; a chat HOLDING the line
 //!      completes and the provider's record is byte-equal before and after (the target can
 //!      neither widen nor block); a chat holding the line under an ancestor that does not (the
-//!      cap) is refused by the provider's name and the server sees nothing;
+//!      cap) is refused at its birth (#918) and the server sees nothing;
 //!   4. across the bridge (MUTED while `MUTED_4` is set, #763): the provider on a SECOND kernel that
 //!      dials the first through a `ws_bridge` (as E118): the chat names it `<guid>|<id>`, the second
 //!      kernel's bridge is the leg that serves the call there, and the pass completes through it.
@@ -236,11 +236,15 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
         .create(json!({"parent_id": "rest", "handler_module": "user_probe.tools", "id": MID, "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == MID, format!("create {MID} (no line on {PROV}): {}", short(&rec, 160)));
-    chat(hk, c, CAPPED, PROV, MODEL_A, json!({PROV: complete()}), MID).await?;
-    let seen = refused_by_name(hk, CAPPED, PROV, Duration::from_secs(30)).await?;
-    c.need(seen.contains(&format!("cannot watch provider `{PROV}`")),
-           format!("the cap: {MID} holds no line on {PROV}, so its child's call is refused by the provider's name: {}",
-                   seen.chars().take(200).collect::<String>()));
+    let capped = hk
+        .send(&hk.root_id, json!({"type": "create_agent", "parent_id": MID, "handler_module": "ai_chat.tools", "id": CAPPED,
+                                  "provider_id": PROV, "model": MODEL_A, "max_tokens": 8192, "context_window": 262144,
+                                  "memory_store_id": "memory", "can": {"memory": all(), PROV: complete()}}))
+        .await?;
+    let want = format!("is over its parent's cap — '{MID}' holds no line on '{PROV}'");
+    c.need(capped["error"].as_str().is_some_and(|e| e.contains(&want)) && hk.stored(CAPPED)?.as_object().is_some_and(Map::is_empty),
+           format!("the cap: {MID} holds no line on {PROV}, so a child holding one is refused at its birth: {}",
+                   short(&capped.data, 200)));
     c.need(ma.pass_count() == 2, format!("the capped chat never reached the server: {} in all", ma.pass_count()));
 
     // ── 4 · the provider on another kernel, across the bridge ──

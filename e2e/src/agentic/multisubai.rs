@@ -648,17 +648,9 @@ chats with ids `{}`, `{}`, `{}`. Each solver is a ",
     ));
     t.push_str(
         "PAIR: a provider `<solver_k>_prov` and the chat `<solver_k>` that completes \
-through it. First send ONE batch of three `create_agent` calls to `kernel`, one \
-provider per solver, each with `parent_id` = `<solver_k>` (UNDER its solver, so \
-the solver reaches it with no line), these fields copied from the `brain_prov` \
-fields below: ",
-    );
-    t.push_str(&ticks(&prov_copy));
-    t.push_str(
-        ", and `can` exactly `{\"creds\": {\"call\": [\"get\"]}}` (the key store line \
-your right to create it forces). Then send ONE batch of three `update_agent` \
-calls to `kernel`, one per solver (`id` = `<solver_k>`), with these fields copied \
-from the `brain` fields below, `provider_id` set to `<solver_k>_prov`: ",
+through it. First send ONE batch of three `update_agent` calls to `kernel`, one per \
+solver (`id` = `<solver_k>`), with these fields copied from the `brain` fields \
+below, `provider_id` set to `<solver_k>_prov`: ",
     );
     t.push_str(&ticks(&copy));
     t.push_str(
@@ -677,10 +669,19 @@ the line too: hand it the one you hold), `send` on EACH of the two other ",
     );
     t.push_str(&format!(
         "solvers, and `send` on `{CREATOR}` (you, its creator; the shell already holds \
-that line, so keep it).\n\
-That is: solver k reaches its own oracle and both peers; its provider is below \
-it. You are their parent, so you reach them with no line.\n\n"
+that line, so keep it). Then send ONE batch of three `create_agent` calls to \
+`kernel`, one provider per solver, each with `parent_id` = `<solver_k>` (UNDER its \
+solver, so the solver reaches it with no line), these fields copied from the \
+`brain_prov` fields below: "
     ));
+    t.push_str(&ticks(&prov_copy));
+    t.push_str(
+        ", and `can` exactly `{\"creds\": {\"call\": [\"get\"]}}` (the key store line \
+your right to create it forces; a child holds only lines its parent holds, so the \
+providers come after the solvers hold `creds`).\n\
+That is: solver k reaches its own oracle and both peers; its provider is below \
+it. You are their parent, so you reach them with no line.\n\n",
+    );
     t.push_str(
         "STEP 2 — KICK OFF ALL THREE AT ONCE: one batch of three `send` calls, one per \
 solver, its `payload` `{\"type\":\"send\",\"client_id\":<the solver's id>,\"text\":…}` and its `routing` \

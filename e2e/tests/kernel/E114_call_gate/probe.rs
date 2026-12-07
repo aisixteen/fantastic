@@ -17,8 +17,8 @@
 //!      naming it); `call: [*]` every verb; `update` includes `call` on every verb;
 //!   3. POSITION (own tree, no line), `$parent` (the parent needs a written line),
 //!      siblings need a line, a line reaches the target's tree, THE WRITER SUBSET
-//!      (`rest` hands out only what its written lines hold), and THE CAP (an
-//!      ancestor that does not hold the target cuts the call);
+//!      (`rest` hands out only what its written lines hold), and THE CAP (a line an
+//!      ancestor that does not hold the target lacks is refused at the write, #918);
 //!   4. the REST leg is an agent too: a verb its line on a target lacks →
 //!      `not_allowed` naming the verb, a create on the root it holds no `create` line
 //!      on → `not_allowed` naming `handler_module`;
@@ -26,9 +26,9 @@
 //!      `can`), nor its parent's record (unknown: it holds nothing there);
 //!   6. a line's shape is checked at the write (`invalid_meta`); a line naming a
 //!      missing id, written by an agent, is the unknown answer for that id;
-//!   7. IDS ARE REUSABLE: a line survives its target's delete, a new line on an
-//!      absent id is refused, a re-created id is reached by the surviving line with
-//!      no write, and a delete takes the whole subtree.
+//!   7. IDS ARE REUSABLE: a deleted id's lines go with it (#918), a new line on an
+//!      absent id is refused, a re-created id is reached only by a new line, and a
+//!      delete takes the whole subtree.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::{all, call, is_not_allowed, is_unknown};
@@ -172,11 +172,15 @@ async fn steps(g: &Gate<'_>, c: &mut Checks) -> Result<()> {
     c.need(r["reason"] == "not_allowed" && r["arg"] == "can",
            format!("the writer subset: rest holds only reflect on {OUTSIDER}, so it cannot hand out call: [*] there: {}", short(&r, 200)));
     let r = g.write_can("c", json!({OUTSIDER: call(&["reflect"])})).await?;
-    c.need(r["updated"] == true,
-           format!("rest hands c reflect on {OUTSIDER} (it holds it through the root line): {}", short(&r, 200)));
+    c.need(r["reason"] == "not_allowed" && r["arg"] == "can"
+               && r["error"].as_str().is_some_and(|e| e.contains(&format!("'a' holds no line on '{OUTSIDER}'"))),
+           format!("the cap: a holds no line on {OUTSIDER}, so rest cannot hand c one: {}", short(&r, 200)));
     let r = g.via("c", OUTSIDER, json!({"type": "reflect"})).await?;
-    c.need(refused(&r, OUTSIDER), format!("the cap: a holds no line on {OUTSIDER}, so c's call is cut: {}", short(&r, 200)));
+    c.need(refused(&r, OUTSIDER), format!("and c's call on {OUTSIDER} is refused: {}", short(&r, 200)));
     g.setg(c, "a", json!({OUTSIDER: call(&["reflect"])})).await?;
+    let r = g.write_can("c", json!({OUTSIDER: call(&["reflect"])})).await?;
+    c.need(r["updated"] == true,
+           format!("once a holds it, rest hands c reflect on {OUTSIDER} (it holds it through the root line): {}", short(&r, 200)));
     let r = g.via("c", OUTSIDER, json!({"type": "reflect"})).await?;
     c.need(allowed(&r) && r["id"] == OUTSIDER, format!("once a holds it too, c→{OUTSIDER} passes: {}", short(&r, 120)));
 
@@ -230,14 +234,16 @@ async fn steps(g: &Gate<'_>, c: &mut Checks) -> Result<()> {
     let r = hk.send(root, json!({"type": "delete_agent", "id": "b"})).await?;
     c.need(r["deleted"] == true, format!("delete b: {}", short(&r, 160)));
     let can_a = g.rec("a").await?["can"].clone();
-    c.need(can_a.get("b").is_some(), format!("a's line on b survives b's delete: {can_a}"));
+    c.need(can_a.get("b").is_none(), format!("a's line on b goes with b's delete: {can_a}"));
     let r = g.write_can("c", json!({"b": all()})).await?;
     c.need(is_unknown(&r, "b"), format!("a new line on the absent b is refused, unknown: {}", short(&r, 200)));
     let r = hk.create(json!({"parent_id": "rest", "handler_module": USER, "id": "b"})).await?;
     c.need(r["id"] == "b", format!("re-create b (no grant): {}", short(&r, 120)));
     let r = g.via("a", "b", json!({"type": "reflect"})).await?;
-    c.need(allowed(&r) && r["id"] == "b",
-           format!("the re-created b is reached by a's surviving line, with no write: {}", short(&r, 120)));
+    c.need(refused(&r, "b"), format!("the re-created b is not reached by a's old line: {}", short(&r, 120)));
+    g.setg(c, "a", json!({"b": call(&["reflect"])})).await?;
+    let r = g.via("a", "b", json!({"type": "reflect"})).await?;
+    c.need(allowed(&r) && r["id"] == "b", format!("a new line reaches the re-created b: {}", short(&r, 120)));
     let r = hk.send(root, json!({"type": "delete_agent", "id": "a"})).await?;
     c.need(r["deleted"] == true, format!("delete a (and its child c): {}", short(&r, 160)));
     c.need(g.rec("c").await? == json!({}), "c went with its parent");
