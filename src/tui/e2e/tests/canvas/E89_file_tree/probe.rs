@@ -151,6 +151,11 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         // 10 close the cells: no watch of theirs is left on the bridge, but a view's own relay: a
         // file or folder view outlives its cells (#150, "one live object per path"), and its relay
         // lives with it until the view is deleted (`routeOf`), so its path is no leak
+        // the follower's view of docs/a.md is written by its agent's writer: wait until the disk shows it
+        let seen = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < seen && !view_ids(&rig.proj).contains_key("docs/a.md") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         // the cells close with the canvas's `hide`: the view agents stay, as views outlived their cells
         for cid in [TREE, PIN, FOLLOW] {
             rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": cid})).await?;
