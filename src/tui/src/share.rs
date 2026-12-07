@@ -242,8 +242,8 @@ pub async fn attach(paths: &Paths, pid: u32) -> Result<()> {
 
 async fn run_client(
     term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::fs::File>>,
-    r: &mut tokio::net::tcp::OwnedReadHalf,
-    w: &mut tokio::net::tcp::OwnedWriteHalf,
+    r: &mut tokio::io::ReadHalf<crate::local::Stream>,
+    w: &mut tokio::io::WriteHalf<crate::local::Stream>,
     pid: u32,
 ) -> Result<String> {
     let size = term.size()?;
