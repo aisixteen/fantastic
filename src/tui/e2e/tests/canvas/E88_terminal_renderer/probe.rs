@@ -350,6 +350,10 @@ impl Scene<'_> {
         let size = lane.js("[innerWidth, innerHeight]").await?;
         self.info.insert("webkitgtk_viewport".into(), size);
         lane.until("!!document.getElementById('canvas')", 30.0).await?;
+        // the canvas opens in fit (one agent) at this landscape size: the four terminals are
+        // drawn side by side in spatial, chosen as a user would, before the page loads again
+        lane.js("(window.__before_reload = true, localStorage.setItem('fantastic:canvas:canvas_root:view', 'spatial'), location.reload(), true)").await?;
+        lane.until("!window.__before_reload && !!document.getElementById('canvas')", 30.0).await?;
         step(self.t0, "webkitgtk: waiting for 4 terminals");
         let up_ok = lane.until(&up(), 60.0).await?;
         self.set("webkitgtk: 4 terminals up", up_ok);
