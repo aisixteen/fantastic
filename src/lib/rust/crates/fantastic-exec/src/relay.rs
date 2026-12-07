@@ -22,7 +22,7 @@
 //! | `onmessage` / `offmessage` | `inbox{payload}` |
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_binary_frame};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel, TaskId};
@@ -46,17 +46,25 @@ struct OwnerInbox {
     drain: TaskId,
 }
 
-static OWNER_INBOX: OnceLock<Mutex<HashMap<AgentId, OwnerInbox>>> = OnceLock::new();
+/// The owner inboxes of one kernel.
+#[derive(Default)]
+pub struct OwnerInboxes(Mutex<HashMap<AgentId, OwnerInbox>>);
 
-fn owner_inbox() -> &'static Mutex<HashMap<AgentId, OwnerInbox>> {
-    OWNER_INBOX.get_or_init(|| Mutex::new(HashMap::new()))
+impl OwnerInboxes {
+    fn lock(&self) -> MutexGuard<'_, HashMap<AgentId, OwnerInbox>> {
+        self.0.lock().expect("OWNER_INBOX")
+    }
+}
+
+fn owner_inbox(kernel: &Kernel) -> Arc<OwnerInboxes> {
+    kernel.extension::<OwnerInboxes>("exec.owner_inbox")
 }
 
 /// Register an owner inbox row with no drain task, so a test can pull the queued
 /// items itself and run them through [`drain_verdict`].
-#[cfg(test)]
-pub fn register_owner_inbox_for_test(owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
-    owner_inbox().lock().expect("OWNER_INBOX").insert(
+#[cfg(any(test, feature = "test-support"))]
+pub fn register_owner_inbox_for_test(kernel: &Kernel, owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
+    owner_inbox(kernel).lock().insert(
         owner.clone(),
         OwnerInbox {
             job_id,
@@ -373,7 +381,7 @@ pub async fn serve(
                 // Supersede any predecessor OUTSIDE the lock — `unwatch` is async and no
                 // std guard may cross an await. Removing it inside the section is what
                 // makes the gap safe: it can receive no more mail in the interim.
-                let prev = owner_inbox().lock().expect("OWNER_INBOX").remove(&owner);
+                let prev = owner_inbox(&kernel).lock().remove(&owner);
                 if let Some(prev) = prev {
                     kernel.unwatch(&owner, &prev.proxy).await;
                     kernel.remove_inbox(&prev.proxy);
@@ -412,7 +420,7 @@ pub async fn serve(
                 // The REAL handle lives in OWNER_INBOX, because a supersede has to be
                 // able to abort a predecessor owned by a DIFFERENT relay task. The
                 // local marker keeps only the proxy id.
-                owner_inbox().lock().expect("OWNER_INBOX").insert(
+                owner_inbox(&kernel).lock().insert(
                     owner.clone(),
                     OwnerInbox {
                         job_id,
@@ -445,7 +453,7 @@ pub async fn serve(
     }
     // The program is over: the verbs it declared go with it (unless another job of
     // the agent still runs its own).
-    if !crate::jobs::has_other_running_job(&owner, job_id) {
+    if !crate::jobs::has_other_running_job(&kernel, &owner, job_id) {
         crate::mail::forget(&owner);
     }
 }
@@ -464,7 +472,8 @@ pub struct Extra {
 /// tearing down after being superseded must not unhook its replacement.
 pub async fn release_owner_inbox(kernel: &Arc<Kernel>, owner: &AgentId, job_id: TaskId) {
     let mine = {
-        let mut g = owner_inbox().lock().expect("OWNER_INBOX");
+        let table = owner_inbox(kernel);
+        let mut g = table.lock();
         match g.get(owner) {
             Some(c) if c.job_id == job_id => g.remove(owner),
             _ => None,

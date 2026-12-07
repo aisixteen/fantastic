@@ -84,8 +84,9 @@ async fn start_call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
 }
 
 /// SIGKILL every job an agent owns, so a shell a test started never outlives it.
-fn teardown(id: &str) {
-    let mut g = jobs::jobs();
+fn teardown(kernel: &Kernel, id: &str) {
+    let table = jobs::jobs(&kernel);
+    let mut g = table.lock();
     for j in g.values_mut().filter(|j| j.owner.as_str() == id) {
         jobs::teardown(j);
     }
@@ -152,7 +153,7 @@ async fn a_pty_start_without_command_runs_the_childs_shell() {
     )
     .await;
     events_until(&mut rx, |t| t.contains("GOT hi")).await;
-    teardown("sh_run");
+    teardown(&k, "sh_run");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -198,7 +199,7 @@ async fn the_shell_comes_from_the_childs_env_not_the_kernels() {
     )
     .await["jobs"][0];
     assert_eq!(snap["command"], json!(kernel_shell), "{snap}");
-    teardown("sh_env");
+    teardown(&k, "sh_env");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -279,7 +280,7 @@ async fn shell_true_permits_only_the_bare_shell_line() {
     let r = start_call(&k, "sh_bare", json!({"type": "start", "command": sh, "pty": pty()}))
     .await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_bare");
+    teardown(&k, "sh_bare");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -333,7 +334,7 @@ async fn shell_login_permits_exactly_the_login_line() {
     let r = start_call(&k, "sh_login", json!({"type": "start", "args": login, "pty": pty()}))
     .await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_login");
+    teardown(&k, "sh_login");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -366,7 +367,7 @@ async fn without_shell_the_resolved_line_still_needs_allowed() {
     assert!(u.get("error").is_none(), "{u}");
     let r = start_call(&k, "sh_allow", json!({"type": "start", "pty": pty()})).await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_allow");
+    teardown(&k, "sh_allow");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -392,7 +393,7 @@ async fn shell_does_not_disable_the_allowlist() {
     .await;
     // the allowlisted line ran (it may have ended already)
     assert!(r["job_id"].is_i64() && r.get("reason").is_none(), "{r}");
-    teardown("sh_list");
+    teardown(&k, "sh_list");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -464,6 +465,6 @@ async fn a_relative_cwd_runs_in_the_work_folder() {
     let ran_there = r["lines"]
         .as_array()
         .is_some_and(|l| l.iter().any(|row| row["line"].as_str() == Some(&want)));
-    teardown("rel");
+    teardown(&kernel, "rel");
     assert!(ran_there, "{r}");
 }

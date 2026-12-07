@@ -27,7 +27,7 @@
 //! `error` until `unmonitor` clears it.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use fancy_regex::Regex;
@@ -85,16 +85,24 @@ struct Cfg {
     call: Option<i64>,
 }
 
-/// Keyed by (owner, monitor id): a monitor id is a task id, unique only within one
-/// kernel, and the owner keeps two kernels in one process apart (as the job table's
-/// key does).
+/// Keyed by (owner, monitor id): a monitor id is a task id of its kernel.
 type Key = (String, i64);
 
-fn monitors() -> MutexGuard<'static, BTreeMap<Key, Mon>> {
-    static M: OnceLock<Mutex<BTreeMap<Key, Mon>>> = OnceLock::new();
-    M.get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The monitors of one kernel.
+#[derive(Default)]
+pub struct Monitors(Mutex<BTreeMap<Key, Mon>>);
+
+impl Monitors {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<Key, Mon>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The monitors kept on `kernel`.
+fn monitors(kernel: &Kernel) -> Arc<Monitors> {
+    kernel.extension::<Monitors>("exec.monitors")
 }
 
 fn matches(m: &Mon, line: &str) -> bool {
@@ -104,8 +112,9 @@ fn matches(m: &Mon, line: &str) -> bool {
 }
 
 /// One output line of the job: queued for every monitor whose `match` it meets.
-pub fn feed_line(owner: &AgentId, job_id: TaskId, line: &str) {
-    for m in monitors().values() {
+pub fn feed_line(kernel: &Kernel, owner: &AgentId, job_id: TaskId, line: &str) {
+    let table = monitors(kernel);
+    for m in table.lock().values() {
         if &m.owner == owner && m.job_id == job_id && m.error.is_none() && matches(m, line) {
             let _ = m.tx.send(Msg::Line(line.to_string()));
         }
@@ -113,8 +122,9 @@ pub fn feed_line(owner: &AgentId, job_id: TaskId, line: &str) {
 }
 
 /// A PTY chunk: split into lines (a partial line waits for its end).
-pub fn feed_text(owner: &AgentId, job_id: TaskId, text: &str) {
-    for m in monitors().values_mut() {
+pub fn feed_text(kernel: &Kernel, owner: &AgentId, job_id: TaskId, text: &str) {
+    let table = monitors(kernel);
+    for m in table.lock().values_mut() {
         if &m.owner != owner || m.job_id != job_id || m.error.is_some() {
             continue;
         }
@@ -132,11 +142,12 @@ pub fn feed_text(owner: &AgentId, job_id: TaskId, text: &str) {
 
 /// The job is gone: marked so (`monitor` refuses it from here on), then each of its
 /// monitors delivers what waits, then ends.
-pub fn job_ended(owner: &AgentId, job_id: TaskId) {
-    if let Some(j) = crate::jobs::jobs().get_mut(&(owner.clone(), job_id)) {
+pub fn job_ended(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
+    if let Some(j) = crate::jobs::jobs(kernel).lock().get_mut(&(owner.clone(), job_id)) {
         j.monitors_closed = true;
     }
-    for m in monitors().values_mut() {
+    let table = monitors(kernel);
+    for m in table.lock().values_mut() {
         if &m.owner != owner || m.job_id != job_id || m.error.is_some() {
             continue;
         }
@@ -149,11 +160,11 @@ pub fn job_ended(owner: &AgentId, job_id: TaskId) {
     }
 }
 
-struct RemoveOnDrop(Key);
+struct RemoveOnDrop(Key, Arc<Monitors>);
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
-        let mut g = monitors();
+        let mut g = self.1.lock();
         // a DEAD monitor stays listed (its `error` says why) until `unmonitor`
         if g.get(&self.0).is_some_and(|m| m.error.is_none()) {
             g.remove(&self.0);
@@ -184,8 +195,8 @@ fn header(cfg: &Cfg, id: i64, ended: bool) -> String {
     format!("[{}]", parts.join(" · "))
 }
 
-fn set_pending(key: &Key, n: usize) {
-    if let Some(m) = monitors().get_mut(key) {
+fn set_pending(kernel: &Kernel, key: &Key, n: usize) {
+    if let Some(m) = monitors(kernel).lock().get_mut(key) {
         m.pending = n;
     }
 }
@@ -201,7 +212,7 @@ async fn run(
     let Ok(id) = id_rx.await else { return };
     let id = id.get();
     let key: Key = (cfg.owner.0.clone(), id);
-    let _gone = RemoveOnDrop(key.clone());
+    let _gone = RemoveOnDrop(key.clone(), monitors(&kernel));
     let mut last: Option<Instant> = None;
     let mut pending: Vec<String> = Vec::new();
     let mut ended = false;
@@ -241,13 +252,13 @@ async fn run(
                     }
                 }
             }
-            set_pending(&key, pending.len());
+            set_pending(&kernel, &key, pending.len());
         }
         // the job's end is ALWAYS delivered, even with nothing left waiting
         if ended || (!pending.is_empty() && window_open(last)) {
             deliver(&cfg, &key, std::mem::take(&mut pending), ended, &kernel);
             last = Some(Instant::now());
-            set_pending(&key, 0);
+            set_pending(&kernel, &key, 0);
         }
         if ended {
             return;
@@ -262,7 +273,7 @@ fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<K
     if dropped > 0 {
         body.push_str(&format!("\n(+{dropped} earlier lines dropped)"));
     }
-    match monitors().get_mut(key) {
+    match monitors(kernel).lock().get_mut(key) {
         // dead: the target refused an earlier delivery
         Some(m) if m.error.is_some() => return,
         Some(m) => m.delivered += 1,
@@ -313,7 +324,8 @@ impl Judge {
             return;
         }
         let why = {
-            let mut g = monitors();
+            let table = monitors(&self.kernel);
+            let mut g = table.lock();
             let Some(m) = g.get_mut(&self.key).filter(|m| m.error.is_none()) else {
                 return;
             };
@@ -402,7 +414,8 @@ pub async fn monitor_reply(
 ) -> Value {
     let jid = JobRef::of(a.job_id);
     {
-        let g = crate::jobs::jobs();
+        let jobs = crate::jobs::jobs(kernel);
+        let g = jobs.lock();
         match jid.find(&g, owner) {
             None => return crate::no_such_job(&jid),
             Some(j) if !crate::jobs::alive(j) => {
@@ -449,9 +462,11 @@ pub async fn monitor_reply(
     // Checked again and filed under the ONE monitors lock `job_ended` fans out under:
     // a job whose end went out between the check above and here (its pump runs on
     // another worker) is refused, never handed a monitor that would never end.
-    let mut table = monitors();
+    let monitor_table = monitors(kernel);
+    let mut table = monitor_table.lock();
     {
-        let g = crate::jobs::jobs();
+        let jobs = crate::jobs::jobs(kernel);
+        let g = jobs.lock();
         match g.get(&(owner.clone(), job_id)) {
             Some(j) if crate::jobs::alive(j) && !j.monitors_closed => {}
             _ => return bad("monitor", "job_id", "a RUNNING job — this one has exited"),
@@ -490,8 +505,10 @@ pub async fn monitor_reply(
 }
 
 /// `monitors` — this agent's monitors, a dead one with its `error`.
-pub fn monitors_reply(owner: &AgentId) -> Value {
-    let list: Vec<Value> = monitors()
+pub fn monitors_reply(kernel: &Kernel, owner: &AgentId) -> Value {
+    let table = monitors(kernel);
+    let list: Vec<Value> = table
+        .lock()
         .iter()
         .filter(|(_, m)| &m.owner == owner)
         .map(|((_, id), m)| {
@@ -520,10 +537,10 @@ pub async fn unmonitor_reply(
     kernel: &Arc<Kernel>,
 ) -> Value {
     let key = (owner.0.clone(), mid);
-    let dead = monitors().get(&key).map(|m| m.error.is_some());
+    let dead = monitors(kernel).lock().get(&key).map(|m| m.error.is_some());
     if dead == Some(true) {
         // its task is over, only the record is left
-        monitors().remove(&key);
+        monitors(kernel).lock().remove(&key);
         return json!({"unmonitored": true, "monitor_id": mid});
     }
     if dead.is_none() {

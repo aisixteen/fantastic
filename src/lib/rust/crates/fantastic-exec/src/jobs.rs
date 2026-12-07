@@ -103,16 +103,17 @@ pub struct RunEnd {
 }
 
 /// `run`'s reply: the job's last `tail` lines, its status and its exit code.
-pub fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
+pub fn run_reply_of(kernel: &Kernel, owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
     let jid = crate::JobRef::of(job_id.get());
     let (status, exit_code) = {
-        let g = jobs();
+        let table = jobs(kernel);
+        let g = table.lock();
         match jid.find(&g, owner) {
             Some(j) => (j.status.clone(), j.exit_code),
             None => ("ended".to_string(), None),
         }
     };
-    let mut reply = crate::tail::tail_reply(owner, &jid, tail, crate::Stream::Both);
+    let mut reply = crate::tail::tail_reply(kernel, owner, &jid, tail, crate::Stream::Both);
     fantastic_kernel::refusal::with(&mut reply, "status", json!(status));
     fantastic_kernel::refusal::with(&mut reply, "exit_code", json!(exit_code));
     reply
@@ -120,14 +121,15 @@ pub fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
 
 /// THE JOB ENDED: a `run` waiting for it settles now with its output, as a message
 /// to its caller (the kernel delivers it). No lock is held while it settles.
-pub fn settle_run(owner: &AgentId, job_id: TaskId) {
+pub fn settle_run(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
     // a `start`'s caller is told too
-    mail_exit(owner, job_id);
-    let waiting = jobs()
+    mail_exit(kernel, owner, job_id);
+    let waiting = jobs(kernel)
+        .lock()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.run_end.take());
     let Some(end) = waiting else { return };
-    let reply = run_reply_of(owner, job_id, end.tail);
+    let reply = run_reply_of(kernel, owner, job_id, end.tail);
     let out = fantastic_kernel::Outcome::new(
         Some(end.pid),
         fantastic_kernel::Status::Completed,
@@ -140,8 +142,9 @@ pub fn settle_run(owner: &AgentId, job_id: TaskId) {
 /// that caller's own call, whose text is `res/exit_message.txt` over what a `run` settles
 /// with (`{job_id, status, exit_code, lines}`, the last `tail` lines). A caller with no
 /// `send` verb gets none (the refusal is logged); an operator has no inbox and gets none.
-pub fn mail_exit(owner: &AgentId, job_id: TaskId) {
-    let waiting = jobs()
+pub fn mail_exit(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
+    let waiting = jobs(kernel)
+        .lock()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.exit_mail.take());
     let Some(mail) = waiting else { return };
@@ -150,7 +153,7 @@ pub fn mail_exit(owner: &AgentId, job_id: TaskId) {
 
 /// Send the exit message of a job already ended.
 pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
-    let reply = run_reply_of(owner, job_id, mail.tail);
+    let reply = run_reply_of(&mail.kernel, owner, job_id, mail.tail);
     let text = EXIT_MESSAGE
         .replace("{job_id}", &job_id.get().to_string())
         .replace("{result}", &reply.to_string());
@@ -172,26 +175,29 @@ const EXIT_MESSAGE: &str = include_str!("res/exit_message.txt");
 
 /// A job's key: its OWNER and its id (the pump's kernel task id).
 ///
-/// Within one kernel the task id alone is unique — python keys `_jobs` by it — but
-/// this table is process-global, and a process that hosts several kernels (the
-/// test binary does, in parallel) has several counters minting the same small
-/// numbers. Every verb already looks a job up for ONE owner, so the owner is part
-/// of the key: a job of another agent — or of another kernel's agent — is simply
-/// not found, exactly as before.
+/// Within one kernel the task id alone is unique, and the table is kept on its
+/// kernel, so another kernel's jobs are never in it. Every verb already looks a job
+/// up for ONE owner, so the owner is part of the key: a job of another agent is
+/// simply not found.
 pub type JobKey = (AgentId, TaskId);
 
-static JOBS: OnceLock<Mutex<IndexMap<JobKey, Job>>> = OnceLock::new();
+/// The job table: insertion-ordered, so `status` with no `job_id` answers this
+/// agent's jobs in START order, and `clear` removes with `shift_remove` so the
+/// survivors keep it.
+#[derive(Default)]
+pub struct Jobs(Mutex<IndexMap<JobKey, Job>>);
 
-/// The job table. Module-global, shared across every exec_bridge agent in the
-/// process; every operation filters by `owner`.
-///
-/// INSERTION-ORDERED, because python's is a `dict`: `status` with no `job_id`
-/// answers this agent's jobs in START order, and `clear` removes with
-/// `shift_remove` so the survivors keep it.
-pub fn jobs() -> MutexGuard<'static, IndexMap<JobKey, Job>> {
-    JOBS.get_or_init(|| Mutex::new(IndexMap::new()))
-        .lock()
-        .expect("JOBS poisoned")
+impl Jobs {
+    /// Lock the table. Every operation filters by `owner`.
+    pub fn lock(&self) -> MutexGuard<'_, IndexMap<JobKey, Job>> {
+        self.0.lock().expect("JOBS poisoned")
+    }
+}
+
+/// The job table of `kernel`, shared by every exec agent on it. Hold the returned
+/// handle in a binding and `lock()` it: `let table = jobs(kernel); let g = table.lock();`.
+pub fn jobs(kernel: &Kernel) -> Arc<Jobs> {
+    kernel.extension::<Jobs>("exec.jobs")
 }
 
 /// THE definition of a live job: its OS process has not exited (py `_alive`).
@@ -206,13 +212,14 @@ pub fn alive(j: &Job) -> bool {
 }
 
 /// Any live process of this owner (py `_has_running_job`).
-pub fn has_running_job(owner: &AgentId) -> bool {
-    jobs().values().any(|j| &j.owner == owner && alive(j))
+pub fn has_running_job(kernel: &Kernel, owner: &AgentId) -> bool {
+    jobs(kernel).lock().values().any(|j| &j.owner == owner && alive(j))
 }
 
 /// Any live process of this owner beside job `except`.
-pub fn has_other_running_job(owner: &AgentId, except: TaskId) -> bool {
-    jobs()
+pub fn has_other_running_job(kernel: &Kernel, owner: &AgentId, except: TaskId) -> bool {
+    jobs(kernel)
+        .lock()
         .iter()
         .any(|((o, id), j)| o == owner && *id != except && alive(j))
 }
@@ -324,7 +331,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
         let line = text.trim_end_matches('\n').to_string();
-        crate::monitor::feed_line(&owner, job_id, &line);
+        crate::monitor::feed_line(&kernel, &owner, job_id, &line);
         let n = {
             let mut c = counter.lock().expect("line counter poisoned");
             c.n += 1;
@@ -333,7 +340,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         // Touch the table only to WRITE. Reading our own row here would race the
         // `start` that is still holding the lock while spawn_task begins running us.
         {
-            let mut g = jobs();
+            let table = jobs(&kernel);
+            let mut g = table.lock();
             if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
                 j.lines = n;
                 j.last_line = line.clone();
@@ -376,6 +384,7 @@ pub struct Ready {
     rx: Option<tokio::sync::oneshot::Receiver<TaskId>>,
     id: Arc<OnceLock<TaskId>>,
     owner: AgentId,
+    kernel: Arc<Kernel>,
     armed: bool,
 }
 
@@ -388,7 +397,7 @@ pub struct Filed {
 }
 
 /// The hand-off between `start` and the pump of `owner`'s next job.
-pub fn hand_off(owner: &AgentId) -> (Filed, Ready) {
+pub fn hand_off(kernel: &Arc<Kernel>, owner: &AgentId) -> (Filed, Ready) {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let id = Arc::new(OnceLock::new());
     (
@@ -400,6 +409,7 @@ pub fn hand_off(owner: &AgentId) -> (Filed, Ready) {
             rx: Some(rx),
             id,
             owner: owner.clone(),
+            kernel: Arc::clone(kernel),
             armed: true,
         },
     )
@@ -450,13 +460,14 @@ impl Drop for Ready {
         let Some(&job_id) = self.id.get() else {
             return; // no row was filed: nothing to finalise, no monitor to tell
         };
-        crate::monitor::job_ended(&self.owner, job_id);
+        crate::monitor::job_ended(&self.kernel, &self.owner, job_id);
         if !self.armed {
             return;
         }
         let key = (self.owner.clone(), job_id);
         {
-            let mut g = jobs();
+            let table = jobs(&self.kernel);
+            let mut g = table.lock();
             if let Some(j) = g.get_mut(&key) {
                 if j.exit_code.is_none() {
                     // `on_cancel` SIGKILLed the child before the abort; say so, and
@@ -467,7 +478,7 @@ impl Drop for Ready {
             }
         }
         // a `run` of the job is told it ended
-        settle_run(&key.0, key.1);
+        settle_run(&self.kernel, &key.0, key.1);
     }
 }
 
@@ -525,7 +536,8 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
     let code = child.wait().await.ok().and_then(exit_code);
     ready.disarm();
     let (lines, last_line) = {
-        let mut g = jobs();
+        let table = jobs(&kernel);
+        let mut g = table.lock();
         match g.get_mut(&(owner.clone(), job_id)) {
             None => (0, String::new()),
             Some(j) => {
@@ -541,7 +553,7 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
             }
         }
     };
-    settle_run(&owner, job_id);
+    settle_run(&kernel, &owner, job_id);
     let mut done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
                           "ok": code == Some(0), "lines": lines, "last_line": last_line});
     if let Some(f) = fault {
@@ -593,9 +605,10 @@ pub fn teardown(j: &mut Job) {
 /// TEST ONLY: what a job printed on `stream`, from its line ring — one line per
 /// entry, each with its newline (the ring keeps lines, not raw text).
 #[cfg(any(test, feature = "test-support"))]
-pub fn printed(owner: &AgentId, done: &Value, stream: &str) -> String {
+pub fn printed(kernel: &Kernel, owner: &AgentId, done: &Value, stream: &str) -> String {
     let jid = TaskId(done["job_id"].as_i64().expect("job_done names its job"));
-    jobs()
+    jobs(kernel)
+        .lock()
         .get(&(owner.clone(), jid))
         .map(|j| {
             j.line_ring

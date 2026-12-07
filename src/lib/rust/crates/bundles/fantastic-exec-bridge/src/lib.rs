@@ -351,16 +351,16 @@ impl Handler for ExecBridgeBundle {
                 let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
                 reply_at_exit(agent_id, started, a.tail, kernel)
             }
-            Call::Status(a) => status_reply(agent_id, &a),
-            Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref()),
-            Call::Write(a) => pty::write_reply(agent_id, a.job_id, a.data.as_deref(), a.bytes.as_deref(), body_at(body.as_ref(), "bytes")).await,
-            Call::Resize(a) => pty::resize_reply(agent_id, a.job_id, a.cols, a.rows),
-            Call::Ack(a) => pty::ack_reply(agent_id, a.job_id, a.chars),
-            Call::Output(a) => pty::output_reply(agent_id, a.job_id, a.max_bytes),
-            Call::Tail(a) => tail::tail_reply(agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
-            Call::Grep(a) => tail::grep_reply(agent_id, a.job_id, &a.pattern, a.lines, a.stream),
+            Call::Status(a) => status_reply(agent_id, &a, kernel),
+            Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Write(a) => pty::write_reply(kernel, agent_id, a.job_id, a.data.as_deref(), a.bytes.as_deref(), body_at(body.as_ref(), "bytes")).await,
+            Call::Resize(a) => pty::resize_reply(kernel, agent_id, a.job_id, a.cols, a.rows),
+            Call::Ack(a) => pty::ack_reply(kernel, agent_id, a.job_id, a.chars),
+            Call::Output(a) => pty::output_reply(kernel, agent_id, a.job_id, a.max_bytes),
+            Call::Tail(a) => tail::tail_reply(kernel, agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
+            Call::Grep(a) => tail::grep_reply(kernel, agent_id, a.job_id, &a.pattern, a.lines, a.stream),
             Call::Monitor(a) => monitor::monitor_reply(
                 agent_id,
                 &monitor::MonitorArgs {
@@ -373,24 +373,24 @@ impl Handler for ExecBridgeBundle {
                 },
                 kernel,
             ).await,
-            Call::Monitors(_) => monitor::monitors_reply(agent_id),
+            Call::Monitors(_) => monitor::monitors_reply(kernel, agent_id),
             Call::Unmonitor(a) => monitor::unmonitor_reply(agent_id, a.monitor_id, kernel).await,
             // `data` is the request body: on the text channel there is none to paste.
             Call::PasteImage(a) => match body_at(body.as_ref(), "data") {
-                Some(data) => pty::paste_image_reply(agent_id, a.job_id, a.mime, data).await,
-                None => pty::paste_image_text(agent_id, a.job_id),
+                Some(data) => pty::paste_image_reply(kernel, agent_id, a.job_id, a.mime, data).await,
+                None => pty::paste_image_text(kernel, agent_id, a.job_id),
             },
             // The reference wire client SOURCE — a model pastes it at the top of
             // its program instead of re-deriving the socket framing (int(fd),
             // buffering, not-seekable). Ungated like reflect.
             Call::Connector(_) => json!({"source": CONNECTOR_SRC}),
-            Call::DeclareVerbs(a) => mail::declare_reply(agent_id, &a),
+            Call::DeclareVerbs(a) => mail::declare_reply(kernel, agent_id, &a),
             // MAIL — a verb the running program declared, its arguments already
             // checked against the declared schema. The substrate's fanout has ALREADY
             // delivered it to the job's `_xbself_` proxy, so this only ACKs.
             // Re-emitting would double it.
             Call::Dynamic(c) => {
-                if jobs::has_running_job(agent_id) {
+                if jobs::has_running_job(kernel, agent_id) {
                     json!({"queued": true})
                 } else {
                     let mut r = refusal(
@@ -411,11 +411,12 @@ impl Handler for ExecBridgeBundle {
     async fn on_delete(
         &self,
         agent_id: &AgentId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         // Every job of this agent, so the dir can be rmtreed without leaking children.
         {
-            let mut g = jobs::jobs();
+            let table = jobs::jobs(kernel);
+            let mut g = table.lock();
             for j in g.values_mut().filter(|j| &j.owner == agent_id) {
                 jobs::teardown(j);
             }
@@ -448,9 +449,10 @@ impl Handler for ExecBridgeBundle {
         &self,
         agent_id: &AgentId,
         task_id: &TaskId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        let mut g = jobs::jobs();
+        let table = jobs::jobs(kernel);
+        let mut g = table.lock();
         // A job's id IS its pump's task id, so the key names the job to kill.
         if let Some(j) = g.get_mut(&(agent_id.clone(), *task_id)) {
             jobs::teardown(j);
@@ -478,7 +480,8 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     // py `rec.get("cwd")` — the record's, reported as written; null when unset.
     let cwd_val = meta.get("cwd").cloned().unwrap_or(Value::Null);
     // Liveness = the OS process has not exited — ONE definition (`jobs::alive`).
-    let running = jobs::jobs()
+    let running = jobs::jobs(kernel)
+        .lock()
         .values()
         .filter(|j| &j.owner == agent_id && jobs::alive(j))
         .count();
@@ -526,8 +529,9 @@ enum Signal {
 ///
 /// Both now address the JOB TABLE. There is exactly one registry: a private pid set
 /// alongside it would be a second truth, and `start`'s jobs would be invisible to it.
-fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal) -> u64 {
-    let mut g = jobs::jobs();
+fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &Kernel) -> u64 {
+    let table = jobs::jobs(kernel);
+    let mut g = table.lock();
     let mut n = 0u64;
     for ((_, id), j) in g.iter_mut() {
         if &j.owner != agent_id || want.is_some_and(|w| w.id != *id) {
@@ -556,23 +560,24 @@ fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal) -> u64 {
 /// the same reply as "it had already exited", so a typo would read as success —
 /// nor a bare `{error}` with no code: a caller branches on
 /// `reason == "not_found"` (what the corpus and the e2e scenarios pin).
-fn no_job(agent_id: &AgentId, want: Option<&JobRef>) -> Option<Value> {
+fn no_job(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Option<Value> {
     let jid = want?;
-    match jid.find(&jobs::jobs(), agent_id) {
+    let table = jobs::jobs(kernel);
+    match jid.find(&table.lock(), agent_id) {
         None => Some(no_such_job(jid)),
         Some(_) => None,
     }
 }
 
-fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    no_job(agent_id, want).unwrap_or_else(
-        || json!({"interrupted": signal_jobs(agent_id, want, Signal::Interrupt)}),
+fn interrupt_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    no_job(agent_id, want, kernel).unwrap_or_else(
+        || json!({"interrupted": signal_jobs(agent_id, want, Signal::Interrupt, kernel)}),
     )
 }
 
-fn stop_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    no_job(agent_id, want)
-        .unwrap_or_else(|| json!({"killed": signal_jobs(agent_id, want, Signal::Kill)}))
+fn stop_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    no_job(agent_id, want, kernel)
+        .unwrap_or_else(|| json!({"killed": signal_jobs(agent_id, want, Signal::Kill, kernel)}))
 }
 
 /// The agent's own folder (empty when it is gone).
@@ -803,7 +808,7 @@ async fn start_job(
     // running on another worker, so the pump learns its id through `ready` — sent
     // only after the row is filed below. The pump takes everything else BY VALUE:
     // it never reads its own row before it is told the row exists.
-    let (filed, ready) = jobs::hand_off(agent_id);
+    let (filed, ready) = jobs::hand_off(kernel, agent_id);
     let owner = agent_id.clone();
     let k = Arc::clone(kernel);
     let job_id = match &pty_state {
@@ -835,7 +840,7 @@ async fn start_job(
             mail::is_mail,
         ),
     );
-    jobs::jobs().insert(
+    jobs::jobs(kernel).lock().insert(
         (agent_id.clone(), job_id),
         jobs::Job {
             owner: agent_id.clone(),
@@ -880,9 +885,10 @@ async fn start_job(
 /// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A
 /// job's end is the settle of the `run` that started it, or the exit message a `start`'s
 /// caller gets.
-fn status_reply(agent_id: &AgentId, a: &verbs::Status) -> Value {
+fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value {
     let want = a.job_id.map(JobRef::of);
-    let g = jobs::jobs();
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     match want {
         Some(jid) => match jid.find(&g, agent_id) {
             Some(j) => json!({
@@ -918,7 +924,8 @@ fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kerne
     if let Some((asker, starter)) = asker.and_then(|a| a.id().cloned().map(|s| (a, s))) {
         let mail = jobs::ExitMail { asker, starter, tail: verbs::RUN_TAIL, kernel: Arc::clone(kernel) };
         let ended = {
-            let mut g = jobs::jobs();
+            let table = jobs::jobs(kernel);
+            let mut g = table.lock();
             match g.get_mut(&(agent_id.clone(), job_id)) {
                 Some(j) if jobs::alive(j) => {
                     j.exit_mail = Some(mail);
@@ -932,7 +939,8 @@ fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kerne
         }
     }
     // a job that ended before this ack says so: its status (`ended` if the table lost it), not `running`
-    let status = jobs::jobs()
+    let status = jobs::jobs(kernel)
+        .lock()
         .get(&(agent_id.clone(), job_id))
         .map_or_else(|| "ended".to_string(), |j| j.status.clone());
     json!({"job_id": job_id.get(), "status": status, "pty": is_pty})
@@ -958,7 +966,8 @@ fn reply_at_exit(
         Err(refused) => return refused,
     };
     let deferred = {
-        let mut g = jobs::jobs();
+        let table = jobs::jobs(kernel);
+        let mut g = table.lock();
         match g.get_mut(&(agent_id.clone(), job_id)) {
             // still running: its end settles this call
             Some(j) if jobs::alive(j) => match kernel.defer() {
@@ -978,7 +987,7 @@ fn reply_at_exit(
     if deferred {
         return Value::Null;
     }
-    jobs::run_reply_of(agent_id, job_id, tail)
+    jobs::run_reply_of(kernel, agent_id, job_id, tail)
 }
 
 /// `clear` — forget this agent's FINISHED rows: one named job, or every one.
@@ -988,8 +997,9 @@ fn reply_at_exit(
 /// `cancel`, `delete` and shutdown kill its process through — dropped, the process
 /// would outlive all four. `clear` is also the one caller that wants the label rather
 /// than process liveness — it is deciding what is finished enough to forget.
-fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>) -> Value {
-    let mut g = jobs::jobs();
+fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
+    let table = jobs::jobs(kernel);
+    let mut g = table.lock();
     if let Some(jid) = want {
         if let Some(j) = jid.find(&g, agent_id) {
             if j.status == "running" || j.status == "stopping" {

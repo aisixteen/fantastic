@@ -24,7 +24,7 @@ fn find_real_python() -> Option<PathBuf> {
         .ok()
 }
 
-/// Generate a unique-per-test agent id. The job table is process-global; sharing
+/// Generate a unique-per-test agent id. The declared-verb lists are process-wide; sharing
 /// one id across parallel tests would race.
 fn agent_id_for(tmp: &TempDir) -> String {
     format!(
@@ -452,7 +452,7 @@ async fn only_a_line_on_the_bridge_lets_an_agent_run_a_job() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    assert!(fantastic_exec::jobs::printed(&a, &done, "stdout").contains('x'), "{done}");
+    assert!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout").contains('x'), "{done}");
 }
 
 /// SIGINT reaches the job — the program catches it and exits cleanly.
@@ -491,7 +491,7 @@ for _ in range(300):
         .await
         .expect("no job_done after interrupt");
     assert!(
-        json!(fantastic_exec::jobs::printed(&pid, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &pid, &done, "stdout"))
             .as_str()
             .unwrap_or("")
             .contains("CAUGHT"),
@@ -725,7 +725,7 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
         .await
         .expect("job_done");
     // a console program on Windows ends its line with `\r\n`
-    let printed = fantastic_exec::jobs::printed(&b, &done, "stdout");
+    let printed = fantastic_exec::jobs::printed(&k2, &b, &done, "stdout");
     assert_eq!(
         json!(printed.replace("\r\n", "\n")),
         json!("found-by-child-path\n"),
@@ -782,11 +782,11 @@ async fn progress_streams_per_line_with_a_shared_counter() {
         .await
         .expect("no job_done");
     assert_eq!(done["ok"], true, "job failed: {done}");
-    assert!(json!(fantastic_exec::jobs::printed(&a, &done, "stdout"))
+    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
         .as_str()
         .unwrap()
         .contains("o1"));
-    assert!(json!(fantastic_exec::jobs::printed(&a, &done, "stderr"))
+    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr"))
         .as_str()
         .unwrap()
         .contains("e1"));
@@ -812,7 +812,7 @@ async fn the_program_can_send_to_another_agent_and_read_the_reply() {
         .await
         .expect("no job_done");
     assert!(
-        json!(fantastic_exec::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("GOT kernel_state"),
@@ -981,7 +981,7 @@ async fn the_program_is_gated_as_its_runner_not_as_the_operator() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = fantastic_exec::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(
         out.contains("SIB unknown_agent"),
@@ -1139,7 +1139,7 @@ async fn a_stream_chunk_crosses_the_wire_raw() {
         .await
         .expect("no job_done");
     assert!(
-        json!(fantastic_exec::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("WROTE 768 READ 768 True bytes"),
@@ -1201,7 +1201,7 @@ async fn a_text_sends_bytes_reply_comes_back_raw() {
         .await
         .expect("no job_done");
     assert!(
-        json!(fantastic_exec::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap()
             .contains("READ None bytes True"),
@@ -1492,7 +1492,7 @@ fn manual_owner_inbox(
 ) -> fantastic_kernel::inbox::InboxReceiver {
     let proxy = AgentId::from(format!("_xbself_{job}").as_str());
     let rx = kernel.ensure_inbox(&proxy);
-    fantastic_exec::relay::register_owner_inbox_for_test(owner, TaskId(job), &proxy);
+    fantastic_exec::relay::register_owner_inbox_for_test(kernel, owner, TaskId(job), &proxy);
     rx
 }
 
@@ -1674,7 +1674,7 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs()
+        let done = jobs::jobs(&kernel).lock()
             .get(&(a.clone(), job_id))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -1722,7 +1722,7 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
     // the dropped pump's guards write the row: wait on that (the deadline only
     // bounds a failure)
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while jobs::jobs()[&(a.clone(), job_id)].status == "stopping" {
+    while jobs::jobs(&kernel).lock()[&(a.clone(), job_id)].status == "stopping" {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the row never left `stopping`"
@@ -1730,7 +1730,8 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
         tokio::task::yield_now().await;
     }
     let (status, code, closed) = {
-        let g = jobs::jobs();
+        let table = jobs::jobs(&kernel);
+    let g = table.lock();
         let j = &g[&(a.clone(), job_id)];
         (j.status.clone(), j.exit_code, j.monitors_closed)
     };
@@ -2155,7 +2156,7 @@ async fn a_named_clear_refuses_a_running_job() {
         )
     );
     assert!(
-        jobs::jobs().contains_key(&(a.clone(), TaskId(jid))),
+        jobs::jobs(&kernel).lock().contains_key(&(a.clone(), TaskId(jid))),
         "the row stays"
     );
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -2165,7 +2166,7 @@ async fn a_named_clear_refuses_a_running_job() {
         .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs()
+        let done = jobs::jobs(&kernel).lock()
             .get(&(a.clone(), TaskId(jid)))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -2203,7 +2204,7 @@ async fn output_is_collected_raw_like_python() {
         .expect("no job_done");
     // the ring keeps LINES: `\r` stays, a last line without `\n` gets one
     assert_eq!(
-        json!(fantastic_exec::jobs::printed(&a, &done, "stdout")),
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout")),
         "a\r\nb\u{fffd}\n",
         "{done}"
     );
@@ -2224,14 +2225,14 @@ async fn an_overlong_line_is_read_whole() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = fantastic_exec::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(
         out.starts_with(&"x".repeat(200_000)),
         "stdout len {}",
         out.len()
     );
-    assert_eq!(json!(fantastic_exec::jobs::printed(&a, &done, "stderr")), "");
+    assert_eq!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr")), "");
     assert!(done.get("error").is_none(), "{done}");
 }
 
@@ -2366,7 +2367,7 @@ async fn caller_env_cannot_override_the_control_vars() {
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    let out = fantastic_exec::jobs::printed(&a, &done, "stdout");
+    let out = fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout");
     let out = out.as_str();
     assert!(out.contains(&format!("ID {a} ")), "{done}");
     assert!(
@@ -2864,7 +2865,7 @@ async fn a_run_past_its_deadline_times_out_and_its_job_dies() {
     assert!(t0.elapsed() < Duration::from_secs(5), "took {:?}", t0.elapsed());
     let mut live = true;
     for _ in 0..50 {
-        live = jobs::jobs().values().any(|j| j.owner == a && jobs::alive(j));
+        live = jobs::jobs(&kernel).lock().values().any(|j| j.owner == a && jobs::alive(j));
         if !live {
             break;
         }

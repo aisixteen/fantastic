@@ -285,7 +285,7 @@ async fn a_job_round_trips_a_literal_key_through_the_kernel() {
         .expect("no job_done");
     assert_eq!(done["exit_code"], 0, "{done}");
     assert!(
-        json!(fantastic_exec::jobs::printed(&a, &done, "stdout"))
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
             .as_str()
             .unwrap_or("")
             .contains("GOT ['a', 'a.b', 'type'] True {'y': 'kept'}"),

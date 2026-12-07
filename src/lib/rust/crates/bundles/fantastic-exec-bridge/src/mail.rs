@@ -8,7 +8,7 @@
 //! a verb nobody declared is refused by name with the list the agent answers.
 
 use fantastic_exec::{jobs, mail};
-use fantastic_kernel::{AgentId, Parse};
+use fantastic_kernel::{AgentId, Kernel, Parse};
 use serde_json::{json, Value};
 
 use crate::verbs;
@@ -19,8 +19,8 @@ const RESERVED: [&[fantastic_kernel::Verb]; 2] =
 
 /// `declare_verbs`: replace the program's declared verbs. Only a running program
 /// declares; a verb the agent already answers cannot be redeclared.
-pub(crate) fn declare_reply(owner: &AgentId, a: &verbs::DeclareVerbs) -> Value {
-    if !jobs::has_running_job(owner) {
+pub(crate) fn declare_reply(kernel: &Kernel, owner: &AgentId, a: &verbs::DeclareVerbs) -> Value {
+    if !jobs::has_running_job(kernel, owner) {
         return fantastic_kernel::refusal::refusal(
             fantastic_kernel::refusal::NOT_FOUND,
             "exec_bridge: declare_verbs needs a running job — the verbs are its program's",

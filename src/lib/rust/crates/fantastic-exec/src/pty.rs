@@ -159,7 +159,7 @@ pub async fn pump(
                 g.paused = true;
             }
         }
-        crate::monitor::feed_text(&owner, job_id, &text);
+        crate::monitor::feed_text(&kernel, &owner, job_id, &text);
         kernel
             .emit(
                 &owner,
@@ -170,7 +170,8 @@ pub async fn pump(
     let code = child.wait().await.ok().and_then(jobs::exit_code);
     ready.disarm();
     {
-        let mut g = jobs::jobs();
+        let table = jobs::jobs(&kernel);
+        let mut g = table.lock();
         if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
             j.exit_code = code;
             j.status = if j.status == "stopping" {
@@ -185,7 +186,7 @@ pub async fn pump(
     if let Some(dir) = pty.lock().paste_dir.take() {
         let _ = fantastic_file::fs::remove(&dir, "", true);
     }
-    jobs::settle_run(&owner, job_id);
+    jobs::settle_run(&kernel, &owner, job_id);
     kernel
         .emit(
             &owner,
@@ -219,8 +220,9 @@ async fn write_all(pty: &Pty, data: &[u8]) -> std::io::Result<usize> {
 
 /// `(pty, None)` for a live PTY job this agent owns, or the refusal (python
 /// `_pty_job`).
-fn pty_job(verb: &str, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value> {
-    let g = jobs::jobs();
+fn pty_job(verb: &str, kernel: &Kernel, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value> {
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     let Some(job) = jid.find(&g, owner) else {
         return Err(crate::no_such_job(jid));
     };
@@ -243,13 +245,14 @@ fn pty_job(verb: &str, owner: &AgentId, jid: &JobRef) -> Result<Arc<Pty>, Value>
 /// scalar like `data` is read as text); `raw` is the binary body when `bytes` rode the binary
 /// channel.
 pub async fn write_reply(
+    kernel: &Kernel,
     owner: &AgentId,
     job_id: i64,
     data: Option<&str>,
     bytes: Option<&str>,
     raw: Option<&[u8]>,
 ) -> Value {
-    let pty = match pty_job("write", owner, &JobRef::of(job_id)) {
+    let pty = match pty_job("write", kernel, owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -274,8 +277,8 @@ pub async fn write_reply(
 }
 
 /// `resize {job_id, cols, rows}`.
-pub fn resize_reply(owner: &AgentId, job_id: i64, cols: u16, rows: u16) -> Value {
-    let pty = match pty_job("resize", owner, &JobRef::of(job_id)) {
+pub fn resize_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, cols: u16, rows: u16) -> Value {
+    let pty = match pty_job("resize", kernel, owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -291,8 +294,8 @@ pub fn resize_reply(owner: &AgentId, job_id: i64, cols: u16, rows: u16) -> Value
 }
 
 /// `ack {job_id, chars}` — flow control.
-pub fn ack_reply(owner: &AgentId, job_id: i64, chars: u64) -> Value {
-    let pty = match pty_job("ack", owner, &JobRef::of(job_id)) {
+pub fn ack_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, chars: u64) -> Value {
+    let pty = match pty_job("ack", kernel, owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };
@@ -314,9 +317,10 @@ pub fn ack_reply(owner: &AgentId, job_id: i64, chars: u64) -> Value {
 }
 
 /// `output {job_id, max_bytes?}` — the ring, for a client re-attaching.
-pub fn output_reply(owner: &AgentId, job_id: i64, max_bytes: Option<u64>) -> Value {
+pub fn output_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, max_bytes: Option<u64>) -> Value {
     let jid = JobRef::of(job_id);
-    let g = jobs::jobs();
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(&jid);
     };
@@ -364,16 +368,16 @@ pub fn output_reply(owner: &AgentId, job_id: i64, max_bytes: Option<u64>) -> Val
 
 /// `paste_image` on the TEXT channel: there are no bytes to paste — the job is
 /// checked first, as python's handler does, then `data` refuses.
-pub fn paste_image_text(owner: &AgentId, job_id: i64) -> Value {
-    match pty_job("paste_image", owner, &JobRef::of(job_id)) {
+pub fn paste_image_text(kernel: &Kernel, owner: &AgentId, job_id: i64) -> Value {
+    match pty_job("paste_image", kernel, owner, &JobRef::of(job_id)) {
         Ok(_) => bad("paste_image", "data", "raw bytes"),
         Err(e) => e,
     }
 }
 
 /// `paste_image {job_id, data:bytes, mime}` — the BINARY channel: `data` IS the blob.
-pub async fn paste_image_reply(owner: &AgentId, job_id: i64, mime: Mime, data: &[u8]) -> Value {
-    let pty = match pty_job("paste_image", owner, &JobRef::of(job_id)) {
+pub async fn paste_image_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, mime: Mime, data: &[u8]) -> Value {
+    let pty = match pty_job("paste_image", kernel, owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,
     };

@@ -325,7 +325,7 @@ async fn the_kernel_env_reaches_a_child_only_by_name() {
         .await;
         let done = next_of(&mut rx, "job_done").await;
         // a console program on Windows ends its line with `\r\n`
-        let printed = fantastic_exec::jobs::printed(&AgentId::from(id), &done, "stdout");
+        let printed = fantastic_exec::jobs::printed(&k, &AgentId::from(id), &done, "stdout");
         assert_eq!(
             json!(printed.replace("\r\n", "\n")),
             json!(format!("{want}\n")),
@@ -415,7 +415,7 @@ async fn every_teardown_kills_the_whole_session() {
                    "pty": {"cols": 80, "rows": 24}}))
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = fantastic_exec::jobs::jobs()
+        let leader = fantastic_exec::jobs::jobs(&k).lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -468,7 +468,7 @@ async fn stop_and_delete_kill_everything_a_job_launched() {
         let r = start_call(&k, aid, json!({"type": "start", "command": command, "args": args}))
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = fantastic_exec::jobs::jobs()
+        let leader = fantastic_exec::jobs::jobs(&k).lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -682,7 +682,7 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
                "pty": {"cols": 80, "rows": 24}}))
     .await;
     let jid = r["job_id"].as_i64().unwrap();
-    let pty = fantastic_exec::jobs::jobs()
+    let pty = fantastic_exec::jobs::jobs(&k).lock()
         .get(&(AgentId::from(id), fantastic_kernel::TaskId(jid)))
         .and_then(|j| j.pty.clone())
         .expect("pty job row");
