@@ -1093,20 +1093,22 @@ async fn an_ancestors_forced_value_beats_the_callers_free_one() {
 async fn a_field_no_line_names_is_refused_at_create_and_update() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk_v9_kernel(&tmp);
+    // a line outside the maker's own tree (in it, position names every field)
+    op_create(&k, "kernel", "pen", "counting.tools", json!({})).await;
     op_create(&k, "kernel", "maker", "counting.tools", json!({
-        "maker": create_line(json!(["*"]), json!({"counting.tools": {"description": "*"}})),
+        "pen": create_line(json!(["*"]), json!({"counting.tools": {"description": "*"}})),
     }))
     .await;
-    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "maker",
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "pen",
         "handler_module": "counting.tools", "id": "c1", "display_name": "x"})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "display_name", "{r}");
     assert!(!k.exists("c1"));
-    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "maker",
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "pen",
         "handler_module": "counting.tools", "id": "c1", "description": "ok"})).await;
     assert_eq!(r["id"], "c1", "{r}");
     // the same at an update: the freed field changes; the unnamed one is named
-    // back to the creator, which sees its child
+    // back to the maker, which sees the agent through its line
     let r = send_as(&k, "maker", "kernel",
         json!({"type": "update_agent", "id": "c1", "description": "again"})).await;
     assert_eq!(r["updated"], true, "{r}");
@@ -1121,16 +1123,41 @@ async fn a_field_no_line_names_is_refused_at_create_and_update() {
 async fn a_bundle_default_setting_an_unnamed_field_refuses_the_create() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "pen", "counting.tools", json!({})).await;
     op_create(&k, "kernel", "maker", "counting.tools", json!({
-        "maker": create_line(json!(["*"]), json!({"chatlike": {"model": "*"}})),
+        "pen": create_line(json!(["*"]), json!({"chatlike": {"model": "*"}})),
     }))
     .await;
     // `chatlike` sets `temperature`, which no line names
-    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "maker",
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "pen",
         "handler_module": "chatlike", "id": "c1"})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "temperature", "{r}");
     assert!(!k.exists("c1"));
+}
+
+/// Own tree covers create, its fields included: an agent with no line creates under
+/// itself and its children with any field and its bundle's defaults; outside its tree
+/// the same create is refused.
+#[tokio::test]
+async fn an_own_tree_create_names_every_field_by_position() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "maker", "counting.tools", json!(null)).await;
+    op_create(&k, "maker", "kid", "counting.tools", json!(null)).await;
+    op_create(&k, "kernel", "pen", "counting.tools", json!(null)).await;
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "maker",
+        "handler_module": "chatlike", "id": "c1", "display_name": "x", "description": "d"})).await;
+    assert_eq!(r["id"], "c1", "{r}");
+    let m = meta_of(&k, "c1");
+    assert_eq!((m["display_name"].clone(), m["temperature"].clone()), (json!("x"), json!(0.5)), "{m:?}");
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "kid",
+        "handler_module": "counting.tools", "id": "c2", "display_name": "y"})).await;
+    assert_eq!(r["id"], "c2", "{r}");
+    let r = send_as(&k, "maker", "kernel", json!({"type": "create_agent", "parent_id": "pen",
+        "handler_module": "counting.tools", "id": "c3", "display_name": "z"})).await;
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(!k.exists("c3"));
 }
 
 #[tokio::test]

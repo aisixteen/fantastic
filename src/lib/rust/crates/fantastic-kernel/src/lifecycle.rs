@@ -242,7 +242,8 @@ fn mint_for(kernel: &Kernel, caller: &AgentId, parent: &AgentId, bundle: &str) -
 
 /// Rule 8 at a create by `caller`: every key of `meta` (bundle defaults included)
 /// must be named by a matching line of the caller AND of every capping ancestor
-/// (each ancestor whose tree does not hold `parent`), or be `can`. The values
+/// (each ancestor whose tree does not hold `parent`), or be `can`. A caller whose
+/// own tree holds `parent` names every field by position (no line to write). The values
 /// those lines force are written over `meta`; two forced values that differ
 /// refuse. Answers the forced values (a forced `can` was checked when its create
 /// line was written, so the create does not check it again), or the refusal.
@@ -307,15 +308,18 @@ fn apply_create_lines(
     for (k, v) in &forced {
         meta.insert(k.clone(), v.clone());
     }
-    // no field, no set: every key named by the caller's lines and the cap's
+    // no field, no set: every key named by the caller's lines and the cap's; the
+    // caller (holders[0]) in its own tree by position
+    let own = kernel.in_tree(parent, caller);
     for k in meta.keys() {
         if k == "can" {
             continue;
         }
-        let named = per.iter().all(|lines| {
-            lines
-                .iter()
-                .any(|(_, what)| field_rule(what, bundle, k) != FieldRule::Unnamed)
+        let named = per.iter().enumerate().all(|(i, lines)| {
+            (i == 0 && own)
+                || lines
+                    .iter()
+                    .any(|(_, what)| field_rule(what, bundle, k) != FieldRule::Unnamed)
         });
         if !named {
             return Err(bad_field(
