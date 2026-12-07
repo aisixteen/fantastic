@@ -208,12 +208,6 @@ pub async fn canvas_state(port: u16, canvas: &str) -> crate::Result<Value> {
     web_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
 }
 
-/// ONE call as the coding CLI's leg (`mcp`, `fantastic send`'s channel) on the project's
-/// running kernel: the settled result, or `{error}`. It holds only the leg's own lines.
-pub async fn leg_call(cwd: &Path, target: &str, payload: Value) -> Value {
-    crate::mcp::session::result_of(&cwd.join(".fantastic"), target, payload, 30.0).await
-}
-
 // ── disk ──────────────────────────────────────────────────────────────────────
 /// A YAML file as a JSON value (`{}` for an empty file).
 ///

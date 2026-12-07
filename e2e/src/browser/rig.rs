@@ -54,8 +54,6 @@ pub const FOLDER: &str = "agents/user/agents/canvas_root";
 pub const GARAGE: &str = "canvas_garage";
 /// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
 pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
-/// How long a call of the coding CLI's leg waits for its settle.
-pub const LEG_SECS: f64 = 60.0;
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
 pub const DEFAULT_SIZE: (u32, u32) = (1500, 950);
 /// The narrowest page that takes over the Chrome `init()` left up.
@@ -626,15 +624,9 @@ impl Rig {
         Ok(())
     }
 
-    // ── the coding CLI's leg, and the page ────────────────────────────────
-    /// ONE call as the coding CLI's leg (`mcp`, the `send` tool on the kernel's MCP
-    /// channel): the settled result, or `{error}`. The leg holds only its own lines (file
-    /// bridges and MCP servers it makes under the canvas): a test's agents are seeded as
-    /// records ([`Rig::seed`], [`Rig::place`]) and driven through the page
-    /// ([`Rig::cell_call`], [`Rig::page_call`]), as the person drives them.
-    pub async fn leg_call(&self, target: &str, payload: Value) -> Value {
-        crate::mcp::session::result_of(&self.state(), target, payload, LEG_SECS).await
-    }
+    // ── the page ───────────────────────────────────────────────────────────
+    // a test's agents are seeded as records ([`Rig::seed`], [`Rig::place`]) and driven
+    // through the page ([`Rig::cell_call`], [`Rig::page_call`]), as the person drives them
 
     /// A cell's own page route on the main canvas: the `web_call` its renderer makes
     /// ([`Rig::web_call`] on [`CANVAS`]), its answer (a refusal is data).

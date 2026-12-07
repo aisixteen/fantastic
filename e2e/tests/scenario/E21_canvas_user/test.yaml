@@ -2,7 +2,7 @@
 # expected frame — is `scenario.yaml` beside this file; the Rust runner plays it.
 id: canvas_user
 group: scenario
-title: "the canvas's one user — a tab places a cell (a child of the canvas), and `user around` finds it"
+title: "the canvas's one user — a tab places a cell (a child of the canvas)"
 runner: probe.rs
 runtimes: [canvas_user]
 costs: free

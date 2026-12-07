@@ -498,6 +498,28 @@ async fn an_agent_draws_the_renderer_its_record_names() {
     delete(&kernel, "rs_dr1").await;
 }
 
+/// A live agent's `update_agent {renderer}` (a coding agent's new renderer): the record
+/// holds the new name and the bundle reads the new file, so the canvas's `redraw` (and a
+/// reload) draws it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_updated_renderer_is_the_one_drawn() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_dr2", WEB);
+    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) { /* v1 */ }\n").unwrap();
+    std::fs::write(folder.join("renderer_v2.js"), "export function mount(ctx) { /* v2 */ }\n").unwrap();
+    let mut f = fields(&folder, echo_only());
+    f["renderer"] = json!("renderer.js");
+    create(&kernel, "rs_dr2", f).await;
+    let up = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_dr2", "renderer": "renderer_v2.js"})).await;
+    assert_eq!(up["updated"], true, "{up}");
+    let record = kernel.resolve_target("rs_dr2").unwrap().record().meta;
+    assert_eq!(record["renderer"], "renderer_v2.js", "{record:?}");
+    let source = kernel.bundles.get(HANDLER_MODULE).unwrap().renderer(&record);
+    assert_eq!(source.as_deref(), Some("export function mount(ctx) { /* v2 */ }\n"));
+    delete(&kernel, "rs_dr2").await;
+}
+
 #[test]
 fn renderer_refuses_a_path_outside_the_folder() {
     let tmp = TempDir::new().unwrap();

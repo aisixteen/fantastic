@@ -60,7 +60,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("2 it is placed", placed.get("w").is_some());
         info.insert("placed".into(), placed);
         r.set("3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
-        // check 4 (a changed view redraws the cell) is parked: `update_agent {renderer}` has no page route
+        // a changed view redrawing the cell is a unit check: the canvas's `changed_renderer_emits_redraw`
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("5 no page errors", errors.is_empty());
         info.insert("page_errors".into(), json!(errors));
