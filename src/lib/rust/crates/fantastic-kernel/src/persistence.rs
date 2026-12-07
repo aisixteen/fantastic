@@ -16,9 +16,9 @@
 //! disk untouched. Boot a build whose `register_default_bundles()`
 //! covers that handler_module and the agent rehydrates on next boot.
 //!
-//! The log line shape is part of the wire contract (Python tests +
+//! The log line shape is part of the wire contract (tests +
 //! Rust selftest grep for it verbatim) so the word "installed" is
-//! kept here from the Python lineage — for the Rust runtime it means
+//! kept here — it means
 //! "linked into the binary at compile time", not any runtime install
 //! mechanism:
 //!
@@ -63,9 +63,9 @@ pub fn record_map(rec: &AgentRecord) -> Value {
 /// ([`Kernel::bookkeeping`]): no gate, no call row, the handler run as the
 /// provider with no origin.
 ///
-/// THE SHAPE IS PYTHON'S. A read sends no bytes — its row is the plain payload
+/// THE SHAPE IS FIXED. A read sends no bytes — its row is the plain payload
 /// and a watcher gets a text frame; only its REPLY carries a raw chunk. A write
-/// names the `bytes` slot where python's payload dict holds it
+/// names the `bytes` slot where the payload holds it
 /// (`{type, path, bytes, truncate}`), so the row reads `bytes: {len: N}` in that
 /// position.
 ///
@@ -84,7 +84,7 @@ pub(crate) async fn store_read(
 }
 
 /// The write half of [`store_read`]: `payload` names the `bytes` slot (null) in
-/// python's position; `body` is what fills it.
+/// its position; `body` is what fills it.
 pub(crate) async fn store_write(
     kernel: &Arc<Kernel>,
     store_id: &AgentId,
@@ -120,7 +120,7 @@ pub fn find_store(kernel: &Kernel) -> Option<AgentId> {
     find_store_for(kernel, &*kernel.root()?)
 }
 
-/// The disk dir a loader owns — python `_root(agent)`: a `root` meta overrides
+/// The disk dir a loader owns: a `root` meta overrides
 /// the loader's own address, so a SESSION loader serves a sub-namespace. The
 /// meta follows [`Kernel::record_root`] (`@state`, `@self`, else the work
 /// folder) and is folded lexically; no meta is the loader's own address.
@@ -149,14 +149,14 @@ pub fn loader_dir(kernel: &Kernel, loader: &Agent) -> Result<PathBuf, String> {
     }
 }
 
-/// The children-container name a loader's records nest under — python
-/// `_children_name(agent)`: its own `children_dir` meta, else the declared default.
+/// The children-container name a loader's records nest under:
+/// its own `children_dir` meta, else the declared default.
 #[must_use]
 pub fn loader_children(loader: &Agent) -> String {
     crate::declared::record::children_dir(&loader.meta.read().expect("meta poisoned"))
 }
 
-/// DISCOVER a loader's persistence provider — python `_find_store(agent)`: a
+/// DISCOVER a loader's persistence provider: a
 /// `file_bridge.tools` in THIS LOADER'S SUBTREE whose `root` resolves to the
 /// loader's own dir ([`loader_dir`]). Bound by MATCH, not a fixed id and **not
 /// kernel-composed** — an operator/LLM creates it. Returns its id, or `None`
@@ -208,8 +208,8 @@ pub fn find_store_for(kernel: &Kernel, loader: &Agent) -> Option<AgentId> {
     None
 }
 
-/// An agent's dir RELATIVE to a loader's store root — python
-/// `_store_reldir(agent, abs_path)`. Both sides are folded lexically, and the
+/// An agent's dir RELATIVE to a loader's store root.
+/// Both sides are folded lexically, and the
 /// state folder is not joined (an agent's address already holds it), so a
 /// relative `root` meta and an absolute agent address compare.
 pub(crate) fn loader_reldir(kernel: &Kernel, loader: &Agent, abs: &Path) -> String {
@@ -223,12 +223,10 @@ pub(crate) fn loader_reldir(kernel: &Kernel, loader: &Agent, abs: &Path) -> Stri
 // A store that cannot hold the records, and every refused persist write, show
 // up on stderr AND as `persistence.error` on the root reflect — and
 // `persistence.provider` is reported only while writes land, never a silent
-// RAM-only kernel. Python `kernel_state` `_persist_failed` /
-// `_persist_landed` / `_check_store_allow`.
+// RAM-only kernel.
 
 /// The last refused/failed persist write PER LOADER — absent while its writes
-/// land. Kept ON the kernel ([`Kernel::extension`]); python keeps it on the
-/// loader agent (`agent._persist_error`).
+/// land. Kept ON the kernel ([`Kernel::extension`])
 #[derive(Default)]
 pub struct PersistHealth(std::sync::Mutex<std::collections::HashMap<AgentId, Value>>);
 
@@ -307,7 +305,7 @@ fn covers(allow: Option<&Value>, path: &str) -> bool {
 
 /// At a watching loader's boot: a discovered store whose `allow` does not
 /// expose the records (`agent.yaml` and the children dir) would refuse every
-/// write — say so now. Python `_check_store_allow(agent)`, for EVERY watching
+/// write — say so now. Runs for EVERY watching
 /// loader against its own store.
 pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
     let Some(store_id) = find_store_for(kernel, loader) else {
@@ -317,7 +315,7 @@ pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
         .agents
         .get(&store_id)
         .and_then(|a| a.meta.read().ok().and_then(|m| m.get("allow").cloned()));
-    // python `(_RECORD_FILE, _children_name(agent))` — the loader's own
+    // The loader's own
     // children-dir name, not a literal.
     let children = loader_children(loader);
     let missing: Vec<&str> = [RECORD_FILE, children.as_str()]
@@ -377,8 +375,7 @@ pub fn store_reldir(store_root: &Path, agent_root: &Path) -> String {
     }
 }
 
-/// A relative path as the wire spells it: its parts joined with `/` on every OS
-/// (python `PurePath.as_posix`).
+/// A relative path as the wire spells it: its parts joined with `/` on every OS.
 fn wire_path(rel: &Path) -> String {
     rel.components()
         .map(|c| c.as_os_str().to_string_lossy())
@@ -422,8 +419,7 @@ pub async fn read_via_store(kernel: &Arc<Kernel>, store_id: &AgentId, path: &str
     }
 }
 
-/// A fresh 8-hex-char tmp suffix beside the target — python
-/// `kernel_state.tools`' `f"{af}.tmp.{secrets.token_hex(4)}"`, drawn from the
+/// A fresh 8-hex-char tmp suffix beside the target, drawn from the
 /// same OS CSPRNG `lifecycle::mint_id`/`mint_guid` use.
 fn mint_tmp_suffix() -> String {
     crate::lifecycle::hex(&crate::lifecycle::os_random(4))
@@ -445,10 +441,10 @@ fn mint_tmp_suffix() -> String {
 ///   YAML to a TMP sibling and `rename` it over `agent.yaml`. If the
 ///   provider refuses (sealed, unexposed) the write doesn't land — NO fallback
 ///   — and the refusal is LOUD (`persist_failed`). `yaml_io.dump(record)`
-///   bytes, python-exact.
+///   bytes, exact.
 ///
-/// `Ok(true)` only when the record LANDED (written and renamed) — python
-/// `_persist_via_store` returns after `_persist_failed`, so nothing that follows
+/// `Ok(true)` only when the record LANDED (written and renamed).
+/// Nothing that follows
 /// a landed write runs for a failed one.
 pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> KernelResult<bool> {
     if kernel.storage.is_in_memory() || agent.ephemeral {
@@ -463,7 +459,7 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
     } else {
         format!("{reldir}/{RECORD_FILE}")
     };
-    // Merge: the WHOLE document through the provider (python pages to eof; one
+    // Merge: the WHOLE document through the provider (paged to eof; one
     // chunk would lose every key of a record over 64 KiB), then overlay
     // the kernel-managed keys.
     let existing = read_via_store(kernel, &store_id, &af).await;
@@ -479,8 +475,7 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
     }
     // Records persist AS-IS — a single write of the merged JSON. There is no
     // `code` field to lift out to a `main.py` sidecar any more: a durable program
-    // is a FILE some process (or a `write_stream`) put on disk, not a record field
-    // (mirrors python's `kernel_state`, which no longer splits code).
+    // is a FILE some process (or a `write_stream`) put on disk, not a record field.
     let body = crate::yaml_io::dump(&Value::Object(on_disk));
     let tmp = format!("{af}.tmp.{}", mint_tmp_suffix());
     let write_meta = store_write(
@@ -516,8 +511,7 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
 
 /// Remove an agent's dir THROUGH the discovered provider (the `delete` verb is
 /// recursive). Never removes the root (`reldir == ""`). No-op without a provider
-/// (the dir, if any, was never the substrate's to remove). Mirrors Python's
-/// `_forget_via_store`.
+/// (the dir, if any, was never the substrate's to remove).
 pub async fn forget(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> KernelResult<()> {
     if kernel.storage.is_in_memory() || agent.ephemeral {
         return Ok(());
@@ -527,7 +521,7 @@ pub async fn forget(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Kern
 }
 
 /// [`forget`] by PATH — what the record writer holds for an agent that has
-/// already left the index (python caches `_paths` for exactly this).
+/// already left the index.
 pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path) {
     if kernel.storage.is_in_memory() {
         return;
@@ -544,8 +538,8 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
         Item::new(
             store_id.clone(),
             // `recursive` is REQUIRED: an agent's dir holds `agent.yaml` (and any
-            // sidecars), and a bare `delete` on a populated dir refuses — py parity
-            // (`kernel_state._forget_via_store` has always passed it).
+            // sidecars), and a bare `delete` on a populated dir refuses
+            // (the call always passes it).
             serde_json::json!({"type": "delete", "path": reldir, "recursive": true}),
         ),
     )
@@ -560,14 +554,14 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
     }
 }
 
-/// python `fs.resolve(root, rel)` for the tree walks: `rel` resolved under the
+/// The tree walks' path resolution: `rel` resolved under the
 /// resolved `root` ([`fantastic_bundle::realpath`] — `..` and every symlink,
-/// dangling or not, followed). Python's walk opens only through `file_bridge.fs`,
+/// dangling or not, followed). The walk opens only through `file_bridge.fs`,
 /// so a path that lands outside refuses — loud — with `fs`'s own text: an
 /// escaping `children_dir`, or an entry (or its `agent.yaml`) linked outside.
 ///
 /// # Errors
-/// `fs: path '<rel>' escapes root` — python's `ValueError` text; the cwd's
+/// `fs: path '<rel>' escapes root` — a `ValueError` text; the cwd's
 /// `OSError` text when a relative root cannot absolutize
 /// ([`fantastic_bundle::realpath`]).
 pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -582,7 +576,7 @@ pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
         fantastic_bundle::realpath(&root_p.join(rel))?
     };
     if !target.starts_with(&root_p) {
-        // the two paths said, LOUD: python's text names neither
+        // the two paths said, LOUD: the `fs` text names neither
         eprintln!(
             "  [fs] {} resolved to {} — not under {}",
             fantastic_bundle::py_repr(rel),
@@ -594,9 +588,9 @@ pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// python `_read_record` under the clamp: one `agent.yaml` (`rel` under `root`)
+/// Read a record under the clamp: one `agent.yaml` (`rel` under `root`)
 /// → its mapping, `None` when absent, unreadable or not a mapping. The clamp is
-/// OUTSIDE python's `try`, so a path that escapes refuses.
+/// OUTSIDE the error handling, so a path that escapes refuses.
 ///
 /// # Errors
 /// [`clamp`]'s text.
@@ -610,9 +604,9 @@ pub(crate) fn read_record_clamped(
         .and_then(|raw| parse_record(&raw)))
 }
 
-/// python `_walk`: the records under `rel_dir`, depth-first in name order, each
+/// The records under `rel_dir`, depth-first in name order, each
 /// `parent_id` set from its DISK POSITION; corrupt siblings skip. Every path is
-/// [`clamp`]ed under `root_dir` exactly where python's `fs` clamps it.
+/// [`clamp`]ed under `root_dir` exactly where `fs` clamps it.
 ///
 /// # Errors
 /// [`clamp`]'s text, for the first path that escapes `root_dir`.
@@ -653,10 +647,10 @@ pub(crate) fn walk_tree(
 /// directly under `<root_dir>/<children_dir>` is parented to the loader itself.
 /// A record the host never runs — a federated kernel's, sent through a bridge —
 /// exists only here, so a walk that stops at the live tree loses every record
-/// nested under it. Python `kernel_state.tools._disk_parents`.
+/// nested under it.
 ///
 /// # Errors
-/// [`clamp`]'s text — the walk refuses where python's does.
+/// [`clamp`]'s text — the walk refuses where the `fs` clamp does.
 pub fn disk_parents(
     root_dir: &Path,
     children_dir: &str,
@@ -684,8 +678,7 @@ pub fn disk_parents(
 }
 
 /// WHERE A RECORD REALLY IS, for one loader: the LIVE tree first, then the
-/// loader's persisted records (read from disk once, on first need). Python
-/// `kernel_state.tools._where` + its per-walk `disk` cache.
+/// loader's persisted records (read from disk once, on first need).
 pub struct RecordPlaces<'a> {
     kernel: &'a Kernel,
     root_dir: PathBuf,
@@ -740,8 +733,7 @@ impl<'a> RecordPlaces<'a> {
     /// A record's on-disk dir under the loader's root, by walking its parent
     /// chain where it really is (live, then disk) — so a record nested 2+ levels
     /// under a federated record lands where it belongs. A record that already
-    /// exists keeps ITS position; `payload_parent` places only a NEW one. Python
-    /// `kernel_state.tools._resolve_path`.
+    /// exists keeps ITS position; `payload_parent` places only a NEW one.
     ///
     /// # Errors
     /// [`disk_parents`]' clamp text.
@@ -823,12 +815,12 @@ fn _path_constants_used() {
     let _ = Map::<String, serde_json::Value>::new();
 }
 
-// ─── the RECORD persist_writer (python `_FlushLoop`) ─────────────────
+// ─── the RECORD persist_writer ─────────────────
 
 /// The dirty queues the state-stream subscriber fills and the writer drains.
 #[derive(Default)]
 struct Dirty {
-    /// Ordered set of ids to write (python's `dict[str, None]`).
+    /// Ordered set of ids to write.
     persist: Vec<AgentId>,
     /// id → dir to remove.
     forget: Vec<(AgentId, PathBuf)>,
@@ -842,7 +834,7 @@ struct Dirty {
 }
 
 /// A running record writer: the state-stream subscription plus the keepalive
-/// task that debounces and flushes it. Python `kernel_state._FlushLoop`.
+/// task that debounces and flushes it.
 ///
 /// KEEPALIVE, because the persistence writer must outlive the quiet phase of
 /// `shutdown_agents` — it is what flushes what shutdown produced.
@@ -859,8 +851,7 @@ pub struct PersistWriter {
 }
 
 impl PersistWriter {
-    /// Drain the dirty queues once — the test seam AND the loop's body
-    /// (python `aflush`).
+    /// Drain the dirty queues once — the test seam AND the loop's body.
     ///
     /// When it returns, every write that was dirty when it was called has
     /// LANDED — also the ones the debounced loop took first, so the caller finds
@@ -930,9 +921,9 @@ fn mark_persist(
 /// Subscribe the loader to the kernel state stream and start the debounced
 /// record writer.
 ///
-/// NO PROVIDER ⇒ THE DIRTY SET SURVIVES. Python returns BEFORE clearing the
+/// NO PROVIDER ⇒ THE DIRTY SET SURVIVES. It returns BEFORE clearing the
 /// queues when no store is wired, so everything created before the store exists
-/// lands the moment one is (`tools.py:703-704`).
+/// lands the moment one is.
 pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> PersistWriter {
     let dirty = Arc::new(std::sync::Mutex::new(Dirty::default()));
     {
@@ -1000,8 +991,8 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
         token,
         task,
     };
-    // A ONE-SHOT DRAINS SYNCHRONOUSLY. python's `call` mode boots the root and
-    // then awaits `root._fs_flush_loop.aflush()` before the process exits — the
+    // A ONE-SHOT DRAINS SYNCHRONOUSLY. A `call` mode boots the root and
+    // then awaits the flush before the process exits — the
     // debounce never ticks in that window. The kernel keeps the ROOT loader's
     // handle so a caller with no reference to the loader bundle can do the same;
     // another watching loader's writer is its own.
@@ -1020,8 +1011,8 @@ async fn flush_records(
     // ONE DRAIN AT A TIME, held across the writes: a drain that took the queues
     // is finished before the next one looks at them.
     let _drain = drain.lock().await;
-    // THE LOADER'S OWN STORE (python `_find_store(self.agent)`). NO PROVIDER ⇒
-    // the queues stay queued (python returns before clearing).
+    // THE LOADER'S OWN STORE. NO PROVIDER ⇒
+    // the queues stay queued.
     let Some(loader) = kernel.agents.get(loader_id).map(|e| Arc::clone(&e)) else {
         return;
     };
@@ -1055,14 +1046,14 @@ async fn flush_records(
 /// The MACHINERY lives here, in the kernel, because both the shipped
 /// `kernel_state.tools` bundle and the kernel's own test double drive exactly
 /// the same sequence; the bundle owns the VERB SURFACE, not a second copy of
-/// this. Python keeps it on the loader agent (`_fs_flush_loop`).
+/// this.
 #[derive(Default)]
 pub struct RootLoaderState {
     /// The debounced record writer, when this loader watches (`watch != false`).
     pub writer: Option<PersistWriter>,
 }
 
-/// The loader's `boot`, python `kernel_state._boot`:
+/// The loader's `boot`:
 ///
 /// 1. Unless `watch=false` (a loader serving a REMOTE kernel answers verbs
 ///    only) — subscribe the record writer to the kernel state stream.
@@ -1085,7 +1076,7 @@ pub async fn boot_root_loader(kernel: &Arc<Kernel>, agent: &Arc<Agent>) -> RootL
     if !watching {
         return state;
     }
-    // python runs `_check_store_allow(agent)` for EVERY watching loader.
+    // The store `allow` check runs for EVERY watching loader.
     check_store_allow(kernel, agent);
     state.writer = Some(install_persist_writer(kernel, &agent.id));
     if is_root {
@@ -1106,7 +1097,7 @@ pub async fn boot_root_loader(kernel: &Arc<Kernel>, agent: &Arc<Agent>) -> RootL
     state
 }
 
-/// Unsubscribe and stop the record loop — python `_FlushLoop.stop`. The WRITING
+/// Unsubscribe and stop the record loop. The WRITING
 /// happened in `flush_pending`, before the walk.
 pub async fn shutdown_root_loader(state: RootLoaderState, kernel: &Arc<Kernel>) {
     if let Some(w) = state.writer {

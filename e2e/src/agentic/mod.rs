@@ -5,7 +5,7 @@
 //! Every module exposes a `play`-style function taking the kernel [`common::Env`] and the
 //! plug ([`crate::ai::backends::Backend`]) so the SAME code runs a real model (the
 //! probe) and a scripted one (the `harness/E26x_agentic_*` free tests, the replacement of
-//! the Python `selftest.py` and of the model-less validation of a model test).
+//! the old self-test and of the model-less validation of a model test).
 
 pub mod common;
 

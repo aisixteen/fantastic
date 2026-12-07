@@ -62,8 +62,8 @@ use crate::kernel::Kernel;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-/// `n` bytes from the OS CSPRNG — the source class python's `secrets` module
-/// and `uuid.uuid4()` draw from (`os.urandom`). A failure is FATAL: there is
+/// `n` bytes from the OS CSPRNG — the source class ids and secrets
+/// should draw from. A failure is FATAL: there is
 /// no second source, and a clock/pid mixer is not random at all.
 pub(crate) fn os_random(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
@@ -78,21 +78,20 @@ pub fn fill_random(buf: &mut [u8]) {
     crate::sys::fill_random(buf);
 }
 
-/// Lowercase hex, python's `bytes.hex()` spelling.
+/// Lowercase hex.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// python `secrets.token_hex(n)` — `n` CSPRNG bytes as lowercase hex.
+/// `n` CSPRNG bytes as lowercase hex.
 #[must_use]
 pub fn token_hex(n: usize) -> String {
     hex(&os_random(n))
 }
 
 /// Mint a fresh id from `handler_module` (`<bundle>.tools` →
-/// `<bundle>_<hex6>`) — python `_agent.py`'s
-/// `f"{bundle}_{secrets.token_hex(3)}"`, where `bundle` is the SECOND-LAST
-/// dotted segment (`handler_module.split(".")[-2]`), whatever the last one is:
+/// `<bundle>_<hex6>`), where `bundle` is the SECOND-LAST
+/// dotted segment of `handler_module`, whatever the last one is:
 /// `a.b.tools` → `b_…`, `pkg.ts` → `pkg_…`. A dotless module is used whole.
 pub fn mint_id(handler_module: &str) -> String {
     let parts: Vec<&str> = handler_module.split('.').collect();
@@ -104,8 +103,8 @@ pub fn mint_id(handler_module: &str) -> String {
     format!("{bundle}_{}", hex(&os_random(3)))
 }
 
-/// Mint a stable 32-hex-char (lowercase) kernel instance guid — python
-/// `kernel_state.tools`' `uuid.uuid4().hex`: 16 OS-random bytes carrying
+/// Mint a stable 32-hex-char (lowercase) kernel instance guid:
+/// 16 OS-random bytes carrying
 /// uuid4's version nibble and the RFC-4122 variant bits. Called once at boot
 /// when the root record carries no `guid`; an explicit/existing guid wins.
 pub fn mint_guid() -> String {
@@ -511,7 +510,7 @@ pub(crate) async fn create_agent(
     let parent = &parent;
 
     // A supplied id — even "" — is the caller's choice and is validated as one
-    // by the declaration; only an ABSENT id is minted (python parity).
+    // by the declaration; only an ABSENT id is minted.
     let id = match supplied_id {
         Some(v) => v,
         None => match caller {
@@ -640,10 +639,10 @@ pub(crate) async fn create_agent(
 
     // NO INLINE PERSIST. The record reaches disk through the ROOT LOADER's
     // `persist_writer`, which consumes the `added` event published below and
-    // debounces it — python's `_FlushLoop`. A kernel with no loader booted (or no store
+    // debounces it. A kernel with no loader booted (or no store
     // wired) keeps the record in RAM, which is the auto-flush law.
 
-    // LIFECYCLE SHAPE, python's: `{agent_id, kind, …}` like every other state
+    // LIFECYCLE SHAPE: `{agent_id, kind, …}` like every other state
     // event, so one subscriber reads one shape. `created` with a `handler_module`
     // was a rust-only kind nothing else answers; `name` is what a view renders.
     let event = json!({
@@ -662,7 +661,7 @@ pub(crate) async fn create_agent(
     // loaded, a bundle is an agent like any other: its origin is the child ITSELF,
     // as at every later boot (a restart, a reload), so its hook has the same
     // authority whenever it runs — its own lines, never its creator's. Failures
-    // are logged but don't abort the create — matches Python.
+    // are logged but don't abort the create.
     //
     // Wrap in Box::pin because boot may call create_agent recursively (a boot
     // hook may create a child agent); the resulting async future is recursive
@@ -670,8 +669,8 @@ pub(crate) async fn create_agent(
     let boot = Box::pin(kernel.announce(&new_agent, json!({"type": "boot"}))).await;
     let new_id = new_agent.id.clone();
     // BRANCH ON THE OUTCOME STATUS, not on the reply shape. A handler that
-    // RAISED settles `failed` and is the one case python prints — on stdout,
-    // with the result's `str()`. A boot that merely answered `{error:…}`
+    // RAISED settles `failed` and is the one case that prints — on stdout,
+    // with the result's text. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
         println!(
@@ -683,8 +682,7 @@ pub(crate) async fn create_agent(
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
     // put on the parent's inbox and mirrored to its watchers directly (the
-    // fanout), never a gated emit. Python
-    // `parent._fanout(..., kind="emit")`. EACH RECEIVER gets the new record cut
+    // fanout), never a gated emit. EACH RECEIVER gets the new record cut
     // to what it holds on the new agent (rule 9, the reflect cut): the parent
     // holds it whole (its own tree), a watcher of the parent only its identity
     // and the fields it holds `update` on, a watcher that holds nothing on it no
@@ -719,8 +717,7 @@ pub(crate) async fn create_agent(
 
 /// DFS through `target`'s subtree looking for the first agent (including
 /// `target` itself) whose `delete_lock` meta is true. Returns the locked
-/// agent's id, or `None` if the whole subtree is clear. Mirrors Python's
-/// `Agent._find_locked_descendant`.
+/// agent's id, or `None` if the whole subtree is clear.
 fn find_locked_descendant(kernel: &Kernel, target: &Arc<Agent>) -> Option<AgentId> {
     if target.is_delete_locked() {
         return Some(target.id.clone());
@@ -803,9 +800,9 @@ pub(crate) async fn delete_agent(
     // THE ROOT IS NOT DELETABLE. It owns the persistence surface and answers
     // every kernel verb, so cascading it empties the kernel and leaves a process
     // with no control surface at all — `{"deleted": true}` and an empty tree.
-    // PYTHON'S PROSE, verbatim (`<id>` raw, no repr
+    // THE PROSE, verbatim (`<id>` raw, no repr
     // quoting) — key order `error, reason, arg, id, deleted` (`arg`/`id`/
-    // `deleted` all ride python's `**extra`, in the order the call names them).
+    // `deleted` are the extras, in the order the call names them).
     if target.parent_id.is_none() {
         let mut r = crate::refusal::refusal(
             crate::refusal::BAD_ARG,
@@ -821,13 +818,13 @@ pub(crate) async fn delete_agent(
     }
     // Refuse the cascade if ANY agent in the subtree (including the
     // target itself) carries `delete_lock=true`. Walking the subtree
-    // matches Python's `_find_locked_descendant` — without this, the
+    // finds the blocker — without this, the
     // caller learns "delete refused" but not which descendant blocks
     // them. Returns the first locked id so the caller can clear it
     // (`update_agent id=<blocker> delete_lock=null`) before retrying.
     if let Some(blocker) = find_locked_descendant(kernel, &target) {
         // THE ONE REFUSAL SHAPE, never a bare `locked: true` flag without a
-        // `reason`. PYTHON'S PROSE, verbatim (both ids `py_repr`-quoted); key
+        // `reason`. THE PROSE, verbatim (both ids `py_repr`-quoted); key
         // order `error, reason, hint, blocked_by, id`.
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::LOCKED,
@@ -938,8 +935,8 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
             Box::pin(cascade_delete(kernel, &child)).await;
         }
     }
-    // on_delete hook. Python's exact stdout line (`_agent.py:2835`,
-    // `print(f"  [cascade] {self.id} bundle on_delete raised: {e}")`) — a
+    // on_delete hook. The exact stdout line
+    // (`  [cascade] <id> bundle on_delete raised: <e>`) — a
     // hook that raises is logged and the cascade still continues; delete is
     // not refusable. The hook is the agent's own code, so the kernel runs it AS
     // THE AGENT (its own id is the sender), whoever asked for the delete — like

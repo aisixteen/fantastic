@@ -1,11 +1,11 @@
 //! THE CODING GROUP'S HARNESS (#779 wave 3c) — what `tests/coding/` shares.
 //!
-//! * [`rig`] — a spawned kernel in a throwaway dir (the Python `open_kernel`), the
+//! * [`rig`] — a spawned kernel in a throwaway dir, the
 //!   one-task run through the human, restart on the same dir;
-//! * [`arm`] — the two-arm fact-survival harness (`helpers/facts_arm.py`): same
+//! * [`arm`] — the two-arm fact-survival harness: same
 //!   fixture, same task, same window, same model, `context_strategy` the only variable;
-//! * [`plant`] — a conversation written from above into an agent's memory store
-//!   (`helpers/memory.py:plant`), the placeholder-id remap, the fit of a planted past
+//! * [`plant`] — a conversation written from above into an agent's memory store,
+//!   the placeholder-id remap, the fit of a planted past
 //!   against the fold trigger;
 //! * [`measure`] — the numbers the fit needs, read off a real kernel and a scripted
 //!   model, and the view arithmetic (anchors, render) the harness copies from the

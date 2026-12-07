@@ -1,5 +1,4 @@
-//! The VIEW AGENTS over the file bridge — python `file_bridge/views.py`,
-//! `file_agent.py` and `folder_agent.py`, ported verb for verb. Read those first.
+//! The VIEW AGENTS over the file bridge.
 //!
 //! A view is a record of this bundle carrying `view: file|folder`, a child of its
 //! bridge. This bundle's handler answers it before the bridge's own verbs: its gate
@@ -23,7 +22,7 @@ use super::{clamp_root, gate_path, norm, verbs};
 pub(crate) const FILE: &str = "file";
 pub(crate) const FOLDER: &str = "folder";
 
-/// python `views.GRANTS` — the verbs a view may send its bridge, nothing else.
+/// The verbs a view may send its bridge, nothing else.
 const FILE_GRANTS: [&str; 4] = ["read", "write", "watch_path", "unwatch_path"];
 const FOLDER_GRANTS: [&str; 3] = ["list", "watch_path", "unwatch_path"];
 
@@ -129,7 +128,7 @@ pub(crate) fn dynamic_verbs(meta: &Map<String, Value>) -> Vec<DynVerb> {
     }
 }
 
-/// python `views.FOLDER_EVENT` — the bridge's disk kind → a folder's event type. Any
+/// The bridge's disk kind → a folder's event type. Any
 /// other kind is None: the relay drops it, it is never relabelled as a change.
 fn folder_event(raw: &str) -> Option<&'static str> {
     match raw {
@@ -149,7 +148,7 @@ fn grants(kind: &str) -> Vec<&'static str> {
     }
 }
 
-/// python `views.inside`: is the bridge path `target` inside the view's own path `own`?
+/// Is the bridge path `target` inside the view's own path `own`?
 /// A file is its own path only; a folder is itself and everything under it. An empty
 /// `own` is no path at all, so it admits nothing.
 pub(crate) fn inside(kind: &str, own: &str, target: &str) -> bool {
@@ -162,7 +161,7 @@ pub(crate) fn inside(kind: &str, own: &str, target: &str) -> bool {
     own == "." || target == own || target.starts_with(&format!("{own}/"))
 }
 
-/// python `views.caller_scope`: the `(kind, path)` a caller is scoped to on this bridge,
+/// The `(kind, path)` a caller is scoped to on this bridge,
 /// read from the caller's OWN record: a view carries its `view` kind and `path`. None
 /// for a caller that is not a view (an operator, or a plain agent holding a line on
 /// the bridge).
@@ -187,7 +186,7 @@ pub(crate) fn caller_scope(
     Some((kind.to_string(), path.to_string()))
 }
 
-/// python `views.bridge_path`: the bridge path a view's relative `rel` names. A file
+/// The bridge path a view's relative `rel` names. A file
 /// takes no operand but its own path; a folder's operand is inside the folder.
 fn bridge_path(kind: &str, own: &str, rel: &str) -> Option<String> {
     if kind == FILE {
@@ -209,7 +208,7 @@ fn bridge_path(kind: &str, own: &str, rel: &str) -> Option<String> {
     })
 }
 
-/// python `views.scope`: the bridge path a verb's `path` names, or the refusal.
+/// The bridge path a verb's `path` names, or the refusal.
 fn scope(verb: &str, kind: &str, own: &str, rel: Option<&str>) -> Result<String, Value> {
     let rel = rel.unwrap_or("");
     bridge_path(kind, own, rel).ok_or_else(|| {
@@ -234,7 +233,7 @@ fn scope(verb: &str, kind: &str, own: &str, rel: Option<&str>) -> Result<String,
     })
 }
 
-/// python `send_bridge`: one send to the bridge, as the calling view. A send that
+/// One send to the bridge, as the calling view. A send that
 /// never settled with a reply is a refusal of its own, never a silent empty answer.
 fn bridge_reply(out: fantastic_kernel::Outcome, bridge: &str, verb: &str) -> Value {
     if out.result.is_object() {
@@ -325,7 +324,7 @@ fn find_view(kernel: &Arc<Kernel>, bridge: &str, kind: &str, path: &str) -> Opti
     })
 }
 
-/// python `open_view`: reuse the view of `path` on this bridge, or make it — as the
+/// Reuse the view of `path` on this bridge, or make it — as the
 /// asker ([`Kernel::call_for`]), under the bridge; a create defers the call, and its
 /// settle settles it (#795). The new view's `can` is its one edge,
 /// `$parent: {call: GRANTS}`: the asker hands it out, so it must hold those verbs on
@@ -442,7 +441,7 @@ fn is_view_of(meta: &Map<String, Value>, bridge: &str, kind: &str, path: &str) -
         && meta.get("path").and_then(Value::as_str) == Some(path)
 }
 
-/// python `os.path.basename(path) or "."`.
+/// The last component of `path`, or `"."` when it has none.
 fn bridge_name(path: &str) -> String {
     let base = path.rsplit('/').next().unwrap_or(path);
     if base.is_empty() {
@@ -464,12 +463,12 @@ struct Relay {
     path: String,
 }
 
-/// python `views.relay_inbox`: the inbox a view's relay reads.
+/// The inbox a view's relay reads.
 pub(crate) fn relay_inbox(view: &str) -> AgentId {
     AgentId::from(format!("{view}#relay"))
 }
 
-/// python `views.deliver`: put one change on a view's relay inbox (the queue is
+/// Put one change on a view's relay inbox (the queue is
 /// unbounded: it never waits). False, and logged, when the view has no relay inbox.
 pub(crate) fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool {
     let inbox = relay_inbox(view);
@@ -486,7 +485,7 @@ pub(crate) fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool 
     }
 }
 
-/// python `_relay_rule`: one bridge `changed` → the view's event, or nothing.
+/// One bridge `changed` → the view's event, or nothing.
 pub(crate) fn relay_event(kind: &str, own: &str, ev: &Value) -> Option<Value> {
     let p = ev.get("path").and_then(Value::as_str)?;
     let raw = ev.get("kind").and_then(Value::as_str);
@@ -511,7 +510,7 @@ pub(crate) fn relay_event(kind: &str, own: &str, ev: &Value) -> Option<Value> {
     Some(json!({"type": folder_event(raw)?, "path": p, "name": name}))
 }
 
-/// python `_relay`: the view's inbox, drained — each bridge change it is handed
+/// The view's inbox, drained — each bridge change it is handed
 /// becomes the view's own event. The loop ends when the inbox is removed.
 async fn relay(
     kernel: Arc<Kernel>,
@@ -530,7 +529,7 @@ async fn relay(
     }
 }
 
-/// python `views.watch`: arm the bridge's disk watch for this view's path once, and
+/// Arm the bridge's disk watch for this view's path once, and
 /// relay its changes onto the view. The relay inbox is registered first, so the bridge's
 /// first push has a reader.
 async fn watch(
@@ -584,7 +583,7 @@ async fn watch(
     .await
 }
 
-/// python `views.stop`: the view is going away — its relay ends, and the bridge stops
+/// The view is going away — its relay ends, and the bridge stops
 /// pushing it changes (its path is let go).
 pub(crate) async fn stop(kernel: &Arc<Kernel>, relays: &Relays, view: &AgentId) {
     let st = relays.held.lock().expect("relays").remove(&view.0);
@@ -748,8 +747,8 @@ async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, 
     }
 }
 
-/// python `reflect` of a view: what it IS — its kind, path, bridge, and whether its
-/// change relay is on (`watching`: the relay is held, as python's `RELAYS` has it).
+/// Reflect of a view: what it IS — its kind, path, bridge, and whether its
+/// change relay is on (`watching`: the relay is held).
 fn reflect(kind: &str, id: &AgentId, meta: &Map<String, Value>, watching: bool) -> Value {
     let sentence = if kind == FILE {
         "A file on a file_bridge — one live object per path: its text, its writes and its changes."
@@ -766,7 +765,7 @@ fn reflect(kind: &str, id: &AgentId, meta: &Map<String, Value>, watching: bool) 
     })
 }
 
-/// python `_reveal`: where a path inside the folder sits — the folders to open on the
+/// Where a path inside the folder sits — the folders to open on the
 /// way down. `not_found` when nothing is there.
 async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal) -> Value {
     let rel = a.path.as_str();
@@ -805,7 +804,7 @@ async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal
                 rf::with(&mut v, "path", json!(rel));
                 return v;
             }
-            // The path inside the folder: python's `posixpath.relpath(target, own)`.
+            // The path inside the folder: `target` relative to `own`.
             let inside = if own == "." {
                 target.clone()
             } else {
@@ -829,8 +828,8 @@ async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal
     .await
 }
 
-/// The `open_view` verb on a bridge: the arguments checked the way python checks
-/// them, then the view reused or made. The path must be exposed (`allow`), as any
+/// The `open_view` verb on a bridge: the arguments checked,
+/// then the view reused or made. The path must be exposed (`allow`), as any
 /// path verb's is.
 pub(crate) async fn open_view_verb(
     kernel: &Arc<Kernel>,

@@ -1,5 +1,4 @@
-//! A bridge leg across its LIFETIME: a live record change, a sender restart — the
-//! twin of python `ws_bridge/tests/test_leg_lifetime.py`.
+//! A bridge leg across its LIFETIME: a live record change, a sender restart.
 //!
 //!   - The leg reads its rules off the record per frame — never resolved once at
 //!     boot and cached — so an operator's `update_agent

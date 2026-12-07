@@ -1,6 +1,6 @@
-//! `realpath` of a RELATIVE path absolutizes against the cwd, and python's
-//! `os.getcwd()` raises when the cwd is gone — measured:
-//! `os.path.realpath('x')` in a removed dir is `FileNotFoundError: [Errno 2] No
+//! `realpath` of a RELATIVE path absolutizes against the cwd, and a gone cwd
+//! is an error — measured:
+//! `realpath('x')` in a removed dir is `FileNotFoundError: [Errno 2] No
 //! such file or directory`. The error is propagated, never defaulted to `""`.
 //!
 //! Its own test binary: it changes the process cwd.

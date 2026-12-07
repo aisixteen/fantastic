@@ -3,7 +3,7 @@
 //! discovered through reflect. The KERNEL routes it — a transport only registers
 //! the peer it is connected to (`register_peer`) and carries the frames.
 //!
-//! The twin of python `tests/kernel/test_peer_addressing.py`, driving the kernel
+//! Drives the kernel
 //! against a fake route; the web ws leg's real route is covered in
 //! `fantastic-web`'s `tests_peer_calls.rs`.
 
@@ -209,7 +209,7 @@ async fn the_root_reflect_lists_connected_peers() {
     let reflect = json!({"type": "reflect", "tree": "none"});
     let out = send(&k, "kernel", reflect.clone(), None).await;
     assert_eq!(out.result["peers"], json!([{"guid": PAGE, "via": "leg"}]));
-    // after `runtime`, python's key order
+    // after `runtime`, in this key order
     let keys: Vec<&String> = out.result.as_object().unwrap().keys().collect();
     let at = keys.iter().position(|k| *k == "runtime").unwrap();
     assert_eq!(keys[at + 1], "peers", "{keys:?}");
@@ -380,10 +380,10 @@ async fn a_peer_call_names_no_caller() {
     );
 }
 
-// ── rust-only pins (python diverges; see the port report) ───────────────
+// ── pins ───────────────
 
 /// A peer's reflect is ITS answer: its kernel composed it over its own tree, and
-/// this kernel adds nothing (python decorates it and raises on the remote target).
+/// this kernel adds nothing.
 #[tokio::test]
 async fn a_peer_reflect_is_its_own_answer() {
     let tmp = TempDir::new().unwrap();
@@ -431,7 +431,6 @@ async fn a_create_on_a_peer_is_gated_on_the_peer_target() {
 /// The verb docs of `<guid>|<agent>`: the question goes to the connected kernel's
 /// own `reflect` of that agent, with `tier`, `verb` and `part`; the peer judges its
 /// own leg. An agent sender reaches no remote target until peer lines exist.
-/// Python `test_docs_of_a_peer_agent_asks_that_kernel`.
 #[tokio::test]
 #[ignore = "peers parked: the follow-up issue to #754 designs peer lines"]
 async fn verb_docs_of_a_peer_agent_ask_that_kernel() {
@@ -486,7 +485,7 @@ async fn verb_docs_of_a_peer_agent_ask_that_kernel() {
 }
 
 /// An unknown guid is the unknown answer; this kernel's own guid is a LOCAL id,
-/// answered here with no peer asked. Python `test_docs_of_an_unknown_guid_or_own_guid`.
+/// answered here with no peer asked.
 #[tokio::test]
 #[ignore = "peers parked: the follow-up issue to #754 designs peer lines"]
 async fn verb_docs_of_an_unknown_guid_or_own_guid() {

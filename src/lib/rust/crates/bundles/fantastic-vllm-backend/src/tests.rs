@@ -1,6 +1,5 @@
 //! vllm_backend — the wire it speaks, the passes it must not lose, and the
-//! KV-cache session table it keeps per endpoint. Twin of python
-//! `vllm_backend/tests/test_vllm_backend.py`, case for case.
+//! KV-cache session table it keeps per endpoint.
 //!
 //! Every behaviour here traces to a measured failure on a live vLLM (the
 //! production deployment, Qwen3.8-27B-FP8, vLLM 0.27.1): a dropped thought
@@ -47,7 +46,7 @@ fn delta(finish: Option<&str>, d: Value) -> Value {
 }
 
 /// A mock vLLM under its OWN path prefix. The session tables are process-global
-/// and keyed by endpoint (python clears them per test); a port the OS reuses
+/// and keyed by endpoint; a port the OS reuses
 /// across tests would otherwise hand one test another's live conversations.
 async fn server_with(body: String, status: u16) -> (MockServer, String) {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -62,8 +61,7 @@ async fn server_with(body: String, status: u16) -> (MockServer, String) {
     (server, endpoint)
 }
 
-/// The reader of a record with no `credentials`: no key, no header (python's
-/// `_nokey`).
+/// The reader of a record with no `credentials`: no key, no header.
 struct NoKey;
 
 #[async_trait]
@@ -74,7 +72,7 @@ impl KeySource for NoKey {
 }
 
 /// A reader handing out `keys` in pass, recording the endpoint each read was
-/// for (python's `key` + `asked`).
+/// for.
 struct Keys {
     keys: Mutex<VecDeque<&'static str>>,
     asked: Mutex<Vec<String>>,
@@ -559,7 +557,7 @@ fn each_connection_failure_says_what_it_means() {
 }
 
 #[test]
-fn a_timeout_is_printed_like_python_g() {
+fn a_timeout_is_printed_with_the_g_format() {
     assert_eq!(py_g(5.0), "5");
     assert_eq!(py_g(900.0), "900");
     assert_eq!(py_g(2.5), "2.5");
@@ -568,7 +566,7 @@ fn a_timeout_is_printed_like_python_g() {
 
 // ─── the request ────────────────────────────────────────────────────────────
 
-/// python `test_a_cap_that_is_the_whole_window_sends_no_max_tokens`: vLLM counts
+/// A cap that is the whole window sends no `max_tokens`: vLLM counts
 /// prompt AND output against one window, so a pass capped at the window asks for
 /// the rest of it — no `max_tokens`; a side call keeps its own bound; a cap below
 /// the window is sent as set.
@@ -590,7 +588,7 @@ async fn a_cap_that_is_the_whole_window_sends_no_max_tokens() {
     assert_eq!(bodies(&server2).await[0]["max_tokens"], json!(8000));
 }
 
-/// python `test_a_cap_the_prompt_leaves_no_room_for_sends_no_max_tokens`: 64000 on
+/// A cap the prompt leaves no room for sends no `max_tokens`: 64000 on
 /// a 65536 window with a 1537-token prompt is refused by vLLM. The prompt's bound
 /// plus the cap past the window asks for the rest of it; a prompt that leaves the
 /// room keeps the cap.
@@ -898,7 +896,7 @@ fn a_conversation_is_its_prefix() {
     assert_eq!(conversation_key(&base), conversation_key(&grown)); // append-only: same
     let rewritten = vec![json!({"role": "system", "content": "S2"}), base[1].clone()];
     assert_ne!(conversation_key(&rewritten), conversation_key(&base));
-    // python: sha256("S\x00U").hexdigest()[:16]
+    // sha256("S\x00U").hexdigest()[:16]
     assert_eq!(conversation_key(&base).len(), 16);
 }
 

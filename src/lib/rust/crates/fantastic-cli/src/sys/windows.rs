@@ -5,9 +5,9 @@ use tokio::signal::windows::{
 };
 
 /// The daemon's stop signals — the console control events: Ctrl-C, Ctrl-Break,
-/// the console closing and the system shutting down. Each is named as python's
-/// `signal` module sees it (the C runtime raises SIGINT for Ctrl-C and SIGBREAK
-/// for every other event). INSTALLED by [`StopSignals::install`]: from the
+/// the console closing and the system shutting down. Each is named as the C
+/// runtime raises it (SIGINT for Ctrl-C and SIGBREAK for every other event).
+/// INSTALLED by [`StopSignals::install`]: from the
 /// moment it returns, a delivered event is HELD until [`StopSignals::recv`]
 /// takes it. A registration that fails is an error, never an event quietly left
 /// to its default action (the process killed with no teardown).

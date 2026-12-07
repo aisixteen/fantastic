@@ -5,7 +5,7 @@
 //! `cancel`), no ledger id (no dedup, no join) and no timeout. An `Item`
 //! carries the blob (or asks for a raw reply
 //! chunk), and the kernel dispatches it through `handle_binary` under the same
-//! row, id and deadline as any other item — in python's payload shape.
+//! row, id and deadline as any other item — in the payload shape.
 
 use async_trait::async_trait;
 use fantastic_kernel::{Agent, AgentId, BundleRegistry, Handler, Item, Kernel, Reply, Status};
@@ -193,7 +193,7 @@ fn row_payload(kernel: &Arc<Kernel>, pid: i64) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_plain_read_is_a_plain_call_on_the_row_and_to_watchers() {
-    // python's `read_stream` payload carries no bytes: the call row is the plain
+    // the `read_stream` payload carries no bytes: the call row is the plain
     // dict and a watcher gets a text frame. Only the REPLY carries a raw chunk —
     // and a plain item gets it back with nothing declared on the call.
     let (_t, kernel, _seen) = mk().await;
@@ -230,8 +230,8 @@ async fn a_plain_read_is_a_plain_call_on_the_row_and_to_watchers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_write_keeps_the_bytes_slot_where_python_holds_it() {
-    // python's write payload is `{type, path, bytes, truncate}`: the row reads
+async fn a_write_keeps_the_bytes_slot_in_its_position() {
+    // the write payload is `{type, path, bytes, truncate}`: the row reads
     // `bytes: {len}` IN THAT POSITION, the watcher frame keeps it there, and the
     // handler gets the body as the blob with no second `bytes` in its header.
     let (_t, kernel, seen) = mk().await;

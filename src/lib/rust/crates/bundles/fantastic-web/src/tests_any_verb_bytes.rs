@@ -1,5 +1,4 @@
-//! ANY verb whose reply carries raw bytes answers binary — the twins of python
-//! `io_bridge/tests/test_any_verb_bytes_reply.py`.
+//! ANY verb whose reply carries raw bytes answers binary.
 //!
 //! There is no list of binary verbs. A bundle's own verb — here `events`, the
 //! shape of a terminal-output poll — is called by a TEXT call (no bytes in the
@@ -33,7 +32,7 @@ const CHUNK: &[u8] = b"\x1b[31mred\x1b[0m\x00\xff\r\n";
 /// The verbs the probe was asked, in order (lifecycle verbs aside).
 type Calls = Arc<Mutex<Vec<String>>>;
 
-/// python `_probe`: a bundle's OWN verbs, nothing declared anywhere.
+/// A bundle's OWN verbs, nothing declared anywhere.
 struct Probe(Calls);
 
 fantastic_kernel::stand_in_verbs!(probe_verbs {
@@ -342,7 +341,7 @@ async fn e_web_rest_bytes_inside_a_list_ride_the_settle() {
 /// (`_binary_path` and all), and the raw body of a binary one.
 type Crossed = Arc<Mutex<Vec<(&'static str, &'static str, Value, Vec<u8>)>>>;
 
-/// python `_WsEnd`: a bridge leg's memory half whose far end is a REAL socket
+/// A bridge leg's memory half whose far end is a REAL socket
 /// into `web_id`'s web_ws — every frame crosses the codec, and every frame is
 /// kept as it crossed. The leg says its own `hello` at boot, which makes its
 /// kernel the host's peer.

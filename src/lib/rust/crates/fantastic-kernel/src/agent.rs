@@ -40,8 +40,8 @@ impl std::fmt::Display for AgentId {
     }
 }
 
-/// Persistent fields written to `<root>/agent.yaml`. Matches the
-/// shape Python persists, byte-for-byte.
+/// Persistent fields written to `<root>/agent.yaml`.
+/// The shape is fixed, byte-for-byte.
 ///
 /// `meta` flattens into the JSON object — `display_name`, `port`,
 /// `root`, etc. all appear at the top level alongside `id` /
@@ -58,11 +58,10 @@ pub struct AgentRecord {
     pub meta: Map<String, Value>,
     /// Parent id, omitted for the root.
     ///
-    /// DECLARED LAST, so it SERIALIZES last — python writes `id`,
+    /// DECLARED LAST, so it SERIALIZES last — the record is written as `id`,
     /// `handler_module`, the meta, then `parent_id`, because structure wins: a
     /// `parent_id` that leaked into meta must not shadow where the agent
-    /// actually sits (`P/kernel/_agent.py:510-527`). The port declared it third
-    /// and every record on the wire and on disk disagreed with python's.
+    /// actually sits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
 }
@@ -84,10 +83,10 @@ pub struct Agent {
     pub(crate) meta: std::sync::RwLock<Map<String, Value>>,
     /// Direct children, in CREATION ORDER.
     ///
-    /// Python's `_children` is a plain dict, so the tree, `tree=ids` and every
+    /// Children are kept in a plain ordered list, so the tree, `tree=ids` and every
     /// descendant walk read insertion order. A `DashMap` has no order at all,
-    /// which is why the port sorted by id at every reader — and printed a tree
-    /// python never prints. Reach it through [`Agent::add_child`],
+    /// which is why this is a plain list: no reader sorts by id, and the tree keeps
+    /// its creation order. Reach it through [`Agent::add_child`],
     /// [`Agent::remove_child`] and [`Agent::child_ids`]; children counts are
     /// small and no site looks one up by key.
     pub(crate) children: std::sync::RwLock<Vec<Arc<Agent>>>,
@@ -99,15 +98,15 @@ pub struct Agent {
     pub root_path: PathBuf,
     /// Skip disk writes when true (cli, repl, in-test fixtures).
     pub ephemeral: bool,
-    /// Handler dispatches currently RUNNING on this agent — python's
-    /// `_in_flight`. Bumped at dispatch start, dropped in the `finally`; it is
+    /// Handler dispatches currently RUNNING on this agent.
+    /// Bumped at dispatch start, dropped in the `finally`; it is
     /// the `backlog` every state event and the state snapshot report. Queue
-    /// depth is a different number and was never what python answered.
+    /// depth is a different number.
     in_flight: std::sync::atomic::AtomicI64,
-    /// `Some` for an agent on a CONNECTED PEER KERNEL (python's `RemoteTarget`):
+    /// `Some` for an agent on a CONNECTED PEER KERNEL:
     /// built by one send for `<guid>|<agent id>`, never registered in this tree,
     /// and dispatched through the peer's route instead of a handler here. Its
-    /// `parent_id` is `None` like python's `parent = None`, so every path that
+    /// `parent_id` is `None` so every path that
     /// reads "no parent" as "the root" must ask [`Agent::is_remote`] first.
     pub(crate) remote: Option<crate::peers::RemoteRef>,
 }
@@ -199,13 +198,13 @@ impl Agent {
         self.in_flight.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Enter a dispatch (python's `self._in_flight += 1`).
+    /// Enter a dispatch.
     pub(crate) fn in_flight_enter(&self) {
         self.in_flight
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Leave a dispatch — python's `max(0, self._in_flight - 1)`, clamped so a
+    /// Leave a dispatch, clamped so a
     /// stray drain can never take the counter negative.
     pub(crate) fn in_flight_leave(&self) {
         #[allow(deprecated)]
@@ -238,7 +237,7 @@ impl Agent {
             .map(str::to_string)
     }
 
-    /// `display_name or id` — python's truthiness: an EMPTY name is no name.
+    /// `display_name or id` — an EMPTY name is no name.
     /// The `name` of every added/removed state event and snapshot row.
     pub fn name_or_id(&self) -> String {
         self.display_name()
@@ -316,8 +315,8 @@ impl Agent {
     }
 
     /// Whether the record's `delete_lock` is TRUTHY. Substrate refuses
-    /// cascade-delete on locked agents. Python truthiness
-    /// (`P/kernel/_agent.py` `_find_locked_descendant`): `1`, `"yes"` or a
+    /// cascade-delete on locked agents. Truthiness is loose:
+    /// `1`, `"yes"` or a
     /// non-empty list lock too — CLI `k=v` coercion hands over an int.
     pub fn is_delete_locked(&self) -> bool {
         self.meta
@@ -342,7 +341,7 @@ impl Agent {
             .any(|c| c.id == *id)
     }
 
-    /// Snapshot of direct child ids, in CREATION ORDER — python's dict order.
+    /// Snapshot of direct child ids, in CREATION ORDER.
     pub fn child_ids(&self) -> Vec<AgentId> {
         self.children
             .read()
@@ -361,7 +360,7 @@ impl Agent {
     }
 
     /// Wire a child in. Re-wiring an id that is already there REPLACES it in
-    /// place, keeping its position — python's `dict[k] = v`.
+    /// place, keeping its position.
     pub(crate) fn add_child(&self, child: Arc<Agent>) {
         let mut kids = self.children.write().expect("children lock poisoned");
         match kids.iter().position(|c| c.id == child.id) {

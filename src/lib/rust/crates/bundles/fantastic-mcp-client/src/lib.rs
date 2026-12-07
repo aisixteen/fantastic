@@ -1,5 +1,4 @@
-//! mcp_client — ONE remote MCP server as an agent. Python
-//! `mcp_client/tools.py`, text for text.
+//! mcp_client — ONE remote MCP server as an agent.
 //!
 //! `create_agent handler_module=mcp_client.tools url=<the server's MCP endpoint>
 //! credentials={store, ref}` (optional — a keyless server takes none). Its `boot`

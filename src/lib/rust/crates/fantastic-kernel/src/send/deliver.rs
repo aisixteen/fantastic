@@ -393,9 +393,9 @@ impl Kernel {
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs_f64(d.secs)).await;
                     if let Some(deliver) = kernel.ledger.unjoin(execution_id, token) {
-                        // PYTHON'S PROSE, verbatim: the JOINED execution's id (not
+                        // The JOINED execution's id (not
                         // this joiner's own dispatch, which never gets one) — bare
-                        // digits, python's `{int!r}`. The execution itself keeps
+                        // digits. The execution itself keeps
                         // running; only this caller's delivery gave up.
                         let mut r = crate::refusal::refusal(
                             crate::refusal::TIMEOUT,

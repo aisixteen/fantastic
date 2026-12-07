@@ -1,6 +1,4 @@
-//! Static tests of the CI files and the files the OS image ships (what the Python
-//! `scripts/ci/test_*.py`, `kiosk/ci/test_kiosk_workflow.py`, `kiosk/os/ci/test_session_package.py`,
-//! `test_wifi_fixture.py` and the workflow tests of `container/server/test_container_check.py` said).
+//! Static tests of the CI files and the files the OS image ships.
 //!
 //! The workflows and unit files are read as text: what the CI jobs and `dpkg` do with
 //! them is the jobs'; here: what the files say.
@@ -452,7 +450,7 @@ fn ini(text: &str) -> HashMap<String, HashMap<String, String>> {
     out
 }
 
-/// `shlex.split`: whitespace-separated words, with single and double quotes and backslash escapes.
+/// Shell-style split: whitespace-separated words, with single and double quotes and backslash escapes.
 fn shlex(s: &str) -> Vec<String> {
     let (mut words, mut cur, mut have) = (Vec::new(), String::new(), false);
     let mut chars = s.chars().peekable();
@@ -688,7 +686,7 @@ fn networkmanager_leaves_the_access_point_radio_alone() {
 // ── the helpers of this file ─────────────────────────────────────────────────
 
 #[test]
-fn shlex_splits_like_python() {
+fn shlex_splits_quotes_and_escapes() {
     assert_eq!(shlex(r#"A=1 B="x y" 'z w' q\ r"#), ["A=1", "B=x y", "z w", "q r"]);
     assert_eq!(shlex(""), Vec::<String>::new());
 }

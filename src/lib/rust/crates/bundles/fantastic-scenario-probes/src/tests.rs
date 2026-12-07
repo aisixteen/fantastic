@@ -1,6 +1,6 @@
 //! Unit tests for the scenario fixtures. Every call goes through the kernel, so each
 //! probe's own entry (`Call::parse`) judges it the way it does in a scenario: a
-//! fixture that refuses differently from python makes a scenario measure the
+//! fixture that refuses differently makes a scenario measure the
 //! FIXTURE instead of the kernel.
 
 use super::*;
@@ -592,9 +592,9 @@ async fn vault_opens_only_with_the_right_code() {
 // ── slow ────────────────────────────────────────────────────────────────────
 
 /// `sleep` takes the stated time and echoes the value; a missing, boolean, text or
-/// negative `seconds` is refused naming the arg; `fail` raises python's class.
+/// negative `seconds` is refused naming the arg; `fail` raises its own class.
 #[tokio::test]
-async fn slow_sleep_work_and_fail_are_pythons() {
+async fn slow_sleep_work_and_fail_behave_exactly() {
     let k = kernel();
     let id = agent(&k, "slow", SLOW_MODULE, json!({}));
     let t0 = std::time::Instant::now();

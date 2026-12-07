@@ -158,7 +158,7 @@ mod declared {
 /// What the bundle is for — its one short man text.
 const MAN: &str = "The terminal renderer: it prints the events an agent streams to it (tokens, lines, phase markers, context notices) to stdout.";
 
-/// `  [source] ` when a source is named, else two spaces — python's `say`.
+/// `  [source] ` when a source is named, else two spaces.
 fn say_prefix(src: Option<&str>) -> String {
     match src.filter(|s| !s.is_empty()) {
         Some(s) => format!("  [{s}] "),
@@ -167,7 +167,7 @@ fn say_prefix(src: Option<&str>) -> String {
 }
 
 /// `  [source]` / ` ` — the status/context variant, which puts its own space
-/// after the prefix. Python's two differ by exactly that trailing space.
+/// after the prefix. The two differ by exactly that trailing space.
 fn line_prefix(src: Option<&str>) -> String {
     match src.filter(|s| !s.is_empty()) {
         Some(s) => format!("  [{s}]"),
@@ -189,7 +189,7 @@ fn text_or(map: &Map<String, Value>, key: &str, default: &str) -> String {
 }
 
 /// `text` without its C0/C1 control characters (and DEL), newline and tab kept —
-/// python's `_CONTROL`: what a terminal INTERPRETS instead of printing (an OSC
+/// what a terminal INTERPRETS instead of printing (an OSC
 /// title or clipboard write, a cursor move, a line erase). Agent and model text
 /// reaches this sink from callers it does not know.
 fn terminal_safe(text: &str) -> String {
@@ -198,7 +198,7 @@ fn terminal_safe(text: &str) -> String {
         .collect()
 }
 
-/// THE one write to the terminal — python `_write`: every line this sink prints
+/// THE one write to the terminal — every line this sink prints
 /// goes through [`terminal_safe`].
 fn write(text: &str) {
     print!("{}", terminal_safe(text));
@@ -222,7 +222,7 @@ fn render_status(args: &Status) -> Option<String> {
                 // exit — decided by KEY PRESENCE, so a null preview still exits
                 format!("{prefix} ← {verb}({target})  {}", if preview.is_null() { String::new() } else { text_of(preview) })
             } else {
-                // entry — args summary on the line, python's `json.dumps`
+                // entry — args summary on the line, as compact JSON
                 let args = tool
                     .get("args")
                     .filter(|v| !v.is_null())

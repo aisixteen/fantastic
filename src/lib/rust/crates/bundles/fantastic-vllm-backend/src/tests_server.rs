@@ -1,5 +1,4 @@
-//! What a record leaves out is READ FROM THE SERVER — python
-//! `tests/test_server_read.py`, case for case. The bodies are the shapes a live
+//! What a record leaves out is READ FROM THE SERVER. The bodies are the shapes a live
 //! vLLM answers with.
 
 use super::server::{self, kv_slots, metrics_url, served_model};

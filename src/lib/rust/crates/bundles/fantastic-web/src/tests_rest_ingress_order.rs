@@ -1,5 +1,4 @@
-//! web_rest judges a request BEFORE it reads the body, and bounds the body — the
-//! twin of python `web_rest/tests/test_web_rest_ingress_order.py`.
+//! web_rest judges a request BEFORE it reads the body, and bounds the body.
 //!
 //! The rule judges the request on what it says up front (its target and its
 //! `X-Fantastic-Auth` credential), and only an admitted request's body is read —
@@ -301,7 +300,7 @@ async fn an_undeclared_oversize_body_stops_at_the_bound() {
 }
 
 /// The bound, on the body stream itself: chunks are pulled only until it is
-/// crossed (python reads `request.stream()` and stops there).
+/// crossed.
 #[tokio::test]
 async fn the_capped_read_stops_at_the_bound() {
     use std::sync::atomic::{AtomicUsize, Ordering};

@@ -454,7 +454,7 @@ async fn pending_futures_rejected_on_close() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     // Delete A — its read loop tears down in `on_delete` and every pending
     // forward fails with a close-flavoured reply. Through DELETE, not a
-    // `shutdown` verb: as in python, `shutdown` is a lifecycle no-op a caller
+    // `shutdown` verb: `shutdown` is a lifecycle no-op a caller
     // may send and nothing tears down behind it.
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
@@ -795,7 +795,7 @@ async fn deny_inbound_refuses_inbound_call() {
         .await
         .remove(0)
         .result;
-    // reflect surfaces the policy back (read-key == write-key, py parity).
+    // reflect surfaces the policy back (read-key == write-key).
     let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "reflect"}),
@@ -900,7 +900,7 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
 
     // A BINARY call is an ordinary execution: the frame id NAMES it, so the same
     // id replayed (a reconnect re-sending its queue) joins the recorded outcome
-    // and writes nothing — python `_engine` sets `item["id"]` for every call.
+    // and writes nothing — every call carries `item["id"]`.
     peer.send_binary(
         json!({"type":"call","id":"w1","target":"fb",
                "payload":{"type":"write_stream","path":"blob.bin","truncate":true,"bytes":null}}),
@@ -1158,7 +1158,7 @@ async fn asymmetric_ingress_egress_via_engine() {
         .result;
     assert_eq!(reflect["ingress_rule"], "deny_ingress");
     assert_eq!(reflect["egress_rule"], "password_egress");
-    // no `auth` in reflect — a WRITE shorthand only (py parity)
+    // no `auth` in reflect — a WRITE shorthand only
     assert!(reflect.get("auth").is_none());
 
     // inbound is refused even with a token (ingress = deny_inbound, not password)
@@ -1402,7 +1402,7 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
         .result;
 }
 
-// ─── python parity (plan §2 A7) ──────────────────────────────────
+// ─── wire behaviour (plan §2 A7) ──────────────────────────────────
 
 /// Create a bridge agent of either derivation with arbitrary record meta.
 async fn create_leg(kernel: &Arc<Kernel>, handler: &str, id: &str, meta: Value) {
@@ -1530,7 +1530,7 @@ async fn a_bridge_reflects_exactly_what_its_gate_enforces() {
 }
 
 /// Reflect's key order, sentence, default
-/// transport, family fields, verbs and emits are python's.
+/// transport, family fields, verbs and emits are pinned here.
 #[tokio::test]
 async fn reflect_key_order_per_family() {
     let tmp = TempDir::new().unwrap();
@@ -1647,10 +1647,10 @@ async fn reflect_key_order_per_family() {
     );
 }
 
-/// Boot's error texts are python's, and a relay leg that is
+/// Boot's error texts are pinned, and a relay leg that is
 /// missing `partner_guid` mints no guid.
 #[tokio::test]
-async fn boot_error_texts_match_python() {
+async fn boot_error_texts_are_exact() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_two_family_kernel(&tmp).await;
 
@@ -1668,7 +1668,7 @@ async fn boot_error_texts_match_python() {
         json!({"error": "bridge: memory transport requires test injection"})
     );
 
-    // ws with no peer_id / no port — python's ValueError texts, wrapped.
+    // ws with no peer_id / no port — the ValueError texts, wrapped.
     let ws = id_for("a713_ws", &tmp);
     create_leg(&kernel, WS_HANDLER_MODULE, &ws, json!({"transport": "ws"})).await;
     assert_eq!(
@@ -1738,9 +1738,9 @@ async fn relay_boot_missing_partner_mints_no_guid() {
         Value::Null,
         "a refused boot leaves no identity behind"
     );
-    // A bad `role` is python's ValueError text, ROLES repr and all. The guid is
+    // A bad `role` gives the ValueError text, ROLES repr and all. The guid is
     // minted BEFORE that check, through `kernel.update` — so the `updated` state
-    // event the root loader persists from is published (python `_relay.py`).
+    // event the root loader persists from is published.
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let sink = Arc::clone(&seen);
     let _tap = kernel.add_state_subscriber(Arc::new(move |ev, _| {
@@ -1804,7 +1804,7 @@ async fn reflect_connected_false_after_peer_close_and_boot_rebuilds() {
         json!(false),
         "a peer that hung up is not connected"
     );
-    // …and a closed leg boots again (python: `already` only while open).
+    // …and a closed leg boots again (`already` only while open).
     inject_pair(&AgentId::from(bid.as_str()), &AgentId::from("a710_peer2"));
     assert_eq!(
         ask(&kernel, &bid, json!({"type": "boot"})).await,
@@ -1812,9 +1812,9 @@ async fn reflect_connected_false_after_peer_close_and_boot_rebuilds() {
     );
 }
 
-/// Forward's refusals and error texts are python's.
+/// Forward's refusals and error texts are pinned.
 #[tokio::test]
-async fn forward_error_texts_match_python() {
+async fn forward_error_texts_are_exact() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("a715", &tmp);
@@ -1849,7 +1849,7 @@ async fn forward_error_texts_match_python() {
     let st = ask(&kernel, &bid, json!({"type": "reflect"})).await;
     assert_eq!(st["pending_count"], 0, "a timed-out forward leaves the pending table: {st}");
 
-    // an inbound `error` frame RESOLVES the forward with python's text.
+    // an inbound `error` frame RESOLVES the forward with the peer's text.
     let call = peer
         .recv_frame()
         .await
@@ -1928,9 +1928,9 @@ async fn a_forward_settles_from_the_remote_settle_frame() {
     assert_eq!(st["pending_count"], 0, "{st}");
 }
 
-/// The directory replies are python's shapes.
+/// The directory replies have fixed shapes.
 #[tokio::test]
-async fn directory_replies_match_python() {
+async fn directory_replies_have_fixed_shapes() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_two_family_kernel(&tmp).await;
     let relay = id_for("a716", &tmp);
@@ -1986,7 +1986,7 @@ async fn reconnect_emits_bridge_down_then_bridge_up() {
         }
     }
     // A reader on the bridge's OWN inbox sees the REQUESTS too, each mirrored
-    // BEFORE its handler runs — python's `>reconnect reconnect bridge_down
+    // BEFORE its handler runs — `>reconnect reconnect bridge_down
     // bridge_up` — so the echo never lands behind the events the handler emits.
     assert_eq!(
         kinds,
@@ -1995,11 +1995,11 @@ async fn reconnect_emits_bridge_down_then_bridge_up() {
     );
 }
 
-/// A booted leg's work is registered as python names it: `read_loop`
+/// A booted leg's work is registered under one name: `read_loop`
 /// (both derivations), and each registration is a `task` ROW under the
 /// id `ps` reports.
 #[tokio::test]
-async fn booted_bridge_ps_rows_match_python() {
+async fn booted_bridge_ps_rows_name_read_loop() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("a718", &tmp);
@@ -2142,8 +2142,8 @@ async fn a_remote_event_flows_only_for_a_subscribed_src() {
 }
 
 /// A frame that does not decode (or decodes to a non-object) is SKIPPED
-/// and the reader keeps going, exactly as python's `WSTransport.recv` loops
-/// (`ws_bridge/_ws.py:67-81`). Before the fix the first bad frame became a
+/// and the reader keeps going.
+/// Before the fix the first bad frame became a
 /// `TransportError::Other` that broke the engine read loop while the transport
 /// still reported `connected:true`.
 #[tokio::test]
@@ -2188,8 +2188,8 @@ async fn a_malformed_frame_is_skipped_and_the_reader_survives() {
         "the first DECODABLE frame is what recv hands back"
     );
     t.close().await;
-    // python `_ws.send` raises `ConnectionClosed(str(e))`: the library's text,
-    // with no `ws send:` prefix of the port's own.
+    // A send on a closed socket raises `ConnectionClosed` with the library's text,
+    // with no `ws send:` prefix of its own.
     match t.send_frame(json!({"type": "ping"})).await {
         Err(transport::TransportError::ConnectionClosed(m)) => {
             assert!(!m.starts_with("ws send"), "a rust-only prefix: {m}");
@@ -2242,7 +2242,7 @@ async fn an_unknown_verb_is_refused_by_the_leg_on_both_families() {
     assert_eq!(r["verb"], json!("list_peers"), "{r}");
 }
 
-/// A relay leg's minted `guid` is python's
+/// A relay leg's minted `guid` is
 /// `uuid.uuid4().hex` — 32 lowercase hex, version nibble 4, RFC-4122 variant.
 #[tokio::test]
 async fn a_minted_relay_guid_is_a_uuid4_hex() {
@@ -2359,7 +2359,7 @@ async fn a_binary_non_forward_verb_is_answered_by_the_text_dispatch() {
 
 /// A binary `forward` ships ONE binary `call` frame — the body raw beside the
 /// header at the path it had inside the forwarded payload (`_binary_path:
-/// ["payload", "bytes"]`, `bytes: null` in python's position) — and a binary
+/// ["payload", "bytes"]`, `bytes: null` in its original position) — and a binary
 /// reply's body comes back as the reply body, at its slot of the reply.
 #[tokio::test]
 async fn a_binary_forward_ships_raw_bytes_and_returns_the_reply_body() {
@@ -2538,13 +2538,11 @@ async fn both_family_shells_share_one_behaviour() {
     }
 }
 
-/// A leg across its lifetime: a live record change, a sender restart (python
-/// `ws_bridge/tests/test_leg_lifetime.py`).
+/// A leg across its lifetime: a live record change, a sender restart.
 #[path = "tests_leg_lifetime.rs"]
 mod leg_lifetime;
 
-/// The relay password lives in a credential_store (python
-/// `relay_connector/tests/test_relay_credentials.py`).
+/// The relay password lives in a credential_store.
 #[path = "tests_relay_credentials.rs"]
 mod relay_credentials;
 
@@ -2553,7 +2551,7 @@ mod relay_credentials;
 mod redial;
 
 /// The two-way leg (#476): `hello` at every boot, an inbound `watch` gated and
-/// streamed back (python `ws_bridge/tests/test_two_way_leg.py`).
+/// streamed back.
 #[path = "tests_two_way.rs"]
 mod two_way;
 

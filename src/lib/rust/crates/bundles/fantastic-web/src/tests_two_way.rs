@@ -1,8 +1,7 @@
 //! THE TWO-WAY KERNEL BRIDGE (issue #476): kernel A's `ws_bridge` dials kernel
 //! B's `web_ws` and says `hello {guid, leg}`; from then on B calls A's agents as
 //! `<A guid>|<agent>` and watches them, gated by A's leg (its `ingress_rule`, then
-//! its own `can` lines on A's agents). The twin of python
-//! `web_ws/tests/test_two_way.py`.
+//! its own `can` lines on A's agents).
 //!
 //! Every case runs on BOTH transports: `memory` (A's leg on an in-process half
 //! whose far end the test pipes into a real socket on B) and `ws` (A's leg dials

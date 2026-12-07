@@ -1,9 +1,9 @@
-//! CPython's string splitters and strippers.
+//! String splitters and strippers.
 //!
-//! All three run over CPython's OWN whitespace predicate ([`is_space`], generated
-//! from CPython 3.11), which is NOT rust's `char::is_whitespace`: python counts
-//! the information separators `\x1c`–`\x1f` as whitespace and rust does not. A
-//! grep that used rust's predicate missed a line python found, and a `strip()`
+//! All three run over their OWN whitespace predicate ([`is_space`]), which is
+//! NOT `char::is_whitespace`: it counts the information separators
+//! `\x1c`–`\x1f` as whitespace and `char::is_whitespace` does not. A
+//! grep that used `char::is_whitespace` missed such a line, and a `strip()`
 //! that used it left a separator on a title.
 //!
 //! `splitlines` is its own set again — the boundaries are `\n`, `\r`, `\r\n`,
@@ -12,13 +12,13 @@
 
 use crate::unicode::is_space;
 
-/// `str.strip()` — python whitespace off both ends.
+/// `str.strip()` — whitespace off both ends.
 #[must_use]
 pub fn py_strip(s: &str) -> &str {
     s.trim_matches(is_space)
 }
 
-/// `str.split()` with no separator: runs of python whitespace split, and leading
+/// `str.split()` with no separator: runs of whitespace split, and leading
 /// / trailing runs produce no empty fields.
 #[must_use]
 pub fn py_split_whitespace(s: &str) -> Vec<&str> {

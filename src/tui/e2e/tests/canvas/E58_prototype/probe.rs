@@ -122,7 +122,7 @@ fn exec_agents(rig: &Rig) -> Vec<Value> {
         .collect()
 }
 
-/// Python's `str(x)` of an `allowed` list, as far as a name lookup needs it.
+/// The text of an `allowed` list, as far as a name lookup needs it.
 fn allowed_text(e: &Value) -> String {
     match &e["allowed"] {
         Value::Array(a) => a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect::<Vec<_>>().join(", "),

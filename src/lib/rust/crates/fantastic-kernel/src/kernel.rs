@@ -32,11 +32,10 @@ pub const SELF_PLACEHOLDER: &str = "@self";
 ///
 /// The second argument is the event payload's RAW BODY — its slot within
 /// `payload` and the bytes ([`crate::outcome::Blob`]) — for a traffic event whose
-/// payload carried bytes. Python
-/// queues the bytes inside the payload dict and its WS tap re-encodes the whole
-/// event as a binary frame; a `serde_json::Value` cannot hold bytes, so the body
+/// payload carried bytes. A `serde_json::Value` cannot hold bytes, so the body
 /// rides beside the event exactly as it rides beside an
-/// [`crate::inbox::InboxItem`]. `None` for every event with no bytes.
+/// [`crate::inbox::InboxItem`], and a WS tap re-encodes the whole event as a
+/// binary frame. `None` for every event with no bytes.
 pub type StateSubscriber = Arc<dyn Fn(&Value, Option<&crate::outcome::Blob>) + Send + Sync>;
 
 /// The registry of state taps. Agent lifecycle + traffic telemetry only:
@@ -51,9 +50,9 @@ const LIFECYCLE_KINDS: [&str; 3] = ["added", "updated", "removed"];
 
 /// [`Kernel::publish_state_with_body`]'s body, against the bare registry.
 ///
-/// `ts` is stamped HERE and LAST (python `{**event, "ts": time.time()}`), so
+/// `ts` is stamped HERE and LAST (`{**event, "ts": now}`), so
 /// every event carries the moment it was published and no caller has to
-/// remember to add one. No subscribers = no work at all, as in python.
+/// remember to add one. No subscribers = no work at all.
 pub(crate) fn publish_state_to(
     subs: &StateSubs,
     event: Value,
@@ -101,12 +100,10 @@ pub(crate) fn publish_state_to(
     }
 }
 
-/// One subscriber call, ISOLATED — python: `try: cb(event) except
-/// Exception as e: print(f"  [kernel] state subscriber raised: {e}",
-/// file=sys.stderr)`, and the loop moves on to the next subscriber. A
-/// rust callback has no `Result` to fail with — the equivalent of
-/// "raised" is a panic, caught here so one broken tap never silences
-/// every other subscriber for the rest of the process.
+/// One subscriber call, ISOLATED: a callback has no `Result` to fail with, so
+/// "raised" is a panic, caught here and logged to stderr, and the loop moves on
+/// to the next subscriber. One broken tap never silences every other
+/// subscriber for the rest of the process.
 fn call_state_subscriber(cb: &StateSubscriber, event: &Value, body: Option<&crate::outcome::Blob>) {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(event, body)));
     if let Err(payload) = outcome {
@@ -137,10 +134,9 @@ pub struct Kernel {
     /// [`Self::register`] / [`Self::unregister`] and read through
     /// [`Self::agent_ids`].
     ///
-    /// Python's registry is a plain dict, so the shutdown sweep
-    /// and the snapshot walk it in the order agents were registered. A
-    /// `DashMap` has none, so the port sorted by id at each reader and answered
-    /// a registry python never answers.
+    /// The shutdown sweep and the snapshot walk the registry in the order agents
+    /// were registered. A `DashMap` has none, so this list keeps it; sorting by id
+    /// at each reader would answer a different order.
     agent_order: RwLock<Vec<AgentId>>,
     /// Per-id inbox (agents + synthetic browser client ids).
     pub inboxes: DashMap<AgentId, crate::inbox::InboxSender>,
@@ -176,8 +172,7 @@ pub struct Kernel {
     /// work already in flight finishing itself.
     draining: std::sync::atomic::AtomicBool,
     /// The ROOT LOADER's record writer, once its `boot` installed one. Held so
-    /// a one-shot can drain it synchronously before the process exits, exactly
-    /// as python's `call` mode awaits `root._fs_flush_loop.aflush()`.
+    /// a one-shot can drain it synchronously before the process exits,.
     record_writer: std::sync::Mutex<Option<crate::persistence::PersistWriter>>,
     /// Has [`Self::shutdown`] already run? The SIGTERM handler and any atexit
     /// safety net must not double-walk the tree.
@@ -202,8 +197,7 @@ pub struct Kernel {
     /// The executions whose handlers DEFERRED their settle ([`Self::defer`]),
     /// waiting for [`Self::settle_deferred`].
     pub(crate) defers: crate::send::DeferTable,
-    /// Per-KERNEL state a bundle keeps ON the kernel's context, by key — python's
-    /// `ctx._ai_memory` attribute: two kernels in one process (tests, a
+    /// Per-KERNEL state a bundle keeps ON the kernel's context, by key: two kernels in one process (tests, a
     /// multi-kernel host) never share it. See [`Self::extension`].
     extensions: DashMap<&'static str, Arc<dyn std::any::Any + Send + Sync>>,
     /// CONNECTED PEER KERNELS — guid → the LIVE routes to it (a set per guid: the
@@ -220,7 +214,7 @@ pub struct Kernel {
     /// The on-disk children-container dir name — `<agent>/<children_dir>/<child>`
     /// for EVERY agent of this tree. The root record declares it (a
     /// self-describing layout sets e.g. `host_agents`); [`Self::load`] reads it,
-    /// default `agents`. Python `Kernel.children_dir`.
+    /// default `agents`.
     children_dir: RwLock<String>,
     /// The compiled grants (#851): Cedar's capped answers per agent, recompiled
     /// by [`Self::register`], [`Self::unregister`] and every `can` write. See
@@ -228,17 +222,14 @@ pub struct Kernel {
     pub(crate) grants: crate::authz::compiled::Compiled,
 }
 
-/// One bound for every agent's `shutdown` dispatch. Python
-/// `Kernel.SHUTDOWN_VERB_TIMEOUT`.
+/// One bound for every agent's `shutdown` dispatch.
 /// The verbs [`Kernel::announce`] tells an agent: its lifecycle, nothing else.
 const LIFECYCLE_VERBS: [&str; 2] = ["boot", "shutdown"];
 
 const SHUTDOWN_VERB_TIMEOUT: f64 = 30.0;
-/// How long in-flight work may take to settle before it is cancelled. Python
-/// `Kernel.QUIET_TIMEOUT`.
+/// How long in-flight work may take to settle before it is cancelled.
 const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-/// How long a cancelled batch may take to record its ending. Python
-/// `Kernel.SETTLE_TIMEOUT`.
+/// How long a cancelled batch may take to record its ending.
 const SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Default for Kernel {
@@ -287,7 +278,7 @@ impl Kernel {
         }
     }
 
-    /// The children-container dir name of this tree (python `ctx.children_dir`).
+    /// The children-container dir name of this tree.
     #[must_use]
     pub fn children_dir_name(&self) -> String {
         self.children_dir
@@ -296,7 +287,7 @@ impl Kernel {
             .clone()
     }
 
-    /// Where `agent`'s children live — python `Agent._children_dir()`:
+    /// Where `agent`'s children live:
     /// `<root_path>/<ctx.children_dir>`.
     #[must_use]
     pub fn children_dir_of(&self, agent: &Agent) -> PathBuf {
@@ -318,7 +309,7 @@ impl Kernel {
             .unwrap_or_else(|_| panic!("kernel extension {key:?} holds another type"))
     }
 
-    /// Patch an agent's meta — python `Agent.update(agent_id, **meta)`: the meta
+    /// Patch an agent's meta: the meta
     /// is merged, and the `updated` state event (the CHANGED KEYS) is what drives
     /// a loader to re-persist the record. No disk write here. `None` when no such
     /// agent.
@@ -460,7 +451,7 @@ impl Kernel {
     /// (`next_id`) is where this run starts, and this run's first block is
     /// reserved in memory. Never edits a record (save → load → save is
     /// identical); `kernel_start` writes the bound, and a started kernel persists
-    /// every later block. Python `Kernel.load`'s tail.
+    /// every later block.
     pub fn restore_counter(&self, root_meta: &serde_json::Map<String, Value>) {
         let nid = root_meta
             .get("next_id")
@@ -512,7 +503,7 @@ impl Kernel {
         }
     }
 
-    /// Drain the record writer's dirty set NOW — python's `aflush`. A no-op
+    /// Drain the record writer's dirty set NOW. A no-op
     /// when no loader has booted (nothing is queued and nothing would land).
     pub async fn flush_records(self: &Arc<Self>) {
         let w = self.record_writer.lock().expect("writer poisoned").clone();
@@ -521,7 +512,7 @@ impl Kernel {
         }
     }
 
-    /// GRACEFUL TREE-WIDE PROCESS SHUTDOWN — python `Kernel.shutdown`.
+    /// GRACEFUL TREE-WIDE PROCESS SHUTDOWN.
     ///
     /// [`Self::shutdown_agents`] (drain, the `shutdown` verb, quiet), then the
     /// ROOT bundle's `flush_pending` — awaited BEFORE the teardown walk, so the
@@ -545,8 +536,8 @@ impl Kernel {
             .as_deref()
             .and_then(|hm| self.bundles.get(hm))
         {
-            // Its writes are the kernel's own traffic (python wraps the hook in
-            // `shutdown_context()`): written while draining, the store would
+            // Its writes are the kernel's own traffic (the hook runs in the shutdown
+            // context): written while draining, the store would
             // answer "draining" and the last records would never land.
             if let Err(e) = crate::send::with_shutdown(bundle.flush_pending(&root.id, self)).await {
                 eprintln!("  [shutdown] flush_pending raised: {e}");
@@ -562,17 +553,15 @@ impl Kernel {
         self.shutdown_walk(&root).await;
     }
 
-    /// Does this agent's bundle DECLARE `verb` — python's
-    /// `Agent.advertises(verb)` (`_agent.py:1160`), which reads the module's
-    /// `VERBS` table and dispatches nothing.
+    /// Does this agent's bundle DECLARE `verb`: a read of the bundle's
+    /// declared verbs that dispatches nothing.
     ///
     /// Read STATICALLY from [`crate::bundle::Bundle::verbs`] — the same
     /// declarations `reflect` renders — never through `send`: a dispatch would mint a
     /// message id and write a call row, a task row, a ledger execution and a
-    /// watcher echo for a question python answers with an attribute lookup.
+    /// watcher echo for a question that is only a table lookup.
     ///
-    /// False for a bare agent and for a handler_module no registry holds
-    /// (python's unimportable bundle advertises nothing).
+    /// False for a bare agent and for a handler_module no registry holds.
     pub async fn advertises(self: &Arc<Self>, id: &AgentId, verb: &str) -> bool {
         let Some(agent) = self.agents.get(id).map(|e| Arc::clone(&e)) else {
             return false;
@@ -651,9 +640,8 @@ impl Kernel {
                 return;
             };
             let Some(bundle) = self.bundles.get(hm) else {
-                // python imports the module to find its hook and SAYS when it
-                // cannot (`print(f"  [shutdown] {self.id} import {hm!r} raised:
-                // {e}", file=sys.stderr)`) — an agent whose bundle this runtime
+                // The bundle is looked up to find its hook, and the log SAYS when it
+                // cannot be: an agent whose bundle this runtime
                 // lacks is named in the log, not skipped silently.
                 eprintln!(
                     "  [shutdown] {} import {} raised: {}",
@@ -663,9 +651,8 @@ impl Kernel {
                 );
                 return;
             };
-            // Python's exact text is "hook raised", not "on_shutdown
-            // raised" (`print(f"  [shutdown] {self.id} hook raised: {e}",
-            // file=sys.stderr)`).
+            // The text is "hook raised", not "on_shutdown
+            // raised".
             if let Err(e) = bundle.on_shutdown(&agent.id, self).await {
                 eprintln!("  [shutdown] {} hook raised: {e}", agent.id.0);
             }
@@ -687,16 +674,15 @@ impl Kernel {
     /// The kernel keeps serving afterwards — reads, `ledger`, the flusher —
     /// until the process exits.
     ///
-    /// WHO GETS TOLD is python's `advertises("shutdown")`: does this agent's
-    /// bundle DECLARE the verb. Python reads the module's `VERBS` table — a
-    /// pure attribute read that dispatches nothing. Rust's declaration lives in
+    /// WHO GETS TOLD is `advertises("shutdown")`: does this agent's
+    /// bundle DECLARE the verb. The declaration lives in
     /// the bundle's own reflect map, so the read is [`Self::advertises`]: the
     /// handler is called DIRECTLY, with no message id, no call row, no task
     /// table entry, no ledger execution and no watcher fanout.
     ///
     /// Going through `send` would write one `call`/`reflect` row per agent per
     /// shutdown — plus, through `apply_reflect_flags`, an `internal` roster row
-    /// on every node of the tree — where python writes nothing at all.
+    /// on every node of the tree, which a direct call avoids.
     pub async fn shutdown_agents(self: &Arc<Self>) -> Value {
         self.draining
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -792,7 +778,7 @@ impl Kernel {
     /// reads would let `watch` mirror into it forever. [`Self::ensure_inbox`] IS
     /// the reader registration, and every caller of it drains what it gets.
     pub(crate) fn register(&self, agent: Arc<Agent>) {
-        // Re-registering an id keeps its place, as python's `dict[k] = v` does.
+        // Re-registering an id keeps its place.
         {
             let mut order = self.agent_order.write().expect("agent order poisoned");
             if !order.contains(&agent.id) {
@@ -817,8 +803,7 @@ impl Kernel {
             .map(|e| Arc::clone(&e))
     }
 
-    /// Register `id` as a READER and hand back its queue — python's
-    /// `Kernel.ensure_inbox`.
+    /// Register `id` as a READER and hand back its queue.
     ///
     /// This call IS the registration: a queue exists iff someone called this to
     /// get one, and every caller that does drains it (the WS proxy for a
@@ -855,7 +840,7 @@ impl Kernel {
         }
     }
 
-    /// Every registered id, in REGISTRATION ORDER — python's registry walk.
+    /// Every registered id, in REGISTRATION ORDER.
     ///
     /// The one ordered view of [`Self::agents`]. Readers that answer a caller
     /// (the shutdown sweep, the snapshot) go through here; a
@@ -954,9 +939,9 @@ impl Kernel {
     /// Push a state event to every subscriber. Keep callbacks short —
     /// they run on the dispatching task.
     ///
-    /// `ts` is stamped HERE and LAST (python `{**event, "ts": time.time()}`), so
+    /// `ts` is stamped HERE and LAST (`{**event, "ts": now}`), so
     /// every event carries the moment it was published and no caller has to
-    /// remember to add one. No subscribers = no work at all, as in python.
+    /// remember to add one. No subscribers = no work at all.
     pub fn publish_state(&self, event: Value) {
         self.publish_state_with_body(event, None);
     }
@@ -971,7 +956,7 @@ impl Kernel {
 
     /// [`Self::publish_state`] for a traffic event whose payload carried bytes:
     /// the raw body travels beside the event so a tap can rebuild the binary
-    /// frame python sends.
+    /// frame.
     pub fn publish_state_with_body(&self, event: Value, body: Option<&crate::outcome::Blob>) {
         publish_state_to(&self.state_subscribers, event, body);
     }
@@ -1056,8 +1041,7 @@ impl Kernel {
     /// kernels produce equal output for equal in-memory state — the
     /// medium difference is irrelevant here.
     ///
-    /// Pure read; the records are SORTED BY ID (python `save`'s
-    /// `records.sort(key=id)`), so [`Self::save_json`] is byte-deterministic for
+    /// Pure read; the records are SORTED BY ID, so [`Self::save_json`] is byte-deterministic for
     /// equal kernel state. Ephemeral agents are skipped (they're per-process
     /// composition, never round-trip through a snapshot).
     pub fn save(&self) -> KernelState {
@@ -1099,7 +1083,7 @@ impl Kernel {
             .filter(|id| !dropped.contains(id))
             .filter_map(|id| self.agents.get(&id).map(|e| e.value().record()))
             .collect();
-        // python `records.sort(key=lambda r: r["id"])`.
+        // Sorted by id.
         agents.sort_by(|a, b| a.id.cmp(&b.id));
         KernelState { agents }
     }
@@ -1147,8 +1131,8 @@ impl Kernel {
         self.load_records(records)
     }
 
-    /// [`Self::load`] for the RAW records a document holds — python
-    /// `Kernel.load(records)`: [`validate_records`] FIRST (a bad document is a
+    /// [`Self::load`] for the RAW records a document holds:
+    /// [`validate_records`] FIRST (a bad document is a
     /// no-op, the live tree untouched), then the children-dir name off the root
     /// record, then the tree rebuilt.
     ///
@@ -1225,8 +1209,8 @@ impl Kernel {
                 if let Some(pid) = parent_id.as_ref() {
                     if skip_ids.contains(pid) {
                         // Cascade skip — parent was dropped (weak-load).
-                        // SILENT, as python is: `_kernel.py:1019-1031` returns
-                        // without a line for the skipped subtree.
+                        // SILENT: no line is printed
+                        // for the skipped subtree.
                         skip_ids.insert(rec.id.clone());
                         made_progress = true;
                         continue;
@@ -1318,12 +1302,11 @@ impl Kernel {
     }
 
     /// Synchronous read of every loaded agent's identity + in-flight handler
-    /// count. Mirrors python's `Kernel.state_snapshot`. A state watcher's own
+    /// count. A state watcher's own
     /// bootstrap reads it cut to what it covers
     /// ([`Self::state_watch_snapshot`]). No queue puts, no fanout.
     ///
-    /// Each entry: `{agent_id, name, backlog}`. REGISTRATION ORDER (python walks
-    /// `self.agents.values()`), with each agent's real backlog.
+    /// Each entry: `{agent_id, name, backlog}`. REGISTRATION ORDER, with each agent's real backlog.
     pub fn state_snapshot(&self) -> Vec<Value> {
         self.agent_ids()
             .into_iter()
@@ -1344,13 +1327,12 @@ impl Kernel {
 mod tests;
 
 /// Validate a flat record list before anything is torn down; `Ok` names the one
-/// root. Python `kernel/_state.py` `validate_records`, check for check and text
-/// for text: a falsy id, the id rule a create declares (`AGENT_ID_PATTERN`), the
+/// root. Checks, in order: a falsy id, the id rule a create declares (`AGENT_ID_PATTERN`), the
 /// reserved keys (sorted), a duplicate, not exactly one root, a parent outside
 /// the set, and records unreachable from the root.
 ///
 /// # Errors
-/// [`KernelError::InvalidSnapshot`] carrying python's `SnapshotError` text.
+/// [`KernelError::InvalidSnapshot`] carrying the snapshot error text.
 pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> {
     use fantastic_bundle::{py_repr, py_repr_value};
     let bad = |m: String| Err(KernelError::InvalidSnapshot(m));

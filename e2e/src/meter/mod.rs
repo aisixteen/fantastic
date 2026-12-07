@@ -1,10 +1,10 @@
-//! THE METER — what each test cost the model, per request (ported from `helpers/meter.py`
-//! and the report in `agentic::pricing`, #779).
+//! THE METER — what each test cost the model, per request (the report is in
+//! `agentic::pricing`, #779).
 //!
 //! * [`server`] — the forwarder the launcher starts when `E2E_METER=1`
 //!   (`fantastic-e2e meter --port P --upstream URL --out meter.jsonl`): every request of a
 //!   test lands in `meter.jsonl` under the test's name, and as `passes/<tag>/NNN.txt`
-//!   beside it. BYTE-COMPATIBLE with the Python meter: the rig's scripts read both.
+//!   beside it. The rig's scripts read both.
 
 pub mod server;
 

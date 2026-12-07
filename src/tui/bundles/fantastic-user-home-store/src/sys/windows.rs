@@ -46,8 +46,7 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// The variable naming the user's home dir (the first python's
-/// `ntpath.expanduser` reads).
+/// The variable naming the user's home dir (the first one a `~` expansion reads).
 pub(crate) const USER_HOME: &str = "USERPROFILE";
 
 /// Create the directory `d` (its parent exists), private from the start.

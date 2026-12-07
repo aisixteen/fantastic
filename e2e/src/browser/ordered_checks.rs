@@ -1,6 +1,6 @@
 //! The named checks of a canvas probe, kept in the order they were made, and the tail every
 //! one of them ends with: the summary, the info print and the `N/M pass` verdict note
-//! (the `r` / `info` / `rig.finish(...)` tail of the Python probes, #779 wave 5b).
+//! (the `r` / `info` / `rig.finish(...)` tail, #779 wave 5b).
 
 use super::rig::Rig;
 use crate::verdict::Outcome;

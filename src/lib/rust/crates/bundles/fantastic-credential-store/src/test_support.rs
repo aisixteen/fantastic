@@ -1,5 +1,5 @@
-//! TEST WIRING for an agent that reads a key from a credential store — the twin
-//! of python `ai_core/tests/test_credentials.py`'s `_mk`. Composed the way an
+//! TEST WIRING for an agent that reads a key from a credential store.
+//! Composed the way an
 //! operator would: one FILE-backed store under the root (its file in the test's
 //! temp dir — never the user's home), the ref DECLARED by `update_agent` with its
 //! its `host`, the value stored by a MARKED `set` (which never

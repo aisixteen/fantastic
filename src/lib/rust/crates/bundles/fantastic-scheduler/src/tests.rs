@@ -269,7 +269,7 @@ async fn wait_for(mut pred: impl FnMut() -> bool, secs: f64) -> bool {
 
 /// Stop a scheduler's tick loop the way an operator would.
 ///
-/// `shutdown` is NOT a verb — python has no such key and it answers
+/// `shutdown` is NOT a verb — it answers
 /// `scheduler: unknown type 'shutdown'`. The tick loop is a kernel TASK, so the way
 /// to stop one is to cancel that task (or delete the agent, which does the same
 /// through `on_delete`).
@@ -296,7 +296,7 @@ async fn reflect_reports_state() {
         .result;
     assert_eq!(r["id"], sch.as_str());
     assert_eq!(r["paused"], false);
-    // `create_agent` auto-fires boot (Python parity — see
+    // `create_agent` auto-fires boot (see
     // lifecycle::create_from_payload), so the tick loop is running by
     // reflect time.
     assert_eq!(r["running"], true);
@@ -304,7 +304,7 @@ async fn reflect_reports_state() {
 
 #[tokio::test]
 async fn boot_succeeds_without_store_schedule_failfasts() {
-    // Boot never needs a store (python): the tick loop starts; the first WRITE
+    // Boot never needs a store: the tick loop starts; the first WRITE
     // surfaces the loader's error, and nothing lingers in the cache.
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, _hits) = mk_probed(&tmp, &[], None, false).await;
@@ -478,7 +478,7 @@ async fn unschedule_removes() {
 async fn pause_resume_flips_meta() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    // python `fantastic_kernel::test_support::update(&kernel, id, paused=…)`: each flip publishes the `updated`
+    // `fantastic_kernel::test_support::update(&kernel, id, paused=…)`: each flip publishes the `updated`
     // state event the root loader persists from.
     let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
     let sink = Arc::clone(&seen);
@@ -517,8 +517,7 @@ async fn pause_resume_flips_meta() {
 }
 
 /// `tick_now` answers the fire's OUTCOME: `{type:'tick'}` sent to an AI agent,
-/// which has no such verb, is a refusal `{fired:true}` alone would hide. Python
-/// `test_tick_now_reports_a_refused_fire`.
+/// which has no such verb, is a refusal `{fired:true}` alone would hide.
 #[tokio::test]
 async fn tick_now_reports_a_refused_fire() {
     let tmp = TempDir::new().unwrap();
@@ -1011,7 +1010,7 @@ async fn an_idle_scheduler_never_wakes_and_a_change_wakes_it() {
     stop_tick(&kernel, &sch).await;
 }
 
-// ─── python parity (plan §2 A5) ──────────────────────────────────
+// ─── exact texts and layouts ──────────────────────────────────
 
 /// `reflect` renders every declared verb, in declaration order, with its arguments.
 #[tokio::test]
@@ -1056,9 +1055,9 @@ async fn reflect_renders_every_declared_verb() {
     );
 }
 
-/// Refusals quote with python's `repr`.
+/// Refusals quote with `py_repr`.
 #[tokio::test]
-async fn refusal_text_uses_python_repr() {
+async fn refusal_text_quotes_values_with_py_repr() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1204,10 +1203,10 @@ async fn paused_record_field_is_a_bool() {
     assert_eq!(r["paused"], true, "{r}");
 }
 
-/// The sidecar bytes are python's `yaml_io.dump`: a block YAML sequence,
+/// The sidecar bytes are a block YAML sequence,
 /// indent 2, key order kept, unicode verbatim (`allow_unicode`).
 #[tokio::test]
-async fn schedules_sidecar_uses_python_yaml_layout() {
+async fn schedules_sidecar_is_a_block_yaml_sequence() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1232,8 +1231,8 @@ async fn schedules_sidecar_uses_python_yaml_layout() {
     );
 }
 
-/// `delete_agent` evicts the process schedule cache (python's
-/// `on_delete`): an agent recreated under the same id in the same
+/// `delete_agent` evicts the process schedule cache
+/// (`on_delete`): an agent recreated under the same id in the same
 /// process starts empty instead of inheriting its predecessor's schedules.
 #[tokio::test]
 async fn recreated_scheduler_drops_the_process_cache() {
@@ -1339,7 +1338,7 @@ async fn failed_tick_persist_does_not_refire_next_tick() {
 }
 
 /// The other half — `tick_now` ROLLS THE CACHE BACK when its persist fails
-/// (python decrements `run_count` by hand), while `pause` keeps its change.
+/// (it decrements `run_count` by hand), while `pause` keeps its change.
 #[tokio::test]
 async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
     let tmp = TempDir::new().unwrap();
@@ -1386,9 +1385,9 @@ async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
 }
 
 /// The per-schedule pause/resume reply leads with the FLAG,
-/// then the id (python's key order).
+/// then the id.
 #[tokio::test]
-async fn pause_reply_key_order_matches_python() {
+async fn pause_reply_leads_with_the_flag() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1415,11 +1414,11 @@ async fn pause_reply_key_order_matches_python() {
     );
 }
 
-/// A failed tick persist and a failed history append each print python's
-/// `logging.lastResort` line (`scheduler/tools.py:236-239,286-289`), not rust's
+/// A failed tick persist and a failed history append each print a bare
+/// line, not the
 /// old `tracing` text. Captured through the injected writer the fix introduces.
 #[tokio::test]
-async fn a_failed_persist_prints_python_line() {
+async fn a_failed_persist_prints_a_bare_line() {
     let tmp = TempDir::new().unwrap();
     // NO STORE: every `persist_blob` fails, which is the point.
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_log"], None, false).await;
@@ -1508,8 +1507,8 @@ async fn unknown_type_is_refused_by_the_entry() {
     assert_eq!(r["arg"], "payload.type", "{r}");
 }
 
-/// A schedule id is python's
-/// `f"sch_{secrets.token_hex(3)}"` — 6 LOWERCASE hex, random per schedule.
+/// A schedule id is
+/// `sch_` + 6 LOWERCASE hex, random per schedule.
 #[tokio::test]
 async fn schedule_ids_are_sch_and_token_hex_3() {
     let tmp = TempDir::new().unwrap();

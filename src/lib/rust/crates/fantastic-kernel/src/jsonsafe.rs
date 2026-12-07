@@ -4,14 +4,13 @@
 //! through `serde_json::to_value(..).unwrap()`, and `to_value` re-PARSES an
 //! arbitrary-precision number from its stored text. This kernel stores exactly
 //! one number whose text is not JSON: the `Infinity` / `-Infinity` / `NaN`
-//! token python's `json.dumps(..., allow_nan=True)` writes
+//! token that JSON writers with NaN allowed write
 //! ([`crate::scalar`]). Feeding one back through `to_value` returns
 //! `Error("invalid number")` — so `json!` PANICS on it and
 //! `to_value(..).unwrap_or(Value::Null)` silently answers `null`.
 //!
 //! Either way a caller's value is lost: `fantastic_kernel kernel create_agent …
-//! nan=nan` would panic in the traffic event, or print `null` where python
-//! prints the record.
+//! nan=nan` would panic in the traffic event, or print `null` where the record should print.
 //!
 //! So nothing that carries a value a CALLER supplied — a payload, a reply, an
 //! agent record, an outcome — may be assembled with `json!`. Use [`obj`], which
@@ -32,7 +31,7 @@ pub(crate) fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
     Value::Object(out)
 }
 
-/// One agent record as JSON, in python's key order: `id`, `handler_module`,
+/// One agent record as JSON, in this key order: `id`, `handler_module`,
 /// the meta in insertion order, then `parent_id` (structure wins — see
 /// [`AgentRecord`]). Optional fields are omitted when absent, exactly as the
 /// derived `Serialize` omits them.
@@ -56,21 +55,21 @@ pub(crate) fn record_value(rec: &AgentRecord) -> Value {
     Value::Object(out)
 }
 
-/// How a raw reply BODY is written where python's reply dict holds the bytes
+/// How a raw reply BODY is written where the reply holds the bytes
 /// natively (its slot — the `bytes` key for a bundle's reply).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyAs {
-    /// `{len: N}` — what a memory store holds (python `_store_safe`; base64 is
+    /// `{len: N}` — what a memory store holds (base64 is
     /// banned, a length is the honest record).
     Len,
-    /// `"<bytes:N>"` — what a JSON wire carries (python `_json_safe`).
+    /// `"<bytes:N>"` — what a JSON wire carries.
     Marker,
 }
 
 /// `value` with the raw `body` written at its slot, per `how`. No body ⇒ the
 /// value verbatim; a body whose slot `value` cannot hold (a non-object reply) is
-/// not written. A rust `Value` never holds bytes itself — the body rides beside
-/// it — so this is the whole of python's `_store_safe`/`_json_safe`.
+/// not written. A `Value` never holds bytes itself — the body rides beside
+/// it — so this is the whole of the body-to-value mapping.
 #[must_use]
 pub fn with_body(value: &Value, body: Option<&crate::outcome::Blob>, how: BodyAs) -> Value {
     let Some(body) = body else {

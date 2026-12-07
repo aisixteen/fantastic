@@ -8,7 +8,7 @@
 //! measures it again.
 //!
 //! lane runs through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says what
-//! that changes against the `gi` window the Python twin opens.
+//! that changes.
 
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
@@ -128,7 +128,7 @@ fn step(t0: Instant, what: &str) {
     eprintln!("E88 +{:.0}s {what}", t0.elapsed().as_secs_f64());
 }
 
-/// Python's `round()` of a float to an int (ties to even).
+/// A float rounded to an int, ties to even.
 fn rnd(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
@@ -346,7 +346,7 @@ impl Scene<'_> {
     async fn webkitgtk_steps(&mut self, wk: &mut WebKitGtk, cids: &[String]) -> Result<()> {
         self.info.insert("webkitgtk_ua".into(), json!(wk.ua));
         let mut lane = Lane::Gtk(wk);
-        // the page's viewport, as the window gave it (the Python twin's window was 1400 x 900)
+        // the page's viewport, as the window gave it
         let size = lane.js("[innerWidth, innerHeight]").await?;
         self.info.insert("webkitgtk_viewport".into(), size);
         lane.until("!!document.getElementById('canvas')", 30.0).await?;
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn python_statistics() {
+    fn median_p95_and_rounding_are_exact() {
         // int(32 * 0.95) - 1 = 29: the 30th of 32
         let v: Vec<f64> = (1..=32).map(f64::from).collect();
         let s = stats(&v);

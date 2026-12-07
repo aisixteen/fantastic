@@ -101,8 +101,8 @@ async fn every_declared_verb_answers_null_rather_than_an_error() {
     }
 }
 
-/// The tool-call entry line renders `json.dumps(args or {})`, not
-/// serde's compact spelling: python separates with `, ` and `: `, and escapes
+/// The tool-call entry line renders the args as JSON, not
+/// serde's compact spelling: it separates with `, ` and `: `, and escapes
 /// non-ASCII.
 #[test]
 fn status_handler_renders_phase_markers() {
@@ -217,7 +217,7 @@ async fn a_detail_that_is_not_an_object_is_refused_by_name() {
 /// Every line this sink prints loses its C0/C1 control characters
 /// (and DEL), newline and tab kept: an escape sequence in agent or model text was
 /// INTERPRETED by the operator's terminal (a title, a clipboard write, a rewritten
-/// line). The same strings as python's `test_agent_text_reaches_the_terminal_…`.
+/// line).
 #[test]
 fn terminal_safe_strips_control_characters_but_newline_and_tab() {
     // An OSC window title (BEL-terminated), an erase-line CSI, a C1 CSI, a

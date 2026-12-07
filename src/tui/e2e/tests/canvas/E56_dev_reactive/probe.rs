@@ -10,12 +10,12 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "dev_reactive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// Python's `json.dumps` of one string (ASCII-escaped).
+/// One string as a JSON literal (ASCII-escaped).
 fn dumps_str(s: &str) -> String {
     fantastic_e2e::value::json_ascii(&Value::String(s.to_string()))
 }
 
-/// Python's `json.dumps` of a list of strings (`", "` between items).
+/// A list of strings as a JSON literal (`", "` between items).
 fn dumps_list(v: &[String]) -> String {
     format!("[{}]", v.iter().map(|s| dumps_str(s)).collect::<Vec<_>>().join(", "))
 }

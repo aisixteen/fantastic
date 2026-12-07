@@ -1,9 +1,9 @@
 //! The Windows side of [`crate::sys`]: no login shell, and programs by their
-//! `PATHEXT` extension (python `shutil.which`).
+//! `PATHEXT` extension.
 
 use std::path::Path;
 
-/// python `shutil._WIN_DEFAULT_PATHEXT`: what `which` tries when `PATHEXT` is unset.
+/// What `which` tries when `PATHEXT` is unset.
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC";
 
 /// Windows has no login shell: a process's PATH is the user's own (the
@@ -28,7 +28,7 @@ fn pathext() -> Vec<String> {
 }
 
 /// The name a shell runs the file named `file` by, and its rank among the files
-/// of one directory that share that name (lower wins) — python `shutil.which`: a
+/// of one directory that share that name (lower wins): a
 /// file ending in a `PATHEXT` extension is run by its name WITHOUT it (`git.exe`
 /// is `git`), and `which git` tries the extensions in `PATHEXT` order (`.COM`
 /// before `.EXE`). Any other file is no program.

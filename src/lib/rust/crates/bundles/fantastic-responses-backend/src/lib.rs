@@ -5,7 +5,7 @@
 //! assembly, the one-pass loop (incl. RAW tool-call parsing), status phase
 //! machine and history persistence live in ai-core.
 //!
-//! Python `responses_backend` is canonical. Responses-local extras:
+//! Responses-local extras:
 //!
 //! - the key is read before EACH request from the record's `credentials: {store,
 //!   ref}` — a ref in a `credential_store`, sent only to the ref's host
@@ -57,14 +57,13 @@ pub const DEFAULT_MAX_TOKENS: i64 = 8192;
 /// EDGE TRANSPORT FAILURES. A 4xx, or any 5xx
 /// carrying a JSON body, is the endpoint deliberately answering and stays loud;
 /// these codes with a NON-JSON body are a CDN/proxy error page and are retried,
-/// bounded. Python `provider.py`'s `TRANSPORT_CODES`.
+/// bounded.
 const TRANSPORT_CODES: [u16; 8] = [502, 503, 504, 520, 521, 522, 523, 524];
 
-/// Attempts spent on a transport code before giving up — python `RETRIES`.
+/// Attempts spent on a transport code before giving up.
 const RETRIES: u32 = 2;
 
-/// Seconds slept between transport attempts, times the attempt number — python
-/// `BACKOFF`.
+/// Seconds slept between transport attempts, times the attempt number.
 const BACKOFF: f64 = 1.5;
 
 /// Reasoning deltas: raw chain of thought (an open-weights model behind a proxy)
@@ -127,8 +126,8 @@ fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .default_headers(headers)
         .connect_timeout(Duration::from_secs(15))
-        // A fresh connection per request and HTTP/1.1 only — python opens a new
-        // `httpx.AsyncClient` per pass; a pooled or h2 connection through the
+        // A fresh connection per request and HTTP/1.1 only: a new
+        // client per pass, since a pooled or h2 connection through the
         // CloudFront proxy can die mid-request.
         .pool_max_idle_per_host(0)
         .http1_only()
@@ -155,10 +154,10 @@ fn drop_cached_client(self_id: &AgentId) {
 
 // ── plain messages → Responses translation ──────────────────────────
 
-/// Python `responses_backend.provider._to_responses`: ai-core's messages →
+/// ai-core's messages →
 /// (`instructions`, typed input items).
 ///
-/// The LAST system message wins (an assignment in python) and a falsy one means
+/// The LAST system message wins and a falsy one means
 /// no `instructions` key at all; a falsy user/assistant content becomes
 /// `(no content)`; every other role is dropped. Tool calls and replies are already
 /// inline text, so there is no function_call/function_call_output translation.
@@ -206,7 +205,7 @@ struct ResponsesProvider {
     key: Arc<dyn KeySource>,
     max_tokens: i64,
     /// The record's `sampling` object, merged VERBATIM into the body after the
-    /// fixed fields (python `body.update(self._sampling)`); it may not name a
+    /// fixed fields; it may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
     sampling: Map<String, Value>,
     /// The endpoint's reported prompt size and the last stop reason — ai_core
@@ -242,7 +241,7 @@ impl Provider for ResponsesProvider {
         messages: &[Value],
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
-        // Python's order: the endpoint, then the model, then the key (read
+        // The order: the endpoint, then the model, then the key (read
         // inside the pass, before the request).
         if self.endpoint.is_empty() {
             return Err(ProviderError::raised(
@@ -257,7 +256,7 @@ impl Provider for ResponsesProvider {
                  one. Name a model on the agent record (model=...).",
             ));
         }
-        // PYTHON'S KEY ORDER — `model, input, max_output_tokens, stream, store,
+        // THE KEY ORDER — `model, input, max_output_tokens, stream, store,
         // instructions`, then the record's sampling knobs.
         let (instructions, items) = to_responses(messages);
         let mut body = Map::new();
@@ -278,8 +277,8 @@ impl Provider for ResponsesProvider {
             body.insert(k.clone(), v.clone());
         }
         let body = Value::Object(body);
-        // THE KEY, read before EACH request (python `await self._key(...)` in
-        // the headers): a refused read raises inside the pass.
+        // THE KEY, read before EACH request
+        // in the headers; a refused read raises inside the pass.
         let key = self.key.key(&self.endpoint).await?.unwrap_or_default();
         let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
             .map_err(|e| ProviderError::raised(format!("api_key has illegal header chars: {e}")))?;
@@ -360,8 +359,8 @@ struct SseState {
     final_response: Option<Value>,
     /// Set once the terminal event arrived: nothing after it is read.
     stop: bool,
-    /// The `type` of every `response.output_item.added` item, in order — python's
-    /// `kinds`. The one fact that tells "the model wrote a native call" from "the
+    /// The `type` of every `response.output_item.added` item, in order.
+    /// The one fact that tells "the model wrote a native call" from "the
     /// connection died before any content". A missing type appends `None`.
     kinds: Vec<Value>,
     wrap: fantastic_ai_core::think::ThinkWrap,
@@ -402,7 +401,7 @@ impl SseState {
     }
 
     /// The stream ended: record the stop reason, then the terminality verdict.
-    /// Python: `"max_tokens" if reason == "max_output_tokens" else (reason or
+    /// The stop reason: `"max_tokens" if reason == "max_output_tokens" else (reason or
     /// status)`; a bounded side call cut at its bound is an answer; anything but
     /// `completed` is a loud error naming what the stream contained.
     fn finish(&self) -> Option<String> {
@@ -532,12 +531,12 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
 }
 
 /// `FANTASTIC_AI_WIRE=1` prints the outgoing budget and each completion's terminal
-/// status with its item types — python `provider.py`'s two lines, nothing else.
+/// status with its item types — two lines, nothing else.
 fn wire_on() -> bool {
     std::env::var("FANTASTIC_AI_WIRE").as_deref() == Ok("1")
 }
 
-/// python `f"[wire] -> max_output_tokens={…} items={len(items)}"`.
+/// The request line, `[wire] -> max_output_tokens={…} items={n}`.
 fn wire_request_line(body: &Value, items: usize) -> String {
     format!(
         "[wire] -> max_output_tokens={} items={}",
@@ -545,7 +544,7 @@ fn wire_request_line(body: &Value, items: usize) -> String {
     )
 }
 
-/// python `f"[wire] <- status={status!r} reason={reason!r} items={kinds!r}"`.
+/// The reply line, `[wire] <- status=… reason=… items=…`.
 fn wire_reply_line(st: &SseState) -> String {
     format!(
         "[wire] <- status={} reason={} items={}",
@@ -749,11 +748,11 @@ impl Handler for ResponsesBundle {
 }
 
 /// The provider this agent is configured for — built per call from the record
-/// (python `make_provider`) with the key read for the pass from the record's
+/// with the key read for the pass from the record's
 /// `credentials` (a step before it, #795).
 /// The record is passed in (`complete` lays the pass's `model` over the agent's).
 fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
-    // python's argument order: `endpoint`, `model`, `max_tokens`, then the
+    // The argument order: `endpoint`, `model`, `max_tokens`, then the
     // provider's own check of `sampling`.
     // `endpoint` and `model` are REQUIRED on the record — nothing is guessed.
     let (endpoint, model) = match (
@@ -806,8 +805,7 @@ fn build_provider_with(agent_id: &AgentId, meta: Map<String, Value>, key: Arc<dy
     })
 }
 
-/// Request-body keys this provider sets itself; `sampling` may not touch them
-/// (python `provider._OWNED_KEYS`).
+/// Request-body keys this provider sets itself; `sampling` may not touch them.
 const OWNED_KEYS: [&str; 6] = [
     "model",
     "input",
@@ -817,7 +815,7 @@ const OWNED_KEYS: [&str; 6] = [
     "store",
 ];
 
-/// `reflect` — python `_make_reflect` with no `reflect_extra`.
+/// `reflect` with no extra fields.
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(verbs::reflect_base(
         agent_id,

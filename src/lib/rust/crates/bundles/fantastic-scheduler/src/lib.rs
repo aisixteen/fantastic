@@ -16,7 +16,7 @@
 //! NO IDLE WAKEUPS: the fire loop sleeps until the EARLIEST
 //! due schedule, or — none due, or the scheduler paused — until something
 //! changes: a schedule added, removed, paused or resumed, or the scheduler's own
-//! record updated (`paused`). An idle scheduler wakes never. Python `_tick_loop`.
+//! record updated (`paused`). An idle scheduler wakes never.
 //!
 //! A SCHEDULE FIRES AS THE SCHEDULER. The tick loop is a task the scheduler's own
 //! `boot` spawned, so every fire is the scheduler's send: the gate judges the
@@ -63,11 +63,10 @@ pub mod verbs;
 const MAN: &str = "A recurring-task scheduler: it keeps a list of schedules, each a call to a target agent every so many seconds, fires the due ones as itself, and records every fire in its history.";
 
 /// Maximum history entries kept per scheduler (ring-trim threshold).
-/// Matches Python's `HISTORY_MAX`.
 pub const HISTORY_MAX: usize = 500;
 
 /// Per scheduler: what wakes its fire loop (a change), and the state tap that
-/// pokes it when the scheduler's own record is updated. Python `_wake`/`_unsub`.
+/// pokes it when the scheduler's own record is updated.
 type Wakes = HashMap<AgentId, (Arc<Notify>, Option<SubscriberToken>)>;
 static WAKES: OnceLock<Mutex<Wakes>> = OnceLock::new();
 
@@ -98,12 +97,12 @@ fn poke(agent_id: &AgentId) {
 /// (and an operator's `cancel` on the row) aborts.
 static SCHEDULER_TASKS: OnceLockTaskMap = OnceLockTaskMap::new();
 
-/// In-process schedule cache, python's `_cache`. Every verb mutates it BEFORE it
+/// In-process schedule cache. Every verb mutates it BEFORE it
 /// persists, so the cache is what a failed write leaves behind, and nothing
 /// ever evicts it — not even `delete_agent`.
 static SCHEDULE_CACHE: OnceLockScheduleCache = OnceLockScheduleCache::new();
 
-/// Per scheduler: one history append at a time, python's `_history_locks`. An
+/// Per scheduler: one history append at a time. An
 /// append reads the event file, adds one document and writes it back across
 /// awaits; two fires (a schedule's own and a `tick_now`) interleaving there
 /// would each write over the other's event.
@@ -133,13 +132,12 @@ impl OnceLockTaskMap {
     }
 }
 
-/// python configures NO logging handler, so `logger.warning` / `logger.exception`
-/// reach `logging.lastResort` and print the BARE formatted message to stderr
-/// (`scheduler/tools.py:43`). This is that writer, with a sink tests can swap in
+/// Warnings go to stderr as the BARE formatted message, with no logging handler.
+/// This is that writer, with a sink tests can swap in
 /// to read the exact line back.
 static LOG_SINK: OnceLockLogSink = OnceLockLogSink::new();
 
-/// Emit one python `logging.lastResort` line.
+/// Emit one bare stderr line.
 fn log_line(msg: String) {
     if let Some(buf) = LOG_SINK.lock().as_mut() {
         buf.push(msg);
@@ -286,7 +284,7 @@ impl Handler for SchedulerBundle {
     }
 
     /// The tick loop and the SCHEDULE CACHE die with the agent.
-    /// Python's `_cache` is a module global keyed by agent id; evicting it here
+    /// The cache is a module global keyed by agent id; evicting it here
     /// keeps an agent recreated under the same id in the same process from
     /// seeing its predecessor's schedules.
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
@@ -355,8 +353,7 @@ const SCHEDULES_BLOB: &str = "schedules.yaml";
 const HISTORY_BLOB: &str = "schedule_events.yaml";
 
 /// The root loader the sidecars persist through, or `None` when the root is not
-/// a `kernel_state` (then a write fails loud and a read is empty). Python
-/// `_loader`.
+/// a `kernel_state` (then a write fails loud and a read is empty).
 fn loader(kernel: &Kernel) -> Option<Arc<fantastic_kernel::Agent>> {
     kernel
         .root()
@@ -379,7 +376,7 @@ async fn file_read(agent_id: &AgentId, kernel: &Arc<Kernel>, name: &str) -> Opti
 /// A persist failure as the loader reported it: `{error, reason?}`.
 type PersistError = Value;
 
-/// Python's shape for a failed write inside a verb:
+/// The shape of a failed write inside a verb:
 /// `{error: "scheduler.<verb>: <loader error>", reason?}`.
 fn persist_err(verb: &str, e: &PersistError) -> Value {
     let msg = e.get("error").and_then(Value::as_str).unwrap_or("");
@@ -419,7 +416,7 @@ async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> 
         return cached;
     }
     let raw = file_read(agent_id, kernel, SCHEDULES_BLOB).await;
-    // python `_load`: a YAML sequence, anything else (absent, malformed, not a
+    // A YAML sequence, anything else (absent, malformed, not a
     // list) reads as none.
     let parsed: Vec<Value> = match raw.map(|s| yaml_io::load(&s)) {
         Some(Ok(Value::Array(items))) => items,
@@ -436,11 +433,11 @@ async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> 
 
 /// Write the schedules out — RAM CACHE FIRST.
 ///
-/// python's `_load` hands back the cached LIST ITSELF and every verb mutates it in
-/// place, so by the time `_save` runs the cache already holds the change: a failed
+/// Loading hands back the cached LIST ITSELF and every verb mutates it in
+/// place, so by the time the save runs the cache already holds the change: a failed
 /// persist leaves it there (tick, unschedule, pause, resume keep the change), and
 /// only `schedule`/`tick_now` — which roll back explicitly — do not. Warming the
-/// cache on success alone made rust the opposite of python on every one of them.
+/// cache on success alone would reverse that on every one of them.
 ///
 /// The bytes are `yaml_io.dump(schedules)` — a block YAML sequence, the one
 /// emitter config the kernel's own files use.
@@ -466,7 +463,7 @@ async fn append_history(
     let prev = file_read(agent_id, kernel, HISTORY_BLOB)
         .await
         .unwrap_or_default();
-    // python `raw + yaml_io.row_to_doc(event)`: one `---` document per event.
+    // One `---` document per event.
     let mut combined = prev;
     combined.push_str(&event_doc(event));
     // Ring-trim if oversize: keep the newest HISTORY_MAX documents.
@@ -494,13 +491,13 @@ async fn read_history(agent_id: &AgentId, kernel: &Arc<Kernel>, limit: usize) ->
     events[events.len().saturating_sub(limit)..].to_vec()
 }
 
-/// One event as one stream document (python `yaml_io.row_to_doc(event)`).
+/// One event as one stream document (`yaml_io.row_to_doc`).
 fn event_doc(event: &Value) -> String {
     format!("{}{}", yaml_io::SEPARATOR, yaml_io::dump(event))
 }
 
 /// The event stream's documents that are mappings. A malformed stream reads
-/// EMPTY — reads are lenient, as python's `_parse_events` is.
+/// EMPTY — reads are lenient.
 fn parse_events(raw: &str) -> Vec<Value> {
     yaml_io::load_all(raw)
         .map(|docs| docs.into_iter().filter(Value::is_object).collect())
@@ -544,8 +541,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
             }
             if !due.is_empty() {
                 if let Err(e) = save_schedules(&agent_id, &kernel, &schedules).await {
-                    // python `logger.warning("scheduler %s: persist failed: %s", sid,
-                    // err.get("error"))` — an ABSENT `error` key reads `None`.
+                    // Warning "scheduler <sid>: persist failed: <error>" — an ABSENT `error` key reads `None`.
                     log_line(format!(
                         "scheduler {agent_id}: persist failed: {}",
                         fantastic_kernel::refusal::error_text(&e).unwrap_or_default()
@@ -674,14 +670,13 @@ async fn fired(
         "duration_ms": duration_ms,
     });
     if let Err(e) = append_history(agent_id, kernel, &event).await {
-        // python `logger.warning("scheduler %s: history persist failed: %s",
-        // sid, err.get("error"))`.
+        // Warning "scheduler <sid>: history persist failed: <error>".
         log_line(format!(
             "scheduler {agent_id}: history persist failed: {}",
             fantastic_kernel::refusal::error_text(&e).unwrap_or_default()
         ));
     }
-    // ONE delivery per tick (py-canonical): the payload send IS the tick; a
+    // ONE delivery per tick: the payload send IS the tick; a
     // target-echo of `schedule_fired` would double every delivery to a live
     // program's on_message. Telemetry rides the scheduler's own inbox and
     // schedule_events.yaml.
@@ -709,7 +704,7 @@ fn now_secs() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// python `scheduler.tools`' `f"sch_{secrets.token_hex(3)}"` — 3 bytes from
+/// A `sch_` id: 3 bytes from
 /// the OS CSPRNG as 6 lowercase hex. A failure is FATAL — no second source.
 fn mint_id() -> String {
     let mut buf = [0u8; 3];
@@ -760,7 +755,7 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     if let Some(existing) = tasks.get(agent_id) {
         // LIVENESS COMES FROM THE TABLE, which holds only running work.
         if kernel.tasks.contains(existing) {
-            // py `return {"running": True}` on BOTH branches: boot is
+            // Boot answers `{"running": True}` on BOTH branches: it is
             // idempotent and says nothing else, so a caller cannot branch on
             // whether it was first. A boot of a running loop makes it look again.
             drop(tasks);
@@ -775,10 +770,8 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // invisible to `ps`, beyond `cancel`, and sending under no identity — so
     // every fire reached the gate as the OPERATOR.
     let task = kernel.spawn_task(agent_id, "tick_loop", async move {
-        // python wraps the whole loop in `except Exception: logger.exception(
-        // "scheduler tick crashed for %s", sid)` (`scheduler/tools.py:243-244`)
-        // — a crash names the scheduler on stderr instead of vanishing. Rust's
-        // equivalent of an escaped exception is a panic, so the loop runs inside
+        // A crash of the whole loop names the scheduler on stderr instead of
+        // vanishing. An escaped exception here is a panic, so the loop runs inside
         // `catch_unwind`. The traceback body is not reproduced.
         let sid = id.clone();
         if AssertUnwindSafe(tick_loop(id, k))
@@ -827,7 +820,7 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     let mut schedules = load_schedules(agent_id, kernel).await;
     schedules.push(sch.clone());
     if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
-        // ROLL THE CACHE BACK, as python does: `save_schedules` has already put the
+        // ROLL THE CACHE BACK: `save_schedules` has already put the
         // new schedule there, and a failed persist must leave no phantom.
         let mut cache = SCHEDULE_CACHE.lock();
         let kept: Vec<Value> = cache
@@ -847,7 +840,7 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     json!({"schedule_id": sch["id"], "schedule": sch})
 }
 
-/// Does this stored schedule carry `sid`? python compares with `==` against the RAW
+/// Does this stored schedule carry `sid`? A stored id is compared with `==` against the RAW
 /// value, so only a string can ever match a stored string id.
 fn is_sched(s: &Value, sid: &Value) -> bool {
     s.get("id") == Some(sid)
@@ -878,7 +871,7 @@ async fn list_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 
 /// `pause`/`resume` — one schedule, or the whole scheduler.
 ///
-/// The per-schedule reply leads with the FLAG, then the id (python's key order).
+/// The per-schedule reply leads with the FLAG, then the id (this key order).
 async fn set_paused(
     agent_id: &AgentId,
     schedule_id: Option<String>,
@@ -933,7 +926,7 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
     let count = schedules[idx]["run_count"].as_u64().unwrap_or_default();
     schedules[idx]["run_count"] = json!(count + 1);
     if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
-        // ROLL THE BUMP BACK (py `s["run_count"] -= 1`): `save_schedules` already
+        // ROLL THE BUMP BACK (`run_count` is decremented): `save_schedules` already
         // wrote the incremented list into the cache.
         schedules[idx]["run_count"] = json!(count);
         SCHEDULE_CACHE.lock().insert(agent_id.clone(), schedules);
@@ -941,8 +934,7 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
     }
     // THE OUTCOME, not just the fact. `{fired:true}` alone hides a target that
     // refuses every fire (e.g. `{type:'tick'}` sent to an AI agent, which has no
-    // such verb), and the model never learns the payload is wrong. Python
-    // canonical. The reply DEFERS until the fire settles (#795): nothing waits,
+    // such verb), and the model never learns the payload is wrong. The reply DEFERS until the fire settles (#795): nothing waits,
     // the fire's settle answers this call.
     let d = match kernel.defer() {
         Ok(d) => d,

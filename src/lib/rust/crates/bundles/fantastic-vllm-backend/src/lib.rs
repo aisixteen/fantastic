@@ -1,8 +1,6 @@
 //! vLLM LLM bundle — talks to a vLLM server DIRECTLY.
 //!
-//! Mirrors python's `vllm_backend` (`provider.py` + `tools.py`), which is the
-//! canonical reference: every default, refusal text and reflect key here is
-//! python's. It speaks vLLM's own OpenAI-compatible surface —
+//! It speaks vLLM's own OpenAI-compatible surface —
 //! `POST {endpoint}/chat/completions` — with no proxy and no protocol
 //! translation in between. NO native tool-calling: the provider streams raw
 //! text and ai-core reads its calls out of the finished answer through the dialect layer.
@@ -73,7 +71,7 @@ const CFG: BackendConfig = BackendConfig {
 // ─── sampling ───────────────────────────────────────────────────────────────
 
 /// THE SAMPLING KNOBS A REQUEST MAY CARRY: the calling chat's (#632: the request knobs are
-/// the chat's, sent with each `complete`), in python's key order. A knob the chat leaves out
+/// the chat's, sent with each `complete`), in a fixed key order. A knob the chat leaves out
 /// is NOT sent: the server's own defaults (the model card) apply. `reasoning_effort` is a
 /// CHAT-TEMPLATE input. The HARD thinking limit is the chat's alone (#782).
 const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "reasoning_effort"];
@@ -134,7 +132,7 @@ pub struct SessionTable {
 
 impl SessionTable {
     /// Mark `key` live and most-recently used. `Ok(Some(key))` names the
-    /// conversation ROTATED OUT to make room (`evict`); `Err` is python's
+    /// conversation ROTATED OUT to make room (`evict`); `Err` is the
     /// `KvSlotsFull` (`reject`).
     ///
     /// # Errors
@@ -167,7 +165,7 @@ impl SessionTable {
                          (kv_overflow=reject) — retry in ~{retry_after:.0}s, or set \
                          kv_overflow=evict to rotate the least-recently-used out"
                     ),
-                    // python raises its own `KvSlotsFull(RuntimeError)`, and a
+                    // the full table raises its own `KvSlotsFull(RuntimeError)`, and a
                     // raise renders as `<class name>: <message>`.
                     kind: "KvSlotsFull",
                     class: fantastic_ai_core::provider::ErrorClass::Pass,
@@ -204,8 +202,8 @@ fn tables() -> &'static Mutex<HashMap<String, SessionTable>> {
     TABLES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Run `f` on `endpoint`'s table, creating it on first use (python
-/// `table_for`, a `setdefault`).
+/// Run `f` on `endpoint`'s table, creating it on first use (a
+/// `setdefault`).
 fn with_table<T>(endpoint: &str, f: impl FnOnce(&mut SessionTable) -> T) -> T {
     let mut all = tables().lock().expect("vllm tables poisoned");
     f(all
@@ -213,14 +211,14 @@ fn with_table<T>(endpoint: &str, f: impl FnOnce(&mut SessionTable) -> T) -> T {
         .or_default())
 }
 
-/// Seconds on a monotonic clock — python `time.monotonic`. Only differences
+/// Seconds on a monotonic clock — only differences
 /// are ever used, so the origin is arbitrary.
 fn monotonic() -> f64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
     ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-/// python `str(m.get("content", ""))`.
+/// The message's `content` as text (empty when absent).
 fn content_text(m: &Value) -> String {
     m.get("content").map(fantastic_ai_core::helpers::shown).unwrap_or_default()
 }
@@ -263,7 +261,7 @@ pub const MESSAGE_OVERHEAD: i64 = 16;
 /// An UPPER bound on the prompt's tokens: every byte of each message's role and
 /// content (a byte-level BPE token is at least one byte) plus
 /// [`MESSAGE_OVERHEAD`] per message. Never below the server's count, so a pass it
-/// lets keep its `max_tokens` fits the window. python `prompt_bound`.
+/// lets keep its `max_tokens` fits the window.
 #[must_use]
 pub fn prompt_bound(messages: &[Value]) -> i64 {
     messages
@@ -311,7 +309,7 @@ pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// python's `f"{x:g}"` for the timeouts a refusal names (`5`, `900`, `2.5`).
+/// A number in its shortest form, for the timeouts a refusal names (`5`, `900`, `2.5`).
 fn py_g(x: f64) -> String {
     if x == 0.0 {
         return "0".to_string();
@@ -337,7 +335,7 @@ fn py_g(x: f64) -> String {
 // ─── the thinking budget a pass SENT, per agent ─────────────────────────────
 
 /// What the last pass of each agent actually sent as `thinking_token_budget`
-/// (python `vllm_backend.provider.last_budgets`). The provider is rebuilt per
+/// (`last_budgets`). The provider is rebuilt per
 /// call, so it lives beside the tables, keyed by agent id, and reflect reads it
 /// back.
 fn last_budgets() -> &'static Mutex<HashMap<String, Option<i64>>> {
@@ -404,7 +402,7 @@ struct VllmProvider {
     /// past the window — sends NO max_tokens: vLLM then gives it exactly what the
     /// prompt leaves (a cap of nearly the whole window would be refused once a
     /// prompt is in it).
-    /// python `VllmProvider._window`.
+    /// The server's window.
     window: Option<i64>,
     kv_slots: i64,
     kv_overflow: String,
@@ -425,7 +423,7 @@ struct VllmProvider {
 
 impl VllmProvider {
     /// The `thinking_token_budget` to send on a call bounded by `call_max`
-    /// (python `VllmProvider._budget_for`):
+    /// (`_budget_for`):
     ///
     /// - a MAIN pass sends the chat's budget as it carries it when it is below
     ///   `call_max` — the chat keeps it below its `max_tokens`, so it can fire;
@@ -505,7 +503,7 @@ impl VllmProvider {
     }
 
     /// A failed request, said in words: what the socket error MEANS for a
-    /// vLLM box (python maps httpx's exception classes the same way).
+    /// vLLM box.
     fn connection_error(&self, e: &reqwest::Error) -> ProviderError {
         classify(
             e.is_connect(),
@@ -630,11 +628,11 @@ impl Provider for VllmProvider {
 
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs_f64(self.connect_timeout))
-            // after connect, one deadline per read — python's httpx read timeout
+            // after connect, one deadline per read
             .read_timeout(Duration::from_secs_f64(self.read_clock))
             .build()
             .map_err(|e| ProviderError::raised(format!("{NAME}: http client: {e}")))?;
-        // THE KEY, read before EACH request (python `await self._key(...)`):
+        // THE KEY, read before EACH request :
         // none on the record ⇒ no `Authorization` header at all.
         let key = self
             .key
@@ -682,9 +680,8 @@ impl Provider for VllmProvider {
     }
 }
 
-/// The SSE body as a LIVE stream of tokens, per line (python's provider is an
-/// async generator over `resp.aiter_lines()`, which reassembles a line a read
-/// split mid-JSON — so does the buffer here).
+/// The SSE body as a LIVE stream of tokens, per line.
+/// A line a read split mid-JSON is reassembled by the buffer.
 fn consume_sse(
     resp: reqwest::Response,
     report: ReportCell,
@@ -752,7 +749,7 @@ fn consume_sse(
                             st.end(&mut pending);
                         } else {
                             // a failure before the finish: said in words, no closing
-                            // marker (python raises straight out of the generator)
+                            // marker (the failure leaves the stream at once)
                             pending.push_back(Err(classify(
                                 false,
                                 false,
@@ -862,7 +859,7 @@ impl SseState {
         if data.is_empty() {
             return Ok(false);
         }
-        // python `json.loads` raises on a malformed line — the pass fails.
+        // A malformed line fails — the pass fails.
         let obj: Value = serde_json::from_str(data).map_err(|e| ProviderError {
             message: e.to_string(),
             kind: "JSONDecodeError",
@@ -929,8 +926,7 @@ impl SseState {
         // record's `max_tokens` did not finish, and returned as if it had, it
         // parses as a truncated envelope (or, on vLLM, a pass of pure
         // thinking) and the chain dies downstream with the cause hidden — so it
-        // fails, naming the cut. Same contract as every other backend (python
-        // `VllmProvider.chat`).
+        // fails, naming the cut. Same contract as every other backend.
         let cut = self
             .report
             .lock()
@@ -1056,7 +1052,7 @@ fn configure(
     })
 }
 
-/// `reflect` — ai-core's shared base body, then python's `_reflect_extra`: the
+/// `reflect` — ai-core's shared base body, then the extra: the
 /// usage, the timeouts and the endpoint's shared KV session table, so one reflect
 /// shows how many conversations are live. The sampling is each chat's (#632).
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
@@ -1100,7 +1096,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, naming the legal
-/// set — python `validate_meta`, text for text. Checks the MERGED state.
+/// set — checks the MERGED state.
 #[must_use]
 pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Option<String> {
     let mut merged = record.clone();

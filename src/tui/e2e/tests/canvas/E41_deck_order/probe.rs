@@ -11,8 +11,8 @@ use serde_json::{json, Value};
 
 pub const PROBE: Probe = Probe { id: "deck_order", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// The 14 slots after Python's `random.seed(41); random.shuffle(spots)` over
-/// `[(700 + 330 * (i % 4), 60 + 260 * (i // 4)) for i in range(14)]`, precomputed.
+/// The 14 slots after a seeded shuffle (seed 41) of the grid
+/// `x = 700 + 330 * (i % 4)`, `y = 60 + 260 * (i / 4)` for `i` in `0..14`, precomputed.
 const SPOTS: [(i64, i64); 14] = [
     (1030, 60),
     (1360, 580),

@@ -767,8 +767,7 @@ async fn an_unavailable_model_is_a_failure_no_retry_mends() {
 async fn unavailability_is_named_before_the_window_is_judged() {
     // The real window (4096) AND the default system block, which cannot fit: the
     // caller still reads WHY the model cannot answer, not `context_insufficient`
-    // — the availability refusal comes first in the pass (swift `makeProvider`,
-    // python `_get_provider`).
+    // — the availability refusal comes first in the pass (swift `makeProvider`).
     let engine = Arc::new(
         FakeEngine::new()
             .context_size(4096)

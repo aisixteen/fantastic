@@ -1,7 +1,7 @@
-//! CPython 3.11 `mimetypes` default tables, generated from
-//! `Lib/mimetypes.py` (`_suffix_map_default` / `_encodings_map_default` /
-//! `_types_map_default`). python `web/app.py` types the file proxy with
-//! `mimetypes.guess_type(path)`, so the proxy's `content-type` is this table.
+//! The default `mimetypes` tables: the suffix, encoding and type maps, as a fixed list
+//! (`_suffix_map_default` / `_encodings_map_default` /
+//! `_types_map_default`). The file proxy types a file with
+//! the guess for its path, so the proxy's `content-type` is this table.
 
 /// `_suffix_map_default` — a compound suffix rewritten before the lookup.
 pub const SUFFIX_MAP: &[(&str, &str)] = &[

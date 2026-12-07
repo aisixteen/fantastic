@@ -133,8 +133,8 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(out)
 }
 
-/// python `web_rest/tools.py::_get_routes` — the duck-typed mount surface.
-/// Python's specs also carry an `endpoint` callable; rust mounts by
+/// The duck-typed mount surface.
+/// Mounts are keyed by
 /// `(kind, method, path)` so the callable has no wire spelling.
 fn get_routes(agent_id: &AgentId) -> Value {
     let id = agent_id.as_str();

@@ -105,7 +105,7 @@ return {kind: b?b.className.replace('badge','').trim():null, glyph: b?b.textCont
        subtle: tok('--fc-color-text-subtle'), accent: tok('--fc-color-accent-base'), accent_on: tok('--fc-color-accent-on'), raised: tok('--fc-color-surface-raised'),
        stall: col('color-mix(in srgb,var(--fc-color-status-warn) 40%%,var(--fc-color-status-error))')}};})()"##;
 
-/// Python's `template % arg` for a template with one `%s` and `%%` for a literal percent.
+/// A template with one `%s` filled with `arg`, and `%%` for a literal percent.
 fn fill(template: &str, arg: &str) -> String {
     template.replacen("%s", arg, 1).replace("%%", "%")
 }

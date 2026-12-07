@@ -22,8 +22,8 @@
 //!      oneliner for every verb it declares, `reflect` included (a kind that cannot
 //!      be instantiated is named in `NO_INSTANCE` with its reason, catalog row only).
 //!
-//!   7. THE EXPECTED LIST (replaces the comparison with a packaged python reference
-//!      kernel, gone with the Python runtime, #779): the kind set, each kind's docs
+//!   7. THE EXPECTED LIST (#779):
+//!      the kind set, each kind's docs
 //!      verbs and its schema field names equal the constant `EXPECTED`.
 
 use fantastic_e2e::host::{ensure_runtime, free_port, runtime, HostKernel, KernelSpec};
@@ -61,7 +61,7 @@ const NO_INSTANCE: [(&str, &str); 2] = [
 ];
 
 /// The shipped kinds the artifact is expected to describe, each with its docs verbs and its
-/// record-schema field names (replacing the former comparison with a Python reference kernel):
+/// record-schema field names:
 /// a kind added, dropped or reshaped is a finding to be decided, then written here.
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[&str], &[&str])] = &[

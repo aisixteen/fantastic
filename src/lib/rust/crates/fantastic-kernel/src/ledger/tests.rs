@@ -129,7 +129,7 @@ fn an_id_is_bound_to_its_first_target() {
     // The same id aimed elsewhere is a different intent wearing the same name.
     // Returning the other execution's outcome would be silently wrong.
     //
-    // PYTHON'S PROSE, verbatim: the CALLER's raw id
+    // THE PROSE, verbatim: the CALLER's raw id
     // (`py_repr`-quoted for a string name), never the minted execution_id; both
     // target names via `py_repr`; no `bound_to` key.
     let l = Ledger::default();
@@ -153,7 +153,7 @@ fn an_id_is_bound_to_its_first_target() {
 #[test]
 fn an_int_id_rebind_renders_bare_digits() {
     // The other half: an INT caller id renders as bare
-    // digits (python `{execution_id!r}` on an int has no quotes), not as a
+    // digits (an int has no quotes), not as a
     // string. Exercises the `caller_id` parameter directly, since the int
     // JOIN path itself is wired at `send::Kernel::resolve_execution_id`.
     let l = Ledger::default();
@@ -458,7 +458,7 @@ fn stored_outcome_keeps_a_named_result_a_dead_error_else_a_digest() {
         stored_outcome(&ok, true, BodyAs::Len),
         json!({"status": "completed", "result": {"ok": true}})
     );
-    // python `len(json.dumps({"ok": True}))` — separators and all.
+    // The length of the JSON text of `{"ok": true}` — separators and all.
     assert_eq!(
         stored_outcome(&ok, false, BodyAs::Len),
         json!({"status": "completed", "bytes": 12})

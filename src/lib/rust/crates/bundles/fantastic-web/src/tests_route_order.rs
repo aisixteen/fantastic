@@ -1,8 +1,7 @@
 //! A LITERAL ROUTE BEATS A CATCH-ALL MOUNTED BEFORE IT. Mount order is the
 //! children's folder order on a hydrated host; a `web_ws` leg declares the
 //! catch-all `/{host_id}/ws`, and mounted first it swallowed a leg's literal
-//! websocket path. The twin of python
-//! `web/tests/test_mount.py::test_a_literal_route_beats_a_catch_all_mounted_before_it`.
+//! websocket path.
 
 use super::*;
 use crate::routes::{resolve, Handler, Resolved};

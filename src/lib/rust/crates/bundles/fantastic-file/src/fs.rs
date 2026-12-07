@@ -1,5 +1,4 @@
-//! fs — THE single clamped disk surface, mirror of python
-//! `file_bridge/fs.py`.
+//! fs — THE single clamped disk surface.
 //!
 //! This module is the ONLY place this runtime opens a path that came from a
 //! caller. The running-dir law lives here (a `root` is clamped to the running
@@ -7,8 +6,7 @@
 //! symlinks all refuse), so the clamp is **unbypassable** for every path a caller
 //! names: nothing reads or writes one outside its allowed root by going around
 //! this module. The cold bring-up read `static_loader` does before any
-//! file_bridge agent exists is not exempt — it calls [`resolve`] here, as
-//! python's `static_loader` imports `file_bridge.fs`. Nor is `credential_store`'s
+//! file_bridge agent exists is not exempt — it calls [`resolve`] here. Nor is `credential_store`'s
 //! `file` backend — secrets at an ABSOLUTE path outside the running dir by
 //! design, written 0600 ([`write_bytes`]) and read through ONE `O_NOFOLLOW` open
 //! judged on its own descriptor ([`read_private`]).
@@ -19,7 +17,7 @@
 //!   virgin seed's root record), `persistence.rs` (`walk_tree` — the cold tree
 //!   read, also behind a loader's `disk_parents`; `read_record_at` /
 //!   `write_record_at`) and `lock.rs` (`lock.yaml`);
-//! - [`fantastic_bundle::realpath`] — the ONE copy of python's `os.path.realpath`,
+//! - [`fantastic_bundle::realpath`] — the ONE copy of `realpath`,
 //!   shared by this module's clamp and the kernel's cold walk (`persistence.rs`
 //!   `clamp`): `lstat` + `readlink` per component, and `getcwd` for a relative
 //!   path — metadata only, it opens nothing;
@@ -32,14 +30,13 @@
 //! - `fantastic-file`'s `list`, which stats the entries [`list_dir`] returned —
 //!   paths this module already clamped.
 //!
-//! Resolution is python's: `pathlib.Path.resolve(strict=False)`, i.e.
-//! `os.path.realpath` ([`fantastic_bundle::realpath`]) — every existing
+//! Resolution is [`fantastic_bundle::realpath`]: every existing
 //! component's symlink is FOLLOWED, a missing tail is kept literal, and `..` is
 //! applied after the follow. A lexical compare would admit an outward symlink the
 //! OS then follows at open time.
 //!
 //! Every function takes `(root, path)`: `root` is the clamp boundary, `path` is
-//! relative to it. Errors are the text python's `ValueError`/`OSError` carry, so
+//! relative to it. Errors are the text of the clamp's refusal or the OS error, so
 //! a caller renders `str(e)` by forwarding the string.
 
 use std::ffi::OsStr;
@@ -51,13 +48,13 @@ use fantastic_bundle::{
 
 use crate::sys;
 
-/// python `fs.resolve_root` — clamp `root` to `base` (the folder the kernel's
+/// Clamp `root` to `base` (the folder the kernel's
 /// [`fantastic_kernel::Kernel::record_root`] names: the state folder for `@state`/`@self`,
-/// the work folder otherwise — python's `fs.Root.base`). A relative root resolves under `base`; an absolute root is
+/// the work folder otherwise). A relative root resolves under `base`; an absolute root is
 /// allowed only if it lies inside `base`; `..`/symlink escapes refuse.
 ///
 /// # Errors
-/// `fs: root '<raw>' escapes the running dir` — python's `ValueError` text; the
+/// `fs: root '<raw>' escapes the running dir` — the `ValueError` text; the
 /// cwd's `OSError` text when a relative path cannot absolutize ([`realpath`]).
 pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
     let base = realpath(base)?;
@@ -76,12 +73,12 @@ pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-/// python `fs.resolve` — clamp `path` within `root` (itself already the clamped
+/// Clamp `path` within `root` (itself already the clamped
 /// root). The target may not escape via `..`, an absolute path or a symlink,
 /// dangling or not.
 ///
 /// # Errors
-/// `fs: path '<path>' escapes root` — python's `ValueError` text; the cwd's
+/// `fs: path '<path>' escapes root` — the `ValueError` text; the cwd's
 /// `OSError` text when a relative root cannot absolutize ([`realpath`]).
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
     let root_p = realpath(root)?;
@@ -100,7 +97,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
         realpath(&root_p.join(path))?
     };
     if !target.starts_with(&root_p) {
-        // the two paths said, LOUD: python's text names neither
+        // the two paths said, LOUD: the error text names neither
         eprintln!(
             "  [fs] {} resolved to {} — not under {}",
             py_repr(path),
@@ -138,7 +135,7 @@ pub fn not_found_hint(root: &Path, path: &str) -> String {
     format!(" — paths are relative to the root {root_s}")
 }
 
-/// python `fs._lexical_leaf` — the UNRESOLVED leaf under a resolved parent, the
+/// The UNRESOLVED leaf under a resolved parent, the
 /// path a symlink itself lives at. [`resolve`] follows a link all the way to its
 /// target, so the leaf must be probed before the follow.
 ///
@@ -157,7 +154,7 @@ pub fn lexical_leaf(root: &Path, path: &str) -> Result<PathBuf, String> {
     })
 }
 
-/// python `fs.is_symlink` — true if `path` ITSELF is a symlink (dangling or
+/// True if `path` ITSELF is a symlink (dangling or
 /// not); `exists()` follows links, so a dangling one reports absent while still
 /// occupying the name.
 ///
@@ -169,31 +166,31 @@ pub fn is_symlink(root: &Path, path: &str) -> Result<bool, String> {
         .unwrap_or(false))
 }
 
-/// python `fs.read_text` — whole-file utf-8 read.
+/// Whole-file utf-8 read.
 ///
 /// # Errors
-/// python's `OSError` text, or its `UnicodeDecodeError` text for non-utf-8 bytes.
+/// The `OSError` text, or its `UnicodeDecodeError` text for non-utf-8 bytes.
 pub fn read_text(root: &Path, path: &str) -> Result<String, String> {
     let target = resolve(root, path)?;
     let bytes = std::fs::read(&target).map_err(|e| io_error_str(&e, &target))?;
     String::from_utf8(bytes).map_err(|e| utf8_decode_error_str(e.as_bytes(), &e.utf8_error()))
 }
 
-/// python `fs.read_bytes` — the whole file.
+/// The whole file.
 ///
 /// # Errors
-/// python's `OSError` text.
+/// The `OSError` text.
 pub fn read_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     let target = resolve(root, path)?;
     std::fs::read(&target).map_err(|e| io_error_str(&e, &target))
 }
 
-/// python `fs.read_chunk` — one chunk at `offset`, plus the file's total size.
+/// One chunk at `offset`, plus the file's total size.
 /// The buffer grows only to what EXISTS (`take(length)`), never an up-front
 /// allocation a caller-chosen 1 PB `length` would abort the kernel on.
 ///
 /// # Errors
-/// python's `OSError` text.
+/// The `OSError` text.
 pub fn read_chunk(
     root: &Path,
     path: &str,
@@ -215,12 +212,12 @@ pub fn read_chunk(
     Ok((buf, total))
 }
 
-/// python `fs.write_chunk` — write one chunk at `offset` (`None` ⇒ append at
+/// Write one chunk at `offset` (`None` ⇒ append at
 /// end). `truncate` (or a first write to a new file) starts fresh. Returns
 /// `(offset_written, new_size)`.
 ///
 /// # Errors
-/// python's `OSError` text.
+/// The `OSError` text.
 pub fn write_chunk(
     root: &Path,
     path: &str,
@@ -255,7 +252,7 @@ pub fn write_chunk(
     Ok((off, size))
 }
 
-/// python `fs.write_bytes` — whole-file write, parent dirs created. `atomic`
+/// Whole-file write, parent dirs created. `atomic`
 /// commits through a sibling `.tmp` + rename; a non-atomic write is the
 /// in-place one a streaming sink wants.
 ///
@@ -265,7 +262,7 @@ pub fn write_chunk(
 /// (the umask may have narrowed it; never widened).
 ///
 /// # Errors
-/// python's `OSError` text, the clamp's `ValueError` text, or
+/// The `OSError` text, the clamp's `ValueError` text, or
 /// `fs: `mode` needs an atomic write` for a mode on a non-atomic write.
 pub fn write_bytes(
     root: &Path,
@@ -304,8 +301,7 @@ pub fn write_bytes(
     }
 }
 
-/// python's `os.open(tmp, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, mode or 0o666)` →
-/// `os.fchmod(fd, mode)` (a mode given) → `os.write(fd, data)`; the create and
+/// Open `tmp` exclusive and no-follow (mode `0o666` by default), `fchmod` it (a mode given), write `data`; the create and
 /// its mode are [`sys::create_new_nofollow`].
 fn write_new_with_mode(tmp: &Path, data: &[u8], mode: Option<u32>) -> Result<(), String> {
     use std::io::Write;
@@ -315,7 +311,7 @@ fn write_new_with_mode(tmp: &Path, data: &[u8], mode: Option<u32>) -> Result<(),
 
 /// What [`read_private`] refused, nothing read: the entry it found is not a
 /// private file. `mode` (its permission bits) and `uid` (its owner) say what it
-/// IS, for the caller's own refusal text. Python `fs.NotPrivate`.
+/// IS, for the caller's own refusal text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotPrivate {
     /// The leaf that was opened (or the symlink standing in its place).
@@ -341,14 +337,14 @@ impl std::fmt::Display for NotPrivate {
 /// Why [`read_private`] read nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrivateReadError {
-    /// The entry is not a private file — python's `NotPrivate(PermissionError)`.
+    /// The entry is not a private file.
     NotPrivate(NotPrivate),
-    /// The clamp's text, or python's `OSError` text (`FileNotFoundError` when
+    /// The clamp's text, or the `OSError` text (`FileNotFoundError` when
     /// absent).
     Os(String),
 }
 
-/// python `fs.read_private` — read a PRIVATE file (a regular file owned by this
+/// Read a PRIVATE file (a regular file owned by this
 /// user with no group/other permission bits) through ONE open. `O_NOFOLLOW`
 /// refuses a symlink in the leaf's place, and the OPEN DESCRIPTOR is what is
 /// judged (`fstat`) and read, so nothing can swap the file between the check
@@ -382,33 +378,33 @@ pub fn read_private(root: &Path, path: &str) -> Result<Vec<u8>, PrivateReadError
     Ok(out)
 }
 
-/// python `fs.list_dir` — the dir's entries as resolved paths, sorted by name
+/// The dir's entries as resolved paths, sorted by name
 /// (raw: exposure is the AGENT's `allow` list, not a disk concern).
 ///
 /// # Errors
-/// python's `OSError` text when the walk fails.
+/// The `OSError` text when the walk fails.
 pub fn list_dir(root: &Path, path: &str) -> Result<Vec<PathBuf>, String> {
     let target = resolve(root, path)?;
     let mut out: Vec<PathBuf> = Vec::new();
     for entry in std::fs::read_dir(&target).map_err(|e| io_error_str(&e, &target))? {
         out.push(entry.map_err(|e| io_error_str(&e, &target))?.path());
     }
-    // python sorts `Path` objects, which compare by their parts — all entries
+    // Paths compare by their parts — all entries
     // share a parent, so this is the order of their names.
     out.sort_by(|a, b| sys::path_order(a, b));
     Ok(out)
 }
 
-/// python `fs.mkdir` — `Path.mkdir(parents=True, exist_ok=True)`.
+/// Create a directory and its parents; an existing directory is accepted.
 ///
 /// # Errors
-/// python's `OSError` text, naming the path whose `mkdir` failed.
+/// The `OSError` text, naming the path whose `mkdir` failed.
 pub fn mkdir(root: &Path, path: &str) -> Result<(), String> {
     let target = resolve(root, path)?;
     mkdir_p(&target)
 }
 
-/// python `Path.mkdir(parents=True, exist_ok=True)`: try the leaf, create the
+/// Try the leaf, create the
 /// parent on ENOENT and retry, and accept an existing DIRECTORY only.
 fn mkdir_p(target: &Path) -> Result<(), String> {
     match std::fs::create_dir(target) {
@@ -428,7 +424,7 @@ fn mkdir_p(target: &Path) -> Result<(), String> {
 }
 
 /// `exist_ok=True` accepts an existing DIRECTORY and nothing else — a file under
-/// the name keeps python's `FileExistsError`.
+/// the name keeps its `FileExistsError`.
 fn exists_as_dir(e: &std::io::Error, target: &Path) -> Result<(), String> {
     if target.is_dir() {
         Ok(())
@@ -445,10 +441,10 @@ fn mkdir_parents(target: &Path) -> Result<(), String> {
     }
 }
 
-/// python `fs.rename` — both ends clamped, new parents created.
+/// Both ends clamped, new parents created.
 ///
 /// # Errors
-/// python's `OSError` text, in its two-filename form.
+/// The `OSError` text, in its two-filename form.
 pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
     let o = resolve(root, old)?;
     let n = resolve(root, new)?;
@@ -459,14 +455,14 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
     })
 }
 
-/// python `fs.remove` — delete a file, an empty dir, or (recursive) a dir tree.
+/// Delete a file, an empty dir, or (recursive) a dir tree.
 ///
 /// A symlink is UNLINKED, never followed: the leaf is probed before `resolve()`
 /// follows it, so deleting a link leaves its target alone and a dangling link is
 /// still a deletable name.
 ///
 /// # Errors
-/// python's `OSError` text.
+/// The `OSError` text.
 pub fn remove(root: &Path, path: &str, recursive: bool) -> Result<(), String> {
     let leaf = lexical_leaf(root, path)?;
     if std::fs::symlink_metadata(&leaf).is_ok_and(|m| m.file_type().is_symlink()) {
@@ -484,8 +480,8 @@ pub fn remove(root: &Path, path: &str, recursive: bool) -> Result<(), String> {
     }
 }
 
-/// python `fs._rmtree` — recurse into real dirs, unlink everything else, then
-/// `rmdir` the dir itself, so every failure names the path python would name.
+/// Recurse into real dirs, unlink everything else, then
+/// `rmdir` the dir itself, so every failure names the path that failed.
 fn rmtree(target: &Path) -> Result<(), String> {
     for entry in std::fs::read_dir(target).map_err(|e| io_error_str(&e, target))? {
         let sub = entry.map_err(|e| io_error_str(&e, target))?.path();
@@ -501,7 +497,7 @@ fn rmtree(target: &Path) -> Result<(), String> {
     std::fs::remove_dir(target).map_err(|e| io_error_str(&e, target))
 }
 
-/// python `Path.exists()` — follows symlinks, so a dangling one reports absent.
+/// Follows symlinks, so a dangling one reports absent.
 ///
 /// # Errors
 /// The clamp's text.
@@ -509,7 +505,7 @@ pub fn exists(root: &Path, path: &str) -> Result<bool, String> {
     Ok(resolve(root, path)?.exists())
 }
 
-/// python `Path.is_dir()` — follows symlinks.
+/// Follows symlinks.
 ///
 /// # Errors
 /// The clamp's text.
@@ -517,7 +513,7 @@ pub fn is_dir(root: &Path, path: &str) -> Result<bool, String> {
     Ok(resolve(root, path)?.is_dir())
 }
 
-/// python `Path.is_file()` — follows symlinks.
+/// Follows symlinks.
 ///
 /// # Errors
 /// The clamp's text.

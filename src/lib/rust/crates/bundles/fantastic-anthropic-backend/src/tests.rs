@@ -1,4 +1,4 @@
-//! anthropic_backend — python `tests/test_anthropic_backend.py`, case for case.
+//! anthropic_backend tests.
 
 use super::*;
 use fantastic_ai_core::credentials::CredentialError;

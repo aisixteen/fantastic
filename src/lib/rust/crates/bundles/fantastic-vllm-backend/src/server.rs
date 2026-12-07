@@ -1,5 +1,4 @@
-//! What a record leaves out is READ FROM THE SERVER — python
-//! `vllm_backend/server.py`, text for text.
+//! What a record leaves out is READ FROM THE SERVER.
 //!
 //! `model`, `context_window` and `kv_slots` may be left off the
 //! record. Before `complete`, the verb that runs a pass, every one still absent

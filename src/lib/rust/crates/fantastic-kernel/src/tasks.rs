@@ -109,11 +109,10 @@ pub fn current_killed() -> bool {
 }
 
 /// Spawn `work` DETACHED — no task-table row — carrying the identity of the code
-/// that spawned it: a task an agent's code spawns is that agent's (python's
-/// `asyncio.create_task`, which copies the context). `tokio::spawn` alone drops
-/// every task-local, so a send the work made would arrive as the OPERATOR. Not a
-/// switch: the identity is the spawner's own, read here. Use
-/// [`Kernel::spawn_task`] for work that belongs in `ps`.
+/// that spawned it: a task an agent's code spawns is that agent's.
+/// `tokio::spawn` alone drops every task-local, so a send the work made would
+/// arrive as the OPERATOR. Not a switch: the identity is the spawner's own, read
+/// here. Use [`Kernel::spawn_task`] for work that belongs in `ps`.
 pub fn spawn_inherit<F>(work: F) -> tokio::task::JoinHandle<F::Output>
 where
     F: std::future::Future + Send + 'static,
@@ -168,7 +167,7 @@ impl Inherited {
     }
 }
 
-/// Seconds since the epoch — the `started_at` clock (Python's `time.time()`).
+/// Seconds since the epoch — the `started_at` clock.
 fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -244,7 +243,7 @@ struct TaskEntry {
     /// #795). `shutdown_agents`
     /// neither waits for it (it never ends) nor cancels it (the persister has
     /// to be alive to catch up on what the shutdown verb just wrote); it dies
-    /// with the process. Python marks these `_keepalive` for the same reason.
+    /// with the process.
     keepalive: bool,
     /// FORKED work — registered by [`Kernel::spawn_task`], not by a dispatch:
     /// a service loop a bundle runs for as long as its agent lives (a scheduler
@@ -252,7 +251,7 @@ struct TaskEntry {
     /// `pty_reader`). The QUIET phase of `shutdown_agents` does not wait for it
     /// — it never ends, so waiting would spend one full `QUIET_TIMEOUT` every
     /// stop. It is still CANCELLED with every
-    /// other non-keepalive root right after. Python's `_forked`.
+    /// other non-keepalive root right after.
     forked: bool,
 }
 
@@ -290,10 +289,10 @@ impl TaskTable {
     /// Put one in-flight task in the table.
     ///
     /// THE PARENT IS RECORDED AS GIVEN — never filtered to live parents
-    /// (python: "A PARENT IS ALWAYS ALIVE", `_kernel.py:602-616`), because
+    /// ("A PARENT IS ALWAYS ALIVE"), because
     /// converting a dead parent to `None` puts the work OUTSIDE every subtree,
     /// where `cancel` on its caller can never reach it, and `ps` would answer
-    /// `parent: null` where python names the dispatch that spawned the work.
+    /// `parent: null` where the dispatch that spawned the work is named.
     /// Re-parenting belongs to [`Self::forget`], which walks the children when
     /// the parent actually ends.
     pub fn register(
@@ -367,7 +366,7 @@ impl TaskTable {
     /// `id` and every ancestor of it — the chain CARRYING a dispatch. Over a
     /// wire the leg's `inbound_call` is the root of the operator's call, so
     /// `shutdown_agents` spares the whole chain, not only its own task: cancelling
-    /// the carrier cancels the verb's own reply. Python's `mine` set.
+    /// the carrier cancels the verb's own reply.
     pub fn carriers(&self, id: Option<TaskId>) -> Vec<TaskId> {
         let inner = self.inner.lock().expect("task table poisoned");
         let mut chain = Vec::new();
@@ -386,8 +385,7 @@ impl TaskTable {
     /// Every live DISPATCH that is not in `except` — what the QUIET phase of
     /// `shutdown_agents` waits to settle. Keepalive loops and FORKED service
     /// loops are excluded: neither ever ends on its own, so waiting for them
-    /// burns the whole `QUIET_TIMEOUT` and settles nothing. Python's quiet
-    /// predicate. The CANCEL step keeps using [`Self::pending`], so a fork
+    /// burns the whole `QUIET_TIMEOUT` and settles nothing. The CANCEL step keeps using [`Self::pending`], so a fork
     /// still dies with the rest.
     pub fn pending_dispatches(&self, except: &[TaskId]) -> Vec<TaskId> {
         let inner = self.inner.lock().expect("task table poisoned");
@@ -400,7 +398,7 @@ impl TaskTable {
     }
 
     /// Every live task that is NOT a keepalive loop and not in `except` — what
-    /// `shutdown_agents` waits to drain, then cancels. Python's `pending()`.
+    /// `shutdown_agents` waits to drain, then cancels.
     pub fn pending(&self, except: &[TaskId]) -> Vec<TaskId> {
         let inner = self.inner.lock().expect("task table poisoned");
         inner
@@ -430,7 +428,7 @@ impl TaskTable {
     /// While draining, may a send made under task `id` start? Yes inside a live
     /// DISPATCH and inside a keepalive fork (a persister that must outlive the
     /// quiet phase); no inside any other fork — a ws call, a scheduler tick, a
-    /// bridge read loop starts new work (python `Kernel.drain_admits`).
+    /// bridge read loop starts new work.
     #[must_use]
     pub fn drain_admits(&self, id: &TaskId) -> bool {
         self.inner
@@ -489,7 +487,7 @@ impl TaskTable {
     /// `cancel` never kills one: killing it would stop ledger durability and
     /// record persistence until the process restarted, and nothing would
     /// restart it. It stays listed in `ps`; the
-    /// kernel's own stop ends it. Python `Kernel.is_service_task`.
+    /// kernel's own stop ends it.
     fn service_verb(&self, id: &TaskId, root: &AgentId) -> Option<String> {
         let inner = self.inner.lock().expect("task table poisoned");
         inner
@@ -635,7 +633,7 @@ impl Kernel {
     {
         // A FORK IS A MESSAGE: the task's id is the id of a `task` row written
         // here, so every id in the kernel names a row — the counter is reached
-        // through the store, never around it. Python `Kernel.spawn_task`.
+        // through the store, never around it.
         let parent = current_task();
         let mut row = Map::new();
         row.insert("kind".to_string(), Value::from("task"));
@@ -660,7 +658,7 @@ impl Kernel {
         let sender = crate::send::current_sender();
         let origin = crate::send::origin_scope();
         // A fork started inside the kernel's own ledger flush is silent too
-        // (python copies `_state_quiet` into every task).
+        // (every task copies the quiet flag).
         let quiet = crate::send::state_quiet();
         let guard = ForgetOnDrop {
             kernel: Arc::clone(self),
@@ -749,9 +747,8 @@ impl Kernel {
                 continue;
             };
             // A hook that fails is logged and the kill still happens: cancel is
-            // not refusable. Python's exact stdout line (`_agent.py:2858-
-            // 2859`, `print(f"  [cancel] {self.id} bundle on_cancel raised:
-            // {e}")`).
+            // not refusable. The stdout line is
+            // `  [cancel] <id> bundle on_cancel raised: <e>`.
             //
             // AS THE AGENT ITSELF, on every path that kills the task — the
             // `cancel` verb (inside the root's dispatch), an item's own deadline,

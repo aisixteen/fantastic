@@ -1,4 +1,4 @@
-//! CPython `repr()` / `str()` / truthiness over a JSON value.
+//! `repr` / `str` / truthiness text forms over a JSON value.
 
 use std::fmt::Write as _;
 
@@ -6,12 +6,12 @@ use serde_json::Value;
 
 use crate::unicode::is_printable;
 
-/// `repr(s)` for a python `str` — what `{x!r}` and `%r` print.
+/// The quoted repr of a string — what `{x!r}` and `%r` print.
 ///
 /// Single quotes, or double quotes when the text holds `'` and no `"`; the
 /// chosen quote and `\` are backslash-escaped; TAB/LF/CR are `\t` `\n` `\r`;
-/// every other C0 control and DEL is `\xHH`; a non-ASCII character CPython
-/// deems unprintable is `\xHH`, `\uHHHH` or `\UHHHHHHHH`.
+/// every other C0 control and DEL is `\xHH`; a non-ASCII character
+/// that is not printable is `\xHH`, `\uHHHH` or `\UHHHHHHHH`.
 #[must_use]
 pub fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
@@ -48,7 +48,7 @@ pub fn py_repr(s: &str) -> String {
     out
 }
 
-/// `repr(x)` for the python object a JSON value decodes to: `None`, `True`,
+/// The repr of a JSON value: `None`, `True`,
 /// `False`, int digits, float repr, a quoted `str`, and lists/dicts written with
 /// `, ` and `: ` and their elements' reprs.
 #[must_use]
@@ -90,7 +90,7 @@ fn write_repr(v: &Value, out: &mut String) {
     }
 }
 
-/// python's type name for the object a JSON value decodes to (`type(x).__name__`).
+/// The type name of a JSON value (`NoneType`, `bool`, `int`, `float`, `str`, `list`, `dict`).
 #[must_use]
 pub fn py_type_name(v: &Value) -> &'static str {
     match v {
@@ -104,11 +104,11 @@ pub fn py_type_name(v: &Value) -> &'static str {
     }
 }
 
-/// A JSON number the way python writes it: an integer's digits, a float's repr.
+/// A JSON number the way `repr` writes it: an integer's digits, a float's repr.
 ///
 /// `non_finite` is the spelling the caller's serializer uses for a float JSON
 /// has no grammar for — `("inf", "-inf", "nan")` for `repr()`, `("Infinity",
-/// "-Infinity", "NaN")` for `json.dumps(allow_nan=True)`.
+/// "-Infinity", "NaN")` for JSON text.
 fn number_text(n: &serde_json::Number, non_finite: [&str; 3]) -> String {
     if let Some(i) = n.as_i64() {
         return i.to_string();
@@ -120,8 +120,8 @@ fn number_text(n: &serde_json::Number, non_finite: [&str; 3]) -> String {
     // from, and `as_f64` answers `None` for the two shapes that text can hold
     // and an `f64` cannot — a non-finite float, and an integer wider than 64
     // bits. Routing either through `unwrap_or(0.0)` printed `0.0` for
-    // `Infinity` and `1.2345678901234568e+29` for a 30-digit int, where python
-    // prints the token and the exact digits.
+    // `Infinity` and `1.2345678901234568e+29` for a 30-digit int, where
+    // the right output is the token and the exact digits.
     let raw = n.as_str();
     match raw {
         "NaN" => return non_finite[2].to_string(),
@@ -135,19 +135,19 @@ fn number_text(n: &serde_json::Number, non_finite: [&str; 3]) -> String {
     py_float_repr(n.as_f64().unwrap_or(0.0))
 }
 
-/// A number inside `repr()` / `str()` — python spells a non-finite float
+/// A number inside `repr()` / `str()` — a non-finite float is spelled
 /// `inf` / `-inf` / `nan` there.
 pub(crate) fn number_repr(n: &serde_json::Number) -> String {
     number_text(n, ["inf", "-inf", "nan"])
 }
 
-/// A number inside `json.dumps(..., allow_nan=True)` — the kernel's default,
+/// A number inside JSON text — the kernel's default,
 /// which writes the bare `Infinity` / `-Infinity` / `NaN` tokens.
 pub(crate) fn number_json(n: &serde_json::Number) -> String {
     number_text(n, ["Infinity", "-Infinity", "NaN"])
 }
 
-/// `repr(f)` for a python float: the shortest round-tripping digits, positional
+/// The repr of a float: the shortest round-tripping digits, positional
 /// when the decimal point sits within `-4 < decpt <= 16`, else `d.ddde±XX` with at
 /// least two exponent digits; a whole positional float keeps its `.0`.
 #[must_use]
@@ -162,8 +162,8 @@ pub fn py_float_repr(f: f64) -> String {
     if f == 0.0 {
         return format!("{sign}0.0");
     }
-    // Rust's `{:e}` is the shortest round-trip form, the same digits CPython's
-    // `repr` picks (both are shortest-roundtrip); only the layout differs.
+    // Rust's `{:e}` is the shortest round-trip form, the same digits as
+    // `repr` needs; only the layout differs.
     let exp_form = format!("{:e}", f.abs());
     let (mantissa, exp) = exp_form
         .split_once('e')

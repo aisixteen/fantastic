@@ -1,4 +1,4 @@
-//! The ws transport ON THE WIRE, against a peer that speaks as python's
+//! The ws transport ON THE WIRE, against a peer that speaks as
 //! `websockets.serve` does: the client's offer, the server's answer
 //! (`permessage-deflate; server_max_window_bits=12; client_max_window_bits=12`
 //! — its default), deflated frames both ways, and the closing handshake's text.
@@ -96,12 +96,12 @@ async fn write_frame(sock: &mut TcpStream, b0: u8, payload: &[u8]) {
     sock.write_all(&f).await.unwrap();
 }
 
-/// The client offers what `websockets.connect` offers, takes python's answer,
+/// The client offers what `websockets.connect` offers, takes the server's answer,
 /// and from then on every message both ways is deflated: its frames leave with
 /// RSV1 and inflate under the negotiated window; the server's deflated frames
 /// arrive whole.
 #[tokio::test]
-async fn the_client_offers_deflate_and_speaks_it_as_python_s_client_does() {
+async fn the_client_offers_deflate_and_speaks_it_both_ways() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = tokio::spawn(async move {
@@ -112,7 +112,7 @@ async fn the_client_offers_deflate_and_speaks_it_as_python_s_client_does() {
         let (b0, payload) = read_frame(&mut sock).await;
         assert_eq!(b0, 0xc1, "FIN + RSV1 + text");
         let got = pmd.decode(0x1, true, true, &payload).unwrap().unwrap();
-        // the server's answer, deflated as python's server sends it
+        // the server's answer, deflated as the server sends it
         let (wire, _) = pmd
             .encode(
                 0x1,
@@ -172,7 +172,7 @@ async fn a_server_that_declines_gets_plain_frames() {
     assert_eq!(payload, br#"{"a": 1}"#);
 }
 
-/// A send after the PEER closed fails with python's `ConnectionClosed` text:
+/// A send after the PEER closed fails with the `ConnectionClosed` text:
 /// what was received, then the echo this side sent.
 #[tokio::test]
 async fn a_send_after_the_peer_closed_reports_the_closing_handshake() {
@@ -207,7 +207,7 @@ async fn a_send_after_the_peer_closed_reports_the_closing_handshake() {
     }
 }
 
-/// A send after THIS side closed: python's `close()` sends 1000, waits for the
+/// A send after THIS side closed: `close()` sends 1000, waits for the
 /// peer's echo, and the next send reports both.
 #[tokio::test]
 async fn a_send_after_closing_reports_what_was_sent_then_received() {
@@ -239,7 +239,7 @@ async fn a_send_after_closing_reports_what_was_sent_then_received() {
 }
 
 /// `closed` FOLLOWS THE SOCKET: false while open, true once the peer's
-/// close frame arrived — python's `state in (CLOSING, CLOSED)`.
+/// close frame arrived: the state is CLOSING or CLOSED.
 #[tokio::test]
 async fn closed_follows_the_peer_s_close() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -266,7 +266,7 @@ async fn closed_follows_the_peer_s_close() {
 }
 
 /// An ABRUPT drop (no close frame, the TCP connection just ends) closes it too —
-/// python's `CLOSED`.
+/// the state is CLOSED.
 #[tokio::test]
 async fn closed_follows_an_abrupt_drop() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

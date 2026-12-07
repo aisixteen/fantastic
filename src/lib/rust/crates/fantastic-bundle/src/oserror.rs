@@ -1,10 +1,10 @@
-//! CPython `OSError.__str__` and `UnicodeDecodeError.__str__`.
+//! The text of an OS error and of a UTF-8 decode error.
 
 use std::path::Path;
 
 use crate::repr::py_repr;
 
-/// The C library's message for `errno` — what CPython's `OSError` carries.
+/// The C library's message for `errno` — what an `OSError` carries.
 #[must_use]
 pub fn strerror(errno: i32) -> String {
     crate::sys::strerror(errno)
@@ -32,7 +32,7 @@ pub fn os_error_str2(errno: i32, path: &str, path2: &str) -> String {
     )
 }
 
-/// An `std::io::Error` from a syscall on `path`, as python's `OSError` prints.
+/// An `std::io::Error` from a syscall on `path`, as an `OSError` prints.
 ///
 /// Every error `std::fs` returns for a syscall carries its errno; an error with
 /// none did not come from the OS and keeps its own text.
@@ -44,8 +44,8 @@ pub fn io_error_str(e: &std::io::Error, path: &Path) -> String {
     }
 }
 
-/// The errno python's `OSError` carries for an OS error — the raw error on
-/// POSIX; on Windows the Win32 code mapped as CPython maps it
+/// The errno an `OSError` carries for an OS error — the raw error on
+/// POSIX; on Windows the Win32 code mapped to its errno
 /// (`winerror_to_errno`). `None` when the error did not come from the OS.
 #[must_use]
 pub fn errno_of(e: &std::io::Error) -> Option<i32> {
@@ -82,10 +82,10 @@ pub fn utf8_decode_error_str(bytes: &[u8], err: &std::str::Utf8Error) -> String 
     }
 }
 
-/// The `OSError` subclass CPython raises for `errno` — the class name that
+/// The `OSError` subclass raised for `errno` — the class name that
 /// prefixes a kernel's raised-reply text (`f"{type(e).__name__}: {e}"`).
 ///
-/// CPython maps a fixed set of errnos to subclasses in `PyErr_SetFromErrno`;
+/// A fixed set of errnos maps to subclasses;
 /// everything else stays `OSError`.
 #[must_use]
 pub fn os_error_class(errno: i32) -> &'static str {

@@ -84,7 +84,7 @@ fn bootstrap_hydrates_persisted_children() {
         rt.block_on(async {
             // THE ROOT BOOTS FIRST (registration order), so the record writer
             // is subscribed before the store agent exists — which is how the
-            // store persists ITSELF through itself, as python's does.
+            // store persists ITSELF through itself.
             boot_root(&kernel).await;
             crate::test_support::wire_fake_store(&kernel, &store_root).await;
             let _ = crate::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type":"create_agent","parent_id":"kernel","handler_module":"noop.tools","id":"child_a"}))])
@@ -484,7 +484,7 @@ fn boot_mints_a_32hex_guid_and_persists_it_stably() {
     let store_root = tmp.path().join(".fantastic");
     let rt = tokio::runtime::Runtime::new().unwrap();
     // First boot mints the guid IN THE LOADER'S `boot` and lets the record
-    // writer carry it to the store (python: `kernel.update` → `updated` event →
+    // writer carry it to the store (`kernel.update` → `updated` event →
     // write_stream), which is why the store is wired before the root boots.
     let g1 = {
         let mut reg = with_loader(BundleRegistry::new());
@@ -607,7 +607,7 @@ fn root_meta_is_the_guid_alone() {
 }
 
 /// A root record that is MISSING or not JSON reseeds like a virgin dir and
-/// STILL hydrates the children under `agents/` (python `read_tree`).
+/// STILL hydrates the children under `agents/`.
 #[test]
 fn a_missing_root_record_reseeds_and_keeps_children() {
     let tmp = TempDir::new().unwrap();
@@ -638,7 +638,7 @@ fn a_missing_root_record_reseeds_and_keeps_children() {
 }
 
 /// A root record that is THERE but does not parse is never written over: the
-/// boot refuses and the file stays as it was (python `main._bootstrap`).
+/// boot refuses and the file stays as it was.
 #[test]
 fn an_unreadable_root_record_refuses_the_boot_and_is_left_alone() {
     let tmp = TempDir::new().unwrap();
@@ -696,7 +696,7 @@ fn the_root_records_next_id_resumes_the_counter_and_the_load_writes_nothing() {
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
-/// python `_bootstrap` is `kernel.load(read_tree(…))`, and `load` VALIDATES
+/// Boot is `kernel.load(read_tree(…))`, and `load` VALIDATES
 /// before it builds: a record on disk with an id `create_agent` would refuse,
 /// a reserved key, or a duplicate refuses the boot instead of loading as-is.
 #[test]
@@ -747,7 +747,7 @@ fn bootstrap_refuses_a_tree_that_fails_validation() {
     );
 }
 
-/// python `Kernel.load` reads `children_dir` off the ROOT record and every
+/// `Kernel::load` reads `children_dir` off the ROOT record and every
 /// agent's address follows it: hydration walks `<root>/<children_dir>/`, and a
 /// child created later lands under it too.
 #[test]

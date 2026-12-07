@@ -1,11 +1,9 @@
-//! `<state>/lock.yaml` — one kernel per state folder, python `kernel/_lock.py`.
+//! `<state>/lock.yaml` — one kernel per state folder.
 //!
 //! The decision is an `flock(LOCK_EX)` on `lock.yaml`, held on an open
 //! descriptor for the life of the process: the OS grants it to exactly one
 //! opener and drops it the moment its holder exits — however it exits — so a
-//! dead holder's lock is simply taken over. Python and rust take the
-//! SAME flock on the SAME file, so kernels of different runtimes exclude each
-//! other too.
+//! dead holder's lock is simply taken over.
 //!
 //! Shape: `pid: <u32>` (a YAML mapping, [`crate::yaml_io::dump`]) — the
 //! holder's pid, for the refusal text ([`KernelError::LockHeld`]), never for
@@ -35,13 +33,13 @@ struct LockFile {
 }
 
 /// The open descriptors whose flocks ARE this process's locks, by lock path —
-/// python's `_held`. A lock is held exactly as long as its entry is here.
+/// A lock is held exactly as long as its entry is here.
 static HELD: Mutex<Vec<(PathBuf, File)>> = Mutex::new(Vec::new());
 
 /// Check whether a pid is alive on this system — ours or not (the OS probe is
 /// [`sys::pid_alive`]).
 pub fn pid_alive(pid: u32) -> bool {
-    // python `_pid_alive`: `pid <= 0` is dead, no syscall. `kill(0, sig)`
+    // `pid <= 0` is dead, no syscall. `kill(0, sig)`
     // targets the CALLER'S OWN process GROUP (not "pid 0" as a process), so
     // without this a lock recorded `{"pid": 0}` would read back as alive.
     if pid == 0 {
@@ -77,7 +75,7 @@ pub fn acquire(state_dir: &Path) -> KernelResult<PathBuf> {
     )
     .open(&staged)
     .map_err(io)?;
-    // python `yaml.dump({"pid": os.getpid()}, CSafeDumper, sort_keys=False)`.
+    // The body is the YAML mapping `{pid: <our pid>}`, keys in order.
     let body = crate::yaml_io::dump(&serde_json::json!({"pid": std::process::id()}));
     let published = (|| -> KernelResult<()> {
         file.write_all(body.as_bytes()).map_err(io)?;
@@ -100,7 +98,7 @@ pub fn acquire(state_dir: &Path) -> KernelResult<PathBuf> {
 }
 
 /// One attempt to make the staged (flocked, pid-filled) file `lock.yaml` —
-/// python `_publish`. `true` once it is; `false` when `lock.yaml` changed under
+/// `true` once it is; `false` when `lock.yaml` changed under
 /// us (try again); [`KernelError::LockHeld`] when a live process holds it.
 fn publish(staged: &Path, path: &Path) -> KernelResult<bool> {
     let io = |e: std::io::Error| KernelError::LockIo {
@@ -129,7 +127,7 @@ fn publish(staged: &Path, path: &Path) -> KernelResult<bool> {
         let held = std::str::from_utf8(&raw).ok().and_then(parse_lock);
         return Err(match held {
             Some(lock) => KernelError::LockHeld { pid: lock.pid },
-            // python's `lock file at .fantastic/lock.yaml: lock.yaml malformed`.
+            // `lock file at .fantastic/lock.yaml: lock.yaml malformed`.
             None => KernelError::LockIo {
                 path: PathBuf::from(super::persistence::LOCK_PATH),
                 source: std::io::Error::new(ErrorKind::InvalidData, "lock.yaml malformed"),
@@ -151,7 +149,7 @@ fn publish(staged: &Path, path: &Path) -> KernelResult<bool> {
 }
 
 /// Release the state folder lock — but only if THIS process holds it.
-/// Mirrors Python's `release_lock`: removes the file while it still names
+/// Removes the file while it still names
 /// `std::process::id()`, then closes the descriptor (which drops the flock).
 /// If a foreign pid is named (the file was replaced by hand), the file stays
 /// — we don't yank someone else's lock. No-op when this process holds no
@@ -168,8 +166,8 @@ pub fn release(state_dir: &Path) -> KernelResult<()> {
         };
         held.remove(i).1
     };
-    // python `release_lock`: `cur = _read_lock()` is `None` on ANY read/parse
-    // failure, and `if cur and cur.get("pid") == os.getpid(): unlink()` — a
+    // The lock read is `None` on ANY read/parse failure, and the file is
+    // removed only when it names our pid — a
     // malformed file is left ALONE, never removed.
     let owned = fs::read_to_string(&path)
         .ok()
@@ -248,7 +246,7 @@ pub fn current_holder(state_dir: &Path) -> KernelResult<Option<u32>> {
     Ok(Some(lock.pid))
 }
 
-/// python `_read_lock`: the YAML mapping, or `None` on any parse failure.
+/// The YAML mapping, or `None` on any parse failure.
 fn parse_lock(raw: &str) -> Option<LockFile> {
     let v = crate::yaml_io::load(raw).ok()?;
     serde_json::from_value(v).ok()

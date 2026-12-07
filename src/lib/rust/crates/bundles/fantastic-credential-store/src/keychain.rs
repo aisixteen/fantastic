@@ -1,4 +1,4 @@
-//! The OS keychain behind ONE small trait — python's `keyring` calls
+//! The OS keychain behind ONE small trait — the `keyring` calls
 //! (`get_password` / `set_password` / `delete_password`), nothing more.
 //!
 //! [`OsKeychain`] is the real one: the macOS/iOS Keychain or the Windows

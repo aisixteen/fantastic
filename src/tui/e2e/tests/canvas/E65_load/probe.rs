@@ -87,12 +87,12 @@ fn env_is(k: &str, v: &str) -> bool {
     fantastic_e2e::probe::knob(k).as_deref() == Some(v)
 }
 
-/// Python's `round(x)` (banker's) as an integer.
+/// `x` rounded half to even, as an integer.
 fn rnd(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
 
-/// Python's `round(x, 1)`.
+/// `x` rounded half to even to one decimal.
 fn rnd1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
 }
@@ -310,7 +310,7 @@ async fn trace(pg: &Page, secs: f64) -> Result<Map<String, Value>> {
     Ok(trace_top(&pg.trace().0, secs))
 }
 
-/// Python's `statistics.median` of a sorted list.
+/// The median of a sorted list.
 fn median(sorted: &[f64]) -> f64 {
     let n = sorted.len();
     if n % 2 == 1 {
@@ -606,7 +606,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn python_rounding_and_statistics() {
+    fn rounding_is_half_to_even_and_median_is_the_middle() {
         assert_eq!(rnd(2.5), 2);
         assert_eq!(rnd(3.5), 4);
         assert_eq!(rnd1(0.25), 0.2);

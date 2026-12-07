@@ -5,7 +5,7 @@
 //! envelope). The harness never links the product, so:
 //!
 //! * the constants and the view arithmetic below are COPIED from `fantastic-ai-core`
-//!   (`constants.rs`, `context.rs`, `folds.rs`; the Python twin `ai_core/folds.py`);
+//!   (`constants.rs`, `context.rs`, `folds.rs`);
 //! * the system block's size and the record's output reserve are READ OFF A REAL
 //!   KERNEL: [`measure_system`] puts a throwaway AI of the arm's own lines on a scripted
 //!   model, runs one pass, and takes the system message of the request the model got.
@@ -32,7 +32,7 @@ pub const BUDGET_FLOOR: i64 = 256;
 /// The model name of the scripted plug a measurement runs on.
 const MODEL: &str = "mock-measure";
 
-/// `len(json.dumps(v))`: Python's default (`ensure_ascii`), in code points of the text.
+/// The length of `v` as JSON text with every non-ASCII character escaped, in code points of the text.
 #[must_use]
 pub fn dumps_len(v: &Value) -> usize {
     crate::fixtures::py_dumps(v)
@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_size_is_pythons_json_dumps_over_four() {
+    fn a_size_is_the_ascii_json_length_over_four() {
         // {"role": "user", "content": "ab"} = 33 chars → 9
         assert_eq!(dumps_len(&json!({"role": "user", "content": "ab"})), 33);
         assert_eq!(estimate_one(&json!({"role": "user", "content": "ab"})), 9);

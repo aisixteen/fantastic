@@ -45,7 +45,7 @@ use std::time::Duration;
 /// `handler_module` key under which this bundle registers.
 pub const HANDLER_MODULE: &str = "ollama_backend.tools";
 
-/// Hard ceiling per `send` (mirrors Python's `SEND_TIMEOUT`).
+/// Hard ceiling per `send`.
 pub const SEND_TIMEOUT_SECS: f64 = fantastic_ai_core::SEND_TIMEOUT_SECS;
 
 /// The name a required-field refusal carries.
@@ -190,7 +190,7 @@ impl Provider for OllamaProvider {
         let resp =
             sent.map_err(|e| ProviderError::transport(format!("ollama: request failed: {e}")))?;
         if !resp.status().is_success() {
-            // PYTHON'S TEXT: the ollama SDK raises `ResponseError(body,
+            // THE TEXT: the ollama SDK raises `ResponseError(body,
             // status)`, which reads the body's `error` field (the raw body when
             // it is not JSON or has none) and renders `<error> (status code:
             // <n>)` — e.g. `ResponseError: stub blew up (status code: 500)`.
@@ -222,8 +222,8 @@ impl Provider for OllamaProvider {
 /// PER LINE, NOT PER BODY. Draining the whole response before handing it over
 /// would keep anything from reaching `text_so_far`, the `token` events or the
 /// `streaming` phase until the completion was already finished, and a long pass
-/// would be indistinguishable from a stalled request. Python's provider is an
-/// async generator over the response lines; this yields on the same boundary.
+/// would be indistinguishable from a stalled request. The provider is an
+/// async generator over the response lines.
 fn consume_ndjson(
     resp: reqwest::Response,
     report: ReportCell,
@@ -325,7 +325,7 @@ impl NdjsonState {
 
 /// PROVIDER-REPORTED USAGE off one NDJSON chunk — `prompt_eval_count` (ai_core
 /// calibrates its estimate with it) and `done_reason` (`length` ⇒ `max_tokens`:
-/// the output stopped at its bound). Python `OllamaProvider.chat`.
+/// the output stopped at its bound).
 fn note_usage(chunk: &Value, report: &ReportCell) {
     let mut r = report.lock().expect("report poisoned");
     if let Some(n) = chunk.get("prompt_eval_count").and_then(Value::as_i64) {
@@ -503,7 +503,7 @@ impl Handler for OllamaBackendBundle {
 ///
 /// `endpoint` and `model` are REQUIRED on the record — nothing is guessed; a
 /// record without them builds a provider whose every pass raises, naming the
-/// field (python `required_meta`). The record is passed in (`complete` lays the
+/// field. The record is passed in (`complete` lays the
 /// pass's `model` over the agent's), with the key read for the pass.
 fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
     let (endpoint, model) = match (
@@ -529,8 +529,8 @@ fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc
     })
 }
 
-/// `reflect` — python `_make_reflect` + `ollama_backend/tools.py`'s
-/// `_reflect_extra`: the shared base body, then the server's own knobs (the
+/// `reflect` —
+/// the shared base body, then the server's own knobs (the
 /// sampling is each chat's, #632).
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);

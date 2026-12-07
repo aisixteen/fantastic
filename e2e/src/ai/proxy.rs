@@ -14,7 +14,7 @@ use std::collections::HashSet;
 /// The transcript's box width.
 pub const W: usize = 78;
 
-/// Python's `str.splitlines()`: the line breaks it knows, none kept.
+/// Splits on `\n`, `\r`, `\r\n`, `\v`, `\f`, `\x1c`-`\x1e`, NEL, U+2028 and U+2029; no break is kept.
 fn splitlines(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut chars) = (0usize, s.char_indices().peekable());
@@ -59,7 +59,7 @@ pub fn boxed(title: &str, body: &str, mark: &str) {
     print!("{}", box_text(title, body, mark));
 }
 
-/// A JSON value the way Python's `repr` prints it in a log line: `'text'`, `None`,
+/// A JSON value the way a log line prints it: `'text'`, `None`,
 /// `True`, numbers as they are, a list as `[…]`, a map as `{'k': v}`.
 #[must_use]
 pub fn py_repr(v: &Value) -> String {
@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn values_print_as_python_reprs() {
+    fn values_print_as_quoted_reprs() {
         use serde_json::json;
         assert_eq!(py_repr(&json!("a")), "'a'");
         assert_eq!(py_repr(&json!("it's")), "\"it's\"");

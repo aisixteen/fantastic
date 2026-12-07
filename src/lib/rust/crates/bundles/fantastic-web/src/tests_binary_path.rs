@@ -1,18 +1,18 @@
-//! A RAW BODY reaches its handler at the field python puts it under — on every
-//! leg. Python's web_ws places a binary frame's body at the header's
+//! A RAW BODY reaches its handler at the field it is put under — on every
+//! leg. The web_ws leg places a binary frame's body at the header's
 //! `_binary_path` (a list of steps: a key as a string, taken literally, a list
 //! index as an int), web_rest at `X-Fantastic-Bytes-Field`, and each handler reads
 //! ITS OWN key: `exec_bridge.paste_image` reads `data`, `file_bridge.write_stream`
 //! reads `bytes`. The kernel's binary channel carries the body WITH that path
 //! (`fantastic_kernel::Blob`), so `paste_image` works over the binary channel
-//! exactly as it does in python, and a body under a foreign key is not its body.
+//! exactly as over every other leg, and a body under a foreign key is not its body.
 
 use super::*;
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message as TMessage;
 
 /// Answers what reached it: the body's path and length, and the header the
-/// handler was given (python's payload minus the bytes).
+/// handler was given (the payload minus the bytes).
 struct Capture;
 
 // the one verb it takes, and every slot a body rides at in these tests
@@ -143,7 +143,7 @@ async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
     kernel
 }
 
-/// A binary `call` frame: `payload` with `null` at `at` (python's head), the
+/// A binary `call` frame: `payload` with `null` at `at` (the header), the
 /// body at `_binary_path: ["payload", …at]`.
 fn call_frame(id: &str, target: &str, mut payload: Value, at: &[&str], body: &[u8]) -> TMessage {
     let at: Vec<fantastic_kernel::Step> = at.iter().map(|k| (*k).into()).collect();
@@ -165,7 +165,7 @@ async fn reply_of(ws: &mut TestWs, id: &str) -> Value {
 /// `paste_image` over the BINARY channel, from both wire legs: the image is the
 /// body at `data` — a WS frame's `_binary_path: ["payload", "data"]`, a REST call's
 /// `X-Fantastic-Bytes-Field: data` — and lands in the PTY job's scratch file.
-/// A body under `bytes` is not `data`: python's `paste_image` answers
+/// A body under `bytes` is not `data`: `paste_image` answers
 /// `bad_arg data "raw bytes"`, and so does this one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
@@ -271,8 +271,8 @@ async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
 }
 
 /// ANY path under the frame's `payload` — nested included — reaches the handler
-/// as the body's path, and the header it gets holds nothing at that slot (python
-/// holds the bytes there). REST binds the field literally.
+/// as the body's path, and the header it gets holds nothing at that slot.
+/// REST binds the field literally.
 #[tokio::test]
 async fn a_body_reaches_its_handler_at_the_path_the_wire_named() {
     let tmp = TempDir::new().unwrap();
@@ -332,12 +332,12 @@ async fn a_body_reaches_its_handler_at_the_path_the_wire_named() {
 }
 
 /// The REST octet leg's `X-Fantastic-Bytes-Field` names ONE LITERAL TOP-LEVEL KEY
-/// — python's `payload[header or "bytes"] = body` (python
-/// `test_the_bytes_field_header_names_a_literal_top_level_key`). `a.b` binds the
+/// — `payload[header or "bytes"] = body`.
+/// `a.b` binds the
 /// body to the key `"a.b"`, never a dotted path into the envelope: a nested `a.b`
 /// already in X-Fantastic-Payload is left as sent, and an envelope with no `a` is
 /// not refused (it was `bad_arg binary` here). The call row records the key where
-/// python's dict holds it. An absent header binds `bytes`. (The WS frame's
+/// the dict holds it. An absent header binds `bytes`. (The WS frame's
 /// `_binary_path` is a list of steps — the test above; this header names one key.)
 #[tokio::test]
 async fn the_bytes_field_header_names_a_literal_top_level_key() {

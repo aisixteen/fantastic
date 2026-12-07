@@ -1,7 +1,7 @@
 //! A ws MESSAGE is bounded by io_bridge's one frame cap, not only a frame:
 //! tungstenite's default message cap is 64 MiB, so a call fragmented into
 //! frames under the 16 MiB frame cap would be buffered, parsed and dispatched at
-//! four times what python's server (uvicorn's `ws_max_size`) allows. A
+//! four times what the frame cap allows. A
 //! fragmented call under the cap is still answered.
 
 use super::*;

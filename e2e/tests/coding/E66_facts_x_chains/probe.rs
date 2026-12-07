@@ -69,7 +69,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     }
     let (recency, fold) = (&results[0], &results[1]);
 
-    // ALL FOUR REPORTS (the Python `clean` appended after its loop, so it judged only d):
+    // ALL FOUR REPORTS:
     // each lists exactly its own four files
     let clean = |a: &ArmRun| -> Vec<bool> {
         LETTERS

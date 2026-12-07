@@ -84,7 +84,7 @@ pub fn own_ask(req: &Value) -> String {
     }
 }
 
-/// `json.dumps(messages, ensure_ascii=False)` of a request.
+/// The messages of a request as JSON text, `, ` and `: ` separators, non-ASCII kept.
 #[must_use]
 pub fn blob(req: &Value) -> String {
     py_dumps(&Value::Array(messages(req)))
@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_blob_is_python_spaced() {
+    fn a_blob_has_spaced_separators() {
         let r = json!({"messages": [{"role": "user", "content": "é"}]});
         assert_eq!(blob(&r), "[{\"role\": \"user\", \"content\": \"é\"}]");
     }

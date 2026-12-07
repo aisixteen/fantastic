@@ -207,7 +207,7 @@ pub fn rows(run: &Path, prices: &Prices) -> Result<BTreeMap<String, Row>> {
     Ok(out)
 }
 
-/// `n` with thousands separators (Python's `{n:,}`).
+/// `n` with thousands separators.
 #[must_use]
 pub fn commas(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();

@@ -2,9 +2,7 @@
 //! resolution is first-match-wins, so the second declaration of the same literal
 //! `(kind, method, path)` could never answer. ONE catch-all websocket
 //! pattern per host: a second `/{host_id}/ws` leg is refused the same way,
-//! naming both legs (#559). The twin of python
-//! `web/tests/test_mount.py::test_two_children_declaring_the_same_literal_route_path_are_refused_at_boot`
-//! and the four tests beside it.
+//! naming both legs (#559).
 
 use super::*;
 use crate::routes::{resolve, Resolved};

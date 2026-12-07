@@ -1,10 +1,10 @@
-//! The REPLY SHAPES a kernel verb answers with, graded against python.
+//! The REPLY SHAPES a kernel verb answers with, graded for exactness.
 //!
-//! Python is the spec for every one of these: `{updated, id, agent}` from an
+//! The spec for every one of these: `{updated, id, agent}` from an
 //! update (not the bare record), a coded refusal (not a bare `{error}`), a
-//! ledger row with python's seven keys, and python's prose on the `not_here`
+//! ledger row with seven keys, and fixed prose on the `not_here`
 //! code. A caller that branches on `reason`, or reads `updated`, or diffs a
-//! row's key set, must get the same answer from every runtime — which is what
+//! row's key set, must get the same answer every time — which is what
 //! the one refusal shape exists for.
 
 use async_trait::async_trait;
@@ -105,7 +105,7 @@ async fn update_agent_answers_updated_id_and_the_record() {
     // read back from there, not off the reply's top level.
     assert_eq!(r["agent"]["id"], "kid", "{r}");
     assert_eq!(r["agent"]["note"], "hello", "{r}");
-    // And the three keys are the whole reply, so a key-set diff against python
+    // And the three keys are the whole reply, so a key-set diff
     // holds.
     let keys: Vec<&String> = r.as_object().expect("object reply").keys().collect();
     assert_eq!(keys, vec!["updated", "id", "agent"], "{r}");
@@ -163,11 +163,11 @@ async fn an_unanswerable_verb_at_the_root_carries_reason_and_verb() {
     assert_eq!(r["verb"], "no_such_system_verb", "{r}");
 }
 
-/// `not_here` says PYTHON'S sentence and names the verb in a machine field. One
-/// code must not mean two prose answers across runtimes, and a caller should not
+/// `not_here` says one fixed sentence and names the verb in a machine field. One
+/// code must not mean two prose answers, and a caller should not
 /// have to parse the sentence to learn which verb it misaddressed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_kernel_verb_at_a_child_says_pythons_words_and_names_the_verb() {
+async fn a_kernel_verb_at_a_child_says_not_here_and_names_the_verb() {
     let (_t, kernel) = mk();
     mk_child(&kernel, "kid").await;
     let r = call(&kernel, "kid", json!({"type": "ps"})).await;
@@ -185,9 +185,9 @@ async fn a_kernel_verb_at_a_child_says_pythons_words_and_names_the_verb() {
     );
 }
 
-/// A `ledger` row is python's SEVEN keys. `verb` was an eighth that only the
-/// ports carried; it still rides the durable sidecar (where a joiner is
-/// authorized against it after a reboot), just not the read verb.
+/// A `ledger` row is SEVEN keys. `verb` was an eighth, gone from the
+/// read verb; it still rides the durable sidecar (where a joiner is
+/// authorized against it after a reboot).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ledger_rows_carry_no_verb_key() {
     let (_t, kernel) = mk();
@@ -216,9 +216,9 @@ async fn ledger_rows_carry_no_verb_key() {
     }
 }
 
-/// `get` is NOT a kernel verb: python has none and answers the root bundle's
+/// `get` is NOT a kernel verb: the kernel has none and answers the root bundle's
 /// UNHANDLED refusal, and a reflect must not advertise one in `kernel_verbs` —
-/// a model reading it would learn a verb the reference runtime does not have.
+/// a model reading it would learn a verb the kernel does not have.
 /// A record is read with a `reflect`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn get_is_unhandled_not_a_kernel_verb() {
@@ -232,9 +232,9 @@ async fn get_is_unhandled_not_a_kernel_verb() {
 
 /// `reflect tree=ids` lists the tree in CREATION ORDER.
 ///
-/// Python iterates a plain dict, so the root leads and every agent follows in
+/// The agents are a plain dict, so the root leads and every agent follows in
 /// the order it was created. Sorting by id would put `alpha` ahead of the root
-/// and make the walk in `PT/kernel/test_pagination.py` reassemble a different
+/// and make the pagination walk reassemble a different
 /// tree.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reflect_tree_ids_is_creation_order() {
@@ -278,10 +278,10 @@ async fn reflect_tree_ids_is_creation_order() {
 
 /// A record serializes `id, handler_module?, <meta in order>, parent_id`.
 ///
-/// Python writes `parent_id` LAST because structure wins: a `parent_id` that
-/// leaked into meta must not shadow where the agent actually sits. Rust
-/// declared it third, so every record on the wire and in `agent.yaml` carried a
-/// key order python never produces.
+/// `parent_id` is written LAST because structure wins: a `parent_id` that
+/// leaked into meta must not shadow where the agent actually sits. The field was
+/// declared third once, so every record on the wire and in `agent.yaml` carried a
+/// wrong key order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn record_parent_id_is_last() {
     let (_t, kernel) = mk();

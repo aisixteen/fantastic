@@ -44,7 +44,7 @@ pub fn variant_name(features: &[String]) -> String {
     format!("fantastic-tui-{}", if f.is_empty() { "none".to_string() } else { f.join("+") })
 }
 
-/// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the Python
+/// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the other
 /// runners lock too), held while the returned file lives.
 ///
 /// # Errors

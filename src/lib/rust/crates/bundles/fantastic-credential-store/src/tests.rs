@@ -1,6 +1,6 @@
 //! credential_store: secrets by ref, bound to a host, read by whoever the call
-//! gate admits — the twin of python
-//! `credential_store/tests/test_credential_store.py`. Tests never touch the real
+//! gate admits.
+//! Tests never touch the real
 //! keychain or home: the file backend writes under a temp dir, the keychain
 //! backend runs on an in-memory keychain.
 
@@ -44,7 +44,7 @@ impl Fixture {
     }
 }
 
-/// python `_mk`: a kernel with a guid, four plain agents each holding a line on
+/// A kernel with a guid, four plain agents each holding a line on
 /// `creds`, and the store (file under the temp dir).
 async fn mk(meta: Value) -> Fixture {
     let keychain = Arc::new(MemoryKeychain::default());
@@ -95,7 +95,6 @@ async fn mk(meta: Value) -> Fixture {
     Fixture { k, keychain, tmp }
 }
 
-/// python `_call`.
 async fn call(k: &Arc<Kernel>, payload: Value, as_: Option<&str>) -> Outcome {
     let item = Item::new(AgentId::from("creds"), payload);
     match as_ {
@@ -121,7 +120,7 @@ async fn op(k: &Arc<Kernel>, payload: Value) -> Value {
         .result
 }
 
-/// python `_declare`: declare refs the ONE way there is — the operator's
+/// Declares refs the ONE way there is — the operator's
 /// `update_agent` on the store's `refs`. It replaces the map, so the refs already
 /// there ride along.
 async fn declare(k: &Arc<Kernel>, refs: Value) {
@@ -140,7 +139,7 @@ async fn declare(k: &Arc<Kernel>, refs: Value) {
     assert_eq!(out["updated"], json!(true), "{out}");
 }
 
-/// python `_seed`: the operator declares `openai/main` — alice its reader, bob its
+/// The operator declares `openai/main` — alice its reader, bob its
 /// writer — then stores its value.
 async fn seed(k: &Arc<Kernel>) -> Outcome {
     declare(k, json!({"openai/main": {"host": "api.openai.com"}})).await;
@@ -192,11 +191,11 @@ async fn set_stores_the_value_0600_and_the_record_keeps_only_metadata() {
     assert_eq!(rec["refs"]["openai/main"]["fields"], json!(["api_key"]));
 }
 
-/// THE FILE IS PYTHON'S, BYTE FOR BYTE — the kernel's YAML emitter over every
+/// THE FILE IS BYTE-EXACT — the kernel's YAML emitter over every
 /// map's keys sorted, each ref's entry `{fields, host}` (the host stored WITH the
-/// value), so either runtime reads the other's.
+/// value).
 #[tokio::test]
-async fn the_file_is_pythons_bytes() {
+async fn the_file_is_byte_exact() {
     let f = mk(json!({})).await;
     declare(
         &f.k,
@@ -221,7 +220,7 @@ async fn the_file_is_pythons_bytes() {
          h.example\n  openai/main:\n    fields:\n      api_key: sk-live-0123456789abcdef\n    \
          host: h.example\n"
     );
-    // and a python-written file reads back
+    // and a hand-written file reads back
     std::fs::write(
         f.file(),
         "refs:\n  openai/main:\n    fields:\n      api_key: sk-from-python\n    host: \
@@ -696,7 +695,7 @@ async fn one_ref_bound_to_several_hosts_reads_for_each_and_refuses_a_third() {
 
 // ─── the host at rest ────────────────────────────────────────────────────────
 
-/// python `_at_rest` — the `get {ref, host}` host-mismatch shape: bound to the
+/// The `get {ref, host}` host-mismatch shape: bound to the
 /// declared host, not the stored one.
 fn at_rest(r: &str, stored: &str, declared: &str) -> Value {
     json!({
@@ -827,7 +826,7 @@ async fn a_stored_value_without_a_host_is_refused() {
 }
 
 #[test]
-fn host_is_pythons_urlsplit_netloc_lowercased() {
+fn host_is_the_netloc_lowercased() {
     let h = |s: &str| host(Some(&json!(s)));
     assert_eq!(
         h("https://api.openai.com/v1").as_deref(),
@@ -950,8 +949,8 @@ async fn missing_args_and_unknown_verbs_are_refused_by_the_agents_entry() {
     assert_eq!(unk["verb"], json!("nonsense"), "{unk}");
 }
 
-/// Concurrent writes lose nothing: python's read-modify-write runs with no await
-/// in between; here dispatches run on many threads, so the store serializes it.
+/// Concurrent writes lose nothing: the read-modify-write runs with no await
+/// in between, and dispatches run on many threads, so the store serializes it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_sets_lose_no_ref() {
     let f = mk(json!({})).await;

@@ -69,7 +69,7 @@ fn mk_kernel_with_storage(
 
 #[test]
 fn mint_id_takes_the_second_last_dotted_segment() {
-    // python `handler_module.split(".")[-2] if "." in handler_module`.
+    // The second-last dotted segment of `handler_module`, when it has a dot.
     for (hm, bundle) in [
         ("a.b.tools", "b"),
         ("x.y", "x"),
@@ -270,7 +270,7 @@ async fn a_kernel_verb_at_a_non_root_agent_says_where_to_send_it() {
         .result;
     assert_eq!(r["reason"], "not_here");
     assert!(r["hint"].as_str().unwrap().contains("kernel"));
-    // Python's prose + the machine field naming the misaddressed verb.
+    // The prose + the machine field naming the misaddressed verb.
     assert!(r["hint"].as_str().unwrap().contains("`parent_id` / `id`"));
     assert_eq!(r["verb"], "ps");
 }
@@ -379,11 +379,11 @@ async fn agent_created_reaches_a_parent_at_any_depth() {
 }
 
 /// `create_agent` branches on the boot OUTCOME STATUS. A handler that
-/// RAISED settles `failed` and is the one case python prints, on stdout, with
+/// RAISED settles `failed` and is the one case printed, on stdout, with
 /// the result's `str()`; a boot that merely answered `{error:…}` (`errored`) or
 /// completed prints nothing.
 #[tokio::test]
-async fn a_raised_child_boot_prints_python_line_and_an_errored_one_is_silent() {
+async fn a_raised_child_boot_prints_a_line_and_an_errored_one_is_silent() {
     struct BootBundle;
     crate::stand_in_verbs!(bootbundle_verbs { BootV "boot" {  } });
     #[async_trait::async_trait]
@@ -459,10 +459,10 @@ async fn a_raised_child_boot_prints_python_line_and_an_errored_one_is_silent() {
     assert!(kernel.agents.contains_key(&AgentId::from("sealed_1")));
 }
 
-// ─── C26/C27 — create/update/delete refusals, python's prose + order ───
+// ─── C26/C27 — create/update/delete refusals, their prose + order ───
 
 #[tokio::test]
-async fn duplicate_id_refusal_is_python_text() {
+async fn duplicate_id_refusal_text_is_exact() {
     let tmp = tempfile::TempDir::new().unwrap();
     let kernel = mk_rooted(&tmp);
     let _ = crate::test_support::send_settled(&kernel, vec![Item::new(
@@ -483,7 +483,7 @@ async fn duplicate_id_refusal_is_python_text() {
     assert_eq!(r["reason"], "exists");
     assert_eq!(r["hint"], "pick another id, or update the existing agent");
     assert_eq!(r["id"], "dup");
-    // KEY ORDER: error, reason, hint, id (python `refusal(EXISTS, ..., hint=…, id=…)`).
+    // KEY ORDER: error, reason, hint, id.
     let keys: Vec<&String> = r.as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["error", "reason", "hint", "id"]);
 }
@@ -542,7 +542,7 @@ async fn empty_required_args_are_refused_by_their_declaration() {
 }
 
 #[tokio::test]
-async fn create_refusal_precedence_matches_python() {
+async fn create_refusal_precedence_is_fixed() {
     // handler_module -> parent_id -> resolve parent -> reserved keys (sorted)
     // -> grant shape -> validate_meta -> guard id -> exists. Each probe below
     // trips exactly ONE gate earlier than the next one down the list would.
@@ -693,7 +693,7 @@ async fn update_agent_refuses_substrate_wiring_through_the_targets_bundle() {
 }
 
 #[tokio::test]
-async fn delete_agent_refuses_the_root_with_python_text() {
+async fn delete_agent_refuses_the_root_with_exact_text() {
     let tmp = tempfile::TempDir::new().unwrap();
     let kernel = mk_rooted(&tmp);
     let r = crate::test_support::send_settled(&kernel, vec![Item::new(
@@ -730,7 +730,7 @@ async fn delete_agent_empty_id_is_refused_by_its_declaration() {
 }
 
 #[tokio::test]
-async fn delete_lock_refusal_is_python_text_and_key_order() {
+async fn delete_lock_refusal_text_and_key_order_are_exact() {
     let tmp = tempfile::TempDir::new().unwrap();
     let kernel = mk_rooted(&tmp);
     let _ = crate::test_support::send_settled(&kernel, vec![Item::new(

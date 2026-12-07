@@ -1,5 +1,4 @@
-//! A `model` the record leaves out is READ FROM THE SERVER — python
-//! `tests/test_ollama_server_read.py`, case for case.
+//! A `model` the record leaves out is READ FROM THE SERVER.
 
 use super::server::{self, served_model};
 use super::*;

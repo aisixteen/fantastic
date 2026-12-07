@@ -1,6 +1,6 @@
-//! The on-disk YAML format — twins of python's `kernel_state/tests/test_yaml_format.py`,
+//! The on-disk YAML format,
 //! pinned BYTE FOR BYTE by the fixture `yaml_io/fixtures/agent.yaml` (a record in the
-//! `can` shape; python's own fixture keeps the shape python writes): the same input
+//! `can` shape): the same input
 //! built here must dump to the fixture bytes, and load → dump must be the identity on
 //! the file. There is no message tape any more.
 
@@ -146,7 +146,7 @@ fn scalar_styles_match_libyaml() {
         (json!({"k": "?x"}), "k: ?x\n"),
         (json!({"k": "a  \n b"}), "k: \"a  \\n b\"\n"),
     ];
-    // Every expected string is python's `yaml_io.dump` output.
+    // Every expected string is `yaml_io.dump` output.
     // U+2028 (a YAML 1.1 break) is written raw by libyaml, as here; a 1.2 reader
     // does not treat it as a break, so that one is pinned write-side only.
     assert_eq!(dump(&json!({"a": "x\u{2028}y"})), "a: 'x\u{2028}  y'\n");
@@ -156,7 +156,7 @@ fn scalar_styles_match_libyaml() {
     }
 }
 
-// The READ side's python vectors (YAML 1.1, tags, aliases, merges, keys) live
+// The READ side's vectors (YAML 1.1, tags, aliases, merges, keys) live
 // in `read_tests.rs`; this file pins what the WRITER makes and that it reads
 // back unchanged.
 

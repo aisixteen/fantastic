@@ -1,6 +1,6 @@
 //! Guards on the ROOT and on the record fields that name substrate wiring.
 //!
-//! Python-canonical, ported:
+//! The guards:
 //!
 //! - `delete_agent id=<root>` is refused — cascading the whole tree would leave
 //!   a process with no control surface.

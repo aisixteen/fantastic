@@ -1597,8 +1597,8 @@ pub fn check_record(
     common: &RecordDecl,
     own: &RecordDecl,
 ) -> Result<(), Value> {
-    // REFUSED, not silently skipped — python's `for k in ("handler_module",
-    // *sorted(RESERVED_RECORD_KEYS)):`. `handler_module` is fixed at create:
+    // REFUSED, not silently skipped.
+    // `handler_module` is fixed at create:
     // swapping it would leave a live agent whose in-process state belongs to the OLD
     // bundle. The reserved keys name substrate wiring; dropping them without a word
     // would let the caller believe a change had landed that never did.

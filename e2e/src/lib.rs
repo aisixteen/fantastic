@@ -15,7 +15,7 @@
 //! * [`lines`] / [`stores`] — `can` lines and the seeded store records;
 //! * [`mocks`] — the scripted provider servers (`httpd` is their transport);
 //! * [`fixtures`] / [`meter`] — the free memory, backend and connector fixtures; the usage meter;
-//! * [`value`] — python-equality and truthiness over JSON values;
+//! * [`value`] — equality and truthiness over JSON values;
 //! * [`ai`] — the model side: the plug, the AI connector, the drive loop, scoring.
 //! * [`ci`] — the CI checks that drive a built image or OS from outside (container, QEMU);
 //! * [`agentic`] — the shared code of the `agentic` and `agentic_advanced` groups.

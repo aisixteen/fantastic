@@ -43,7 +43,7 @@ export function codingAgents(exes: Record<string, unknown>): Array<{ name: strin
   return CODING_AGENTS.filter((a) => typeof exes[a.name] === "string").map((a) => ({ name: a.name, path: exes[a.name] as string }));
 }
 
-/** The exec leg's `allowed` entry for EXACTLY `argv` (shlex-joined, regex-
+/** The exec leg's `allowed` entry for EXACTLY `argv` (shell-quoted, space-joined, regex-
  *  escaped) — `kern/terminal.rs` `line_record`. */
 export function exactLine(argv: string[]): string {
   const quote = (a: string): string => (a !== "" && /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'"'"'`)}'`);

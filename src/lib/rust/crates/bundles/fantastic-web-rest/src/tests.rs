@@ -33,11 +33,10 @@ async fn send(kernel: &Arc<Kernel>, payload: &Value) -> Value {
     .expect("reply")
 }
 
-/// `get_routes` declares python's three specs: `{kind:"http", method,
-/// path}` (python also carries a live `endpoint` callable, which has no wire
-/// spelling).
+/// `get_routes` declares three specs: `{kind:"http", method,
+/// path}`.
 #[test]
-fn get_routes_match_python() {
+fn get_routes_declare_the_http_specs() {
     let got = get_routes(&AgentId::from("rest"));
     assert_eq!(
         got,
@@ -100,7 +99,7 @@ async fn inbound_call_is_checked_by_its_declaration() {
 
 /// The reflect frame: identity, sentence and the leg posture from `describe`.
 #[tokio::test]
-async fn reflect_keys_match_python() {
+async fn reflect_frame_keys_are_exact() {
     let kernel = kernel_with_leg();
     let reply = send(&kernel, &json!({"type": "reflect"})).await;
     let obj = reply.as_object().expect("object");

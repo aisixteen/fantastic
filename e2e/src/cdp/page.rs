@@ -3,7 +3,7 @@
 //! Every call waits for its own reply (and no call waits unbounded: Chrome must send
 //! ANYTHING — a reply or an event — within [`REPLY_S`] seconds); console errors and
 //! uncaught exceptions are collected for the verdict. Events are read inside the
-//! receive loop of whatever call is pending, as the Python client did, so a call that
+//! receive loop of whatever call is pending, as the earlier client did, so a call that
 //! runs out has read everything Chrome sent up to its timeout.
 //!
 //! A `Page` takes `&self` everywhere (one socket, calls serialised by a lock), so a
@@ -69,7 +69,7 @@ fn lost_context(e: &str) -> bool {
     ["Execution context was destroyed", "Cannot find context", "Inspected target navigated", "Cannot find default execution context"].iter().any(|m| e.contains(m))
 }
 
-/// Python's `{:g}` for a bound in seconds (`10`, `0.5`).
+/// A bound in seconds in its shortest form (`10`, `0.5`).
 fn g(x: f64) -> String {
     let s = format!("{x}");
     s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
@@ -80,7 +80,7 @@ fn squeeze(s: &str, n: usize) -> String {
 }
 
 /// What a probe may ask the page to keep, and what it kept (the `hasattr` extras of
-/// the Python page).
+/// the page).
 #[derive(Default)]
 struct Shared {
     logs: Vec<String>,
@@ -765,7 +765,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bounds_print_like_python_g() {
+    fn bounds_print_in_their_shortest_form() {
         assert_eq!(g(10.0), "10");
         assert_eq!(g(0.5), "0.5");
         assert_eq!(g(30.0), "30");

@@ -1,5 +1,4 @@
-//! The view agents — python `file_bridge/tests/test_views.py` and `test_views_units.py`,
-//! case for case where the port reaches: `open_view` reuses one view per path; a file
+//! The view agents: `open_view` reuses one view per path; a file
 //! view reads, writes and refuses another path; a folder view lists inside itself and
 //! refuses an escape; `reveal` shows the way down; a view's watch relays its changes.
 
@@ -227,7 +226,7 @@ async fn a_file_view_relays_its_changes_to_its_watchers() {
     }
 }
 
-// python `test_views_units.py` — who may reach a view: the bridge's callers, for the
+// Who may reach a view: the bridge's callers, for the
 // verbs the view answers.
 
 /// Every event a watcher's inbox holds within `secs` (the full window: a count is the point).

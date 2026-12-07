@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A JSON number python writes bare and Rust's `f64` cannot hold: `NaN`,
+/// A JSON number written bare that an `f64` cannot hold: `NaN`,
 /// `Infinity` or `-Infinity`, as the exact token (see [`crate::jsonsafe`]).
 #[must_use]
 pub fn non_finite(token: &str) -> Value {
@@ -382,7 +382,7 @@ impl Handler for FakeStore {
                 Err(_) => Ok((Some(json!({"error": "not found"})), None)),
             },
             Call::WriteStream(a) => {
-                // the chunk is the payload's `bytes` — python's `payload.get("bytes", b"")`
+                // the chunk is the payload's `bytes`
                 let blob = crate::outcome::body_at(body.as_ref(), "bytes").unwrap_or_default();
                 let target = self.root.join(&a.path);
                 if let Some(parent) = target.parent() {
@@ -635,7 +635,7 @@ pub fn revoke(kernel: &Arc<Kernel>, holder: &str, target: &str) -> bool {
 /// The test standing in for `agent`'s HANDLER: the sends `work` makes are that
 /// agent's, exactly as when the kernel runs the agent's own code (the dispatch
 /// identity — the only identity there is). A send made outside it is the
-/// operator's. Python `_testkit.as_agent`. A test driver, never a product path.
+/// operator's. A test driver, never a product path.
 pub async fn as_agent<F: std::future::Future>(agent: impl Into<AgentId>, work: F) -> F::Output {
     // a dispatch carries an origin scope; the agent's caller here is the operator
     let origin = crate::send::origin_scope().unwrap_or(None);
