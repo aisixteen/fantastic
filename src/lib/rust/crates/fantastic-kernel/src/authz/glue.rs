@@ -304,6 +304,50 @@ pub(crate) fn check_live(
     Ok(())
 }
 
+/// A NARROWED LINE TAKES ITS CHILDREN'S WITH IT (#918): after `holder`'s `can`
+/// changed, every agent below it loses the lines that are no longer live under
+/// its parent ([`check_live`]), parents first, each removal its own `can` edit
+/// (an `updated` event). A line is one level on one target, so a target holding
+/// `call` and `create` may lose one and keep the other.
+pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
+    let Some(h) = agent(kernel, holder) else { return };
+    let mut queue: std::collections::VecDeque<AgentId> = h.child_ids().into();
+    while let Some(id) = queue.pop_front() {
+        let Some(a) = agent(kernel, &id) else { continue };
+        queue.extend(a.child_ids());
+        let Some(parent) = a.parent_id.clone() else { continue };
+        let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
+        let Some(Value::Object(map)) = can else { continue };
+        let mut dead: Vec<(String, String)> = Vec::new();
+        for (t, entry) in &map {
+            let Some(levels) = entry.as_object() else { continue };
+            for (level, slot) in levels {
+                let one = json!({ t.clone(): { level.clone(): slot.clone() } });
+                if check_live(kernel, id.as_str(), Some(&parent), &one, None).is_err() {
+                    dead.push((t.clone(), level.clone()));
+                }
+            }
+        }
+        if dead.is_empty() {
+            continue;
+        }
+        let pruned = kernel.edit_can(&id, |can, _| {
+            for (t, level) in &dead {
+                if let Some(Value::Object(e)) = can.get_mut(t) {
+                    e.remove(level);
+                    if e.is_empty() {
+                        can.remove(t);
+                    }
+                }
+            }
+            Ok(true)
+        });
+        if let Err(e) = pruned {
+            eprintln!("  [can] the dead lines of {} stay: {e}", id.0);
+        }
+    }
+}
+
 /// The writer and each ancestor of it whose tree does not hold `t`: the agents
 /// whose create lines make up the capped hold on `t`.
 fn capped_holders(kernel: &Kernel, writer: &AgentId, t: &AgentId) -> Vec<AgentId> {

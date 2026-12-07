@@ -192,14 +192,20 @@ fn a_target_is_never_a_wildcard() {
 }
 
 #[test]
-fn one_level_per_target() {
-    for two in [
+fn one_level_per_target_or_call_and_create_together() {
+    for bad in [
         json!({"ai": {"call": ["ping"], "update": ["model"]}}),
-        json!({"ai": {"call": ["ping"], "create": {"who": ["*"], "what": "*"}}}),
+        json!({"ai": {"update": ["model"], "create": {"who": ["*"], "what": "*"}}}),
         json!({"ai": {}}),
+        json!({"$parent": {"call": ["ping"], "create": {"who": ["*"], "what": "*"}}}),
     ] {
-        assert!(refused(two.clone()).contains("exactly one"), "{two}");
+        assert!(parse_can(&bad).is_err(), "{bad}");
     }
+    let both = parse_can(&json!({"ai": {"call": ["ping"], "create": {"who": ["c*"], "what": "*"}}})).unwrap();
+    assert_eq!(both.len(), 2, "two lines on one target: {both:?}");
+    assert!(both.iter().all(|l| l.target == Target::Id("ai".into())));
+    assert!(both.iter().any(|l| matches!(&l.level, Level::Call(v) if v == &["ping".to_string()])));
+    assert!(both.iter().any(|l| matches!(&l.level, Level::Create { .. })));
 }
 
 #[test]

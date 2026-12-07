@@ -291,6 +291,28 @@ async fn one_line_in_the_callers_can_is_the_whole_edge() {
     assert_eq!(out.result, unknown("a"));
 }
 
+/// A target may hold a `call` line and a `create` line together: each part
+/// is checked as if it stood alone.
+#[tokio::test]
+async fn a_call_line_and_a_create_line_on_one_target_each_hold() {
+    let (_t, k) = mk();
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(
+        &k,
+        "kernel_state",
+        "a",
+        json!({"can": {"b": {"call": ["ping"], "create": {"who": ["b_*"], "what": {MOD: {}}}}}}),
+    )
+    .await;
+    assert!(reached(&as_agent(&k, "a", "b", json!({"type": "ping"})).await, "b"));
+    let out = as_agent(&k, "a", "b", json!({"type": "send"})).await;
+    assert!(names(&out.result, "send"), "{}", out.result);
+    let r = create_as(&k, "a", "b", "b_kid", MOD).await;
+    assert_eq!(r["id"], json!("b_kid"), "{r}");
+    let r = create_as(&k, "a", "b", "other", MOD).await;
+    assert!(r.get("error").is_some() && !k.exists("other"), "{r}");
+}
+
 #[tokio::test]
 async fn a_send_with_no_origin_scope_is_refused() {
     let (_t, k) = mk();

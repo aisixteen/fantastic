@@ -412,6 +412,19 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         }
         _ => None,
     };
+    // LIVE AT THE WRITE (#918): a line the write leaves dead (over the parent's
+    // cap, or naming no agent) would make the next load refuse the folder, so it
+    // is refused here — the operator's write included (it is not gated, but this
+    // is the record's shape, not a permission).
+    if let Some(new) = patch.get("can") {
+        if let Err(why) =
+            crate::authz::glue::check_live(kernel, id.as_str(), target.parent_id.as_ref(), new, None)
+        {
+            let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
+            crate::refusal::with(&mut r, "arg", json!("can"));
+            return r;
+        }
+    }
     let rec = match checked_can {
         Some(old) => match target.update_meta_if_can(patch, &old) {
             Some(rec) => rec,
@@ -431,6 +444,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     };
     if can_written {
         kernel.grants_can_changed(&target.id);
+        crate::authz::glue::prune_below(kernel, &target.id);
     }
     // NO INLINE PERSIST: the `updated` event published below is what the root
     // loader's `persist_writer` turns into the merge-write.

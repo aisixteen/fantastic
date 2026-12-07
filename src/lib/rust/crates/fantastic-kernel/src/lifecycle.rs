@@ -589,8 +589,9 @@ pub(crate) async fn create_agent(
         }
     }
     // LIVE AT BIRTH (#918): every line of the new agent, forced ones included, is
-    // live under its parent — what a load would refuse is never written.
-    if caller.is_some() {
+    // live under its parent — what a load would refuse is never written, the
+    // operator's create included.
+    {
         if let Some(can) = meta.get("can") {
             if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), can, None) {
                 let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);

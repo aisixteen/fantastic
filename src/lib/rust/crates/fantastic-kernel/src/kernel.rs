@@ -352,8 +352,10 @@ impl Kernel {
     /// step under the record's lock. The write-time checks run on the edited `can`:
     /// its legal shape ([`crate::lifecycle::bad_can`]), the common record's shape
     /// and the bundle's `validate_meta`. A change publishes `updated` with
-    /// `changed: ["can"]`, which drives the root loader's persist. An agent's own
-    /// write of a `can` is `update_agent` (`send::kernel_verbs`), never this.
+    /// `changed: ["can"]`, which drives the root loader's persist, and the lines
+    /// below `id` that are no longer live go ([`crate::authz::glue::prune_below`]).
+    /// An agent's own write of a `can` is `update_agent` (`send::kernel_verbs`),
+    /// never this.
     ///
     /// `Err` when there is no such agent or a check refuses.
     pub(crate) fn edit_can(
@@ -404,6 +406,7 @@ impl Kernel {
             ev.insert("kind".to_string(), Value::String("updated".to_string()));
             ev.insert("changed".to_string(), json!(["can"]));
             self.publish_state(Value::Object(ev));
+            crate::authz::glue::prune_below(self, id);
         }
         Ok(changed)
     }
