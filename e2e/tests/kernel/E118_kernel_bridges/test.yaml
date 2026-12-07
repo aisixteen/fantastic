@@ -3,7 +3,7 @@
 # ws_bridge both ways and by relay_connector through a stub relay, over web_rest.
 id: kernel_bridges
 group: kernel
-title: "two kernels bridged: ws_bridge both ways (remote reflect, send, raw bytes each way, read_stream to eof, watch_remote events, the remote's gate), a dead peer (bounded failure, explicit reconnect), relay_connector through a stub relay (store password, binary frames, live seal)"
+title: "two kernels bridged: ws_bridge both ways (remote reflect, send, raw bytes each way, read_stream to eof, watch_remote events, the remote's gate), a dead peer (bounded failure, explicit reconnect), relay_connector through a stub relay (store password, binary frames, the serving leg's lines)"
 runner: probe.rs
 runtimes: [rust]
 muted: "#763: cross-kernel peers wait for the peer design"

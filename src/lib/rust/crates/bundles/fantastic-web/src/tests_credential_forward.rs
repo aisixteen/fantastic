@@ -31,7 +31,6 @@ async fn serve_store(kb: &Arc<Kernel>) -> (u16, String, String) {
         kb,
         &web,
         &[json!({"handler_module": "web_ws.tools", "id": ws,
-                 "ingress_rule": "allow_all_ingress",
                  "can": {"$parent": {"call": ["watch"]}, "creds": {"call": ["*"]}}})],
     )
     .await;

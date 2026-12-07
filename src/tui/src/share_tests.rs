@@ -18,7 +18,7 @@ async fn read_down<R: AsyncReadExt + Unpin>(r: &mut R) -> Option<Down> {
     serde_json::from_slice(&body).ok()
 }
 
-/// Run `f` with a scratch `cli` folder: the channel's endpoint file lives there.
+/// Run `f` with a scratch `cli` folder: the channel's socket file lives there.
 fn in_scratch_dir(f: impl FnOnce(&Path)) {
     // one folder per call: the tests of this file run in parallel threads of one process
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

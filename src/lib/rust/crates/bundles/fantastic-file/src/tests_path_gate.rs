@@ -242,17 +242,17 @@ async fn binary_and_json_channels_give_the_same_refusal() {
 }
 
 /// The kernel state folder is never exposed, even by `allow: ["."]`: it holds
-/// the CLI channel token (`cli/mcp.yaml`).
+/// the records and their lines.
 #[tokio::test]
 async fn the_state_folder_is_refused_under_a_whole_project_allow() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = bridge(&tmp, json!({"allow": ["."]})).await;
-    let token = served(&tmp, ".fantastic/cli/mcp.yaml");
-    std::fs::create_dir_all(token.parent().unwrap()).unwrap();
-    std::fs::write(&token, "token: secret\n").unwrap();
-    let p = ".fantastic/cli/mcp.yaml";
+    let rec = served(&tmp, ".fantastic/agents/x/agent.yaml");
+    std::fs::create_dir_all(rec.parent().unwrap()).unwrap();
+    std::fs::write(&rec, "can: secret\n").unwrap();
+    let p = ".fantastic/agents/x/agent.yaml";
     for verb in ["read", "read_stream", "watch_path", "list"] {
-        let path = if verb == "list" { ".fantastic/cli" } else { p };
+        let path = if verb == "list" { ".fantastic/agents" } else { p };
         let r = bin(&k, json!({"type": verb, "path": path}), b"").await;
         refused(&r);
         assert!(!r.to_string().contains("secret"), "{verb}: {r}");

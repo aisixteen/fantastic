@@ -304,7 +304,7 @@ async fn a_literal_key_crosses_a_ws_bridge_forward_both_ways() {
         &kb,
         &b_web,
         &[json!({"handler_module": "web_ws.tools", "id": b_ws,
-                 "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "echo": {"call": ["*"]}}})],
+                 "can": {"$parent": {"call": ["watch"]}, "echo": {"call": ["*"]}}})],
     )
     .await;
     let made = create(
@@ -384,10 +384,9 @@ async fn web_rest_literal_binding_stays_literal_across_a_bridge() {
         &kh,
         &h_web,
         &[
-            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws,
-                   "ingress_rule": "allow_all_ingress"}),
+            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws}),
             json!({"handler_module": "web_rest.tools", "id": h_rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"P-g|echo": {"call": ["*"]}}}),
+                   "can": {"P-g|echo": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -395,7 +394,7 @@ async fn web_rest_literal_binding_stays_literal_across_a_bridge() {
         &kp,
         json!({"handler_module": fantastic_bridge::WS_HANDLER_MODULE, "id": p_leg,
                "transport": "memory", "peer_id": h_web,
-               "ingress_rule": "allow_all_ingress", "can": {"echo": {"call": ["*"]}}}),
+               "can": {"echo": {"call": ["*"]}}}),
     )
     .await;
     assert_eq!(made["id"], json!(p_leg), "{made}");

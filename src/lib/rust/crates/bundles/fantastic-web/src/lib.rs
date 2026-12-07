@@ -271,9 +271,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     out.insert("running".into(), json!(running));
     out.insert("served_agent_count".into(), json!(kernel.agent_ids().len()));
     out.insert("surfaces".into(), Value::Object(surface_map));
-    // The PROPERTY, computed — not a description of it. `ingress_rule=allow_all_ingress`
-    // reads like "open" while the call gate still refuses, so config never
-    // carried the answer to "what can a browser actually get?".
+    // The PROPERTY, computed from the legs' lines: "what can a browser actually get?".
     out.insert(
         "browser_reachable".into(),
         json!(browser_reachable(agent_id, kernel)),

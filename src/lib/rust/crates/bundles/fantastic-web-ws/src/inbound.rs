@@ -8,9 +8,8 @@
 //! leg's handler performs the onward call here — so that call is the leg's, gated as
 //! the leg (by the leg's own lines).
 //!
-//! The leg's `ingress_rule` has already judged the frame before the transport hands
-//! it in. These verbs are gated like any other: the transport's hand-in is the
-//! operator's (ungated); an agent calling them needs the grant on the leg like any verb.
+//! These verbs are gated like any other: the transport's hand-in is the operator's
+//! (ungated); an agent calling them needs the grant on the leg like any verb.
 
 use crate::verbs::{InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel};

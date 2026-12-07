@@ -506,7 +506,7 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
                 .kill_on_drop(true);
             oslayer::group_tokio(&mut cmd);
             let mut h = cmd.spawn()?;
-            let endpoint = cwd.join(run["statedir"].as_str().unwrap_or(".fantastic")).join("cli").join("tui.yaml");
+            let endpoint = cwd.join(run["statedir"].as_str().unwrap_or(".fantastic")).join("cli").join("tui.sock");
             wait_for(&endpoint, &mut h).await;
             if !endpoint.exists() {
                 let rel = endpoint.strip_prefix(&cwd).unwrap_or(&endpoint).display().to_string();

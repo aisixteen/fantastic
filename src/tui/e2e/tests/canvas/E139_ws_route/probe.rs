@@ -37,7 +37,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     rig.seed_host_agent(
         &parent_path,
         // `web` reaches its child leg by position: no grant fields
-        &json!({"id": "page_ws", "handler_module": "web_ws.tools", "route": "/page_ws/ws", "ingress_rule": "allow_all_ingress"}),
+        &json!({"id": "page_ws", "handler_module": "web_ws.tools", "route": "/page_ws/ws"}),
     )?;
     let (mut host, status, body) = Headless::serve(rig).await?;
     let res: Result<()> = async {

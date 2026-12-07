@@ -32,8 +32,8 @@
 //!      store (`X-Fantastic-Auth`) and the `fantastic.relay.v1` subprotocol;
 //!  11. `forward` both ways through the relay; a `read_stream` chunk rides it as a
 //!      BINARY relay frame, byte-equal;
-//!  12. the serving connector's `ingress_rule: deny_ingress` refuses the tunneled call
-//!      `unauthorized`, live; reopening it serves again.
+//!  12. the serving connector without its `fb` line refuses the tunneled call
+//!      `unknown_agent`, live; with the line back it serves again.
 
 use fantastic_e2e::host::{ensure_runtime, excluded, free_port, runtime, Faces, HostKernel, KernelSpec};
 use fantastic_e2e::kernel_fx::{poll, relay};
@@ -470,13 +470,13 @@ async fn relay_body(k: &HostKernel, p: &HostKernel, pblob: &[u8], rt: &str, _pw:
            format!("relay {rt}→{rt} · read_stream chunk byte-equal: {}", short(&rs.data)));
     c.need(relay.binary_routed() > n0, format!("relay · the chunk rode a BINARY relay frame ({} routed)", relay.binary_routed() - n0));
 
-    let u = send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "ingress_rule": "deny_ingress"})).await?;
-    c.need(u["updated"] == true, format!("{rt} rly sealed: {}", short(&u)));
+    let u = send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "can": relay::lines(false)})).await?;
+    c.need(u["updated"] == true, format!("{rt} rly loses its fb line: {}", short(&u)));
     let r = send(k, "rly", json!({"type": "forward", "target": "fb", "payload": {"type": "reflect"}})).await?;
-    c.need(r["reason"] == "unauthorized", format!("relay {rt}→{rt} · a sealed serving leg refuses the tunneled call: {}", short(&r)));
-    send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "ingress_rule": "allow_all_ingress"})).await?;
+    c.need(r["reason"] == "unknown_agent", format!("relay {rt}→{rt} · the serving leg's lines refuse the tunneled call: {}", short(&r)));
+    send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "can": relay::lines(true)})).await?;
     let r = send(k, "rly", json!({"type": "forward", "target": "fb", "payload": {"type": "reflect"}})).await?;
-    c.need(r["id"] == "fb", format!("relay {rt}→{rt} · reopened live, served again: {}", short(&r)));
+    c.need(r["id"] == "fb", format!("relay {rt}→{rt} · with the line back, served again: {}", short(&r)));
     Ok(())
 }
 

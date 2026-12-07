@@ -1,5 +1,9 @@
 # io_core — Sealed Edges & the Channel Model
 
+> **Superseded (#917):** the ingress/egress/password rules, `token_env` and the
+> `auth_token` envelope field described below are deleted. A wire leg's inbound
+> call is the leg's own, fenced by its `can` lines alone. Kept for the record.
+
 > Historical: the Swift kernel is retired; its parts below are kept for the record.
 
 **Spec / implementation plan for commit #4+ on branch `kernel_auth`.**

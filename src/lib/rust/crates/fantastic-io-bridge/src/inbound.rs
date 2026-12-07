@@ -9,10 +9,9 @@
 //! (by the leg's own lines). Whoever is on the other end of
 //! the wire is not an identity in this kernel; the leg is.
 //!
-//! The leg's `ingress_rule` has already judged the external frame before
-//! the transport hands it in. These verbs are gated like any other: the
-//! transport's hand-in is the operator's (ungated); an agent calling them needs
-//! the grant on the leg like any verb.
+//! These verbs are gated like any other: the transport's hand-in is the
+//! operator's (ungated); an agent calling them needs the grant on the leg like
+//! any verb.
 //!
 //! EVERYTHING ASYNC (#795): the hand-in is a CALL. The transport gets the ACK at
 //! once (`{pid, status: accepted}`, [`ack_value`]) and the leg's settle later, as

@@ -54,16 +54,13 @@ pub mod verbs;
 pub const HOME_VAR: &str = "FANTASTIC_HOME";
 
 /// Fields a saved set-up may never carry: identity, per-project wiring, authority.
-pub const NOT_SAVED: [&str; 9] = [
+pub const NOT_SAVED: [&str; 6] = [
     "id",
     "parent_id",
     "guid",
     "agents",
     "memory_store_id",
     "can",
-    "ingress_rule",
-    "egress_rule",
-    "auth",
 ];
 
 const PREFERRED: &str = ".preferred";

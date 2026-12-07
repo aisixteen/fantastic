@@ -1260,8 +1260,8 @@ fn a_daemon_with_a_store_stops_cleanly_and_releases_its_lock() {
             "can={\"kernel_state\": {\"call\": [\"*\"]}}",
         ],
     );
-    // The relay dispatches into the kernel AS ITSELF: `ingress_rule` says who
-    // may call IN, its own `can` says where into the kernel it may land.
+    // The relay dispatches into the kernel AS ITSELF: its own `can` says where
+    // into the kernel it may land.
     run_cli(
         tmp.path(),
         &[
@@ -1270,7 +1270,6 @@ fn a_daemon_with_a_store_stops_cleanly_and_releases_its_lock() {
             "parent_id=web",
             "handler_module=web_rest.tools",
             "id=rest",
-            "ingress_rule=allow_all_ingress",
             "can={\"kernel_state\": {\"call\": [\"*\"]}}",
         ],
     );
@@ -1283,7 +1282,6 @@ fn a_daemon_with_a_store_stops_cleanly_and_releases_its_lock() {
             "parent_id=web",
             "handler_module=web_ws.tools",
             "id=ws",
-            "ingress_rule=allow_all_ingress",
             "can={\"rest\": {\"call\": [\"*\"]}}",
         ],
     );

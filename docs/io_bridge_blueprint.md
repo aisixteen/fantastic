@@ -1,5 +1,9 @@
 # io_bridge — IO Layer Collapse Design Blueprint
 
+> **Superseded (#917):** the ingress/egress/password rules, `token_env` and the
+> `auth_token` envelope field described below are deleted. A wire leg's inbound
+> call is the leg's own, fenced by its `can` lines alone. Kept for the record.
+
 Branch `kernel_auth` · greenfield · no back-compat · single author · 2026-06-09
 
 This document is the build blueprint for collapsing the Fantastic kernel IO layer onto a single reflectable base agent, **io_bridge**, with all wire transports and web faces as thin derivations. It is written to the ratified decision; it does not relitigate it. Verified against the live tree on `kernel_auth` (the string `io_bridge` appears nowhere yet — this is net-new).
