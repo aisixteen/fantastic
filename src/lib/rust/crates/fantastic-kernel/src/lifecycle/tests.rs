@@ -2431,3 +2431,28 @@ async fn a_can_write_leaving_a_line_dead_is_refused() {
     assert_eq!(r["reason"], "not_allowed", "names no agent: {r}");
     assert!(meta_of(&k, "kid").get("can").is_none() && meta_of(&k, "hub").get("can").is_none());
 }
+
+/// A NARROWED LINE TRIMS THE WHOLE SUBTREE (#918): when `hub` narrows its line on
+/// `svc`, the lines over it go from its child AND its grandchild in the same write,
+/// each its own update; a child line that still fits stays as it was.
+#[tokio::test]
+async fn a_narrowed_line_trims_a_grandchild_and_keeps_a_line_that_fits() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    op_create(&k, "kernel", "hub", "counting.tools", json!({"svc": {"call": ["reflect", "watch"]}})).await;
+    op_create(&k, "hub", "kid", "counting.tools", json!({"svc": {"call": ["reflect"]}})).await;
+    op_create(&k, "kid", "grand", "counting.tools", json!({"svc": {"call": ["reflect"]}})).await;
+    op_create(&k, "hub", "fit", "counting.tools", json!({"svc": {"call": ["watch"]}})).await;
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let tap = Arc::clone(&seen);
+    k.add_state_subscriber(Arc::new(move |ev: &Value, _| tap.lock().unwrap().push(ev.clone())));
+    let r = op_send(&k, json!({"type": "update_agent", "id": "hub", "can": {"svc": {"call": ["watch"]}}})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert!(meta_of(&k, "kid").get("can").is_none(), "the kid's line went: {:?}", meta_of(&k, "kid"));
+    assert!(meta_of(&k, "grand").get("can").is_none(), "the grandchild's line went: {:?}", meta_of(&k, "grand"));
+    assert_eq!(meta_of(&k, "fit")["can"], json!({"svc": {"call": ["watch"]}}), "a line that fits stays");
+    let updated = |id: &str| seen.lock().unwrap().iter().any(|ev| ev["agent_id"] == id && ev["kind"] == "updated");
+    assert!(updated("kid") && updated("grand"), "each removal is an update");
+    assert!(!updated("fit"), "the line that fits is not touched");
+}

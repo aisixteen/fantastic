@@ -1275,3 +1275,49 @@ async fn a_covered_asker_gets_the_named_refusal_and_a_stranger_the_unknown_answe
     let r = op(&k, "kernel", upd("c", "note", json!("n"))).await;
     assert_eq!(r["updated"], true, "{r}");
 }
+
+/// Each part of a target holding `call` and `create` is its own line: a `call`
+/// line gives no create under its target, and a `create` line no call on the
+/// target itself.
+#[tokio::test]
+async fn a_call_line_gives_no_create_and_a_create_line_no_call_on_its_target() {
+    let (_t, k) = mk();
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(&k, "kernel_state", "caller", json!({"can": {"b": {"call": ["*"]}}})).await;
+    create(&k, "kernel_state", "maker", json!({"can": {"b": {"create": {"who": ["*"], "what": {MOD: {}}}}}})).await;
+    let r = create_as(&k, "caller", "b", "b_kid", MOD).await;
+    assert!(r.get("error").is_some() && !k.exists("b_kid"), "a call line creates nothing: {r}");
+    let out = as_agent(&k, "maker", "b", json!({"type": "ping"})).await;
+    assert!(!reached(&out, "b"), "a create line calls nothing on its target: {}", out.result);
+    let r = create_as(&k, "maker", "b", "b_kid", MOD).await;
+    assert_eq!(r["id"], json!("b_kid"), "{r}");
+}
+
+/// Each part of a `call` + `create` target is capped by the ancestor alone: a
+/// pair whose create part the parent does not hold is refused; when the parent
+/// holds both, so may the child; when the parent drops one part, the child's same
+/// part goes and the other stays.
+#[tokio::test]
+async fn each_part_of_a_call_and_create_target_is_capped_alone() {
+    let (_t, k) = mk();
+    let both = json!({"b": {"call": ["ping"], "create": {"who": ["*"], "what": {MOD: {}}}}});
+    let create_only = json!({"b": {"create": {"who": ["*"], "what": {MOD: {}}}}});
+    create(&k, "kernel_state", "b", json!({})).await;
+    create(&k, "kernel_state", "hub", json!({"can": {"b": {"call": ["ping"]}}})).await;
+    let r = op(&k, "kernel", json!({"type": "create_agent", "parent_id": "hub", "handler_module": MOD,
+        "id": "kid", "can": both.clone()})).await;
+    assert!(r.get("error").is_some() && !k.exists("kid"), "the create part is over hub's cap: {r}");
+    create(&k, "hub", "kid", json!({"can": {"b": {"call": ["ping"]}}})).await;
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "kid", "can": both.clone()})).await;
+    assert_eq!(r["reason"], "not_allowed", "still over hub's cap: {r}");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "hub", "can": both.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "kid", "can": both.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert!(reached(&as_agent(&k, "kid", "b", json!({"type": "ping"})).await, "b"));
+    let r = create_as(&k, "kid", "b", "b_one", MOD).await;
+    assert_eq!(r["id"], json!("b_one"), "{r}");
+    let r = op(&k, "kernel", json!({"type": "update_agent", "id": "hub", "can": create_only.clone()})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    assert_eq!(k.resolve_target("kid").unwrap().record().meta["can"], create_only, "the call part went, the create part stayed");
+}
