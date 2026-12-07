@@ -6,12 +6,11 @@
 //!   written in its placeholders (`{self}\n\n{howto}`, ai_core's
 //!   default), then the CLI's building rules — until the human edits it. A
 //!   human, or a coding CLI reading the folder, sees and changes it.
-//! - Every backend agent READS it, as itself, through [`BRIDGE`] (a file view of
-//!   the `store` bridge, the blueprint's record): its record names `file_bridge_id:
-//!   prompt_file` and `system_prompt_file: prompt.md` — stamped on
-//!   every chat the canvas makes that names neither, AT ITS CREATION and never again: a chat's own setting is
-//!   never undone at a restart. A chat
-//!   reads it by its own `prompt_file` line (`read`, `watch`). The lib watches the view: a save is the
+//! - Every backend agent READS it, as itself, through the file view the canvas's record
+//!   names (`file_bridge_id`, a view of the `store` bridge, and `system_prompt_file`): both
+//!   are stamped on every chat the canvas makes that names neither, AT ITS CREATION and
+//!   never again: a chat's own setting is never undone at a restart. A chat reads it by
+//!   its own line on that view (`read`, `watch`). The lib watches the view: a save is the
 //!   block from the next pass on, no restart — the KV cache rebuilds once, on
 //!   the human's own act. An AI's own `system_prompt` beats the file; nothing is
 //!   appended. A missing or EMPTY file FAILS the pass loud (the lib: no fallback
@@ -23,8 +22,6 @@ use crate::kern::host::Host;
 
 /// The file, in the state folder (the `store` bridge's root), the view's own `path`.
 pub const FILE: &str = "prompt.md";
-/// The file view every AI reads it through.
-pub const BRIDGE: &str = "prompt_file";
 /// What a fresh project's file holds: ai_core's default block, as placeholders,
 /// then the CLI's building rules (owner 2026-10-16: agents through `create_agent`,
 /// a new bundle only when the user asks, `fit` an html cell after placing it).
@@ -75,12 +72,6 @@ pub fn names_own(record: &Map<String, Value>) -> bool {
     ["system_prompt_file", "file_bridge_id"].iter().any(|k| record.get(*k).is_some_and(|v| !v.is_null()))
 }
 
-/// What a new chat is given: the project's file, read through [`BRIDGE`].
-#[must_use]
-pub fn fields() -> Map<String, Value> {
-    Map::from_iter([("file_bridge_id".to_string(), json!(BRIDGE)), ("system_prompt_file".to_string(), json!(FILE))])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,8 +90,5 @@ mod tests {
         assert!(!names_own(&rec(json!({"system_prompt_file": null}))));
         assert!(names_own(&rec(json!({"system_prompt_file": "mine.md"}))));
         assert!(names_own(&rec(json!({"file_bridge_id": "elsewhere"}))));
-        let f = fields();
-        assert_eq!(f["file_bridge_id"], json!(BRIDGE));
-        assert_eq!(f["system_prompt_file"], json!(FILE));
     }
 }

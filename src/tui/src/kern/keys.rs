@@ -35,8 +35,14 @@ use crate::kern::host::Host;
 /// id), as `memory_store_id` names a memory store.
 pub const STORE_FIELD: &str = "credential_store_id";
 /// The agent whose `credential_store_id` the shell's own flows (the terminal's
-/// set-up wizard) use: the person's agent.
-pub const SHELL_HOLDER: &str = "user";
+/// set-up wizard) use: the person the main canvas names (`person_id`).
+pub fn shell_holder(h: &Host) -> Result<String, String> {
+    let canvas = crate::kern::web::CANVAS_NODE_ID;
+    h.kernel
+        .resolve_target(canvas)
+        .and_then(|a| a.record().meta.get("person_id").and_then(serde_json::Value::as_str).map(str::to_string))
+        .ok_or_else(|| format!("`{canvas}` names no `person_id`: the shell's flows have no key store"))
+}
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
 
@@ -307,9 +313,9 @@ pub fn stored(store: &str) -> Result<Vec<(String, String)>, String> {
     secrets().refs(store)
 }
 
-/// [`stored`] for the shell's own key store ([`SHELL_HOLDER`]'s).
+/// [`stored`] for the shell's own key store ([`shell_holder`]'s).
 pub fn shell_stored(h: &Host) -> Result<Vec<(String, String)>, String> {
-    store_for(h, SHELL_HOLDER).and_then(|s| stored(&s))
+    shell_holder(h).and_then(|p| store_for(h, &p)).and_then(|s| stored(&s))
 }
 
 /// Whether `module`'s records take a key: `Some(required)` when its record

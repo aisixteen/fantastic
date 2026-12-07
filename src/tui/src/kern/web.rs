@@ -130,8 +130,15 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     // create is made bare, and its one line is written when the parent's create line
     // selects the new canvas.
     let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
-    let spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
+    let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": crate::kern::backend::HANDLER_MODULE, "main": false});
+    // what its chats are given, as its parent names it: their store, system block and person
+    let pm = meta(h, parent);
+    for k in ["memory_store_id", "file_bridge_id", "system_prompt_file", "person_id"] {
+        if let Some(v) = pm.get(k) {
+            spec[k] = v.clone();
+        }
+    }
     let (h2, by2) = (h.clone(), by.clone());
     by.own(h, "kernel", spec, move |out| async move {
         if let Some(e) = fantastic_kernel::refusal::error_text(&out.result) {
@@ -416,6 +423,25 @@ pub(crate) mod canvas_tree_tests {
         // a canvas made by that child nests one level deeper
         let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new canvas names what its parent names for its chats: store, system block, person.
+    #[tokio::test]
+    async fn a_new_canvas_names_its_parents_chat_store_block_and_person() {
+        let dir = scratch("fields");
+        let h = canvas_world(&dir).await;
+        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "person_id": crate::env::HUMAN});
+        let mut p = fields.as_object().unwrap().clone();
+        p.insert("type".into(), json!("update_agent"));
+        p.insert("id".into(), json!(CANVAS_NODE_ID));
+        let r = crate::kern::cps::op(&h, "kernel", Value::Object(p)).await;
+        assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "named", d)).await.unwrap();
+        let m = meta(&h, &node);
+        for (k, v) in fields.as_object().unwrap() {
+            assert_eq!(m.get(k), Some(v), "{k}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

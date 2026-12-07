@@ -218,6 +218,7 @@ impl Remake {
             &h,
             &crate::kern::backend::By::Operator,
             &user,
+            &fantastic_kernel::AgentId::from(crate::kern::web::CANVAS_NODE_ID),
             ROOT_AI,
             spec,
             Map::new(),

@@ -99,8 +99,10 @@ async fn world(name: &str) -> (Host, PathBuf) {
     for spec in [
         json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
         json!({"parent_id": crate::env::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN)}),
-        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER)}),
+        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
+        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));

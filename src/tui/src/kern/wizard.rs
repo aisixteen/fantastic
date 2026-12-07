@@ -59,7 +59,7 @@ async fn key(host: &Host, module: &str, endpoint: &str, k: &KeyIn, done: Done<Re
 
 /// THE SHELL'S KEY STORE (#918): the one the person's agent names (`credential_store_id`).
 fn shell_store(h: &Host) -> Result<String, String> {
-    crate::kern::keys::store_for(h, crate::kern::keys::SHELL_HOLDER)
+    crate::kern::keys::shell_holder(h).and_then(|p| crate::kern::keys::store_for(h, &p))
 }
 
 async fn store_key(h: Host, module: String, endpoint: String, secret: String, done: Done<Result<(), String>>) {
@@ -264,6 +264,16 @@ mod tests {
             false,
         );
         fantastic_kernel::test_support::register(&k, human);
+        // the main canvas names the person the shell's flows key through
+        let canvas = Agent::new(
+            AgentId::from(crate::kern::web::CANVAS_NODE_ID),
+            None,
+            Some(AgentId::from(crate::env::HUMAN)),
+            Map::from_iter([("person_id".to_string(), json!(crate::env::HUMAN)), ("memory_store_id".to_string(), json!("memory"))]),
+            dir.to_path_buf(),
+            false,
+        );
+        fantastic_kernel::test_support::register(&k, canvas);
         fantastic_kernel::test_support::register(
             &k,
             agent(

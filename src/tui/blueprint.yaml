@@ -70,6 +70,8 @@
 root:
   memory_store_id: kernel_memory
   store_id: store
+  # the one web host: `--port`/`--host` are set on it before it listens
+  web_id: web
 
 agents:
   # THE KERNEL'S STORE — RAM only. The kernel writes as the operator; the shell
@@ -97,6 +99,10 @@ agents:
         handler_module: kernels.tools
       - id: agents
         handler_module: agents.tools
+        # the person whose open questions it shows, and the files agent whose folder the
+        # tree shows
+        person_id: user
+        files_id: files
         # the project's name: the files agent's root, from its reflect; the agent tree and
         # the chats it draws: the kernel's reflect (`tree`, `chats`); the file rows: `list`
         # and one watch per folder shown; the person's open questions: `inquiries`
@@ -303,6 +309,12 @@ agents:
         main: true
         # the key store of the page's flows its operator runs here, and of its cells
         credential_store_id: page_credentials
+        # what each chat it makes is given: its store, the system block (the `prompt_file`
+        # view of the store, and the file in it) and the person it asks its questions of
+        memory_store_id: memory
+        file_bridge_id: prompt_file
+        system_prompt_file: prompt.md
+        person_id: user
         can:
           # the main canvas: its cells, made as the canvas once the asker's own lines
           # allowed them (the page's, the coding CLI's), and placed by it; it holds the
@@ -319,8 +331,9 @@ agents:
           page_credentials: {call: [get]}
           cli_credentials: {call: [get]}
           # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
-          # hand them down); the person's page answers them (`canvas_ws`)
-          user: {call: [inquiry, inquiries]}
+          # hand them down); the person's page answers them (`canvas_ws`). `path`: the
+          # person's programs, which `presets` offers as coding agents
+          user: {call: [inquiry, inquiries, path]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
           # the project's files: the line its file views (a file tree, a previewer) get from
@@ -335,6 +348,8 @@ agents:
           - id: canvas_garage
             handler_module: canvas.tools
             main: false
+            memory_store_id: memory
+            person_id: user
             can:
               page_credentials: {call: [get]}
               memory: {call: [append, read, copy, search]}
