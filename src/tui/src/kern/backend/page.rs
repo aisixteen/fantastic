@@ -109,12 +109,16 @@ fn child(host: &Host, me: &AgentId, ty: &str, id: &str) -> Result<(), Value> {
     }
 }
 
-/// `{id, source}`: the renderer of agent `id` (a py_agent's is a file: read off the async runtime).
-async fn renderer_reply(host: &Host, id: String, done: Done<Value>) {
-    let k = std::sync::Arc::clone(&host.kernel);
-    let name = id.clone();
-    let source = tokio::task::spawn_blocking(move || super::renderer_of(&k, &name)).await.ok().flatten();
-    done(json!({"id": id, "source": source})).await;
+/// `{id, source}`: the renderer of agent `id`, read with the kernel's `renderer` verb, gated
+/// by a line on `id`: the canvas's own (`own`, a cell below it), else the asker's.
+async fn renderer_reply(host: &Host, by: &By, own: bool, id: String, done: Done<Value>) {
+    let p = json!({"type": "renderer", "id": id});
+    let then = move |out: fantastic_kernel::Outcome| async move { done(out.result).await };
+    if own {
+        by.own(host, "kernel", p, then).await;
+    } else {
+        by.asker(host, "kernel", p, then).await;
+    }
 }
 
 /// ANSWER ONE `web_call` of the canvas `me`.
@@ -141,19 +145,10 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             if a.id == me.0 {
                 return done(refusal(BAD_ARG, "web_call renderer: the page draws the canvas itself; ask for an agent on it")).await;
             }
-            // below the canvas: its own cell. Elsewhere (the sidebar's lists): served when the
-            // asking leg may `reflect` it, as the kernel's own grant check judges (its refusal is the answer)
-            if BackendBundle::below(host, me, &a.id) {
-                return renderer_reply(host, a.id, done).await;
-            }
-            let (h, id) = (host.clone(), a.id.clone());
-            by.asker(host, &a.id, json!({"type": "reflect"}), move |out| async move {
-                if out.result.get("error").is_some() {
-                    return done(out.result).await;
-                }
-                renderer_reply(&h, id, done).await;
-            })
-            .await;
+            // below the canvas: its own cell, read as the canvas. Elsewhere (the sidebar's
+            // lists): read as the asking leg, whose line on it the kernel judges (its refusal is the answer)
+            let own = BackendBundle::below(host, me, &a.id);
+            renderer_reply(host, by, own, a.id, done).await;
         }
         "move" => {
             let a = take!(Move);

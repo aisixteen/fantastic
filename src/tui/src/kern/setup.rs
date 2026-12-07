@@ -246,6 +246,7 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
         host,
         &crate::kern::backend::By::Operator,
         &fantastic_kernel::AgentId::from(PARENT),
+        &fantastic_kernel::AgentId::from(crate::kern::web::CANVAS_NODE_ID),
         &id.clone(),
         spec,
         peer,

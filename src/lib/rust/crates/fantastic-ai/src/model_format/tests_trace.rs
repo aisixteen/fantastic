@@ -282,8 +282,8 @@ impl Handler for Refusing {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.inner.verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        self.inner.dynamic_verbs(agent)
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        self.inner.dynamic_verbs(agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         self.inner.record()

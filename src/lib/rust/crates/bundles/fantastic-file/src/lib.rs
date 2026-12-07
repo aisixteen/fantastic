@@ -155,7 +155,7 @@ impl Handler for FileBundle {
 
     /// A VIEW answers verbs of its own beside the bridge's (`watch`, for a folder
     /// `reveal`, and `web_call`); every other record has none.
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
         views::dynamic_verbs(&agent.record().meta)
     }
 

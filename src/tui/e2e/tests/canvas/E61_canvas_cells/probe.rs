@@ -3,7 +3,7 @@
 //! a) a fresh canvas is its background alone — no top bar, no floating bar, no cell (the sidebar
 //!    is the page's left column beside the canvas, #904: the double-clicks land on the canvas);
 //! b) the double-click's `host · coding agents` group lists a coding agent found on
-//!    PATH (`user path`), with its full path — a FAKE `claude` this probe puts
+//!    the login PATH (the `programs` finder), with its full path — a FAKE `claude` this probe puts
 //!    first on PATH (no real agent runs);
 //! c) its tile starts EXACTLY that program in a terminal cell, interactive (it
 //!    echoes what is typed);

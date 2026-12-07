@@ -33,9 +33,6 @@ impl Handler for CountingBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         countingbundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        countingbundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -70,9 +67,6 @@ impl Handler for FakeStore {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -163,7 +157,7 @@ async fn wire(kernel: &Arc<Kernel>, store_root: &Path, desk: &str) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
+        ), Item::new(AgentId::from("kernel"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await;
     let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             AgentId::from("kernel"),

@@ -719,7 +719,7 @@ pub(crate) async fn create_agent(
     };
     kernel
         .fanout_each(
-            &parent,
+            parent,
             "emit",
             event(identity.clone()),
             |r| match kernel.record_cut_for(Some(r), &new_agent, created.clone()) {
@@ -996,7 +996,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
     }
     // Unregister + drop inbox.
     kernel.unregister(&target.id);
-    // Disk cleanup THROUGH the discovered provider (its recursive `delete`
+    // Disk cleanup THROUGH the named provider (its recursive `delete`
     // verb) — the substrate owns no `fs` surface here. No-op without a wired
     // provider or in InMemory mode (the dir, if any, was never ours to remove).
     // NO INLINE FORGET: the `removed` event below is what the root loader's

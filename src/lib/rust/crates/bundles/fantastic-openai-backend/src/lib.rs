@@ -348,10 +348,6 @@ impl Handler for OpenAiBackendBundle {
         provider::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &RECORD
     }

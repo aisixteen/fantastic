@@ -75,6 +75,14 @@ pub const SHELL_VAR: &str = "SHELL";
 /// What makes that shell a LOGIN shell — the tail `shell: "login"` permits.
 pub const LOGIN_ARGS: &[&str] = &["-l"];
 
+/// The process table, `pid ppid pgid tpgid args` per row (`ps`), that a terminal's last
+/// launched command is read from ([`crate::last_cmd`]). `None`: `ps` could not run.
+#[must_use]
+pub fn process_table() -> Option<String> {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,tpgid=,args="]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 // ── the PATH grammar ────────────────────────
 
 /// The separator between `PATH` entries (`os.pathsep`).

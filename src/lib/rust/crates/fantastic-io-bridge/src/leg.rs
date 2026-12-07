@@ -1,20 +1,78 @@
-//! The INBOUND verbs of a wire leg (`web_ws`, `web_rest`) — how an admitted frame
-//! becomes the leg's own call. Python `io_bridge._inbound`.
+//! THE LEG'S SIDE of the inbound verbs (`inbound_call`, `inbound_emit`, `inbound_watch`,
+//! `inbound_state_subscribe`): their declarations, and what a wire leg (`web_ws`,
+//! `web_rest`) does when the transport hands it an admitted frame ([`crate::inbound`]).
+//! Python `io_bridge._inbound`.
 //!
 //! IDENTITY COMES ONLY FROM DISPATCH. A transport's loop (the HTTP server, a
 //! websocket's receive loop) runs outside every dispatch, so what it sends is the
 //! operator's. It never sends a frame onward itself: it hands the admitted frame to
-//! its LEG as one of these verbs (`fantastic_io_bridge::inbound::hand_in`), and the
-//! leg's handler performs the onward call here — so that call is the leg's, gated as
-//! the leg (by the leg's own lines).
+//! its LEG as one of these verbs ([`crate::inbound::hand_in`]), and the leg's handler
+//! performs the onward call here — so that call is the leg's, gated as the leg (by the
+//! leg's own lines).
 //!
 //! These verbs are gated like any other: the transport's hand-in is the operator's
 //! (ungated); an agent calling them needs the grant on the leg like any verb.
 
-use crate::verbs::{InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel};
-use serde_json::{json, Value};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
+
+/// One call a wire leg sends onward: where to, what, and the name of its execution.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnwardCall {
+    /// The agent the call goes to.
+    #[schemars(length(min = 1))]
+    pub target: String,
+    /// The call: a verb frame with its own `type`.
+    pub payload: Value,
+    /// The name of the execution; the same name twice is one call.
+    pub id: Option<String>,
+    /// Paths into `payload` whose values are shown as `[secret]`.
+    pub secret: Option<Vec<String>>,
+}
+
+/// Send `item` onward AS THIS LEG and return the onward call's reply: how an admitted inbound call frame becomes the leg's own call, gated as the leg.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InboundCall {
+    /// The call to send onward.
+    pub item: OnwardCall,
+}
+
+/// Emit `payload` on `target` AS THIS LEG (gated as the leg, verb `emit`): how an admitted inbound emit frame becomes the leg's own emit.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InboundEmit {
+    /// The agent whose inbox gets the event.
+    #[schemars(length(min = 1))]
+    pub target: String,
+    /// The event.
+    pub payload: Map<String, Value>,
+}
+
+/// Mirror `src`'s traffic into `reader` AS THIS LEG (gated as the leg, verb `watch`). Returns {watching: src} or the refusal.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InboundWatch {
+    /// The agent to watch.
+    #[schemars(length(min = 1))]
+    pub src: String,
+    /// The registered inbox that receives its traffic.
+    #[schemars(length(min = 1))]
+    pub reader: String,
+}
+
+/// May THIS LEG watch the state stream of `node`'s subtree (gated as the leg, verb `watch` on `node`)? Returns {subscribed: true} or the refusal; the transport then wires the tap, cut to what the leg covers.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InboundStateSubscribe {
+    /// The agent whose subtree's state is watched.
+    #[schemars(length(min = 1))]
+    pub node: String,
+}
 
 /// Send the item onward as the leg (#795): the leg's call DEFERS its settle and
 /// the onward call goes out through [`Kernel::call`]; the onward settle — a

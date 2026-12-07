@@ -506,10 +506,6 @@ impl Handler for UserStore {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
@@ -588,7 +584,7 @@ mod tests {
         (k, id)
     }
 
-    async fn call(s: &UserStore, k: &Arc<Kernel>, id: &AgentId, p: Value) -> Value {
+    async fn call(_s: &UserStore, k: &Arc<Kernel>, id: &AgentId, p: Value) -> Value {
         // THROUGH A DISPATCH, `s` the agent's bundle: the call is checked against the
         // declared verbs, its own record writes are its own calls, and a verb that
         // defers until its write settled answers then (#795)

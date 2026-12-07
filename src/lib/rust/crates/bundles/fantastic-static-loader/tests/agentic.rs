@@ -147,9 +147,6 @@ impl fantastic_kernel::bundle::Handler for LifecycleProbe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe::VERBS
     }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe::dynamic_verbs(a)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &probe::RECORD
     }
@@ -925,7 +922,7 @@ fn the_hydration_verdict_matches_the_declaration(
 async fn the_rust_agentic_corpus_holds() {
     // RUN INSIDE A TEMP DIR. The manifest is read under the state folder `<cwd>/.fantastic` (`fs`
     // is the one disk surface, and a cold bring-up read is not exempt), and the
-    // discovered store roots at `<cwd>/.fantastic` — so a runner left in the
+    // store roots at `<cwd>/.fantastic` — so a runner left in the
     // crate directory writes `.fantastic` INTO THE SOURCE TREE on every run.
     //
     // `chdir` is process-global and would be a race in a shared test binary;

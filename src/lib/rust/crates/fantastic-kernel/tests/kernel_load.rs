@@ -236,9 +236,6 @@ impl Handler for Load {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         load_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        load_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -314,9 +311,6 @@ impl Handler for Sink {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         store_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        store_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

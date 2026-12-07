@@ -72,7 +72,7 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     fn verbs(&self) -> &'static [crate::verbs::Verb];
 
     /// The verbs this agent carries beside the builtin ones, built at runtime.
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb>;
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb>;
 
     /// The record the bundle's agents carry, declared.
     fn record(&self) -> &'static crate::verbs::RecordDecl;
@@ -201,8 +201,8 @@ impl<T: Handler> Bundle for T {
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         Handler::verbs(self)
     }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        Handler::dynamic_verbs(self, agent)
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+        Handler::dynamic_verbs(self, agent, kernel)
     }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         Handler::record(self)
@@ -239,7 +239,7 @@ impl<T: Handler> Bundle for T {
                 None,
             ));
         };
-        let dynamic = Handler::dynamic_verbs(self, &agent);
+        let dynamic = Handler::dynamic_verbs(self, &agent, kernel);
         match <T::Call as Parse>::parse_shared(&agent_id.0, header, &dynamic) {
             Err(refused) => Ok((Some(refused), None)),
             Ok(call) => {
@@ -377,9 +377,12 @@ pub trait Handler: Send + Sync + 'static {
     /// THE VERBS THIS AGENT carries beside the builtin ones: built at runtime for the
     /// agent instance (an MCP client's tools), the same schema shape as a builtin
     /// verb's and checked by the same engine. `reflect` renders them with
-    /// the builtin ones. Required: a bundle with none returns the explicit empty
-    /// list its `verbs!` generates (`verbs::dynamic_verbs`).
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb>;
+    /// the builtin ones. `kernel` is the agent's own: what the agent's running program
+    /// declared lives there. A bundle that does not implement it carries none.
+    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+        let _ = (agent, kernel);
+        Vec::new()
+    }
 
     /// THE RECORD this bundle's agents carry, DECLARED (`record!` in its `record.rs`):
     /// the fields `create_agent` / `update_agent` may set on them, beside the fields
@@ -389,7 +392,8 @@ pub trait Handler: Send + Sync + 'static {
 
     /// THE RENDERER: the ES module the page mounts for an agent of this bundle
     /// (`export function mount(ctx)`), or `None` (the canvas then shows the agent's
-    /// name). `record` is the agent's record. Nothing else in the kernel reads it.
+    /// name). `record` is the agent's record. The kernel only answers it, through the
+    /// `renderer` verb ([`crate::Kernel::renderer_of`]).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         None
     }

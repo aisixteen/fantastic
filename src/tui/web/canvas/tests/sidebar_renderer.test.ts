@@ -7,7 +7,7 @@ import vm from "node:vm";
 // THE SIDEBAR RENDERER (#871): it mounts each child its `reflect` names as `parts`, in that order,
 // each in a part of its own, and takes them all down with it.
 
-const JS = fileURLToPath(new URL("../../../src/kern/sidebar_renderer.js", import.meta.url));
+const JS = fileURLToPath(new URL("../../../bundles/fantastic-sidebar/src/sidebar_renderer.js", import.meta.url));
 const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
 
 class El {

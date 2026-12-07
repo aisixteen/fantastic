@@ -53,7 +53,7 @@ async fn serve(
     match call {
         verbs::Call::Reflect(_) => (Some(reflect_reply(agent_id)), None),
         verbs::Call::GetRoutes(_) => (Some(get_routes(agent_id)), None),
-        verbs::Call::InboundCall(a) => match fantastic_web_ws::inbound::call(a, body, kernel).await {
+        verbs::Call::InboundCall(a) => match fantastic_io_bridge::leg::call(a, body, kernel).await {
             Some((v, b)) => (Some(v), b),
             // deferred: the onward settle settles the leg's call
             None => (Some(serde_json::Value::Null), None),
@@ -75,10 +75,6 @@ impl Handler for WebRestBundle {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {

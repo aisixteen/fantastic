@@ -32,9 +32,6 @@ impl Handler for NoopBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -62,9 +59,6 @@ impl Handler for ReadmeBundle {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::no_verbs()
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -99,9 +93,6 @@ impl Handler for FakeStore {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -232,7 +223,7 @@ async fn wire_store(kernel: &Arc<Kernel>, store_root: &Path) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )])
+        ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await
         .remove(0)
         .result;
@@ -550,9 +541,6 @@ impl Handler for PagingStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -740,9 +728,6 @@ impl Handler for ArcBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -864,9 +849,6 @@ impl Handler for RefusingStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::test_support::declared_fixtures::store_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -955,7 +937,7 @@ async fn persist_kid_with_store_root(state: &Path, work: &Path, store_root: &str
                 "handler_module": "file_bridge.tools", "allow": ["."],
                 "id": "store", "root": store_root,
             }),
-        )])
+        ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await
         .remove(0)
         .result;

@@ -514,9 +514,7 @@ fn tools() -> Vec<openai_protocol::common::Tool> {
         AS_STRING.iter().chain(&["reason", "answer", "text", "summary", "of"]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
     crate::tool_parse::TOOLS
         .iter()
-        .filter_map(|n| {
-            Some(serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
-        })
+        .map(|n| serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
         .collect()
 }
 

@@ -63,8 +63,15 @@
 # named-call dedup, dead letters from a stop and the ledger history (this run
 # only); ids stay unique (the counter is in the root record). The ledger is capped
 # at 100 000 calls (the shell sets it, `kern/host::LEDGER_CAP`).
+#
+# `store_id`: the file_bridge that persists the kernel's records (`user/store`, rooted
+# at the state folder). Without it the records stay in RAM and nothing survives a
+# restart.
 root:
   memory_store_id: kernel_memory
+  store_id: store
+  # the one web host: `--port`/`--host` are set on it before it listens
+  web_id: web
 
 agents:
   # THE KERNEL'S STORE — RAM only. The kernel writes as the operator; the shell
@@ -79,6 +86,8 @@ agents:
   # kernel from its boot and publishes each change on its own inbox.
   - id: sidebar
     handler_module: sidebar.tools
+    # its children, left to right
+    parts: [kernels, agents]
     # the cap for the agent list's lines below: the files agent and the person are outside
     # this tree, and the agent list reads the kernel tree (the root, its parent)
     can:
@@ -90,6 +99,10 @@ agents:
         handler_module: kernels.tools
       - id: agents
         handler_module: agents.tools
+        # the person whose open questions it shows, and the files agent whose folder the
+        # tree shows
+        person_id: user
+        files_id: files
         # the project's name: the files agent's root, from its reflect; the agent tree and
         # the chats it draws: the kernel's reflect (`tree`, `chats`); the file rows: `list`
         # and one watch per folder shown; the person's open questions: `inquiries`
@@ -112,8 +125,8 @@ agents:
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
-      # store wired — messages stay in RAM" and nothing survives a restart. It is
-      # found by position and must exist before the root boots.
+      # store wired — messages stay in RAM" and nothing survives a restart. The
+      # root's `store_id` names it, and it must exist before the root boots.
       - id: store
         handler_module: file_bridge.tools
         root: "@state"
@@ -176,6 +189,17 @@ agents:
         # a bare command is found on the CHILD's PATH only, never the kernel's
         inherit_env: ["*"]
 
+      # THE CODING AGENTS ON THE PERSON'S PATH: the '+' popup asks, when it first opens,
+      # where its coding agents are, through the person's login shell (so a tool only on
+      # the login PATH is found). This one line and nothing else (the popup's
+      # `PROGRAMS_LINE`); the canvas's presets name it (`programs`).
+      - id: programs
+        handler_module: exec_bridge.tools
+        cwd: "."
+        inherit_env: ["*"]
+        shell: false
+        allowed: ["sh -c 'exec \"\\$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"'"]
+
       # THE USER'S HOME: saved set-ups, keys and stored fantastic locations
       # (`user_store.tools`, its folder fixed by the binary).
       - id: home
@@ -219,6 +243,8 @@ agents:
           sidebar: {call: [web_call, reflect, watch]}
           # the cap of canvas_ws's answer to the person's questions
           user: {call: [answer_inquiry]}
+          # the cap of canvas_ws's one line on the coding agents' finder
+          programs: {call: [run]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -259,6 +285,8 @@ agents:
               sidebar: {call: [web_call, reflect, watch]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
               user: {call: [answer_inquiry]}
+              # the '+' popup's coding agents: the one line the `programs` agent runs
+              programs: {call: [run]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -296,6 +324,12 @@ agents:
         main: true
         # the key store of the page's flows its operator runs here, and of its cells
         credential_store_id: page_credentials
+        # what each chat it makes is given: its store, the system block (the `prompt_file`
+        # view of the store, and the file in it) and the person it asks its questions of
+        memory_store_id: memory
+        file_bridge_id: prompt_file
+        system_prompt_file: prompt.md
+        person_id: user
         can:
           # the main canvas: its cells, made as the canvas once the asker's own lines
           # allowed them (the page's, the coding CLI's), and placed by it; it holds the
@@ -314,6 +348,8 @@ agents:
           # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
           # hand them down); the person's page answers them (`canvas_ws`)
           user: {call: [inquiry, inquiries]}
+          # the one line that finds the coding agents on the person's login PATH
+          programs: {call: [run]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
           # the project's files: the line its file views (a file tree, a previewer) get from
@@ -328,6 +364,8 @@ agents:
           - id: canvas_garage
             handler_module: canvas.tools
             main: false
+            memory_store_id: memory
+            person_id: user
             can:
               page_credentials: {call: [get]}
               memory: {call: [append, read, copy, search]}

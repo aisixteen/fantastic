@@ -154,7 +154,7 @@ fn local_docs(kernel: &Arc<Kernel>, target: &Arc<Agent>, ask: &Value) -> Value {
         .and_then(|hm| kernel.bundles.get(hm));
     let dynamic = bundle
         .as_ref()
-        .map(|b| b.dynamic_verbs(target))
+        .map(|b| b.dynamic_verbs(target, kernel))
         .unwrap_or_default();
     let lists = crate::reflect::verb_lists(target, bundle.as_deref());
     let rows = crate::verbs::rows(&lists, &dynamic);

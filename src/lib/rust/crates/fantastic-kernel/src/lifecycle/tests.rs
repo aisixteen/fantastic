@@ -20,9 +20,6 @@ impl crate::Handler for CountingBundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -397,9 +394,6 @@ async fn a_raised_child_boot_prints_python_line_and_an_errored_one_is_silent() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             bootbundle_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            bootbundle_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -850,9 +844,6 @@ impl crate::Handler for KeepProbe {
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -959,9 +950,6 @@ impl crate::Handler for AskerBundle {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         asker_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        asker_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -2482,7 +2470,7 @@ async fn an_agents_can_write_leaving_a_line_dead_is_refused() {
     assert!(meta_of(&k, "r").get("can").is_none());
     let r = op_send(&k, give(json!({"svc": {"call": ["ping"]}}))).await;
     assert_eq!(r["updated"], true, "{r}");
-    assert!(meta_of(&k, "r").get("can").map_or(true, |c| c == &json!({})), "the operator's line is trimmed");
+    assert!(meta_of(&k, "r").get("can").is_none_or(|c| c == &json!({})), "the operator's line is trimmed");
 }
 
 /// THE OPERATOR IS TRIMMED, NOT REFUSED (#918): its create of a child holding a line

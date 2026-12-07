@@ -62,10 +62,6 @@ impl Handler for KernelsBundle {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
@@ -114,10 +110,18 @@ impl Handler for KernelsBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::host::Host;
+    use fantastic_kernel::Item;
+
+    /// A test call as the operator: the settle's reply.
+    async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
+            .await
+            .remove(0)
+            .result
+    }
 
     /// A kernel with its root (guid `g-here`, named `demo`) and the agent `kernels` under it.
-    fn world() -> (Arc<Kernel>, Host) {
+    fn world() -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, KernelsBundle);
         let kernel = Arc::new(kernel);
@@ -133,8 +137,7 @@ mod tests {
             std::path::PathBuf::new(),
             false,
         ));
-        let host = Host { kernel: Arc::clone(&kernel), cfg: crate::env::ClientCfg::here(), root: "root".to_string() };
-        (kernel, host)
+        kernel
     }
 
     async fn ask(kernel: &Arc<Kernel>, payload: Value) -> Value {
@@ -147,8 +150,8 @@ mod tests {
 
     #[tokio::test]
     async fn reflect_lists_this_kernel_first_and_carries_no_view() {
-        let (_kernel, host) = world();
-        let r = crate::kern::cps::op(&host, "kernels", json!({"type": "reflect"})).await.result;
+        let kernel = world();
+        let r = op(&kernel, "kernels", json!({"type": "reflect"})).await;
         assert_eq!(r["kernels"], json!([{"guid": "g-here", "name": "demo", "here": true}]), "{r}");
         assert!(r.get("view").is_none(), "the kernel list is drawn by its renderer: {r}");
         assert_eq!(r["sentence"], MAN);
@@ -177,7 +180,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_kernel_is_listed_while_the_kernel_holds_a_live_route_to_it_and_not_before_or_after() {
-        let (kernel, _host) = world();
+        let kernel = world();
         let guids = |kernel: &Arc<Kernel>| -> Vec<String> {
             rows(kernel).as_array().unwrap().iter().map(|r| r["guid"].as_str().unwrap().to_string()).collect()
         };
@@ -192,7 +195,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_kernel_list_answers_its_verbs_and_refuses_the_rest_by_declaration() {
-        let (kernel, _host) = world();
+        let kernel = world();
         let r = ask(&kernel, json!({"type": "launch"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
         for v in ["reflect", "boot"] {
@@ -203,7 +206,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_its_boot_it_publishes_each_kernel_that_came_or_went_and_nothing_else() {
-        let (kernel, _host) = world();
+        let kernel = world();
         for id in ["web", "c1"] {
             fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(AgentId::from(id), None, Some(AgentId::from("root")), Default::default(), std::path::PathBuf::new(), false));
         }
@@ -216,10 +219,7 @@ mod tests {
             let at = AgentId::from(at);
             async move { fantastic_kernel::send::as_operator(kernel.emit(&at, p)).await }
         };
-        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
-            let got = rx.try_recv().map(|m| m.payload);
-            got
-        };
+        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| rx.try_recv().map(|m| m.payload);
         // an agent that came, a chat that moved: the agent list's, not this one's
         kernel.publish_state(json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;

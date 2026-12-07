@@ -1296,7 +1296,15 @@ impl Kernel {
         (reply, status)
     }
 
-    /// ONE KERNEL BOOKKEEPING CALL — the kernel runs `agent`'s handler DIRECTLY:
+    /// ONE KERNEL BOOKKEEPING CALL — THE ONE KERNEL-INTERNAL PATH (owner 2026-12-07):
+    /// the kernel's own durability, not a call. Making it a call would cycle: the
+    /// ledger flush writes call rows to the memory store, and a flush that were a
+    /// call would leave a row of its own for the next flush, so the ledger would
+    /// never drain; the record writer the same; and `kernel_start` boots the root
+    /// and its store before any record with lines is hydrated. Nothing else in the
+    /// kernel runs a handler outside a call.
+    ///
+    /// The kernel runs `agent`'s handler DIRECTLY:
     /// the boot of a child `create_agent` just made and the boots at
     /// `kernel_start`, the `shutdown` of a stop, the reads and writes of the
     /// kernel's ledger in its memory store, a record or sidecar written through

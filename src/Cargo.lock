@@ -909,6 +909,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-core",
+ "fantastic-kernel",
+ "futures-util",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-ai"
 version = "0.1.0"
 dependencies = [
@@ -1009,7 +1024,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_yaml",
 ]
 
 [[package]]
@@ -1112,6 +1126,7 @@ dependencies = [
  "fantastic-kernel",
  "flate2",
  "httparse",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
  "tokio",
@@ -1137,6 +1152,20 @@ dependencies = [
  "tokio",
  "unsafe-libyaml",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fantastic-kernels"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-agents",
+ "fantastic-core",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1258,6 +1287,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-sidebar"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-agents",
+ "fantastic-core",
+ "fantastic-kernel",
+ "fantastic-kernels",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-sqlite-store"
 version = "0.1.0"
 dependencies = [
@@ -1279,6 +1323,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "crossterm 0.29.0",
+ "fantastic-agents",
  "fantastic-ai",
  "fantastic-ai-core",
  "fantastic-anthropic-backend",
@@ -1286,12 +1331,12 @@ dependencies = [
  "fantastic-canvas-page",
  "fantastic-core",
  "fantastic-credential-store",
- "fantastic-exec",
  "fantastic-exec-bridge",
  "fantastic-file",
  "fantastic-foundation-models-backend",
  "fantastic-home",
  "fantastic-kernel",
+ "fantastic-kernels",
  "fantastic-mcp-client",
  "fantastic-ollama-backend",
  "fantastic-openai-backend",
@@ -1299,6 +1344,7 @@ dependencies = [
  "fantastic-ram-store",
  "fantastic-responses-backend",
  "fantastic-scheduler",
+ "fantastic-sidebar",
  "fantastic-sqlite-store",
  "fantastic-user",
  "fantastic-user-home-store",
@@ -1331,12 +1377,10 @@ name = "fantastic-user"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-core",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_yaml",
  "tokio",
 ]
 
@@ -1417,6 +1461,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
+ "fantastic-io-bridge",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",

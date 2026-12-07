@@ -468,7 +468,7 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
         (me, 0, me)
     };
     let mut keyed: Vec<((i64, u8, i64), Value)> = rows.into_iter().map(|r| (key(&r), r)).collect();
-    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    keyed.sort_by_key(|a| a.0);
     keyed.into_iter().map(|(_, r)| r).collect()
 }
 

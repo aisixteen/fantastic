@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use fantastic_kernel::refusal::{refusal, UNKNOWN_AGENT};
 use fantastic_kernel::{Asker, Item, Kernel};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::projection::round3;
 use crate::used::Counts;

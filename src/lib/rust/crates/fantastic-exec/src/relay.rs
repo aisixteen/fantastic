@@ -172,7 +172,7 @@ async fn push_item(
 /// The owning bundle's verdict on a queued payload: whether it is mail for the
 /// program (a call of a verb the program declared, which the agent's own entry
 /// accepts). A relay whose agent takes no mail is given one that answers `false`.
-pub type MailCheck = fn(&AgentId, &Value) -> bool;
+pub type MailCheck = fn(&Kernel, &AgentId, &Value) -> bool;
 
 /// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain. The `inboxes` removal matters: a leaked row means `emit`'s
 /// auto-vivify path keeps `try_send`ing into a channel nobody drains, forever.
@@ -188,8 +188,8 @@ async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
 /// call of a verb the program declared, which the agent's own entry accepts, is
 /// mail. A call no `can` line permits never reaches the
 /// fanout — the kernel refused it first.
-pub fn drain_verdict(p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
-    is_mail(owner, p).then(|| json!({"op": "inbox", "payload": p}))
+pub fn drain_verdict(kernel: &Kernel, p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
+    is_mail(kernel, owner, p).then(|| json!({"op": "inbox", "payload": p}))
 }
 
 /// The program's reply frame for one send: `{op: reply, rid, data}`, its chunk (if
@@ -408,10 +408,10 @@ pub async fn serve(
                 // `watch_drain` above.
                 let drain = kernel.spawn_task(&owner, "inbox_drain", async move {
                     while let Some(p) = rx.recv().await {
-                        if weak.upgrade().is_none() {
+                        let Some(k) = weak.upgrade() else {
                             break;
-                        }
-                        if let Some(f) = drain_verdict(&p.payload, &o, is_mail) {
+                        };
+                        if let Some(f) = drain_verdict(&k, &p.payload, &o, is_mail) {
                             push_item(&w, f, &p).await;
                         }
                     }
@@ -453,7 +453,7 @@ pub async fn serve(
     // The program is over: the verbs it declared go with it (unless another job of
     // the agent still runs its own).
     if !crate::jobs::has_other_running_job(&kernel, &owner, job_id) {
-        crate::mail::forget(&owner);
+        crate::mail::forget(&kernel, &owner);
     }
 }
 

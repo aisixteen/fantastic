@@ -113,8 +113,8 @@ impl Handler for Gated {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.0.verbs()
     }
-    fn dynamic_verbs(&self, a: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        self.0.dynamic_verbs(a)
+    fn dynamic_verbs(&self, a: &Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        self.0.dynamic_verbs(a, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         self.0.record()
@@ -256,9 +256,6 @@ impl Handler for Probe {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, a: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
@@ -594,9 +591,6 @@ impl Handler for HeldCreds {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         creds_verbs::VERBS
     }
-    fn dynamic_verbs(&self, a: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        creds_verbs::dynamic_verbs(a)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
@@ -649,9 +643,6 @@ impl Handler for StepsProvider {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         crate::declared::provider::VERBS
-    }
-    fn dynamic_verbs(&self, a: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        crate::declared::provider::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD

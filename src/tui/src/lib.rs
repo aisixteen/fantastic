@@ -78,8 +78,6 @@ pub use fantastic_kernel::BundleRegistry;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
-/// The renderer of an agent (its bundle's, for its record): a host finds a child's renderer with it.
-pub use kern::backend::renderer_of;
 /// The web host's address helpers, for a host that serves the canvas page itself: a free
 /// loopback port for a first run that names none, whether a bind address is a wildcard, and the
 /// authority a browser dials for it.

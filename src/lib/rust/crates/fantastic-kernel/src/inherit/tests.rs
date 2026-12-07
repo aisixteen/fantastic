@@ -1,7 +1,7 @@
 //! Unit tests for [`crate::inherit`].
 
 use super::*;
-use crate::agent::{Agent, AgentId};
+use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use std::sync::Arc;
 use serde_json::json;
@@ -20,9 +20,6 @@ impl crate::Handler for Plain {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()

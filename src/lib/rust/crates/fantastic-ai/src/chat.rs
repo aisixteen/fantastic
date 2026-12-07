@@ -19,7 +19,7 @@ use schemars::JsonSchema;
 use serde_json::{json, Value};
 
 use crate::agent_loop::BackendConfig;
-pub use crate::declared::chat::{dynamic_verbs, Call, VERBS};
+pub use crate::declared::chat::{Call, VERBS};
 use crate::record::AiRecord;
 use crate::remote_provider::{chat_provider, PROVIDER_FIELD};
 use crate::verbs;
@@ -142,9 +142,6 @@ pub(crate) mod test_chat {
         }
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             VERBS
-        }
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            dynamic_verbs(agent)
         }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &RECORD

@@ -468,3 +468,38 @@ async fn a_relative_cwd_runs_in_the_work_folder() {
     teardown(&kernel, "rel");
     assert!(ran_there, "{r}");
 }
+
+/// A login terminal's LAST LAUNCHED COMMAND: what its shell runs in the foreground is
+/// written on the agent's own record (`last_cmd`) and emitted on it, by the agent itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_login_terminal_writes_its_last_launched_command_on_its_own_record() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel(&tmp);
+    mk(
+        &k,
+        &tmp,
+        "sh_last",
+        json!({"env": {SHELL_VAR: "/bin/sh", "PATH": "/usr/bin:/bin"}, "shell": "login"}),
+    )
+    .await;
+    let mut rx = k.ensure_inbox(&AgentId::from("sh_last"));
+    let r = start_call(&k, "sh_last", json!({"type": "start", "pty": pty()})).await;
+    assert_eq!(r["status"], "running", "{r}");
+    let job = r["job_id"].clone();
+    let w = call(&k, "sh_last", json!({"type": "write", "job_id": job, "data": "sleep 30\n"})).await;
+    assert!(w.get("error").is_none(), "{w}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        assert!(tokio::time::Instant::now() < deadline, "no last_cmd event");
+        if let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+            if item.payload["type"] == "last_cmd" {
+                assert_eq!(item.payload["cmd"], "sleep 30", "{:?}", item.payload);
+                break;
+            }
+        }
+    }
+    let rec = k.resolve_target("sh_last").unwrap().record();
+    assert_eq!(rec.meta.get("last_cmd"), Some(&json!("sleep 30")));
+    teardown(&k, "sh_last");
+}

@@ -540,7 +540,7 @@ impl Kernel {
             return false;
         };
         bundle.verbs().iter().any(|v| v.name == verb)
-            || bundle.dynamic_verbs(&agent).iter().any(|v| v.name == verb)
+            || bundle.dynamic_verbs(&agent, self).iter().any(|v| v.name == verb)
     }
 
     /// Write agent `id`'s fields `patch` with an ordinary `update_agent` send from
@@ -755,6 +755,17 @@ impl Kernel {
             }
         }
         self.grants_register(&agent);
+    }
+
+    /// The renderer of agent `id`: its bundle's, for its record ([`crate::Handler::renderer`]);
+    /// `None` when its bundle has none or `id` is no agent here. The `renderer` kernel
+    /// verb answers it to a caller holding a line on `id`. A py_agent's renderer is a
+    /// file read: call it off the async runtime.
+    #[must_use]
+    pub fn renderer_of(&self, id: &str) -> Option<String> {
+        let rec = self.resolve_target(id)?.record();
+        let hm = rec.handler_module.clone()?;
+        self.bundles.get(&hm)?.renderer(&rec.meta)
     }
 
     /// Resolve a `send`-style operand end to end: `"kernel"` names the root;

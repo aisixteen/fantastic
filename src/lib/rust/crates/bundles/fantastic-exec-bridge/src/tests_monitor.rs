@@ -34,9 +34,6 @@ impl Handler for Ear {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         ear_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        ear_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }

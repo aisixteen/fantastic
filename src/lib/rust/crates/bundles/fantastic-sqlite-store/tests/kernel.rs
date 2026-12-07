@@ -45,9 +45,6 @@ impl Handler for Probe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -98,9 +95,6 @@ impl Handler for CannedProvider {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_ai::declared::provider::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_ai::declared::provider::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -204,7 +198,7 @@ async fn wire(k: &Arc<Kernel>, dir: &Path, probes: &[&str]) {
     create(k, json!({
         "id": "ai", "handler_module": "ai_chat.tools", "provider_id": "canned_p", "model": "canned",
         "context_window": 32768, "memory_store_id": "memory",
-        "can": {"memory": {"call": ["*"]}, "cli": {"call": ["*"]}, "canned_p": {"call": ["complete", "watch"]}},
+        "can": {"memory": {"call": ["*"]}, "canned_p": {"call": ["complete", "watch"]}},
     }))
     .await;
     let out = k.start(false).await;

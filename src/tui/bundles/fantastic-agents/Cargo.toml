@@ -1,0 +1,23 @@
+[package]
+name = "fantastic-agents"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "`agents.tools` — the agent list of the sidebar: the agent tree with each chat state, what waits for the person, and the project files."
+
+[dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+futures-util = "0.3"
+# the line-summary event name only
+fantastic-ai = { path = "../../../lib/rust/crates/fantastic-ai" }
+tokio = { version = "1.40", features = ["sync", "time", "rt"] }
+
+[dev-dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
+fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -72,14 +72,6 @@ pub(crate) fn ctrl_break_main(_argv: &[String]) -> ! {
     std::process::exit(2)
 }
 
-/// Every process, one `pid ppid pgid tpgid args` row each
-/// (`ps -A -o pid=,ppid=,pgid=,tpgid=,args=`): where a shell's foreground
-/// command is read from (`kern/term_watch`).
-pub(crate) fn process_table() -> Option<String> {
-    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,tpgid=,args="]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 /// `READY=1` to systemd (`sd_notify(3)`), when `NOTIFY_SOCKET` names its socket
 /// (a `Type=notify` unit): one datagram to a path (`/…`) or, on Linux, the
 /// abstract namespace (`@…`). Unset: nothing. A failed send is said on stderr,

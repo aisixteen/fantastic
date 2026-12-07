@@ -52,9 +52,6 @@ impl fantastic_kernel::Handler for Probe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -115,9 +112,6 @@ impl fantastic_kernel::Handler for CannedAi {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_ai::declared::chat::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_ai::declared::chat::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

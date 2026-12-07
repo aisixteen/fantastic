@@ -33,9 +33,6 @@ impl Handler for IdBundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         idbundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        idbundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }

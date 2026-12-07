@@ -34,10 +34,21 @@ pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai::line_summary::EVENT;
 pub const INQUIRIES_CHANGED: &str = "inquiries_changed";
 pub const FILES_CHANGED: &str = "files_changed";
 
-/// The agent whose folder the tree shows (the view's `files`), and the holder of the
-/// person's questions (the view's `user`).
-pub(super) const FILES: &str = "files";
-pub(super) const PERSON: &str = "user";
+/// The agents an agent list reads, as its record names them: the person whose questions
+/// it counts (`person_id`) and the files agent whose folder the tree shows (`files_id`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Named {
+    pub person: Option<String>,
+    pub files: Option<String>,
+}
+
+/// What agent list `me`'s record names.
+#[must_use]
+pub fn named(kernel: &Kernel, me: &AgentId) -> Named {
+    let meta = kernel.resolve_target(me.as_str()).map(|a| a.record().meta).unwrap_or_default();
+    let s = |k: &str| meta.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+    Named { person: s("person_id"), files: s("files_id") }
+}
 
 /// What one published kernel event is to the tree, or nothing.
 #[derive(Debug, PartialEq)]
@@ -57,7 +68,7 @@ const TREE_EMITS: [&str; 1] = ["agent_updated"];
 /// status is its `source`, a question's holder is `user`, a folder change is the files
 /// agent's), so a mirror is never taken for a second change.
 #[must_use]
-pub fn change_of(ev: &Value) -> Option<Change> {
+pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let at = s(ev, "agent_id")?;
     match ev.get("kind").and_then(Value::as_str)? {
@@ -77,9 +88,10 @@ pub fn change_of(ev: &Value) -> Option<Change> {
                     (s(p, "source").as_deref() == Some(at.as_str())).then_some(Change::Line { agent: at, text, ts })
                 }
                 "inquiry_opened" | "inquiry_closed" => {
-                    (at == PERSON && s(p, "holder").as_deref() == Some(PERSON)).then_some(Change::Inquiries)
+                    let person = ids.person.as_deref()?;
+                    (at == person && s(p, "holder").as_deref() == Some(person)).then_some(Change::Inquiries)
                 }
-                "changed" if at == FILES => {
+                "changed" if ids.files.as_deref() == Some(at.as_str()) => {
                     let path = s(p, "path")?;
                     let change = match s(p, "kind")?.as_str() {
                         "added" => "added",
@@ -134,13 +146,14 @@ fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
     }
 }
 
-/// How many questions to the person are open now (0 when `user` holds none or is absent).
+/// How many questions to the person agent list `me` names are open now (0 when it names
+/// none, or the person holds none or is absent).
 #[must_use]
-pub fn open_questions(kernel: &Arc<Kernel>) -> u64 {
-    if !kernel.exists(PERSON) {
+pub fn open_questions(kernel: &Arc<Kernel>, me: &AgentId) -> u64 {
+    let Some(person) = named(kernel, me).person.filter(|p| kernel.exists(p)) else {
         return 0;
-    }
-    fantastic_kernel::inquiry::open_count(kernel, &AgentId::from(PERSON))
+    };
+    fantastic_kernel::inquiry::open_count(kernel, &AgentId::from(person.as_str()))
         .as_u64()
         .unwrap_or(0)
 }
@@ -154,7 +167,8 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
     }
     let me_key = me.as_str().to_string();
     let me = me.clone();
-    let token = kernel.publish_changes(me.clone(), change_of, move |k, c| {
+    let ids = named(kernel, &me);
+    let token = kernel.publish_changes(me.clone(), move |ev: &Value| change_of(ev, &ids), move |k, c| {
         Some(match c {
             Change::Tree => json!({"type": TREE_CHANGED}),
             Change::Status { agent, phase } => {
@@ -178,7 +192,7 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
                     .insert(agent.clone(), json!({"text": text, "ts": ts}));
                 json!({"type": LINE_SUMMARY_CHANGED, "agent": agent, "text": text, "ts": ts})
             }
-            Change::Inquiries => json!({"type": INQUIRIES_CHANGED, "open": open_questions(k)}),
+            Change::Inquiries => json!({"type": INQUIRIES_CHANGED, "open": open_questions(k, &me)}),
             Change::File { path, change } => json!({"type": FILES_CHANGED, "path": path, "change": change}),
         })
     });
@@ -199,37 +213,42 @@ pub fn stop(kernel: &Arc<Kernel>, me: &AgentId) {
 mod tests {
     use super::*;
 
+    /// The blueprint's agent list: the person `user`, the files agent `files`.
+    fn ids() -> Named {
+        Named { person: Some("user".into()), files: Some("files".into()) }
+    }
+
     fn emit(at: &str, payload: Value) -> Value {
         json!({"agent_id": at, "kind": "emit", "backlog": 0, "sender": null, "summary": "", "payload": payload})
     }
 
     #[test]
     fn each_published_change_the_tree_shows_is_named_and_nothing_else() {
-        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "added", "parent_id": "k"})), Some(Change::Tree));
-        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "removed"})), Some(Change::Tree));
-        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "updated", "changed": ["next_id"]})), None, "a record write by the kernel is no tree change");
-        assert_eq!(change_of(&emit("kernel", json!({"type": "agent_updated", "id": "c1"}))), Some(Change::Tree));
-        for ty in crate::kern::kernels::follow::KERNEL_EMITS {
-            assert_eq!(change_of(&emit("web", json!({"type": ty, "guid": "g"}))), None, "{ty}: the kernels agent's");
+        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "added", "parent_id": "k"}), &ids()), Some(Change::Tree));
+        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "removed"}), &ids()), Some(Change::Tree));
+        assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "updated", "changed": ["next_id"]}), &ids()), None, "a record write by the kernel is no tree change");
+        assert_eq!(change_of(&emit("kernel", json!({"type": "agent_updated", "id": "c1"})), &ids()), Some(Change::Tree));
+        for ty in ["peer_connected", "socket_closed", "bridge_up", "bridge_down"] {
+            assert_eq!(change_of(&emit("web", json!({"type": ty, "guid": "g"})), &ids()), None, "{ty}: the kernels agent's");
         }
         assert_eq!(
-            change_of(&emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"}))),
+            change_of(&emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})), &ids()),
             Some(Change::Status { agent: "c1".into(), phase: "thinking".into() })
         );
         assert_eq!(
-            change_of(&emit("c1", json!({"type": LINE_SUMMARY_CHANGED, "source": "c1", "text": "reading the spec", "ts": 12.5}))),
+            change_of(&emit("c1", json!({"type": LINE_SUMMARY_CHANGED, "source": "c1", "text": "reading the spec", "ts": 12.5})), &ids()),
             Some(Change::Line { agent: "c1".into(), text: "reading the spec".into(), ts: 12.5 })
         );
         assert_eq!(
-            change_of(&emit("user", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"}))),
+            change_of(&emit("user", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})), &ids()),
             Some(Change::Inquiries)
         );
         assert_eq!(
-            change_of(&emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "added"}))),
+            change_of(&emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "added"})), &ids()),
             Some(Change::File { path: "src/a.rs".into(), change: "added" })
         );
         assert_eq!(
-            change_of(&emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "deleted"}))),
+            change_of(&emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "deleted"})), &ids()),
             Some(Change::File { path: "src/a.rs".into(), change: "removed" })
         );
     }
@@ -264,21 +283,21 @@ mod tests {
     fn a_copy_a_mirror_or_a_write_in_place_is_no_change() {
         // a call is published as a `send`: the copy of a status read, a listing, a reflect
         for p in [json!({"type": "status"}), json!({"type": "list", "path": "."}), json!({"type": "reflect"})] {
-            assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "send", "payload": p})), None, "{p}");
+            assert_eq!(change_of(&json!({"agent_id": "c1", "kind": "send", "payload": p}), &ids()), None, "{p}");
         }
         // a status with no phase is a read's echo, not a moved call
-        assert_eq!(change_of(&emit("c1", json!({"type": "status", "source": "c1"}))), None);
+        assert_eq!(change_of(&emit("c1", json!({"type": "status", "source": "c1"})), &ids()), None);
         // a mirror on a watcher: another agent's status, the asker's copy of a question
-        assert_eq!(change_of(&emit("w", json!({"type": "status", "source": "c1", "phase": "thinking"}))), None);
-        assert_eq!(change_of(&emit("w", json!({"type": LINE_SUMMARY_CHANGED, "source": "c1", "text": "x", "ts": 1.0}))), None);
-        assert_eq!(change_of(&emit("c1", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"}))), None);
-        assert_eq!(change_of(&emit("mail", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "mail"}))), None, "another holder's");
+        assert_eq!(change_of(&emit("w", json!({"type": "status", "source": "c1", "phase": "thinking"})), &ids()), None);
+        assert_eq!(change_of(&emit("w", json!({"type": LINE_SUMMARY_CHANGED, "source": "c1", "text": "x", "ts": 1.0})), &ids()), None);
+        assert_eq!(change_of(&emit("c1", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})), &ids()), None);
+        assert_eq!(change_of(&emit("mail", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "mail"})), &ids()), None, "another holder's");
         // the log the process writes on every call, in place
-        assert_eq!(change_of(&emit("files", json!({"type": "changed", "path": "team.log", "kind": "modified"}))), None);
-        assert_eq!(change_of(&emit("w", json!({"type": "changed", "path": "a", "kind": "added"}))), None, "another bridge's");
+        assert_eq!(change_of(&emit("files", json!({"type": "changed", "path": "team.log", "kind": "modified"})), &ids()), None);
+        assert_eq!(change_of(&emit("w", json!({"type": "changed", "path": "a", "kind": "added"})), &ids()), None, "another bridge's");
         // the agent list's own publications
         for t in [TREE_CHANGED, STATUS_CHANGED, INQUIRIES_CHANGED, FILES_CHANGED, LINE_SUMMARY_CHANGED] {
-            assert_eq!(change_of(&emit("agents", json!({"type": t, "agent": "c1", "phase": "x", "text": "x", "ts": 1.0}))), None, "{t}");
+            assert_eq!(change_of(&emit("agents", json!({"type": t, "agent": "c1", "phase": "x", "text": "x", "ts": 1.0})), &ids()), None, "{t}");
         }
     }
 }

@@ -27,7 +27,7 @@ async fn a_relative_state_folder_finds_its_store_and_persists() {
                 "handler_module": "file_bridge.tools", "allow": ["."],
                 "id": "store", "root": "@state",
             }),
-        )])
+        ), Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))])
         .await
         .remove(0)
         .result;

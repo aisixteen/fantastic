@@ -114,7 +114,7 @@ async fn store_send(kernel: &Arc<Kernel>, item: Item) -> (Value, Option<bytes::B
     (out.result, out.body.and_then(|b| b.into_at("bytes")))
 }
 
-/// DISCOVER the ROOT loader's persistence provider — [`find_store_for`] the
+/// The ROOT loader's persistence provider — [`find_store_for`] the
 /// tree's root.
 pub fn find_store(kernel: &Kernel) -> Option<AgentId> {
     find_store_for(kernel, &*kernel.root()?)
@@ -156,56 +156,35 @@ pub fn loader_children(loader: &Agent) -> String {
     crate::declared::record::children_dir(&loader.meta.read().expect("meta poisoned"))
 }
 
-/// DISCOVER a loader's persistence provider — python `_find_store(agent)`: a
-/// `file_bridge.tools` in THIS LOADER'S SUBTREE whose `root` resolves to the
-/// loader's own dir ([`loader_dir`]). Bound by MATCH, not a fixed id and **not
-/// kernel-composed** — an operator/LLM creates it. Returns its id, or `None`
-/// when none is wired — in which case that loader's records stay in RAM. **No
-/// fallback** (the substrate never writes around a missing/sealed provider),
-/// and never another loader's store: a session loader usually finds none.
+/// A loader's persistence provider: the agent its record's `store_id` names, when that
+/// agent sits in THIS LOADER'S SUBTREE and its `root` resolves to the loader's own dir
+/// ([`loader_dir`]). Returns its id, or `None` when the record names none (or names one
+/// that does not hold the loader's folder) — in which case that loader's records stay in
+/// RAM. **No fallback** (the substrate never writes around a missing/sealed provider),
+/// and never another loader's store.
 pub fn find_store_for(kernel: &Kernel, loader: &Agent) -> Option<AgentId> {
-    // Resolve LEXICALLY (absolutize + fold `.`/`..`) — no filesystem touch, so
-    // discovery works before the dir exists (and stays a single deterministic
-    // path, no fallback). A loader with no folder has no store to discover.
+    // Resolve LEXICALLY (absolutize + fold `.`/`..`) — no filesystem touch, so the check
+    // holds before the dir exists. A loader with no folder has no store.
     let want = loader_dir(kernel, loader).ok()?;
-
-    // SUBTREE, not direct children, BREADTH-FIRST.
-    //
-    // One level was scanned for a long time and the consequence was invisible: a
-    // provider declared through a `static_loader` manifest lands as a GRANDCHILD
-    // (a child of the roster loader, not of the root), was never discovered, and
-    // the flush then no-opped with no error anywhere — the tree silently stayed
-    // in RAM. Declaring it was never the problem; FINDING it was.
-    //
-    // Breadth-first so the shallowest match still wins, which keeps the previous
-    // behaviour whenever a direct child matches.
-    let mut queue: std::collections::VecDeque<AgentId> = loader.child_ids().into_iter().collect();
-    let mut seen: std::collections::HashSet<AgentId> = std::collections::HashSet::new();
-    while let Some(cid) = queue.pop_front() {
-        if !seen.insert(cid.clone()) {
-            continue;
-        }
-        let Some(child) = kernel.agents.get(&cid).map(|e| Arc::clone(&e)) else {
-            continue;
-        };
-        queue.extend(child.child_ids());
-        if child.handler_module.as_deref() != Some("file_bridge.tools") {
-            continue;
-        }
-        let r = child
-            .meta
-            .read()
-            .ok()
-            .and_then(|m| m.get("root").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default();
-        let Ok((base, rel)) = kernel.record_root(&r, &child.root_path) else {
-            continue;
-        };
-        if normalize_lexical(&base, Path::new(&rel)) == want {
-            return Some(cid);
+    let named = loader.meta.read().ok()?.get("store_id").and_then(Value::as_str).map(AgentId::from)?;
+    let store = kernel.agents.get(&named).map(|e| Arc::clone(&e))?;
+    // in the loader's own tree: its parents lead up to the loader
+    let mut up = store.parent_id.clone();
+    loop {
+        match up {
+            Some(p) if p == loader.id => break,
+            Some(p) => up = kernel.agents.get(&p).and_then(|a| a.parent_id.clone()),
+            None => return None,
         }
     }
-    None
+    let r = store
+        .meta
+        .read()
+        .ok()
+        .and_then(|m| m.get("root").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let (base, rel) = kernel.record_root(&r, &store.root_path).ok()?;
+    (normalize_lexical(&base, Path::new(&rel)) == want).then_some(named)
 }
 
 /// An agent's dir RELATIVE to a loader's store root — python
@@ -305,7 +284,7 @@ fn covers(allow: Option<&Value>, path: &str) -> bool {
     })
 }
 
-/// At a watching loader's boot: a discovered store whose `allow` does not
+/// At a watching loader's boot: the named store whose `allow` does not
 /// expose the records (`agent.yaml` and the children dir) would refuse every
 /// write — say so now. Python `_check_store_allow(agent)`, for EVERY watching
 /// loader against its own store.
@@ -514,7 +493,7 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
     Ok(true)
 }
 
-/// Remove an agent's dir THROUGH the discovered provider (the `delete` verb is
+/// Remove an agent's dir THROUGH the named provider (the `delete` verb is
 /// recursive). Never removes the root (`reldir == ""`). No-op without a provider
 /// (the dir, if any, was never the substrate's to remove). Mirrors Python's
 /// `_forget_via_store`.

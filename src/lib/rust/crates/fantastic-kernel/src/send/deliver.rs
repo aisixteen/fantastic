@@ -270,7 +270,7 @@ impl Kernel {
         };
         self.local_bundle(&agent).is_some_and(|b| {
             b.verbs().iter().any(|v| v.name == "reply")
-                || b.dynamic_verbs(&agent).iter().any(|v| v.name == "reply")
+                || b.dynamic_verbs(&agent, self).iter().any(|v| v.name == "reply")
         })
     }
 

@@ -181,7 +181,7 @@ pub fn verb_schema(
         .and_then(|hm| kernel.bundles.get(hm));
     let dynamic = bundle
         .as_ref()
-        .map(|b| b.dynamic_verbs(&agent))
+        .map(|b| b.dynamic_verbs(&agent, kernel))
         .unwrap_or_default();
     let mut lists: Vec<&[Verb]> = Vec::new();
     if agent.parent_id.is_none() {

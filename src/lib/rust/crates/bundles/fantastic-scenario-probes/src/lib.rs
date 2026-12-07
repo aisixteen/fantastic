@@ -101,10 +101,6 @@ impl Handler for DispenserProbe {
         verbs::dispenser::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dispenser::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::dispenser::RECORD
     }
@@ -159,10 +155,6 @@ impl Handler for PlantProbe {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::plant::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::plant::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -225,10 +217,6 @@ impl Handler for PurchaseProbe {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::purchase::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::purchase::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -304,10 +292,6 @@ impl Handler for UserProbe {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::user::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::user::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -583,10 +567,6 @@ impl Handler for OracleProbe {
         verbs::oracle::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::oracle::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::oracle::RECORD
     }
@@ -686,10 +666,6 @@ impl Handler for SlowProbe {
         verbs::slow::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::slow::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::slow::RECORD
     }
@@ -762,10 +738,6 @@ impl Handler for VaultProbe {
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         verbs::vault::VERBS
-    }
-
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::vault::dynamic_verbs(agent)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {

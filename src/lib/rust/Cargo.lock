@@ -1001,7 +1001,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "tokio",
 ]
@@ -1109,6 +1108,7 @@ dependencies = [
  "fantastic-kernel",
  "flate2",
  "httparse",
+ "schemars 0.8.22",
  "serde",
  "serde_json",
  "tokio",
@@ -1414,7 +1414,6 @@ dependencies = [
  "async-trait",
  "fantastic-io-bridge",
  "fantastic-kernel",
- "fantastic-web-ws",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -1427,6 +1426,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
+ "fantastic-io-bridge",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",

@@ -45,7 +45,7 @@ pub struct AnyRecord {}
 /// A stand-in's declared verbs, each with the arguments it really takes:
 /// `stand_in_verbs!(name_verbs { Ping "ping" {}, Work "work" { ms: Option<i64> } })`
 /// is a module `name_verbs` with one struct per verb (closed: an unknown argument is
-/// refused) and the `verbs!` list — `VERBS`, `Call`, `Call::parse`, `dynamic_verbs`.
+/// refused) and the `verbs!` list — `VERBS`, `Call`, `Call::parse`.
 #[macro_export]
 macro_rules! stand_in_verbs {
     ($m:ident { $( $S:ident $name:literal { $( $(#[$fm:meta])* $f:ident : $t:ty ),* $(,)? } ),+ $(,)? }) => {
@@ -98,12 +98,6 @@ impl crate::verbs::Parse for NoCall {
         crate::verbs::resolve_builtin(agent, payload, &[crate::declared::common::VERBS])?;
         crate::verbs::decode("reflect", payload).map(NoCall::Reflect)
     }
-}
-
-/// A stand-in with no verbs built at runtime: the explicit empty list.
-#[must_use]
-pub fn no_dynamic(_agent: &crate::Agent) -> Vec<crate::DynVerb> {
-    Vec::new()
 }
 
 /// `fixture_record!()` — a freeform record: a `&'static RecordDecl` for [`Bundle::record`].
@@ -349,9 +343,6 @@ impl Handler for FakeStore {
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         declared_fixtures::store_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        declared_fixtures::store_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         &declared_fixtures::store_record::RECORD
     }
@@ -428,9 +419,6 @@ impl Handler for RootLoader {
     }
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         declared_fixtures::loader_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent) -> Vec<crate::verbs::DynVerb> {
-        declared_fixtures::loader_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
         &declared_fixtures::loader_record::RECORD
@@ -539,7 +527,7 @@ pub async fn wire_fake_store(kernel: &Arc<Kernel>, store_root: &Path) {
                 "id": "store",
                 "root": store_root.to_string_lossy(),
             }),
-        )],
+        ), crate::outcome::Item::new("kernel", json!({"type": "update_agent", "id": "kernel_state", "store_id": "store"}))],
     )
     .await;
 }

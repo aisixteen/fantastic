@@ -24,9 +24,6 @@ macro_rules! chat_decls {
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             $crate::declared::chat::VERBS
         }
-        fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            $crate::declared::chat::dynamic_verbs(a)
-        }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &$crate::tests_decl::any::RECORD
         }

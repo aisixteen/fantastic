@@ -51,8 +51,6 @@ use crate::kern::model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Tas
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
 pub const LEDGER_CAP: usize = 100_000;
 
-/// The one shared persistent AI store's id (the blueprint's).
-pub const AI_STORE: &str = "memory";
 
 /// The kernel, plus who this terminal is when it speaks. Cheap to clone: a flow's
 /// continuations each hold one.
@@ -215,7 +213,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_bridge::RELAY_HANDLER_MODULE, fantastic_bridge::RelayConnectorBundle);
     // THE HUMAN, as an agent. This is the id the terminal acts as, so every act
     // carries a ledger row naming a person instead of an operator injection.
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     // THE MCP LEG — a bundle from outside the kernel tree; its record is the
     // blueprint's (`web/mcp`).
     reg.register(fantastic_web_mcp::HANDLER_MODULE, fantastic_web_mcp::WebMcpBundle);
@@ -237,9 +235,9 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_web_ws::HANDLER_MODULE, fantastic_web_ws::WebWsBundle);
     // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
     // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
-    reg.register(crate::kern::sidebar::HANDLER_MODULE, crate::kern::sidebar::SidebarBundle);
-    reg.register(crate::kern::kernels::HANDLER_MODULE, crate::kern::kernels::KernelsBundle);
-    reg.register(crate::kern::agents::HANDLER_MODULE, crate::kern::agents::AgentsBundle);
+    reg.register(fantastic_sidebar::HANDLER_MODULE, fantastic_sidebar::SidebarBundle);
+    reg.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
+    reg.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -316,18 +314,29 @@ async fn set_web_bind(kernel: &Arc<Kernel>, id: &AgentId, addr: &str, notes: &mu
     }
 }
 
-/// The bundles whose boot taps the kernel's state stream (the sidebar's two lists): booted
-/// first.
-const TAPS_FIRST: [&str; 2] = [crate::kern::agents::HANDLER_MODULE, crate::kern::kernels::HANDLER_MODULE];
+/// The web host the root names (`web_id`), when it is in the tree.
+pub(crate) fn web_id(kernel: &Kernel) -> Option<String> {
+    let id = kernel.root()?.record().meta.get("web_id")?.as_str()?.to_string();
+    kernel.exists(&id).then_some(id)
+}
 
-/// The order the shell boots the tree in: every agent list and kernel list first (its boot
-/// taps the kernel's state stream, so a chat's status said at its own boot — `paused` from
-/// its store — is one it sees), then everyone else in registration order.
+/// The agents a sidebar draws (`parts`, on every record that names them): booted first.
+fn parts_of(kernel: &Kernel) -> Vec<String> {
+    kernel
+        .agent_ids()
+        .into_iter()
+        .filter_map(|id| kernel.resolve_target(id.as_str()))
+        .flat_map(|a| a.record().meta.get("parts").and_then(Value::as_array).cloned().unwrap_or_default())
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The order the shell boots the tree in: the sidebar's parts first, the agent and kernel
+/// lists (their boot taps the kernel's state stream, so a chat's status said at its own boot
+/// — `paused` from its store — is one they see), then everyone else in registration order.
 pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
-    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| {
-        kernel.resolve_target(id.as_str())
-            .is_some_and(|a| a.handler_module.as_deref().is_some_and(|m| TAPS_FIRST.contains(&m)))
-    });
+    let parts = parts_of(kernel);
+    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| parts.contains(&id.0));
     first.extend(rest);
     first
 }
@@ -339,14 +348,14 @@ pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
 /// goes on.
 async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u16>, web_bind: Option<&str>) -> Vec<String> {
     let mut notes = Vec::new();
-    // the `web` hosts, by handler: read off the tree (no call)
-    let web: Vec<String> = agents_of(kernel, &[fantastic_web::HANDLER_MODULE]);
+    // the web host the root names (`web_id`)
+    let web = web_id(kernel);
     for id in boot_order(kernel) {
         if done.contains(&id.0) {
             continue;
         }
         let declares_boot = kernel.advertises(&id, "boot").await;
-        if web.contains(&id.0) {
+        if web.as_deref() == Some(id.as_str()) {
             // No `--port` and none recorded (a `web` seeded without one): a free port is
             // picked once and recorded, as the first `canvas` does; later runs reuse it.
             let recorded = kernel.resolve_target(id.as_str())
@@ -469,9 +478,8 @@ impl Host {
         // written when missing, read by every AI through its view (`kern/prompt`).
         // What the steps below call (#795) says its trouble when the call settles:
         // boot waits for none of it.
-        match crate::kern::prompt::ensure(&host).await {
-            Ok(()) => crate::kern::prompt::stamp_all(&host).await,
-            Err(e) => notes.push(e),
+        if let Err(e) = crate::kern::prompt::ensure(&host).await {
+            notes.push(e);
         }
         // THE PROJECT'S `.mcp.json`: written by the `mcp` leg's boot, through its
         // bridge (`kern/mcp_config`) — its write error, if any
@@ -484,7 +492,7 @@ impl Host {
         // the state folder's readme, rewritten from the live values
         match (host.kernel.state_dir(), host.kernel.work_dir()) {
             (Ok(state), Ok(work)) => {
-                if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work) {
+                if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work).await {
                     notes.push(e);
                 }
             }
@@ -510,18 +518,6 @@ impl Host {
             .root()
             .and_then(|r| r.record().meta.get("memory_store_id")?.as_str().map(str::to_string))
             .ok_or_else(|| "the root names no `memory_store_id`".to_string())
-    }
-
-    /// THE AI STORE — the one shared persistent store every AI agent this shell
-    /// creates keeps its conversation in (and the kept dialogs): `memory`, the
-    /// blueprint's sqlite store. Rows are keyed `<guid>|<agent>`, so agents
-    /// never mix.
-    pub fn ai_store(&self) -> Result<String, String> {
-        if self.kernel.exists(AI_STORE) {
-            Ok(AI_STORE.to_string())
-        } else {
-            Err(format!("the AI store `{AI_STORE}` is not in the tree"))
-        }
     }
 
     /// The AI agents in the tree: the agents of the five backends and `ai_chat.tools`, and
@@ -647,6 +643,13 @@ impl Host {
             .collect()
     }
 
+    /// The persistence bridge: the agent the root's `store_id` names (the blueprint's
+    /// file_bridge over the state folder), if any.
+    #[must_use]
+    pub fn store_id(&self) -> Option<String> {
+        self.kernel.root()?.record().meta.get("store_id").and_then(Value::as_str).map(str::to_string)
+    }
+
     /// The whole tree, built from the kernel's own agent index. `handler_module`
     /// is what selects a panel, and it is right here on the record — there is no
     /// reflect round-trip to make.
@@ -745,7 +748,7 @@ pub async fn boot_all(
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
     let host = Arc::new(Host::boot(paths, extras, web_port, web_bind).await.map_err(|e| format!("{e}"))?);
-    let has_web = !agents_of(&host.kernel, &[fantastic_web::HANDLER_MODULE]).is_empty();
+    let has_web = web_id(&host.kernel).is_some();
     if asked && !canvas && !has_web {
         stop(&host.kernel).await;
         return Err("--port/--host: the folder has no `web` record to set them on".into());
@@ -805,22 +808,43 @@ mod tests {
             ("kernel_state", "kernel_state.tools", None),
             ("canvas_root", "canvas.tools", Some("kernel_state")),
             ("c1", "vllm_backend.tools", Some("canvas_root")),
-            ("sidebar", crate::kern::sidebar::HANDLER_MODULE, Some("kernel_state")),
-            ("kernels", crate::kern::kernels::HANDLER_MODULE, Some("sidebar")),
-            ("agents", crate::kern::agents::HANDLER_MODULE, Some("sidebar")),
+            ("sidebar", fantastic_sidebar::HANDLER_MODULE, Some("kernel_state")),
+            ("kernels", fantastic_kernels::HANDLER_MODULE, Some("sidebar")),
+            ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
             ("user", "user.tools", Some("kernel_state")),
         ] {
+            // the sidebar names its parts; nothing is picked by its handler
+            let meta = if id == "sidebar" { serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))]) } else { Default::default() };
             fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
                 AgentId::from(id),
                 Some(hm.to_string()),
                 parent.map(AgentId::from),
-                Default::default(),
+                meta,
                 std::path::PathBuf::new(),
                 false,
             ));
         }
         let order: Vec<String> = boot_order(&kernel).into_iter().map(|a| a.0).collect();
         assert_eq!(order, ["kernels", "agents", "kernel_state", "canvas_root", "c1", "sidebar", "user"]);
+    }
+
+    /// The web host is the one the root names, and only while it is in the tree.
+    #[test]
+    fn the_web_host_is_the_one_the_root_names() {
+        let kernel = Kernel::new();
+        let root_with = |meta: serde_json::Map<String, Value>| {
+            fantastic_kernel::Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".into()), None, meta, std::path::PathBuf::new(), false)
+        };
+        let root = root_with(serde_json::Map::from_iter([("web_id".to_string(), json!("front"))]));
+        fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
+        kernel.set_root(root);
+        assert_eq!(web_id(&kernel), None, "named but not in the tree");
+        for (id, hm) in [("front", "web.tools"), ("web", "web.tools")] {
+            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
+                AgentId::from(id), Some(hm.to_string()), Some(AgentId::from("kernel_state")), Default::default(), std::path::PathBuf::new(), false,
+            ));
+        }
+        assert_eq!(web_id(&kernel).as_deref(), Some("front"), "the named one, not any web host");
     }
 
     #[test]
@@ -877,10 +901,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             extra_probe_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            extra_probe_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1053,6 +1073,9 @@ mod tests {
         )
         .await;
         assert_eq!(made["id"], id, "{made}");
+        // the root names it: the shell's one web host
+        let named = send(k, "kernel", json!({"type": "update_agent", "id": root, "web_id": id})).await;
+        assert!(named.get("error").is_none(), "{named}");
         // create_agent boots it; stop it, so a boot is what brings it back (as after a rehydrate)
         send(k, id, json!({"type": "stop"})).await;
     }
@@ -1128,10 +1151,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             stub_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            stub_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1221,10 +1240,6 @@ mod tests {
             rows_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            rows_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1310,10 +1325,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             rows_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            rows_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1477,6 +1488,8 @@ mod tests {
         )
         .await;
         assert_eq!(store["id"], "store", "{store}");
+        let named = send(&k, "kernel", json!({"type": "update_agent", "id": root, "store_id": "store"})).await;
+        assert!(named.get("error").is_none(), "{named}");
         send(&k, "kernel", json!({"type": "boot"})).await;
         let made = send(
             &k,
@@ -1544,10 +1557,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             hang_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            hang_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {

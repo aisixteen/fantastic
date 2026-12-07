@@ -386,9 +386,6 @@ impl crate::bundle::Handler for RosterBundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         rosterbundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        rosterbundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -934,9 +931,6 @@ impl crate::bundle::Handler for Named {
     fn verbs(&self) -> &'static [crate::Verb] {
         named_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        named_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -1176,9 +1170,6 @@ impl crate::bundle::Handler for Schemaed {
     fn verbs(&self) -> &'static [crate::Verb] {
         schemaed_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        schemaed_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         &schemaed_record::RECORD
     }
@@ -1251,9 +1242,6 @@ impl crate::bundle::Handler for Free {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         free_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        free_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()

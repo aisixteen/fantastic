@@ -62,6 +62,20 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
             json!({ "executions": rows, "next": next })
         }
         K::AckDeadletter(args) => ack_deadletter(kernel, &args.id).await?,
+        // THE RENDERER of an agent, for whoever holds a line on it (the operator holds
+        // every line); anyone else is told no such agent. A py_agent's renderer is a
+        // file: read off the async runtime.
+        K::Renderer(args) => {
+            let caller = crate::send::current_origin();
+            let id = AgentId::from(args.id.as_str());
+            if !kernel.holds(caller.as_ref(), crate::Held::Call, &id) {
+                return Ok(crate::refusal::unknown_agent(&args.id));
+            }
+            let k = Arc::clone(kernel);
+            let name = args.id.clone();
+            let source = tokio::task::spawn_blocking(move || k.renderer_of(&name)).await.ok().flatten();
+            json!({"id": args.id, "source": source})
+        }
         // The live TASK TABLE: one row per in-flight dispatch, `parent` chaining
         // them into the send tree. `ps` shows its own row too — it IS a dispatch.
         // It needs no line. The operator sees every row; an agent sees the rows of
@@ -505,7 +519,7 @@ async fn tell_parent_updated(
             &parent,
             "emit",
             event(identity.clone()),
-            |r| match kernel.record_cut_for(Some(r), &target, rec.clone()) {
+            |r| match kernel.record_cut_for(Some(r), target, rec.clone()) {
                 None => crate::send::Cut::Skip,
                 Some(cut) if cut == identity => crate::send::Cut::Same,
                 Some(cut) => crate::send::Cut::Own(event(cut)),

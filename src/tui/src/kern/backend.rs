@@ -81,14 +81,48 @@ const MAN: &str = include_str!("backend/docs.md");
 /// THE RENDERER of a canvas shown on another one: its name and a link that opens it.
 const CANVAS_RENDERER: &str = include_str!("backend/canvas_renderer.js");
 
-/// The renderer of agent `id` (its bundle's, for its record), `None` when its bundle
-/// has none or it is no agent here. PUBLIC: a host (an embedder's page agent) finds a
-/// child's renderer with it, to answer the page's `web_call renderer {id}` for its
-/// children. A py_agent's renderer is a file: call it off the async runtime.
-pub fn renderer_of(kernel: &Kernel, id: &str) -> Option<String> {
-    let rec = kernel.resolve_target(id)?.record();
-    let hm = rec.handler_module.clone()?;
-    kernel.bundles.get(&hm)?.renderer(&rec.meta)
+
+/// WHAT A CANVAS NAMES FOR THE CHATS IT MAKES, read off its record (#920): their store
+/// (`memory_store_id`), the system block's view and file (`file_bridge_id`,
+/// `system_prompt_file`, copied to each chat), and the person whose questions they ask
+/// (`person_id`). The shell's own set-up flows read the main canvas's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ChatFields {
+    /// The chats' memory store.
+    pub store: String,
+    /// The system block's file view and the file in it, when the view is in the tree.
+    pub prompt: Option<(String, String)>,
+    /// The person a chat asks its questions of.
+    pub person: Option<String>,
+}
+
+impl ChatFields {
+    /// `from`'s record's fields. A record naming no store is the refusal.
+    pub(crate) fn of(host: &Host, from: &str) -> Result<Self, String> {
+        let meta = host.kernel.resolve_target(from).map(|a| a.record().meta).unwrap_or_default();
+        let s = |k: &str| meta.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+        let store = s("memory_store_id").ok_or_else(|| format!("`{from}` names no `memory_store_id`: its chats have no store"))?;
+        let prompt = match (s("file_bridge_id"), s("system_prompt_file")) {
+            (Some(b), Some(f)) if host.kernel.exists(&b) => Some((b, f)),
+            _ => None,
+        };
+        Ok(Self { store, prompt, person: s("person_id") })
+    }
+}
+
+/// TEST ONLY: what the blueprint's main canvas names, the system block's view in the tree or not.
+#[cfg(test)]
+pub(crate) fn chat_fields(prompt: bool) -> ChatFields {
+    ChatFields {
+        store: "memory".into(),
+        prompt: prompt.then(|| ("prompt_file".into(), "prompt.md".into())),
+        person: Some("user".into()),
+    }
+}
+
+/// The memory store canvas `me` keeps its chats, its kept dialogs and its document in.
+pub(crate) fn chat_store(host: &Host, me: &AgentId) -> Result<String, String> {
+    ChatFields::of(host, me.as_str()).map(|f| f.store)
 }
 
 /// What a chat may call on its provider: its line on it.
@@ -98,12 +132,14 @@ const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
 /// the window it fits the conversation to.
 const BOTH: [&str; 2] = ["model", "context_window"];
 
-/// THE HUMAN'S PROGRAMS on PATH (`{name: full path}`, `fantastic_user::path::scan`, as
-/// `user path` answers): scanned once, at the first `presets`, and kept. The page picks
-/// the coding agents it knows out of them (`action_popup.ts` `codingAgents`).
-async fn programs() -> Value {
-    static PROGRAMS: tokio::sync::OnceCell<Value> = tokio::sync::OnceCell::const_new();
-    PROGRAMS.get_or_init(|| async { fantastic_user::path::scan().await["executables"].clone() }).await.clone()
+/// THE CANVAS'S PRESETS (`backend/presets.yaml`): the records the page makes (a terminal,
+/// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
+/// the verb's refusal.
+const PRESETS: &str = include_str!("backend/presets.yaml");
+
+/// [`PRESETS`], parsed.
+fn stock_presets() -> Result<Map<String, Value>, String> {
+    serde_yaml::from_str(PRESETS).map_err(|e| format!("backend/presets.yaml: {e}"))
 }
 
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
@@ -349,20 +385,24 @@ impl BackendBundle {
         Some(Host { kernel: Arc::clone(kernel), cfg: ClientCfg::here(), root })
     }
 
+    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes,
+    /// the sidebar's id, the coding agents' finder's id) and the saved set-ups' default,
+    /// `preferred` left out when the canvas may not read the saved set-ups (a nested canvas
+    /// holds no line on them). It runs nothing: the '+' popup asks the finder itself.
     async fn presets(host: &Host, done: Done<Value>) {
-        let h = host.clone();
         crate::kern::saved::shelf(
             host,
             cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
-                let executables = programs().await;
-                done(match r {
-                    Ok(sh) => json!({
-                        "preferred": sh.preferred,
-                        "executables": executables,
-                    }),
-                    Err(e) => fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable"),
-                })
-                .await;
+                let answer = match stock_presets() {
+                    Ok(mut out) => {
+                        if let Ok(sh) = r {
+                            out.insert("preferred".into(), json!(sh.preferred));
+                        }
+                        Value::Object(out)
+                    }
+                    Err(e) => fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::INVALID_META, e),
+                };
+                done(answer).await;
             }),
         )
         .await;
@@ -407,10 +447,11 @@ impl BackendBundle {
                 // what the set-up is stays what it is, whatever the stamp says
                 spec.insert("handler_module".into(), json!(t.handler()));
                 let (handler, model) = (t.handler(), t.model());
-                let (h2, by2, ai2, name2) = (host.clone(), by.clone(), ai.clone(), name.clone());
+                let (h2, by2, ai2, name2, me3) = (host.clone(), by.clone(), ai.clone(), name.clone(), me.clone());
                 Self::make_ai_placed(
                     &host,
                     &by,
+                    &me,
                     &me,
                     &ai,
                     spec,
@@ -425,6 +466,7 @@ impl BackendBundle {
                                 Self::keep_with(
                                     &h2,
                                     &by2,
+                                    &me3,
                                     ai2,
                                     None,
                                     Some(name2.clone()),
@@ -449,10 +491,11 @@ impl BackendBundle {
         .await;
     }
 
-    /// A starter placed (owner's workflow b): its program files copied into a NEW
-    /// `programs/py_<hex>/` of the state folder, and ONE `py_agent.tools` agent made
-    /// under `canvas_root` whose own record holds the program (`command`, `verbs`,
-    /// `renderer`, `inherit_env`, `folder`).
+    /// A starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
+    /// `canvas_root`, its record naming the `starter` and the NEW folder its program goes
+    /// in (`programs/py_<hex>/` of the state folder), with `PATH` for the program. At its
+    /// first boot the agent writes the starter's files there and takes its program
+    /// settings on its own record.
     async fn spawn_bundle(
         host: &Host,
         by: &By,
@@ -468,14 +511,10 @@ impl BackendBundle {
         };
         let name = format!("py_{}", &hex8()[..6]);
         let id = format!("{name}_1");
-        let fields = match crate::kern::starter::scaffold(&state, kind, &id) {
-            Ok(f) => f,
-            Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: {e}"))).await,
-        };
-        let folder = fields.get("folder").and_then(Value::as_str).unwrap_or_default().to_string();
+        let folder = state.join("programs").join(&id).display().to_string();
         let mut spec = stamp;
-        for (k, v) in fields {
-            spec.insert(k, v);
+        for (k, v) in [("starter", json!(kind)), ("folder", json!(folder)), ("inherit_env", json!(["PATH"]))] {
+            spec.insert(k.into(), v);
         }
         for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(me.0)), ("id", json!(id)), ("handler_module", json!(fantastic_py_agent::HANDLER_MODULE))] {
             spec.insert(k.into(), v);
@@ -504,8 +543,11 @@ impl BackendBundle {
     /// just made. Its creates go as `by` ([`create_child`]: for an asker, checked as the asker
     /// with the lines the asker supplied, then made by the canvas node `me`), and that delete
     /// as their creator.
-    pub(crate) async fn make_ai(host: &Host, by: &By, me: &AgentId, ai: &str, spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
-        Self::make_ai_placed(host, by, me, ai, spec, peer, None, done).await;
+    /// `from` is the record naming the chats' store, system block and person ([`ChatFields`]):
+    /// a canvas's own, or the main canvas's for the shell's flows.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn make_ai(host: &Host, by: &By, me: &AgentId, from: &AgentId, ai: &str, spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
+        Self::make_ai_placed(host, by, me, from, ai, spec, peer, None, done).await;
     }
 
     /// [`Self::make_ai`], the chat's create carrying `meta` to `me` (a canvas places the
@@ -515,6 +557,7 @@ impl BackendBundle {
         host: &Host,
         by: &By,
         me: &AgentId,
+        from: &AgentId,
         ai: &str,
         mut spec: Map<String, Value>,
         peer: Map<String, Value>,
@@ -524,15 +567,16 @@ impl BackendBundle {
         let handler = spec.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
         let alone = handler == CHAT_HANDLER;
         let prov = provider_id(ai);
-        // the store the spec names, else the project's
+        // the store the spec names, else the one `from` names
         let named = spec.get("memory_store_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-        let store = match named {
-            Some(s) => s,
-            None => match host.ai_store() {
-                Ok(s) => s,
-                Err(e) => return done(Err(e)).await,
-            },
+        let mut fields = match ChatFields::of(host, from.as_str()) {
+            Ok(f) => f,
+            Err(e) if named.is_none() => return done(Err(e)).await,
+            Err(_) => ChatFields::default(),
         };
+        if let Some(s) = named {
+            fields.store = s;
+        }
         if !alone {
             let keys = match key_store(host, by, me) {
                 Ok(k) => k,
@@ -542,8 +586,7 @@ impl BackendBundle {
                 return done(Err(e)).await;
             }
         }
-        let prompt = host.kernel.exists(crate::kern::prompt::BRIDGE).then_some(crate::kern::prompt::BRIDGE);
-        let (provider, mut chat, asked) = Self::pair_specs(me, ai, &store, prompt, spec, peer);
+        let (provider, mut chat, asked) = Self::pair_specs(me, ai, &fields, spec, peer);
         if let Some(m) = meta {
             chat.insert("meta".into(), Value::Object(m));
         }
@@ -605,7 +648,8 @@ impl BackendBundle {
     /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
     /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
     /// supplied (the peer's and the caller's): the asker's check holds the asker to them.
-    fn pair_specs(me: &AgentId, ai: &str, store: &str, prompt: Option<&str>, mut spec: Map<String, Value>, peer: Map<String, Value>) -> PairSpecs {
+    fn pair_specs(me: &AgentId, ai: &str, fields: &ChatFields, mut spec: Map<String, Value>, peer: Map<String, Value>) -> PairSpecs {
+        let store = fields.store.as_str();
         let taken = |spec: &mut Map<String, Value>, f: &str| match spec.remove(f) {
             Some(Value::Object(m)) => m,
             _ => Map::new(),
@@ -628,14 +672,17 @@ impl BackendBundle {
         // caller's (the caller's win on a clash); the provider's: the store and,
         // when its record names a key here, `get` on the key store
         let mut can = Map::new();
-        can.insert("user".to_string(), json!({"call": USER_VERBS}));
+        if let Some(person) = &fields.person {
+            can.insert(person.clone(), json!({"call": USER_VERBS}));
+        }
         can.insert(store.to_string(), json!({"call": STORE_VERBS}));
-        if let Some(p) = prompt {
-            can.insert(p.to_string(), json!({"call": PROMPT_VERBS}));
+        if let Some((bridge, file)) = &fields.prompt {
+            can.insert(bridge.clone(), json!({"call": PROMPT_VERBS}));
             // the project's system block, named as it is made (`kern/prompt`: stamped on
             // every chat that names neither a file nor a bridge of its own)
             if !crate::kern::prompt::names_own(&chat) {
-                chat.extend(crate::kern::prompt::fields());
+                chat.insert("file_bridge_id".into(), json!(bridge));
+                chat.insert("system_prompt_file".into(), json!(file));
             }
         }
         let provider_spec = if alone {
@@ -711,6 +758,7 @@ impl BackendBundle {
             return Self::make_ai_placed(
                 host,
                 by,
+                me,
                 me,
                 &ai,
                 rec,
@@ -908,8 +956,8 @@ impl BackendBundle {
     /// node's, a setup agent's) the read is that agent's, checked against its own line on the
     /// store, and the rows are those under its own key; from the shell, the operator's. `done`
     /// gets them with the read's settle.
-    pub(crate) async fn dialogs_map(host: &Host, by: &By, done: Done<Result<Map<String, Value>, String>>) {
-        let store = match host.ai_store() {
+    pub(crate) async fn dialogs_map(host: &Host, by: &By, me: &AgentId, done: Done<Result<Map<String, Value>, String>>) {
+        let store = match chat_store(host, me) {
             Ok(s) => s,
             Err(e) => return done(Err(e)).await,
         };
@@ -931,8 +979,8 @@ impl BackendBundle {
 
     /// One `dialog` row: AI `ai` kept as `name`. Appended with [`By::own`], as
     /// [`Self::dialogs_map`] reads: under the key of the agent whose handler runs it.
-    async fn save_dialog(host: &Host, by: &By, ai: &str, d: &Value, done: Done<Result<(), String>>) {
-        let store = match host.ai_store() {
+    async fn save_dialog(host: &Host, by: &By, me: &AgentId, ai: &str, d: &Value, done: Done<Result<(), String>>) {
+        let store = match chat_store(host, me) {
             Ok(s) => s,
             Err(e) => return done(Err(e)).await,
         };
@@ -949,20 +997,21 @@ impl BackendBundle {
 
     /// KEEP: the AI is on the project's memory store from its first pass, so a
     /// kept dialog is a recorded one — its name, saved set-up and how to re-make it.
-    async fn keep(host: &Host, by: &By, a: verbs::Keep, done: Done<Value>) {
-        Self::keep_with(host, by, a.id, a.name, None, done).await;
+    async fn keep(host: &Host, by: &By, me: &AgentId, a: verbs::Keep, done: Done<Value>) {
+        Self::keep_with(host, by, me, a.id, a.name, None, done).await;
     }
 
     /// `keep`, with the saved set-up the AI was made from (`spawn` hands it over;
     /// the dialog row is the only place it is written).
-    async fn keep_with(host: &Host, by: &By, ai: String, name: Option<String>, saved: Option<String>, done: Done<Value>) {
+    async fn keep_with(host: &Host, by: &By, me: &AgentId, ai: String, name: Option<String>, saved: Option<String>, done: Done<Value>) {
         let Some(meta) = Self::meta_of(host, &ai) else {
             return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("keep: no AI {ai:?}"))).await;
         };
-        let (h, by2) = (host.clone(), by.clone());
+        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
         Self::dialogs_map(
             host,
             by,
+            me,
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 let host = h;
                 let dialogs = match r {
@@ -994,6 +1043,7 @@ impl BackendBundle {
                 Self::save_dialog(
                     &host,
                     &by2,
+                    &me2,
                     &ai.clone(),
                     &d,
                     cps::done(move |r: Result<(), String>| async move {
@@ -1010,13 +1060,14 @@ impl BackendBundle {
         .await;
     }
 
-    async fn rename(host: &Host, by: &By, a: verbs::Rename, done: Done<Value>) {
+    async fn rename(host: &Host, by: &By, me: &AgentId, a: verbs::Rename, done: Done<Value>) {
         let ai = a.id;
         let name = a.name;
-        let (h, by2) = (host.clone(), by.clone());
+        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
         Self::dialogs_map(
             host,
             by,
+            me,
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 let dialogs = match r {
                     Ok(d) => d,
@@ -1030,6 +1081,7 @@ impl BackendBundle {
                 Self::save_dialog(
                     &h,
                     &by2,
+                    &me2,
                     &ai.clone(),
                     &d,
                     cps::done(move |r: Result<(), String>| async move {
@@ -1046,11 +1098,12 @@ impl BackendBundle {
         .await;
     }
 
-    async fn dialogs(host: &Host, by: &By, done: Done<Value>) {
+    async fn dialogs(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
         let h = host.clone();
         Self::dialogs_map(
             host,
             by,
+            me,
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 done(match r {
                     Ok(d) => json!({"dialogs": d.iter().map(|(id, v)| json!({
@@ -1075,6 +1128,7 @@ impl BackendBundle {
         Self::dialogs_map(
             host,
             by,
+            me,
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 let dialogs = match r {
                     Ok(d) => d,
@@ -1107,6 +1161,7 @@ impl BackendBundle {
                 Self::make_ai_placed(
                     &h,
                     &by2,
+                    &me2,
                     &me2,
                     &ai,
                     spec,
@@ -1143,10 +1198,6 @@ impl Handler for BackendBundle {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
@@ -1169,10 +1220,6 @@ impl Handler for BackendBundle {
         // as the canvas, its calls settling later (#795)
         if let verbs::Call::Boot(_) = call {
             follow::start(&host, agent_id);
-            // the human's programs, scanned now: the page's first popup does not wait on it
-            tokio::spawn(async {
-                programs().await;
-            });
             let me = agent_id.clone();
             fantastic_kernel::spawn_inherit(async move {
                 follow::hydrate(&host, &By::here(), &me).await;
@@ -1217,9 +1264,9 @@ impl BackendBundle {
             verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
             verbs::Call::Presets(_) => Self::presets(host, done).await,
             verbs::Call::Spawn(a) => Self::spawn(host, by, me, a, meta, done).await,
-            verbs::Call::Keep(a) => Self::keep(host, by, a, done).await,
-            verbs::Call::Rename(a) => Self::rename(host, by, a, done).await,
-            verbs::Call::Dialogs(_) => Self::dialogs(host, by, done).await,
+            verbs::Call::Keep(a) => Self::keep(host, by, me, a, done).await,
+            verbs::Call::Rename(a) => Self::rename(host, by, me, a, done).await,
+            verbs::Call::Dialogs(_) => Self::dialogs(host, by, me, done).await,
             verbs::Call::Reopen(a) => Self::reopen(host, by, me, a, meta, done).await,
             verbs::Call::NewCanvas(a) => {
                 crate::kern::web::new_canvas(
@@ -1273,10 +1320,6 @@ pub(crate) mod create_tests {
             fake_ai_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            fake_ai_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1324,10 +1367,6 @@ pub(crate) mod create_tests {
             refusing_ai_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            refusing_ai_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &needs_field::RECORD
         }
@@ -1363,10 +1402,6 @@ pub(crate) mod create_tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             store_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            store_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1411,7 +1446,11 @@ pub(crate) mod create_tests {
         kernel.bundles.register("ollama_backend.tools", RefusingAi);
         kernel.bundles.register("fake_store.tools", FakeStore::default());
         kernel.bundles.register("file_bridge.tools", fantastic_file::FileBundle::default());
-        kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+        kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
+        kernel.bundles.register(
+            fantastic_user_home_store::user_store::HANDLER_MODULE,
+            fantastic_user_home_store::user_store::UserStore::new(Ok(dir.join("home")), dir.join("project")),
+        );
         let kernel = Arc::new(kernel);
         let root = Agent::new(
             AgentId::from("kernel"),
@@ -1433,7 +1472,7 @@ pub(crate) mod create_tests {
             // the canvas holds the lines its agents are given, as the blueprint's does:
             // a line over its cap is trimmed at the write (#918)
             json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
-                   "credential_store_id": "creds",
+                   "credential_store_id": "creds", "memory_store_id": "memory", "person_id": crate::env::HUMAN,
                    "can": {"memory": {"call": STORE_VERBS}, crate::env::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
         ] {
             let mut payload = spec.as_object().unwrap().clone();
@@ -1624,7 +1663,7 @@ pub(crate) mod create_tests {
         let rec = record_of(&h, "keyed_agent");
         assert!(rec.get("can").and_then(|c| c.get("credentials")).is_none(), "{rec:?}");
         let spec = json!({"handler_module": "vllm_backend.tools", "endpoint": "http://h/v1", "model": "m1"});
-        let (prov, _chat, _asked) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "helper", "memory", None, spec.as_object().unwrap().clone(), Map::new());
+        let (prov, _chat, _asked) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "helper", &chat_fields(false), spec.as_object().unwrap().clone(), Map::new());
         assert_eq!(prov.expect("a provider")["can"], json!({"memory": {"call": STORE_VERBS}}), "no key named, no line on the key store");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1663,11 +1702,11 @@ pub(crate) mod create_tests {
     async fn a_chat_refused_deletes_the_provider_just_made() {
         let (h, dir) = host("refused").await;
         let me = AgentId::from("canvas_root");
-        let first = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let first = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(first.is_ok(), "{first:?}");
         // the chat id is taken now: the second chat is refused, the provider it made first goes
         cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "taken_provider"})).await;
-        let second = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let second = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(second.is_err(), "the chat `taken` exists");
         assert!(!h.kernel.exists("taken_provider"), "the provider of the refused chat is gone");
         assert!(h.kernel.exists("taken"), "the first chat is untouched");
@@ -1685,7 +1724,7 @@ pub(crate) mod create_tests {
         assert!(!h.kernel.exists("helper"), "the chat is gone");
         assert!(h.kernel.exists("helper_provider"), "its provider stays until it is deleted itself");
         // a new pair is made the same way
-        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "again", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "again", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(again.is_ok(), "{again:?}");
         assert!(h.kernel.exists("again_provider"));
         // the provider itself is deleted like any agent
@@ -1730,7 +1769,7 @@ pub(crate) mod create_tests {
         assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
         let ok = create_rec(&h, &me, &json!({"record": {"handler_module": "ai_chat.tools", "id": "other", "provider_id": "prov", "memory_store_id": "memory"}})).await;
         assert_eq!(ok, json!({"id": "other"}), "{ok}");
-        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "other", json!({"handler_module": "ai_chat.tools", "provider_id": "prov", "memory_store_id": "memory"}).as_object().unwrap().clone(), Map::new(), d)).await;
+        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "other", json!({"handler_module": "ai_chat.tools", "provider_id": "prov", "memory_store_id": "memory"}).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(again.is_err(), "the chat `other` exists");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1739,7 +1778,7 @@ pub(crate) mod create_tests {
     async fn keep_records_the_pair_as_one_provider_shaped_record() {
         let (h, dir) = host("keep").await;
         let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(made.is_ok(), "{made:?}");
         // the kept dialog is a row on the project's store: that store keeps rows
         cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "memory"})).await;
@@ -1748,9 +1787,9 @@ pub(crate) mod create_tests {
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
         fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep(&h, &By::Operator, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
+        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, d))).await.unwrap();
+        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
         let rec = &rows["helper"]["record"];
         assert_eq!(rec["handler_module"], json!("vllm_backend.tools"), "the provider's handler, not the chat's");
         assert_eq!(rec["endpoint"], json!("http://box.example:8000/v1"), "the provider's fields");
@@ -1763,7 +1802,7 @@ pub(crate) mod create_tests {
     async fn keep_writes_the_saved_set_up_on_the_dialog_row_and_not_on_the_chat_record() {
         let (h, dir) = host("keep-saved").await;
         let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(made.is_ok(), "{made:?}");
         assert!(meta_has_no_saved(&h, "helper"), "a made chat carries no `saved` field");
         cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "memory"})).await;
@@ -1773,9 +1812,9 @@ pub(crate) mod create_tests {
         fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep_with(&h, &By::Operator, "helper".into(), None, Some("mine".into()), d))).await;
+        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, d))).await.unwrap();
+        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
         assert_eq!(rows["helper"]["saved"], json!("mine"), "{rows:?}");
         assert!(rows["helper"]["record"].get("saved").is_none(), "{rows:?}");
         assert!(meta_has_no_saved(&h, "helper"));
@@ -1906,8 +1945,7 @@ pub(crate) mod create_tests {
         let (prov, chat, asked) = BackendBundle::pair_specs(
             &me,
             "helper",
-            "memory",
-            Some("prompt_file"),
+            &chat_fields(true),
             spec.as_object().unwrap().clone(),
             Map::from_iter([("peer_b".to_string(), json!({"call": ["send"]}))]),
         );
@@ -1944,9 +1982,53 @@ pub(crate) mod create_tests {
             json!({"peer_b": {"call": ["send"]}, "tool_a": {"call": ["run"]}, "memory": {"call": ["read"]}})
         );
         // no system block view here: no line on it; the store line carries `copy` for a fork
-        let (_, chat, _) = BackendBundle::pair_specs(&me, "h2", "memory", None, json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
+        let (_, chat, _) = BackendBundle::pair_specs(&me, "h2", &chat_fields(false), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
         assert!(chat["can"].get("prompt_file").is_none());
         assert_eq!(chat["can"]["memory"], json!({"call": ["append", "read", "copy", "search"]}));
+    }
+
+    /// What a canvas's chats are given is what its record names: the store, the person, and
+    /// the system block once its view is in the tree; a canvas naming no store makes no chat.
+    #[tokio::test]
+    async fn a_canvas_names_its_chats_store_person_and_system_block() {
+        let (h, dir) = host("chatfields").await;
+        let f = ChatFields::of(&h, "canvas_root").unwrap();
+        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(crate::env::HUMAN.into()) }, "no view in the tree: no block");
+        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
+        assert!(named.result.get("error").is_none(), "{:?}", named.result);
+        assert_eq!(ChatFields::of(&h, "canvas_root").unwrap().prompt, Some(("creds".into(), "p.md".into())));
+        let err = ChatFields::of(&h, crate::env::HUMAN).unwrap_err();
+        assert!(err.contains("memory_store_id"), "{err}");
+        // what `pair_specs` writes: the person's questions line and the block, on the chat
+        let (_, chat, _) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
+        assert_eq!(chat["can"][crate::env::HUMAN], json!({"call": USER_VERBS}));
+        assert_eq!((chat["file_bridge_id"].clone(), chat["system_prompt_file"].clone()), (json!("creds"), json!("p.md")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `presets` answers the presets and the saved set-ups' default, and runs nothing; a
+    /// canvas that may not read the saved set-ups still gets the records, the sidebar and
+    /// the coding agents' finder.
+    #[tokio::test]
+    async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
+        let (h, dir) = host("presets_saved").await;
+        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": crate::kern::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
+        assert!(home.result.get("error").is_none(), "{:?}", home.result);
+        let me = AgentId::from("canvas_root");
+        let ask = || {
+            let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
+            fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]))
+        };
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["load_tree"]}));
+        let r = ask().await.remove(0).result;
+        assert!(r.get("preferred").is_some(), "{r}");
+        assert_eq!(r["programs"], json!("programs"));
+        // no line on the saved set-ups: the rest, no `preferred`
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["reflect"]}));
+        let r = ask().await.remove(0).result;
+        assert!(r.get("error").is_none() && r.get("preferred").is_none(), "{r}");
+        assert_eq!((r["sidebar"].clone(), r["records"]["file"]["handler_module"].clone()), (json!("sidebar"), json!("file_bridge.tools")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Every request knob (#632) a spec carries lands on the chat and never on its provider.
@@ -1958,11 +2040,24 @@ pub(crate) mod create_tests {
         for k in fantastic_ai::record::KNOBS {
             spec.insert(k.to_string(), json!(format!("v_{k}")));
         }
-        let (prov, chat, _) = BackendBundle::pair_specs(&me, "helper", "memory", None, spec, Map::new());
+        let (prov, chat, _) = BackendBundle::pair_specs(&me, "helper", &chat_fields(false), spec, Map::new());
         let prov = prov.expect("a provider");
         for k in fantastic_ai::record::KNOBS {
             assert_eq!(chat.get(k), Some(&json!(format!("v_{k}"))), "{k} on the chat");
             assert!(prov.get(k).is_none(), "{k} leaked to the provider: {prov:?}");
         }
+    }
+
+    /// The pages records come from the canvass presets: a terminal is an exec agent with a
+    /// login shell, a file view sits on `files` with its line there, and the sidebar is named.
+    #[test]
+    fn the_presets_name_the_pages_records_and_ids() {
+        let p = stock_presets().expect("presets.yaml parses");
+        assert_eq!(p["records"]["terminal"]["handler_module"], json!("exec_bridge.tools"));
+        assert_eq!(p["records"]["terminal"]["shell"], json!("login"));
+        assert_eq!(p["records"]["file"]["bridge"], json!("files"));
+        assert_eq!(p["records"]["file"]["can"]["files"]["call"], json!(["list", "read", "watch_path", "unwatch_path", "watch"]));
+        assert_eq!(p["sidebar"], json!("sidebar"));
+        assert_eq!(p["programs"], json!("programs"), "the coding agents' finder, by its id");
     }
 }

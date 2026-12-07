@@ -106,9 +106,6 @@ impl Handler for PassProbe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         pass_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        pass_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }

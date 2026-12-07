@@ -27,7 +27,7 @@ pub(crate) fn declare_reply(kernel: &Kernel, owner: &AgentId, a: &verbs::Declare
         );
     }
     let list = serde_json::to_value(&a.verbs).unwrap_or_default();
-    match mail::declare(owner, &list, &RESERVED) {
+    match mail::declare(kernel, owner, &list, &RESERVED) {
         Ok(()) => json!({"declared": a.verbs.iter().map(|v| v.name.as_str()).collect::<Vec<_>>()}),
         Err(refused) => refused,
     }
@@ -36,9 +36,9 @@ pub(crate) fn declare_reply(kernel: &Kernel, owner: &AgentId, a: &verbs::Declare
 /// Whether the entry takes a queued payload for `owner`'s agent as mail: a call of a
 /// verb the program declared, checked — not a verb the agent answers itself,
 /// telemetry, or a call the entry refuses.
-pub fn is_mail(owner: &AgentId, payload: &Value) -> bool {
+pub fn is_mail(kernel: &Kernel, owner: &AgentId, payload: &Value) -> bool {
     matches!(
-        <verbs::Call as Parse>::parse(owner.as_str(), payload, &mail::declared(owner)),
+        <verbs::Call as Parse>::parse(owner.as_str(), payload, &mail::declared(kernel, owner)),
         Ok(verbs::Call::Dynamic(_))
     )
 }
@@ -46,16 +46,16 @@ pub fn is_mail(owner: &AgentId, payload: &Value) -> bool {
 /// A test's stand-in for the program: declare mail verbs of `owner` (each takes any
 /// arguments an object can carry).
 #[cfg(test)]
-pub(crate) fn declare_for_test(owner: &AgentId, names: &[&str]) {
+pub(crate) fn declare_for_test(kernel: &Kernel, owner: &AgentId, names: &[&str]) {
     let list: Vec<Value> = names
         .iter()
         .map(|n| json!({"name": n, "inputSchema": {"type": "object"}}))
         .collect();
-    declare_for_test_result(owner, &Value::Array(list)).expect("declared");
+    declare_for_test_result(kernel, owner, &Value::Array(list)).expect("declared");
 }
 
 /// The registry's own verdict on a declaration, with no job to host the program.
 #[cfg(test)]
-pub(crate) fn declare_for_test_result(owner: &AgentId, list: &Value) -> Result<(), Value> {
-    mail::declare(owner, list, &RESERVED)
+pub(crate) fn declare_for_test_result(kernel: &Kernel, owner: &AgentId, list: &Value) -> Result<(), Value> {
+    mail::declare(kernel, owner, list, &RESERVED)
 }

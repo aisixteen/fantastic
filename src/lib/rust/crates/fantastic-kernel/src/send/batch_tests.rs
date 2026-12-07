@@ -308,9 +308,6 @@ impl crate::bundle::Handler for Overlap {
     fn verbs(&self) -> &'static [crate::Verb] {
         overlap_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        overlap_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }

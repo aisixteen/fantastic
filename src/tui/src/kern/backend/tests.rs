@@ -32,14 +32,38 @@ impl Handler for Painted {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         cell_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        cell_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(PAINTED_SOURCE.to_string())
+    }
+    async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        Ok(Some(json!({"pong": true})))
+    }
+}
+
+/// A bundle whose renderer is the record's `view`, when it has one: an agent that writes
+/// its view late.
+struct Late;
+
+#[async_trait]
+impl Handler for Late {
+    type Call = cell_verbs::Call;
+    fn name(&self) -> &str {
+        "late.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test agent that writes its view late."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        cell_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
+        record.get("view").and_then(Value::as_str).map(str::to_string)
     }
     async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
         Ok(Some(json!({"pong": true})))
@@ -57,9 +81,6 @@ impl Handler for Plain {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         cell_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        cell_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -92,8 +113,9 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
     kernel.bundles.register(HANDLER_MODULE, BackendBundle);
     kernel.bundles.register(fantastic_sqlite_store::HANDLER_MODULE, fantastic_sqlite_store::SqliteStoreBundle);
-    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle::default());
+    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register("painted.tools", Painted);
+    kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
     let kernel = Arc::new(kernel);
     let mut meta = Map::new();
@@ -105,8 +127,10 @@ async fn world(name: &str) -> (Host, PathBuf) {
     for spec in [
         json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
         json!({"parent_id": crate::env::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN)}),
-        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER)}),
+        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
+        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -258,6 +282,22 @@ async fn changed_renderer_emits_redraw() {
     let r = op(&h, "kernel", json!({"type": "update_agent", "id": "r1", "renderer": "b.js"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(next(&mut rx, follow::REDRAW).await, json!({"type": "redraw", "id": "r1"}));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A renderer that appears after the cell was drawn redraws it, and so does one that changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renderer_written_late_redraws_its_cell() {
+    let (h, dir) = world("late").await;
+    make(&h, MAIN, "l1", "late.tools", json!({})).await;
+    until("l1 placed", || place(&h, MAIN, "l1")).await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "l1", "view": "export function mount(ctx) {}"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(next(&mut rx, follow::REDRAW).await, json!({"type": "redraw", "id": "l1"}), "it appeared");
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "l1", "view": "export function mount(ctx) { ctx.fit(); }"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(next(&mut rx, follow::REDRAW).await, json!({"type": "redraw", "id": "l1"}), "it changed");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

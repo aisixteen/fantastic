@@ -72,6 +72,8 @@ pub struct Record {
     /// The shell line permitted without an `allowed` entry: `true` (the child's `$SHELL`), `"login"` (`$SHELL -l`) or `false`.
     #[schemars(schema_with = "shell", default = "default_shell")]
     pub shell: Option<Value>,
+    /// The command its login-shell terminal last launched, written by the agent itself.
+    pub last_cmd: Option<String>,
 }
 
 fantastic_kernel::record!(Record);

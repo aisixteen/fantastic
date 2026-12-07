@@ -343,7 +343,7 @@ impl Kernel {
         }
         let dynamic = bundle
             .as_ref()
-            .map(|b| b.dynamic_verbs(target))
+            .map(|b| b.dynamic_verbs(target, self))
             .unwrap_or_default();
         let lists = crate::reflect::verb_lists(target, bundle.as_deref());
         let names = crate::verbs::names(&lists, &dynamic);
