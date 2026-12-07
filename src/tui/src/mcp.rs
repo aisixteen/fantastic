@@ -6,7 +6,7 @@
 //!
 //! - A LIVE KERNEL HOLDS THE LOCK (the terminal UI, the canvas, `--headless`,
 //!   or another `fantastic mcp`): this process ATTACHES — it relays stdio to
-//!   that kernel's MCP channel, the user-only socket `<state>/cli/mcp.sock`
+//!   that kernel's MCP channel, the user-only socket named by its state folder
 //!   (`local`), and runs no kernel. A `--workdir` given here cannot
 //!   change a running kernel, so it is refused.
 //! - NO LIVE KERNEL: this process RUNS IT — boots (the launcher has already seeded
@@ -18,8 +18,11 @@
 //! channel, is served the same way ([`serve_conn`]).
 //!
 //! THE LEG. `mcp` is a persisted, first-class agent under `web`, the blueprint's
-//! record with its lines: it holds `create *` on the user space (`canvas_root`)
-//! and nothing else. No code creates it or writes a line.
+//! record with its lines: it holds one `create` line on the user space
+//! (`canvas_root`), naming file bridges and MCP servers only, and nothing else. No
+//! code creates it or writes its lines (lines that code writes for other agents —
+//! a chat cell's, an MCP agent's key line, a new canvas's — are the canvas's own
+//! hand-outs, `kern/backend`, `kern/web`).
 //!
 //! STDIO HYGIENE (running the kernel): stdout is the protocol. Before anything
 //! boots, the real stdout is duplicated into a private descriptor only the

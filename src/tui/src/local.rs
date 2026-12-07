@@ -1,10 +1,16 @@
 //! THE LOCAL CHANNELS (MCP, the shared terminal view): a channel only this user
-//! can open, found by its name in `<state>/cli/`.
+//! can open, named by its state folder and its name.
 //!
-//! - **Unix:** a Unix socket `<state>/cli/<name>.sock`, mode `0o600`, in a `cli`
-//!   folder of mode `0o700`. Only this user can connect; no token, no port.
-//! - **Windows:** a named pipe `\\.\pipe\fantastic-<hash of the cli folder>-<name>`
-//!   whose security descriptor grants its owner alone, refusing remote clients.
+//! - **Unix:** a Unix socket `fantastic-<hash>-<name>`, mode `0o600`, in this user's
+//!   own folder `fantastic-<uid>` (mode `0o700`, its owner checked) under
+//!   `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`. A short folder keeps every state
+//!   path within a socket address's length. Only this user can connect; no token, no
+//!   port.
+//! - **Windows:** a named pipe `\\.\pipe\fantastic-<hash>-<name>` whose security
+//!   descriptor grants its owner alone, refusing remote clients.
+//!
+//! `<hash>` is FNV-1a of the state folder's canonical path, lowercased: the kernel
+//! and every client of the same state folder name the same channel.
 //!
 //! A socket file whose listener is gone is STALE: `bind` replaces it, and
 //! `connect` says so. Closing removes the socket file.
@@ -16,10 +22,10 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf, ReadHalf, WriteHalf};
 
-/// The MCP channel's name, in `<state>/cli/`.
-pub(crate) const MCP: &str = "mcp.sock";
-/// The shared terminal view's channel name, in `<state>/cli/`.
-pub(crate) const TUI: &str = "tui.sock";
+/// The MCP channel's name.
+pub const MCP: &str = "mcp.sock";
+/// The shared terminal view's channel name.
+pub const TUI: &str = "tui.sock";
 
 /// Anything a channel connection is: bytes both ways.
 trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -55,10 +61,22 @@ impl AsyncWrite for Stream {
     }
 }
 
-/// Where the channel `name` of `cli` lives: its socket file (Unix) or its pipe
-/// name (Windows).
-pub(crate) fn address(cli: &Path, name: &str) -> PathBuf {
+/// Where the channel `name` of `cli` (`<state>/cli`) lives: its socket file (Unix) or
+/// its pipe name (Windows).
+pub fn address(cli: &Path, name: &str) -> PathBuf {
     sys::address(cli, name)
+}
+
+/// The channel's file name: `fantastic-<hash of the state folder>-<name>`.
+fn channel_name(cli: &Path, name: &str) -> String {
+    let state = cli.parent().unwrap_or(cli);
+    let canonical = std::fs::canonicalize(state).unwrap_or_else(|_| state.to_path_buf());
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in canonical.to_string_lossy().to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fantastic-{h:016x}-{name}")
 }
 
 /// Serve the channel `name` in `cli`; a stale socket file is replaced, a live one
@@ -82,14 +100,49 @@ pub(crate) use sys::Listener;
 
 #[cfg(unix)]
 mod sys {
-    use super::{Duplex, Stream};
+    use super::{channel_name, Duplex, Stream};
     use std::io;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use tokio::net::{UnixListener, UnixStream};
 
+    /// This user's own folder for channels: `fantastic-<uid>` under
+    /// `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`.
+    fn folder() -> PathBuf {
+        let base = ["XDG_RUNTIME_DIR", "TMPDIR"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from)
+            .find(|p| p.is_absolute() && p.is_dir())
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        // SAFETY: getuid has no preconditions and cannot fail
+        let uid = unsafe { libc::getuid() };
+        base.join(format!("fantastic-{uid}"))
+    }
+
+    /// Make this user's folder (mode `0o700`), refusing one another user owns or
+    /// others may enter.
+    fn own_folder() -> io::Result<PathBuf> {
+        let dir = folder();
+        match std::fs::create_dir(&dir) {
+            Ok(()) => std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", dir.display()))),
+        }
+        let m = std::fs::symlink_metadata(&dir)?;
+        // SAFETY: getuid has no preconditions and cannot fail
+        let uid = unsafe { libc::getuid() };
+        if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not this user's own folder (mode 0700)", dir.display()),
+            ));
+        }
+        Ok(dir)
+    }
+
     pub(crate) fn address(cli: &Path, name: &str) -> PathBuf {
-        cli.join(name)
+        folder().join(channel_name(cli, name))
     }
 
     /// The listener: a user-only Unix socket.
@@ -106,10 +159,7 @@ mod sys {
     }
 
     pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
-        std::fs::create_dir_all(cli)?;
-        // the folder is this user's alone: nothing else can reach a socket in it
-        std::fs::set_permissions(cli, std::fs::Permissions::from_mode(0o700))?;
-        let path = address(cli, name);
+        let path = own_folder()?.join(channel_name(cli, name));
         if std::fs::symlink_metadata(&path).is_ok() {
             if std::os::unix::net::UnixStream::connect(&path).is_ok() {
                 return Err(io::Error::new(
@@ -144,7 +194,7 @@ mod sys {
 
 #[cfg(windows)]
 mod sys {
-    use super::{Duplex, Stream};
+    use super::{channel_name, Duplex, Stream};
     use std::io;
     use std::path::{Path, PathBuf};
     use std::time::Duration;
@@ -158,14 +208,9 @@ mod sys {
     /// The owner alone, full access; no inherited entries.
     const OWNER_ONLY: &str = "D:P(A;;GA;;;OW)";
 
-    /// The pipe name: the cli folder's hash (FNV-1a of its path) and the channel's name.
+    /// The pipe name: the channel's name under the pipe namespace.
     pub(crate) fn address(cli: &Path, name: &str) -> PathBuf {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in cli.to_string_lossy().to_lowercase().bytes() {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        PathBuf::from(format!(r"\\.\pipe\fantastic-{h:016x}-{name}"))
+        PathBuf::from(format!(r"\\.\pipe\{}", channel_name(cli, name)))
     }
 
     /// A pipe instance that only its owner may open.
@@ -277,7 +322,7 @@ mod tests {
             assert_eq!(&got, b"pong");
         });
         close(&cli, "x.sock");
-        assert!(!cli.join("x.sock").exists());
+        assert!(!address(&cli, "x.sock").exists());
     }
 
     /// Only this user may open it: the socket is `0o600` and its folder `0o700`, so
@@ -287,9 +332,25 @@ mod tests {
         let cli = scratch("mode").join("cli");
         rt().block_on(async {
             let _l = bind(&cli, "x.sock").unwrap();
-            assert_eq!(mode(&cli.join("x.sock")), 0o600);
-            assert_eq!(mode(&cli), 0o700);
+            let at = address(&cli, "x.sock");
+            assert_eq!(mode(&at), 0o600);
+            assert_eq!(mode(at.parent().unwrap()), 0o700);
         });
+        close(&cli, "x.sock");
+    }
+
+    /// A state folder of any length has a channel: its address is short.
+    #[test]
+    fn a_deep_state_folder_still_binds() {
+        let deep = scratch("deep").join("d".repeat(90)).join("e".repeat(90)).join("state");
+        std::fs::create_dir_all(&deep).unwrap();
+        let cli = deep.join("cli");
+        rt().block_on(async {
+            let l = bind(&cli, "x.sock").unwrap();
+            let _c = connect(&cli, "x.sock").await.unwrap();
+            let _s = l.accept().await.unwrap();
+        });
+        close(&cli, "x.sock");
     }
 
     #[test]
@@ -298,7 +359,7 @@ mod tests {
         rt().block_on(async {
             let l = bind(&cli, "x.sock").unwrap();
             drop(l);
-            assert!(cli.join("x.sock").exists(), "the file outlives its listener");
+            assert!(address(&cli, "x.sock").exists(), "the file outlives its listener");
             let e = connect(&cli, "x.sock").await.err().expect("nothing listens");
             assert!(e.to_string().contains("stale"), "{e}");
             let l = bind(&cli, "x.sock").expect("a stale file is replaced");
@@ -316,5 +377,6 @@ mod tests {
             let e = bind(&cli, "x.sock").err().expect("another process serves it");
             assert_eq!(e.kind(), io::ErrorKind::AddrInUse, "{e}");
         });
+        close(&cli, "x.sock");
     }
 }

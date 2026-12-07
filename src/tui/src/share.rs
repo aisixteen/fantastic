@@ -5,7 +5,7 @@
 //! focus, scroll, panels, the composer, the seen set — and every frame it
 //! renders goes to every attached View. A second `fantastic` in the directory
 //! is a THIN CLIENT: it keeps no state, sends its keys and its size up
-//! the user-only channel `<state>/cli/tui.sock` (`local`), and paints the frames that come down. Connecting
+//! the user-only channel named by the state folder (`local`), and paints the frames that come down. Connecting
 //! restores the exact picture; all attached terminals move in lockstep.
 //!
 //! VIEWS: every View gets the frame laid out for IT (`vm::Frames`, keyed by

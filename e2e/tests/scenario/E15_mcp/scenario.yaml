@@ -13,9 +13,9 @@
 # Placeholders the runner fills: $NONCE (fresh per run).
 #
 # THE LEG'S LINE (the blueprint's `mcp`): one `create` line on `canvas_root`, the
-# user space.
-# Its work goes through a file bridge and a command runner it makes UNDER
-# `canvas_root` itself (`e15_files`, `e15_exec`), which its line reaches.
+# user space, naming file bridges and MCP servers only (#917): never a terminal.
+# Its work goes through a file bridge it makes UNDER `canvas_root` itself
+# (`e15_files`), which its line reaches.
 
 id: mcp
 title: fantastic mcp — the stdio leg, scripted end to end
@@ -67,17 +67,18 @@ runs:
         expect:
           is_error: true
           item0_unknown: files
-      # its own bridge over the work folder, and its own runner, UNDER canvas_root
+      # its own bridge over the work folder, UNDER canvas_root
       - tool: send
         args: {items: [{target: kernel, payload: {type: create_agent, parent_id: canvas_root, id: e15_files, handler_module: file_bridge.tools, root: ".", allow: [note.txt]}}]}
         expect:
           is_error: false
           item0.status: completed
+      # a command runner is no bundle its line names: refused, nothing made
       - tool: send
         args: {items: [{target: kernel, payload: {type: create_agent, parent_id: canvas_root, id: e15_exec, handler_module: exec_bridge.tools, allowed: [".*"], cwd: ".", inherit_env: ["*"]}}]}
         expect:
-          is_error: false
-          item0.status: completed
+          is_error: true
+          text_contains: "not_allowed"
       - tool: reflect
         args: {target: e15_files}
         expect:
@@ -192,8 +193,8 @@ runs:
 
   # ── 5 · a state folder far from the work folder (a path too long for a unix
   #       socket address): the headless host takes both flags, `fantastic mcp`
-  #       attaches with --statedir alone, and the leg's own bridge and runner work
-  #       in the WORK folder (a new state folder: made again here) ─
+  #       attaches with --statedir alone, and the leg's own bridge works in the
+  #       WORK folder (a new state folder: made again here) ─
   - name: far_state
     statedir: far/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/state
     host_argv: [--headless, --statedir, far/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/state, --workdir, work-e15]
@@ -211,11 +212,12 @@ runs:
         expect:
           is_error: false
           item0.status: completed
+      # a command runner is no bundle its line names: refused, nothing made
       - tool: send
         args: {items: [{target: kernel, payload: {type: create_agent, parent_id: canvas_root, id: e15_exec, handler_module: exec_bridge.tools, allowed: [".*"], cwd: ".", inherit_env: ["*"]}}]}
         expect:
-          is_error: false
-          item0.status: completed
+          is_error: true
+          text_contains: "not_allowed"
       # the system `files` and `exec`: not seen, the unknown answer
       - tool: send
         args: {items: [{target: files, payload: {type: read_stream, path: w.txt}}]}
@@ -232,11 +234,6 @@ runs:
         expect:
           item0.status: completed
           text_contains: "in the work folder $NONCE"
-      - tool: send
-        args: {items: [{target: e15_exec, payload: {type: run, command: "{pwd_cmd}", args: "{pwd_args}"}}]}
-        expect:
-          item0.status: completed
-          text_contains: "work-e15"
     after_exit:
       exit_code: 0
       lock_held_by_host: true
