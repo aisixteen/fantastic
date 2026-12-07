@@ -1,5 +1,4 @@
-//! THE AI SET-UP WIZARD's pure part (owner 2026-10-12: the terminal's set-up page
-//! is the canvas's two-page wizard, `web/canvas/…/setup_view/wizard.ts`): the
+//! THE AI SET-UP WIZARD's pure part (the terminal's two-page set-up page): the
 //! four providers, a new agent's auto name, which stored key fits an endpoint,
 //! and page 2's details — what it starts at, what is missing, what it sends. No
 //! terminal, so the units test it.
