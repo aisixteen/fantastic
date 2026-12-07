@@ -59,8 +59,9 @@ pub(crate) async fn arrive<R, F, Fut>(
     // together are stored in the order of their ids, so a request built between them never
     // lacks the lower one, and the sent order (a sort by id) cannot move a row a request
     // already carried
-    // owed from here: the agent is not idle while its row waits for its turn
-    owe(self_id, 1);
+    // owed from here: the agent is not idle while its row waits for its turn; the guard gives
+    // it back if the arrival is dropped before its callback owns it
+    let owed = Owed::new(self_id);
     let gate = Arc::clone(&state_for(self_id).arrivals).lock_owned().await;
     // THE ROW ID IS MINTED AT THE APPEND: stamped now (its `ts` and UTC offset), its
     // images and its sender on it
@@ -100,10 +101,36 @@ pub(crate) async fn arrive<R, F, Fut>(
             state.changed();
             wake(&k, &me);
         }
-        owe(&me, -1);
+        owed.release();
         next(rec, r).await;
     })
     .await;
+}
+
+/// ONE OWED ARRIVAL (`owe(+1)`), given back (`owe(-1)`) exactly once: by [`Owed::release`] when
+/// the arrival's callback ends, or by the drop of an arrival cancelled before that.
+pub(crate) struct Owed(Option<AgentId>);
+
+impl Owed {
+    pub(crate) fn new(self_id: &AgentId) -> Self {
+        owe(self_id, 1);
+        Self(Some(self_id.clone()))
+    }
+
+    /// The callback ends: the decrement is done here, the drop does nothing.
+    pub(crate) fn release(mut self) {
+        if let Some(id) = self.0.take() {
+            owe(&id, -1);
+        }
+    }
+}
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            owe(&id, -1);
+        }
+    }
 }
 
 /// TESTS: [`arrive`] driven to its end — the row's id, or the store's refusal.
@@ -331,4 +358,33 @@ fn unread_back(self_id: &AgentId, rows: &[Value]) -> usize {
     }
     state.changed();
     n
+}
+
+#[cfg(test)]
+mod tests_owed {
+    use super::*;
+
+    fn open_of(id: &AgentId) -> usize {
+        state_for(id).life.lock().unwrap().open
+    }
+
+    #[test]
+    fn an_owed_arrival_dropped_before_its_callback_is_given_back_once() {
+        let id = AgentId::from("owed_drop_probe");
+        let o = Owed::new(&id);
+        assert_eq!(open_of(&id), 1);
+        drop(o);
+        assert_eq!(open_of(&id), 0, "a cancelled arrival leaks no debt");
+    }
+
+    #[test]
+    fn a_released_arrival_is_given_back_once_not_twice() {
+        let id = AgentId::from("owed_release_probe");
+        let (a, b) = (Owed::new(&id), Owed::new(&id));
+        assert_eq!(open_of(&id), 2);
+        a.release();
+        assert_eq!(open_of(&id), 1, "release does not count again at its drop");
+        drop(b);
+        assert_eq!(open_of(&id), 0);
+    }
 }
