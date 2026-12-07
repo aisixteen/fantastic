@@ -102,6 +102,9 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 6", 20.0).await?;
+    // the sidebar comes after the frames (the presets name it; its box shows before its renderer
+    // fills it) and moves the canvas over once drawn: measure after it is drawn
+    pg.until("(s => !!s && !s.hidden && s.getBoundingClientRect().width > 1)(document.getElementById('side'))", 20.0).await?;
     rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     pg.settled().await?;
     pg.until("!!document.querySelector('.agent-frame[data-id=c0] .frame-body')", 10.0).await?;
