@@ -237,9 +237,9 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_web_ws::HANDLER_MODULE, fantastic_web_ws::WebWsBundle);
     // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
     // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
-    reg.register(crate::kern::sidebar::HANDLER_MODULE, crate::kern::sidebar::SidebarBundle);
-    reg.register(crate::kern::kernels::HANDLER_MODULE, crate::kern::kernels::KernelsBundle);
-    reg.register(crate::kern::agents::HANDLER_MODULE, crate::kern::agents::AgentsBundle);
+    reg.register(fantastic_sidebar::HANDLER_MODULE, fantastic_sidebar::SidebarBundle);
+    reg.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
+    reg.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -318,7 +318,7 @@ async fn set_web_bind(kernel: &Arc<Kernel>, id: &AgentId, addr: &str, notes: &mu
 
 /// The bundles whose boot taps the kernel's state stream (the sidebar's two lists): booted
 /// first.
-const TAPS_FIRST: [&str; 2] = [crate::kern::agents::HANDLER_MODULE, crate::kern::kernels::HANDLER_MODULE];
+const TAPS_FIRST: [&str; 2] = [fantastic_agents::HANDLER_MODULE, fantastic_kernels::HANDLER_MODULE];
 
 /// The order the shell boots the tree in: every agent list and kernel list first (its boot
 /// taps the kernel's state stream, so a chat's status said at its own boot — `paused` from
@@ -804,9 +804,9 @@ mod tests {
             ("kernel_state", "kernel_state.tools", None),
             ("canvas_root", "canvas.tools", Some("kernel_state")),
             ("c1", "vllm_backend.tools", Some("canvas_root")),
-            ("sidebar", crate::kern::sidebar::HANDLER_MODULE, Some("kernel_state")),
-            ("kernels", crate::kern::kernels::HANDLER_MODULE, Some("sidebar")),
-            ("agents", crate::kern::agents::HANDLER_MODULE, Some("sidebar")),
+            ("sidebar", fantastic_sidebar::HANDLER_MODULE, Some("kernel_state")),
+            ("kernels", fantastic_kernels::HANDLER_MODULE, Some("sidebar")),
+            ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
             ("user", "user.tools", Some("kernel_state")),
         ] {
             fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(

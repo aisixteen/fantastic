@@ -753,7 +753,7 @@ impl App {
                 self.last_rows.remove(&agent);
                 self.last_ps = None;
             }
-            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
                 && self.kernels_id().as_ref() == Some(&agent) =>
             {
                 self.reflect_asked.remove(&agent);

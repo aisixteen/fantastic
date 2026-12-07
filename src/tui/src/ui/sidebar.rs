@@ -17,7 +17,7 @@ pub enum Part {
 
 /// The first sidebar agent in the tree (depth first), if any.
 fn sidebar(n: &TreeNode) -> Option<&TreeNode> {
-    if n.handler_module.as_deref() == Some(crate::kern::sidebar::HANDLER_MODULE) {
+    if n.handler_module.as_deref() == Some(fantastic_sidebar::HANDLER_MODULE) {
         return Some(n);
     }
     n.children.iter().find_map(sidebar)
@@ -34,8 +34,8 @@ pub fn parts(tree: Option<&TreeNode>, records: &BTreeMap<AgentId, Record>) -> Ve
         .filter_map(serde_json::Value::as_str)
         .filter_map(|id| s.children.iter().find(|c| c.id == id))
         .filter_map(|c| match c.handler_module.as_deref() {
-            Some(crate::kern::kernels::HANDLER_MODULE) => Some(Part::Kernels(c.id.clone())),
-            Some(crate::kern::agents::HANDLER_MODULE) => Some(Part::Agents(c.id.clone())),
+            Some(fantastic_kernels::HANDLER_MODULE) => Some(Part::Kernels(c.id.clone())),
+            Some(fantastic_agents::HANDLER_MODULE) => Some(Part::Agents(c.id.clone())),
             _ => None,
         })
         .collect()

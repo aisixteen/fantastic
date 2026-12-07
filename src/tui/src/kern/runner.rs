@@ -584,7 +584,7 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
         // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
         // an agent's, so the pane reads it again
         if v.get("kind").and_then(Value::as_str) == Some("emit")
-            && v.pointer("/payload/type").and_then(Value::as_str) == Some(crate::kern::kernels::follow::TREE_CHANGED)
+            && v.pointer("/payload/type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
         {
             if let (Some(agent), Some(payload)) = (v.get("agent_id").and_then(Value::as_str), v.get("payload")) {
                 let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));

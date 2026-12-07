@@ -518,9 +518,9 @@ pub(crate) mod tests {
     /// and the agent list, and a user agent beside it.
     pub(crate) fn seeded() -> TreeNode {
         node("kernel", Some("kernel_state.tools"), vec![
-            node("sidebar", Some(crate::kern::sidebar::HANDLER_MODULE), vec![
-                node("kernels", Some(crate::kern::kernels::HANDLER_MODULE), vec![]),
-                node("agents", Some(crate::kern::agents::HANDLER_MODULE), vec![]),
+            node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![
+                node("kernels", Some(fantastic_kernels::HANDLER_MODULE), vec![]),
+                node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![]),
             ]),
             node("user", Some("user.tools"), vec![]),
         ])
@@ -543,7 +543,7 @@ pub(crate) mod tests {
         assert_eq!(a.page_box.x, crate::ui::kernels::KERNELS_W + crate::ui::layout::TREE_W);
         assert_eq!(hit(&a, a.kernels_box.x + 2, a.kernels_box.y + 2), Hit::Kernels);
         // the agent list alone
-        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(crate::kern::sidebar::HANDLER_MODULE), vec![node("agents", Some(crate::kern::agents::HANDLER_MODULE), vec![])])]));
+        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![])])]));
         let a = areas(&app, Rect::new(0, 0, 120, 40));
         assert_eq!((a.kernels_box.width, a.tree_box.x), (0, 0), "no kernel list: the agent list takes its place");
         // no sidebar
