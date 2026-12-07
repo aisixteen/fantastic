@@ -1168,6 +1168,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-memory-rows"
+version = "0.1.0"
+dependencies = [
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fantastic-ollama-backend"
 version = "0.1.0"
 dependencies = [
@@ -1229,6 +1239,7 @@ dependencies = [
  "async-trait",
  "fantastic-bundle",
  "fantastic-kernel",
+ "fantastic-memory-rows",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -1296,7 +1307,7 @@ dependencies = [
  "fantastic-ai-core",
  "fantastic-bundle",
  "fantastic-kernel",
- "fantastic-ram-store",
+ "fantastic-memory-rows",
  "futures-util",
  "rusqlite",
  "schemars 0.8.22",
