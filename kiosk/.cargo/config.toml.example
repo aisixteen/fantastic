@@ -11,6 +11,7 @@ fantastic-bundle = { path = "../src/lib/rust/crates/fantastic-bundle" }
 fantastic-canvas-page = { path = "../src/tui/bundles/fantastic-canvas-page" }
 fantastic-core = { path = "../src/lib/rust/crates/bundles/fantastic-core" }
 fantastic-credential-store = { path = "../src/lib/rust/crates/bundles/fantastic-credential-store" }
+fantastic-exec = { path = "../src/lib/rust/crates/fantastic-exec" }
 fantastic-exec-bridge = { path = "../src/lib/rust/crates/bundles/fantastic-exec-bridge" }
 fantastic-file = { path = "../src/lib/rust/crates/bundles/fantastic-file" }
 fantastic-home = { path = "../src/tui/crates/fantastic-home" }
