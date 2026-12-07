@@ -325,9 +325,12 @@ impl crate::bundle::Handler for Overlap {
                 json!({"id": agent_id.0, "sentence": "overlap probe", "verbs": {}})
             }
             Call::WaitForBV(_) => {
-                let saw =
-                    tokio::time::timeout(Duration::from_secs(3), self.b_started.notified()).await;
-                json!({"overlapped": saw.is_ok()})
+                // B's start is the event: `notify_one` keeps its permit, so B starting
+                // before this await still wakes it. A batch that ran the items one after the
+                // other never wakes it, and the caller's own timeout fails the test; no
+                // wall-clock margin decides the overlap.
+                self.b_started.notified().await;
+                json!({"overlapped": true})
             }
             Call::BV(_) => {
                 self.b_started.notify_one();
@@ -388,7 +391,7 @@ async fn overlap_kernel(
 
 async fn assert_overlap(kernel: &Arc<crate::kernel::Kernel>, a: &str, b: &str) -> Vec<String> {
     let out = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(120),
         crate::test_support::send_settled(kernel, vec![
             Item::new(AgentId::from(a), json!({"type": "wait_for_b"})),
             Item::new(AgentId::from(b), json!({"type": "b"})),
@@ -422,8 +425,13 @@ async fn two_items_to_two_agents_execute_at_the_same_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_overlap_holds_on_a_multi_threaded_runtime() {
     let (kernel, arrivals) = overlap_kernel(&["ov_m1", "ov_m2"]).await;
-    let want = assert_overlap(&kernel, "ov_m1", "ov_m2").await;
-    assert_eq!(*arrivals.lock().unwrap(), want, "arrival = input order");
+    let mut want = assert_overlap(&kernel, "ov_m1", "ov_m2").await;
+    // the items are started on separate worker threads, so which one's `send` event is
+    // logged first is the scheduler's: the overlap above is the guarantee, and both arrived
+    let mut got = arrivals.lock().unwrap().clone();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want, "both items reached their targets");
 }
 
 #[tokio::test]
