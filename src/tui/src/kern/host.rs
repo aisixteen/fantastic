@@ -345,7 +345,7 @@ pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
 /// `web` host boots too, in every mode: it is the one HTTP/WS listener, and every agent with
 /// a route reuses it. `web_port`/`web_bind` (`--port`/`--host`) are set on it before
 /// it listens; a `web` with neither the flag nor a recorded port is asked for port `0`: it binds
-/// the port the OS gives, and the port it reports is recorded. A tree with no `web` record binds no port. A failure is a note, and the boot
+/// the port the OS gives and records it itself before its boot settles, which this awaits as any call. A tree with no `web` record binds no port. A failure is a note, and the boot
 /// goes on.
 async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u16>, web_bind: Option<&str>) -> Vec<String> {
     let mut notes = Vec::new();
@@ -356,18 +356,14 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
             continue;
         }
         let declares_boot = kernel.advertises(&id, "boot").await;
-        let mut asks_the_os = false;
         if web.as_deref() == Some(id.as_str()) {
             // No `--port` and none recorded (a `web` seeded without one): the web binds port 0
-            // itself and its reported port is recorded once it listens, as the first `canvas`
-            // does; later runs reuse it.
+            // itself and writes the port it got to its own record, before its boot settles;
+            // later runs reuse it.
             let recorded = kernel.resolve_target(id.as_str())
                 .is_some_and(|a| a.record().meta.get("port").and_then(Value::as_u64).is_some_and(|p| p > 0));
             let picked = match (web_port, recorded) {
-                (None, false) => {
-                    asks_the_os = true;
-                    Some(0)
-                }
+                (None, false) => Some(0),
                 _ => web_port,
             };
             if let Some(p) = picked {
@@ -386,35 +382,22 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
         let Some(agent) = kernel.resolve_target(id.as_str()) else {
             continue;
         };
-        let Some(out) = kernel.announce(&agent, json!({"type": "boot"})).await else {
-            continue;
+        // the web host boots as a CALL whose settle comes once it serves and has recorded the
+        // port it bound (a lifecycle announce answers at once, before the listener binds)
+        let out = if web.as_deref() == Some(id.as_str()) {
+            kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "boot"}))).await
+        } else {
+            let Some(out) = kernel.announce(&agent, json!({"type": "boot"})).await else {
+                continue;
+            };
+            out
         };
         let reply = out.result;
         if let Some(err) = reply.get("error").and_then(Value::as_str) {
             notes.push(format!("{id}: boot failed: {err}"));
-        } else if asks_the_os {
-            record_bound_port(kernel, &id, &mut notes).await;
         }
     }
     notes
-}
-
-/// The port `web` bound when it was asked for `0`, from its own `reflect`, recorded as its `port`.
-/// The boot's answer comes before the listener binds (its children mount as calls first), so
-/// `reflect` is asked again, a short while apart, until it names the port: the shell's boot returns
-/// only once the record holds the port web really listens on.
-async fn record_bound_port(kernel: &Arc<Kernel>, id: &AgentId, notes: &mut Vec<String>) {
-    let mut reflected = Value::Null;
-    for _ in 0..250 {
-        reflected = kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "reflect"}))).await.result;
-        if let Some(p) = reflected.get("port").and_then(Value::as_u64).filter(|p| *p > 0) {
-            // asked for `0`, a port `reflect` names is the one the listener bound
-            set_web_field(kernel, id, "port", "the port it bound", json!(p), notes).await;
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    notes.push(format!("{id}: it reported no bound port: {reflected}"));
 }
 
 impl Host {
@@ -1125,13 +1108,17 @@ mod tests {
         send(&k, "web560a", json!({"type": "stop"})).await;
     }
 
-    /// A `web` with no recorded port and no `--port` binds port 0 itself; the port it reports is
-    /// the one recorded, and it listens there.
+    /// A `web` with no recorded port and no `--port` binds port 0 itself and writes the port it
+    /// got to its own record, before its boot settles: when the boot returns, the record holds
+    /// the port it listens on.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_web_with_no_port_binds_one_itself_and_its_reported_port_is_recorded() {
+    async fn a_web_with_no_port_binds_one_itself_and_records_it_before_its_boot_settles() {
         let k = host_kernel("g935c");
         let root = k.root().expect("root").id.0.clone();
-        make_web(&k, "web935c", &root, 0).await;
+        make_web(&k, "web935c", &root, free_port()).await;
+        // a record that holds no port: the stopped web is told 0, as a seeded one carries none
+        let zero = send(&k, "kernel", json!({"type": "update_agent", "id": "web935c", "port": 0})).await;
+        assert!(zero.get("error").is_none(), "{zero}");
         let notes = boot_the_rest(&k, &[root], None, None).await;
         assert!(notes.is_empty(), "{notes:?}");
         let got = k.resolve_target("web935c").expect("web").record().meta["port"].as_u64().expect("a port");
