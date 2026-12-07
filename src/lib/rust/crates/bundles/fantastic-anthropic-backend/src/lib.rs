@@ -48,7 +48,7 @@ use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub mod server;
@@ -233,13 +233,31 @@ impl Images {
 /// never came is dropped once it is older than the request timeout.
 type Stash = HashMap<(String, String), (Instant, Images)>;
 
-fn stash() -> &'static Mutex<Stash> {
-    static STASH: OnceLock<Mutex<Stash>> = OnceLock::new();
-    STASH.get_or_init(Mutex::default)
+/// What this backend keeps for the agents of ONE kernel ([`Kernel::extension`]): two
+/// kernels in one process never see each other's images, counts or budgets.
+#[derive(Default)]
+pub(crate) struct Shared {
+    /// The images that arrived and wait for their `complete`.
+    stash: Mutex<Stash>,
+    /// Each agent's counts since this kernel booted, keyed by id: the provider adds to
+    /// it, the verbs read it (`usage_since_boot`).
+    usage: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
+    /// Each agent's counts from before this kernel, keyed by id: loaded once from its
+    /// sidecar, the base the since-boot counts add to.
+    base: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
+    /// The output budgets read for a chat that names none, by provider, endpoint, model
+    /// and thinking budget: the API is asked once per kernel.
+    budgets: Mutex<HashMap<String, i64>>,
+}
+
+/// This backend's state on `kernel`.
+pub(crate) fn shared(kernel: &Kernel) -> Arc<Shared> {
+    kernel.extension::<Shared>("anthropic.state")
 }
 
 /// Keep one image's bytes for the request `rid` of this provider.
 fn stash_image(
+    kernel: &Kernel,
     agent: &str,
     rid: &str,
     image_ref: &Value,
@@ -248,7 +266,8 @@ fn stash_image(
 ) {
     let max_age = Duration::from_secs_f64(fantastic_ai_core::constants::SEND_TIMEOUT_SECS);
     let now = Instant::now();
-    let mut held = stash().lock().expect("image stash poisoned");
+    let shared = shared(kernel);
+    let mut held = shared.stash.lock().expect("image stash poisoned");
     held.retain(|_, (at, _)| now.duration_since(*at) < max_age);
     let entry = held
         .entry((agent.to_string(), rid.to_string()))
@@ -261,8 +280,9 @@ fn stash_image(
 }
 
 /// The images kept for the request `rid`, taken out of the stash (none: empty).
-fn take_images(agent: &str, rid: &str) -> Images {
-    stash()
+fn take_images(kernel: &Kernel, agent: &str, rid: &str) -> Images {
+    shared(kernel)
+        .stash
         .lock()
         .expect("image stash poisoned")
         .remove(&(agent.to_string(), rid.to_string()))
@@ -855,23 +875,10 @@ impl Usage {
     }
 }
 
-/// Each agent's counts since this process booted, keyed by id: the provider adds to
-/// it, the verbs read it (`usage_since_boot`).
-fn usage_table() -> &'static Mutex<HashMap<String, Arc<Mutex<Usage>>>> {
-    static TABLE: OnceLock<Mutex<HashMap<String, Arc<Mutex<Usage>>>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Each agent's counts from before this process, keyed by id: loaded once from its
-/// sidecar, the base the since-boot counts add to.
-fn usage_base_table() -> &'static Mutex<HashMap<String, Arc<Mutex<Usage>>>> {
-    static TABLE: OnceLock<Mutex<HashMap<String, Arc<Mutex<Usage>>>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// The agent's running counts — created on first use.
-fn usage_of(agent_id: &AgentId) -> Arc<Mutex<Usage>> {
-    let mut table = usage_table().lock().expect("usage table poisoned");
+fn usage_of(kernel: &Kernel, agent_id: &AgentId) -> Arc<Mutex<Usage>> {
+    let shared = shared(kernel);
+    let mut table = shared.usage.lock().expect("usage table poisoned");
     Arc::clone(
         table
             .entry(agent_id.as_str().to_string())
@@ -881,7 +888,8 @@ fn usage_of(agent_id: &AgentId) -> Arc<Mutex<Usage>> {
 
 /// The agent's base counts, read from its sidecar the first time this process asks.
 fn base_of(agent_id: &AgentId, kernel: &Kernel) -> Arc<Mutex<Usage>> {
-    let mut table = usage_base_table().lock().expect("usage base poisoned");
+    let shared = shared(kernel);
+    let mut table = shared.base.lock().expect("usage base poisoned");
     if let Some(base) = table.get(agent_id.as_str()) {
         return Arc::clone(base);
     }
@@ -901,7 +909,8 @@ where
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    if usage_base_table()
+    if shared(kernel)
+        .base
         .lock()
         .expect("usage base poisoned")
         .contains_key(agent_id.as_str())
@@ -910,9 +919,11 @@ where
         return next(rec).await;
     }
     let id = agent_id.as_str().to_string();
+    let k = Arc::clone(kernel);
     fantastic_ai_core::remote_provider::kept_usage(agent_id, kernel, rec, move |rec, kept| async move {
         if let Some(kept) = kept {
-            usage_base_table()
+            shared(&k)
+                .base
                 .lock()
                 .expect("usage base poisoned")
                 .entry(id)
@@ -956,13 +967,16 @@ fn write_usage_file(path: &std::path::Path, total: &Usage) -> Result<(), String>
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Forget an agent's counts in this process: the since-boot ones and the base.
-fn forget_counts(agent_id: &str) {
-    usage_table()
+/// Forget an agent's counts on this kernel: the since-boot ones and the base.
+fn forget_counts(kernel: &Kernel, agent_id: &str) {
+    let shared = shared(kernel);
+    shared
+        .usage
         .lock()
         .expect("usage table poisoned")
         .remove(agent_id);
-    usage_base_table()
+    shared
+        .base
         .lock()
         .expect("usage base poisoned")
         .remove(agent_id);
@@ -1603,7 +1617,7 @@ fn build_provider_with(
                 .get("thinking_display")
                 .and_then(Value::as_str)
                 .map(String::from),
-            usage: usage_of(agent_id),
+            usage: usage_of(kernel, agent_id),
             base: base_of(agent_id, kernel),
             usage_file: usage_file_of(agent_id, kernel),
             kernel: Arc::clone(kernel),
@@ -1635,7 +1649,7 @@ fn priced(counts: &Usage, meta: &Map<String, Value>) -> Value {
 fn total_counts(agent_id: &AgentId, kernel: &Kernel) -> Usage {
     let base_arc = base_of(agent_id, kernel);
     let base = base_arc.lock().expect("usage base poisoned");
-    let boot_arc = usage_of(agent_id);
+    let boot_arc = usage_of(kernel, agent_id);
     let boot = boot_arc.lock().expect("usage poisoned");
     base.plus(&boot)
 }
@@ -1649,7 +1663,7 @@ fn usage_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
 /// The counts this kernel process has seen since it booted (`usage_since_boot`).
 fn usage_since_boot_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let meta = helpers::agent_meta(agent_id, kernel);
-    let boot_arc = usage_of(agent_id);
+    let boot_arc = usage_of(kernel, agent_id);
     let boot = boot_arc.lock().expect("usage poisoned");
     priced(&boot, &meta)
 }
@@ -1667,7 +1681,7 @@ fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
         );
     }
     if reset {
-        *usage_of(agent_id).lock().expect("usage poisoned") = Usage::default();
+        *usage_of(kernel, agent_id).lock().expect("usage poisoned") = Usage::default();
     }
     out
 }
@@ -1677,7 +1691,7 @@ fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
 fn usage_reset_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let out = usage_now(agent_id, kernel);
     let base_arc = base_of(agent_id, kernel);
-    let boot_arc = usage_of(agent_id);
+    let boot_arc = usage_of(kernel, agent_id);
     let mut base = base_arc.lock().expect("usage base poisoned");
     let mut boot = boot_arc.lock().expect("usage poisoned");
     *base = Usage::default();
@@ -2065,14 +2079,14 @@ impl Handler for AnthropicBundle {
             return Ok((Some(r), None));
         };
         let n = bytes.len();
-        stash_image(agent_id.as_str(), &a.rid, &json!(image.image_ref), &image.media_type, bytes);
+        stash_image(kernel, agent_id.as_str(), &a.rid, &json!(image.image_ref), &image.media_type, bytes);
         Ok((Some(json!({"rid": a.rid, "image": image.image_ref, "bytes": n})), None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
         let file = usage_file_of(agent_id, kernel);
-        forget_counts(agent_id.as_str());
+        forget_counts(kernel, agent_id.as_str());
         if let Some(file) = file {
             let _ = std::fs::remove_file(file);
         }
@@ -2119,7 +2133,7 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             let zero = Usage::default().to_json();
             fantastic_ai_core::remote_provider::keep_usage(agent_id, kernel, &zero, (out, settle), move |(out, settle), r| async move {
                 if let Err(e) = r {
-                    usage_of(&id).lock().expect("usage poisoned").log_error = Some(e);
+                    usage_of(&k, &id).lock().expect("usage poisoned").log_error = Some(e);
                 }
                 settle.reply(out);
             })
@@ -2128,7 +2142,7 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
         Call::Complete(a) => {
             // A `complete` takes its request's images out of the stash here, before any
             // path that can refuse or fail it, so none keeps them.
-            let images = take_images(agent_id.as_str(), &a.rid);
+            let images = take_images(kernel, agent_id.as_str(), &a.rid);
             // The API is read for what the record leaves to it before a pass runs (with
             // the key read for it, a step); an API that does not answer refuses the verb,
             // naming the field. The model of the pass, as `complete` resolves it: the

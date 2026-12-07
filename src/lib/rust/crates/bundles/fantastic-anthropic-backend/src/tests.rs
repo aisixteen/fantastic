@@ -1549,8 +1549,8 @@ async fn a_one_hour_cache_write_is_counted_apart_from_the_five_minute_one() {
 }
 
 /// Adds counts to `model`'s share of the agent's since-boot usage, and to the total.
-fn spend(id: &AgentId, model: &str, f: impl Fn(&mut Usage)) {
-    usage_of(id).lock().unwrap().bump(model, None, f);
+fn spend(kernel: &Kernel, id: &AgentId, model: &str, f: impl Fn(&mut Usage)) {
+    usage_of(kernel, id).lock().unwrap().bump(model, None, f);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1564,7 +1564,7 @@ async fn a_record_without_cache_prices_uses_the_model_defaults() {
         "f314a",
     )
     .await;
-    spend(&AgentId::from("f314a"), "claude-sonnet-5-5", |u| {
+    spend(&kernel, &AgentId::from("f314a"), "claude-sonnet-5-5", |u| {
         u.cache_read = 1_000_000
     });
     let got = call(&kernel, "f314a", json!({"type": "usage"})).await;
@@ -1577,7 +1577,7 @@ async fn a_record_without_cache_prices_uses_the_model_defaults() {
     let mut explicit = base;
     explicit["prices"]["claude-sonnet-5-5"]["cache_read"] = json!(0.30);
     let kernel = mk_with_id(&tmp2, "http://unused.test/v1/messages", explicit, "f314b").await;
-    spend(&AgentId::from("f314b"), "claude-sonnet-5-5", |u| {
+    spend(&kernel, &AgentId::from("f314b"), "claude-sonnet-5-5", |u| {
         u.cache_read = 1_000_000
     });
     let got = call(&kernel, "f314b", json!({"type": "usage"})).await;
@@ -1596,7 +1596,7 @@ async fn the_usage_verb_returns_the_counts_and_reset_zeroes_them() {
         json!({"prices": {MODEL: {"input": 3.0, "output": 15.0}}}),
     )
     .await;
-    spend(&AgentId::from("a1"), MODEL, |u| {
+    spend(&kernel, &AgentId::from("a1"), MODEL, |u| {
         (u.requests, u.input, u.cache_write, u.cache_read) = (1, 100, 400, 1000);
     });
     let got = call(&kernel, "a1", json!({"type": "usage"})).await;
@@ -1637,7 +1637,7 @@ async fn deleting_an_agent_drops_its_counts() {
     let endpoint = "http://unused.test/v1/messages";
     let kernel = mk_with_id(&tmp, endpoint, json!({}), "gone1").await;
     {
-        let counts = usage_of(&AgentId::from("gone1"));
+        let counts = usage_of(&kernel, &AgentId::from("gone1"));
         let mut u = counts.lock().unwrap();
         (u.requests, u.input, u.cache_write, u.cache_read) = (1, 100, 400, 1000);
     }
@@ -1648,7 +1648,7 @@ async fn deleting_an_agent_drops_its_counts() {
     )
     .await;
     assert_eq!(r["deleted"], json!(true), "{r}");
-    assert!(!usage_table().lock().unwrap().contains_key("gone1"));
+    assert!(!shared(&kernel).usage.lock().unwrap().contains_key("gone1"));
     let kernel = mk_with_id(&tmp, endpoint, json!({}), "gone1").await;
     let zero = call(&kernel, "gone1", json!({"type": "usage"})).await;
     assert_eq!(zero["requests"], json!(0), "{zero}");
@@ -2038,10 +2038,9 @@ async fn create_disk_agent(kernel: &Arc<Kernel>, id: &str, endpoint: &str, extra
     kernel.flush_records().await;
 }
 
-/// A restart, in-process: the counts this process held for `id` are gone, and a
-/// fresh boot of the same dir reads what the disk kept.
-async fn restart(tmp: &TempDir, id: &str) -> Arc<Kernel> {
-    forget_counts(id);
+/// A restart, in-process: a fresh kernel boots the same dir, holding none of the counts
+/// the old one did, and reads what the disk kept.
+async fn restart(tmp: &TempDir) -> Arc<Kernel> {
     boot_disk(tmp).await
 }
 
@@ -2096,7 +2095,7 @@ async fn usage_survives_a_restart() {
         agent_dir.join("usage.json").is_file(),
         "no sidecar in {agent_dir:?}"
     );
-    let kernel = restart(&tmp, "u_restart").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "u_restart", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["output_tokens"], json!(35), "{got}");
@@ -2114,20 +2113,20 @@ async fn usage_survives_a_restart_through_the_params_store() {
         "this agent has no usage file"
     );
     // a restart: the counts this process held are gone, the store kept its row
-    forget_counts("u_store");
+    forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["output_tokens"], json!(35), "{got}");
     assert_eq!(got["cache_read_tokens"], json!(1000), "{got}");
     // a new pass adds to what the store held
     pass(&kernel, "u_store").await;
-    forget_counts("u_store");
+    forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(2), "{got}");
     // reset zeroes it in the store too
     let pre = call(&kernel, "u_store", json!({"type": "usage_reset"})).await;
     assert_eq!(pre["requests"], json!(2), "{pre}");
-    forget_counts("u_store");
+    forget_counts(&kernel, "u_store");
     let after = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(after["requests"], json!(0), "{after}");
 }
@@ -2139,7 +2138,7 @@ async fn usage_since_boot_starts_at_zero() {
     let kernel = boot_disk(&tmp).await;
     create_disk_agent(&kernel, "u_since", &ep, json!({})).await;
     pass(&kernel, "u_since").await;
-    let kernel = restart(&tmp, "u_since").await;
+    let kernel = restart(&tmp).await;
     let r = call(&kernel, "u_since", json!({"type": "reflect"})).await;
     assert_eq!(r["usage"]["requests"], json!(1), "{r}");
     assert_eq!(r["usage_since_boot"]["requests"], json!(0), "{r}");
@@ -2161,7 +2160,7 @@ async fn usage_reset_clears_it() {
     let now = call(&kernel, "u_reset", json!({"type": "usage"})).await;
     assert_eq!(now["requests"], json!(0), "{now}");
     assert_eq!(now["cost_usd"].as_f64(), Some(0.0), "{now}");
-    let kernel = restart(&tmp, "u_reset").await;
+    let kernel = restart(&tmp).await;
     let after = call(&kernel, "u_reset", json!({"type": "usage"})).await;
     assert_eq!(after["requests"], json!(0), "{after}");
 }
@@ -2176,7 +2175,7 @@ async fn cost_usd_accumulates_across_a_restart() {
     let one = call(&kernel, "u_cost", json!({"type": "usage"})).await["cost_usd"]
         .as_f64()
         .expect("cost_usd");
-    let kernel = restart(&tmp, "u_cost").await;
+    let kernel = restart(&tmp).await;
     pass(&kernel, "u_cost").await;
     let two = call(&kernel, "u_cost", json!({"type": "usage"})).await["cost_usd"]
         .as_f64()
@@ -2194,7 +2193,7 @@ async fn a_corrupt_usage_file_starts_clean() {
     create_disk_agent(&kernel, "u_corrupt", &ep, json!({})).await;
     let file = tmp.path().join(".fantastic/agents/u_corrupt/usage.json");
     std::fs::write(&file, "{ not json \u{0}").unwrap();
-    let kernel = restart(&tmp, "u_corrupt").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "u_corrupt", json!({"type": "usage"})).await;
     assert!(got.get("reason").is_none(), "{got}");
     assert_eq!(got["requests"], json!(0), "{got}");
@@ -2310,7 +2309,7 @@ async fn by_model_survives_a_restart() {
     create_disk_agent(&kernel, "m_restart", &ep, json!({})).await;
     pass(&kernel, "m_restart").await;
     let before = call(&kernel, "m_restart", json!({"type": "usage"})).await;
-    let kernel = restart(&tmp, "m_restart").await;
+    let kernel = restart(&tmp).await;
     let after = call(&kernel, "m_restart", json!({"type": "usage"})).await;
     assert_eq!(after["by_model"], before["by_model"], "{after}");
     assert_eq!(
@@ -2323,7 +2322,7 @@ async fn by_model_survives_a_restart() {
     let mut old: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     old.as_object_mut().unwrap().remove("by_model");
     std::fs::write(&file, old.to_string()).unwrap();
-    let kernel = restart(&tmp, "m_restart").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "m_restart", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["by_model"], json!({}), "{got}");
@@ -2337,7 +2336,7 @@ async fn usage_reset_true_zeroes_the_boot_counts_per_model() {
     create_disk_agent(&kernel, "m_reset", &ep, json!({})).await;
     pass(&kernel, "m_reset").await;
     // a restart: that pass becomes the base; the next one is this boot's own
-    let kernel = restart(&tmp, "m_reset").await;
+    let kernel = restart(&tmp).await;
     pass(&kernel, "m_reset").await;
     let got = call(&kernel, "m_reset", json!({"type": "usage", "reset": true})).await;
     assert_eq!(
@@ -2376,7 +2375,7 @@ async fn usage_reset_verb_zeroes_by_model_and_the_file() {
     );
     let after = call(&kernel, "m_zero", json!({"type": "usage"})).await;
     assert_eq!(after["by_model"], json!({}), "{after}");
-    let kernel = restart(&tmp, "m_zero").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "m_zero", json!({"type": "usage"})).await;
     assert_eq!(got["by_model"], json!({}), "{got}");
 }
@@ -2616,7 +2615,7 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
         json!(1),
         "{written}"
     );
-    let kernel = restart(&tmp, "g_prov").await;
+    let kernel = restart(&tmp).await;
     let back = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(back["by_agent"], got["by_agent"], "{back}");
     assert_eq!(back["usage_since_boot"]["by_agent"], json!({}), "{back}");
@@ -2624,7 +2623,7 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
     let mut old = written.clone();
     old.as_object_mut().unwrap().remove("by_agent");
     std::fs::write(&file, old.to_string()).unwrap();
-    let kernel = restart(&tmp, "g_prov").await;
+    let kernel = restart(&tmp).await;
     let old_got = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(old_got["by_agent"], json!({}), "{old_got}");
     assert_eq!(old_got["requests"], json!(3), "{old_got}");
@@ -2634,7 +2633,7 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
     assert_eq!(pre["by_agent"]["g_other"]["requests"], json!(1), "{pre}");
     let zero = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(zero["by_agent"], json!({}), "{zero}");
-    let kernel = restart(&tmp, "g_prov").await;
+    let kernel = restart(&tmp).await;
     let zero = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(zero["by_agent"], json!({}), "{zero}");
     // usage reset:true zeroes the since-boot by_agent, as it does the counts
@@ -2889,8 +2888,9 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     );
 }
 
-fn stashed(agent: &str, rid: &str) -> bool {
-    stash()
+fn stashed(kernel: &Kernel, agent: &str, rid: &str) -> bool {
+    shared(kernel)
+        .stash
         .lock()
         .unwrap()
         .contains_key(&(agent.to_string(), rid.to_string()))
@@ -2904,7 +2904,7 @@ async fn send_image(kernel: &Arc<Kernel>, agent: &str, rid: &str) {
     .with_binary_key("data", vec![1, 2, 3]);
     let r = fantastic_kernel::test_support::send_settled(kernel, vec![item]).await.remove(0).result;
     assert_eq!(r["bytes"], json!(3), "{r}");
-    assert!(stashed(agent, rid));
+    assert!(stashed(kernel, agent, rid));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2921,7 +2921,7 @@ async fn a_complete_refused_before_the_build_releases_its_images() {
     )
     .await;
     assert!(r.get("error").is_some(), "{r}");
-    assert!(!stashed("img3", "c~3"));
+    assert!(!stashed(&kernel, "img3", "c~3"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2956,7 +2956,7 @@ async fn a_complete_that_errors_releases_its_images() {
     )
     .await;
     assert!(r.get("error").is_some(), "{r}");
-    assert!(!stashed("img4", "c~4"));
+    assert!(!stashed(&kernel, "img4", "c~4"));
 }
 
 #[test]
@@ -2966,14 +2966,16 @@ fn an_entry_whose_complete_never_comes_is_dropped_after_the_request_timeout() {
             fantastic_ai_core::constants::SEND_TIMEOUT_SECS + 1.0,
         ))
         .expect("an instant that far back");
-    stash()
+    let kernel = Kernel::new();
+    shared(&kernel)
+        .stash
         .lock()
         .unwrap()
         .insert(("img5".into(), "c~old".into()), (old, Images::default()));
-    stash_image("img5", "c~new", &json!(1), "image/png", vec![1].into());
-    assert!(!stashed("img5", "c~old"));
-    assert!(stashed("img5", "c~new"));
-    take_images("img5", "c~new");
+    stash_image(&kernel, "img5", "c~new", &json!(1), "image/png", vec![1].into());
+    assert!(!stashed(&kernel, "img5", "c~old"));
+    assert!(stashed(&kernel, "img5", "c~new"));
+    take_images(&kernel, "img5", "c~new");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

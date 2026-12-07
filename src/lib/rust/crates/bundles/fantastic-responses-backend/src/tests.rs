@@ -93,6 +93,7 @@ fn text(chunks: &[&str], status: &str, reason: Option<&str>) -> String {
 
 fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> ResponsesProvider {
     ResponsesProvider {
+        kernel: Arc::new(Kernel::new()),
         self_id: AgentId::from(format!("resp_{}", endpoint.len()).as_str()),
         endpoint,
         model: "qwen-test".to_string(),
