@@ -670,24 +670,30 @@ async fn parent_line_gives_send_on_the_parent_and_no_create() {
 #[tokio::test]
 async fn a_create_line_selects_by_who_and_what() {
     let k = mk_v9();
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w3", "worker").await;
+    // a line outside the holder's own tree (in it, position creates anything): t1_tasks,
+    // t1_lead's sibling, on t1_lead
+    grant(&k, "t1_tasks", "t1_lead", json!({"create": {"who": ["t1_w*"], "what": {"worker": {}}}}));
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w3", "worker").await;
     assert_eq!(r["id"], "t1_w3", "{r}");
     // an id outside `who`
-    let r = create_as(&k, "t1_lead", "t1_lead", "x_w3", "worker").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "x_w3", "worker").await;
     assert!(names(&r, "id"), "{r}");
     // a bundle outside `what`
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w4", "exec_bridge").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w4", "exec_bridge").await;
     assert!(names(&r, "handler_module"), "{r}");
     assert!(!k.exists("x_w3") && !k.exists("t1_w4"));
     // allowed once the line's `what` names it
     grant(
         &k,
-        "t1_lead",
+        "t1_tasks",
         "t1_lead",
         json!({"create": {"who": ["t1_w*"], "what": {"worker": {}, "exec_bridge": {}}}}),
     );
-    let r = create_as(&k, "t1_lead", "t1_lead", "t1_w4", "exec_bridge").await;
+    let r = create_as(&k, "t1_tasks", "t1_lead", "t1_w4", "exec_bridge").await;
     assert_eq!(r["id"], "t1_w4", "{r}");
+    // under itself the lead needs no line at all
+    let r = create_as(&k, "t1_lead", "t1_lead", "x_w3", "exec_bridge").await;
+    assert_eq!(r["id"], "x_w3", "{r}");
 }
 
 #[tokio::test]
@@ -890,9 +896,8 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
 /// runs with the agent ITSELF as its origin — inside `create_agent`, whoever the
 /// creator, and after a restart ([`Kernel::announce`], as `kernel_start` and the
 /// shell boot) — so a hook has the same authority whenever it runs: the agent's own
-/// lines. A loader with no create line on itself builds nothing, even when the
-/// operator made it; one whose record holds the line builds its roster at create
-/// and again after load.
+/// lines and its position. A loader builds its roster under itself with no line,
+/// whoever made it, at create and again after load.
 #[tokio::test]
 async fn every_boot_runs_as_the_agent_itself() {
     let k = mk_v9();
@@ -934,19 +939,17 @@ async fn every_boot_runs_as_the_agent_itself() {
     for id in ["sl_1", "sl_2", "sl_3"] {
         assert!(BOOTS.lock().unwrap().contains(&(id.to_string(), Some(id.to_string()))), "{id}");
     }
-    assert!(!k.exists("sl_1_hydrated"));
-    assert!(!k.exists("sl_2_hydrated"));
-    assert!(k.exists("sl_3_hydrated"));
-    // after load: the same pass
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "sl_3_hydrated"})).await;
-    assert_eq!(r["deleted"], true, "{r}");
     for id in ["sl_1", "sl_2", "sl_3"] {
+        assert!(k.exists(&format!("{id}_hydrated")), "{id}");
+    }
+    // after load: the same pass
+    for id in ["sl_1", "sl_2", "sl_3"] {
+        let r = op(&k, "kernel", json!({"type": "delete_agent", "id": format!("{id}_hydrated")})).await;
+        assert_eq!(r["deleted"], true, "{r}");
         let a = k.resolve_target(id).expect(id);
         k.announce(&a, json!({"type": "boot"})).await.expect("boot declared");
+        assert!(k.exists(&format!("{id}_hydrated")), "{id}");
     }
-    assert!(!k.exists("sl_1_hydrated"));
-    assert!(!k.exists("sl_2_hydrated"));
-    assert!(k.exists("sl_3_hydrated"));
 }
 
 #[tokio::test]
@@ -961,13 +964,15 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
     let inner = |parent: &str, id: &str| {
         json!({"type": "create_agent", "parent_id": parent, "handler_module": "worker", "id": id})
     };
-    // canvas_root may create a worker there, yet the boot's create is bm_1's own
+    // the boot creates beside itself, under canvas_root (outside its own tree, where
+    // position gives nothing): canvas_root may create a worker there, yet the boot's
+    // create is bm_1's own
     let r = as_agent(
         &k,
         "canvas_root",
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_1", "boot_create": inner("bm_1", "bm_1_kid")}),
+               "id": "bm_1", "boot_create": inner("canvas_root", "bm_1_kid")}),
     )
     .await
     .result;
@@ -978,7 +983,7 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
         &k,
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_2", "boot_create": inner("bm_2", "bm_2_kid")}),
+               "id": "bm_2", "boot_create": inner("canvas_root", "bm_2_kid")}),
     )
     .await;
     assert_eq!(r["id"], "bm_2", "{r}");
@@ -988,8 +993,8 @@ async fn a_create_inside_a_boot_hook_is_checked_as_the_agent_itself() {
         &k,
         "kernel",
         json!({"type": "create_agent", "parent_id": "canvas_root", "handler_module": "boot_maker",
-               "id": "bm_3", "boot_create": inner("bm_3", "bm_3_kid"),
-               "can": {"bm_3": {"create": {"who": ["*"], "what": {"worker": {}}}}}}),
+               "id": "bm_3", "boot_create": inner("canvas_root", "bm_3_kid"),
+               "can": {"canvas_root": {"create": {"who": ["*"], "what": {"worker": {}}}}}}),
     )
     .await;
     assert_eq!(r["id"], "bm_3", "{r}");
