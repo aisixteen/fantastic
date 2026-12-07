@@ -99,30 +99,6 @@ pub(crate) fn private_dirs(home: &Path, dir: &Path) -> Result<(), Value> {
     Ok(())
 }
 
-/// [`private_dirs`] for another crate: `dir` and every missing level up from
-/// `home` created `0700` (on Windows, a DACL that protects only the user), and
-/// any level others can read refused. `Err` is the refusal's text, with its hint
-/// (the `chmod` or `icacls` that fixes it) when it has one.
-pub fn ensure_private_dir(home: &Path, dir: &Path) -> Result<(), String> {
-    private_dirs(home, dir).map_err(|r| {
-        let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
-        match (s("error"), s("hint")) {
-            (Some(e), Some(h)) if !h.is_empty() => format!("{e} — {h}"),
-            (Some(e), _) => e,
-            (None, _) => r.to_string(),
-        }
-    })
-}
-
-/// The user's own home dir: `$HOME` (`%USERPROFILE%` on Windows). `Err` names
-/// the variable when it is not set.
-pub fn user_home_from_env() -> Result<PathBuf, String> {
-    std::env::var_os(sys::USER_HOME)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("{} is not set", sys::USER_HOME))
-}
-
 /// Where the saved set-ups live, resolved ONCE by the binary: `FANTASTIC_HOME`, else
 /// `$HOME/.fantastic` (`%USERPROFILE%\.fantastic` on Windows). `Err` names what is
 /// missing — never guessed.

@@ -150,12 +150,6 @@ pub fn malformed_faults(text: &str) -> Vec<String> {
     read(text).into_iter().filter(|(_, done)| *done).filter_map(|(c, _)| c.err().map(|m| m.0)).collect()
 }
 
-/// How many calls [`malformed_faults`] names.
-#[must_use]
-pub fn malformed_count(text: &str) -> usize {
-    malformed_faults(text).len()
-}
-
 /// `{name, arguments}` (the flat [`Call`]) as our form's text: what a signature
 /// compares, and what anything that shows a call prints.
 #[must_use]

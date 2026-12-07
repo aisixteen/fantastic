@@ -2150,23 +2150,6 @@ async fn usage_since_boot_starts_at_zero() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn usage_reset_clears_it() {
-    let tmp = TempDir::new().unwrap();
-    let (_srv, ep) = api(200, pass_events(35)).await;
-    let kernel = boot_disk(&tmp).await;
-    create_disk_agent(&kernel, "u_reset", &ep, priced()).await;
-    pass(&kernel, "u_reset").await;
-    let pre = call(&kernel, "u_reset", json!({"type": "usage_reset"})).await;
-    assert_eq!(pre["requests"], json!(1), "{pre}");
-    let now = call(&kernel, "u_reset", json!({"type": "usage"})).await;
-    assert_eq!(now["requests"], json!(0), "{now}");
-    assert_eq!(now["cost_usd"].as_f64(), Some(0.0), "{now}");
-    let kernel = restart(&tmp, "u_reset").await;
-    let after = call(&kernel, "u_reset", json!({"type": "usage"})).await;
-    assert_eq!(after["requests"], json!(0), "{after}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cost_usd_accumulates_across_a_restart() {
     let tmp = TempDir::new().unwrap();
     let (_srv, ep) = api(200, pass_events(35)).await;

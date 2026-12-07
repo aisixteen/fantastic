@@ -354,20 +354,6 @@ pub fn drop_state(agent_id: &AgentId) {
     }
 }
 
-/// Close out a pass the kernel is cancelling: if `task_id` names the request of
-/// the pass in flight, clear the in-flight entry and hand back the
-/// client id so the backend can emit its final `done` (the `on_cancel` half of
-/// the task table's two-phase kill). `None` if the cancelled task isn't this
-/// agent's generation (a `history` / `reflect` dispatch on the same agent).
-pub fn take_current_for_cancel(agent_id: &AgentId, task_id: &str) -> Option<CurrentEntry> {
-    let state = BACKENDS.lock().get(agent_id).map(Arc::clone)?;
-    let mut cur = state.current_meta.lock().expect("current poisoned");
-    if cur.as_ref()?.task_id.as_deref() != Some(task_id) {
-        return None;
-    }
-    cur.take()
-}
-
 /// Take the in-flight entry of the pass whatever its request: a pass a cancel or a
 /// stop closes.
 pub(crate) fn take_current(agent_id: &AgentId) -> Option<CurrentEntry> {

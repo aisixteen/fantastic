@@ -1,9 +1,6 @@
-import { inRoot, norm } from "./paths.ts";
 
 // THE TREE'S DRAG (#134, #135): what a dragged row carries, how rows are marked
-// together, where the canvas puts what it is given, and what a target is. Pure: no
-// DOM, no kernel. The tree's rows, the canvas's drop and the view's `open` verb all
-// read it from here, so a drop and an AI's `open` resolve the same way.
+// together, and where the canvas puts what it is given. Pure: no DOM, no kernel.
 
 /** The MIME type a tree drag carries: JSON `{items: DragItem[]}`. */
 export const DRAG_MIME = "application/x-fantastic-tree";
@@ -71,59 +68,6 @@ export function layoutAround(at: { x: number; y: number }, n: number, slot: { wi
     y: y0 + Math.floor(i / cols) * (slot.height + gap),
   }));
 }
-
-// ─── WHAT A DROP OR AN `open` MEANS ─────────────────────────────────────────
-
-/** What is asked for: a drag item, or a path whose kind (file or folder) is looked up on disk. */
-export type Target = DragItem | { kind: "any"; path: string };
-
-/** What the target opens: an agent (its cell), a file (a preview pinned to it), a folder (a tree rooted at it). */
-export type Opened = { kind: "agent"; agent: string } | { kind: "file"; path: string } | { kind: "dir"; path: string };
-
-/** A target that cannot be opened, said loudly: what, and the argument it came in. */
-export interface Refusal {
-  error: string;
-  reason: "bad_arg" | "not_allowed" | "not_found";
-  arg: string;
-  hint?: string;
-}
-
-/** What the canvas can look at: the project on disk, the agent folders, the host's agents. */
-export interface Look {
-  /** what is at a project path: a file, a folder, or nothing. Throws when the bridge refuses. */
-  kindOf(path: string): Promise<"file" | "dir" | undefined>;
-  /** the agent whose folder is `path`, if any */
-  agentAt(path: string): string | undefined;
-  /** host agent `id` exists */
-  hasAgent(id: string): Promise<boolean>;
-}
-
-const refusal = (error: string, reason: Refusal["reason"], arg: string, hint?: string): Refusal => ({ error, reason, arg, ...(hint !== undefined ? { hint } : {}) });
-
-/**
- * Resolve a target to what it opens. An agent id is an agent; a path is an agent
- * when it is an agent's folder, else a file or a folder by what is on disk. A path
- * that is not there, is outside the project, or is the wrong kind is refused.
- */
-export async function resolveTarget(t: Target, look: Look): Promise<Opened | Refusal> {
-  if (t.kind === "agent") {
-    return (await look.hasAgent(t.id)) ? { kind: "agent", agent: t.id } : refusal(`no host agent '${t.id}'`, "not_found", "agent", "the agents are the host's: drag one from the tree");
-  }
-  if (!inRoot(t.path)) return refusal(`'${t.path}' is outside the project`, "not_allowed", "path", "paths are relative to the project folder, with no leading / and no ..");
-  const p = norm(t.path);
-  const agent = t.kind === "file" ? undefined : look.agentAt(p);
-  if (agent !== undefined) {
-    return (await look.hasAgent(agent)) ? { kind: "agent", agent } : refusal(`'${p}' is the folder of agent '${agent}', which is not a host agent`, "not_found", "path");
-  }
-  const kind = p === "" ? "dir" : await look.kindOf(p);
-  if (kind === undefined) return refusal(`'${p}' is not in the project`, "not_found", "path");
-  if (t.kind === "file" && kind !== "file") return refusal(`'${p}' is a folder, not a file`, "bad_arg", "path", "drag a folder to open it as a tree");
-  if (t.kind === "dir" && kind !== "dir") return refusal(`'${p}' is a file, not a folder`, "bad_arg", "path", "drag a file to open it as a preview");
-  return kind === "file" ? { kind: "file", path: p } : { kind: "dir", path: p };
-}
-
-/** Whether a resolution is a refusal. */
-export const isRefusalOf = (r: Opened | Refusal): r is Refusal => "error" in r;
 
 // ─── WHERE A DROP IS, IN THE CANVAS'S WORLD ─────────────────────────────────
 

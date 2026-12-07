@@ -671,14 +671,6 @@ impl Rig {
         self.op_ok("kernel", Value::Object(p)).await
     }
 
-    /// Move or resize child `id` of its canvas: operator `update_agent {id, meta}`.
-    ///
-    /// # Errors
-    /// The update was refused.
-    pub async fn move_cell(&self, id: &str, x: i64, y: i64, w: i64, h: i64) -> crate::Result<Value> {
-        self.op_ok("kernel", json!({"type": "update_agent", "id": id, "meta": {"x": x, "y": y, "w": w, "h": h}})).await
-    }
-
     /// Remove child `id` (its frame goes with it): operator `delete_agent {id}`.
     ///
     /// # Errors
@@ -1302,12 +1294,6 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
     say(pg, text, 0).await?;
     let done = wait_quiet(pg, total, quiet, 0).await?;
     Ok((done, answer(pg, 0).await?))
-}
-
-/// The per-OS shell line value (a `{posix, nt}` map) as this OS's text.
-#[must_use]
-pub fn line_for_os(v: &Value) -> String {
-    oslayer::for_os(v).as_str().unwrap_or("").to_string()
 }
 
 #[cfg(test)]

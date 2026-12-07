@@ -30,26 +30,6 @@ pub fn fill_black(buf: &mut Buffer, area: Rect) {
     }
 }
 
-/// Write `s` centred on row `y` of `area`, straight into the buffer (over the
-/// sky). `y` is relative to `area`.
-pub fn text_center(buf: &mut Buffer, area: Rect, y: i32, s: &str, style: Style) {
-    if y < 0 || y >= area.height as i32 {
-        return;
-    }
-    let len = s.chars().count() as i32;
-    let x0 = area.x as i32 + (area.width as i32 - len) / 2;
-    for (i, ch) in s.chars().enumerate() {
-        let x = x0 + i as i32;
-        if x < area.x as i32 || x >= (area.x + area.width) as i32 {
-            continue;
-        }
-        if let Some(cell) = buf.cell_mut((x as u16, area.y + y as u16)) {
-            cell.set_char(ch);
-            cell.set_style(style);
-        }
-    }
-}
-
 /// Write one cell at ABSOLUTE `(x, y)`, clipped to `clip`; out of bounds is a
 /// no-op rather than a panic — every caller is doing arithmetic on i32.
 pub fn cell_at(buf: &mut Buffer, clip: Rect, x: i32, y: i32, ch: char, style: Style) {

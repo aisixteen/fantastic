@@ -24,7 +24,7 @@
 //! - USAGE: each stream's token counts accumulate into the agent's [`Usage`], side
 //!   calls included. The counts persist: every change rewrites the agent's own
 //!   `usage.json` with the running total, so a restart keeps them (#308). The
-//!   `usage` verb and `reflect` read them; `usage_reset` zeroes them.
+//!   `usage` verb and `reflect` read them.
 
 #![deny(missing_docs)]
 
@@ -1656,8 +1656,7 @@ fn usage_since_boot_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
 
 /// `usage` — args: reset? (bool). The agent's token usage since it was created, and
 /// `usage_since_boot` over this process. `reset: true` returns the counts, then
-/// zeroes the since-boot counts (the total is kept: see `usage_reset`). Python
-/// `_usage`.
+/// zeroes the since-boot counts (the total is kept).
 fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
     let mut out = usage_now(agent_id, kernel);
     if let Some(m) = out.as_object_mut() {
@@ -1668,24 +1667,6 @@ fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
     }
     if reset {
         *usage_of(agent_id).lock().expect("usage poisoned") = Usage::default();
-    }
-    out
-}
-
-/// `usage_reset` — returns the total counts as they stood, then zeroes them for
-/// good: this process's counts, the base, and the sidecar (rewritten as zeros).
-fn usage_reset_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
-    let out = usage_now(agent_id, kernel);
-    let base_arc = base_of(agent_id, kernel);
-    let boot_arc = usage_of(agent_id);
-    let mut base = base_arc.lock().expect("usage base poisoned");
-    let mut boot = boot_arc.lock().expect("usage poisoned");
-    *base = Usage::default();
-    *boot = Usage::default();
-    if let Some(path) = usage_file_of(agent_id, kernel) {
-        if let Err(e) = write_usage_file(&path, &Usage::default()) {
-            boot.log_error = Some(e);
-        }
     }
     out
 }
@@ -1956,13 +1937,8 @@ pub struct UsageVerb {
     pub reset: Option<bool>,
 }
 
-/// Returns the agent's token usage since it was created (as `usage` does), then zeroes it for good: the counts in the agent's usage.json are rewritten as zeros.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UsageResetVerb {}
-
 mod declared {
-    use super::{UsageResetVerb, UsageVerb};
+    use super::UsageVerb;
     use fantastic_ai_core::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
@@ -1972,7 +1948,6 @@ mod declared {
         "models" => Models,
         "set_default_model" => SetDefaultModel,
         "usage" => UsageVerb,
-        "usage_reset" => UsageResetVerb,
     }
 }
 
@@ -2114,17 +2089,6 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             .await;
         }
         Call::UsageVerb(a) => settle.reply(usage_reply(agent_id, a.reset == Some(true), kernel)),
-        Call::UsageResetVerb(_) => {
-            let out = usage_reset_reply(agent_id, kernel);
-            let zero = Usage::default().to_json();
-            fantastic_ai_core::remote_provider::keep_usage(agent_id, kernel, &zero, (out, settle), move |(out, settle), r| async move {
-                if let Err(e) = r {
-                    usage_of(&id).lock().expect("usage poisoned").log_error = Some(e);
-                }
-                settle.reply(out);
-            })
-            .await;
-        }
         Call::Complete(a) => {
             // A `complete` takes its request's images out of the stash here, before any
             // path that can refuse or fail it, so none keeps them.

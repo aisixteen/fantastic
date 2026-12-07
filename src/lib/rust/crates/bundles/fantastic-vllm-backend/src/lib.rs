@@ -108,7 +108,6 @@ pub const READ_TIMEOUT: f64 = 900.0;
 
 /// Seconds a conversation may sit idle before its slot frees itself.
 pub const KV_TTL: f64 = 1800.0;
-pub const KV_OVERFLOWS: [&str; 2] = ["evict", "reject"];
 
 /// The LIVE conversations on ONE vLLM endpoint, least-recently used first.
 ///

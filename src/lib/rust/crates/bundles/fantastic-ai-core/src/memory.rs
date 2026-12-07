@@ -364,16 +364,6 @@ impl HeadRead {
     }
 }
 
-/// Is the head cache warm for this agent?
-#[must_use]
-pub fn head_loaded(self_id: &AgentId, kernel: &Kernel) -> bool {
-    mem(kernel)
-        .heads
-        .lock()
-        .expect("heads poisoned")
-        .contains_key(&self_id.0)
-}
-
 /// THE STORE IS THE TRUTH; the head cache must never diverge from it. The cache
 /// holds this agent's own writes (write-through), but another writer may append
 /// under this key too — an admin planting a row, a store fed from outside. So each

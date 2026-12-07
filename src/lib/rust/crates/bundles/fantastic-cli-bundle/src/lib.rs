@@ -1,9 +1,7 @@
 //! `cli` singleton — terminal render sink.
 //!
-//! Mirrors python's `bundled_agents/cli` (canonical; on disagreement this file
-//! is wrong). Receives `token` / `done` / `say` / `error` / `status` /
-//! `context` and prints them to stdout, and renders the two-phase PTY intro
-//! (`intro_booting` / `booted`).
+//! Receives `token` / `done` / `say` / `error` / `status` / `context` and prints
+//! them to stdout.
 //!
 //! Rust had no such bundle: `fantastic-cli` is the HOST BINARY, not a render
 //! agent. That was a real gap rather than a naming difference — the AI backends
@@ -21,7 +19,6 @@
 
 use async_trait::async_trait;
 use fantastic_bundle::py_json_dumps;
-use fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -139,16 +136,6 @@ pub struct Context {
     pub detail: Option<Map<String, Value>>,
 }
 
-/// First PTY push, BEFORE boot: identity and the pull/push control-plane map — port-independent, so it prints instantly.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct IntroBooting {}
-
-/// Final PTY push — the kernel's "all booted" signal, sent AFTER the boot loop.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Booted {}
-
 /// The fields a cli agent's record carries: none of its own.
 #[derive(Debug, JsonSchema)]
 pub struct CliRecord {}
@@ -156,7 +143,7 @@ pub struct CliRecord {}
 fantastic_kernel::record!(CliRecord);
 
 mod declared {
-    use super::{Booted, Context, Done, ErrorLine, IntroBooting, Say, Status, Token};
+    use super::{Context, Done, ErrorLine, Say, Status, Token};
 
     fantastic_kernel::verbs! {
         "token" => Token,
@@ -165,13 +152,11 @@ mod declared {
         "error" => ErrorLine,
         "status" => Status,
         "context" => Context,
-        "intro_booting" => IntroBooting,
-        "booted" => Booted,
     }
 }
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The terminal renderer: it prints the events an agent streams to it (tokens, lines, phase markers, context notices) to stdout, and the two-phase intro of a PTY.";
+const MAN: &str = "The terminal renderer: it prints the events an agent streams to it (tokens, lines, phase markers, context notices) to stdout.";
 
 /// `  [source] ` when a source is named, else two spaces — python's `say`.
 fn say_prefix(src: Option<&str>) -> String {
@@ -280,41 +265,6 @@ fn render_context(args: &Context) -> String {
     }
 }
 
-// ─── two-phase PTY intro (first contact) ────────────────────────
-
-/// `rust · env=<…> · v<…>? · root=<…> · pid <…>` — the same deployment context
-/// the root reflect carries, rendered for the terminal.
-fn identity(kernel: &Kernel) -> String {
-    let env = std::env::var("FANTASTIC_ENV").unwrap_or_else(|_| "host".to_string());
-    let ver = std::env::var("FANTASTIC_VERSION")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let root = kernel.root().map_or_else(
-        || DEFAULT_ROOT_ID.to_string(),
-        |r| r.id.as_str().to_string(),
-    );
-    let mut parts = vec!["rust".to_string(), format!("env={env}")];
-    if let Some(ver) = ver {
-        parts.push(ver);
-    }
-    parts.push(format!("root={root}"));
-    parts.push(format!("pid {}", std::process::id()));
-    parts.join(" · ")
-}
-
-/// The lines the first PTY push prints: the identity, and where the map is (the
-/// verbs themselves are rendered by `reflect` and `docs`, never listed here).
-pub fn intro_booting_lines(kernel: &Kernel) -> Vec<String> {
-    vec![
-        format!("[fantastic] {} — booting…", identity(kernel)),
-        "  full map: reflect · verbs: docs of=<id>".to_string(),
-    ]
-}
-
-/// python's `_booted` line — the "all booted" close.
-pub const BOOTED_LINE: &str =
-    "[kernel] up — all booted. attach via the map above, or reflect";
-
 /// The cli render-sink bundle.
 pub struct CliBundle;
 
@@ -371,12 +321,6 @@ impl Handler for CliBundle {
             Call::Context(a) => {
                 write(&format!("{}\n", render_context(&a)));
             }
-            Call::IntroBooting(_) => {
-                for line in intro_booting_lines(kernel) {
-                    write(&format!("{line}\n"));
-                }
-            }
-            Call::Booted(_) => write(&format!("{BOOTED_LINE}\n")),
         }
         Ok(Some(Value::Null))
     }

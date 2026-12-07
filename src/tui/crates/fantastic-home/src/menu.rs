@@ -26,9 +26,6 @@ pub const RECENT_CAP: usize = 10;
 /// How many pages View lists (⌘1 … ⌘9).
 pub const PAGE_KEYS: usize = 9;
 
-/// The payload `type` of a spec on the wire.
-pub const MENU_SPEC: &str = "menu_spec";
-
 /// A spec on the wire: `{"type":"menu_spec","seq":…,"spec":…}`. `seq` is the
 /// home's state seq when it was made; a shell applies only a newer one.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

@@ -227,12 +227,6 @@ pub fn load_scenario(dir: &Path) -> crate::Result<Value> {
     read_yaml(&dir.join("scenario.yaml"))
 }
 
-/// Every file under `dir` (recursive), sorted.
-#[must_use]
-pub fn files_under(dir: &Path) -> Vec<PathBuf> {
-    crate::oslayer::walk(dir).into_iter().filter(|p| p.is_file()).collect()
-}
-
 #[cfg(test)]
 mod row_stats_tests {
     use super::*;

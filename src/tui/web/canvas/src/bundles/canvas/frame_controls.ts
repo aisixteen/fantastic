@@ -40,8 +40,6 @@ export function frameControls(send: Send) {
   };
 }
 
-export type FrameControls = ReturnType<typeof frameControls>;
-
 /** The box a drag puts the frame at: a MOVE shifts it; a RESIZE moves the corner
  *  dragged (`se`, `sw`, `ne`, `nw`) and keeps the opposite one. `dx`/`dy` are
  *  screen pixels, `z` the zoom. */

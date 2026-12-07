@@ -267,12 +267,6 @@ impl Rig {
 /// test, so a remap tells a placeholder from a real id by value alone.
 pub const PLACEHOLDER_BASE: i64 = 1_000_000_000;
 
-/// The text of a file under `dir`, `""` when there is none.
-#[must_use]
-pub fn read_or_empty(dir: &Path, rel: &str) -> String {
-    std::fs::read_to_string(dir.join(rel)).unwrap_or_default()
-}
-
 /// A map from `(key, value)` pairs.
 #[must_use]
 pub fn map(pairs: &[(&str, Value)]) -> Map<String, Value> {
