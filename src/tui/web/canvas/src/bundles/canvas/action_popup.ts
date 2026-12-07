@@ -50,12 +50,13 @@ export const CODING_AGENTS: ReadonlyArray<{ name: string; icon: Icon; section?: 
  *  is only on the login PATH is found. */
 export const PROGRAMS_ARGV: readonly string[] = ["sh", "-c", 'exec "$SHELL" -l -c "command -v fantastic claude codex aider opencode"'];
 
-/** The coding agents in the finder's output `lines` (`command -v`: one full path per
- *  found program), in [`CODING_AGENTS`] order; a line that is no path (an alias, a
+/** The coding agents in the finder's output `lines` (the exec agent's rows, `{line}`:
+ *  `command -v` prints one full path per found program), in [`CODING_AGENTS`] order; a line that is no path (an alias, a
  *  function, a shell's noise) is passed over. Pure. */
 export function codingOf(lines: unknown): Array<{ name: string; path: string }> {
   const found = new Map<string, string>();
-  for (const l of Array.isArray(lines) ? lines : []) {
+  for (const row of Array.isArray(lines) ? lines : []) {
+    const l = row !== null && typeof row === "object" ? (row as Record<string, unknown>)["line"] : undefined;
     if (typeof l !== "string") continue;
     const path = l.trim();
     if (!path.startsWith("/")) continue;

@@ -61,7 +61,8 @@ test("exactLine: the exec allow-list entry for exactly one argv (shlex-joined, r
 });
 
 test("codingOf: the coding agents in `command -v` output, in their order; no path, no tile", () => {
-  const out = ["/opt/homebrew/bin/codex", "alias aider='python -m aider'", "/Users/me/.local/bin/claude", "", "  /usr/bin/opencode  ", "/x/claude", "/u/.local/bin/fantastic", 7];
+  const out = ["/opt/homebrew/bin/codex", "alias aider='python -m aider'", "/Users/me/.local/bin/claude", "", "  /usr/bin/opencode  ", "/x/claude", "/u/.local/bin/fantastic"].map((line) => ({ line }));
+  out.push(7 as never, { line: 7 } as never);
   assert.deepEqual(codingOf(out), [
     { name: "fantastic", path: "/u/.local/bin/fantastic" },
     { name: "claude", path: "/Users/me/.local/bin/claude" },

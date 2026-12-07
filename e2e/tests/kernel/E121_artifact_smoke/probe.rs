@@ -72,7 +72,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("credential_store", &["forget", "get", "list", "reflect", "set", "web_call"],
      &["backend", "file", "keychain_namespace", "refs"]),
     ("exec_bridge", &["ack", "clear", "connector", "declare_verbs", "grep", "interrupt", "monitor", "monitors", "output", "paste_image", "reflect", "resize", "run", "shutdown", "start", "status", "stop", "tail", "unmonitor", "web_call", "write"],
-     &["allowed", "cwd", "env", "inherit_env", "shell"]),
+     &["allowed", "cwd", "env", "inherit_env", "last_cmd", "shell"]),
     ("file_bridge", &["append", "delete", "edit", "list", "mkdir", "open_view", "pump", "read", "read_stream", "reflect", "rename", "undo", "unwatch_path", "watch_path", "write", "write_stream"],
      &["allow", "bridge", "path", "readonly", "root"]),
     ("foundation_models_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
