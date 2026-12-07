@@ -39,16 +39,15 @@ pub(crate) enum ScriptEvent {
 }
 
 /// One agent's scripted generation: the passes it will serve IN ORDER, plus the
-/// log of what it was asked. Mirrors python's `_FakeProvider`
-/// (`ollama_backend/tests/test_send_to.py`).
+/// log of what it was asked.
 ///
 /// SHARED between every `send` on that agent — the bundle builds a fresh
 /// `MockProvider` per dispatch, so the script box must outlive the dispatch or a
 /// chain's second pass replays the FIRST pass. It did: the old mock cloned the
 /// script per send AND returned an empty pass once exhausted, so an over-eager
 /// chain — the exact failure the routing tests exist to catch — silently PASSED
-/// with no visible symptom. The request log is the fix: `passes()` is python's
-/// `_FakeProvider.calls`, and an unscripted pass is a recorded request with no
+/// with no visible symptom. The request log is the fix: `passes()` is the call log,
+/// and an unscripted pass is a recorded request with no
 /// tokens, not a no-op.
 pub(crate) struct MockScript {
     passes: std::sync::Mutex<std::collections::VecDeque<Vec<ScriptEvent>>>,
@@ -56,7 +55,7 @@ pub(crate) struct MockScript {
     /// handed. Pass 2's entry is how a test proves a reply actually came back.
     requests: std::sync::Mutex<Vec<Vec<Value>>>,
     delay: Duration,
-    /// Answers a request before the queue does when it returns `Some` — python's
+    /// Answers a request before the queue does when it returns `Some` — the
     /// mock `responder` (a fold's summary side call, answered in its own shape).
     responder: std::sync::Mutex<Option<Responder>>,
     /// Fired (one permit) each time a request is served, so [`until_passes`]
@@ -84,13 +83,13 @@ impl MockScript {
         gate
     }
 
-    /// How many provider passes have been served. python's `.calls`.
+    /// How many provider passes have been served.
     pub(crate) fn passes_served(&self) -> usize {
         self.requests.lock().unwrap().len()
     }
 
     /// The model-view messages handed to pass `n` (0-based), rendered as one
-    /// string — what python asserts against as `str(fp.requests[n])`.
+    /// string — what a test asserts against as `str(fp.requests[n])`.
     fn request(&self, n: usize) -> String {
         let reqs = self.requests.lock().unwrap();
         let msgs = reqs.get(n).unwrap_or_else(|| {
@@ -318,7 +317,7 @@ fn script_for(agent: &AgentId) -> Arc<MockScript> {
     }))
 }
 
-/// Wait for `n` provider passes. python's `_until_calls`: the chain is
+/// Wait for `n` provider passes. The chain is
 /// asynchronous, so a test waits on the served event; failing FAST is the point,
 /// since a stalled chain would otherwise wait out the 180s send ceiling.
 pub(crate) async fn until_passes(script: &Arc<MockScript>, n: usize) -> bool {
@@ -761,8 +760,7 @@ async fn add_peer(kernel: &Arc<Kernel>, tmp: &TempDir, primary: &AgentId) -> Age
 /// `context_window` is EXPLICIT, and that is not decoration: the default is 4096,
 /// the default system block now carries the `send` how-to as well as
 /// the context section (`res/default/howto_context.txt`), and a chain's second pass would die on
-/// `context_insufficient` — which looks exactly like a routing bug. python
-/// documents the same trap at `test_send_to.py:53-66`.
+/// `context_insufficient` — which looks exactly like a routing bug.
 async fn add_backend(kernel: &Arc<Kernel>, id: &str, file_id: &str) -> AgentId {
     add_backend_on(kernel, id, file_id, HANDLER_MODULE).await
 }
@@ -771,7 +769,7 @@ async fn add_backend(kernel: &Arc<Kernel>, id: &str, file_id: &str) -> AgentId {
 /// cannot cache, such as the caching mock.
 async fn add_backend_on(kernel: &Arc<Kernel>, id: &str, file_id: &str, module: &str) -> AgentId {
     // The conversation lives in the memory store the record names — wired both
-    // ways (python `_testkit.memory_meta`). Deny-all otherwise: the backend
+    // ways (`memory_meta`). Deny-all otherwise: the backend
     // streams its pass to `cli` and names its leg, each an explicit grant.
     let memory = fantastic_ram_store::test_support::memory_meta(
         kernel,
@@ -1094,7 +1092,7 @@ impl Provider for SummaryProvider {
     }
 }
 
-/// `status.current` has TWO python shapes, not one dict with a flag.
+/// `status.current` has TWO shapes, not one dict with a flag.
 /// With a client: `{phase, send_id, started_at, elapsed, is_mine}` (+ this
 /// caller's own text). Without: the in-flight ENTRY minus its text-bearing keys,
 /// so `client_id` and `queued_at` are there and the order is the entry's. And an
@@ -1271,11 +1269,11 @@ fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
     );
 }
 
-/// The ceiling is a python FLOAT: root `send_timeout: 0.05` is a
-/// 50ms ceiling on a pass (rust parsed `u64`, failed, and silently used 180), its
-/// error row spells the value with python's `repr`, and the `status(failed)` detail carries
-/// `reason` plus the auto-fills and nothing else (rust added
-/// `partial_chars`/`partial_head`/`partial_tail`, a shape python never emits).
+/// The ceiling is a FLOAT: root `send_timeout: 0.05` is a
+/// 50ms ceiling on a pass (a `u64` parse would fail and silently use 180), its
+/// error row spells the value with its float `repr`, and the `status(failed)` detail carries
+/// `reason` plus the auto-fills and nothing else (no
+/// `partial_chars`/`partial_head`/`partial_tail`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
     let tmp = TempDir::new().unwrap();
@@ -1334,8 +1332,8 @@ fn the_default_send_ceiling_is_a_python_float() {
     );
 }
 
-/// Python `secrets.token_urlsafe(8)`: 11 base64url characters, no
-/// prefix. Rust minted `snd_<8 hex>`.
+/// `secrets.token_urlsafe(8)`: 11 base64url characters, no
+/// prefix.
 #[test]
 fn send_id_is_pythons_token_urlsafe_shape() {
     for _ in 0..200 {
@@ -1374,12 +1372,12 @@ async fn a_blank_client_id_is_refused_and_an_absent_one_defaults() {
     assert_eq!(d.client_id, "cli");
 }
 
-/// Python `_safe_client`, per CODE POINT: `str.isalnum` is Unicode-aware
-/// and there is no length cap, and the strip is python's whitespace set.
+/// `safe_client`, per CODE POINT: `str.isalnum` is Unicode-aware
+/// and there is no length cap, and the strip is the `str.strip` whitespace set.
 #[test]
 fn safe_client_strips_python_whitespace() {
     use crate::helpers::safe_client;
-    // `\x1c`–`\x1f` are python whitespace; `str::trim` keeps them.
+    // `\x1c`–`\x1f` are whitespace here; `str::trim` keeps them.
     assert_eq!(safe_client("\u{1f} p \u{1f}"), "p");
     // UNICODE ALPHANUMERICS SURVIVE, and 70 of them are still 70.
     let long: String = "é".repeat(70);
@@ -1470,7 +1468,7 @@ fn context_notice_shapes() {
     assert!(c.contains("[context-notice]") && c.contains("MY SUMMARY"));
     assert!(c.contains("memory agent"));
     // THE RECALL AFFORDANCE IN THE ONE GRAMMAR — never a JSON shape the
-    // harness refuses. Python's bytes, pinned.
+    // harness refuses. Those bytes, pinned.
     assert!(
         c.contains("send your OWN id the verb `recall` (optional `query`, `limit`)"),
         "{c}"
@@ -1531,7 +1529,7 @@ async fn recall_pages_durable_store_and_context_status_shape() {
             .contains("halcyon")),
         "recall did not page the planted fact back: {r:#?}"
     );
-    // python's recall reply is `{messages, total, truncated[, note]}` — no
+    // The recall reply is `{messages, total, truncated[, note]}` — no
     // `client_id`.
     assert!(r.get("client_id").is_none(), "{r:#?}");
 
@@ -1803,8 +1801,7 @@ async fn status_during_in_flight_shows_phase() {
 
 // ── reply routing: where ONE pass's output goes ──────────────────────
 //
-// Mirrors `bundled_agents/ai/ollama/ollama_backend/tests/test_send_to.py`, which
-// is canonical. Every agent here sets `context_window` explicitly (see
+// Every agent here sets `context_window` explicitly (see
 // `add_backend`) — the default is smaller than the system block once
 // the `send` how-to is in it, and a second pass dying on `context_insufficient`
 // looks exactly like a routing bug.
@@ -1847,7 +1844,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
     let pass2 = s.request(1);
     // PID, then target AND verb — a bare `[reply to core]` is unmatchable with two in
     // flight, and target+verb alone is not unique either
-    // ...then `↑<row>`, the assistant row this reply answers — python's tag,
+    // ...then `↑<row>`, the assistant row this reply answers — the tag,
     // the link the fold machinery derives chains from.
     assert!(
         pass2.contains(" \u{b7} kernel_state list_agents \u{b7} \u{2191}")
@@ -1900,7 +1897,7 @@ async fn a_self_chain_does_not_deadlock() {
 
 /// The chain carries NO `_call_stack`, and that is deliberate: the guard's own
 /// cycle rule would read a `reply_to:self` hop as a loop and kill the chain on
-/// pass 2. python's `_deliver` does not carry it either, so its guard is inert on
+/// pass 2. The `_deliver` path does not carry it, so the guard is inert on
 /// this path by construction.
 ///
 /// Written so the failure mode is unambiguous: the inbound send arrives WITH a
@@ -2478,7 +2475,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
 /// final answer to finish", "ORIENT FIRST", "NEVER claim you don't have access".
 /// That is the loop, dictated — and reusing that wording because it is "tuned"
 /// would quietly void every emergence result taken afterwards. Same twelve banned
-/// words as python's `test_the_default_prompt_states_the_mechanism_not_a_strategy`.
+/// words as `test_the_default_prompt_states_the_mechanism_not_a_strategy`.
 #[tokio::test]
 async fn the_default_prompt_states_the_mechanism_not_a_strategy() {
     let tmp = TempDir::new().unwrap();
@@ -2983,7 +2980,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
 }
 
 /// A pass whose calls all carried `reply_to:null` DISPATCHED REAL WORK. It is
-/// owed no reply, and it is not a silent pass: the gate is python's `not calls
+/// owed no reply, and it is not a silent pass: the gate is `not calls
 /// and not units`, never the blocks, so the model is never told "your pass
 /// emitted no call" about a pass that did.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3108,7 +3105,7 @@ async fn replies_that_fit_together_are_all_inline() {
 }
 
 /// The batch stamp lives INSIDE the `[reply to …]` tag, where the shared prompt
-/// says it does — python's history trimmers (`_REPLY_TAG` / `_BLOCK_SPLIT`, both
+/// says it does — the history trimmers (`_REPLY_TAG` / `_BLOCK_SPLIT`, both
 /// anchored at the START of a block) cannot read a trailing line at all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_batch_stamp_lives_inside_the_reply_tag() {
@@ -3283,10 +3280,8 @@ async fn a_failed_handoff_is_a_status_event_with_detail() {
         .unwrap_or_else(|| panic!("the dead handoff was silent: {events:#?}"));
     assert_eq!(status["phase"], "failed", "{status:#?}");
     assert_eq!(status["detail"]["reason"], "error", "{status:#?}");
-    // The error is the REPLY's own error, verbatim. python passes
-    // `reply.get("error")` straight through; the raw status is the fallback and
-    // carries NO `delivery ` prefix, which rust added to a string no python
-    // subscriber matches.
+    // The error is the REPLY's own error, verbatim: `reply.get("error")` goes straight
+    // through; the raw status is the fallback and carries NO `delivery ` prefix.
     let why = status["detail"]["error"]
         .as_str()
         .unwrap_or_else(|| panic!("the announcement must say WHY: {status:#?}"));
@@ -3348,9 +3343,9 @@ async fn delivery_is_a_deliver_reply_task_not_awaited() {
     );
 }
 
-/// A CANCELLED handoff is not announced. python's `failed` is
-/// `status in ("failed", "timed_out")`; rust used `!is_completed()`, which also
-/// caught `cancelled` and turned every operator kill into a spurious error
+/// A CANCELLED handoff is not announced. `failed` is
+/// `status in ("failed", "timed_out")`, not `!is_completed()`, which would also
+/// catch `cancelled` and turn every operator kill into a spurious error
 /// event on the target's inbox.
 #[test]
 fn only_failed_and_timed_out_count_as_a_failed_handoff() {
@@ -3367,7 +3362,7 @@ fn only_failed_and_timed_out_count_as_a_failed_handoff() {
             "{status}"
         );
     }
-    // The raw status is what python puts in `error` — no prefix, python's spelling.
+    // The raw status is what goes in `error` — no prefix.
     assert_eq!(Status::TimedOut.as_str(), "timed_out");
 }
 
@@ -3441,9 +3436,8 @@ async fn the_compaction_cursor_is_the_store_length_not_the_view() {
     );
 }
 
-/// `recall` answers the row WHOLE. Rust capped each recalled row at 2000
-/// chars while python returned it verbatim — same verb, same store, two different
-/// replies, and the cut half is exactly what a model pages back FOR.
+/// `recall` answers the row WHOLE, never capped at 2000
+/// chars: the cut half is exactly what a model pages back FOR.
 #[tokio::test]
 async fn recall_returns_the_row_whole() {
     let tmp = TempDir::new().unwrap();
@@ -4148,7 +4142,7 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
 }
 
 /// `history` answers TWO shapes and both are load-bearing: `rows` is the digest
-/// a MODEL is handed (python's, heads capped, bodies behind `pull`), `messages`
+/// a MODEL is handed (heads capped, bodies behind `pull`), `messages`
 /// is the full text a SPAWNED runtime's harness has no other way to read.
 #[tokio::test]
 async fn history_answers_the_digest_and_the_full_rows() {
@@ -4181,7 +4175,7 @@ async fn history_answers_the_digest_and_the_full_rows() {
     assert!(rows[0]["id"].as_i64().unwrap() > 0);
     assert_eq!(h["total"], rows.len());
 
-    // And the reply is python's, EXACTLY: no `messages`, no `client_id`.
+    // And the reply is EXACTLY this: no `messages`, no `client_id`.
     assert_eq!(
         h.as_object().unwrap().keys().cloned().collect::<Vec<_>>(),
         vec!["rows".to_string(), "next".to_string(), "total".to_string()],
@@ -4195,8 +4189,7 @@ async fn history_answers_the_digest_and_the_full_rows() {
     assert_eq!(r["messages"].as_array().unwrap()[1]["content"], long);
 }
 
-/// A NEGATIVE `limit` is already satisfied by the empty page — python
-/// `_fit_reply(digest, cap, limit or None)` returns `([], True)`.
+/// A NEGATIVE `limit` is already satisfied by the empty page: `_fit_reply(digest, cap, limit or None)` returns `([], True)`.
 #[tokio::test]
 async fn history_limit_below_one_is_refused_by_name() {
     let tmp = TempDir::new().unwrap();
@@ -4277,7 +4270,7 @@ async fn the_history_digest_pages_forward() {
 ///
 /// A synthetic client id has no `Agent`, so it has no watcher set, and a watcher
 /// that subscribed to the AGENT (which is what a `watch` frame names) would see
-/// nothing at all. Python emits on the agent (`core.py::_to_caller`). Guarded
+/// nothing at all. It emits on the agent. Guarded
 /// here because otherwise only a live e2e run catches it, and this is a one-line
 /// regression to reintroduce.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4348,7 +4341,7 @@ async fn the_default_client_is_emitted_on_the_agent_like_any_other() {
 
 /// A test that wants a history writes one rather than acting out ten passes.
 /// The agent's CONVERSATION — its rows in its memory store, as it appended them,
-/// minus its `view` rows (python `_fake.rows_of`). Read as the agent itself: the
+/// minus its `view` rows (`_fake.rows_of`). Read as the agent itself: the
 /// store keys every row by its writer.
 async fn conversation(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
     let res = fantastic_kernel::test_support::as_agent(
@@ -4940,8 +4933,7 @@ async fn a_fold_projection_over_budget_writes_folds() {
 
 /// Under `context_strategy: none` an over-budget pass is REFUSED — its `failed` status
 /// names the prompt size and the budget, nothing reaches the model, nothing is
-/// written (but the message, stored when it arrived) or dropped. python:
-/// `test_an_over_budget_turn_is_refused_under_none`.
+/// written (but the message, stored when it arrived) or dropped (`test_an_over_budget_turn_is_refused_under_none`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_over_budget_pass_is_refused_under_none() {
     let tmp = TempDir::new().unwrap();
@@ -5036,11 +5028,11 @@ async fn an_over_budget_pass_is_refused_under_none() {
 
 #[tokio::test]
 async fn successive_fold_projections_do_not_nest_into_a_chain() {
-    // The strategy folds the VIEW ARRAY, as python does, never the whole store:
+    // The strategy folds the VIEW ARRAY, never the whole store:
     // on the view an old fold's members are absent and `render` does not
     // re-place it at the head. Fed the whole store, three adjacent folds wrap
-    // into a deeper one every other pass and depth runs away. This pins the
-    // python shape: depth stays flat.
+    // into a deeper one every other pass and depth runs away. This pins that
+    // depth stays flat.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "folddepth").await;
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": backend.as_str(),
@@ -5138,7 +5130,7 @@ async fn successive_fold_projections_do_not_nest_into_a_chain() {
         );
     }
 }
-// ─── B1 / B3 / B5 python-parity twins ───────────────────────────────────────
+// ─── B1 / B3 / B5 twins ───────────────────────────────────────
 
 #[test]
 fn the_chat_declares_its_verbs_each_with_what_it_does() {
@@ -5322,7 +5314,7 @@ fn inquiry_pass_text_renders_options_and_the_action() {
     );
 }
 
-/// INQUIRY, FULLY ASYNC — python `test_inquiry_async.py`. The
+/// INQUIRY, FULLY ASYNC. The
 /// primary asks its peer; the inquiry is ACCEPTED at once, the peer answers in a
 /// LATER pass of its own chain, and the answer reaches the primary as a message
 /// under the inquiry's pid. `steps` are the peer's passes after the question.
@@ -5538,7 +5530,7 @@ async fn ending_without_an_answer_leaves_the_inquiry_open_for_a_later_pass() {
     assert!(crate::tests::has(&a.request(2), "\"answer\":\"ship it\""), "{}", a.request(2));
 }
 
-/// The placeholder is refused in the receiver's own chain (python `repr` of the
+/// The placeholder is refused in the receiver's own chain (the `repr` of the
 /// raw value) and the inquiry stays open for the real answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_placeholder_answer_is_refused_and_the_inquiry_stays_open() {
@@ -5587,7 +5579,7 @@ async fn an_answer_with_nothing_open_is_told_so() {
 
 #[test]
 fn a_null_context_strategy_is_refused_with_pythons_text() {
-    // python `get_strategy(None)` is None → the refusal renders the VALUE's repr
+    // `get_strategy(None)` is None → the refusal renders the VALUE's repr
     // and `str(strategy_names())`.
     let want = "(valid: ['compact', 'truncate', 'strip', 'fold'])";
     assert_eq!(
@@ -5598,7 +5590,7 @@ fn a_null_context_strategy_is_refused_with_pythons_text() {
     assert_eq!(fantastic_bundle::py_repr_value(&json!(null)), "None");
     assert_eq!(fantastic_bundle::py_repr_value(&json!("bogus")), "'bogus'");
 }
-// ─── the self-verb replies a MODEL reads (python-canonical bytes) ───────────
+// ─── the self-verb replies a MODEL reads ───────────
 
 #[tokio::test]
 async fn recall_renders_non_string_content_like_python_json_dumps() {
@@ -5667,7 +5659,7 @@ async fn grep_digits_query() {
         .remove(0)
         .result;
     assert_eq!(r["total"], 1, "{r:#?}");
-    // python's key order, and the rendered reply opens with `{"matches"`.
+    // The key order, and the rendered reply opens with `{"matches"`.
     assert_eq!(
         r.as_object()
             .unwrap()
@@ -5686,8 +5678,8 @@ async fn grep_digits_query() {
 
 #[tokio::test]
 async fn grep_splits_lines_like_python_splitlines() {
-    // `\r`, `\f` and the information separators are LINE BOUNDARIES to python;
-    // rust's `lines()` saw one line and returned the whole text.
+    // `\r`, `\f` and the information separators are LINE BOUNDARIES for the split,
+    // not only `\n`.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "grepsl").await;
     put_row(
@@ -5727,7 +5719,7 @@ async fn grep_splits_lines_like_python_splitlines() {
 
 #[tokio::test]
 async fn grep_scans_non_string_content_as_python_json_dumps() {
-    // The STORE searches a row: non-string content is its python
+    // The STORE searches a row: non-string content is its
     // `json.dumps(c, ensure_ascii=False)` (ram_store `_text_of`) — `{"k": "é"}`,
     // so `é` matches and the escape `u00e9` does not.
     let tmp = TempDir::new().unwrap();
@@ -5759,7 +5751,7 @@ async fn grep_scans_non_string_content_as_python_json_dumps() {
 #[tokio::test]
 async fn a_null_context_strategy_is_reported_raw_and_refused() {
     // Only an ABSENT key means `compact`. `context_status` echoes the raw value
-    // and the projection refuses it with python's text.
+    // and the projection refuses it with the strategy refusal text.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ctxnull").await;
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -5984,7 +5976,7 @@ async fn context_recall_dry_makes_no_model_call() {
 
 #[tokio::test]
 async fn an_empty_json_recall_answer_stays_degraded() {
-    // python `if ans:` — an empty `{}` is NO answer: `degraded` stays true and
+    // `if ans:` — an empty `{}` is NO answer: `degraded` stays true and
     // `why` stays `mechanical fit`.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ansempty").await;
@@ -6036,7 +6028,7 @@ async fn only_a_text_why_is_kept() {
 
 #[tokio::test]
 async fn a_scalar_expand_is_wrapped_like_python() {
-    // `_as_list` (python): a truthy int/float/bool `expand` is ONE
+    // `_as_list`: a truthy int/float/bool `expand` is ONE
     // candidate — the recall completes and its row is written.
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "expscalar").await;
@@ -6125,7 +6117,7 @@ async fn the_seam_keeps_the_goal_the_strategies_pinned() {
     // `project_context` appends the real notice and then trims to fit. Trimming
     // from the FRONT — exactly where `compact`/`truncate` just pinned the goal
     // pass — would silently drop the one pass the whole run serves in a snug
-    // window, in BOTH strategies. python trims from the MIDDLE first and only
+    // window, in BOTH strategies. The trim goes from the MIDDLE first and only
     // takes the goal as a last resort, loudly.
     let goal = "GOAL-SENTINEL: build the widget and report when done";
     for strategy in ["compact", "truncate"] {
@@ -6188,8 +6180,7 @@ async fn the_seam_keeps_the_goal_the_strategies_pinned() {
 
 /// The kernel's execution rows are the KERNEL's (RAM, then its root store) and
 /// never land under the agent's key; and a row without a chat `role` the agent
-/// writes to its own store (a note to itself) is memory, not a message. Python
-/// `test_kernel_rows_and_role_less_notes_never_become_turns`.
+/// writes to its own store (a note to itself) is memory, not a message (`test_kernel_rows_and_role_less_notes_never_become_turns`).
 #[tokio::test]
 async fn kernel_rows_and_role_less_notes_never_become_messages() {
     let tmp = TempDir::new().unwrap();
@@ -6269,7 +6260,7 @@ async fn kernel_rows_and_role_less_notes_never_become_messages() {
 }
 
 /// The id must be RANDOM, not a counter: a mint like `nanos ^ stack ^ pid ^ seq`
-/// reads as a big-endian int64 (`AAAAAVnE3yQ`), never like python's `secrets`.
+/// reads as a big-endian int64 (`AAAAAVnE3yQ`), never like `secrets`.
 #[test]
 fn two_send_ids_differ_and_do_not_ascend() {
     let ids: Vec<String> = (0..64).map(|_| crate::helpers::mint_send_id()).collect();
@@ -6281,7 +6272,7 @@ fn two_send_ids_differ_and_do_not_ascend() {
     assert_ne!(sorted, ids, "send ids ascend like a counter: {ids:?}");
 }
 
-/// python `secrets.token_hex(2)` — 4 hex characters, drawn fresh per pass.
+/// `secrets.token_hex(2)` — 4 hex characters, drawn fresh per pass.
 #[test]
 fn two_batch_tokens_differ_and_are_four_hex() {
     let a: Vec<String> = (0..64)
@@ -6298,10 +6289,10 @@ fn two_batch_tokens_differ_and_are_four_hex() {
     assert!(a.iter().collect::<std::collections::HashSet<_>>().len() > 1);
 }
 
-/// The peer payload's KEY ORDER is python's: `<payload>` keeps its tags in source
+/// The peer payload's KEY ORDER is source order: `<payload>` keeps its tags in source
 /// order (`type`, `text`), then `setdefault("msg", …)` appends. A
 /// `serde_json::Map::remove` (`swap_remove` under `preserve_order`) on the way would
-/// drag `text` into a hole and read `["text","type","msg"]` where python has
+/// drag `text` into a hole and read `["text","type","msg"]` where the order is
 /// `["type","text","msg"]`.
 #[test]
 fn a_peer_sends_payload_keeps_pythons_key_order() {
@@ -6319,7 +6310,7 @@ fn a_peer_sends_payload_keeps_pythons_key_order() {
         vec!["type", "text"],
         "source order survives the parse"
     );
-    // `msg` is stamped LAST, as python's `setdefault` appends it.
+    // `msg` is stamped LAST, as `setdefault` appends it.
     let stamped = crate::route::fan_out(calls, Some(732));
     let payload = stamped[0]
         .arguments
@@ -6385,8 +6376,7 @@ async fn the_passes_row_ids_are_minted_after_the_assembly_reflects() {
 async fn context_clear_starts_a_new_thread_without_deleting() {
     // A CLEAR IS A BOUNDARY, NOT A DELETION: the view begins at the `[cleared …]`
     // row; earlier rows stay in the store, reachable through recall/grep
-    // (behind=true) and by id. Python's twin
-    // `test_context_clear_starts_a_new_thread_without_deleting`.
+    // (behind=true) and by id (`test_context_clear_starts_a_new_thread_without_deleting`).
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "ctxclear").await;
     put_row(
@@ -6512,11 +6502,11 @@ async fn context_clear_starts_a_new_thread_without_deleting() {
     );
 }
 
-/// The memory-store features (python `test_memory_features.py`), on this harness.
+/// The memory-store features, on this harness.
 #[path = "tests_memory.rs"]
 mod memory_features;
 
-/// A fold carries its own place (python `test_fold_anchors.py`), on this harness.
+/// A fold carries its own place, on this harness.
 #[path = "tests_fold_anchors.rs"]
 mod fold_anchors;
 
@@ -6574,7 +6564,7 @@ fn backend_state_is_per_agent_and_drop_frees_the_slot_not_the_incarnation() {
     crate::state::drop_state(&kernel, &b);
 }
 
-/// Delete-time teardown (python `test_delete_drops_every_row_but_the_incarnation`):
+/// Delete-time teardown (`test_delete_drops_every_row_but_the_incarnation`):
 /// `delete_agent` runs the backend's `on_delete`, which drops every per-id table,
 /// so the id re-created later starts clean; the incarnation stays monotonic, so a
 /// reply to a call the deleted agent made never becomes a live pass of the new one.
@@ -6737,7 +6727,7 @@ mod system_prompt;
 #[path = "tests_prompt_file.rs"]
 mod prompt_file_tests;
 
-/// Streaming parts (python `test_stream_parts.py`), on this harness.
+/// Streaming parts, on this harness.
 #[path = "tests_stream_parts.rs"]
 mod stream_parts;
 
@@ -6804,7 +6794,7 @@ mod machine;
 
 // ─── ONLY THE ANSWER ACTS ───────────────────────────────────────────────
 // A call written inside `<think>…</think>` is thinking — not dispatched, not
-// stored. Python `test_answer_only_calls.py`, same five cases.
+// stored.
 
 /// The last message handed to pass `n` — what the model was told next.
 fn last_in(s: &MockScript, n: usize) -> String {
@@ -6900,7 +6890,7 @@ async fn an_unclosed_thought_with_a_call_does_not_dispatch() {
     assert_eq!(next, crate::model_format::texts::REPORT_NO_CALL);
 }
 
-// ─── the call checker through the agent (python `test_call_check.py`) ───────
+// ─── the call checker through the agent ───────
 
 /// The last message pass `n` was sent, as text.
 fn last_content(s: &MockScript, n: usize) -> String {
@@ -7075,7 +7065,7 @@ async fn broken_only_passes_count_toward_giving_up() {
     );
 }
 
-// ─── harness text is a NOTICE (python `test_notice_rows.py`) ────────────────
+// ─── harness text is a NOTICE ────────────────
 
 async fn user_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<Value> {
     let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), json!({"type": "rows"}))])

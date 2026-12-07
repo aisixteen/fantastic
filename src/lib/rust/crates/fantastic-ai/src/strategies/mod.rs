@@ -49,8 +49,8 @@ pub struct Projection {
 /// budget for the conversation BODY (the window budget minus the already
 /// measured system block) — strategies fit the body to it.
 ///
-/// Mirrors python `ai_core.context.ProjectionCtx`. `client_id` is here for the
-/// same reason python carries it: `fold` is the one strategy that WRITES, and a
+/// `client_id` is here because
+/// `fold` is the one strategy that WRITES, and a
 /// fold row is a mark that must persist.
 pub struct ProjectionCtx<'a> {
     /// Token budget for the conversation BODY.
@@ -94,7 +94,7 @@ pub fn recent_split(body: &[Value], recent_n: usize) -> (Vec<Value>, Vec<Value>)
     (body[..start].to_vec(), body[start..].to_vec())
 }
 
-/// THE ONE SUMMARIZER — python `_make_summarizer`.
+/// THE ONE SUMMARIZER.
 ///
 /// A plain text completion (no tools; providers stream raw text) over the span
 /// rendered as `role: content` lines, wrapped in the summarizer system block.
@@ -154,7 +154,7 @@ pub(crate) fn summarize(
 
 /// Summarize the overflow via [`summarize`]; degrade to a stub on ANY failure (a
 /// degraded artifact — the full transcript is whole in the durable store, so this
-/// is not a fallback chain). Python `safe_summary`.
+/// is not a fallback chain).
 pub(crate) fn safe_summary(pass: &Pass, overflow: &[Value]) -> Result<String, Pending> {
     let (s, _cut) = summarize(pass, overflow, None)?;
     let s = py_strip(&s);
@@ -261,13 +261,12 @@ pub fn truncate(body: &[Value], budget: i64, size: &dyn Fn(&Value) -> i64) -> Pr
     }
 }
 
-/// The strategy an agent gets when its record names none — python
-/// `ai_core.strategies.DEFAULT_STRATEGY`. It applies ONLY to an ABSENT key: a
+/// The strategy an agent gets when its record names none. It applies ONLY to an ABSENT key: a
 /// `context_strategy` written on the record is read raw, and an unknown value
 /// (including `null`) is a config refusal, never a silent fall-through here.
 pub const DEFAULT_STRATEGY: &str = "compact";
 
-/// The registry's names in insertion order — python `strategy_names()`, whose
+/// The registry's names in insertion order, whose
 /// `str(list)` is what the unknown-strategy refusal prints.
 pub const STRATEGY_NAMES: [&str; 5] = ["compact", "truncate", "strip", "fold", "none"];
 

@@ -4,7 +4,7 @@
 //! caller. The `too_small` failsafe is a failfast (model NOT called) that
 //! also pushes a `context:too_small` event — NOT a fallback. The notice is a stored row
 //! (kind `compaction`) written with the view row, listed first in the view, so every later
-//! request carries it unchanged (#868). Mirrors the Python `ai_core/core.py` `_project_context` / `_context_notice`.
+//! request carries it unchanged (#868).
 
 use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{budget as agent_budget, recent_n as cfg_recent_n, resolve_context_window};
@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 pub use crate::constants::{RECALL_EVERY, TRIGGER};
 
-/// `round(x, 3)` — how python reports the calibration.
+/// `round(x, 3)` — how the calibration is reported.
 #[must_use]
 pub fn round3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
@@ -39,10 +39,10 @@ pub enum ProjectFail {
     /// The memory store refused a read or a write the projection needed.
     Store(MemoryStoreError),
     /// A fold's summary would not fit its budget after every re-summarise — the
-    /// pass fails loud (python `FoldSummaryError`).
+    /// pass fails loud (`FoldSummaryError`).
     FoldSummary(crate::strategies::fold::FoldSummaryError),
-    /// A fold's anchor cannot be known — the pass fails loud (python
-    /// `member_anchor`'s `ValueError`).
+    /// A fold's anchor cannot be known — the pass fails loud
+    /// (the anchor lookup's `ValueError`).
     FoldAnchor(crate::folds::FoldAnchorError),
     /// A summary's task answer has not come yet (#795): the projection's step sends
     /// its request and runs the projection again ([`project_context`]).
@@ -85,7 +85,7 @@ pub fn context_notice(
     stripped_bytes: i64,
 ) -> Value {
     // its words are the type's (`res/texts/notice_tail.txt`, `res/shared/notice_*.txt`),
-    // written by the map: the default type's are python's bytes
+    // written by the map: the default type's bytes are fixed
     crate::model_format::map::with_pieces(
         json!({"role": "user"}),
         &[crate::model_format::map::Piece::Notice {
@@ -363,7 +363,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
                 "phase": "too_small",
                 "detail": {
                     "context_window": window, "system_tokens": sys_tokens,
-                    // WHAT IT COULD NOT FIT — python's detail. A probe reading
+                    // WHAT IT COULD NOT FIT — the detail. A probe reading
                     // `too_small` off the wire needs the size and the head of
                     // the message that did not fit, not only the window.
                     "last_message_tokens": last_cost,
@@ -380,15 +380,15 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
             refusal: json!({"error": format!("{name}: context_insufficient — {hint}")}),
         });
     }
-    // RAW, as python's `rec.get("context_strategy", DEFAULT_STRATEGY)`: only an
+    // RAW, as `rec.get("context_strategy", DEFAULT_STRATEGY)` reads it: only an
     // ABSENT key means `compact`. `as_str().unwrap_or("compact")` was a fallback
-    // that ran compact for `null`, `5` and `[]` — python refuses all three.
+    // that ran compact for `null`, `5` and `[]` — all three are refused.
     let strat_value = meta
         .get("context_strategy")
         .cloned()
         .unwrap_or_else(|| json!(crate::strategies::DEFAULT_STRATEGY));
     let Some(strat_name) = strat_value.as_str().filter(|n| is_known_strategy(n)) else {
-        // python `f"... {strat_name!r} (valid: {strategy_names()})"` — the repr of
+        // `f"... {strat_name!r} (valid: {strategy_names()})"` — the repr of
         // the VALUE, and `str(list)` of the registry's names.
         return Err(ProjectFail::Refusal(json!({
             "error": format!(
@@ -534,7 +534,7 @@ async fn shown(
         "kept_messages": out_body.len(),
         "dropped_messages": dropped_n,
         "summarized": summarized,
-        // ALWAYS 0 here: this runtime has no pinned-facts block, and python's key
+        // ALWAYS 0 here: this runtime has no pinned-facts block, and the key
         // is in the projection a model reads off `context_status`. An absent key
         // is a different reply from a zero one.
         "pinned_facts": 0,
@@ -561,7 +561,7 @@ async fn shown(
     if !proj.folds.is_empty() {
         // "When it feels it folded, it runs context_recall" — at the start of
         // the next pass, over the new head. DEBOUNCED: every RECALL_EVERY-th
-        // batch (python: 11 folds, 5 recalls in 60 passes before the debounce).
+        // batch (11 folds, 5 recalls in 60 passes before the debounce).
         let mut since = state.folds_since.lock().expect("folds_since poisoned");
         *since += proj.folds.len();
         if *since >= RECALL_EVERY {
@@ -580,7 +580,7 @@ async fn shown(
                 "strategy": strat_name, "dropped_messages": dropped_n,
                 "kept_messages": out_body.len(), "summarized": summarized,
                 // WHAT THE STRATEGY DID, on the event a probe scores from —
-                // python's detail. Without these the fold arm reads `folded=0`
+                // the detail. Without these the fold arm reads `folded=0`
                 // with fold levels in its store.
                 "pinned_facts": 0,
                 "stripped": proj.stripped,

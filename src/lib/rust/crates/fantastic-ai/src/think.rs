@@ -25,8 +25,7 @@ pub const THINK_OPEN: &str = "<think>";
 pub const THINK_CLOSE: &str = "</think>";
 
 /// Characters of a generation's thinking kept on its assistant row
-/// (`thinking`); what is past them is counted in `thinking_cut`. Python
-/// `THINKING_CAP`.
+/// (`thinking`); what is past them is counted in `thinking_cut`.
 pub const THINKING_CAP: usize = 32000;
 
 /// A generation's THINKING, for its assistant row (a chat shows it collapsed
@@ -35,7 +34,7 @@ pub const THINKING_CAP: usize = 32000;
 /// a blank line — `{"thinking": …}`, the first [`THINKING_CAP`] characters, plus
 /// `{"thinking_cut": n}` when n more were dropped; empty when there was none.
 /// NEVER the model's view (it reads role + content only) and never dispatched.
-/// Python `thinking_fields`.
+/// The thinking fields of a reply.
 #[must_use]
 pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value> {
     let mut spans: Vec<String> = Vec::new();
@@ -154,7 +153,7 @@ pub(crate) fn stray_end(text: &str) -> usize {
 /// The ANSWER: every `<think>…</think>` span dropped whole — what dispatch reads
 /// and what goes into durable history. An UNTERMINATED span runs to the end: the
 /// rest is thinking. Text before a stray `</think>` is thinking too: the answer is
-/// what follows the last one ([`stray_end`]). Python `without_thinking`.
+/// what follows the last one ([`stray_end`]).
 #[must_use]
 pub fn without_thinking(text: &str) -> String {
     let text = &text[stray_end(text)..];
@@ -361,7 +360,7 @@ pub fn decode_openai_delta(delta: &serde_json::Value, wrap: &mut ThinkWrap) -> V
 /// `usage.prompt_tokens` (on the last chunk, with
 /// `stream_options.include_usage`) is what the window really held, and a
 /// `finish_reason` of `length` means the output stopped AT its bound
-/// (`max_tokens`). Python `VllmProvider.chat`.
+/// (`max_tokens`).
 pub fn note_openai_usage(chunk: &serde_json::Value, report: &crate::provider::ReportCell) {
     let mut r = report.lock().expect("report poisoned");
     if let Some(n) = chunk
@@ -515,7 +514,7 @@ mod thinking_fields_tests {
     use super::thinking_fields;
     use serde_json::json;
 
-    /// python `thinking_fields`: every span, joined by a blank line; none → empty.
+    /// The thinking fields: every span, joined by a blank line; none → empty.
     #[test]
     fn thinking_is_every_span_joined() {
         assert_eq!(

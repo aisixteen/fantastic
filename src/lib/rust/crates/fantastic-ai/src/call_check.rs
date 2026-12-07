@@ -17,7 +17,7 @@
 //! command left out and a `careful:` line naming the pattern.
 //!
 //! Nothing here runs a call. Positions are BYTE offsets into the answer; lines and
-//! columns are counted in characters, as python counts them.
+//! columns are counted in characters.
 
 use crate::dialect::{self, Body, Call, Dialect};
 use crate::model_format::fill;

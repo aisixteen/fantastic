@@ -2,14 +2,14 @@
 //! fold strategy run on, in ONE place. Each keeps the note that says why it has
 //! the value it has; a change here is a change to measured behaviour, so
 //! re-measure before moving one.
-//! Mirrors python `ai_core/constants.py`, section for section.
+//! The constants are grouped by what they govern.
 //!
 //! The modules that use these re-export them by name
 //! (`crate::strategies::fold::KEEP_TAIL`, `crate::SEND_TIMEOUT_SECS`, …),
 //! so every existing path keeps working. Nothing here may depend on another
 //! ai-core module.
 
-// ─── the context window (python context.py) ─────────────────────────────────
+// ─── the context window ─────────────────────────────────
 
 /// ~chars per token for the estimate.
 pub const CHARS_PER_TOKEN: usize = 4;
@@ -30,19 +30,18 @@ pub const DEFAULT_CONTEXT_WINDOW: i64 = 131_072;
 /// Never project to a budget below this.
 pub const BUDGET_FLOOR: i64 = 256;
 
-// ─── the pass loop (python core.py) ─────────────────────────────────────────
+// ─── the pass loop ─────────────────────────────────────────
 
-/// Fold rows between automatic recalls. Python `RECALL_EVERY`.
+/// Fold rows between automatic recalls.
 pub const RECALL_EVERY: usize = 3;
 
 /// THE TRIGGER: compaction fires once the calibrated prompt passes this share of
-/// the budget — early enough that the summariser itself has headroom. Python
-/// `TRIGGER`.
+/// the budget — early enough that the summariser itself has headroom.
 pub const TRIGGER: f64 = 0.8;
 
 /// Default per-`send` ceiling, in seconds — the root record's `send_timeout`
 /// field overrides it per kernel (see [`send_timeout_secs`]); a slow LOCAL model
-/// can raise it there. Python `SEND_TIMEOUT` (the hard ceiling per generation;
+/// can raise it there (the hard ceiling per generation;
 /// releases the lock). The same field is the route's default per-call deadline
 /// (see `route::route_deadline`).
 pub const SEND_TIMEOUT_SECS: f64 = 600.0;
@@ -76,7 +75,7 @@ pub fn default_max_tokens(thinking_budget: Option<i64>, model_max: i64) -> i64 {
 /// The effective per-`send` ceiling of THIS kernel: the root record's existing
 /// `send_timeout` field (any finite positive number, no floor), else
 /// [`SEND_TIMEOUT_SECS`]. A float: `0.05` is a sub-second ceiling and the ceiling
-/// printed in a refusal reads like python's (`600.0s`). It is the kernel's own
+/// printed in a refusal reads like a float (`600.0s`). It is the kernel's own
 /// field, so two kernels in one process hold their own ceilings.
 pub fn send_timeout_secs(kernel: &fantastic_kernel::Kernel) -> f64 {
     kernel
@@ -86,18 +85,18 @@ pub fn send_timeout_secs(kernel: &fantastic_kernel::Kernel) -> f64 {
         .unwrap_or(SEND_TIMEOUT_SECS)
 }
 
-/// Recursion guard: AI→AI→… chains refuse past this depth (python
-/// `MAX_CALL_DEPTH`). In rust the guard is the KERNEL's (`call_guard`), shared by
+/// Recursion guard: AI→AI→… chains refuse past this depth (the old
+/// `MAX_CALL_DEPTH`). The guard is the KERNEL's (`call_guard`), shared by
 /// every bundle, so the value lives there; it is named here so this file lists
 /// every number ai-core runs on.
 pub use fantastic_kernel::call_guard::MAX_CALL_DEPTH;
 
-// ─── folds (python folds.py) ────────────────────────────────────────────────
+// ─── folds ────────────────────────────────────────────────
 
 /// Chars handed to the summarizer per fold — never a 60k reply.
 pub const SUMMARY_INPUT_CAP: usize = 24_000;
 
-// ─── projection (python strategies/base.py) ─────────────────────────────────
+// ─── projection ─────────────────────────────────
 
 /// Fixed token budget reserved at the seam for the notice WRAPPER prose
 /// (everything in the notice except the summary the strategy already
@@ -108,15 +107,15 @@ pub const SUMMARY_INPUT_CAP: usize = 24_000;
 /// over budget, which woke the seam's backstop, which trims from the FRONT —
 /// where `compact` had just pinned the goal message. The under-reserve was
 /// therefore the mechanism that undid "PIN THE GOAL". Re-measure this if the
-/// notice text changes. Python `ai_core/strategies/base.py`.
+/// notice text changes.
 pub const NOTICE_ENVELOPE_RESERVE: i64 = 160;
 
-// ─── the strip strategy (python strategies/strip.py) ────────────────────────
+// ─── the strip strategy ────────────────────────
 
 /// Strip down to this fraction of the budget once over it.
 pub const LOW: f64 = 0.6;
 
-// ─── the fold strategy (python strategies/fold.py) ──────────────────────────
+// ─── the fold strategy ──────────────────────────
 
 /// The longest a fold title may be, in chars.
 pub const MAX_TITLE: usize = 140;

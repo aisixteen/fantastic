@@ -14,7 +14,7 @@ pub fn meta_string(agent_id: &AgentId, kernel: &Kernel, key: &str) -> Option<Str
 }
 
 /// A connector field the record MUST name — an endpoint or a model is never
-/// guessed (python `ai_core.required_meta`). `Err` is the refusal a pass raises,
+/// guessed (`required_meta`). `Err` is the refusal a pass raises,
 /// naming the field.
 ///
 /// # Errors
@@ -34,8 +34,8 @@ pub fn required_meta(
 }
 
 /// A snapshot of the agent record's meta map (the per-agent config). Empty
-/// if the agent is gone. Used by the context-budget functions, mirroring
-/// the Python reference's `rec` dict.
+/// if the agent is gone. Used by the context-budget functions, reading
+/// the record's meta map.
 pub fn agent_meta(agent_id: &AgentId, kernel: &Kernel) -> serde_json::Map<String, Value> {
     match kernel.resolve_target(agent_id.as_str()) {
         Some(e) => e.record().meta.clone(),
@@ -43,13 +43,12 @@ pub fn agent_meta(agent_id: &AgentId, kernel: &Kernel) -> serde_json::Map<String
     }
 }
 
-/// Trim + sanitise a client id so it's safe as a filename suffix — python
-/// `_safe_client`, per CODE POINT.
+/// Trim + sanitise a client id so it's safe as a filename suffix, per CODE POINT.
 ///
 /// UNICODE ALPHANUMERICS SURVIVE (`str.isalnum` is Unicode-aware), and there is
 /// NO LENGTH CAP — so `éx` stays `éx` and a long browser client id is the same id
-/// python derives: one caller, one chat sidecar across runtimes. The strip is
-/// python's whitespace set (`\x1c`–`\x1f` included), which `str::trim` does not
+/// on every run: one caller, one chat sidecar. The strip is
+/// the `str.strip` whitespace set (`\x1c`–`\x1f` included), which `str::trim` does not
 /// cover.
 pub fn safe_client(client_id: &str) -> String {
     py_strip(client_id)
@@ -77,8 +76,8 @@ pub fn now_secs() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// `n` bytes from the OS CSPRNG — the source class python's `secrets` module
-/// is (`os.urandom`) — never a clock/stack/counter mixer, which is not random
+/// `n` bytes from the OS CSPRNG — the source class `secrets` uses
+/// (`os.urandom`) — never a clock/stack/counter mixer, which is not random
 /// at all. A failure is FATAL — there is no second source.
 pub(crate) fn os_random(n: usize) -> Vec<u8> {
     let mut buf = vec![0u8; n];
@@ -86,12 +85,11 @@ pub(crate) fn os_random(n: usize) -> Vec<u8> {
     buf
 }
 
-/// The base64url alphabet, python's `secrets.token_urlsafe` spelling.
+/// The base64url alphabet, as `secrets.token_urlsafe` spells it.
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Opaque id for a single user submission — python `secrets.token_urlsafe(8)`:
-/// 8 bytes as UNPADDED base64url, so 11 characters and NO prefix. Rust minted
-/// `snd_<8 hex>`, a shape no python-facing consumer (or capture diff) expects.
+/// Opaque id for a single user submission — `secrets.token_urlsafe(8)`:
+/// 8 bytes as UNPADDED base64url, so 11 characters and NO prefix, never a `snd_<8 hex>` shape.
 pub fn mint_send_id() -> String {
     let bytes = os_random(8);
     let mut out = String::with_capacity(11);
@@ -108,8 +106,7 @@ pub fn mint_send_id() -> String {
     out
 }
 
-/// A FRESH 4-hex token for ONE delivered pass's batch — python's
-/// `secrets.token_hex(2)`.
+/// A FRESH 4-hex token for ONE delivered pass's batch — `secrets.token_hex(2)`.
 ///
 /// Per PASS and not derived from the batch's content: two passes that made the
 /// same calls would collide, which is the exact confusion the token exists to

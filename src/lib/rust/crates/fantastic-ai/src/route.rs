@@ -49,13 +49,13 @@ send must name the AGENT it goes to: \"routing\": {\"target_id\": \"agent\"}, \"
 ///
 /// NO PAYLOAD, NO SEND. Dispatching nothing reaches the handler as nothing and
 /// raises about OUR internals, naming neither the verb the model omitted nor the
-/// agent it addressed (python: `'NoneType' object has no attribute 'get'`).
+/// agent it addressed (`'NoneType' object has no attribute 'get'`).
 /// [`crate::tool_parse`]
 /// translates every compressed shape it can recognise; what arrives here with no
 /// payload really has no verb in it, and saying so is the useful answer. Same
 /// shape as [`NO_TARGET_ERROR`], byte-identical across runtimes.
 pub fn no_payload_error(target: &str) -> String {
-    // `{target!r}`: python's repr picks the quote (double when the text holds a
+    // `{target!r}`: the repr picks the quote (double when the text holds a
     // single one) and escapes `\`, `\t`, `\n` — wrapping the raw text in single
     // quotes printed `send to 'it's'` and `send to 'tab	there'`.
     format!(
@@ -207,7 +207,7 @@ pub(crate) fn is_ack_text(text: &str) -> bool {
 }
 
 /// The reply a model reads: the outcome's result with its raw reply body — any
-/// verb may answer one — decoded utf-8 (replace) AT ITS SLOT, python's
+/// verb may answer one — decoded utf-8 (replace) AT ITS SLOT, the
 /// `render_reply` (`bytes are decoded utf-8 (replace)`) over a reply dict that
 /// holds the bytes there. A `read_stream` chunk reads as its text in `bytes`.
 fn reply_as_text(out: &fantastic_kernel::Outcome) -> std::borrow::Cow<'_, Value> {
@@ -221,7 +221,7 @@ fn reply_as_text(out: &fantastic_kernel::Outcome) -> std::borrow::Cow<'_, Value>
     std::borrow::Cow::Owned(shown)
 }
 
-/// The args echoed back with an error, minus `payload` — python's
+/// The args echoed back with an error, minus `payload`, in the
 /// `{k: v for k, v in args.items() if k != "payload"}`. Shows the model the
 /// ROUTING it wrote, which is the part that was wrong, without re-quoting a
 /// program body at it.
@@ -243,7 +243,7 @@ fn clean_title(raw: Option<&Value>) -> Option<String> {
             out.push(c);
         }
     }
-    // PYTHON'S STRIP (White_Space + `\x1c`–`\x1f`) and 140 CODE POINTS:
+    // THE STRIP (White_Space + `\x1c`–`\x1f`) and 140 CODE POINTS:
     // `trim()` left an information separator on the title.
     let out: String = py_strip(&out).chars().take(140).collect();
     (!out.is_empty()).then_some(out)
@@ -269,7 +269,7 @@ pub(crate) fn fan_out(
         if call.name != "send" || recipients.is_empty() {
             // A PLAIN SEND TO A PEER AI carries `msg` too — the sending pass's
             // id — so the peer's `[from … · msg N]` header names something the
-            // sender can be asked about (python: `payload.setdefault("msg")`).
+            // sender can be asked about (`payload.setdefault("msg")`).
             let mut call = call;
             let is_peer_send = call
                 .arguments
@@ -332,7 +332,7 @@ pub(crate) fn fan_out(
 /// How to get a reply's body again, in ONE line: the replying agent's own
 /// `origin` when it wrote one (a file_bridge read names path, range and version);
 /// otherwise the call that produced it — re-sending it may not give the same
-/// bytes, and the line says so. Python `_origin_line`.
+/// bytes, and the line says so.
 #[must_use]
 pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) -> String {
     if let Some(o) = result.get("origin").and_then(Value::as_str) {
@@ -969,7 +969,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
                 continue;
             }
         };
-        // python `payload.get("type", "?")`, then `str()` into the reply tag: a
+        // `payload.get("type", "?")`, then `str()` into the reply tag: a
         // NON-STRING type tags the reply with its own text (`… a 42 …`,
         // `… a True …`, `… a {'a': 'x'} …`), and `?` means the key was ABSENT.
         // `as_str().unwrap_or("?")` printed `?` for every one of them.
@@ -978,7 +978,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
             None => "?".to_string(),
         };
         // THE `bytes` ARGUMENT IS RAW BYTES, NOT A JSON STRING.
-        // Python's parser returns `raw.encode("utf-8")` for the one argument
+        // The parser returns `raw.encode("utf-8")` for the one argument
         // named `bytes`, so the value that reaches a handler is TYPED — which
         // is why `file_bridge.write_stream` can refuse `bytes: "abc"` from a
         // wire client (`isinstance(data, bytes)`) while a model's `<bytes>`
@@ -986,7 +986,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         // the item's BINARY CHANNEL is that type: the key leaves the JSON
         // header and the document rides beside it, raw. Carrying it as a JSON
         // string instead made the two indistinguishable, and rust wrote `abc`
-        // where python refused.
+        // where it refused.
         let document = match payload.get("bytes") {
             Some(Value::String(s)) => Some(s.clone().into_bytes()),
             _ => None,
@@ -1401,7 +1401,7 @@ pub(crate) async fn resume_cut(
     crate::life::notice(kernel, self_id, &text, &fantastic_kernel::inquiry::default_client_id()).await;
 }
 
-/// One EMITTED thing, in emission order — python's `units` tuple
+/// One EMITTED thing, in emission order, the `units` tuple
 /// `(dest, target, verb, item_index, body)`. `idx` links a dispatched call to its
 /// outcome; `body` is pre-decided for the paths that never dispatch (a parse
 /// error, a missing target, a missing payload, the `@body` guard, the binary
@@ -1452,7 +1452,7 @@ mod tests {
 
     #[test]
     fn no_payload_error_uses_python_repr() {
-        // `{target!r}`: python's repr picks the quote and escapes the controls.
+        // `{target!r}`: the repr picks the quote and escapes the controls.
         assert!(no_payload_error("it's").starts_with("send to \"it's\" carried"));
         assert!(no_payload_error("C:\\notes").starts_with("send to 'C:\\\\notes' carried"));
         assert!(no_payload_error("tab\there").starts_with("send to 'tab\\there' carried"));
@@ -1460,7 +1460,7 @@ mod tests {
 
     #[test]
     fn clean_title_matches_python() {
-        // Runs of `]`/`\r`/`\n` collapse to ONE space, then python's strip
+        // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
         // (White_Space + `\x1c`–`\x1f`), then 140 CODE POINTS.
         assert_eq!(
             clean_title(Some(&json!("a]]\r\nb"))),
@@ -1532,7 +1532,7 @@ mod tests {
         assert_eq!(f(json!({"reply_to": "self"})), None);
     }
 
-    /// python `render_reply`: a reply dict holding bytes renders them decoded
+    /// `render_reply`: a reply dict holding bytes renders them decoded
     /// utf-8 (replace) AT THEIR KEY — any verb's, `read_stream`'s `bytes`
     /// included; a reply with no body renders as it is.
     #[test]

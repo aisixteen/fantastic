@@ -22,7 +22,7 @@ use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
 use serde_json::{json, Map, Value};
 
 /// `system_prompt_file` is set and cannot be the block — the pass fails, said so.
-/// Python `PromptFileError(RuntimeError)`.
+/// `PromptFileError(RuntimeError)`.
 #[derive(Debug, Clone)]
 pub struct PromptFileError(pub String);
 
@@ -33,7 +33,7 @@ impl std::fmt::Display for PromptFileError {
 }
 
 /// A raise out of a verb handler (the `context_recall` verb) — the kernel settles
-/// it `failed` with python's `f"{type(e).__name__}: {e}"`.
+/// it `failed` with `f"{type(e).__name__}: {e}"`.
 impl std::error::Error for PromptFileError {}
 
 struct FileState {
@@ -74,7 +74,7 @@ pub fn error_of(kernel: &Kernel, self_id: &AgentId) -> Option<String> {
         .and_then(|s| s.error.clone())
 }
 
-/// python `posixpath.normpath` for a path under a root.
+/// `posixpath.normpath` for a path under a root.
 fn normpath(p: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for seg in p.split('/') {

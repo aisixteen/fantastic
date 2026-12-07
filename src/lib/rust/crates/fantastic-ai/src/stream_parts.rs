@@ -1,5 +1,4 @@
-//! Streaming parts — a model's output split into PARTS as it is written. A port
-//! of python `ai_core/stream_parts.py`, which is canonical.
+//! Streaming parts — a model's output split into PARTS as it is written.
 //!
 //! The provider streams raw text; this splitter reads it incrementally and yields part
 //! lifecycle events:
@@ -24,7 +23,7 @@ use crate::dialect::{self, Body};
 use fantastic_bundle::py_strip;
 use serde_json::{json, Map, Value};
 
-/// The reason [`PartSplitter::finish`] aborts with — python `finish`'s default.
+/// The reason [`PartSplitter::finish`] aborts with by default.
 pub const NO_CLOSE_TAG: &str = "no_close_tag";
 
 /// What a part is.
@@ -37,7 +36,7 @@ pub enum PartKind {
 }
 
 impl PartKind {
-    /// The wire spelling — python's `kind` string.
+    /// The wire spelling — the `kind` string.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -47,7 +46,7 @@ impl PartKind {
     }
 }
 
-/// One part — python's part dict `{stream_id, kind}`.
+/// One part — the part dict `{stream_id, kind}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     /// `<source>:<8 hex>`.
@@ -57,7 +56,7 @@ pub struct Part {
 }
 
 impl Part {
-    /// The part minus its `stream_id`, in python's key order — what `part_start`
+    /// The part minus its `stream_id`, in key order — what `part_start`
     /// carries after its `type`.
     #[must_use]
     pub fn head(&self) -> Map<String, Value> {
@@ -74,7 +73,7 @@ pub enum PartEvent {
     Start(Part),
     /// Text of that part as it arrives.
     Delta(Part, String),
-    /// The part closed. The info: `None` for text/thinking (python `{}`).
+    /// The part closed. The info: `None` for text/thinking (`{}`).
     End(Part, Option<bool>),
     /// The part never closed; the string is why.
     Abort(Part, String),
@@ -125,7 +124,7 @@ pub struct PartSplitter {
     pub parts: Vec<Part>,
     /// STOPPED is terminal: the stop runs while the pass's own task is still
     /// alive, so a chunk the provider already handed over may still be fed — it
-    /// opens no part after the aborts (python `PartSplitter._stopped`).
+    /// opens no part after the aborts (`PartSplitter._stopped`).
     stopped: bool,
 }
 

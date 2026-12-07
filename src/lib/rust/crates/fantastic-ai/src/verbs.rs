@@ -23,11 +23,10 @@ use fantastic_kernel::{AgentId, Kernel, TaskId};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-/// The reflect body EVERY ai_core backend answers with — python's
-/// `_make_reflect`, key for key and in its order: `id, sentence, model,
+/// The reflect body EVERY ai_core backend answers with — `_make_reflect`, key for key and in its order: `id, sentence, model,
 /// endpoint, context_window, context_strategy, memory_store_id, generating`. A
 /// backend adds only its own `reflect_extra` keys, which land after `generating`
-/// exactly as python's `out.update(extra)` does. No verb docs.
+/// exactly as `out.update(extra)` does. No verb docs.
 ///
 /// `model`/`endpoint` are the RECORD's values, raw (absent ⇒ `null`: nothing is
 /// guessed); `context_strategy` takes its default only when ABSENT — a `null`
@@ -228,14 +227,13 @@ pub(crate) async fn close_stopped<R, F, Fut>(
     detail.insert("reason".to_string(), json!("cancelled"));
     detail.insert("send_id".to_string(), json!(entry.send_id));
     // THE ENTRY IS ALREADY TAKEN, so `emit_status`'s auto-fill has nothing left
-    // to read: python passes `started_at` explicitly from the entry it took, and
-    // rust's cancel detail was the one `done` event missing it.
+    // to read: the cancel detail passes `started_at` explicitly from the entry it took.
     detail.insert("started_at".to_string(), json!(entry.started_at));
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     crate::steps::append(agent_id, kernel, &rows, (rec, parts_guard), move |(rec, guard), r| async move {
         if let Err(e) = r {
             drop(guard);
-            // python's `str(e)` — the message alone, as the kernel's log line prints it.
+            // `str(e)` — the message alone, as the kernel's log line prints it.
             return next(rec, Err(BundleError::from(e.0))).await;
         }
         emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
@@ -245,7 +243,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
     .await;
 }
 
-/// `stop` — python `_stop`. args: `stream_id:str?` (a part of the pass in flight).
+/// `stop`. args: `stream_id:str?` (a part of the pass in flight).
 /// STOP this agent's pass in flight — how a receiver of its streaming parts stops it:
 /// the request is cancelled (its stream closes), open parts abort, the pass keeps a
 /// `[stopped by <you>]` marker (a step). Stop means stop: the messages not read yet
@@ -394,11 +392,11 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
     json!({"rows": page, "next": next, "total": total, "loaded": true})
 }
 
-/// One row at DIGEST resolution — python `_digest`: `{id, parent, kind, role,
+/// One row at DIGEST resolution: `{id, parent, kind, role,
 /// head, bytes}` (+ the row's `attributes`, whole), the head capped at 120 code points
 /// with newlines flattened.
 fn digest(r: &Value, own: bool) -> Value {
-    // python `str(r.get("content", ""))`: an ABSENT content is the empty string, a
+    // `str(r.get("content", ""))`: an ABSENT content is the empty string, a
     // null one is `None` (4 bytes), a dict one is its repr.
     let content = r.get("content").cloned().unwrap_or_else(|| json!(""));
     let text = crate::helpers::shown(&content);
@@ -419,7 +417,7 @@ fn digest(r: &Value, own: bool) -> Value {
     if let Some(a) = r.get("attributes") {
         d["attributes"] = if own { crate::row_attrs::visible_of(a) } else { a.clone() };
     }
-    // a row that kept its generation's thinking says so (python `has_thinking`)
+    // a row that kept its generation's thinking says so (`has_thinking`)
     if r.get("thinking").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
         d["has_thinking"] = json!(true);
     }
@@ -428,7 +426,7 @@ fn digest(r: &Value, own: bool) -> Value {
 
 /// `history` verb — the conversation at DIGEST resolution, or, with `fold`, that
 /// fold's title + summary and its members (one level down; a member that is
-/// itself a fold opens the same way). Python `_history`.
+/// itself a fold opens the same way).
 ///
 /// ONE SHAPE: `{rows, next, total, fold?}`. Bodies are behind `recall` / `grep`,
 /// never here.
@@ -555,9 +553,9 @@ fn history_page(
     out
 }
 
-/// Render ONE stored row for a `recall` reply — python `_recall_render`.
+/// Render ONE stored row for a `recall` reply.
 ///
-/// WHOLE, NOT CAPPED — python returns it verbatim, and the cut half would be
+/// WHOLE, NOT CAPPED — it is returned verbatim, and the cut half would be
 /// exactly what a model pages back FOR.
 ///
 /// FROM THE CONTENT, NEVER THE ROW: a string content is itself (an EMPTY one
@@ -593,9 +591,8 @@ fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
 /// away). Read-only. args: `query?` (case-insensitive substring), `limit?`
 /// (default 20, max 100), `before?` (store index), `id?` (a row id: that row whole).
 ///
-/// The reply is python's and nothing more: `{messages, total, truncated[,
-/// note]}`. There is no `client_id` — a model reading its own recall was handed
-/// a key python does not send.
+/// The reply is `{messages, total, truncated[,
+/// note]}` and nothing more. There is no `client_id` key.
 pub(crate) async fn recall(
     agent_id: &AgentId,
     args: Recall,
@@ -716,7 +713,7 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
     }
     if page.is_empty() {
         // An empty page with no reason reads as "your history is lost" — the
-        // opposite of what it usually means (py-canonical `note`).
+        // opposite of what it usually means (the `note`).
         let fired = crate::state::state_for(kernel, agent_id)
             .projection
             .lock()
@@ -783,7 +780,7 @@ fn status_of_context(agent_id: &AgentId, kernel: &Kernel, model_window: i64, rea
         .clone()
         .unwrap_or(Value::Null);
     let last_reaction = reaction.unwrap_or(Value::Null);
-    // RAW, as python's `rec.get("context_strategy", DEFAULT_STRATEGY)`: only an
+    // RAW, as `rec.get("context_strategy", DEFAULT_STRATEGY)` reads it: only an
     // ABSENT key means `compact`.
     let strategy = meta
         .get("context_strategy")
@@ -822,10 +819,10 @@ pub async fn send(
     cfg: BackendConfig,
 ) -> Result<Value, BundleError> {
     let mut text = args.text.clone();
-    // A MESSAGE FROM ANOTHER AGENT OPENS WITH WHO SENT IT — python's
+    // A MESSAGE FROM ANOTHER AGENT OPENS WITH WHO SENT IT — the
     // `[from <sender> · to a, b · msg N · re N]` line. Without it a peer's inquiry
     // arrives as bare prose and the receiver cannot tell it is being asked, nor whom to
-    // answer. The operator's own sends carry no header, exactly as in python.
+    // answer. The operator's own sends carry no header, no matter the recipient.
     if let Some(sender) = fantastic_kernel::current_origin() {
         if sender != *agent_id {
             let mut parts = vec![format!("from {}", sender.as_str())];
@@ -966,7 +963,7 @@ impl Accepting {
 
 /// What an inquiry carries ON ITSELF: that it IS one and how it is answered.
 /// Delivered bare as `[from ai]` + the question, a reviewer does the work, writes
-/// its verdict as prose and ends with `done`. Python `_INQUIRY_HEAD`, verbatim
+/// its verdict as prose and ends with `done`. The head is verbatim
 /// (who asked, the pid).
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
     crate::model_format::texts::INQUIRY_HEAD.replace("{asker}", asker).replace("{pid}", pid)
@@ -994,7 +991,7 @@ pub fn inquiry_text(args: &Inquiry) -> String {
         text.push_str(&opts.join(", "));
     }
     if let Some(act) = &args.action {
-        // python `json.dumps(act)` — `, `/`: ` separators and ensure_ascii.
+        // `json.dumps(act)` — `, `/`: ` separators and ensure_ascii.
         text.push_str("\n\nProposed action: ");
         text.push_str(&py_json_dumps(&Value::Object(act.clone()), true, None));
     }
@@ -1147,7 +1144,7 @@ fn boot_refused(kernel: &Kernel, agent_id: &AgentId, settle: crate::steps::Settl
 /// `watch` — announce every row this agent appends to the caller's inbox as
 /// `{type:'row', source, row:{id, kind, role, bytes}}`; with `body:true` the row's
 /// `content` too, but only for rows a live grant from this agent gives the
-/// watcher. Python `_watch`.
+/// watcher.
 pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> MemResult<Value> {
     let caller = fantastic_kernel::current_origin();
     let watcher = match &caller {
@@ -1193,7 +1190,7 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
     Ok(json!({"watching": true, "watcher": watcher, "body": body}))
 }
 
-/// `unwatch` — stop announcing rows to the caller. Python `_unwatch`.
+/// `unwatch` — stop announcing rows to the caller.
 pub fn unwatch(agent_id: &AgentId, args: &Unwatch, kernel: &Arc<Kernel>) -> Value {
     let watcher = match fantastic_kernel::current_origin() {
         Some(c) => Value::from(c.0),

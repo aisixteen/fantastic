@@ -1,6 +1,6 @@
 //! A fold carries its own place (`anchor`): it stays in the view when its members are
 //! not in the rows being rendered (a body rebuilt from the view array, a store
-//! compacted by `context_forget`). The twin of python `ai_core/tests/test_fold_anchors.py`.
+//! compacted by `context_forget`).
 //!
 //! A child of `tests`, so the kernel half drives the same harness: a real `ram_store`
 //! named `memory` under the root, every backend wired to it both ways.

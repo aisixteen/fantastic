@@ -1,5 +1,4 @@
-//! The system block's placeholders and its FILE — python
-//! `ai_core/tests/test_system_prompt_file.py`, over this harness.
+//! The system block's placeholders and its FILE, over this harness.
 //!
 //! Placeholders `{self}` `{store}` `{howto}` are filled per agent and per
 //! pass in whichever prompt is in force; `{self}\n\n{howto}` IS the

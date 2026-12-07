@@ -67,17 +67,17 @@ pub enum GenFailure {
     /// The provider pass failed. See [`ProviderError`].
     Provider(ProviderError),
     /// The agent's memory store refused or is unreachable — FAIL FAST, no pass
-    /// (python `MemoryStoreError`, caught by `_send`).
+    /// (`MemoryStoreError`, caught by the pass).
     Store(MemoryStoreError),
     /// `system_prompt_file` is set and cannot be the block — FAIL LOUD, no pass
-    /// on another block (python `PromptFileError`, caught by `_send`).
+    /// on another block (`PromptFileError`, caught by the pass).
     PromptFile(crate::prompt_file::PromptFileError),
     /// A fold's summary would not fit its budget after every re-summarise — FAIL
-    /// LOUD, no pass on an unfolded view (python `FoldSummaryError`, caught by
-    /// `_send`).
+    /// LOUD, no pass on an unfolded view (`FoldSummaryError`, caught by
+    /// the pass).
     FoldSummary(crate::strategies::fold::FoldSummaryError),
-    /// A fold's anchor cannot be known — python's `ValueError` out of
-    /// `member_anchor`, which `_send`'s `except Exception` reports and re-raises.
+    /// A fold's anchor cannot be known — the `ValueError` out of
+    /// `member_anchor`, which the pass reports and re-raises.
     FoldAnchor(crate::folds::FoldAnchorError),
 }
 
@@ -103,7 +103,7 @@ impl From<crate::assembly::BlockFail> for GenFailure {
 }
 
 /// The incoming user row; `kind: "notice"` when it is this layer's own text to
-/// its own agent (python `_notice_kind`) — the row otherwise keeps its role as its
+/// its own agent (`_notice_kind`) — the row otherwise keeps its role as its
 /// kind.
 #[must_use]
 pub fn incoming_row(text: &str, id: i64, parent: Option<i64>, notice: bool) -> Value {
@@ -1658,7 +1658,7 @@ fn retry_counts(report: &crate::provider::ProviderReport) -> Map<String, Value> 
 /// when it reported none, and then `prompt_tokens_estimated` /
 /// `completion_tokens_estimated` says so — `gen_seconds` (the wall time from the
 /// request to the stream's end, thinking included) and `context_window` (the
-/// window in force). Python `usage_detail`.
+/// window in force).
 #[must_use]
 pub fn usage_detail(
     prompt: Option<i64>,
@@ -1683,7 +1683,7 @@ pub fn usage_detail(
             m.insert("completion_tokens".into(), json!(n));
         }
         None => {
-            // python `max(1, len(text) // 4) if text else 0` — chars, not bytes
+            // `max(1, len(text) // 4) if text else 0` — chars, not bytes
             let chars = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
             let est = if chars == 0 { 0 } else { (chars / 4).max(1) };
             m.insert("completion_tokens".into(), json!(est));
@@ -1708,7 +1708,7 @@ async fn abort_parts(parts: &tokio::sync::Mutex<PassParts>, e: ProviderError) ->
 }
 
 /// The pass a delivered reply answers: `↑N` on the FIRST tag of the incoming
-/// text — python `_TAG_LINKS`. Anything else is a ROOT.
+/// text. Anything else is a ROOT.
 pub(crate) fn incoming_parent(text: &str) -> Option<i64> {
     let rest = text.strip_prefix("[reply to ")?;
     let head = &rest[..rest.find(']')?];
@@ -1722,7 +1722,7 @@ mod usage_tests {
     use super::usage_detail;
     use serde_json::json;
 
-    /// python `test_the_done_detail_carries_the_token_usage`: reported figures as
+    /// The done detail carries the token usage: reported figures as
     /// reported; none reported → estimated and marked so.
     #[test]
     fn the_done_detail_carries_the_token_usage() {

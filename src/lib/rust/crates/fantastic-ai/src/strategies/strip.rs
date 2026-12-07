@@ -30,7 +30,6 @@
 //! the second stage is the cut — not a fallback, the next stage of the same
 //! strategy, and it says so in the artifact.
 //!
-//! Mirrors python `ai_core/strategies/strip.py`.
 
 use super::{fit_tail, Projection, ProjectionCtx};
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
@@ -60,7 +59,7 @@ pub fn forget(kernel: &Kernel, self_id: &str) {
         .remove(self_id);
 }
 
-/// The pid off a reply block's first line: `[reply to <pid> · …`. Python's
+/// The pid off a reply block's first line: `[reply to <pid> · …`:
 /// `^\[reply to (\S+) · ` — a hand scan, this crate has no regex.
 #[must_use]
 pub fn pid_of(block: &str) -> Option<&str> {
@@ -74,7 +73,7 @@ pub fn pid_of(block: &str) -> Option<&str> {
 }
 
 /// A reply block reduced to its stub: its tag line, and the size of the body that left
-/// the view (in CODE POINTS: python prints `len(body)`, and a byte count reported a
+/// the view (in CODE POINTS: `len(body)` is printed, and a byte count reported a
 /// non-ASCII body as bigger than the model's own `pull` of it). `id`: the row that holds
 /// the body.
 #[must_use]
@@ -110,7 +109,7 @@ fn render(
     stub_chars: &dyn Fn(&Piece) -> i64,
 ) -> (Vec<Value>, usize, i64) {
     let mut out = Vec::with_capacity(body.len());
-    // `saved` is SIGNED in python (`len(b) - len(stub)`): a tiny block's stub is
+    // `saved` is SIGNED (`len(b) - len(stub)`): a tiny block's stub is
     // LONGER than the block, and saturating at 0 reported a strip that cost
     // bytes as one that saved none.
     let (mut n, mut saved) = (0usize, 0i64);

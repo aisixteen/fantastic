@@ -1,5 +1,5 @@
 //! `fork`, `mark`, `fork_points` — start a new agent from the first N rows of one
-//! (#425). Python `ai_core/core.py` `_fork`, `_mark`, `_fork_points`, rule for rule.
+//! (#425).
 //!
 //! THE PREFIX IS A COPY. Rows are never edited and the provider's prompt cache
 //! compares bytes, not storage, so the fork re-appends the parent's rows under its

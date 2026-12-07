@@ -1,10 +1,5 @@
 //! THE MEMORY STORE — this bundle owns no rows and no files.
 //!
-//! A rule-for-rule port of python `ai_core/core.py`'s memory layer (`_mem`,
-//! `_store_of`, `_store_call`, `_head`, `_refresh_head`, `_load_history`,
-//! `_save_history`, `_store_reply`, `_load_reply`, `_save_view`, `_load_view`,
-//! the sharing helpers and the row event), which is canonical.
-//!
 //! An AI agent's conversation lives in the MEMORY STORE its record names
 //! (`memory_store_id`) — a separate agent (`ram_store`, or a durable one) that keys
 //! every row by WHO WROTE IT. So this agent reads and writes ITS OWN rows only, by
@@ -33,8 +28,7 @@ use serde_json::{json, Map, Value};
 
 use crate::helpers::agent_meta;
 
-/// The memory store is missing, refused, or unreachable — fail fast. Python
-/// `MemoryStoreError(RuntimeError)`.
+/// The memory store is missing, refused, or unreachable — fail fast. `MemoryStoreError(RuntimeError)`.
 #[derive(Debug, Clone)]
 pub struct MemoryStoreError(pub String);
 
@@ -45,8 +39,7 @@ impl std::fmt::Display for MemoryStoreError {
 }
 
 /// A MemoryStoreError leaving a verb handler is a RAISE: the kernel settles it
-/// `failed` with `{error: "MemoryStoreError: …", raised: true}` — python's
-/// `f"{type(e).__name__}: {e}"`.
+/// `failed` with `{error: "MemoryStoreError: …", raised: true}` — `f"{type(e).__name__}: {e}"`.
 #[derive(Debug)]
 pub struct Raised(pub MemoryStoreError);
 
@@ -72,11 +65,11 @@ pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes
 
 /// This bundle's RAM for ONE kernel — the head caches, the bodies held this run,
 /// the row watchers — kept ON the kernel's context, so two
-/// kernels in one process never share them. Python `_mem(kernel)`.
+/// kernels in one process never share them.
 #[derive(Default)]
 pub struct Mem {
     pub(crate) heads: Mutex<HashMap<String, Vec<Value>>>,
-    /// `agent → [(pid, body)]`, in the order the bodies arrived (python's dict).
+    /// `agent → [(pid, body)]`, in the order the bodies arrived.
     pub(crate) bodies: Mutex<HashMap<String, Vec<(i64, String)>>>,
     /// `agent → [(watcher id, wants bodies)]`, in registration order.
     pub(crate) watchers: Mutex<HashMap<String, Vec<(String, bool)>>>,
@@ -88,7 +81,7 @@ pub fn mem(kernel: &Kernel) -> Arc<Mem> {
     kernel.extension::<Mem>("ai_core.memory")
 }
 
-/// The store the record names, or the loud refusal. Python `_store_of`.
+/// The store the record names, or the loud refusal.
 pub fn store_of(self_id: &AgentId, kernel: &Kernel) -> MemResult<AgentId> {
     let meta = agent_meta(self_id, kernel);
     match meta.get("memory_store_id").and_then(Value::as_str) {
@@ -269,8 +262,7 @@ fn is_trace(r: &Value) -> bool {
     kind_of(r) == Some(crate::model_format::trace::KIND)
 }
 
-/// TESTS: the head cache — loaded from the store on first use (lazy boot). Python
-/// `_head`. A pass reads it as a step ([`crate::steps`]).
+/// TESTS: the head cache — loaded from the store on first use (lazy boot). A pass reads it as a step ([`crate::steps`]).
 #[cfg(any(test, feature = "test-support"))]
 pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Value>> {
     if let Some(h) = cached_head(self_id, kernel) {
@@ -389,7 +381,7 @@ pub async fn refresh_head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<
 }
 
 /// The agent's conversation, in order. AGENT ID IS CONVERSATION ID: a second
-/// conversation is a second agent. Python `_load_history`.
+/// conversation is a second agent.
 ///
 /// A CLEAR IS A BOUNDARY, NOT A DELETION (`context_clear`): the head starts at the
 /// LAST `clear` row. `behind = true` (recall, grep, `history {fold}` — the verbs
@@ -509,7 +501,7 @@ pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<
 
 /// APPEND rows to the memory store, then to the head cache (write-through). A row
 /// without an id takes the kernel's next one. A `clear` restarts the head.
-/// Returns the ids. Python `_save_history`. TESTS: a pass writes as a step
+/// Returns the ids. TESTS: a pass writes as a step
 /// ([`crate::steps`]).
 #[cfg(any(test, feature = "test-support"))]
 pub async fn save_history(
@@ -671,8 +663,7 @@ pub fn forget_head(self_id: &AgentId, kernel: &Kernel) {
 }
 
 /// A reply too big to hand the model as a message: kept IN RAM under its pid (never
-/// persisted); the model is handed its digest + `origin` line. Python
-/// `_store_reply`.
+/// persisted); the model is handed its digest + `origin` line.
 pub fn store_reply(self_id: &AgentId, kernel: &Kernel, pid: i64, body: &str) -> bool {
     let m = mem(kernel);
     let mut all = m.bodies.lock().expect("bodies poisoned");
@@ -697,8 +688,7 @@ pub fn bodies(self_id: &AgentId, kernel: &Kernel) -> Vec<(i64, String)> {
 }
 
 /// The agent's STATE: the ordered ids it sees, each at a resolution — a `view`
-/// row in its memory store; the newest one in the head is current. Python
-/// `_save_view`.
+/// row in its memory store; the newest one in the head is current.
 ///
 /// `folds`: the fold rows this view shows that are not stored yet, each under its
 /// provisional id ([`crate::folds::provisional_id`]). They and the view row are ONE
@@ -754,7 +744,7 @@ pub(crate) fn view_rows(
 }
 
 /// TESTS: the current view doc, when one has been written and carries an `ids` list.
-/// Python `_load_view`.
+/// Load the stored view.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn load_view(
     self_id: &AgentId,
@@ -785,8 +775,7 @@ pub(crate) fn cached_view(self_id: &AgentId, kernel: &Kernel) -> Option<Map<Stri
 // (the agent's own gate decides who may call it); a watcher whose inbox is gone is
 // dropped.
 
-/// A content-free digest of one row — `{id, kind, role, bytes}`. Python
-/// `_row_digest`.
+/// A content-free digest of one row — `{id, kind, role, bytes}`.
 #[must_use]
 pub fn row_digest(row: &Value) -> Value {
     let text = match row.get("content") {
@@ -812,7 +801,7 @@ pub fn row_digest(row: &Value) -> Value {
     Value::Object(d)
 }
 
-/// Register `watcher` for this agent's row events. Python `_watch`'s bookkeeping.
+/// Register `watcher` for this agent's row events: the watch bookkeeping.
 pub fn add_watcher(self_id: &AgentId, kernel: &Kernel, watcher: &str, body: bool) {
     let m = mem(kernel);
     let mut ws = m.watchers.lock().expect("watchers poisoned");
@@ -833,7 +822,7 @@ pub fn remove_watcher(self_id: &AgentId, kernel: &Kernel, watcher: &str) {
 }
 
 /// Put the row event in every watcher's inbox: a content-free digest, plus the
-/// content for a `body:true` watcher. Python `_announce_row`.
+/// content for a `body:true` watcher.
 pub fn announce_row(self_id: &AgentId, kernel: &Arc<Kernel>, row: &Value) {
     let m = mem(kernel);
     let list = match m

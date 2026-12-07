@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 /// each read site re-checking it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
-    /// Opaque id, minted per parsed call (python `_mint_id`).
+    /// Opaque id, minted per parsed call (`_mint_id`).
     pub id: String,
     /// The tool the model named — one of
     /// [`crate::tool_parse::TOOLS`]. Any other name is a VERB the model
@@ -37,12 +37,11 @@ impl ToolCall {
     }
 }
 
-/// Opaque id for one parsed tool call. Mirrors python's
-/// `f"call_{secrets.token_hex(4)}"`: the same `call_` prefix and 8 hex digits.
+/// Opaque id for one parsed tool call:
+/// `f"call_{secrets.token_hex(4)}"`, the same `call_` prefix and 8 hex digits.
 ///
 /// MOVED here from `helpers.rs`, where it was `mint_tool_call_id` and had no
-/// callers at all. The parser is the only thing that mints one — python keeps
-/// `_mint_id` inside `tool_parse.py` for exactly that reason — so there is one
+/// callers at all. The parser is the only thing that mints one, so there is one
 /// minter, in the module that needs it.
 pub fn mint_call_id() -> String {
     let hex: String = crate::helpers::os_random(4)

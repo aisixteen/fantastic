@@ -27,9 +27,9 @@ pub fn render_reply(value: &Value) -> String {
     }
 }
 
-/// One scalar as the text the model reads — python `_reply_text`: `None` is empty, a
+/// One scalar as the text the model reads — `None` is empty, a
 /// bool is lower-case `true`/`false`, and everything else is `str(v)` (a float is
-/// python's repr: `1e-05`, `1e+16`, `inf`, `nan`).
+/// the repr: `1e-05`, `1e+16`, `inf`, `nan`).
 fn flat_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),

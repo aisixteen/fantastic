@@ -8,7 +8,6 @@
 //! every fold) plus every granted scope always. There is no `pull`: after a
 //! restart the model re-reads from the origin line.
 //!
-//! Mirrors python `ai_core/core.py` `_grep` / `_context_clear` / `_context_recall`.
 
 use crate::assembly::system_content;
 use crate::assembly::{listed_entries, render_history};
@@ -44,7 +43,7 @@ pub fn as_id(x: &Value) -> Option<i64> {
 /// `grep`: find the LINE that mentions something ANYWHERE in memory — every row
 /// this agent ever wrote or received (behind every clear, inside every fold), the
 /// thinking its answers kept, and the reply bodies still held in memory this run.
-/// Python `_grep`.
+/// The `grep` verb.
 ///
 /// args: `query` (req — case-insensitive substring), `ids?` (row ids / pids / fold
 /// ids to search; a fold id searches its members), `limit?`, `width?` (chars of
@@ -426,7 +425,7 @@ async fn search(
             Some(found.limit as i64),
         );
         let more = cut || found.total > kept.len();
-        // PYTHON'S KEY ORDER: matches, total, truncated, next.
+        // KEY ORDER: matches, total, truncated, next.
         let mut out = Map::new();
         out.insert("matches".to_string(), json!(kept));
         out.insert("total".to_string(), json!(found.total));
@@ -470,7 +469,7 @@ fn shown_id(id: i64) -> String {
     }
 }
 
-/// The first balanced `{…}` object in `text`, parsed. Python `_first_json`.
+/// The first balanced `{…}` object in `text`, parsed.
 #[must_use]
 pub fn first_json(text: &str) -> Option<Map<String, Value>> {
     let i = text.find('{')?;
@@ -487,7 +486,7 @@ pub fn first_json(text: &str) -> Option<Map<String, Value>> {
     None
 }
 
-/// One plain completion, reasoning stripped. Python `_compose`. A TASK PASS (#766): the
+/// One plain completion, reasoning stripped. A TASK PASS (#766): the
 /// prompt is rendered for the pass's model type, and the answer is never parsed; read
 /// from the pass's book (#795), [`Pending`] until it came.
 fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
@@ -502,7 +501,7 @@ fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
 /// forgotten: grep, recall and `history {fold: <id>}` reach every member.
 ///
 /// args: `why?` (a sentence, whitespace-collapsed and capped at 200). Returns
-/// `{cleared, rows}`. Mirrors python `_context_clear`.
+/// `{cleared, rows}`.
 pub(crate) async fn context_clear(
     agent_id: &AgentId,
     why: Option<String>,
@@ -827,7 +826,7 @@ fn plan_fold(
 }
 
 /// `context_forget`: compact this agent's OWN store — drop the rows the model can
-/// no longer see and keep every fold. Python `_context_forget`, rule for rule:
+/// no longer see and keep every fold.
 /// refused while a pass runs, ONE `prune {ids}`, and the head cache read again from
 /// the store (the prune cascaded each pruned member out of every fold's refs).
 ///
@@ -996,7 +995,7 @@ const PIN_SHARE: f64 = 0.5;
 fn is_task_root(r: &Value) -> bool {
     r.get("role").and_then(Value::as_str) == Some("user")
         && r.get("parent").is_none_or(Value::is_null)
-        // python `r.get("kind") in (None, "", "user")` — EXACTLY those three.
+        // `r.get("kind") in (None, "", "user")` — EXACTLY those three.
         && match r.get("kind") {
             None | Some(Value::Null) => true,
             Some(Value::String(k)) => k.is_empty() || k == "user",
@@ -1358,12 +1357,12 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
             .replace("{used}", &used.to_string())
             .replace("{done}", &done_text)
             .replace("{lines}", &lines.join("\n"));
-        // python `if ans:` — an EMPTY object is no answer at all, so `degraded`
+        // `if ans:` — an EMPTY object is no answer at all, so `degraded`
         // stays true and `why` stays `mechanical fit`.
         let answered = first_json(&compose(pass, &prompt)?).filter(|a| !a.is_empty());
         if let Some(ans) = answered {
             let head_ids: HashSet<i64> = head.iter().filter_map(|&i| row_id(&view[i])).collect();
-            // python `_as_list(ans.get("expand"))`: a list as is, a scalar
+            // `_as_list(ans.get("expand"))`: a list as is, a scalar
             // wrapped, falsy empty.
             let raw_expand = ans.get("expand").unwrap_or(&Value::Null);
             let items: Vec<Value> = match raw_expand {
