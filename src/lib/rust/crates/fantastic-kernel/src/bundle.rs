@@ -392,7 +392,8 @@ pub trait Handler: Send + Sync + 'static {
 
     /// THE RENDERER: the ES module the page mounts for an agent of this bundle
     /// (`export function mount(ctx)`), or `None` (the canvas then shows the agent's
-    /// name). `record` is the agent's record. Nothing else in the kernel reads it.
+    /// name). `record` is the agent's record. The kernel only answers it, through the
+    /// `renderer` verb ([`crate::Kernel::renderer_of`]).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         None
     }

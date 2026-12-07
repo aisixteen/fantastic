@@ -49,7 +49,7 @@ fn hash_of(src: &str) -> u64 {
 
 /// Did `id`'s compiled renderer change since its cell was last described? Records the new one.
 fn compiled_changed(kernel: &Kernel, id: &str) -> bool {
-    let Some(src) = super::renderer_of(kernel, id) else {
+    let Some(src) = kernel.renderer_of(id) else {
         return false;
     };
     let now = hash_of(&src);
@@ -97,7 +97,7 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
     let has_renderer = match meta.get("renderer") {
         Some(Value::String(f)) => !f.is_empty(),
         Some(_) => false,
-        None => match super::renderer_of(kernel, id) {
+        None => match kernel.renderer_of(id) {
             Some(src) => {
                 drawn(kernel).0.lock().expect("canvas drawn poisoned").insert(id.to_string(), hash_of(&src));
                 true

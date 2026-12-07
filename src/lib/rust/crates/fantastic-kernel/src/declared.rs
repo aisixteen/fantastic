@@ -258,6 +258,15 @@ pub mod kernel {
     #[serde(deny_unknown_fields)]
     pub struct KernelStop {}
 
+    /// The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`). Needs a line on that agent (any verb). Returns {id, source}, `source` null when its bundle draws nothing.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Renderer {
+        /// The agent whose renderer is read.
+        #[schemars(length(min = 1))]
+        pub id: String,
+    }
+
     crate::verbs! {
         @own
         "create_agent" => CreateAgent,
@@ -270,6 +279,7 @@ pub mod kernel {
         "cancel" => Cancel,
         "shutdown_agents" => ShutdownAgents,
         "kernel_stop" => KernelStop,
+        "renderer" => Renderer,
     }
 }
 
