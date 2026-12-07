@@ -173,13 +173,14 @@ async fn an_attached_image_is_stored_as_bytes_and_sits_in_the_row_as_a_part() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_model_that_sees_gets_the_image_once_then_an_anchor_and_recall_brings_it_back() {
+async fn a_model_that_sees_gets_the_image_in_every_request_and_recall_carries_it_to_a_new_row() {
+    // #868 (owner, 2026-12-07): an image row is whole in every request until a compaction
+    // makes it a placeholder; a recall of it brings the image in a NEW reply row
     let tmp = TempDir::new().unwrap();
     let (kernel, chat, script) =
         chat_with(&tmp, "img_see", caps(true, 5, 5_000_000, 1_150_000)).await;
     put_file(&tmp, "pic.png", &png(64, 48));
     say(&kernel, &chat, "look", json!([{"path": "pic.png"}])).await;
-    // the request where the model is to see it: the part rides on the message
     let first = script.request_messages(0);
     let sent = message(&first, "look");
     assert_eq!(sent["images"].as_array().map(Vec::len), Some(1), "{sent}");
@@ -187,47 +188,34 @@ async fn a_model_that_sees_gets_the_image_once_then_an_anchor_and_recall_brings_
     let id = user_rows(&rows(&kernel, &chat).await)[0]["id"]
         .as_i64()
         .unwrap();
-    // the next request: the model has answered, the image is an anchor
-    say(&kernel, &chat, "and now", json!(null)).await;
-    let second = script.request_messages(1);
-    let old = message(&second, "look");
-    assert!(old.get("images").is_none(), "{old}");
-    // the default type's marker: its facts, and the `recall` that brings it back
-    let anchor = format!(
-        "<image id=\"{id}\" width=\"64\" height=\"48\" type=\"image/png\" tokens=\"4\"/> unfold: {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{chat}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}"
-    );
-    assert_eq!(text_of(old), json!(format!("look\n{anchor}")));
-    // recall brings it back, once
+    // the next requests: the model has answered, the row is still whole
+    for (n, text) in [(1, "and now"), (2, "and then")] {
+        say(&kernel, &chat, text, json!(null)).await;
+        let req = script.request_messages(n);
+        let old = message(&req, "look");
+        assert_eq!(old["images"].as_array().map(Vec::len), Some(1), "request {n}: {old}");
+        assert_eq!(text_of(old), json!("look"), "no anchor beside it");
+    }
+    // a recall of the row names its images and carries them for the reply row
     let back = ask(&kernel, &chat, json!({"type": "recall", "id": id})).await;
+    let note = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HERE, &[("n", "1")]);
     assert!(
-        back["messages"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("come back"),
+        back["messages"][0]["content"].as_str().unwrap().contains(&note),
         "{back}"
     );
-    say(&kernel, &chat, "again", json!(null)).await;
-    let third = script.request_messages(2);
-    assert_eq!(
-        message(&third, "look")["images"].as_array().map(Vec::len),
-        Some(1)
-    );
-    say(&kernel, &chat, "once more", json!(null)).await;
-    let fourth = script.request_messages(3);
-    assert!(message(&fourth, "look").get("images").is_none());
-    // the requests' parts name the forms
+    // the answer is the row and nothing else: the parts are no key of it (#868)
+    let keys: Vec<&String> = back.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["messages", "total", "truncated"], "{back}");
+    assert!(!back.to_string().contains("\"ref\""), "no image part in the answer: {back}");
+    // the requests' parts name the form
     let all: String = rows(&kernel, &chat)
         .await
         .iter()
         .filter(|r| r["role"] == "assistant")
         .map(|r| r["attributes"]["parts"].to_string())
         .collect();
-    for form in ["image", "image_anchor", "image_recalled"] {
-        assert!(
-            all.contains(&format!("\"form\":\"{form}\"")),
-            "no {form}: {all}"
-        );
-    }
+    assert!(all.contains("\"form\":\"image\""), "no image form: {all}");
+    assert!(!all.contains("image_anchor"), "{all}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -302,9 +290,10 @@ async fn one_chat_goes_from_an_image_model_to_a_text_model_and_back() {
         Some(1),
         "{back:?}"
     );
-    assert!(
-        message(&back, "first").get("images").is_none(),
-        "an answered row is an anchor"
+    assert_eq!(
+        message(&back, "first")["images"].as_array().map(Vec::len),
+        Some(1),
+        "an answered row stays whole"
     );
     // the store was never changed by any of it: the first part is still the first row's
     let after = rows(&kernel, &chat).await;
@@ -690,4 +679,18 @@ struct NoLive;
 #[async_trait::async_trait]
 impl crate::provider::Live for NoLive {
     async fn token(&self, _t: &str) {}
+}
+
+#[test]
+fn the_failed_image_recall_text_names_the_row_and_the_error_and_not_the_message() {
+    let t = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_FAILED, &[("id", "42"), ("error", "store down")]);
+    assert!(t.contains("42") && t.contains("store down"), "{t}");
+    assert!(!t.contains("are in this message"), "{t}");
+}
+
+#[test]
+fn a_row_without_images_attaches_nothing() {
+    let kernel = Arc::new(Kernel::new());
+    let rows = vec![json!({"id": 7, "role": "user", "content": "plain"})];
+    assert!(crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none());
 }

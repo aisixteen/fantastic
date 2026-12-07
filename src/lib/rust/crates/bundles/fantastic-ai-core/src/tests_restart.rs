@@ -242,6 +242,10 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         *sa.responder.lock().unwrap() = Some(Box::new(answer(DONE.to_string())));
         assert_eq!(kernel.start(true).await["started"], json!(true));
 
+        // the start settled the cut calls; a settle row waits for its call row to be stored, so
+        // the ledger tells them cancelled once the held rows are flushed (as the first life's
+        // dump waits for its flush)
+        kernel.flush_executions().await;
         // THE LEDGER: the call that died is a dead letter, nothing is in flight; the
         // asker's message to the lead was acked at once, so it is no dead letter
         let entries = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(

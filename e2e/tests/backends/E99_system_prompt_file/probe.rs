@@ -12,17 +12,19 @@
 //!
 //!   1. the file is the block, its placeholders filled per agent (`{store}`), an unknown
 //!      `{…}` kept verbatim;
-//!   2. an editor's save (a direct write) is the block on a following pass — no restart —
-//!      and `{self}` is this agent's identity;
-//!   3. an atomic save (a temp file renamed over) is seen too;
-//!   4. precedence: the record's `system_prompt` beats the file; null brings it back;
+//!   2. an editor's save (a direct write) is the block after the kernel RESTARTS (#868: the
+//!      system block is fixed for a run, built at its first request), and `{self}` is this
+//!      agent's identity; before the restart the block is the one already sent;
+//!   3. an atomic save (a temp file renamed over) is seen after a restart too;
+//!   4. precedence: the record's `system_prompt` beats the file; null brings it back (each
+//!      edit lands at a restart);
 //!   5. `{self}\n\n{howto}` in the file == the default block, byte for byte;
-//!   6. the file deleted → the pass fails naming the path (and reflect's
-//!      `system_prompt_file_error` says it); written again → the file once more, the error
-//!      gone;
-//!   7. a view the agent holds no line on → the pass fails with the unknown answer for the
-//!      view, nothing of the file reaches the model; the line written into the agent's
-//!      `can` → the file reads (the view cannot block it);
+//!   6. the file deleted → after a restart the pass fails naming the path (and reflect's
+//!      `system_prompt_file_error` says it); written again → after a restart the file once
+//!      more, the error gone;
+//!   7. a view the agent holds no line on → after a restart the pass fails with the unknown
+//!      answer for the view, nothing of the file reaches the model; the line written into
+//!      the agent's `can` → after a restart the file reads (the view cannot block it);
 //!   8. a path with no `file_bridge_id` → the pass fails; `file_bridge_id` alone → the
 //!      default block;
 //!   9. a malformed value is refused at the write.
@@ -55,12 +57,21 @@ const PATH: &str = "prompt.md";
 const READER: &str = "pf_reader";
 
 struct Env<'a> {
-    hk: &'a HostKernel,
+    hk: HostKernel,
+    spec: &'a fantastic_e2e::host::KernelSpec,
     stub: &'a Mock,
     work: &'a Path,
 }
 
 impl Env<'_> {
+    /// THE KERNEL RESTARTS on its folder: the chat's run state is gone and its record, with
+    /// whatever was edited, is read again; the next pass builds the system block anew.
+    async fn restart(&mut self) -> Result<()> {
+        self.hk.close().await;
+        self.hk = HostKernel::boot(self.spec, self.work).await?;
+        Ok(())
+    }
+
     async fn update(&self, aid: &str, fields: Value) -> Result<Value> {
         let mut p = json!({"type": "update_agent", "id": aid});
         p.as_object_mut().expect("a map").extend(fields.as_object().cloned().unwrap_or_default());
@@ -81,7 +92,7 @@ impl Env<'_> {
         let before = self.stub.passes().len();
         // the pass is followed to its end (sends run in order, #865): a send made while the
         // last pass still runs queues behind it, and its `done` would end the next follow
-        run_pass(self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
+        run_pass(&self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
         let seen = self.stub.passes();
         if seen.len() <= before {
             return Ok("<no request>".into());
@@ -90,55 +101,19 @@ impl Env<'_> {
         Ok(if i.is_null() { "None".into() } else { text_of(&i) })
     }
 
-    /// Passes until `pred(block)` (the watcher marks the text stale; a pass after that
-    /// reads it again).
-    async fn pass_until(&self, pred: impl Fn(&str) -> bool) -> Result<String> {
-        let mut got = String::new();
-        for _ in 0..12 {
-            got = self.one_pass().await?;
-            if pred(&got) {
-                break;
-            }
-            // NO EVENT: the kernel's file watcher marks the text stale with no notice to
-            // the run; the next pass is the read
-            sleep_ms(250).await;
-        }
-        Ok(got)
-    }
-
     async fn save(&self, text: &str) -> Result<()> {
-        sleep_ms(300).await; // NO EVENT: one save per watcher burst (the watcher's debounce shows nowhere)
         std::fs::write(self.work.join(PATH), text)?;
         Ok(())
-    }
-
-    async fn failed_pass_quiet(&self) -> Result<(String, bool)> {
-        let before = self.stub.passes().len();
-        let out = run_pass(self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
-        Ok((out.error.unwrap_or_default(), self.stub.passes().len() > before))
     }
 
     /// A pass that must fail loud: the send is acked (#795), its `failed` status names why
     /// (`error`), no model request.
     async fn failed_pass(&self, c: &mut Checks) -> Result<String> {
         let before = self.stub.passes().len();
-        let out = run_pass(self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
+        let out = run_pass(&self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
         sleep_ms(300).await; // an ABSENCE window: no request reaches the model; no event says none came
         c.need(self.stub.passes().len() == before, "the model was not called on another block");
         Ok(out.error.unwrap_or_default())
-    }
-
-    async fn failed_until(&self, pred: impl Fn(&str) -> bool) -> Result<(String, bool)> {
-        let mut r = (String::new(), false);
-        for _ in 0..12 {
-            r = self.failed_pass_quiet().await?;
-            if pred(&r.0) {
-                break;
-            }
-            // NO EVENT: the file watcher's view of the deletion shows nowhere; the next pass reads it
-            sleep_ms(250).await;
-        }
-        Ok(r)
     }
 
     /// A `file_bridge` exposing `path` and its file view `view` of that path, a child
@@ -173,17 +148,17 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     spec.env.push((KEY_VAR.to_string(), key.clone()));
     let work = oslayer::mkdtemp("e2e-system-prompt-file-")?;
     let mut c = Checks::new();
-    let mut hk = HostKernel::boot(&spec, &work).await?;
-    let out = steps(&Env { hk: &hk, stub: &stub, work: &work }, &key, &mut c).await;
-    hk.close().await;
+    let hk = HostKernel::boot(&spec, &work).await?;
+    let mut env = Env { hk, spec: &spec, stub: &stub, work: &work };
+    let out = steps(&mut env, &key, &mut c).await;
+    env.hk.close().await;
     stub.stop();
     let _ = std::fs::remove_dir_all(&work);
     out?;
     Ok(c.outcome(&ctx.runtime))
 }
 
-async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
-    let hk = e.hk;
+async fn steps(e: &mut Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
     let prompt = e.work.join(PATH);
     // the chat's lines: its store, the prompt view (read + watch), its provider
     let ai_can = json!({"memory": all(), "pf": call(&VIEW_VERBS), "ai_provider": provider_line()});
@@ -196,7 +171,7 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
     std::fs::write(&prompt, "ROLE-ONE store={store} {nope}\n")?;
     e.view_of(c, "pf_fb", "pf", PATH).await?;
     // a sibling holding only a `pf` line (written after pf exists): no line on the key store
-    let rec = hk
+    let rec = e.hk
         .create(json!({"parent_id": "rest", "handler_module": "user_probe.tools", "id": READER, "can": {"pf": call(&VIEW_VERBS)}}))
         .await?;
     c.need(rec["id"] == READER, format!("create {READER}: {}", short(&rec, 200)));
@@ -212,20 +187,20 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
            format!("{READER}'s reflect of pf lists only its line's verbs: {shown_sorted:?} ({})",
                    if shown.is_empty() { short(&got, 200) } else { String::new() }));
     // the provider (endpoint, key) and the chat `ai` naming it: the file and its view are the chat's
-    let rec = hk
+    let rec = e.hk
         .create(json!({"parent_id": "rest", "handler_module": "responses_backend.tools", "id": "ai_provider",
                        "endpoint": e.stub.url(), "model": "stub-model",
                        "credentials": {"store": "creds", "ref": "stub"}, "memory_store_id": "memory",
                        "can": {"memory": all(), "creds": get()}}))
         .await?;
     c.need(rec["id"] == "ai_provider", format!("create ai_provider: {}", short(&rec, 200)));
-    let rec = hk
+    let rec = e.hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": "ai",
                        "provider_id": "ai_provider", "model": "stub-model", "memory_store_id": "memory",
                        "can": ai_can}))
         .await?;
     c.need(rec["id"] == "ai", format!("create ai: {}", short(&rec, 200)));
-    let held = hk.send("ai", json!({"type": "reflect"})).await?["can"].clone();
+    let held = e.hk.send("ai", json!({"type": "reflect"})).await?["can"].clone();
     c.need(held["pf"] == call(&VIEW_VERBS), format!("ai's record holds exactly its pf line: {}", held["pf"]));
 
     // 9 · a malformed value is refused at the write
@@ -240,71 +215,87 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
 
     // 8 · a path with no file_bridge_id fails; file_bridge_id alone is the default
     e.update("ai", json!({"system_prompt_file": PATH})).await?;
+    e.restart().await?;
     let r = e.failed_pass(c).await?;
     c.need(r.contains("no file_bridge_id"), format!("a path without file_bridge_id fails loud: {}", cut(&r, 200)));
     e.update("ai", json!({"system_prompt_file": null})).await?;
     e.update("ai", json!({"file_bridge_id": "pf"})).await?;
+    e.restart().await?;
     let b = e.one_pass().await?;
     c.need(b.contains("You are `ai`."), "file_bridge_id alone: the default block");
     let r = e.update("ai", json!({"system_prompt_file": PATH})).await?;
     c.need(r["updated"] == true, format!("system_prompt_file set: {}", short(&r, 200)));
+    e.restart().await?;
 
     // 1 · the file is the block; {store} filled, an unknown {…} kept
     let b = e.one_pass().await?;
     c.need(b == "ROLE-ONE store=memory {nope}\n", format!("the file is the block: {:?}", cut(&b, 120)));
     c.need(e.reflect_error().await?.is_null(), "no system_prompt_file_error while it reads");
 
-    // 2 · an editor's save, live on a following pass; {self} filled
+    // 2 · an editor's save: the block of the run is unchanged, the restart's is the file; {self} filled
     e.save("ROLE-TWO {self}\n").await?;
-    let b = e.pass_until(|s| s.starts_with("ROLE-TWO")).await?;
-    c.need(b.starts_with("ROLE-TWO You are `ai`."), format!("an editor's save is live: {:?}", cut(&b, 120)));
+    let b = e.one_pass().await?;
+    c.need(b == "ROLE-ONE store=memory {nope}\n", format!("the save changes nothing mid-run: {:?}", cut(&b, 120)));
+    e.restart().await?;
+    let b = e.one_pass().await?;
+    c.need(b.starts_with("ROLE-TWO You are `ai`."), format!("an editor's save is the block after a restart: {:?}", cut(&b, 120)));
 
     // 3 · an atomic save (temp + rename over)
-    sleep_ms(300).await; // NO EVENT: a new watcher burst (the debounce shows nowhere)
     let tmp = e.work.join(".prompt.md.tmp");
     std::fs::write(&tmp, "ROLE-THREE\n")?;
     std::fs::rename(&tmp, &prompt)?;
-    let b = e.pass_until(|s| s == "ROLE-THREE\n").await?;
-    c.need(b == "ROLE-THREE\n", format!("an atomic save is live: {:?}", cut(&b, 120)));
+    e.restart().await?;
+    let b = e.one_pass().await?;
+    c.need(b == "ROLE-THREE\n", format!("an atomic save is the block after a restart: {:?}", cut(&b, 120)));
 
     // 4 · precedence: record > file; null brings the file back
     e.update("ai", json!({"system_prompt": "RECORD"})).await?;
+    e.restart().await?;
     let b = e.one_pass().await?;
     c.need(b == "RECORD", format!("the record's system_prompt beats the file: {:?}", cut(&b, 80)));
     e.update("ai", json!({"system_prompt": null})).await?;
+    e.restart().await?;
     let b = e.one_pass().await?;
     c.need(b == "ROLE-THREE\n", format!("null: the file again: {:?}", cut(&b, 80)));
 
     // 5 · the default layout in placeholders IS the default block
     e.save("{self}\n\n{howto}").await?;
-    let layout = e.pass_until(|s| s.contains("You are `ai`.")).await?;
+    e.restart().await?;
+    let layout = e.one_pass().await?;
     e.update("ai", json!({"system_prompt_file": null})).await?;
+    e.restart().await?;
     let plain = e.one_pass().await?;
     c.need(layout == plain && plain.contains("You are `ai`."),
            format!("{{self}}\\n\\n{{howto}} == the default block ({} vs {} chars)", layout.chars().count(), plain.chars().count()));
     e.update("ai", json!({"system_prompt_file": PATH})).await?;
+    e.restart().await?;
 
     // 6 · deleted → the pass fails + the error; written again → the file
     e.save("BACK\n").await?;
-    e.pass_until(|s| s == "BACK\n").await?;
-    sleep_ms(300).await; // NO EVENT: a new watcher burst (the debounce shows nowhere)
+    e.restart().await?;
+    let b = e.one_pass().await?;
+    c.need(b == "BACK\n", format!("saved: the file after a restart: {:?}", cut(&b, 80)));
     std::fs::remove_file(&prompt)?;
-    let (err, called) = e.failed_until(|s| s.contains("prompt.md")).await?;
-    c.need(err.contains("prompt.md") && !called, format!("the file deleted: the pass fails loud: {}", cut(&json!({"error": err, "_called": called}).to_string(), 200)));
+    e.restart().await?;
+    let before = e.stub.passes().len();
+    let r = e.failed_pass(c).await?;
+    c.need(r.contains("prompt.md") && e.stub.passes().len() == before, format!("the file deleted: the pass fails loud after a restart: {}", cut(&r, 200)));
     let why = e.reflect_error().await?;
     c.need(text_of(&why).contains("prompt.md"), format!("reflect names why: {why}"));
     e.save("AGAIN\n").await?;
-    let b = e.pass_until(|s| s == "AGAIN\n").await?;
-    c.need(b == "AGAIN\n", format!("written again: the file once more: {:?}", cut(&b, 80)));
+    e.restart().await?;
+    let b = e.one_pass().await?;
+    c.need(b == "AGAIN\n", format!("written again: the file once more after a restart: {:?}", cut(&b, 80)));
     c.need(e.reflect_error().await?.is_null(), "the error is gone once a read succeeds");
 
     // 7 · a view the AI holds no line on: nothing of the file is read
     std::fs::write(e.work.join("sealed.md"), "SECRET-ROLE\n")?;
     e.view_of(c, "sealed_fb", "pf_sealed", "sealed.md").await?;
-    let can = hk.send("ai", json!({"type": "reflect"})).await?["can"].clone();
+    let can = e.hk.send("ai", json!({"type": "reflect"})).await?["can"].clone();
     c.need(can.get("pf_sealed").is_none(), "ai holds no line on pf_sealed");
     let r = e.update("ai", json!({"file_bridge_id": "pf_sealed", "system_prompt_file": "sealed.md"})).await?;
     c.need(r["updated"] == true, format!("ai names pf_sealed: {}", short(&r, 200)));
+    e.restart().await?;
     let r = e.failed_pass(c).await?;
     c.need(r.contains("no agent 'pf_sealed'") && !r.contains("SECRET-ROLE"),
            format!("no line on the view: the pass fails with the unknown answer: {}", cut(&r, 200)));
@@ -313,7 +304,8 @@ async fn steps(e: &Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
     can2["pf_sealed"] = call(&VIEW_VERBS);
     let r = e.update("ai", json!({"can": can2})).await?;
     c.need(r["updated"] == true, format!("ai's can gains the pf_sealed line: {}", short(&r, 200)));
-    let b = e.pass_until(|s| s == "SECRET-ROLE\n").await?;
+    e.restart().await?;
+    let b = e.one_pass().await?;
     c.need(b == "SECRET-ROLE\n", format!("with the line, the sealed file is the block: {:?}", cut(&b, 80)));
     Ok(())
 }

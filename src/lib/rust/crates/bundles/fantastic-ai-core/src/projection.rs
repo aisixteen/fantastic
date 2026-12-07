@@ -2,9 +2,9 @@
 //! agent's token budget via its configured `context_strategy`, prepend the
 //! ONE canonical `[context-notice]`, and push a `context` event to the
 //! caller. The `too_small` failsafe is a failfast (model NOT called) that
-//! also pushes a `context:too_small` event — NOT a fallback. The durable
-//! store is untouched (the notice lives only in the model view). Mirrors the
-//! Python `ai_core/core.py` `_project_context` / `_context_notice`.
+//! also pushes a `context:too_small` event — NOT a fallback. The notice is a stored row
+//! (kind `compaction`) written with the view row, listed first in the view, so every later
+//! request carries it unchanged (#868). Mirrors the Python `ai_core/core.py` `_project_context` / `_context_notice`.
 
 use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{budget as agent_budget, recent_n as cfg_recent_n, resolve_context_window};
@@ -258,18 +258,30 @@ async fn ended<R, F, Fut>(
     // resolution — so the next pass (and the next process) rebuilds the same bytes.
     // The fold rows this projection made go in the same append, before it (#766 RS5).
     // `projection.view_ids` below is read after it, so it names the minted ids.
-    let ids: Vec<Value> = sh
-        .out_body
-        .iter()
-        .filter_map(|m| {
+    //
+    // THE NOTICE IS A STORED ROW (#868, owner 2026-12-06): written in the same append, listed
+    // first in the view, so every later request carries it unchanged: the compaction shows
+    // in one request, and the rows after it extend that request byte for byte.
+    let notice_id = who.kernel.mint_id();
+    let mut notice_row = sh.notice.clone();
+    notice_row["kind"] = json!("compaction");
+    notice_row["id"] = json!(notice_id);
+    notice_row["ts"] = json!(crate::helpers::now_secs());
+    let ids: Vec<Value> = std::iter::once(json!({"id": notice_id, "res": "full"}))
+        .chain(sh.out_body.iter().filter_map(|m| {
             m.get("id")
                 .and_then(Value::as_i64)
-                .map(|id| json!({"id": id, "res": res_of(m)}))
-        })
+                .map(|id| {
+                    // an image row made a placeholder is listed so, and stays one
+                    let res = if res_of(m) == "full" && m.get("image_form").and_then(Value::as_str) == Some(crate::images::Form::Anchor.name()) { "anchor" } else { res_of(m) };
+                    json!({"id": id, "res": res})
+                })
+        }))
         .collect();
     let why = format!("projection: {}", sh.strat_name);
     let (me, k) = (who.self_id.clone(), Arc::clone(&who.kernel));
-    let folds = sh.proj.folds.clone();
+    let mut folds = sh.proj.folds.clone();
+    folds.push(notice_row);
     crate::steps::save_view(&me, &k, &folds, &ids, sh.budget, &why, (pass, who, sh, rec, next), move |(pass, who, sh, rec, next), minted| async move {
         match minted {
             Ok(minted) => {
@@ -307,7 +319,13 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     } else {
         agent_budget(&meta, model_window)
     };
-    if total(&messages) <= (b as f64 * TRIGGER) as i64 {
+    // A NEW IMAGE PAST THE MODEL'S LIMIT IS A COMPACTION (#868, owner 2026-12-07): the images
+    // the request would carry are counted; over the limit, the compaction runs as for a full
+    // window and the older image rows become placeholders in it
+    let max_images = if crate::images::can(&meta, crate::images::NEEDS) { crate::images::limits(&meta).max_images } else { None };
+    let image_count: i64 = messages.iter().filter_map(|m| m.get("images").and_then(Value::as_array)).map(|a| a.len() as i64).sum();
+    let images_over = max_images.is_some_and(|n| image_count > n);
+    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
             "fired": false,
             "trigger": TRIGGER,
@@ -316,7 +334,12 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         return Ok(Fitted::Unfired(messages));
     }
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
-    let body: Vec<Value> = messages.iter().skip(1).cloned().collect();
+    // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
+    // part of what a strategy keeps, drops or summarises
+    let is_notice = |m: &Value| crate::model_format::map::shows(m, |p| matches!(p, crate::model_format::map::Piece::Notice { .. }));
+    let body: Vec<Value> = messages.iter().skip(1).filter(|m| !is_notice(m)).cloned().collect();
+    // its summary is not lost: a compaction's summary covers it ([`compact`])
+    let earlier: Vec<Value> = messages.iter().skip(1).filter(|m| is_notice(m)).cloned().collect();
     if body.is_empty() {
         *state.projection.lock().expect("projection poisoned") = Some(json!({"fired": false}));
         return Ok(Fitted::Unfired(messages));
@@ -396,11 +419,15 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         kernel,
         client_id,
     };
+    // EVERY STRATEGY LANDS AT `LOW` of the body budget (#868, owner 2026-12-07), so the
+    // request after a compaction is well under TRIGGER and extends it until the prompt
+    // grows to the trigger again; strip and fold take `LOW` themselves
+    let low = (body_budget as f64 * crate::constants::LOW) as i64;
     let mut proj = match strat_name.as_str() {
-        "truncate" => truncate(&body, body_budget, &size),
+        "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, recent, body_budget, pass)?,
+        _ => compact(&body, &earlier, recent, low, pass)?,
     };
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(
@@ -437,6 +464,9 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     while out_body.len() > 1 && over(&out_body) {
         out_body = out_body[1..].to_vec();
     }
+    if images_over {
+        anchor_old_images(&mut out_body);
+    }
     Ok(Fitted::Shaped(Shaped {
         system_block,
         notice,
@@ -447,6 +477,25 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         calib,
         body_len: body.len(),
     }))
+}
+
+/// THE OLDER IMAGES BECOME PLACEHOLDERS: every image row up to the last answer is shown as
+/// its anchor; the rows after it (the messages this pass reads, the new image among them)
+/// stay whole.
+fn anchor_old_images(body: &mut [Value]) {
+    let Some(last_answer) = body.iter().rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant")) else {
+        return;
+    };
+    for m in body.iter_mut().take(last_answer) {
+        if m.get("images").is_none() {
+            continue;
+        }
+        let info = m.get("image_info").and_then(Value::as_array).cloned().unwrap_or_default();
+        let id = m.get("id").and_then(Value::as_i64);
+        let mut anchored = crate::images::render(m.take(), &info, id, crate::images::Form::Anchor);
+        anchored["form"] = json!(crate::images::Form::Anchor.name());
+        *m = anchored;
+    }
 }
 
 /// A shaped projection whose view row is written: the minted fold ids shown, the

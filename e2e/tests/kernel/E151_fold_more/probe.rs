@@ -36,8 +36,8 @@
 //!   U  a person's fold, the free twin of E72_user_fold: after three passes the person (the test,
 //!      over `web_rest`) sends `context_fold` for the two rows of the second pass with a given
 //!      summary. A fold row lands (`[fold ID · 2 refs · L1] "title"`), the next request has it in
-//!      place of those rows, a large read reply is whole in its pass and its anchor in the next
-//!      while the fold line stays, and the folded rows are still in the store (`recall`,
+//!      place of those rows, a large read reply is folded from its first send (summarised before it
+//!      is sent, #868) and stays so while the fold line stays, and the folded rows are still in the store (`recall`,
 //!      `history {fold}`).
 
 use fantastic_e2e::ai::toolparse::send_text;

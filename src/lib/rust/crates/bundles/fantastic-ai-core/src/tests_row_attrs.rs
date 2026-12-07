@@ -314,9 +314,8 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
 async fn two_identical_builds_give_the_same_parts_and_a_changed_prompt_only_its_own() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ra_hash").await;
-    let state = crate::state::state_for(&agent);
     let build = |prompt: &'static str| {
-        let (kernel, agent, state) = (kernel.clone(), agent.clone(), state.clone());
+        let (kernel, agent) = (kernel.clone(), agent.clone());
         async move {
             // the record's prompt: a send carries none
             let r = ask(
@@ -326,6 +325,9 @@ async fn two_identical_builds_give_the_same_parts_and_a_changed_prompt_only_its_
             )
             .await;
             assert!(r.get("error").is_none(), "{r}");
+            // the block is fixed for a run (#868): the edit lands at a restart
+            crate::state::drop_state(&agent);
+            let state = crate::state::state_for(&agent);
             fantastic_kernel::test_support::as_agent(
                 agent.clone(),
                 crate::assembly::assemble_messages(
@@ -376,6 +378,7 @@ async fn a_changed_prompt_file_changes_only_the_prompt_file_part() {
     next_change(&mut changes, "prompt.md").await;
     let mut after = before.clone();
     for _ in 0..10 {
+        crate::state::drop_state(&agent);
         say(&kernel, &agent, "go").await;
         after = replay(&rows(&kernel, &agent).await).pop().unwrap().1;
         if part(&after, "prompt_file")["hash"] != part(&before, "prompt_file")["hash"] {

@@ -561,11 +561,10 @@ impl Attaching {
 /// How an image part shows in a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Form {
-    /// The image itself, in the request where the model is to see it.
+    /// The image itself, in every request, until a compaction makes the row a placeholder.
     Image,
-    /// The image itself, brought back by `recall` (once).
-    Recalled,
-    /// A line naming the image, once the model has answered: `recall {id}` brings it back.
+    /// A line naming the image, once a compaction made its row a placeholder: a `recall` of
+    /// it brings the image back in a new reply row.
     Anchor,
     /// A line standing in for an image the model cannot be shown.
     Alt,
@@ -576,7 +575,6 @@ impl Form {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Image => "image",
-            Self::Recalled => "image_recalled",
             Self::Anchor => "image_anchor",
             Self::Alt => "image_alt",
         }
@@ -601,7 +599,7 @@ fn name_of(part: &Value, info: &[Value]) -> String {
         .unwrap_or_default()
 }
 
-/// `message` as the request carries it in `form`: `Image` and `Recalled` keep the parts on
+/// `message` as the request carries it in `form`: `Image` keeps the parts on
 /// the message (the provider remaps them to its wire), `Anchor` and `Alt` leave a
 /// [`Piece::Image`] per image after its text (the type's line for it is written by the
 /// map). The form is noted on the message as `image_form`, for the request's
@@ -612,7 +610,7 @@ pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, fo
     let shown = match form {
         Form::Anchor => Some(ImageForm::Anchor),
         Form::Alt => Some(ImageForm::Alt),
-        Form::Image | Form::Recalled => None,
+        Form::Image => None,
     };
     if let Some(how) = shown {
         let mut pieces = pieces_of(&message);
@@ -639,6 +637,13 @@ pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, fo
     }
     if let Some(m) = message.as_object_mut() {
         m.insert("image_form".into(), json!(form.name()));
+        // the whole image keeps what names it, for the compaction that makes it a placeholder
+        // from the message in flight (same bytes as a later request's, #868)
+        if form == Form::Image {
+            m.insert("image_info".into(), Value::Array(info.to_vec()));
+        } else {
+            m.remove("image_info");
+        }
     }
     message
 }

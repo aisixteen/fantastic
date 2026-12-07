@@ -634,25 +634,15 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
         {
             m["thinking"] = t.clone();
         }
-        // AN IMAGE ROW comes back with its image, once: shown whole in the next request
-        // by a model that can see it (#622)
+        // AN IMAGE ROW comes back with its image in a NEW reply row (#868): the route puts
+        // the parts on that row ([`crate::route`]); the answer says only how many there are
         if let Some(parts) = crate::images::parts_of(row) {
             let seen = crate::images::can(&agent_meta(agent_id, kernel), crate::images::NEEDS);
+            let n = parts.len().to_string();
             let how = if seen {
-                state_for(agent_id)
-                    .recalled_images
-                    .lock()
-                    .expect("recalled poisoned")
-                    .push(id);
-                format!(
-                    "{} image(s) of this row come back in your next request, once",
-                    parts.len()
-                )
+                crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HERE, &[("n", &n)])
             } else {
-                format!(
-                    "{} image(s) of this row, not shown to this model",
-                    parts.len()
-                )
+                crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HIDDEN, &[("n", &n)])
             };
             let text = m["content"].as_str().unwrap_or("");
             m["content"] = json!(if text.is_empty() {

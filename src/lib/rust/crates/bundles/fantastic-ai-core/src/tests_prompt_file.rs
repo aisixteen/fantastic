@@ -33,6 +33,8 @@ async fn run_pass(
     n: usize,
     extra: Value,
 ) -> String {
+    // the system block is fixed for a run (#868): each pass starts a run, as a restart does
+    crate::state::drop_state(backend);
     let mut p = json!({"type": "send", "text": "go"});
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;

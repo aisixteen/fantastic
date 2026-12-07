@@ -379,3 +379,54 @@ fn sent_order_moves_only_what_the_request_did_not_hold() {
     ];
     assert_eq!(order(own), [1, 3, 4, 2]);
 }
+
+fn incoming(text: &str, origin: &str) -> crate::life::Incoming {
+    crate::life::Incoming {
+        text: text.to_string(),
+        client_id: "cli".to_string(),
+        origin: origin.to_string(),
+        notice: false,
+        attached: None,
+    }
+}
+
+/// Arrivals that come together land in the head in the order of their ids (#868): the
+/// sort by id never moves a row a request already carried.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn arrivals_that_come_together_land_in_the_order_of_their_ids() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, ai) = mk_kernel(&tmp, "arr_order").await;
+    let mut tasks = Vec::new();
+    for n in 0..24 {
+        let (k, a) = (Arc::clone(&kernel), ai.clone());
+        tasks.push(tokio::spawn(async move {
+            as_agent(a.clone(), crate::life::arrived(&k, &a, incoming(&format!("m{n}"), "cli"), false)).await.expect("stored")
+        }));
+    }
+    for t in tasks {
+        t.await.unwrap();
+    }
+    let head = as_agent(ai.clone(), crate::memory::load_history(&ai, &kernel, false)).await.expect("the head");
+    let ids: Vec<i64> = head.iter().filter_map(|r| r["id"].as_i64()).collect();
+    assert_eq!(ids.len(), 24);
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "the head is not in id order: {ids:?}");
+}
+
+/// A refused append gives the gate and the debt back: the next arrival is stored and the agent
+/// owes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_arrival_releases_the_gate_and_its_debt() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, ai) = mk_kernel(&tmp, "arr_refused") .await;
+    let huge = "x".repeat(2_000_000);
+    let refused = as_agent(ai.clone(), crate::life::arrived(&kernel, &ai, incoming("too big", &huge), false)).await;
+    assert!(refused.is_err(), "a row over the cap is refused");
+    let next = tokio::time::timeout(
+        Duration::from_secs(10),
+        as_agent(ai.clone(), crate::life::arrived(&kernel, &ai, incoming("fine", "cli"), false)),
+    )
+    .await
+    .expect("the gate was never released");
+    assert!(next.is_ok(), "{next:?}");
+    assert_eq!(crate::state::state_for(&ai).life.lock().unwrap().open, 0, "nothing is owed");
+}

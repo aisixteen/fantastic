@@ -86,6 +86,23 @@ pub(crate) async fn deliver(
     notice: bool,
     wakes: bool,
 ) {
+    deliver_with(kernel, self_id, dest, text, client_id, born, notice, wakes, None).await;
+}
+
+/// [`deliver`] with the images the row carries (a `recall` of an image row, #868): they
+/// ride on a message to the agent itself only.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn deliver_with(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    dest: &str,
+    text: &str,
+    client_id: &str,
+    born: Born,
+    notice: bool,
+    wakes: bool,
+    attached: Option<crate::images::Attached>,
+) {
     let target_agent = AgentId::from(dest);
     let late = crate::state::incarnation(&target_agent) != born.0;
     if dest == self_id.as_str() {
@@ -107,7 +124,7 @@ pub(crate) async fn deliver(
             client_id: client_id.to_string(),
             origin: self_id.as_str().to_string(),
             notice,
-            attached: None,
+            attached,
         };
         let me = self_id.clone();
         crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
@@ -1190,13 +1207,59 @@ impl Reply {
     /// message — an exec `start`'s when its job exited (#795). An ack of a message to an
     /// AI is stored without a wake (Q2). The call is no longer owed.
     async fn take(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome) {
+        // THE IMAGES OF A RECALLED ROW go on the reply row (#868): read from the row, never
+        // carried in the answer the model or a caller sees
+        if let Some(id) = self.image_recall(&out) {
+            let me = self.batch.self_id.clone();
+            // the row is in the head the chat holds: read there, the store is not asked; a
+            // row older than the head (before a clear) is read from the store whole
+            if let Some(head) = crate::memory::cached_head(&me, kernel) {
+                if head.iter().any(|r| r.get("id").and_then(Value::as_i64) == Some(id)) {
+                    let attached = images_of_row(&me, kernel, &head, id);
+                    return self.settle(kernel, out, attached).await;
+                }
+            }
+            let (this, k) = (self.clone(), Arc::clone(kernel));
+            crate::steps::whole(&me, kernel, (this, out), move |(this, out), rows| async move {
+                match rows {
+                    Ok(rows) => {
+                        let attached = images_of_row(&this.batch.self_id, &k, &rows, id);
+                        this.settle(&k, out, attached).await;
+                    }
+                    // the reply says so: it never says the images are in the message
+                    Err(e) => {
+                        let text = crate::model_format::fill(
+                            crate::model_format::texts::RECALL_IMAGES_FAILED,
+                            &[("id", &id.to_string()), ("error", &e.0)],
+                        );
+                        let failed = fantastic_kernel::Outcome::new(out.pid, Status::Errored, json!({"error": text}));
+                        this.settle(&k, failed, None).await;
+                    }
+                }
+            })
+            .await;
+            return;
+        }
+        self.settle(kernel, out, None).await;
+    }
+
+    /// The row id of a settled `recall` this agent made of its own rows (by id).
+    fn image_recall(&self, out: &fantastic_kernel::Outcome) -> Option<i64> {
+        let o = self.owed.as_ref()?;
+        (o.verb == "recall" && o.target == self.batch.self_id.as_str() && out.status == Status::Completed)
+            .then(|| self.sent.1.get("id").and_then(Value::as_i64))
+            .flatten()
+    }
+
+    /// The reply is rendered and delivered, with the images of the row it recalled.
+    async fn settle(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome, attached: Option<crate::images::Attached>) {
         let me = &self.batch.self_id;
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
             let text = self.batch.block(&pid, &o.target, &o.verb, o.title.as_deref(), o.k, o.m, &body);
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
-            deliver(kernel, me, &o.dest, &text, &self.batch.client_id, self.born, false, !ack).await;
+            deliver_with(kernel, me, &o.dest, &text, &self.batch.client_id, self.born, false, !ack, attached).await;
         }
         crate::life::owe(me, -1);
     }
@@ -1251,6 +1314,19 @@ impl Reply {
         }
         body
     }
+}
+
+/// The images of row `id` among `rows`, for the reply row of its `recall`: none when the
+/// row has none or the chat's model is not shown images.
+pub(crate) fn images_of_row(me: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], id: i64) -> Option<crate::images::Attached> {
+    if !crate::images::can(&crate::helpers::agent_meta(me, kernel), crate::images::NEEDS) {
+        return None;
+    }
+    let row = rows.iter().find(|r| r.get("id").and_then(Value::as_i64) == Some(id))?;
+    Some(crate::images::Attached {
+        parts: crate::images::parts_of(row)?.clone(),
+        info: row["attributes"]["image"].as_array().cloned().unwrap_or_default(),
+    })
 }
 
 /// The route's default deadline for a call to an agent, in seconds. PRECEDENCE:
