@@ -79,3 +79,31 @@ test("the hub: a refused watch is thrown to every holder waiting on it, and hold
   assert.deepEqual(hub.held(), []);
   assert.equal(b.calls.filter((x) => x["type"] === "unwatch_path").length, 0, "nothing was armed, so nothing is unwatched");
 });
+
+test("the hub: a hold dropped before its watch resolves sends its unwatch only after the watch resolved", async () => {
+  const b = new FakeBridge();
+  const hub = new WatchHub(b, b.subscribe);
+  const was = b.call.bind(b);
+  const order: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  b.call = async (p) => {
+    if (p["type"] !== "watch_path") {
+      order.push(String(p["type"]));
+      return was(p);
+    }
+    await gate;
+    const r = await was(p);
+    order.push("watch_path");
+    return r;
+  };
+  const held = hub.hold("src", "a", () => {});
+  await settle();
+  hub.drop("src", "a");
+  await settle();
+  assert.deepEqual(order, [], "the unwatch waits for the watch still running");
+  release();
+  await held;
+  await settle();
+  assert.deepEqual(order, ["watch_path", "unwatch_path"]);
+});

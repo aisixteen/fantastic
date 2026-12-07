@@ -144,6 +144,9 @@ export class WatchHub {
 
   private async disarm(p: string): Promise<void> {
     if (this.bridge.gone?.() === true) return; // the agent went with its watches
+    // a watch still in flight lands first: the unwatch is sent after it, never before
+    await this.arming.get(p)?.catch(() => {});
+    if (this.bridge.gone?.() === true) return;
     const r = await this.bridge.call({ type: "unwatch_path", path: wire(p) });
     if (isRefusal(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
   }
