@@ -941,9 +941,18 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
         if (!order.includes(c.id)) order = [...order, c.id];
         return draw();
       }
-      case "redraw":
-        if (typeof p["id"] === "string") void renderers.redraw(p["id"]);
+      case "redraw": {
+        if (typeof p["id"] !== "string") return;
+        // a renderer that came after its frame was drawn (an agent writing its view late):
+        // the frame is made again, now with it
+        const c = cells.get(p["id"]);
+        if (c !== undefined && !c.has_renderer) {
+          cells.set(c.id, { ...c, has_renderer: true });
+          return draw();
+        }
+        void renderers.redraw(p["id"]);
         return;
+      }
       case "presets":
         programs = p["executables"];
         for (const w of programsWaiting) w(programs);

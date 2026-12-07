@@ -410,13 +410,16 @@ impl BackendBundle {
                 let Some(person) = ChatFields::of(&h, me2.as_str()).ok().and_then(|f| f.person) else {
                     return;
                 };
-                let (h2, by3, me3) = (h.clone(), by2.clone(), me2.clone());
-                by2.own(&h, &person, json!({"type": "path"}), move |out| async move {
-                    if let Some(exes) = out.result.get("executables").filter(|v| v.is_object()) {
-                        follow::emit(&h2, &by3, &me3, json!({"type": follow::PRESETS, "executables": exes})).await;
-                    }
-                })
-                .await;
+                // off this dispatch: the canvas answers its next call while the person scans
+                fantastic_kernel::spawn_inherit(async move {
+                    let (h2, by3, me3) = (h.clone(), by2.clone(), me2.clone());
+                    by2.own(&h, &person, json!({"type": "path"}), move |out| async move {
+                        if let Some(exes) = out.result.get("executables").filter(|v| v.is_object()) {
+                            follow::emit(&h2, &by3, &me3, json!({"type": follow::PRESETS, "executables": exes})).await;
+                        }
+                    })
+                    .await;
+                });
             }),
         )
         .await;
