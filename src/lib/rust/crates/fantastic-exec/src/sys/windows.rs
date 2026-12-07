@@ -64,7 +64,7 @@ use windows_sys::Win32::System::Threading::{
 
 /// One end of the control socket pair, before it is handed to tokio (the
 /// relay's) or to a job (the child's).
-pub(crate) type CtrlEnd = TcpStream;
+pub type CtrlEnd = TcpStream;
 /// The relay's end of the control socket.
 pub type CtrlStream = tokio::net::TcpStream;
 /// The read half of a [`CtrlStream`].
@@ -88,7 +88,7 @@ pub type CtrlWriteHalf = tokio::net::tcp::OwnedWriteHalf;
 ///
 /// `TCP_NODELAY` on both ends: the wire is small frames, and Nagle plus a delayed
 /// ACK would hold a frame written behind an unacknowledged one for up to 200 ms.
-pub(crate) fn ctrl_pair() -> io::Result<(CtrlEnd, CtrlEnd)> {
+pub fn ctrl_pair() -> io::Result<(CtrlEnd, CtrlEnd)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let child = TcpStream::connect(listener.local_addr()?)?;
     let ours = child.local_addr()?;
@@ -106,54 +106,53 @@ pub(crate) fn ctrl_pair() -> io::Result<(CtrlEnd, CtrlEnd)> {
 
 /// The number `FANTASTIC_CTRL_FD` advertises for a control-socket end: its
 /// SOCKET handle, which the job inherits at the same value.
-pub(crate) fn ctrl_number(end: &CtrlEnd) -> u64 {
+pub fn ctrl_number(end: &CtrlEnd) -> u64 {
     end.as_raw_socket()
 }
 
 /// The relay's end, made async (non-blocking, registered with tokio).
-pub(crate) fn ctrl_stream(end: CtrlEnd) -> io::Result<CtrlStream> {
+pub fn ctrl_stream(end: CtrlEnd) -> io::Result<CtrlStream> {
     end.set_nonblocking(true)?;
     CtrlStream::from_std(end)
 }
 
-// ── what every child's environment holds (python `OS_ENV`) ────────────
+// ── what every child's environment holds ────────────
 
 /// The variables the OS needs in every process it starts, passed down whatever
 /// the record's `inherit_env` says: `SYSTEMROOT` — without it a child cannot
 /// start Winsock, so it could not open the control socket (or any socket) at all.
-pub(crate) const OS_ENV: &[&str] = &["SYSTEMROOT"];
+pub const OS_ENV: &[&str] = &["SYSTEMROOT"];
 
-// ── the child's own shell (python `SHELL_VAR` / `LOGIN_ARGS`) ─────────
+// ── the child's own shell ─────────
 
 /// The child env var that names its shell: `COMSPEC`, the command interpreter
 /// every Windows environment names (`SHELL` is a unix convention, unset here).
-pub(crate) const SHELL_VAR: &str = "COMSPEC";
+pub const SHELL_VAR: &str = "COMSPEC";
 
 /// What makes that shell a LOGIN shell: nothing — `cmd.exe` has no login mode
 /// (a console session is already the user's), so `shell: "login"` permits the
 /// same line as `shell: true`.
-pub(crate) const LOGIN_ARGS: &[&str] = &[];
+pub const LOGIN_ARGS: &[&str] = &[];
 
-// ── the PATH grammar (python `proc.resolve`, `shutil.which` on Windows) ──
+// ── the PATH grammar ──
 
 /// The separator between `PATH` entries (`os.pathsep`).
-pub(crate) const PATH_LIST_SEP: char = ';';
+pub const PATH_LIST_SEP: char = ';';
 
-/// python `shutil._WIN_DEFAULT_PATHEXT`: what `which` tries when `PATHEXT` is unset.
+/// What a lookup tries when `PATHEXT` is unset.
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC";
 
 /// A command naming a file — run as written, never searched: one with a `/` or `\`.
-pub(crate) fn names_a_file(command: &str) -> bool {
+pub fn names_a_file(command: &str) -> bool {
     command.contains(['/', '\\'])
 }
 
-/// The file names a bare command may be found under in a `PATH` dir — python
-/// 3.11 `shutil.which`: the name as written when it already ends in a `PATHEXT`
-/// extension, else the name with each extension appended (`python` is
-/// `python.COM`, `python.EXE`, …). `PATHEXT` is read from the kernel's own
-/// environment, as `which` reads `os.environ`: which extensions are executable is
+/// The file names a bare command may be found under in a `PATH` dir — the name as written when it already ends in a `PATHEXT`
+/// extension, else the name with each extension appended (`tool` is
+/// `tool.COM`, `tool.EXE`, …). `PATHEXT` is read from the kernel's own
+/// environment: which extensions are executable is
 /// the OS's judgement, as `access(X_OK)` is on unix — not the child's `PATH`.
-pub(crate) fn exe_names(command: &str) -> Vec<String> {
+pub fn exe_names(command: &str) -> Vec<String> {
     let source = std::env::var("PATHEXT")
         .ok()
         .filter(|s| !s.is_empty())
@@ -170,23 +169,23 @@ pub(crate) fn exe_names(command: &str) -> Vec<String> {
 }
 
 /// The error a PATH search that found nothing answers (`ERROR_FILE_NOT_FOUND`,
-/// python's `ENOENT`).
-pub(crate) fn not_found() -> io::Error {
+/// `ENOENT`).
+pub fn not_found() -> io::Error {
     io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32)
 }
 
 /// Whether `full` is a file this process may run — any regular file: Windows has
-/// no execute bit (python's `os.access(X_OK)` is existence there).
-pub(crate) fn is_executable(full: &Path) -> bool {
+/// no execute bit (a file's existence is all there is to test).
+pub fn is_executable(full: &Path) -> bool {
     full.is_file()
 }
 
 // ── jobs ────────────────────────────────────────────────────────────
 
 /// The exit code a job [`kill_session`] killed reports: what `TerminateJobObject`
-/// gives every process in it — 1, python's `Popen.kill()` (`TerminateProcess(h,
-/// 1)`). Windows has no signal numbers to negate.
-pub(crate) const KILLED_EXIT_CODE: i32 = 1;
+/// gives every process in it — 1, as `TerminateProcess(h,
+/// 1)` does. Windows has no signal numbers to negate.
+pub const KILLED_EXIT_CODE: i32 = 1;
 
 /// A spawned job — the part of tokio's `Child` this crate (and `py_agent`) uses,
 /// over the job's process handle.
@@ -263,10 +262,9 @@ fn job_table() -> MutexGuard<'static, HashMap<u32, OwnedHandle>> {
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), letting it inherit the control socket end `ctrl` — and
 /// nothing else of this process — inside its own Job Object. A pipe job's
-/// stdout/stderr are pipes (stdin is the kernel's, as python's
-/// `create_subprocess_exec` leaves it) and it leads its own process group; a PTY
+/// stdout/stderr are pipes (stdin is the kernel's) and it leads its own process group; a PTY
 /// job runs on the slave's pseudoconsole.
-pub(crate) fn spawn(
+pub fn spawn(
     program: &Path,
     arg0: &str,
     args: &[String],
@@ -550,9 +548,9 @@ impl Drop for AttrList {
     }
 }
 
-/// python `subprocess.list2cmdline`: argv as ONE command line, quoted the way the
-/// MS C runtime splits it back — what `CreateProcessW` takes, and what python's
-/// `create_subprocess_exec` builds on Windows.
+/// argv as ONE command line, quoted the way the
+/// MS C runtime splits it back — what `CreateProcessW` takes, and what a
+/// process spawn builds.
 fn list2cmdline(argv: &[&str]) -> String {
     let mut out = String::new();
     for arg in argv {
@@ -598,7 +596,7 @@ fn list2cmdline(argv: &[&str]) -> String {
 fn env_block(env: &[(String, String)]) -> io::Result<Vec<u16>> {
     let mut vars: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for (k, v) in env {
-        // python `_winapi`: an empty name, or an `=` past the first character (a
+        // an empty name, or an `=` past the first character (a
         // leading one is a drive's cwd, `=C:`), names no variable.
         if k.is_empty() || k.chars().skip(1).any(|c| c == '=') {
             return Err(io::Error::new(
@@ -645,7 +643,7 @@ fn wide(s: &OsStr) -> io::Result<Vec<u16>> {
 /// Kill the job `leader` leads: `TerminateJobObject` on its Job Object — the
 /// program and everything it launched, which cannot have left the job. Returns
 /// whether the job was terminated (`false` for a pid that names no live job).
-pub(crate) fn kill_session(leader: i32) -> bool {
+pub fn kill_session(leader: i32) -> bool {
     let Ok(pid) = u32::try_from(leader) else {
         return false;
     };
@@ -663,9 +661,9 @@ pub(crate) fn kill_session(leader: i32) -> bool {
 /// A pipe job: CTRL_BREAK_EVENT to its process group (it leads one,
 /// `CREATE_NEW_PROCESS_GROUP`). Windows cannot address a CTRL_C_EVENT to one
 /// group — it reaches every process on the console or none — so the break is the
-/// one interrupt a single job can be sent (python sees it as `SIGBREAK`). It
+/// one interrupt a single job can be sent. It
 /// reaches the job only through a console the kernel shares with it.
-pub(crate) fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
+pub fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
     match pty {
         Some(m) => write_handle(&m.input, b"\x03").is_ok(),
         // SAFETY: plain values; a group that is gone fails the call.
@@ -673,22 +671,22 @@ pub(crate) fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
     }
 }
 
-/// python's `Process.returncode`: the process exit code (Windows has no signal
+/// The process exit code (Windows has no signal
 /// deaths to report as `-N`).
-pub(crate) fn exit_code(s: ExitStatus) -> Option<i32> {
+pub fn exit_code(s: ExitStatus) -> Option<i32> {
     s.code()
 }
 
 /// Whether a failed [`spawn`] failed on its working directory rather than its
 /// program: `CreateProcessW` checks `lpCurrentDirectory` first and answers
 /// `ERROR_DIRECTORY` for one that is missing (or not a directory).
-pub(crate) fn cwd_failed(e: &io::Error, _cwd: &str) -> bool {
+pub fn cwd_failed(e: &io::Error, _cwd: &str) -> bool {
     e.raw_os_error() == Some(ERROR_DIRECTORY as i32)
 }
 
 // ── pipes ───────────────────────────────────────────────────────────
 
-/// What a pipe-reading thread hands over per message (python's pipe granularity).
+/// What a pipe-reading thread hands over per message.
 const PIPE_CHUNK: usize = 64 * 1024;
 /// How many chunks may wait unread before the thread stops reading the pipe.
 const PIPE_CHUNKS: usize = 4;
@@ -904,7 +902,7 @@ fn coord(cols: u16, rows: u16) -> io::Result<COORD> {
 
 /// The kernel's end of a job's terminal: the pseudoconsole's output (read by a
 /// [`PipeReader`]) and input (written synchronously) pipes.
-pub(crate) struct PtyMaster {
+pub struct PtyMaster {
     output: tokio::sync::Mutex<PipeReader>,
     input: Arc<OwnedHandle>,
     console: Arc<PseudoConsole>,
@@ -912,10 +910,10 @@ pub(crate) struct PtyMaster {
 
 /// The job's end of a terminal: the pseudoconsole itself, which [`spawn`]
 /// attaches the job to.
-pub(crate) struct PtySlave(Arc<PseudoConsole>);
+pub struct PtySlave(Arc<PseudoConsole>);
 
 /// A fresh pseudoconsole sized `cols`×`rows`.
-pub(crate) fn open_pty(cols: u16, rows: u16) -> io::Result<(PtyMaster, PtySlave)> {
+pub fn open_pty(cols: u16, rows: u16) -> io::Result<(PtyMaster, PtySlave)> {
     let size = coord(cols, rows)?;
     let (in_r, in_w) = pipe()?;
     let (out_r, out_w) = pipe()?;
@@ -948,14 +946,14 @@ pub(crate) fn open_pty(cols: u16, rows: u16) -> io::Result<(PtyMaster, PtySlave)
 impl PtyMaster {
     /// One read of what the console shows. `Ok(0)` is the end of the terminal —
     /// the console closed with its job.
-    pub(crate) async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+    pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         self.output.lock().await.read(buf).await
     }
 
     /// Write `data` as typed input, all of it. The input pipe is synchronous, so
     /// the write runs on the blocking pool (the console reads its input
     /// continuously, so it does not stay there).
-    pub(crate) async fn write(&self, data: &[u8]) -> io::Result<usize> {
+    pub async fn write(&self, data: &[u8]) -> io::Result<usize> {
         let input = Arc::clone(&self.input);
         let data = data.to_vec();
         tokio::task::spawn_blocking(move || write_handle(&input, &data))
@@ -964,20 +962,20 @@ impl PtyMaster {
     }
 
     /// Set the console's size (the program sees a buffer-size event).
-    pub(crate) fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         self.console.resize(coord(cols, rows)?)
     }
 }
 
 // ── the pasted-image dir ────────────────────────────────────────────
 
-/// python `tempfile.TMP_MAX`: how many names `mkdtemp` tries.
+/// How many names `mkdtemp` tries.
 const TMP_MAX: usize = 10_000;
 
-/// python `tempfile.mkdtemp(prefix=…)` — a PRIVATE dir (the `0700` contract: owned
+/// A PRIVATE dir (the `0700` contract: owned
 /// by this user, a protected DACL granting only this user) in the system temp dir,
-/// named `prefix` + 8 characters of python's `_RandomNameSequence` alphabet.
-pub(crate) fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
+/// named `prefix` + 8 random characters.
+pub fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
     let sd = OwnerOnly::new()?;
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -1002,7 +1000,7 @@ pub(crate) fn mkdtemp(prefix: &str) -> io::Result<PathBuf> {
     Err(last)
 }
 
-/// 8 characters of python's `tempfile._RandomNameSequence` alphabet.
+/// 8 random characters.
 fn random_name() -> String {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
     let mut buf = [0u8; 8];
@@ -1093,8 +1091,8 @@ fn user_sid() -> io::Result<String> {
 
 /// TEST ONLY: the members of `leader`'s job other than the leader — its Job
 /// Object's processes.
-#[cfg(test)]
-pub(crate) fn job_members(leader: u32) -> Vec<u32> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn job_members(leader: u32) -> Vec<u32> {
     use windows_sys::Win32::System::JobObjects::{
         JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST,
     };
@@ -1131,15 +1129,15 @@ pub(crate) fn job_members(leader: u32) -> Vec<u32> {
 
 /// TEST ONLY: a script `dir/<stem>.cmd` that prints `text` and exits 0 (a bare
 /// `<stem>` finds it through `PATHEXT`).
-#[cfg(test)]
-pub(crate) fn echo_script(dir: &Path, stem: &str, text: &str) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn echo_script(dir: &Path, stem: &str, text: &str) -> PathBuf {
     script(dir, stem, &format!("@echo {text}\r\n"))
 }
 
 /// TEST ONLY: a stand-in for a login shell, `dir/<stem>.cmd`: it prints
 /// `SHELL_UP <its args>`, then reads one typed line and prints `GOT <line>`.
-#[cfg(test)]
-pub(crate) fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
+#[cfg(any(test, feature = "test-support"))]
+pub fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
     script(
         dir,
         stem,
@@ -1148,7 +1146,7 @@ pub(crate) fn fake_shell(dir: &Path, stem: &str) -> PathBuf {
 }
 
 /// `dir/<stem>.cmd` holding `body`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn script(dir: &Path, stem: &str, body: &str) -> PathBuf {
     let path = dir.join(format!("{stem}.cmd"));
     std::fs::write(&path, body).expect("write the script");
@@ -1157,7 +1155,7 @@ fn script(dir: &Path, stem: &str, body: &str) -> PathBuf {
 
 /// `%SystemRoot%`, and the env a cmd fixture runs in: `ping` needs Winsock, and
 /// Winsock needs `SYSTEMROOT`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn system_env() -> (String, serde_json::Value) {
     let root = std::env::var("SYSTEMROOT").expect("SYSTEMROOT");
     let env = serde_json::json!({"PATH": format!("{root}\\System32"), "SYSTEMROOT": root});
@@ -1166,8 +1164,8 @@ fn system_env() -> (String, serde_json::Value) {
 
 /// TEST ONLY: a PIPE job that launches two background processes of its own and
 /// then waits — `(command, args, env)`.
-#[cfg(test)]
-pub(crate) fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
     let (cmd, env) = system_env();
     let line = "start /b ping -n 303 127.0.0.1 >nul & start /b ping -n 304 127.0.0.1 >nul \
                 & ping -n 305 127.0.0.1 >nul";
@@ -1180,8 +1178,8 @@ pub(crate) fn launcher_job() -> (String, Vec<String>, serde_json::Value) {
 
 /// TEST ONLY: an interactive shell for a PTY job, and what to type into it to
 /// launch two background processes and then wait — `(command, args, env, typed)`.
-#[cfg(test)]
-pub(crate) fn interactive_shell() -> (String, Vec<String>, serde_json::Value, String) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn interactive_shell() -> (String, Vec<String>, serde_json::Value, String) {
     let (cmd, env) = system_env();
     let typed = "start /b ping -n 300 127.0.0.1 >nul\rstart /b ping -n 301 127.0.0.1 >nul\r\
                  ping -n 302 127.0.0.1 >nul\r";
@@ -1190,13 +1188,13 @@ pub(crate) fn interactive_shell() -> (String, Vec<String>, serde_json::Value, St
 
 /// TEST ONLY: what an interactive program takes as Enter — a console line ends
 /// at a carriage return.
-#[cfg(test)]
-pub(crate) const ENTER: &str = "\r";
+#[cfg(any(test, feature = "test-support"))]
+pub const ENTER: &str = "\r";
 
 /// TEST ONLY: a pipe-job `(command, args)` that prints its environment's
 /// `FT_SECRET_RS` and `FT_OPEN_RS` (`none` when unset) as `secret/open`.
-#[cfg(test)]
-pub(crate) fn print_env_job() -> (String, Vec<String>) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn print_env_job() -> (String, Vec<String>) {
     let py = which::which("python").expect("python on PATH");
     (
         py.to_string_lossy().to_string(),
@@ -1210,17 +1208,17 @@ pub(crate) fn print_env_job() -> (String, Vec<String>) {
 }
 
 /// TEST ONLY: the errno a spawn into a missing `cwd` fails with —
-/// `ERROR_DIRECTORY`, python's `ENOTDIR`.
-#[cfg(test)]
-pub(crate) const MISSING_CWD_ERRNO: i32 = 20;
+/// `ERROR_DIRECTORY`.
+#[cfg(any(test, feature = "test-support"))]
+pub const MISSING_CWD_ERRNO: i32 = 20;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Twins of python's `subprocess.list2cmdline` outputs.
+    /// The command lines the C runtime splits back.
     #[test]
-    fn list2cmdline_quotes_like_python() {
+    fn list2cmdline_quotes_for_the_c_runtime() {
         let cases: [(&[&str], &str); 6] = [
             (&["a b c", "d", "e"], r#""a b c" d e"#),
             (&[r#"ab"c"#, "\\", "d"], r#"ab\"c \ d"#),

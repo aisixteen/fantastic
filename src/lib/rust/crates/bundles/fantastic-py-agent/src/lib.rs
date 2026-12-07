@@ -9,7 +9,7 @@
 //! there are no process verbs.
 //!
 //! THE WIRE is the exec_bridge connector channel — the one relay
-//! ([`fantastic_exec_bridge::relay::serve`]) with two more ops: child → kernel
+//! ([`fantastic_exec::relay::serve`]) with two more ops: child → kernel
 //! `{op:"hello", verbs}` first (must equal the record's `verbs`), kernel → child
 //! `{op:"call", rid, payload}`, child → kernel `{op:"result", rid, result}`.
 //! Nothing respawns. SECURITY: the program runs with the user's OS rights; the
@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use fantastic_bundle::{py_repr, py_repr_value};
-use fantastic_exec_bridge::relay::{serve, Extra};
-use fantastic_exec_bridge::spawn::{kill_session, spawn_job, NoPath};
+use fantastic_exec::relay::{serve, Extra};
+use fantastic_exec::spawn::{kill_session, spawn_job, NoPath};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
     refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_CLOSED, TRANSPORT_ERROR,
@@ -243,7 +243,7 @@ impl PyAgentBundle {
             Ok(s) => s,
             Err(e) => return refusal(MISSING_ARG, format!("{}: {e}", id.as_str())),
         };
-        let env = fantastic_exec_bridge::child_env(&record);
+        let env = fantastic_exec::child_env(&record);
         let cwd = spec.folder.to_string_lossy().to_string();
         let name = id.as_str().to_string();
         let spawned = match spawn_job(&spec.argv, id.as_str(), &env, &cwd) {
@@ -273,7 +273,7 @@ impl PyAgentBundle {
                 );
             }
         };
-        let fantastic_exec_bridge::spawn::Spawned { mut child, ctrl } = spawned;
+        let fantastic_exec::spawn::Spawned { mut child, ctrl } = spawned;
         let pid = child.id().map_or(-1, |p| p as i32);
         let (rd, wr) = ctrl.into_split();
         let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Value>();
@@ -309,6 +309,8 @@ impl PyAgentBundle {
                 inbound: in_tx,
                 outbound: out_rx,
             }),
+            // a py_agent takes no mail: nothing a program declares is delivered
+            |_, _| false,
         );
         // the ops py_agent adds to the relay: hello, result
         let (k, me, r) = (Arc::clone(kernel), id.clone(), Arc::clone(&run));
@@ -405,7 +407,7 @@ impl PyAgentBundle {
                 .wait()
                 .await
                 .ok()
-                .and_then(fantastic_exec_bridge::jobs::exit_code);
+                .and_then(fantastic_exec::jobs::exit_code);
             if *r2.phase.borrow() != Phase::Stopped {
                 *r2.code.lock().expect("code") = code;
                 let shown = code.map_or_else(|| "None".to_string(), |c| c.to_string());

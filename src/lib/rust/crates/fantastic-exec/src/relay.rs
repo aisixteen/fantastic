@@ -1,8 +1,7 @@
 //! The PARENT half of the child's control socket.
 //!
-//! The child speaks [`crate::CONNECTOR_SRC`]; this serves it. Port of python's
-//! `_serve_ctrl`, op for op, so a program authored against either kernel behaves the
-//! same.
+//! The child speaks the reference wire client the exec bridge publishes (its
+//! `connector` verb); this serves it.
 //!
 //! Wire: `[4-byte BE length | kind | rest]`, both directions. Kind `T`: a JSON
 //! envelope. Kind `B`: `fantastic_io_bridge::codec`'s binary frame
@@ -12,7 +11,7 @@
 //! the fd raw, never base64. A raw fd has no WS text/binary frame kind, hence the byte.
 //! A kind-B `send` carries its request body beside the payload (`Item::with_binary`); a
 //! kind-T one carries none. EVERY reply that holds bytes goes back kind B, whatever
-//! the send's kind — python's relay `encode_frame`s each reply dict, with no list of
+//! the send's kind — each reply that holds bytes is framed so, with no list of
 //! verbs, so a kind-T `read_stream` gets its chunk raw at `["data", "bytes"]`.
 //!
 //! | child → parent | parent → child |
@@ -23,7 +22,7 @@
 //! | `onmessage` / `offmessage` | `inbox{payload}` |
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_binary_frame};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel, TaskId};
@@ -47,17 +46,25 @@ struct OwnerInbox {
     drain: TaskId,
 }
 
-static OWNER_INBOX: OnceLock<Mutex<HashMap<AgentId, OwnerInbox>>> = OnceLock::new();
+/// The owner inboxes of one kernel.
+#[derive(Default)]
+pub struct OwnerInboxes(Mutex<HashMap<AgentId, OwnerInbox>>);
 
-fn owner_inbox() -> &'static Mutex<HashMap<AgentId, OwnerInbox>> {
-    OWNER_INBOX.get_or_init(|| Mutex::new(HashMap::new()))
+impl OwnerInboxes {
+    fn lock(&self) -> MutexGuard<'_, HashMap<AgentId, OwnerInbox>> {
+        self.0.lock().expect("OWNER_INBOX")
+    }
+}
+
+fn owner_inbox(kernel: &Kernel) -> Arc<OwnerInboxes> {
+    kernel.extension::<OwnerInboxes>("exec.owner_inbox")
 }
 
 /// Register an owner inbox row with no drain task, so a test can pull the queued
 /// items itself and run them through [`drain_verdict`].
-#[cfg(test)]
-pub(crate) fn register_owner_inbox_for_test(owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
-    owner_inbox().lock().expect("OWNER_INBOX").insert(
+#[cfg(any(test, feature = "test-support"))]
+pub fn register_owner_inbox_for_test(kernel: &Kernel, owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
+    owner_inbox(kernel).lock().insert(
         owner.clone(),
         OwnerInbox {
             job_id,
@@ -89,7 +96,7 @@ async fn write_frame(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, kind: u8, rest
 
 /// Frame one JSON value onto the socket (kind `T`).
 async fn push(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, v: &Value) {
-    // python's `encode_frame` text half — `json.dumps(v, default=str)`, so the
+    // the text half of a frame, in the one JSON spelling the connector reads: the
     // separators and the `\uXXXX` escapes match byte for byte.
     let body = fantastic_io_bridge::codec::encode_frame(v).into_bytes();
     write_frame(wr, b'T', &body).await;
@@ -97,8 +104,8 @@ async fn push(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, v: &Value) {
 
 /// Frame an envelope + raw body onto the socket (kind `B`): `body.path` is the
 /// slot's steps from the envelope root, written as `_binary_path`, and the head
-/// holds `null` there in python's position (in place when the slot exists,
-/// appended when not — python's `encode_frame` nulls the bytes where they sat).
+/// holds `null` there in its position (in place when the slot exists,
+/// appended when not).
 async fn push_binary(
     wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>,
     mut envelope: Value,
@@ -115,14 +122,13 @@ async fn push_binary(
 
 /// Decode one child frame → `(envelope, raw body at its steps from the envelope
 /// root)`. Kind `T`: JSON, no body. Kind `B`: the io_bridge binary frame —
-/// python's `decode_frame`: `_binary_path` popped and the slot checked (the
+/// `_binary_path` is popped and the slot checked (the
 /// envelope keeps `null` there), the body beside it, since a `Value` cannot hold
 /// bytes; a frame that names no slot places no body. `None` for a malformed frame
-/// (a path that names no slot included — python's decode raises and the frame is
-/// skipped), a non-object envelope or an unknown kind.
+/// (a path that names no slot included — the frame is skipped), a non-object envelope or an unknown kind.
 fn unframe(body: &[u8]) -> Option<(Value, Option<Blob>)> {
     match body.first()? {
-        // STRICT: python `_unframe` → `strict_loads`.
+        // STRICT JSON.
         b'T' => fantastic_io_bridge::codec::loads_slice(&body[1..])
             .ok()
             .map(|v| (v, None)),
@@ -138,8 +144,8 @@ fn unframe(body: &[u8]) -> Option<(Value, Option<Blob>)> {
 }
 
 /// The body a frame carries INSIDE its `payload`, at its steps there — the
-/// payload python's `m.get("payload")` hands the kernel holds it; anywhere else
-/// it is not part of the payload.
+/// payload handed to the kernel holds it; anywhere else it is not part of the
+/// payload.
 fn payload_body(blob: Option<Blob>) -> Option<Blob> {
     blob?.under("payload")
 }
@@ -163,8 +169,12 @@ async fn push_item(
     }
 }
 
-/// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain — python's
-/// `release`. The `inboxes` removal matters: a leaked row means `emit`'s
+/// The owning bundle's verdict on a queued payload: whether it is mail for the
+/// program (a call of a verb the program declared, which the agent's own entry
+/// accepts). A relay whose agent takes no mail is given one that answers `false`.
+pub type MailCheck = fn(&AgentId, &Value) -> bool;
+
+/// Tear a proxy down: unwatch, DROP THE INBOX ROW, cancel the drain. The `inboxes` removal matters: a leaked row means `emit`'s
 /// auto-vivify path keeps `try_send`ing into a channel nobody drains, forever.
 async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
     kernel.unwatch(src, &sub.proxy).await;
@@ -176,11 +186,10 @@ async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
 /// it. The job's own telemetry echoes back through the owner's watcher fanout, and
 /// the fanout mirrors every call made to the leg BEFORE any handler runs: only a
 /// call of a verb the program declared, which the agent's own entry accepts, is
-/// mail (python `_inbox_framer`). A call no `can` line permits never reaches the
+/// mail. A call no `can` line permits never reaches the
 /// fanout — the kernel refused it first.
-pub(crate) fn drain_verdict(p: &Value, owner: &AgentId) -> Option<Value> {
-    crate::mail::of(owner, p)?;
-    Some(json!({"op": "inbox", "payload": p}))
+pub fn drain_verdict(p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
+    is_mail(owner, p).then(|| json!({"op": "inbox", "payload": p}))
 }
 
 /// The program's reply frame for one send: `{op: reply, rid, data}`, its chunk (if
@@ -195,7 +204,7 @@ async fn push_reply(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, rid: Value, out
         None => push(wr, &env).await,
         Some(body) => {
             // A chunk rides raw at `["data", …its slot]` — `["data", "bytes"]` for a
-            // `read_stream` (python's reply dict holds it there natively).
+            // `read_stream` (a reply holds it there natively).
             let at = Blob::new(body.nested_in("data"), body.bytes);
             push_binary(wr, env, &at).await;
         }
@@ -231,6 +240,7 @@ pub async fn serve(
     kernel: Arc<Kernel>,
     stop: Arc<tokio::sync::Notify>,
     extra: Option<Extra>,
+    is_mail: MailCheck,
 ) {
     let wr = Arc::new(tokio::sync::Mutex::new(wr));
     let mut rd = rd;
@@ -275,7 +285,7 @@ pub async fn serve(
                     .filter(|v| !v.is_null())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                // RELAYED UNTOUCHED, as python's `_serve_ctrl` relays it: one
+                // RELAYED UNTOUCHED: one
                 // `kernel.send([{target, payload}])`, no tag added, nothing refused
                 // here — the kernel's gate is the only judge. This loop is a task
                 // the runner's own `start` spawned, so the send is THE RUNNER'S:
@@ -310,7 +320,7 @@ pub async fn serve(
                     .cloned()
                     .unwrap_or_else(|| json!({}));
                 // a payload holding bytes is emitted WHOLE: watchers get the body
-                // at its path, as python's `kernel.emit` hands them the dict
+                // at its path
                 let item = match payload_body(framed) {
                     Some(b) => fantastic_kernel::inbox::InboxItem::binary(payload, b),
                     None => fantastic_kernel::inbox::InboxItem::text(payload),
@@ -369,7 +379,7 @@ pub async fn serve(
                 // Supersede any predecessor OUTSIDE the lock — `unwatch` is async and no
                 // std guard may cross an await. Removing it inside the section is what
                 // makes the gap safe: it can receive no more mail in the interim.
-                let prev = owner_inbox().lock().expect("OWNER_INBOX").remove(&owner);
+                let prev = owner_inbox(&kernel).lock().remove(&owner);
                 if let Some(prev) = prev {
                     kernel.unwatch(&owner, &prev.proxy).await;
                     kernel.remove_inbox(&prev.proxy);
@@ -400,7 +410,7 @@ pub async fn serve(
                         if weak.upgrade().is_none() {
                             break;
                         }
-                        if let Some(f) = drain_verdict(&p.payload, &o) {
+                        if let Some(f) = drain_verdict(&p.payload, &o, is_mail) {
                             push_item(&w, f, &p).await;
                         }
                     }
@@ -408,7 +418,7 @@ pub async fn serve(
                 // The REAL handle lives in OWNER_INBOX, because a supersede has to be
                 // able to abort a predecessor owned by a DIFFERENT relay task. The
                 // local marker keeps only the proxy id.
-                owner_inbox().lock().expect("OWNER_INBOX").insert(
+                owner_inbox(&kernel).lock().insert(
                     owner.clone(),
                     OwnerInbox {
                         job_id,
@@ -441,7 +451,7 @@ pub async fn serve(
     }
     // The program is over: the verbs it declared go with it (unless another job of
     // the agent still runs its own).
-    if !crate::jobs::has_other_running_job(&owner, job_id) {
+    if !crate::jobs::has_other_running_job(&kernel, &owner, job_id) {
         crate::mail::forget(&owner);
     }
 }
@@ -458,9 +468,10 @@ pub struct Extra {
 
 /// Give up the owner's inbox — but ONLY if it still names this job. A predecessor
 /// tearing down after being superseded must not unhook its replacement.
-pub(crate) async fn release_owner_inbox(kernel: &Arc<Kernel>, owner: &AgentId, job_id: TaskId) {
+pub async fn release_owner_inbox(kernel: &Arc<Kernel>, owner: &AgentId, job_id: TaskId) {
     let mine = {
-        let mut g = owner_inbox().lock().expect("OWNER_INBOX");
+        let table = owner_inbox(kernel);
+        let mut g = table.lock();
         match g.get(owner) {
             Some(c) if c.job_id == job_id => g.remove(owner),
             _ => None,

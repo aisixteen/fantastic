@@ -3,22 +3,20 @@
 //! reads the live line ring: the last lines, or the lines matching a regex, each
 //! `{n, stream, line}` (a `grep` hit: `{line, stream, text}`, the matched text and
 //! its line number). A PTY job's one stream is its ring, split into lines.
-//! Python `exec_bridge.tools._tail` / `_grep`.
 
 use crate::jobs::{self, Job};
-use crate::verbs::{self, Stream};
-use crate::JobRef;
+use crate::{JobRef, Stream};
 use fancy_regex::Regex;
 use fantastic_bundle::{py_repr, py_splitlines};
 use fantastic_kernel::refusal::bad;
-use fantastic_kernel::AgentId;
+use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
 /// A pipe job's live line ring, in bytes — the same bound as the PTY ring.
 pub const LINE_RING: usize = 256 * 1024;
 
 /// Append one printed line to a pipe job's ring, dropping the oldest past
-/// [`LINE_RING`]. Python `_line_ring_add`.
+/// [`LINE_RING`].
 pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
     job.line_ring
         .push_back((n, stream.to_string(), line.to_string()));
@@ -33,7 +31,7 @@ pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
 }
 
 /// The output a job has printed so far, oldest first, and how many earlier lines
-/// the ring already dropped. Python `_job_lines`.
+/// the ring already dropped.
 fn job_lines(job: &Job, stream: &str) -> (Vec<(u64, String, String)>, u64) {
     if let Some(pty) = &job.pty {
         let text = pty.ring_text();
@@ -64,10 +62,11 @@ fn hit(r: &(u64, String, String)) -> Value {
 }
 
 /// `tail {job_id, lines, stream}` — the last lines a job has printed so far.
-pub fn tail_reply(owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> Value {
+pub fn tail_reply(kernel: &Kernel, owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> Value {
     let n = lines as usize;
     let stream = stream.as_str();
-    let g = jobs::jobs();
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(jid);
     };
@@ -90,16 +89,17 @@ pub fn tail_reply(owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> 
 
 /// `grep {job_id, match, lines?, stream?}` — the lines printed so far matching a
 /// regex (the last `lines` of them).
-pub fn grep_reply(owner: &AgentId, a: &verbs::Grep) -> Value {
-    let jid = JobRef::of(a.job_id);
-    let pat = a.pattern.clone();
+pub fn grep_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, pattern: &str, lines: u64, stream: Stream) -> Value {
+    let jid = JobRef::of(job_id);
+    let pat = pattern.to_string();
     let rx = match Regex::new(&pat) {
         Ok(r) => r,
         Err(e) => return bad("grep", "match", &format!("a valid regex ({e})")),
     };
-    let n = a.lines as usize;
-    let stream = a.stream.as_str();
-    let g = jobs::jobs();
+    let n = lines as usize;
+    let stream = stream.as_str();
+    let table = jobs::jobs(kernel);
+    let g = table.lock();
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(&jid);
     };

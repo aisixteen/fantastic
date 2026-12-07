@@ -12,18 +12,17 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// asyncio's `StreamReader` default buffer bound. python reads every pipe through
-/// one, so a line longer than this is not truncated — `readline` RAISES, and the
-/// pump reports the raise as the job's stderr.
-const LINE_LIMIT: usize = 16 * 1024 * 1024; // python raises asyncio's 64 KiB default to this
+/// The longest line a pipe is read as. A line longer than this is not truncated: the
+/// read RAISES, and the pump reports the raise as the job's stderr.
+const LINE_LIMIT: usize = 16 * 1024 * 1024; 
 
-/// The text `asyncio.StreamReader.readline` raises past [`LINE_LIMIT`], verbatim.
+/// The text a read raises past [`LINE_LIMIT`], verbatim.
 const LINE_LIMIT_ERROR: &str = "Separator is not found, and chunk exceed the limit";
 
 /// One in-flight (or finished) program.
 ///
 /// Keyed in [`jobs`] by its id — which IS the kernel TASK id of its pump, minted
-/// by the one counter when `start` forks it (python `_start`). The row carries no
+/// by the one counter when `start` forks it. The row carries no
 /// second copy of that number: the key is the job's id in `status`, its row in
 /// `ps`, and what `cancel task_id=` names.
 pub struct Job {
@@ -72,7 +71,7 @@ pub struct Job {
     pub line_ring_dropped: u64,
     /// The terminal of a PTY job (`start pty={cols,rows}`); `None` for a pipe job.
     pub pty: Option<Arc<crate::pty::Pty>>,
-    /// Set when the pump told this job's monitors it ended (python
+    /// Set when the pump told this job's monitors it ended
     /// `monitors_closed`). `monitor` refuses the job from then on, even while its
     /// process still reads alive — a monitor filed after the end would never end.
     pub monitors_closed: bool,
@@ -88,31 +87,32 @@ pub struct Job {
 /// call, so the runner needs no line on its caller), how many of the last
 /// lines the message carries, and the kernel it goes out on.
 pub struct ExitMail {
-    pub(crate) asker: fantastic_kernel::Asker,
-    pub(crate) starter: AgentId,
-    pub(crate) tail: u64,
-    pub(crate) kernel: Arc<Kernel>,
+    pub asker: fantastic_kernel::Asker,
+    pub starter: AgentId,
+    pub tail: u64,
+    pub kernel: Arc<Kernel>,
 }
 
 /// The `run` call waiting for its job's end: the execution that settles then, how
 /// many of the last lines its reply carries, and the kernel it settles on.
 pub struct RunEnd {
-    pub(crate) pid: TaskId,
-    pub(crate) tail: u64,
-    pub(crate) kernel: Arc<Kernel>,
+    pub pid: TaskId,
+    pub tail: u64,
+    pub kernel: Arc<Kernel>,
 }
 
 /// `run`'s reply: the job's last `tail` lines, its status and its exit code.
-pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
+pub fn run_reply_of(kernel: &Kernel, owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
     let jid = crate::JobRef::of(job_id.get());
     let (status, exit_code) = {
-        let g = jobs();
+        let table = jobs(kernel);
+        let g = table.lock();
         match jid.find(&g, owner) {
             Some(j) => (j.status.clone(), j.exit_code),
             None => ("ended".to_string(), None),
         }
     };
-    let mut reply = crate::tail::tail_reply(owner, &jid, tail, crate::verbs::Stream::Both);
+    let mut reply = crate::tail::tail_reply(kernel, owner, &jid, tail, crate::Stream::Both);
     fantastic_kernel::refusal::with(&mut reply, "status", json!(status));
     fantastic_kernel::refusal::with(&mut reply, "exit_code", json!(exit_code));
     reply
@@ -120,14 +120,15 @@ pub(crate) fn run_reply_of(owner: &AgentId, job_id: TaskId, tail: u64) -> Value 
 
 /// THE JOB ENDED: a `run` waiting for it settles now with its output, as a message
 /// to its caller (the kernel delivers it). No lock is held while it settles.
-pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
+pub fn settle_run(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
     // a `start`'s caller is told too
-    mail_exit(owner, job_id);
-    let waiting = jobs()
+    mail_exit(kernel, owner, job_id);
+    let waiting = jobs(kernel)
+        .lock()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.run_end.take());
     let Some(end) = waiting else { return };
-    let reply = run_reply_of(owner, job_id, end.tail);
+    let reply = run_reply_of(kernel, owner, job_id, end.tail);
     let out = fantastic_kernel::Outcome::new(
         Some(end.pid),
         fantastic_kernel::Status::Completed,
@@ -140,8 +141,9 @@ pub(crate) fn settle_run(owner: &AgentId, job_id: TaskId) {
 /// that caller's own call, whose text is `res/exit_message.txt` over what a `run` settles
 /// with (`{job_id, status, exit_code, lines}`, the last `tail` lines). A caller with no
 /// `send` verb gets none (the refusal is logged); an operator has no inbox and gets none.
-pub(crate) fn mail_exit(owner: &AgentId, job_id: TaskId) {
-    let waiting = jobs()
+pub fn mail_exit(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
+    let waiting = jobs(kernel)
+        .lock()
         .get_mut(&(owner.clone(), job_id))
         .and_then(|j| j.exit_mail.take());
     let Some(mail) = waiting else { return };
@@ -149,8 +151,8 @@ pub(crate) fn mail_exit(owner: &AgentId, job_id: TaskId) {
 }
 
 /// Send the exit message of a job already ended.
-pub(crate) fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
-    let reply = run_reply_of(owner, job_id, mail.tail);
+pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
+    let reply = run_reply_of(&mail.kernel, owner, job_id, mail.tail);
     let text = EXIT_MESSAGE
         .replace("{job_id}", &job_id.get().to_string())
         .replace("{result}", &reply.to_string());
@@ -172,29 +174,32 @@ const EXIT_MESSAGE: &str = include_str!("res/exit_message.txt");
 
 /// A job's key: its OWNER and its id (the pump's kernel task id).
 ///
-/// Within one kernel the task id alone is unique — python keys `_jobs` by it — but
-/// this table is process-global, and a process that hosts several kernels (the
-/// test binary does, in parallel) has several counters minting the same small
-/// numbers. Every verb already looks a job up for ONE owner, so the owner is part
-/// of the key: a job of another agent — or of another kernel's agent — is simply
-/// not found, exactly as before.
+/// Within one kernel the task id alone is unique, and the table is kept on its
+/// kernel, so another kernel's jobs are never in it. Every verb already looks a job
+/// up for ONE owner, so the owner is part of the key: a job of another agent is
+/// simply not found.
 pub type JobKey = (AgentId, TaskId);
 
-static JOBS: OnceLock<Mutex<IndexMap<JobKey, Job>>> = OnceLock::new();
+/// The job table: insertion-ordered, so `status` with no `job_id` answers this
+/// agent's jobs in START order, and `clear` removes with `shift_remove` so the
+/// survivors keep it.
+#[derive(Default)]
+pub struct Jobs(Mutex<IndexMap<JobKey, Job>>);
 
-/// The job table. Module-global, shared across every exec_bridge agent in the
-/// process; every operation filters by `owner`.
-///
-/// INSERTION-ORDERED, because python's is a `dict`: `status` with no `job_id`
-/// answers this agent's jobs in START order, and `clear` removes with
-/// `shift_remove` so the survivors keep it.
-pub fn jobs() -> MutexGuard<'static, IndexMap<JobKey, Job>> {
-    JOBS.get_or_init(|| Mutex::new(IndexMap::new()))
-        .lock()
-        .expect("JOBS poisoned")
+impl Jobs {
+    /// Lock the table. Every operation filters by `owner`.
+    pub fn lock(&self) -> MutexGuard<'_, IndexMap<JobKey, Job>> {
+        self.0.lock().expect("JOBS poisoned")
+    }
 }
 
-/// THE definition of a live job: its OS process has not exited (py `_alive`).
+/// The job table of `kernel`, shared by every exec agent on it. Hold the returned
+/// handle in a binding and `lock()` it: `let table = jobs(kernel); let g = table.lock();`.
+pub fn jobs(kernel: &Kernel) -> Arc<Jobs> {
+    kernel.extension::<Jobs>("exec.jobs")
+}
+
+/// THE definition of a live job: its OS process has not exited.
 ///
 /// ONE definition for everything that asks — mail, reflect's count,
 /// `stop`/`interrupt`, `teardown`. The status STRING lags reality (a killed-but-
@@ -205,14 +210,15 @@ pub fn alive(j: &Job) -> bool {
     j.exit_code.is_none()
 }
 
-/// Any live process of this owner (py `_has_running_job`).
-pub fn has_running_job(owner: &AgentId) -> bool {
-    jobs().values().any(|j| &j.owner == owner && alive(j))
+/// Any live process of this owner.
+pub fn has_running_job(kernel: &Kernel, owner: &AgentId) -> bool {
+    jobs(kernel).lock().values().any(|j| &j.owner == owner && alive(j))
 }
 
 /// Any live process of this owner beside job `except`.
-pub fn has_other_running_job(owner: &AgentId, except: TaskId) -> bool {
-    jobs()
+pub fn has_other_running_job(kernel: &Kernel, owner: &AgentId, except: TaskId) -> bool {
+    jobs(kernel)
+        .lock()
         .iter()
         .any(|((o, id), j)| o == owner && *id != except && alive(j))
 }
@@ -259,25 +265,25 @@ async fn drain_to_eof<R: tokio::io::AsyncRead + Unpin>(rd: &mut BufReader<R>) {
 
 /// The pump's own line counter, shared by the job's two pipes.
 ///
-/// It lives HERE and not on the job row because python's counter lives on the dict
-/// the pump closed over.
+/// It lives HERE and not on the job row because the counter belongs to the pump that
+/// reads both pipes, not to the row.
 #[derive(Default)]
 struct Counter {
     n: u64,
 }
 
-/// One pipe read into lines, python's way.
+/// One pipe read into lines.
 ///
-/// Chunk-by-chunk, not a line iterator: python's `raw` KEEPS its newline and is
+/// Chunk-by-chunk, not a line iterator: the raw chunk KEEPS its newline and is
 /// appended verbatim to the collected text, a lone `\r` is data (only `\n` is
 /// stripped for `line`/`last_line`), and a final line with no newline is collected
 /// with no newline added. Invalid UTF-8 is REPLACED, not dropped, and the pipe keeps
 /// draining past it.
 ///
-/// The buffer is [`LINE_LIMIT`]-sized on purpose: asyncio re-scans for the separator
-/// once per transport read and raises only when a scan finds MORE than the limit
-/// buffered with no separator — so the read granularity is part of where the raise
-/// falls, and a 64 KiB granularity is what a pipe gives python. `Err(())` is that
+/// The buffer is [`LINE_LIMIT`]-sized on purpose: the buffer is re-scanned for the separator
+/// once per transport read and the read raises only when a scan finds MORE than the
+/// limit buffered with no separator — so the read granularity is part of where the raise
+/// falls, and a 64 KiB granularity is what a pipe gives. `Err(())` is that
 /// raise, which the pump turns into the `[pump error]` stderr.
 async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: R,
@@ -311,8 +317,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
                 break;
             }
             if raw.len() > LINE_LIMIT {
-                // The raise. KEEP DRAINING the pipe, discarding: python's transport
-                // goes on feeding the (now cleared) StreamReader buffer that nobody
+                // The raise. KEEP DRAINING the pipe, discarding: a read that stops
+                // while the child goes on writing blocks it: nobody
                 // reads, and a pipe left unread blocks the child's next write, so
                 // the process never exits and `wait()` never returns.
                 drain_to_eof(&mut rd).await;
@@ -324,7 +330,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
         let line = text.trim_end_matches('\n').to_string();
-        crate::monitor::feed_line(&owner, job_id, &line);
+        crate::monitor::feed_line(&kernel, &owner, job_id, &line);
         let n = {
             let mut c = counter.lock().expect("line counter poisoned");
             c.n += 1;
@@ -333,7 +339,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         // Touch the table only to WRITE. Reading our own row here would race the
         // `start` that is still holding the lock while spawn_task begins running us.
         {
-            let mut g = jobs();
+            let table = jobs(&kernel);
+            let mut g = table.lock();
             if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
                 j.lines = n;
                 j.last_line = line.clone();
@@ -358,8 +365,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
 /// The job's id is the pump's own task id, so it exists only after `spawn_task` has
 /// forked the pump — and a forked task may already be running on another worker by
 /// then. `start` files the row FIRST, announces the job, and only then hands the id
-/// over ([`Filed`]), so the pump never looks for a row that is not there yet (python's
-/// `ready`) and never emits before `job_started`.
+/// over ([`Filed`]), so the pump never looks for a row that is not there yet and never emits before `job_started`.
 ///
 /// On EVERY way out of the pump — a return, an abort at an await point, or a cancel
 /// that lands before the pump ever RAN (the kernel's task body takes a pending
@@ -368,27 +374,28 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
 /// the real outcome itself ([`Ready::disarm`]), finalises the row. Without it the row
 /// kept the label [`teardown`] left on it — `stopping`, with `exit_code: None` —
 /// forever, and `clear` refuses `stopping` rows BY DESIGN, so the row was immortal and
-/// the job could never be forgotten. Python's pump catches `CancelledError` and
-/// finalises to `stopped`; this guard is the same guarantee, spelled as a `Drop`.
+/// the job could never be forgotten. A cancelled pump must finalise the row to
+/// `stopped`; this guard is that guarantee, spelled as a `Drop`.
 /// It lives in the pump's ARGUMENTS, never in its body: a body that never ran made
 /// no guard.
 pub struct Ready {
     rx: Option<tokio::sync::oneshot::Receiver<TaskId>>,
     id: Arc<OnceLock<TaskId>>,
     owner: AgentId,
+    kernel: Arc<Kernel>,
     armed: bool,
 }
 
 /// `start`'s end of the hand-off: the id, given once the row is filed. Dropped
 /// before [`Filed::go`] (the `start` dispatch died), the pump kills its child and
 /// ends — finalising the row when [`Filed::filed`] named it.
-pub(crate) struct Filed {
+pub struct Filed {
     tx: tokio::sync::oneshot::Sender<TaskId>,
     id: Arc<OnceLock<TaskId>>,
 }
 
 /// The hand-off between `start` and the pump of `owner`'s next job.
-pub(crate) fn hand_off(owner: &AgentId) -> (Filed, Ready) {
+pub fn hand_off(kernel: &Arc<Kernel>, owner: &AgentId) -> (Filed, Ready) {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let id = Arc::new(OnceLock::new());
     (
@@ -400,6 +407,7 @@ pub(crate) fn hand_off(owner: &AgentId) -> (Filed, Ready) {
             rx: Some(rx),
             id,
             owner: owner.clone(),
+            kernel: Arc::clone(kernel),
             armed: true,
         },
     )
@@ -407,12 +415,12 @@ pub(crate) fn hand_off(owner: &AgentId) -> (Filed, Ready) {
 
 impl Filed {
     /// The row `job_id` exists: the pump's end guard covers it from here.
-    pub(crate) fn filed(&self, job_id: TaskId) {
+    pub fn filed(&self, job_id: TaskId) {
         let _ = self.id.set(job_id);
     }
 
     /// The pump may run now: it looks for the row [`Filed::filed`] named.
-    pub(crate) fn go(self) {
+    pub fn go(self) {
         if let Some(&id) = self.id.get() {
             let _ = self.tx.send(id);
         }
@@ -425,7 +433,7 @@ impl Ready {
     /// dispatch itself died. Nobody may then hold the process's id, so it is killed
     /// here rather than left running unowned (a child is spawned with
     /// `kill_on_drop(false)`); a row already filed is finalised by this guard's drop.
-    pub(crate) async fn id(&mut self, child: &crate::sys::Child) -> Option<TaskId> {
+    pub async fn id(&mut self, child: &crate::sys::Child) -> Option<TaskId> {
         let id = if let Some(rx) = self.rx.take() {
             rx.await.ok()
         } else {
@@ -440,7 +448,7 @@ impl Ready {
     }
 
     /// The pump reached the end and wrote the REAL outcome itself.
-    pub(crate) fn disarm(&mut self) {
+    pub fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -450,13 +458,14 @@ impl Drop for Ready {
         let Some(&job_id) = self.id.get() else {
             return; // no row was filed: nothing to finalise, no monitor to tell
         };
-        crate::monitor::job_ended(&self.owner, job_id);
+        crate::monitor::job_ended(&self.kernel, &self.owner, job_id);
         if !self.armed {
             return;
         }
         let key = (self.owner.clone(), job_id);
         {
-            let mut g = jobs();
+            let table = jobs(&self.kernel);
+            let mut g = table.lock();
             if let Some(j) = g.get_mut(&key) {
                 if j.exit_code.is_none() {
                     // `on_cancel` SIGKILLed the child before the abort; say so, and
@@ -467,7 +476,7 @@ impl Drop for Ready {
             }
         }
         // a `run` of the job is told it ended
-        settle_run(&key.0, key.1);
+        settle_run(&self.kernel, &key.0, key.1);
     }
 }
 
@@ -515,17 +524,18 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
             }
         }
     );
-    // py `except Exception as e: fault = f"[pump error] {e}"`: a raise from EITHER
+    // a raise from EITHER
     // pipe is the job's `error`.
     let fault = match (ro, re) {
         (Ok(()), Ok(())) => None,
         _ => Some(format!("[pump error] {LINE_LIMIT_ERROR}")),
     };
-    // py `code = await process.wait()`: a signal death is `-signal`, not `None`.
+    // a signal death is `-signal`, not `None`.
     let code = child.wait().await.ok().and_then(exit_code);
     ready.disarm();
     let (lines, last_line) = {
-        let mut g = jobs();
+        let table = jobs(&kernel);
+        let mut g = table.lock();
         match g.get_mut(&(owner.clone(), job_id)) {
             None => (0, String::new()),
             Some(j) => {
@@ -541,7 +551,7 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
             }
         }
     };
-    settle_run(&owner, job_id);
+    settle_run(&kernel, &owner, job_id);
     let mut done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
                           "ok": code == Some(0), "lines": lines, "last_line": last_line});
     if let Some(f) = fault {
@@ -550,7 +560,7 @@ pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child
     kernel.emit(&owner, done).await;
 }
 
-/// python's `Process.returncode`: the exit status, or `-N` when a signal killed it.
+/// The exit status, or `-N` when a signal killed it.
 ///
 /// `ExitStatus::code()` answers `None` for a signal death, which read as "still
 /// running" everywhere liveness is `exit_code.is_none()` and lost the cause of death
@@ -567,7 +577,7 @@ pub fn kill(j: &Job) -> bool {
     crate::spawn::kill_session(j.pid as i32)
 }
 
-/// Interrupt one job — its Ctrl-C (python `proc.send_signal(SIGINT)`): SIGINT to
+/// Interrupt one job — its Ctrl-C: SIGINT to
 /// its process on unix; on Windows a Ctrl-C typed at a PTY job's console, a
 /// CTRL_BREAK to a pipe job's process group. Returns whether it was delivered.
 pub fn interrupt(j: &Job) -> bool {
@@ -592,10 +602,11 @@ pub fn teardown(j: &mut Job) {
 
 /// TEST ONLY: what a job printed on `stream`, from its line ring — one line per
 /// entry, each with its newline (the ring keeps lines, not raw text).
-#[cfg(test)]
-pub(crate) fn printed(owner: &AgentId, done: &Value, stream: &str) -> String {
+#[cfg(any(test, feature = "test-support"))]
+pub fn printed(kernel: &Kernel, owner: &AgentId, done: &Value, stream: &str) -> String {
     let jid = TaskId(done["job_id"].as_i64().expect("job_done names its job"));
-    jobs()
+    jobs(kernel)
+        .lock()
         .get(&(owner.clone(), jid))
         .map(|j| {
             j.line_ring

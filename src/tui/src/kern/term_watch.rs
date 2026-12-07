@@ -53,10 +53,11 @@ pub fn foreground_child(procs: &[Proc], shell: u32) -> Option<&Proc> {
 }
 
 /// Every live login-shell PTY job: (its exec agent, the shell's pid).
-fn shells() -> Vec<(AgentId, u32)> {
-    fantastic_exec_bridge::jobs::jobs()
+fn shells(kernel: &fantastic_kernel::Kernel) -> Vec<(AgentId, u32)> {
+    fantastic_exec::jobs::jobs(kernel)
+        .lock()
         .values()
-        .filter(|j| j.pty.is_some() && fantastic_exec_bridge::jobs::alive(j) && j.args == ["-l"])
+        .filter(|j| j.pty.is_some() && fantastic_exec::jobs::alive(j) && j.args == ["-l"])
         .map(|j| (j.owner.clone(), j.pid))
         .collect()
 }
@@ -68,7 +69,7 @@ pub fn spawn(h: Arc<Host>) {
         let mut seen: HashMap<AgentId, u32> = HashMap::new();
         loop {
             tokio::time::sleep(TICK).await;
-            let shells = shells();
+            let shells = shells(&h.kernel);
             if shells.is_empty() {
                 continue;
             }

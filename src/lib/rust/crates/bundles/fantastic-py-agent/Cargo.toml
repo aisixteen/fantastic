@@ -9,7 +9,7 @@ description = "py_agent: a program run as an agent — the kernel runs the progr
 [dependencies]
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
-fantastic-exec-bridge = { path = "../fantastic-exec-bridge" }
+fantastic-exec = { path = "../../fantastic-exec" }
 serde_json = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }

@@ -3,7 +3,7 @@
 //! A spawned program MAY speak the kernel over the inherited control fd; one that
 //! never reads it runs exactly like any OS process. This module is the PARENT half of
 //! that wire: it makes the socket pair, hands one end to the child, and returns the
-//! other for the relay. Mirror of python `proc.spawn_argv`: spawn argv AS GIVEN — the
+//! other for the relay. Spawn argv AS GIVEN — the
 //! gate is the caller's regex allowlist on the shell-joined line, and this function
 //! adds nothing to it.
 //!
@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use crate::sys::{self, Child, CtrlStream};
 
 /// A bare command, and the child's environment has no `PATH` to find it in — the
-/// error payload [`spawn_job`]/[`spawn_pty`] return for it (python `proc.NoPath`).
+/// error payload [`spawn_job`]/[`spawn_pty`] return for it.
 #[derive(Debug)]
 pub struct NoPath;
 
@@ -29,10 +29,10 @@ impl std::fmt::Display for NoPath {
 
 impl std::error::Error for NoPath {}
 
-/// python `proc.resolve`: argv[0] → the file to exec. A command naming a file (a
+/// argv[0] → the file to exec. A command naming a file (a
 /// `/` in it; on Windows a `\` too) is exec'd as written — relative to `cwd` on
 /// unix, to the kernel's directory on Windows (`CreateProcessW` resolves it before
-/// the job has a directory, as python's `subprocess` does there). A bare name is looked up in the CHILD's `PATH` only — never the kernel's, never a
+/// the job has a directory). A bare name is looked up in the CHILD's `PATH` only — never the kernel's, never a
 /// built-in default path (std's search falls back to both); a child env without
 /// `PATH` is [`NoPath`]. Each `PATH` dir is tried under each name the OS runs the
 /// command as (on Windows: with its `PATHEXT` extensions, `shutil.which`'s order).
@@ -60,8 +60,7 @@ fn resolve(command: &str, cwd: &str, env: &Map<String, Value>) -> std::io::Resul
     Err(sys::not_found())
 }
 
-/// SIGKILL a job's WHOLE session: every member first, then the leader (python
-/// `proc.kill_session`). Every job leads its own session, and what it launched
+/// SIGKILL a job's WHOLE session: every member first, then the leader. Every job leads its own session, and what it launched
 /// stays there — a script's `server &`, a `nohup`, and each job an interactive
 /// shell puts in its OWN process group, which neither a kill of the leader nor a
 /// tty hangup (foreground group only) reaches. Once the leader is gone they
@@ -82,10 +81,10 @@ pub struct Spawned {
 }
 
 /// Spawn `argv` AS GIVEN (already gated by the caller's regex allowlist on the
-/// shell-joined line — [`crate::command_permitted`] is the ONLY path here, which is
+/// shell-joined line — the bridge's `command_permitted` is the ONLY path here, which is
 /// what makes the allowlist unbypassable) with a control socket on an inherited fd.
 ///
-/// Mirror of python `proc.spawn_argv`: the child gets EXACTLY `env` (the caller
+/// The child gets EXACTLY `env` (the caller
 /// composed it from the record — the inherited names, the operator's extras) —
 /// nothing leaks in from the kernel's own environment — and this function
 /// additionally sets `FANTASTIC_CTRL_FD` (the control-wire fd) and
@@ -105,7 +104,7 @@ pub fn spawn_job(
 /// stdout and stderr), leading a new session with that tty as its controlling
 /// terminal. Same gate, same env rule, same control fd as [`spawn_job`] — a
 /// terminal is a job, not a second spawner. Returns the MASTER end beside it.
-pub(crate) fn spawn_pty(
+pub fn spawn_pty(
     argv: &[String],
     self_id: &str,
     env: &Map<String, Value>,
@@ -135,7 +134,7 @@ fn spawn(
     let (parent, child_end) = sys::ctrl_pair()?;
 
     // THE CHILD'S WHOLE ENVIRONMENT is the record's — each value stringified,
-    // exactly like python's `{str(k): str(v) …}`. The kernel's own environment
+    // as strings. The kernel's own environment
     // does not leak in.
     //
     // The two control vars are written OVER it (a later pair wins), so a record
@@ -156,8 +155,7 @@ fn spawn(
     let spawned = sys::spawn(&program, exe, rest, &child_env, cwd, &child_end, pty_slave);
     // DROP THE CHILD END ON BOTH PATHS. If the parent keeps it, the socket never reaches
     // EOF when the relay closes, the connector's reader thread never returns, and
-    // `_o._exit(0)` never runs — the durable tool becomes an orphan. Python does this in
-    // a `finally:` for the same reason.
+    // `_o._exit(0)` never runs — the durable tool becomes an orphan. It is done on every way out for the same reason.
     drop(child_end);
     let child = spawned?;
 

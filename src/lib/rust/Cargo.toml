@@ -8,6 +8,7 @@ resolver = "2"
 members = [
     "crates/fantastic-kernel",
     "crates/fantastic-io-bridge",
+    "crates/fantastic-exec",
     "crates/fantastic-memory-rows",
     "crates/fantastic-ai",
     "crates/fantastic-bundle",
