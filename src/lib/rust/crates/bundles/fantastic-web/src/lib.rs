@@ -267,9 +267,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     out.insert("running".into(), json!(running));
     out.insert("served_agent_count".into(), json!(kernel.agent_ids().len()));
     out.insert("surfaces".into(), Value::Object(surface_map));
-    // The PROPERTY, computed — not a description of it. `ingress_rule=allow_all_ingress`
-    // reads like "open" while the call gate still refuses, so config never
-    // carried the answer to "what can a browser actually get?".
+    // The PROPERTY, computed from the legs' lines: "what can a browser actually get?".
     out.insert(
         "browser_reachable".into(),
         json!(browser_reachable(agent_id, kernel)),
@@ -281,12 +279,13 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // its place in the reply; the store reads fill it (steps, #795)
     out.insert("request_credentials".into(), json!({}));
     out.insert("recent_requests".into(), request::recent(agent_id));
-    if !request::looks_up(kernel, &allow) {
+    if !request::looks_up(&rec, &allow) {
         // no store to read: the steps answer here and now
         let slot = Arc::new(std::sync::Mutex::new(Value::Null));
         let put = Arc::clone(&slot);
         request::bound_refs(
             Arc::clone(kernel),
+            &rec,
             allow,
             Box::new(move |refs| {
                 Box::pin(async move {
@@ -307,6 +306,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let k = Arc::clone(kernel);
     request::bound_refs(
         Arc::clone(kernel),
+        &rec,
         allow,
         Box::new(move |refs| {
             Box::pin(async move {

@@ -62,24 +62,16 @@
 //! `ensure_ascii` — so a `·` or a `↑` in a reply is `·` / `↑` on the
 //! wire exactly as python sends it.
 //!
-//! **IDENTITY.** Every frame runs as the web_ws LEG (`leg_agent_id`), the
-//! child agent whose record carries the `ingress_rule` this face is gated by —
-//! never as the URL host and never as the operator, or a browser would inherit
-//! the origin root of trust. The two tasks the loop registers still belong to
-//! the HOST (`ws_drain`, `ws_call`), which is what python's
-//! `spawn_task(host_id, …)` does.
-//!
-//! **THE LEG GATE.** Python resolves the leg's ingress rule PER FRAME, so
-//! opening the edge (`update_agent ingress_rule=allow_all_ingress`) takes effect
-//! without a reconnect, and an ABSENT rule is SEALED. A denied `call` is
-//! answered (`{error, reason:'unauthorized', hint?, see?}` inside the reply's
-//! `data`) because discovery-through-denial is the point; every other kind is
-//! dropped silently, the connect-time auto-watch included — a sealed leg that
-//! auto-watched would leak the host's whole event stream to anyone who completed
-//! the handshake.
+//! **IDENTITY.** Every frame runs as the web_ws LEG (`leg_agent_id`): its calls,
+//! emits, watches and state taps are handed to the leg, which sends them AS
+//! ITSELF, so the leg's `can` lines are the one fence — never the URL host and
+//! never the operator, or a browser would inherit the origin root of trust. The
+//! two tasks the loop registers still belong to the HOST (`ws_drain`, `ws_call`),
+//! which is what python's `spawn_task(host_id, …)` does. The connect-time watch
+//! of the host is the leg's own watch too: a leg that holds nothing on the host
+//! is refused it, as any watch.
 
 use crate::AppState;
-use fantastic_io_bridge::authorizer::{ingress, Action, Decision, Rules};
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_frame};
 use fantastic_io_bridge::ws_deflate::DeflateStream;
 use fantastic_kernel::{AgentId, Kernel};
@@ -161,66 +153,7 @@ pub(crate) struct Envelope {
     src: Option<String>,
     id: Option<Value>,
     secret: Option<Value>,
-    auth_token: Option<String>,
     payload: Option<Value>,
-}
-
-impl Envelope {
-    /// The envelope of a watch of `src`, as the connect-time auto-watch judges it.
-    fn watch_of(src: &str) -> Envelope {
-        Envelope {
-            ty: "watch".to_string(),
-            target: None,
-            src: Some(src.to_string()),
-            id: None,
-            secret: None,
-            auth_token: None,
-            payload: None,
-        }
-    }
-}
-
-/// The verb of a call's payload: its `type`.
-#[derive(Deserialize)]
-struct Verbed {
-    #[serde(rename = "type")]
-    verb: Option<String>,
-}
-
-/// python `_gate` — the leg's INGRESS rule, resolved off the LEG's record on
-/// every frame. A missing record, or a record with no rule, is SEALED.
-///
-/// `kind` ∈ call|emit|watch|state_subscribe; for `call` the verb is the
-/// payload's `type`, otherwise the verb IS the kind (python `gate_inbound`).
-/// The credential rides the frame ENVELOPE (`auth_token`), never the payload.
-fn gate_leg(kernel: &Arc<Kernel>, leg: &AgentId, kind: &str, env: &Envelope) -> Decision {
-    let rules = match kernel.resolve_target(leg.as_str()) {
-        Some(a) => Rules::of(&a.record().meta).unwrap_or_default(),
-        None => Rules::default(),
-    };
-    let verb = if kind == "call" {
-        env.payload
-            .as_ref()
-            .and_then(|p| Verbed::deserialize(p).ok())
-            .and_then(|v| v.verb)
-            .unwrap_or_default()
-    } else {
-        kind.to_string()
-    };
-    // python `frame.get("target") or frame.get("src") or ""` — a falsy target
-    // falls through to `src`, which is what a watch frame carries.
-    let addr = env
-        .target
-        .as_deref()
-        .filter(|t| !t.is_empty())
-        .or(env.src.as_deref())
-        .unwrap_or("");
-    ingress::resolve(&rules).authorize(&Action {
-        kind,
-        target: addr,
-        verb: &verb,
-        token: env.auth_token.as_deref(),
-    })
 }
 
 /// python `bad("frame", "frame", "a well-formed call/emit/watch envelope")`
@@ -413,21 +346,6 @@ pub(crate) async fn ws_loop(
     // only what it subscribed to). A reply flushes them ALL first.
     let readers: Readers = Arc::new(std::sync::Mutex::new(vec![(None, Arc::clone(&inbox_rx))]));
 
-    // THE CONNECT-TIME AUTO-WATCH IS GATED. Only mirror the host's inbox when
-    // THIS leg's rule admits an inbound `watch` with NO credential (an open
-    // `allow_all` leg). On a sealed or credentialed leg a client that merely
-    // completed the handshake would otherwise receive every event the host sees
-    // without ever passing the gate.
-    let admits_autowatch = matches!(
-        gate_leg(
-            &state.kernel,
-            &leg_agent_id,
-            "watch",
-            &Envelope::watch_of(&host_agent_id.0),
-        ),
-        Decision::Allow
-    );
-
     // THE CONNECTION, shared with the steps and the continuations its frames make
     // (#795): nothing here is a local of the loop, because a settle arrives as a
     // message after the frame that asked was handled.
@@ -508,7 +426,7 @@ pub(crate) async fn ws_loop(
     // THE CONNECT-TIME AUTO-WATCH of the endpoint the socket named — through the
     // one watch path, so a refusal is an `error` frame, never silence. The first
     // step of the connection's order: every frame after it runs once it is live.
-    if admits_autowatch {
+    {
         let (c, src) = (Arc::clone(&conn), host_agent_id.0.clone());
         order.push(Box::new(move |next| Box::pin(c.watch(src, json!(""), next))));
     }
@@ -579,21 +497,12 @@ pub(crate) async fn ws_loop(
         let out = out_tx.clone();
         match env.ty.as_str() {
             "call" => {
-                let denial = match gate_leg(&kernel, &leg, "call", &env) {
-                    Decision::Allow => None,
-                    // TEACHING DENIAL: the caller's promise resolves with the
-                    // reason plus the pointer that says how to
-                    // open the edge.
-                    Decision::Deny(d) => Some(d.to_refusal()),
-                };
                 // the marks are a list of paths: anything else is refused here,
                 // before the call runs
-                let denial = denial.or_else(|| {
-                    secret
-                        .as_ref()
-                        .is_some_and(|m| !m.is_array())
-                        .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"))
-                });
+                let denial = secret
+                    .as_ref()
+                    .is_some_and(|m| !m.is_array())
+                    .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"));
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
                     let _ = out.send(Out::Text(encode_frame(&f)));
@@ -635,7 +544,7 @@ pub(crate) async fn ws_loop(
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
                 order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, next))));
             }
-            "hello" => peer.hello(&kernel, &leg, &out, &frame, &env, &fid).await,
+            "hello" => peer.hello(&kernel, &leg, &out, &frame, &fid).await,
             // An answer to one of the host's calls INTO a dialing kernel — never gated:
             // it only settles a call this leg itself sent.
             "reply" | "error" => peer.answer(&kernel, &frame, inbound.answer_body),
@@ -643,9 +552,6 @@ pub(crate) async fn ws_loop(
             // never gated: it only answers a watch this leg itself sent.
             "event" => peer.event(&kernel, &frame, inbound.body),
             "emit" => {
-                if !matches!(gate_leg(&kernel, &leg, "emit", &env), Decision::Allow) {
-                    continue;
-                }
                 // python `frame.get("payload", {})`.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
                 // HANDED TO THE LEG (`inbound_emit`), which emits AS ITSELF. The
@@ -659,26 +565,14 @@ pub(crate) async fn ws_loop(
                 order.push(Box::new(move |next| Box::pin(c.emit(hand, body, next))));
             }
             "watch" => {
-                if !matches!(gate_leg(&kernel, &leg, "watch", &env), Decision::Allow) {
-                    continue;
-                }
                 let (c, src) = (Arc::clone(&conn), env.src.clone().unwrap_or_default());
                 order.push(Box::new(move |next| Box::pin(c.watch(src, fid, next))));
             }
             "unwatch" => {
-                // NO GATE — python gates the four inbound actions and leaves
-                // `unwatch` (a client giving something up) ungated.
                 let (c, src) = (Arc::clone(&conn), env.src.clone().unwrap_or_default());
                 order.push(Box::new(move |next| Box::pin(c.unwatch(src, next))));
             }
             "state_subscribe" => {
-                // A SEALED LEG LEAKS NO TELEMETRY, not merely no dispatch.
-                if !matches!(
-                    gate_leg(&kernel, &leg, "state_subscribe", &env),
-                    Decision::Allow
-                ) {
-                    continue;
-                }
                 let (c, node) = (Arc::clone(&conn), AgentId::from(env.src.as_deref().unwrap_or("")));
                 order.push(Box::new(move |next| Box::pin(c.state_subscribe(node, fid, next))));
             }

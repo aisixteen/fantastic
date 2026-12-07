@@ -802,14 +802,11 @@ fn tree_fields(target: &Agent, obj: &mut Map<String, Value>) {
     if let Some(d) = target.description() {
         obj.insert("description".to_string(), json!(d));
     }
-    // Wiring/posture meta surfaced inline (mirrors py _POSTURE_KEYS in kernel/_agent.py):
-    // a client reads the IO landscape — which legs are open vs sealed-by-default, what a
-    // bridge exposes — from ONE root reflect. Same keys + order across runtimes.
+    // Wiring meta surfaced inline (mirrors py _POSTURE_KEYS in kernel/_agent.py): a
+    // client reads the IO landscape — what a bridge exposes, the lines each agent holds —
+    // from ONE root reflect. Same keys + order across runtimes.
     if let Ok(meta) = target.meta.read() {
         for k in [
-            "ingress_rule",
-            "egress_rule",
-            "auth",
             "root",
             // what a file_bridge exposes under its root
             "allow",

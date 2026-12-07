@@ -7,15 +7,15 @@
 //!   checked against that verb's declaration as any call is;
 //! - [`TO_USER`]: the questions this chat asked the person, which `user` holds. The chat
 //!   sends them on AS ITSELF, under its own lines: `inquiries` lists only its own
-//!   (`asker` is always this chat), `answer_inquiry {re, answer}` answers one.
+//!   (`asker` is always this chat).
 //!
-//! Any other type is refused ([`unknown_web`]). Everything in one page is trusted (the
-//! user's responsibility); the chat itself never answers its own question through here.
+//! Any other type is refused ([`unknown_web`]). The person's answer is never the chat's:
+//! the page sends `answer_inquiry` to [`PERSON`] as its own leg (#918).
 
 use std::sync::Arc;
 
 use fantastic_kernel::declared::web::{unknown_web, WebCall};
-use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG, UNAUTHORIZED};
+use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG};
 use fantastic_kernel::verbs::Parse;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Value};
@@ -27,7 +27,7 @@ use crate::declared::chat::Call;
 pub const OWN: [&str; 6] = ["history", "rows", "status", "send", "stop", "context_clear"];
 
 /// The types the chat sends on to [`PERSON`] as itself.
-pub const TO_USER: [&str; 2] = ["inquiries", "answer_inquiry"];
+pub const TO_USER: [&str; 1] = ["inquiries"];
 
 /// The agent that holds the questions asked of the person.
 pub const PERSON: &str = "user";
@@ -64,31 +64,6 @@ pub(crate) async fn route(agent_id: &AgentId, call: WebCall, kernel: &Arc<Kernel
                 return Route::Answered(bad_arg(k, "web_call inquiries takes no field: it lists this chat's own questions"));
             }
             json!({"type": "inquiries", "asker": agent_id.as_str()})
-        }
-        "answer_inquiry" => {
-            // the chat's own model never answers the question it asked the person
-            if fantastic_kernel::current_origin().is_some_and(|o| o == *agent_id) {
-                return Route::Answered(refusal_hint(
-                    UNAUTHORIZED,
-                    format!("web_call answer_inquiry: {agent_id} cannot answer its own question to the person"),
-                    "the person answers it in the chat's view",
-                ));
-            }
-            if let Some(k) = args.keys().find(|k| !matches!(k.as_str(), "re" | "answer")) {
-                return Route::Answered(bad_arg(k, "web_call answer_inquiry takes re and answer"));
-            }
-            for need in ["re", "answer"] {
-                if !args.contains_key(need) {
-                    let mut r = refusal_hint(
-                        MISSING_ARG,
-                        format!("web_call answer_inquiry: {need} is required"),
-                        "send {type:'answer_inquiry', re, answer}",
-                    );
-                    with(&mut r, "arg", json!(need));
-                    return Route::Answered(r);
-                }
-            }
-            json!({"type": "answer_inquiry", "re": args["re"], "answer": args["answer"]})
         }
         other => return Route::Answered(unknown_web(agent_id.as_str(), other, &known())),
     };

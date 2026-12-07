@@ -351,8 +351,8 @@ pub trait Handler: Send + Sync + 'static {
     /// nothing to check). Mirrors python's duck-typed `validate_meta(meta, record)`.
     ///
     /// Accepting a value you cannot honour AND reporting success is the worst of
-    /// both: an agent setting `ingress_rule="password:kernel-internal-transcripts"`
-    /// would believe a security control was in place that no resolver implements.
+    /// both: an agent setting a field to a value no code reads would believe a
+    /// control was in place that nothing implements.
     ///
     /// `record` is the agent's CURRENT meta (empty at create), so a bundle
     /// validates the state the write WILL produce, not the patch in isolation —

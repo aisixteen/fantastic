@@ -57,8 +57,17 @@ async fn key(host: &Host, module: &str, endpoint: &str, k: &KeyIn, done: Done<Re
     .await;
 }
 
+/// THE SHELL'S KEY STORE (#918): the one the person's agent names (`credential_store_id`).
+fn shell_store(h: &Host) -> Result<String, String> {
+    crate::kern::keys::store_for(h, crate::kern::keys::SHELL_HOLDER)
+}
+
 async fn store_key(h: Host, module: String, endpoint: String, secret: String, done: Done<Result<(), String>>) {
-    crate::kern::keys::store(&h, &module, &endpoint, &secret, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await })).await;
+    let keys = match shell_store(&h) {
+        Ok(k) => k,
+        Err(e) => return done(Err(e)).await,
+    };
+    crate::kern::keys::store(&h, &keys, &module, &endpoint, &secret, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await })).await;
 }
 
 /// Save `texts` for `module` under `name`: typed, its stored key NAMED (a ref); `done` gets
@@ -69,7 +78,11 @@ async fn save(host: &Host, name: &str, module: &str, texts: &Map<String, Value>,
         Err(e) => return done(Err(e)).await,
     };
     let mut record = fields.clone();
-    if let Err(e) = crate::kern::keys::attach(host, module, &mut record) {
+    let keys = match shell_store(host) {
+        Ok(k) => k,
+        Err(e) => return done(Err(e)).await,
+    };
+    if let Err(e) = crate::kern::keys::attach(host, &keys, module, &mut record) {
         return done(Err(e)).await;
     }
     record.insert("handler_module".into(), json!(module));
@@ -238,10 +251,19 @@ mod tests {
         let root = agent("kernel_state", None, None);
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
-        fantastic_kernel::test_support::register(
-            &k,
-            agent(crate::env::HUMAN, None, Some("kernel_state")),
+        // the person's agent names its key store (#918)
+        fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
+        let mut named = Map::new();
+        named.insert(crate::kern::keys::STORE_FIELD.into(), json!("creds"));
+        let human = Agent::new(
+            AgentId::from(crate::env::HUMAN),
+            None,
+            Some(AgentId::from("kernel_state")),
+            named,
+            dir.to_path_buf(),
+            false,
         );
+        fantastic_kernel::test_support::register(&k, human);
         fantastic_kernel::test_support::register(
             &k,
             agent(

@@ -11,10 +11,15 @@
 # guid. A line that names the root writes `@root`, and the writer substitutes the
 # kernel's own root id (`bootstrap::DEFAULT_ROOT_ID`).
 #
-# EVERY LINE IS HERE. No code writes a `can` line but `new_canvas`, which gives a
-# canvas it makes a canvas's own lines (`kern/web::canvas_lines`): the tree and its
-# lines are these records. Every agent reaches its own tree by position, which is never
-# written into a record; each line below is ONE line in the holder's own `can`.
+# THE SEEDED LINES ARE HERE: each line below is ONE line in the holder's own `can`,
+# and every agent reaches its own tree by position, which is never written into a
+# record. Code writes lines only on the agents it makes or configures, each line held
+# by the writer and capped like any other: `new_canvas` (a new canvas's own lines,
+# `kern/web::canvas_lines`), the canvas's AI pair (`kern/backend::pair_specs`: the
+# chat's lines on `user`, its store, the prompt view and its provider, the provider's
+# key line), `add_mcp` / `configure_mcp` (an MCP agent's key line), the set-up cell's
+# `configure_ai` (an AI's key line), and a file view's forced line on its bridge
+# (`fantastic-file` views).
 #
 #   <root>                       (the kernel's own)
 #   ├── kernel_memory              ram_store — the KERNEL'S store, RAM only
@@ -25,13 +30,14 @@
 #       ├── store                  file_bridge over @state — the kernel's provider
 #       │   └── prompt_file        file view: prompt.md (every AI's system block)
 #       ├── memory                 sqlite_store — THE AI store
-#       ├── credentials            credential_store — keys, outside the user space
+#       ├── page_credentials       credential_store — the page's keys, outside the user space
+#       ├── cli_credentials        credential_store — the shell's and the coding CLI's keys
 #       ├── files                  file_bridge over the work folder
 #       │   └── static_files       folder view, read-only
 #       ├── exec                   exec_bridge — operator power
 #       ├── home                   the user's home store (~/.fantastic)
 #       ├── web                    web host; holds every line its legs hold (the cap)
-#       │   ├── canvas_ws          the page's leg: web_call, reflect, watch on canvas_root and the sidebar
+#       │   ├── canvas_ws          the page's leg: its calls and cells on canvas_root, the sidebar, the person's answers
 #       │   ├── canvas_page        the canvas page
 #       │   └── mcp                the coding CLI's leg
 #       │       └── mcp_config     file_bridge for .mcp.json
@@ -73,10 +79,11 @@ agents:
   # kernel from its boot and publishes each change on its own inbox.
   - id: sidebar
     handler_module: sidebar.tools
-    # the cap for the agent list's lines below: the files agent is outside this tree, and the
-    # agent list reads the kernel tree (the root, its parent)
+    # the cap for the agent list's lines below: the files agent and the person are outside
+    # this tree, and the agent list reads the kernel tree (the root, its parent)
     can:
-      files: {call: [reflect]}
+      files: {call: [list, watch_path, unwatch_path]}
+      user: {call: [inquiries]}
       "@root": {call: [reflect]}
     agents:
       - id: kernels
@@ -84,24 +91,24 @@ agents:
       - id: agents
         handler_module: agents.tools
         # the project's name: the files agent's root, from its reflect; the agent tree and
-        # the chats it draws: the kernel's reflect (`tree`, `chats`)
+        # the chats it draws: the kernel's reflect (`tree`, `chats`); the file rows: `list`
+        # and one watch per folder shown; the person's open questions: `inquiries`
         can:
-          files: {call: [reflect]}
+          files: {call: [list, watch_path, unwatch_path]}
+          user: {call: [inquiries]}
           "@root": {call: [reflect]}
 
   - id: user
     handler_module: user.tools
-    # the cap chain for `get`: `credentials` is in its own tree as well
+    # the key store of the shell's own flows (the terminal's set-up wizard, `kern/keys`)
+    credential_store_id: cli_credentials
     can:
-      credentials: {call: [get]}
       # the kernel tree, read only: the cap for the line the main canvas holds on the root
       # (the root is outside `user`'s tree; a line is live only when its parent holds it too)
       "@root": {call: [reflect]}
       # the sidebar's lists, outside `user`'s tree: the cap for the page leg's lines on them
       # (the canvas's `renderer` serves what the leg may `reflect`, #904)
       sidebar: {call: [web_call, reflect, watch]}
-      kernels: {call: [web_call, reflect, watch]}
-      agents: {call: [web_call, reflect, watch]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -133,10 +140,15 @@ agents:
         path: "@state/memory.db"
         admins: [kernel]
 
-      # THE CREDENTIAL STORE. Its backend is the user's key mode, set at boot
-      # from the user's home (`kern/keys`); it holds no lines, its readers hold
-      # theirs.
-      - id: credentials
+      # THE CREDENTIAL STORES, one per trust area (#918), beside the agents that use
+      # them, never under them: the page's (its leg, the main canvas and its cells) and
+      # the shell's and the coding CLI's. A flow uses the store its asker or its canvas
+      # names in `credential_store_id`. Each one's backend is the user's key mode, set at
+      # boot from the user's home (`kern/keys`); a value is kept per store. They hold no
+      # lines, their readers hold theirs.
+      - id: page_credentials
+        handler_module: credential_store.tools
+      - id: cli_credentials
         handler_module: credential_store.tools
 
       # THE WORK FOLDER (the project): the bridge exposes its whole root, so the file
@@ -175,16 +187,38 @@ agents:
       # legs hold: it is their cap.
       - id: web
         handler_module: web.tools
+        # the key store of the page: its `request` reads a host's key there, and the page
+        # leg's flows store keys there (`kern/keys`)
+        credential_store_id: page_credentials
         can:
-          canvas_root: {create: {who: ["*"], what: "*"}}
-          static_files: {call: [read, list, read_stream]}
-          # the cap of canvas_ws's `web_call`, `reflect` and `watch` on `user`'s tree (a
-          # create line gives nothing on `canvas_root` itself)
-          user: {call: [web_call, reflect, watch]}
-          # the cap of canvas_ws's lines on the sidebar and its lists (outside `user`'s tree, #904)
+          # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
+          # mcp's create (both of its named bundles are canvas_ws's too)
+          canvas_root:
+            call: [web_call, reflect, watch]
+            create:
+              who: ["*"]
+              what:
+                exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
+                # a file view (canvas_ws, its line forced) or a bridge (mcp)
+                file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
+                ai_chat.tools: {"*": "*"}
+                anthropic_backend.tools: {"*": "*"}
+                vllm_backend.tools: {"*": "*"}
+                ollama_backend.tools: {"*": "*"}
+                openai_backend.tools: {"*": "*"}
+                responses_backend.tools: {"*": "*"}
+                foundation_models_backend.tools: {"*": "*"}
+                py_agent.tools: {"*": "*"}
+                mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
+                canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
+          # the cap of the line a file view's create forces
+          files: {call: [list, read, watch_path, unwatch_path, watch]}
+          # the static files it serves (`GET /static_files/file/<path>`, as itself)
+          static_files: {call: [read_stream]}
+          # the cap of canvas_ws's line on the sidebar (outside `user`'s tree, #904)
           sidebar: {call: [web_call, reflect, watch]}
-          kernels: {call: [web_call, reflect, watch]}
-          agents: {call: [web_call, reflect, watch]}
+          # the cap of canvas_ws's answer to the person's questions
+          user: {call: [answer_inquiry]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -193,28 +227,60 @@ agents:
           # renderer's `agent.on` are the agent's emits.
           - id: canvas_ws
             handler_module: web_ws.tools
-            ingress_rule: allow_all_ingress
             can:
-              canvas_root: {call: [web_call, reflect, watch]}
+              # the page's verbs on the main canvas, and the cells it makes there, each
+              # bundle a cell of the page is (a terminal, a file view, an AI and its
+              # provider, a python agent, an MCP server, a sub-canvas): it deletes them and
+              # locks them by the same line (#917)
+              canvas_root:
+                call: [web_call, reflect, watch]
+                create:
+                  who: ["*"]
+                  what:
+                    exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
+                    file_bridge.tools:
+                      view: "*"
+                      path: "*"
+                      bridge: "*"
+                      display_name: "*"
+                      delete_lock: "*"
+                      can: {files: {call: [list, read, watch_path, unwatch_path, watch]}}
+                    ai_chat.tools: {"*": "*"}
+                    anthropic_backend.tools: {"*": "*"}
+                    vllm_backend.tools: {"*": "*"}
+                    ollama_backend.tools: {"*": "*"}
+                    openai_backend.tools: {"*": "*"}
+                    responses_backend.tools: {"*": "*"}
+                    foundation_models_backend.tools: {"*": "*"}
+                    py_agent.tools: {"*": "*"}
+                    mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
+                    canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)
               sidebar: {call: [web_call, reflect, watch]}
-              kernels: {call: [web_call, reflect, watch]}
-              agents: {call: [web_call, reflect, watch]}
+              # the person's answer to a chat's question: the page sends it, never a chat (#918)
+              user: {call: [answer_inquiry]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
             handler_module: canvas_page.tools
             verbs: {read_stream: {}}
-            can:
-              static_files: {call: [read, list]}
 
           # THE CODING CLI'S LEG (`fantastic mcp`).
           - id: mcp
             handler_module: web_mcp.tools
             file_bridge_id: mcp_config
             mcp_config_file: .mcp.json
+            # the key store of the coding CLI's flows (`kern/keys`)
+            credential_store_id: cli_credentials
             can:
-              canvas_root: {create: {who: ["*"], what: "*"}}
+              # what a coding CLI makes on the main canvas: file bridges and MCP servers;
+              # never a terminal (#917)
+              canvas_root:
+                create:
+                  who: ["*"]
+                  what:
+                    file_bridge.tools: {root: "*", allow: "*", readonly: "*", display_name: "*"}
+                    mcp_client.tools: {url: "*", credentials: "*", display_name: "*"}
             agents:
               # THE PROJECT'S `.mcp.json`, in this bridge's own folder; the leg
               # reaches it by position.
@@ -228,19 +294,26 @@ agents:
       - id: canvas_root
         handler_module: canvas.tools
         main: true
+        # the key store of the page's flows its operator runs here, and of its cells
+        credential_store_id: page_credentials
         can:
-          # the main canvas: its cells (made, moved, locked, deleted by its page's
-          # frame controls, as the canvas)
+          # the main canvas: its cells, made as the canvas once the asker's own lines
+          # allowed them (the page's, the coding CLI's), and placed by it; it holds the
+          # whole tree below it, so it hands a new chat its line on the provider it makes
+          # (what it hands out is still only its own lines)
           canvas_root: {create: {who: ["*"], what: "*"}}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state
           memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
           prompt_file: {call: [read, watch]}
-          # cap chain for the garage's key users
-          credentials: {call: [get]}
-          # the person's questions and answers for its chats (`inquiry`, `inquiries`,
-          # `answer_inquiry`: it holds them to hand them down)
-          user: {call: [inquiry, inquiries, answer_inquiry]}
+          # the key line it hands to an MCP agent or an AI provider it makes: on the page's
+          # store, and on the coding CLI's for the cells that leg asks for; the cap chain for
+          # the garage's key users
+          page_credentials: {call: [get]}
+          cli_credentials: {call: [get]}
+          # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
+          # hand them down); the person's page answers them (`canvas_ws`)
+          user: {call: [inquiry, inquiries]}
           # the canvas `spawn` loads a set-up's tree
           home: {call: [load_tree]}
           # the project's files: the line its file views (a file tree, a previewer) get from
@@ -256,7 +329,7 @@ agents:
             handler_module: canvas.tools
             main: false
             can:
-              credentials: {call: [get]}
+              page_credentials: {call: [get]}
               memory: {call: [append, read, copy, search]}
               canvas_garage:
                 create:
@@ -265,4 +338,4 @@ agents:
                     ai_chat.tools: {model: "*"}
                     exec_bridge.tools: {allowed: "*"}
                     file_bridge.tools: {root: "*"}
-                    anthropic_backend.tools: {can: {credentials: {call: [get]}}, endpoint: "*", model: "*"}
+                    anthropic_backend.tools: {can: {page_credentials: {call: [get]}}, endpoint: "*", model: "*"}

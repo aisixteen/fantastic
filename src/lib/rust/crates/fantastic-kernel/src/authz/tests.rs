@@ -192,14 +192,20 @@ fn a_target_is_never_a_wildcard() {
 }
 
 #[test]
-fn one_level_per_target() {
-    for two in [
+fn one_level_per_target_or_call_and_create_together() {
+    for bad in [
         json!({"ai": {"call": ["ping"], "update": ["model"]}}),
-        json!({"ai": {"call": ["ping"], "create": {"who": ["*"], "what": "*"}}}),
+        json!({"ai": {"update": ["model"], "create": {"who": ["*"], "what": "*"}}}),
         json!({"ai": {}}),
+        json!({"$parent": {"call": ["ping"], "create": {"who": ["*"], "what": "*"}}}),
     ] {
-        assert!(refused(two.clone()).contains("exactly one"), "{two}");
+        assert!(parse_can(&bad).is_err(), "{bad}");
     }
+    let both = parse_can(&json!({"ai": {"call": ["ping"], "create": {"who": ["c*"], "what": "*"}}})).unwrap();
+    assert_eq!(both.len(), 2, "two lines on one target: {both:?}");
+    assert!(both.iter().all(|l| l.target == Target::Id("ai".into())));
+    assert!(both.iter().any(|l| matches!(&l.level, Level::Call(v) if v == &["ping".to_string()])));
+    assert!(both.iter().any(|l| matches!(&l.level, Level::Create { .. })));
 }
 
 #[test]
@@ -313,9 +319,21 @@ fn ok(k: &Kernel, principal: &str, act: &Act, resource: &str) -> bool {
     k.cedar(&aid(principal), act, &aid(resource))
 }
 
+/// Replace `id`'s whole `can` WITHOUT trimming the lines below it: a stale line
+/// below a narrowed ancestor, so the cap at call time is what refuses it.
+fn set_can_stale(k: &Kernel, id: &str, can: Value) {
+    let a = k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    a.edit_can(|c, _| {
+        *c = can.as_object().cloned().unwrap_or_default();
+        Ok(true)
+    })
+    .expect("agent exists");
+    k.grants_can_changed(&aid(id));
+}
+
 /// Replace `id`'s whole `can`.
 fn set_can(k: &Kernel, id: &str, can: Value) {
-    k.edit_can(&aid(id), None, |c, _| {
+    k.edit_can(&aid(id), |c, _| {
         *c = can.as_object().cloned().unwrap_or_default();
         Ok(true)
     })
@@ -824,7 +842,7 @@ fn cap_applies_for_every_ancestor() {
     assert!(!k.may_call(&aid("t1_w1"), "issues", &aid("github")));
     // j: canvas_root loses its github line; Cedar alone still allows t1_lead
     // (its line is unchanged), the cap refuses it
-    set_can(
+    set_can_stale(
         &k,
         "canvas_root",
         json!({"memory": {"call": ["append", "read"]}}),
@@ -833,12 +851,12 @@ fn cap_applies_for_every_ancestor() {
     assert!(!allowed(&k, "t1_lead", &call("issues"), "github"));
     assert!(!k.may_call(&aid("t1_lead"), "issues", &aid("github")));
     // the nearer ancestor caps the same way
-    set_can(&k, "canvas_root", json!({"github": {"call": ["issues"]}}));
+    set_can_stale(&k, "canvas_root", json!({"github": {"call": ["issues"]}}));
     assert!(allowed(&k, "t1_lead", &call("issues"), "github"));
-    set_can(&k, "team_1", json!({}));
+    set_can_stale(&k, "team_1", json!({}));
     assert!(!allowed(&k, "t1_lead", &call("issues"), "github"));
     // h': web loses its canvas_root line; canvas_ws's own set still allows
-    set_can(
+    set_can_stale(
         &k,
         "web",
         json!({"files": {"call": ["read", "list", "write"]}}),
@@ -866,7 +884,7 @@ fn cap_applies_for_every_ancestor() {
     assert!(k.allowed(&aid("team_1"), &call("send"), &w1));
     assert!(!k.allowed_written(&aid("team_1"), &call("send"), &w1));
     assert!(k.allowed_written(&aid("t1_lead"), &call("issues"), &github));
-    set_can(&k, "team_1", json!({}));
+    set_can_stale(&k, "team_1", json!({}));
     assert!(!k.allowed_written(&aid("t1_lead"), &call("issues"), &github));
 }
 

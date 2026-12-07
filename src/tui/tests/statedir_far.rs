@@ -3,7 +3,7 @@
 //! another directory, and a running kernel that refuses a work-folder change.
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -16,14 +16,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
-}
-
-fn wait_for(path: &Path) {
-    let end = Instant::now() + Duration::from_secs(60);
-    while !path.exists() {
-        assert!(Instant::now() < end, "{} never appeared", path.display());
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 #[test]
@@ -56,7 +48,13 @@ fn a_far_state_folder_is_served_found_and_kept_apart_from_the_work_folder() {
         .stderr(Stdio::null())
         .spawn()
         .expect("the host starts");
-    wait_for(&state.join("cli").join("mcp.yaml"));
+    // the channel is named by the state folder's real path: asked once the host made it
+    let channel = || fantastic_tui::local::address(&state.join("cli"), fantastic_tui::local::MCP);
+    let end = Instant::now() + Duration::from_secs(60);
+    while !channel().exists() {
+        assert!(Instant::now() < end, "{} never appeared", channel().display());
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     // a client in another directory finds the kernel by --statedir alone; it sends as
     // the `mcp` leg, which holds no line on the root and reflects its own record
@@ -116,8 +114,8 @@ fn a_far_state_folder_is_served_found_and_kept_apart_from_the_work_folder() {
     );
     assert!(!other.join(".fantastic").exists());
     assert!(
-        !state.join("cli").join("mcp.yaml").exists(),
-        "the endpoint file is removed at a clean stop"
+        !channel().exists(),
+        "the channel's socket file is removed at a clean stop"
     );
     let _ = std::fs::remove_dir_all(&t);
 }

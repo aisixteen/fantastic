@@ -225,7 +225,7 @@ async fn a_literal_key_crosses_a_relay_forward_both_ways() {
     let mut b = json!({"handler_module": RELAY_HANDLER_MODULE, "id": b_id, "transport": "relay",
                        "relay_url": hub, "guid": rb, "partner_guid": ra,
                        "heartbeat": 0, "reconnect": 0,
-                       "ingress_rule": "allow_all_ingress", "can": {"echo": {"call": ["*"]}}});
+                       "can": {"echo": {"call": ["*"]}}});
     let sa = crate::tests::relay_password(&ka, &a_id, &hub, "pw-a").await;
     let sb = crate::tests::relay_password(&kb, &b_id, &hub, "pw-b").await;
     crate::tests::with_relay_password(&mut a, &sa);
@@ -363,7 +363,7 @@ async fn a_literal_key_crosses_a_ws_bridge_pair_both_ways() {
         &kb,
         json!({"handler_module": WS_HANDLER_MODULE, "id": b_id,
                "transport": "memory", "peer_id": "A",
-               "ingress_rule": "allow_all_ingress", "can": {"echo": {"call": ["*"]}}}),
+               "can": {"echo": {"call": ["*"]}}}),
     )
     .await;
     boot_leg(&ka, &a_id).await;

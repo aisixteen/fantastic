@@ -250,6 +250,131 @@ fn hands_out(
     Ok(())
 }
 
+/// THE LIVE CHECK (#918): is every line of `can`, held by an agent `holder` under
+/// `parent`, live? A line is live when every ancestor of its holder allows it (the
+/// cap). An ancestor whose tree holds the line's target never caps it, so a line on
+/// `$parent` or on an id inside the parent's tree is live by position. Any other
+/// line must be one the PARENT could hand out by the writer check (its own written
+/// lines, tree-wide for a line on a literal id, capped by its own ancestors): the
+/// parent is the nearest ancestor that caps it, and its own cap is checked on it.
+///
+/// `known` is every id the record set holds: a line naming an id not in it names no
+/// agent and is refused; one naming a record that is not in the tree (a bundle this
+/// runtime does not run) holds nothing and is not judged. `None`: the live tree is
+/// the record set.
+///
+/// `Err` names the record and the line.
+pub(crate) fn check_live(
+    kernel: &Kernel,
+    holder: &str,
+    parent: Option<&AgentId>,
+    can: &Value,
+    known: Option<&std::collections::HashSet<String>>,
+) -> Result<(), String> {
+    let lines = lines_of(can);
+    for line in &lines {
+        let Target::Id(t) = &line.target else { continue };
+        let tid = AgentId::from(t.as_str());
+        let here = kernel.agents.contains_key(&tid);
+        let named = here || known.is_some_and(|k| k.contains(t.as_str()));
+        if !named {
+            return Err(format!(
+                "record {}: can[{}] names no agent",
+                repr(holder),
+                repr(t)
+            ));
+        }
+        let Some(p) = parent else { continue };
+        if !here || kernel.in_tree(&tid, p) {
+            continue;
+        }
+        if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
+            let why = if refused == crate::refusal::unknown_agent(t) {
+                format!("{} holds no line on {}", repr(p.as_str()), repr(t))
+            } else {
+                crate::refusal::error_text(&refused).unwrap_or_default()
+            };
+            return Err(format!(
+                "record {}: can[{}] is over its parent's cap — {why}",
+                repr(holder),
+                repr(t)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// THE PART WITHIN THE CAP of `can`, held by `holder` under `parent` (#918): each
+/// level on each target judged alone ([`check_live`]); one over the parent's cap is
+/// dropped, and a target left with none goes. A line on an id not in the tree is
+/// kept: only the cap is trimmed. What the operator's write keeps.
+pub(crate) fn within_cap(kernel: &Kernel, holder: &str, parent: Option<&AgentId>, can: &Value) -> Value {
+    let Some(map) = can.as_object() else { return can.clone() };
+    let mut out = Map::new();
+    for (t, entry) in map {
+        let Some(levels) = entry.as_object() else {
+            out.insert(t.clone(), entry.clone());
+            continue;
+        };
+        let mut kept = Map::new();
+        for (level, slot) in levels {
+            let one = json!({ t.clone(): { level.clone(): slot.clone() } });
+            let named = std::collections::HashSet::from([t.clone()]);
+            if check_live(kernel, holder, parent, &one, Some(&named)).is_ok() {
+                kept.insert(level.clone(), slot.clone());
+            }
+        }
+        if !kept.is_empty() {
+            out.insert(t.clone(), Value::Object(kept));
+        }
+    }
+    Value::Object(out)
+}
+
+/// A NARROWED LINE TAKES ITS CHILDREN'S WITH IT (#918): after `holder`'s `can`
+/// changed, every agent below it loses the lines that are now over its parent's
+/// cap ([`within_cap`]), parents first, each removal its own `can` edit (an
+/// `updated` event). A line is one level on one target, so a target holding
+/// `call` and `create` may lose one and keep the other.
+pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
+    let Some(h) = agent(kernel, holder) else { return };
+    let mut queue: std::collections::VecDeque<AgentId> = h.child_ids().into();
+    while let Some(id) = queue.pop_front() {
+        let Some(a) = agent(kernel, &id) else { continue };
+        queue.extend(a.child_ids());
+        let Some(parent) = a.parent_id.clone() else { continue };
+        let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
+        let Some(Value::Object(map)) = can else { continue };
+        let kept = within_cap(kernel, id.as_str(), Some(&parent), &Value::Object(map.clone()));
+        let mut dead: Vec<(String, String)> = Vec::new();
+        for (t, entry) in &map {
+            let Some(levels) = entry.as_object() else { continue };
+            for level in levels.keys() {
+                if kept.get(t).and_then(|e| e.get(level)).is_none() {
+                    dead.push((t.clone(), level.clone()));
+                }
+            }
+        }
+        if dead.is_empty() {
+            continue;
+        }
+        let pruned = kernel.edit_can(&id, |can, _| {
+            for (t, level) in &dead {
+                if let Some(Value::Object(e)) = can.get_mut(t) {
+                    e.remove(level);
+                    if e.is_empty() {
+                        can.remove(t);
+                    }
+                }
+            }
+            Ok(true)
+        });
+        if let Err(e) = pruned {
+            eprintln!("  [can] the dead lines of {} stay: {e}", id.0);
+        }
+    }
+}
+
 /// The writer and each ancestor of it whose tree does not hold `t`: the agents
 /// whose create lines make up the capped hold on `t`.
 fn capped_holders(kernel: &Kernel, writer: &AgentId, t: &AgentId) -> Vec<AgentId> {

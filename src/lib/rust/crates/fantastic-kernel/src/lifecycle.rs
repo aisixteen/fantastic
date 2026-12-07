@@ -577,7 +577,7 @@ pub(crate) async fn create_agent(
     // RULE 7: the new agent's first `can` (the creator's and the bundle's default
     // lines alike) holds only what the creator's own written lines hold, cap
     // included. A `can` a create line forces was checked when that line was
-    // written, and is not checked again.
+    // written, and is not checked again as the creator's hand-out.
     if let (Some(c), false) = (caller, can_forced) {
         if let Some(can) = meta.get("can") {
             let recipient = crate::authz::glue::Recipient::Pending { parent: &parent.id };
@@ -586,6 +586,22 @@ pub(crate) async fn create_agent(
                     return refused;
                 }
             }
+        }
+    }
+    // LIVE AT BIRTH (#918): every line of the new agent, forced ones included, is
+    // live under its parent — what a load would refuse is never written. An agent's
+    // create with a dead line is refused; the operator stays ungated, and the new
+    // agent is born without its lines over the parent's cap (trimmed as a narrowed
+    // line trims).
+    if let Some(can) = meta.get("can").cloned() {
+        if caller.is_some() {
+            if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, None) {
+                let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
+                crate::refusal::with(&mut r, "arg", json!("can"));
+                return r;
+            }
+        } else {
+            meta.insert("can".to_string(), crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can));
         }
     }
 
@@ -876,6 +892,7 @@ pub(crate) async fn delete_agent(
             .extend(gone.iter().cloned());
     }
     cascade_delete(kernel, &target).await;
+    drop_lines_on(kernel, &gone);
     if keep {
         let mut set = kept.0.lock().expect("keep_memory poisoned");
         for g in &gone {
@@ -916,6 +933,25 @@ pub(crate) async fn delete_agent(
             .await;
     }
     json!({ "deleted": true, "id": id.0 })
+}
+
+/// NO LINE OUTLIVES ITS TARGET (#918): every line naming a deleted id goes from
+/// the record that holds it (the kernel's own edit), so an id made again later
+/// inherits no old line.
+fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
+    for holder in kernel.line_holders(gone) {
+        if gone.contains(&holder) {
+            continue;
+        }
+        let dropped = kernel.edit_can(&holder, |can, _| {
+            let before = can.len();
+            can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
+            Ok(can.len() != before)
+        });
+        if let Err(e) = dropped {
+            eprintln!("  [delete_agent] the lines of {} on a deleted agent stay: {e}", holder.0);
+        }
+    }
 }
 
 fn subtree_ids(kernel: &Arc<Kernel>, agent: &Arc<Agent>, out: &mut Vec<AgentId>) {

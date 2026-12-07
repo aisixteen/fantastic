@@ -496,26 +496,50 @@ async fn the_state_survives_a_restart() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The page's leg (`canvas_ws`) holds no CRUD line on the canvas (spec §5): a `create` it
-/// asks for through `web_call` is the canvas's own work, under the canvas's own create line.
+/// The page's leg (`canvas_ws`) is judged by its own lines like any asker (#917): with
+/// `web_call` alone its `create` is refused; with a create line naming the bundle the
+/// canvas makes the cell; a record carrying a line the leg does not hold is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_page_leg_with_only_web_call_creates_through_the_canvas() {
+async fn the_page_leg_creates_only_what_its_own_lines_allow() {
     let (h, dir) = world("web-leg-create").await;
-    let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": crate::kern::web::CANVAS_WS_ID, "handler_module": "plain.tools"})).await;
+    let ws = crate::kern::web::CANVAS_WS_ID;
+    let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": ws, "handler_module": "plain.tools"})).await;
     assert!(r.get("error").is_none(), "{r}");
-    fantastic_kernel::test_support::grant(&h.kernel, crate::kern::web::CANVAS_WS_ID, MAIN, json!({"call": ["web_call"]}));
-    let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": {"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}, "meta": {"x": 3, "y": 4}}}));
-    let r = fantastic_kernel::test_support::as_agent(crate::kern::web::CANVAS_WS_ID, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
+    let ask = |payload: Value| {
+        let h = h.clone();
+        async move {
+            let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": payload}));
+            fantastic_kernel::test_support::as_agent(ws, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
+        }
+    };
+    fantastic_kernel::test_support::grant(&h.kernel, ws, MAIN, json!({"call": ["web_call"]}));
+    let r = ask(json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}})).await;
+    assert!(r.get("error").is_some() && !h.kernel.exists("by_leg"), "web_call alone makes no child: {r}");
+    fantastic_kernel::test_support::grant(
+        &h.kernel,
+        ws,
+        MAIN,
+        json!({"call": ["web_call"], "create": {"who": ["*"], "what": {"painted.tools": {"*": "*"}}}}),
+    );
+    let r = ask(json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}, "meta": {"x": 3, "y": 4}})).await;
     assert_eq!(r.get("error"), None, "{r}");
     let p = until("by_leg placed", || place(&h, MAIN, "by_leg")).await;
     assert_eq!((p.x, p.y), (3.0, 4.0));
-    // a frame control it asks for reaches every page as the canvas's own `frame` event
+    // a line the leg does not hold is not handed out through the canvas
+    let r = ask(json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "keyed", "can": {"credentials": {"call": ["get"]}}}})).await;
+    assert!(r.get("error").is_some() && !h.kernel.exists("keyed"), "{r}");
+    // a bundle its line does not name is refused
+    let r = ask(json!({"type": "create", "record": {"handler_module": "plain.tools", "id": "unnamed"}})).await;
+    assert!(r.get("error").is_some() && !h.kernel.exists("unnamed"), "{r}");
+    // a frame control reaches every page as the canvas's own `frame` event
     let mut rx = watcher(&h, MAIN).await;
-    let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": {"type": "min", "id": "by_leg"}}));
-    let r = fantastic_kernel::test_support::as_agent(crate::kern::web::CANVAS_WS_ID, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
+    let r = ask(json!({"type": "min", "id": "by_leg"})).await;
     assert_eq!(r["place"]["min"], true, "{r}");
     let f = next_where(&mut rx, follow::FRAME, |e| e["cell"]["id"] == "by_leg" && e["cell"]["place"]["min"] == true).await;
     assert_eq!(f["cell"]["place"]["min"], true, "{f}");
+    // the delete is the leg's own, by its create line
+    let r = ask(json!({"type": "delete", "id": "by_leg"})).await;
+    assert_eq!(r["deleted"], true, "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

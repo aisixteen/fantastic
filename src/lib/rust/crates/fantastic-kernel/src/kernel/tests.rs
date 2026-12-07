@@ -339,7 +339,7 @@ fn a_record_with_a_bad_can_is_refused_at_load() {
     assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
     // a record in the one-field shape loads
     let mut meta = Map::new();
-    meta.insert("can".to_string(), json!({"x": {"call": ["ping"]}}));
+    meta.insert("can".to_string(), json!({"kernel_state": {"call": ["ping"]}}));
     let ok = KernelState {
         agents: vec![AgentRecord {
             id: "kernel_state".into(),

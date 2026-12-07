@@ -109,13 +109,15 @@ async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     for item in [
+        // the host holds its legs' lines first: a line over its cap is trimmed
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web, "port": port}),
+               "handler_module": HANDLER_MODULE, "id": web, "port": port,
+               "can": {"term": {"call": ["*"]}, "cap": {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": web, "handler_module": "web_ws.tools",
-               "id": ws_leg, "ingress_rule": "allow_all_ingress",
+               "id": ws_leg,
                "can": {"$parent": {"call": ["watch"]}, "term": {"call": ["*"]}, "cap": {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": web, "handler_module": "web_rest.tools",
-               "id": rest_leg, "ingress_rule": "allow_all_ingress",
+               "id": rest_leg,
                "can": {"term": {"call": ["*"]}, "cap": {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": fantastic_exec_bridge::HANDLER_MODULE, "id": "term",
@@ -130,7 +132,6 @@ async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
             .result;
         assert!(r.get("error").is_none(), "stage: {r}");
     }
-    super::host_holds_legs_lines(&kernel, web);
     let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(web), json!({"type": "boot"}))])
         .await
         .remove(0)

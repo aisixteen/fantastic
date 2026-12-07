@@ -6,8 +6,8 @@
 //!
 //! - A LIVE KERNEL HOLDS THE LOCK (the terminal UI, the canvas, `--headless`,
 //!   or another `fantastic mcp`): this process ATTACHES — it relays stdio to
-//!   that kernel's MCP channel, a loopback port named in `<state>/cli/mcp.yaml`
-//!   (with its token: `local`), and runs no kernel. A `--workdir` given here cannot
+//!   that kernel's MCP channel, the user-only socket named by its state folder
+//!   (`local`), and runs no kernel. A `--workdir` given here cannot
 //!   change a running kernel, so it is refused.
 //! - NO LIVE KERNEL: this process RUNS IT — boots (the launcher has already seeded
 //!   a fresh state folder: `starts_kernel`, `seed_dir_with`), serves stdio, and opens the channel so other
@@ -18,8 +18,11 @@
 //! channel, is served the same way ([`serve_conn`]).
 //!
 //! THE LEG. `mcp` is a persisted, first-class agent under `web`, the blueprint's
-//! record with its lines: it holds `create *` on the user space (`canvas_root`)
-//! and nothing else. No code creates it or writes a line.
+//! record with its lines: it holds one `create` line on the user space
+//! (`canvas_root`), naming file bridges and MCP servers only, and nothing else. No
+//! code creates it or writes its lines (lines that code writes for other agents —
+//! a chat cell's, an MCP agent's key line, a new canvas's — are the canvas's own
+//! hand-outs, `kern/backend`, `kern/web`).
 //!
 //! STDIO HYGIENE (running the kernel): stdout is the protocol. Before anything
 //! boots, the real stdout is duplicated into a private descriptor only the
@@ -120,7 +123,7 @@ fn attach(pid: u32, cli: &Path) -> ! {
         let sock = match crate::local::connect(cli, crate::local::MCP).await {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("fantastic mcp: a kernel (pid {pid}) runs on this state folder, but its MCP channel `{}` does not answer: {e}", cli.join(crate::local::MCP).display());
+                eprintln!("fantastic mcp: a kernel (pid {pid}) runs on this state folder, but its MCP channel `{}` does not answer: {e}", crate::local::address(cli, crate::local::MCP).display());
                 return 1;
             }
         };
@@ -255,11 +258,11 @@ impl Served {
 }
 
 /// Serve the kernel's MCP channel: every process that owns a kernel calls this
-/// once it has booted. The caller holds the state folder's lock, so an endpoint
+/// once it has booted. The caller holds the state folder's lock, so a socket
 /// file already there is stale (`local::bind` replaces it).
 pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
     let l = crate::local::bind(cli, crate::local::MCP)
-        .map_err(|e| format!("could not open the MCP channel `{}`: {e}", cli.join(crate::local::MCP).display()))?;
+        .map_err(|e| format!("could not open the MCP channel `{}`: {e}", crate::local::address(cli, crate::local::MCP).display()))?;
     tokio::spawn(async move {
         loop {
             match l.accept().await {
@@ -277,7 +280,7 @@ pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Remove the endpoint file, after the kernel has shut down.
+/// Remove the channel's socket file, after the kernel has shut down.
 pub fn close_socket(cli: &Path) {
     crate::local::close(cli, crate::local::MCP);
 }

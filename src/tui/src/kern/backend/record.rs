@@ -10,6 +10,9 @@ use serde::Deserialize;
 pub struct Record {
     /// `true` marks the main canvas, listed first.
     pub main: Option<bool>,
+    /// The credential store this agent's key flows use (an agent id, `kern/keys`).
+    #[schemars(length(min = 1))]
+    pub credential_store_id: Option<String>,
 }
 
 fantastic_kernel::record!(Record);

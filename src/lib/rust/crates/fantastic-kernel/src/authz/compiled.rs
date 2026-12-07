@@ -823,6 +823,19 @@ impl Kernel {
         s.by.get(caller).map_or(Held::Nothing, |e| e.held)
     }
 
+    /// The principals whose lines name any of `ids` as a literal target (the
+    /// index keeps a target whether it is registered or not).
+    pub(crate) fn line_holders(&self, ids: &[AgentId]) -> Vec<AgentId> {
+        let c = self.grants.lock();
+        let mut out: HashSet<AgentId> = HashSet::new();
+        for id in ids {
+            if let Some(ps) = c.by_target.get(id) {
+                out.extend(ps.iter().cloned());
+            }
+        }
+        out.into_iter().collect()
+    }
+
     /// The cold direct check (a create with a real id, the writer's written and
     /// wide bases): Cedar for `caller` on `basis`, then the cap. Nothing is kept.
     pub(crate) fn capped_direct(&self, caller: &AgentId, act: &Act, target: &AgentId, basis: Basis) -> bool {

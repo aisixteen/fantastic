@@ -83,8 +83,6 @@ async fn reflect_keys_match_python() {
         vec![
             "id",
             "sentence",
-            "ingress_rule",
-            "egress_rule",
         ]
     );
     assert_eq!(
@@ -127,33 +125,6 @@ async fn the_inbound_verbs_are_checked_by_their_declaration() {
         let reply = send(&kernel, &payload).await;
         let error = reply["error"].as_str().unwrap_or_default();
         assert!(error.starts_with(want), "{payload} -> {reply}");
-    }
-}
-
-/// The record declaration judges the ingress rule: a name no rule spells, a number, an
-/// object, or a bad `token_env` is refused; each rule it implements is not.
-#[test]
-fn the_record_declaration_judges_the_ingress_rule() {
-    let check = |meta: serde_json::Value| {
-        fantastic_kernel::verbs::check_record(
-            "update_agent",
-            "web_ws",
-            meta.as_object().unwrap(),
-            &fantastic_kernel::declared::record::RECORD,
-            &crate::record::RECORD,
-        )
-    };
-    for bad in [
-        json!({"ingress_rule": "open_sesame"}),
-        json!({"ingress_rule": 7}),
-        json!({"ingress_rule": {"type": "password_ingress", "env": "X"}}),
-        json!({"token_env": 7}),
-    ] {
-        let r = check(bad.clone()).expect_err("refused");
-        assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
-    }
-    for ok in ["allow_all_ingress", "deny_ingress", "password_ingress"] {
-        assert!(check(json!({"ingress_rule": ok})).is_ok(), "{ok}");
     }
 }
 
@@ -248,75 +219,4 @@ async fn an_inbound_frame_is_decided_only_by_the_legs_lines() {
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "its own line holds on its own call: {r}");
-}
-
-/// The leg's `ingress_rule` is the door for EXTERNAL WebSocket clients only. An
-/// in-kernel agent's call to the leg meets the kernel's `can` lines alone: a leg
-/// sealed to the outside (or behind a password) answers a caller holding a line,
-/// and a caller with no line gets the unknown answer, whatever the rule says.
-#[tokio::test]
-async fn the_ingress_rule_never_judges_an_in_kernel_caller() {
-    for rule in [None, Some("deny_ingress"), Some("password_ingress")] {
-        let mut kernel = Kernel::new();
-        kernel.bundles.register("web_ws.tools", WebWsBundle);
-        let kernel = Arc::new(kernel);
-        let root = Agent::new(
-            AgentId::from("kernel_state"),
-            None,
-            None,
-            Map::new(),
-            std::path::PathBuf::new(),
-            false,
-        );
-        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-        kernel.set_root(root);
-        let mut leg = Map::new();
-        if let Some(r) = rule {
-            leg.insert("ingress_rule".into(), json!(r));
-        }
-        let agents = vec![
-            ("ws", Some("web_ws.tools".to_string()), leg),
-            ("stranger", None, Map::new()),
-            (
-                "holder",
-                None,
-                json!({"can": {"ws": {"call": ["*"]}}}).as_object().cloned().unwrap(),
-            ),
-        ];
-        for (id, hm, meta) in agents {
-            fantastic_kernel::test_support::register(
-                &kernel,
-                Agent::new(
-                    AgentId::from(id),
-                    hm,
-                    Some(AgentId::from("kernel_state")),
-                    meta,
-                    std::path::PathBuf::new(),
-                    false,
-                ),
-            );
-        }
-        let ask = |who: &'static str| {
-            let kernel = Arc::clone(&kernel);
-            async move {
-                fantastic_kernel::test_support::as_agent(
-                    AgentId::from(who),
-                    fantastic_kernel::test_support::send_settled(&kernel, vec![fantastic_kernel::Item::new(
-                        AgentId::from("ws"),
-                        json!({"type": "get_routes"}),
-                    )]),
-                )
-                .await
-                .remove(0)
-                .result
-            }
-        };
-        let held = ask("holder").await;
-        assert!(held["routes"].is_array(), "{rule:?}: {held}");
-        assert_eq!(
-            ask("stranger").await,
-            fantastic_kernel::refusal::unknown_agent("ws"),
-            "{rule:?}"
-        );
-    }
 }

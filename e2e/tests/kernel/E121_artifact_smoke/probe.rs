@@ -90,7 +90,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("ram_store", &["append", "copy", "dump", "get_bytes", "inject", "prune", "put_bytes", "read", "reflect", "search", "web_call"],
      &[]),
     ("relay_connector", &["boot", "forward", "list_peers", "reconnect", "reflect", "set_identity", "shutdown", "unwatch_directory", "unwatch_remote", "watch_directory", "watch_remote"],
-     &["credentials", "egress_rule", "exposes", "guid", "heartbeat", "ingress_rule", "owner_guid", "partner_guid", "reconnect", "relay_url", "role", "token_env", "transport"]),
+     &["credentials", "exposes", "guid", "heartbeat", "owner_guid", "partner_guid", "reconnect", "relay_url", "role", "transport"]),
     ("responses_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
      &["caching", "context_window", "credentials", "endpoint", "memory_store_id", "model", "models", "prices", "sampling", "stream_idle_seconds"]),
     ("scheduler", &["boot", "history", "list", "pause", "reflect", "resume", "schedule", "shutdown", "tick_now", "unschedule", "web_call"],
@@ -104,11 +104,11 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("web", &["boot", "fetch_file", "mount", "reflect", "request", "shutdown", "stop", "unmount"],
      &["allowed_origins", "bind", "host", "port", "request_allow"]),
     ("web_rest", &["get_routes", "inbound_call", "reflect"],
-     &["ingress_rule", "token_env"]),
+     &[]),
     ("web_ws", &["get_routes", "inbound_call", "inbound_emit", "inbound_state_subscribe", "inbound_watch", "reflect"],
-     &["ingress_rule", "route", "token_env"]),
+     &["route"]),
     ("ws_bridge", &["boot", "forward", "reconnect", "reflect", "shutdown", "unwatch_remote", "watch_remote"],
-     &["egress_rule", "host", "ingress_rule", "peer_id", "port", "token_env", "transport"]),
+     &["host", "peer_id", "port", "transport"]),
 ];
 /// Kinds that only appear as catalog rows (see `NO_INSTANCE`).
 const CATALOG_ONLY: [&str; 2] = ["kernel_state", "py_agent"];

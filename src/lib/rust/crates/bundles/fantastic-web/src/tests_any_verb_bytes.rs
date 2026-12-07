@@ -154,9 +154,9 @@ async fn one() -> One {
         &web,
         &[
             json!({"handler_module": "web_ws.tools", "id": ws,
-                   "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}}),
+                   "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}}),
             json!({"handler_module": "web_rest.tools", "id": rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"probe": {"call": ["*"]}}}),
+                   "can": {"probe": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -443,7 +443,7 @@ async fn c_a_ws_bridge_forward_text_call_binary_reply() {
         &kb,
         &b_web,
         &[json!({"handler_module": "web_ws.tools", "id": b_ws,
-                 "ingress_rule": "allow_all_ingress", "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
+                 "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
     )
     .await;
     let made = create(
@@ -516,10 +516,9 @@ async fn d_a_peer_bridge_engine_answers_a_text_call_with_bytes() {
         &kh,
         &h_web,
         &[
-            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws,
-                   "ingress_rule": "allow_all_ingress"}),
+            json!({"handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": h_ws}),
             json!({"handler_module": "web_rest.tools", "id": h_rest,
-                   "ingress_rule": "allow_all_ingress", "can": {"P-g|probe": {"call": ["*"]}}}),
+                   "can": {"P-g|probe": {"call": ["*"]}}}),
         ],
     )
     .await;
@@ -527,7 +526,7 @@ async fn d_a_peer_bridge_engine_answers_a_text_call_with_bytes() {
         &kp,
         json!({"handler_module": fantastic_bridge::WS_HANDLER_MODULE, "id": p_leg,
                "transport": "memory", "peer_id": h_web,
-               "ingress_rule": "allow_all_ingress", "can": {"probe": {"call": ["*"]}}}),
+               "can": {"probe": {"call": ["*"]}}}),
     )
     .await;
     assert_eq!(made["id"], json!(p_leg), "{made}");

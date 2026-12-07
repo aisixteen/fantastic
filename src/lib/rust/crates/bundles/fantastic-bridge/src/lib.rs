@@ -19,7 +19,7 @@
 //!
 //! | verb | payload | reply |
 //! |---|---|---|
-//! | `reflect` | none | `{id, sentence, transport, connected, host?, port?, peer_id?, ingress, egress, auth, pending_count, verbs, emits}` |
+//! | `reflect` | none | `{id, sentence, transport, connected, host?, port?, peer_id?, pending_count, verbs, emits}` |
 //! | `boot` | none | `{booted, transport}` or `{error, already}` |
 //! | `shutdown` | none | `{stopped:true}` (runs the `on_delete` cascade) |
 //! | `reconnect` | none | shutdown + boot (the manual redial; a dropped `ws` link redials by itself) |
@@ -56,8 +56,7 @@
 //!                                        with the ack `{type:"reply", id, data}`,
 //!                                        then the settle event, as `web_ws` answers
 //! inbound   {type:"watch"|"unwatch", src} — the remote watching a local agent: the
-//!                                        leg's ingress rule, then the leg's own
-//!                                        `watch` grant on `src`; each event of
+//!                                        leg's own `watch` grant on `src`; each event of
 //!                                        `src` goes back `{type:"event", src,
 //!                                        payload}` until `unwatch` or the link
 //!                                        drops (a refusal is `{type:"error", src, …}`)
@@ -67,10 +66,6 @@
 //! bridge id keeps bridges apart, the nonce (minted at every boot) keeps BOOTS
 //! apart. The frame id NAMES the execution on the receiver, so an id reused by a
 //! restarted sender would join a settled execution there and never run.
-//!
-//! A leg's rules (`ingress_rule`/`egress_rule`/`auth`) are read off the LIVE
-//! record per frame — never cached at boot — so what `reflect` reports is what the
-//! gate enforces the moment `update_agent` writes it.
 //!
 //! IDENTITY: an inbound `call` frame is served by the read loop — a task this
 //! leg's own `boot` spawned — so it is sent AS THE LEG and gated as the leg (its
@@ -91,14 +86,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::Mutex as AsyncMutex;
 
-// The authorization rule registries live in the shared `fantastic-io-bridge` base
-// (every io derivation imports them).
-use fantastic_io_bridge::authorizer;
 pub mod record;
 pub mod transport;
 pub mod verbs;
 
-use authorizer::{Action, Decision};
 #[cfg(any(test, feature = "test-support"))]
 use transport::memory::MemoryTransport;
 use verbs::{CallFrame, FrameId, WatchFrame};
@@ -672,16 +663,6 @@ fn meta_value(agent_id: &AgentId, kernel: &Kernel, key: &str) -> Option<Value> {
     meta.get(key).cloned()
 }
 
-/// The leg's rules, read off the LIVE record. A record that holds what no rule is
-/// (edited past its schema) seals the leg.
-fn rules_of(agent_id: &AgentId, kernel: &Kernel) -> authorizer::Rules {
-    let Some(agent) = kernel.resolve_target(agent_id.as_str()) else {
-        return authorizer::Rules::default();
-    };
-    let meta = agent.record().meta;
-    authorizer::Rules::of(&meta).unwrap_or_default()
-}
-
 // ── verb implementations ────────────────────────────────────────────
 
 fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
@@ -707,17 +688,6 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
     out.insert("transport".into(), json!(transport_kind));
     out.insert("connected".into(), json!(connected));
     out.insert("pending_count".into(), json!(pending));
-    // Read-key == write-key (py parity): `ingress_rule`/`egress_rule`, so a
-    // `reflect` → `update_agent` edit is a direct mirror. No `auth` in the
-    // reflect. `sealed` = the leg still
-    // denies inbound (the conscious-open signal). The SAME `describe` every leg
-    // reflects with (python `**describe(rec)`) — the gate's own scoping, so a
-    // bridge never reports a rule its gate resolves differently.
-    if let Some(posture) = rules_of(agent_id, kernel).describe().as_object() {
-        for (k, v) in posture {
-            out.insert(k.clone(), v.clone());
-        }
-    }
     // The family's own `reflect_fields` — python's `out.update(...)`, so these
     // land after the shared block, in their own order.
     match family {
@@ -783,9 +753,6 @@ fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
             return Err(json!({"already": true, "transport": existing.transport_kind}));
         }
     }
-    // The leg's rules are NOT cached here: the gate and `forward` read them off
-    // the live record per frame.
-
     // The record declares its `transport` (required); the builder is chosen by
     // the derivation, not by the kind.
     meta_string(agent_id, kernel, "transport")
@@ -1151,9 +1118,6 @@ async fn forward_core(
             ))
         }
     };
-    // The leg's EGRESS rule, off the live record per forward (never a boot-time
-    // copy): an operator's `update_agent egress_rule=…` stamps the next frame.
-    let egress = authorizer::egress::resolve(&rules_of(agent_id, kernel));
     let n = state.corr_counter.fetch_add(1, Ordering::SeqCst) + 1;
     // DASH, not colon: `<agent>:<hex>` is the kernel's minted-pid namespace, and
     // a bridge correlator that borrowed it would read as a REFERENCE to an
@@ -1180,18 +1144,12 @@ async fn forward_core(
     // Raw call frame straight to the remote's web_ws — no `forward`
     // envelope, no peer_id addressing (asymmetric; matches the canonical Python
     // kernel). The far kernel judges it as the leg that serves it there.
-    let mut frame = json!({
+    let frame = json!({
         "type": "call",
         "id": corr,
         "target": target,
         "payload": inner,
     });
-    // Stamp this leg's EGRESS credential on the envelope, if its rule presents one
-    // (password ⇒ the group token; silent ⇒ None ⇒ no field, wire unchanged). The
-    // dispatched `payload` stays clean — the target never sees the token.
-    if let Some(token) = egress.credential() {
-        frame["auth_token"] = json!(token);
-    }
     let send_res = match body {
         // The request body rides raw at `["payload", …its path]` (a python peer
         // reinserts it there; the inner payload's slot stays null on the wire).
@@ -1270,8 +1228,8 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 // ── read loop ───────────────────────────────────────────────────────
 
 /// Serve ONE inbound `call` frame — `{type:'call', id, target, payload}` — and
-/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG `leg`: this runs in
-/// a task the leg's own read loop spawned, so the gate judges the leg.
+/// ship its reply `{type:'reply', id, data}`. Sent AS THE LEG: this runs in a task
+/// the leg's own read loop spawned, so the kernel's `can` check judges the leg.
 ///
 /// NOTHING WAITS (#795): the local call goes out through [`Kernel::call`] and its
 /// settle — a message to the leg — ships the reply frame. `open` holds the frame
@@ -1287,7 +1245,6 @@ async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Val
 /// locks first): a watcher never sees a call's reply overtake the events the
 /// call produced.
 async fn serve_inbound_call(
-    leg: AgentId,
     state: Arc<BridgeState>,
     kernel: Arc<Kernel>,
     frame: Value,
@@ -1301,7 +1258,6 @@ async fn serve_inbound_call(
         id: corr_id,
         target,
         payload,
-        auth_token,
     } = match serde_json::from_value::<CallFrame>(frame.clone()) {
         Ok(f) => f,
         Err(e) => {
@@ -1317,26 +1273,8 @@ async fn serve_inbound_call(
             return;
         }
     };
-    let verb = payload.verb.clone();
     let inner = payload.into_value();
-    // AUTH GATE — the single choke point. The leg's INGRESS rule — read off the
-    // LIVE record, per frame, as every web/file/exec leg does — decides whether
-    // this inbound call dispatches locally; on deny we reply {error,
-    // reason:"unauthorized"} (fail-fast, not a silent drop).
-    let decision = authorizer::ingress::resolve(&rules_of(&leg, &kernel))
-        .authorize(&Action {
-            kind: "call",
-            target: &target,
-            verb: &verb,
-            // the `auth_token` rides the frame envelope, not the payload
-            token: auth_token.as_deref(),
-        });
-    if let Decision::Deny(denial) = decision {
-        let _ = state
-            .transport
-            .send_frame(json!({"type":"reply","id":corr_id,"data":denial.to_refusal()}))
-            .await;
-    } else {
+    {
         // THE FRAME ID IS THE EXECUTION ID. The correlator a peer already sends
         // NAMES the execution, so a reconnect that replays its queue joins the
         // original instead of running the side effect twice. No second `execution_id`
@@ -1492,8 +1430,7 @@ async fn refuse_watch(state: &Arc<BridgeState>, id: Option<Value>, src: &str, r:
 }
 
 /// Serve ONE inbound `{type:"watch", src}`: the far side asks to watch the
-/// local agent `src` through this leg. The leg's INGRESS rule first (kind
-/// `watch`, read off the live record per frame), then the kernel's own gate AS
+/// local agent `src` through this leg. The kernel's own gate AS
 /// THE LEG — this runs in the leg's read loop, so the leg must hold `watch` on `src`
 /// (by a line, or by position). Registered, the
 /// agent's events stream back as `{type:"event", src, payload}` until `unwatch`
@@ -1501,11 +1438,7 @@ async fn refuse_watch(state: &Arc<BridgeState>, id: Option<Value>, src: &str, r:
 /// `error` frame and nothing is registered. Inline in the read loop, so a call
 /// frame that follows it is served after the watch is in place.
 async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kernel>, frame: &Value) {
-    let WatchFrame {
-        id,
-        src,
-        auth_token,
-    } = WatchFrame::deserialize(frame).unwrap_or_default();
+    let WatchFrame { id, src } = WatchFrame::deserialize(frame).unwrap_or_default();
     let src = src.as_deref().unwrap_or("");
     if src.is_empty()
         || state
@@ -1514,17 +1447,6 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
             .expect("served poisoned")
             .contains_key(src)
     {
-        return;
-    }
-    let decision = authorizer::ingress::resolve(&rules_of(leg, kernel))
-        .authorize(&Action {
-            kind: "watch",
-            target: src,
-            verb: "watch",
-            token: auth_token.as_deref(),
-        });
-    if let Decision::Deny(denial) = decision {
-        refuse_watch(state, id, src, &denial.to_refusal()).await;
         return;
     }
     let Some(target) = kernel.resolve_target(src) else {
@@ -1669,7 +1591,6 @@ async fn read_loop(
                 let call_kernel = Arc::clone(&kernel);
                 calls.retain(|h| !h.is_finished());
                 calls.push(fantastic_kernel::spawn_inherit(serve_inbound_call(
-                    agent_id.clone(),
                     call_state,
                     call_kernel,
                     frame,

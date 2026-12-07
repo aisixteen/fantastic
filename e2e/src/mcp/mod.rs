@@ -8,7 +8,7 @@
 //! `src/target/debug/fantastic` used.
 //!
 //! * [`client`] — the stdio client (2025-11-25), every read bounded;
-//! * [`session`] — a session on a RUNNING kernel's channel (`<state>/cli/mcp.yaml`);
+//! * [`session`] — a session on a RUNNING kernel's channel ([`session::channel`]);
 //! * [`disk`] — the memory store, records and owner-only dirs the scripted runners read.
 
 pub mod client;
@@ -403,9 +403,9 @@ pub fn after(run: &Value, cwd: &Path, code: i32, stderr: &str, state: &mut Map<S
 }
 
 /// Wait up to 30 s for `f` to exist, or for `host` to have exited.
-pub async fn wait_for(f: &Path, host: &mut tokio::process::Child) {
+pub async fn wait_for(f: impl Fn() -> std::path::PathBuf, host: &mut tokio::process::Child) {
     for _ in 0..300 {
-        if f.exists() || host.try_wait().ok().flatten().is_some() {
+        if f().exists() || host.try_wait().ok().flatten().is_some() {
             return;
         }
         // NO EVENT: the file lands on disk with no notice to the run (the host's exit is read beside it)
@@ -493,11 +493,11 @@ async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> cr
                 .kill_on_drop(true);
             oslayer::group_tokio(&mut cmd);
             let mut h = cmd.spawn()?;
-            let sock = state_of(run, cwd).join("cli").join("mcp.yaml");
-            wait_for(&sock, &mut h).await;
-            if !sock.exists() {
-                let rel = sock.strip_prefix(cwd).unwrap_or(&sock).display().to_string();
-                failures.push(format!("{name}/host: no {rel} (host exit {:?})", h.try_wait().ok().flatten().map(client::exit_code)));
+            let state = state_of(run, cwd);
+            let sock = || session::channel(&state, "mcp.sock");
+            wait_for(sock, &mut h).await;
+            if !sock().exists() {
+                failures.push(format!("{name}/host: no MCP channel {} (host exit {:?})", sock().display(), h.try_wait().ok().flatten().map(client::exit_code)));
             }
             host = Some(h);
         }

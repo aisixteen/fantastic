@@ -39,10 +39,8 @@ freeport() {
 
 # The image performs NO agent autocreation — the OPERATOR composes the web stack.
 # These one-shots (entrypoint bypassed) seed web+web_ws+rest into a workdir, the
-# way a project/LLM would, before the daemon boots it. The call legs (web_ws,
-# web_rest) are io_bridge derivations — SEALED by default to their HTTP/WS clients —
-# so we open them with ingress_rule=allow_all_ingress, exactly as the operator must.
-# A file_bridge carries no rule (the callers' `can` lines decide).
+# way a project/LLM would, before the daemon boots it. Every leg is fenced by its
+# own `can` lines alone.
 # $1=workdir $2=bin $3=root $4=port
 RUSTBIN=/opt/fantastic/bin/fantastic-rust
 compose_web() {
@@ -55,8 +53,8 @@ compose_web() {
   $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" "$3" create_agent handler_module=web.tools id=web "port=$4" >/dev/null 2>&1
   # the root says the kernel stays up and serves
   $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" "$3" update_agent "id=$3" daemon=true >/dev/null 2>&1
-  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_ws.tools id=web_ws ingress_rule=allow_all_ingress >/dev/null 2>&1
-  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_rest.tools id=rest ingress_rule=allow_all_ingress >/dev/null 2>&1
+  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_ws.tools id=web_ws >/dev/null 2>&1
+  $ENGINE run --rm -v "$1:/work" -w /work --entrypoint "$2" "$TAG" web create_agent handler_module=web_rest.tools id=rest >/dev/null 2>&1
 }
 
 # Serve the head page the ONE gated way — `/head/file/index.html` via read_stream,

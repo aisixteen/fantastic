@@ -70,7 +70,7 @@ pub(crate) fn extra_origins(rec: &Map<String, Value>) -> Vec<String> {
 }
 
 /// python `origin_allowed(rec, origin)` — no Origin ⇒ a non-browser client,
-/// allowed (the leg's `ingress_rule` still gates it); else own or listed.
+/// allowed (the leg's `can` lines still judge its calls); else own or listed.
 pub(crate) fn origin_allowed(rec: &Map<String, Value>, origin: Option<&str>) -> bool {
     let Some(origin) = origin.filter(|o| !o.is_empty()) else {
         return true;
