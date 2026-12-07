@@ -1620,10 +1620,11 @@ pub(crate) mod create_tests {
         assert_eq!(rec.parent_id.as_deref(), Some("garage"));
         assert_eq!(rec.meta["can"], json!({"keys": {"call": ["ping"]}}), "the garage line's forced can");
         assert_eq!(rec.meta["note"], json!("n"));
-        // the asker allows it, the garage's line does not select the bundle: refused
+        // the asker allows it and the garage's line does not select the bundle: the garage
+        // creates under itself by position, so it is made
         let r = ask("leg", "garage", json!({"handler_module": "user.tools", "id": "u1"})).await;
-        assert!(r.get("error").is_some(), "{r}");
-        assert!(!h.kernel.exists("u1"));
+        assert!(r.get("error").is_none(), "{r}");
+        assert!(h.kernel.exists("u1"));
         // the garage allows it, the asker's `who` does not: refused; inside its `who`, made
         let r = ask("narrow", "garage", json!({"handler_module": "fake_store.tools", "id": "s2"})).await;
         assert!(r.get("error").is_some(), "{r}");
