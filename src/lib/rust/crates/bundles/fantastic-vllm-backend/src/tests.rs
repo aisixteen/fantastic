@@ -9,22 +9,22 @@
 //! off while the live set stays under the server's KV ceiling.
 
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::credentials::CredentialError;
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -89,8 +89,14 @@ impl KeySource for Keys {
 }
 
 fn provider(endpoint: &str) -> VllmProvider {
+    provider_on(&Arc::new(Kernel::new()), endpoint)
+}
+
+/// A provider on `endpoint` whose tables, budgets and counts live on `kernel`.
+fn provider_on(kernel: &Arc<Kernel>, endpoint: &str) -> VllmProvider {
     let sampling = sampling(&Map::new());
     VllmProvider {
+        kernel: Arc::clone(kernel),
         agent_id: format!("agent@{endpoint}"),
         endpoint: endpoint.trim_end_matches('/').to_string(),
         model: "qwen3.8-27b".to_string(),
@@ -671,7 +677,7 @@ async fn a_budget_not_below_the_pass_halves_and_none_below_the_floor() {
         .map(|b| b["thinking_token_budget"].clone())
         .collect();
     assert_eq!(sent, vec![json!(4000), json!(1000), Value::Null]);
-    let last = last_budgets().lock().unwrap().get(&p.agent_id).copied();
+    let last = shared(&p.kernel).last.lock().unwrap().get(&p.agent_id).copied();
     assert_eq!(last, Some(None));
 }
 
@@ -762,13 +768,13 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
     // harness cuts the stream at it (#782) instead of the pass ignoring it
     let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
                          "kv_overflow": "evict", "server_dialect": "llamacpp", "thinking_token_budget": 4000}));
-    let p = configure(&AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
     assert_eq!(p.budget, Some(4000));
     assert!(!p.enforces_thinking_budget(), "the harness enforces it");
     for dialect in ["vllm", "strata"] {
         let mut on = pass.clone();
         on.insert("server_dialect".into(), json!(dialect));
-        let p = configure(&AgentId::from("a"), &on, Arc::new(NoKey)).expect("configured");
+        let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &on, Arc::new(NoKey)).expect("configured");
         assert!(p.enforces_thinking_budget(), "{dialect} ends the thinking itself");
     }
 }
@@ -782,7 +788,7 @@ fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
     let mut pass = obj(base.clone());
     pass.extend(obj(json!({"temperature": 0.9, "top_k": 5, "seed": 11, "max_tokens": 4096})));
-    let p = configure(&AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
     assert_eq!(p.max_tokens, 4096);
     assert_eq!((p.sampling["temperature"].clone(), p.sampling["top_k"].clone()), (json!(0.9), json!(5)));
     assert!(p.sampling.get("top_p").is_none(), "an unset knob is not defaulted");
@@ -790,9 +796,9 @@ fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     assert_eq!(p.budget, None, "no budget of the backend's own");
     let mut capped = obj(base.clone());
     capped.extend(obj(json!({"thinking_token_budget": 8192})));
-    let p = configure(&AgentId::from("a"), &capped, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &capped, Arc::new(NoKey)).expect("configured");
     assert_eq!((p.budget, p.max_tokens), (Some(8192), 32768), "the chat's budget, the window's bound");
-    let p = configure(&AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
     assert_eq!(p.max_tokens, 32768, "260000 bounded by the window");
     assert!(p.sampling.get("temperature").is_none(), "no default temperature");
 }
@@ -841,9 +847,10 @@ async fn the_table_is_shared_per_endpoint_across_agents() {
     let ok = sse(&[delta(Some("stop"), json!({}))], true);
     let (_one, shared) = server_with(ok.clone(), 200).await;
     let (_two, elsewhere) = server_with(ok, 200).await;
-    let mut p1 = provider(&shared);
-    let mut p2 = provider(&shared);
-    let mut other = provider(&elsewhere);
+    let kernel = Arc::new(Kernel::new());
+    let mut p1 = provider_on(&kernel, &shared);
+    let mut p2 = provider_on(&kernel, &shared);
+    let mut other = provider_on(&kernel, &elsewhere);
     for p in [&mut p1, &mut p2, &mut other] {
         p.kv_slots = 1;
         p.kv_overflow = "reject".to_string();
@@ -878,7 +885,7 @@ async fn side_calls_take_no_kv_slot() {
     drain(&p, &message, None)
         .await
         .expect("the one slot is still free");
-    let live = with_table(&endpoint, |t| t.view());
+    let live = with_table(&p.kernel, &endpoint, |t| t.view());
     assert_eq!(
         live["conversations"].as_array().map(Vec::len),
         Some(1),
@@ -1246,7 +1253,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         .remove(0)
         .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
-    assert!(fantastic_ai_core::state::settle(&kernel, std::time::Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, std::time::Duration::from_secs(20)).await);
     let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat, json!({"type": "rows"}))])
         .await
         .remove(0)
@@ -1284,7 +1291,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     // the chat names no budget: its pass carries ai-core's default (#782)
     assert_eq!(
         mine,
-        json!(fantastic_ai_core::constants::DEFAULT_THINKING_BUDGET),
+        json!(fantastic_ai::constants::DEFAULT_THINKING_BUDGET),
         "the pass recorded what it sent"
     );
     assert_eq!(
@@ -1412,7 +1419,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
     {
-        let counts = usage_of(&id);
+        let counts = usage_of(&kernel, &id);
         let mut u = counts.lock().unwrap();
         (u.requests, u.prompt, u.output) = (2, 500, 70);
     }
@@ -1433,7 +1440,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     assert_eq!(ask(json!({"type": "usage"})).await["requests"], json!(0));
     let bad = ask(json!({"type": "usage", "reset": "yes"})).await;
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
-    usage_of(&id).lock().unwrap().requests = 9;
+    usage_of(&kernel, &id).lock().unwrap().requests = 9;
     let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": id}),
@@ -1442,7 +1449,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
         .remove(0)
         .result;
     assert_eq!(gone["deleted"], json!(true), "{gone}");
-    assert!(!usage_table().lock().unwrap().contains_key(id.as_str()));
+    assert!(!shared(&kernel).usage.lock().unwrap().contains_key(id.as_str()));
 }
 
 // ─── transport: the LINK, not the model (#198) ──────────────────────────────
@@ -1485,7 +1492,7 @@ async fn a_503_is_a_transport_error() {
 /// or an unknown model no retry mends, a 5xx is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),

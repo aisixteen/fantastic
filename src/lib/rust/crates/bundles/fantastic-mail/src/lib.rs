@@ -38,8 +38,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_ai_core::credentials::key_reader;
-use fantastic_ai_core::steps::Settle;
+use fantastic_ai::credentials::key_reader;
+use fantastic_ai::steps::Settle;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::inquiry::{self, Answer, Inquiry, Kind};
 use fantastic_kernel::refusal::{self as rf, refusal};
@@ -621,7 +621,7 @@ impl Handler for MailBundle {
                 let Some(ep) = ep else {
                     return Ok(Some(self.reflect(agent_id, kernel, None)));
                 };
-                let settle = fantastic_ai_core::steps::deferred(kernel);
+                let settle = fantastic_ai::steps::deferred(kernel);
                 let (me, aid, k) = (self.clone(), agent_id.clone(), Arc::clone(kernel));
                 read_login(agent_id, kernel, &ep.host, settle, move |settle, login| async move {
                     let account = login.ok().map(|l| l.username().to_string());
@@ -637,13 +637,13 @@ impl Handler for MailBundle {
             Call::Fetch(a) => Read::Fetch(a),
             Call::Mark(a) => Read::Mark(a),
             Call::Send(a) => {
-                self.send(agent_id, kernel, a, fantastic_ai_core::steps::deferred(kernel)).await;
+                self.send(agent_id, kernel, a, fantastic_ai::steps::deferred(kernel)).await;
                 return Ok(None);
             }
             Call::Inquiries(a) => return Ok(Some(inquiry::list(agent_id, &a, kernel))),
             Call::AnswerInquiry(a) => return Ok(Some(self.answer(agent_id, kernel, a).await)),
         };
-        self.read(agent_id, kernel, out, fantastic_ai_core::steps::deferred(kernel)).await;
+        self.read(agent_id, kernel, out, fantastic_ai::steps::deferred(kernel)).await;
         Ok(None)
     }
 }

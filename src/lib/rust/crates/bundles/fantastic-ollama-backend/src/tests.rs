@@ -4,7 +4,7 @@
 //! / state / assembly behaviour is tested in `fantastic-ai-core`.
 
 use super::*;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
 use serde_json::Map;
@@ -13,14 +13,14 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -252,7 +252,7 @@ async fn an_envelope_dispatches_and_streams_verbatim() {
         .remove(0)
         .result;
     assert_eq!(reply["accepted"], json!(true), "{reply:#?}");
-    assert!(fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await);
+    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
     assert_eq!(last_answer(&kernel, &backend).await, envelope, "verbatim text");
 
     let routed = tmp.path().join(".fantastic").join("routed");
@@ -508,7 +508,7 @@ async fn history_persists_and_round_trips() {
         if dones >= 1 {
             rows = fantastic_kernel::test_support::as_agent(
                 chat.clone(),
-                fantastic_ai_core::memory::load_history(&chat, &kernel, true),
+                fantastic_ai::memory::load_history(&chat, &kernel, true),
             )
             .await
             .expect("store read");
@@ -542,7 +542,7 @@ async fn history_persists_and_round_trips() {
     // the conversation's; the provider and the kernel keep none.
     let none = fantastic_kernel::test_support::as_agent(
         backend.clone(),
-        fantastic_ai_core::memory::load_history(&backend, &kernel, true),
+        fantastic_ai::memory::load_history(&backend, &kernel, true),
     )
     .await
     .expect("store read");
@@ -580,7 +580,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         think: None,
         key: Arc::new(crate::tests_server::NoKey),
         report: Default::default(),
-        stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     };
     let err = match p
         .chat(&[json!({"role": "user", "content": "hi"})], None)
@@ -606,7 +606,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             think: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
-            stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p
             .chat(&[json!({"role": "user", "content": "hi"})], None)
@@ -704,7 +704,7 @@ async fn unknown_type_is_pythons_repr_and_shutdown_is_unknown() {
 /// bound (`max_tokens`) — what a fold reads to refuse a cut summary.
 #[test]
 fn ndjson_usage_reports_prompt_tokens_and_a_cut_as_max_tokens() {
-    let report = fantastic_ai_core::provider::ReportCell::default();
+    let report = fantastic_ai::provider::ReportCell::default();
     note_usage(
         &json!({"message": {"content": "x"}, "done": false}),
         &report,
@@ -837,7 +837,7 @@ async fn send_once(kernel: &Arc<Kernel>, backend: &AgentId, client: &str) -> Val
         .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     assert!(
-        fantastic_ai_core::state::settle(kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     ack
@@ -1131,7 +1131,7 @@ fn stream_idle_seconds_is_validated_at_the_write() {
 /// model (ollama's 404) no retry mends, a 503 is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -1154,7 +1154,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             think: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
-            stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p
             .chat(&[json!({"role": "user", "content": "hi"})], None)

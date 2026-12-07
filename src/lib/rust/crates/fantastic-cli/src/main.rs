@@ -16,8 +16,8 @@
 //! 4. exactly ONE remaining word — python's 4-line usage on stderr, exit 2.
 //! 5. `fantastic_kernel` (no args) — daemon mode. Bootstrap the state folder,
 //!    dispatch `boot` on every loaded agent, then block until
-//!    SIGINT/SIGTERM (only while a web daemon is serving), then
-//!    `shutdown` gracefully. With nothing to serve it boots, reports, exits.
+//!    SIGINT/SIGTERM, then `shutdown` gracefully — when the root record says
+//!    `daemon: true`. Otherwise it boots nothing and exits 0.
 //!
 //! Every mode autoloads `.env` first and honours `--ledger-cap` /
 //! `FANTASTIC_LEDGER_CAP`, as python's `main_dispatch` does.
@@ -83,12 +83,6 @@ fn register_default_bundles() -> BundleRegistry {
     reg.register(
         fantastic_mail::HANDLER_MODULE,
         fantastic_mail::MailBundle::default(),
-    );
-    // The render sink AI backends stream their reply to. Without it that
-    // stream had nowhere to land on rust.
-    reg.register(
-        fantastic_cli_bundle::HANDLER_MODULE,
-        fantastic_cli_bundle::CliBundle,
     );
     // TEST-ONLY. The shared e2e scenarios declare stateful fixture roles
     // (`dispenser`, `flaky_plant`, `purchase_desk`) that python and js register
@@ -264,7 +258,7 @@ const USAGE: &str = concat!(
     "usage: fantastic <id> <verb> [k=v ...]\n",
     "       fantastic reflect [<id>]\n",
     "       fantastic                              (interactive REPL when stdin is a tty;\n",
-    "                                               daemon when a web agent is persisted)",
+    "                                               daemon if the root says daemon: true)",
 );
 
 /// python `_load_dotenv` (`P/kernel/_env.py:9-45`): `KEY=value` lines from `.env`
@@ -561,11 +555,13 @@ async fn dispatch(
     apply_ledger_cap(&booted, cap);
     let kernel = Arc::clone(&booted.kernel);
 
-    let has_web = kernel.agent_ids().into_iter().filter_map(|aid| kernel.resolve_target(aid.as_str()))
-        .any(|e| e.handler_module.as_deref() == Some("web.tools"));
-    if !has_web {
-        // python: `if not web_agents and not has_repl: return` — silent,
-        // exit 0, no lock ever taken.
+    // THE ROOT'S RECORD SAYS whether this run is a daemon (`daemon: true`); no agent is
+    // looked for by its bundle.
+    let daemon = kernel.root().is_some_and(|r| {
+        r.record().meta.get("daemon").and_then(serde_json::Value::as_bool) == Some(true)
+    });
+    if !daemon {
+        // nothing to serve: silent, exit 0, no lock ever taken.
         return Ok(ExitCode::SUCCESS);
     }
 

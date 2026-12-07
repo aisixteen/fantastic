@@ -3,6 +3,7 @@
 # commit the copy. Every fantastic crate of the base's dependency tree is patched, so
 # Cargo sees ONE copy of each.
 [patch."https://github.com/aisixteen/fantastic"]
+fantastic-ai = { path = "../src/lib/rust/crates/fantastic-ai" }
 fantastic-ai-core = { path = "../src/lib/rust/crates/bundles/fantastic-ai-core" }
 fantastic-anthropic-backend = { path = "../src/lib/rust/crates/bundles/fantastic-anthropic-backend" }
 fantastic-bridge = { path = "../src/lib/rust/crates/bundles/fantastic-bridge" }
@@ -10,12 +11,14 @@ fantastic-bundle = { path = "../src/lib/rust/crates/fantastic-bundle" }
 fantastic-canvas-page = { path = "../src/tui/bundles/fantastic-canvas-page" }
 fantastic-core = { path = "../src/lib/rust/crates/bundles/fantastic-core" }
 fantastic-credential-store = { path = "../src/lib/rust/crates/bundles/fantastic-credential-store" }
+fantastic-exec = { path = "../src/lib/rust/crates/fantastic-exec" }
 fantastic-exec-bridge = { path = "../src/lib/rust/crates/bundles/fantastic-exec-bridge" }
 fantastic-file = { path = "../src/lib/rust/crates/bundles/fantastic-file" }
 fantastic-home = { path = "../src/tui/crates/fantastic-home" }
 fantastic-io-bridge = { path = "../src/lib/rust/crates/fantastic-io-bridge" }
 fantastic-kernel = { path = "../src/lib/rust/crates/fantastic-kernel" }
 fantastic-mcp-client = { path = "../src/lib/rust/crates/bundles/fantastic-mcp-client" }
+fantastic-memory-rows = { path = "../src/lib/rust/crates/fantastic-memory-rows" }
 fantastic-ollama-backend = { path = "../src/lib/rust/crates/bundles/fantastic-ollama-backend" }
 fantastic-py-agent = { path = "../src/lib/rust/crates/bundles/fantastic-py-agent" }
 fantastic-ram-store = { path = "../src/lib/rust/crates/bundles/fantastic-ram-store" }

@@ -3,7 +3,7 @@
 
 use super::server::{self, served_model};
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
+use fantastic_ai::credentials::CredentialError;
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
@@ -259,7 +259,7 @@ async fn the_key_rides_the_chat_only_when_set() {
             think: None,
             key,
             report: Default::default(),
-            stream_idle: fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let mut stream = p
             .chat(&[json!({"role": "user", "content": "hi"})], None)
@@ -284,7 +284,7 @@ async fn a_refused_key_on_the_model_read_is_permanent() {
     let (status, _) = server::read_model_at(&srv.uri(), &NoKey).await.unwrap_err();
     assert_eq!(status, Some(401));
     assert_eq!(
-        fantastic_ai_core::provider::read_reason(status),
+        fantastic_ai::provider::read_reason(status),
         fantastic_kernel::refusal::UNAUTHORIZED
     );
 }

@@ -539,7 +539,7 @@ impl App {
         let p = self
             .reflects
             .get(agent)?
-            .get(fantastic_ai_core::remote_provider::PROVIDER_FIELD)?
+            .get(fantastic_ai::remote_provider::PROVIDER_FIELD)?
             .as_str()?;
         self.reflects.get(p)
     }
@@ -889,7 +889,7 @@ impl App {
                 // a chat's backend state is its provider's: each read of the chat reads the
                 // provider it names too, so the two are as of the same moment
                 if let Some(p) = reply
-                    .get(fantastic_ai_core::remote_provider::PROVIDER_FIELD)
+                    .get(fantastic_ai::remote_provider::PROVIDER_FIELD)
                     .and_then(Value::as_str)
                     .filter(|p| *p != agent.as_str())
                 {

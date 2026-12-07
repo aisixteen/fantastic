@@ -67,20 +67,56 @@ const MAN: &str = "A recurring-task scheduler: it keeps a list of schedules, eac
 pub const HISTORY_MAX: usize = 500;
 
 /// Per scheduler: what wakes its fire loop (a change), and the state tap that
-/// pokes it when the scheduler's own record is updated. Python `_wake`/`_unsub`.
+/// pokes it when the scheduler's own record is updated.
 type Wakes = HashMap<AgentId, (Arc<Notify>, Option<SubscriberToken>)>;
-static WAKES: OnceLock<Mutex<Wakes>> = OnceLock::new();
 
-fn wakes() -> std::sync::MutexGuard<'static, Wakes> {
-    WAKES
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// THE SCHEDULERS' STATE, kept on their kernel ([`Kernel::extension`]): one kernel's
+/// schedulers never see another kernel's, even in one process.
+#[derive(Default)]
+struct Schedulers {
+    /// What wakes each fire loop.
+    wakes: Mutex<Wakes>,
+    /// Each scheduler's live tick task. `boot` populates; `on_delete` (and an
+    /// operator's `cancel` on the row) aborts.
+    tasks: Mutex<HashMap<AgentId, fantastic_kernel::TaskId>>,
+    /// Each scheduler's schedules in RAM. Every verb changes them BEFORE it
+    /// persists, so the cache is what a failed write leaves behind; `delete_agent`
+    /// evicts it.
+    cache: Mutex<HashMap<AgentId, Vec<Value>>>,
+    /// One history append at a time per scheduler. An append reads the event file,
+    /// adds one document and writes it back across awaits; two fires (a schedule's
+    /// own and a `tick_now`) interleaving there would each write over the other's event.
+    history: Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-fn wake_of(agent_id: &AgentId) -> Arc<Notify> {
+fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Schedulers {
+    fn wakes(&self) -> std::sync::MutexGuard<'_, Wakes> {
+        guard(&self.wakes)
+    }
+    fn tasks(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, fantastic_kernel::TaskId>> {
+        guard(&self.tasks)
+    }
+    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Vec<Value>>> {
+        guard(&self.cache)
+    }
+    fn history(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>> {
+        guard(&self.history)
+    }
+}
+
+/// The schedulers' state on `kernel`.
+fn schedulers(kernel: &Kernel) -> Arc<Schedulers> {
+    kernel.extension::<Schedulers>("scheduler.state")
+}
+
+fn wake_of(kernel: &Kernel, agent_id: &AgentId) -> Arc<Notify> {
     Arc::clone(
-        &wakes()
+        &schedulers(kernel)
+            .wakes()
             .entry(agent_id.clone())
             .or_insert_with(|| (Arc::new(Notify::new()), None))
             .0,
@@ -88,50 +124,13 @@ fn wake_of(agent_id: &AgentId) -> Arc<Notify> {
 }
 
 /// Something the fire loop waits on changed: it recomputes when to wake.
-fn poke(agent_id: &AgentId) {
-    if let Some((n, _)) = wakes().get(agent_id) {
+fn poke(kernel: &Kernel, agent_id: &AgentId) {
+    if let Some((n, _)) = schedulers(kernel).wakes().get(agent_id) {
         n.notify_one();
     }
 }
 
-/// Live tick tasks keyed by scheduler agent id. `boot` populates; `on_delete`
-/// (and an operator's `cancel` on the row) aborts.
-static SCHEDULER_TASKS: OnceLockTaskMap = OnceLockTaskMap::new();
-
-/// In-process schedule cache, python's `_cache`. Every verb mutates it BEFORE it
-/// persists, so the cache is what a failed write leaves behind, and nothing
-/// ever evicts it — not even `delete_agent`.
-static SCHEDULE_CACHE: OnceLockScheduleCache = OnceLockScheduleCache::new();
-
-/// Per scheduler: one history append at a time, python's `_history_locks`. An
-/// append reads the event file, adds one document and writes it back across
-/// awaits; two fires (a schedule's own and a `tick_now`) interleaving there
-/// would each write over the other's event.
-static HISTORY_LOCKS: OnceLock<Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>> =
-    OnceLock::new();
-
-fn history_locks() -> std::sync::MutexGuard<'static, HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>
-{
-    HISTORY_LOCKS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-// ── once-lock map helpers ───────────────────────────────────────────
-
-struct OnceLockTaskMap(OnceLock<Mutex<HashMap<AgentId, fantastic_kernel::TaskId>>>);
-impl OnceLockTaskMap {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, fantastic_kernel::TaskId>> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("SCHEDULER_TASKS poisoned")
-    }
-}
+// ── once-lock helpers ───────────────────────────────────────────────
 
 /// python configures NO logging handler, so `logger.warning` / `logger.exception`
 /// reach `logging.lastResort` and print the BARE formatted message to stderr
@@ -161,18 +160,6 @@ impl OnceLockLogSink {
     }
 }
 
-struct OnceLockScheduleCache(OnceLock<Mutex<HashMap<AgentId, Vec<Value>>>>);
-impl OnceLockScheduleCache {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Vec<Value>>> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
 
 // ── bundle impl ─────────────────────────────────────────────────────
 
@@ -292,10 +279,12 @@ impl Handler for SchedulerBundle {
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // The cache goes with the agent: a re-created scheduler with the same id
         // never lists or fires the old schedules.
-        SCHEDULE_CACHE.lock().remove(agent_id);
-        history_locks().remove(agent_id);
+        let st = schedulers(kernel);
+        st.cache().remove(agent_id);
+        st.history().remove(agent_id);
         shutdown_tick(agent_id, kernel).await;
-        if let Some((_, Some(token))) = wakes().remove(agent_id) {
+        let gone = st.wakes().remove(agent_id);
+        if let Some((_, Some(token))) = gone {
             kernel.remove_state_subscriber(token);
         }
         Ok(())
@@ -415,7 +404,7 @@ async fn file_write(
 }
 
 async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> {
-    if let Some(cached) = SCHEDULE_CACHE.lock().get(agent_id).cloned() {
+    if let Some(cached) = schedulers(kernel).cache().get(agent_id).cloned() {
         return cached;
     }
     let raw = file_read(agent_id, kernel, SCHEDULES_BLOB).await;
@@ -427,8 +416,8 @@ async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> 
     };
     // FIRST FILL WINS: a verb that loaded and wrote while this read was in flight
     // already holds the cache — the read must not replace it with the older list.
-    SCHEDULE_CACHE
-        .lock()
+    schedulers(kernel)
+        .cache()
         .entry(agent_id.clone())
         .or_insert(parsed)
         .clone()
@@ -449,8 +438,8 @@ async fn save_schedules(
     kernel: &Arc<Kernel>,
     schedules: &[Value],
 ) -> Result<(), PersistError> {
-    SCHEDULE_CACHE
-        .lock()
+    schedulers(kernel)
+        .cache()
         .insert(agent_id.clone(), schedules.to_vec());
     let body = yaml_io::dump(&Value::Array(schedules.to_vec()));
     file_write(agent_id, kernel, SCHEDULES_BLOB, &body).await
@@ -461,7 +450,7 @@ async fn append_history(
     kernel: &Arc<Kernel>,
     event: &Value,
 ) -> Result<(), PersistError> {
-    let serial = Arc::clone(history_locks().entry(agent_id.clone()).or_default());
+    let serial = Arc::clone(schedulers(kernel).history().entry(agent_id.clone()).or_default());
     let _one_at_a_time = serial.lock().await;
     let prev = file_read(agent_id, kernel, HISTORY_BLOB)
         .await
@@ -510,7 +499,7 @@ fn parse_events(raw: &str) -> Vec<Value> {
 // ── tick loop ───────────────────────────────────────────────────────
 
 async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
-    let wake = wake_of(&agent_id);
+    let wake = wake_of(&kernel, &agent_id);
     loop {
         if kernel.resolve_target(agent_id.as_str()).is_none() {
             return; // agent was deleted; exit cleanly
@@ -723,8 +712,8 @@ fn mint_id() -> String {
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     // LIVENESS COMES FROM THE TABLE, which holds only running work — there is no
     // second flag to drift from it.
-    let running = SCHEDULER_TASKS
-        .lock()
+    let running = schedulers(kernel)
+        .tasks()
         .get(agent_id)
         .map(|t| kernel.tasks.contains(t))
         .unwrap_or(false);
@@ -740,7 +729,8 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // The scheduler's own record changed (`paused`, by a verb or an update_agent):
     // the loop recomputes when to wake.
     {
-        let mut w = wakes();
+        let st = schedulers(kernel);
+        let mut w = st.wakes();
         let slot = w
             .entry(agent_id.clone())
             .or_insert_with(|| (Arc::new(Notify::new()), None));
@@ -756,7 +746,8 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             })));
         }
     }
-    let mut tasks = SCHEDULER_TASKS.lock();
+    let st = schedulers(kernel);
+    let mut tasks = st.tasks();
     if let Some(existing) = tasks.get(agent_id) {
         // LIVENESS COMES FROM THE TABLE, which holds only running work.
         if kernel.tasks.contains(existing) {
@@ -764,7 +755,7 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             // idempotent and says nothing else, so a caller cannot branch on
             // whether it was first. A boot of a running loop makes it look again.
             drop(tasks);
-            poke(agent_id);
+            poke(kernel, agent_id);
             return json!({"running": true});
         }
     }
@@ -795,7 +786,7 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 
 /// Stop this scheduler's tick loop. A LIFECYCLE step (`on_delete`), not a verb.
 async fn shutdown_tick(agent_id: &AgentId, kernel: &Arc<Kernel>) {
-    let removed = SCHEDULER_TASKS.lock().remove(agent_id);
+    let removed = schedulers(kernel).tasks().remove(agent_id);
     if let Some(tid) = removed {
         // Through the TABLE — the same path an operator's `cancel` takes.
         kernel.cancel_task(&tid).await;
@@ -829,7 +820,8 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
         // ROLL THE CACHE BACK, as python does: `save_schedules` has already put the
         // new schedule there, and a failed persist must leave no phantom.
-        let mut cache = SCHEDULE_CACHE.lock();
+        let st = schedulers(kernel);
+        let mut cache = st.cache();
         let kept: Vec<Value> = cache
             .get(agent_id)
             .map(|v| {
@@ -843,7 +835,7 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
         drop(cache);
         return persist_err("schedule", &e);
     }
-    poke(agent_id);
+    poke(kernel, agent_id);
     json!({"schedule_id": sch["id"], "schedule": sch})
 }
 
@@ -863,7 +855,7 @@ async fn unschedule_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -
         if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
             return persist_err("unschedule", &e);
         }
-        poke(agent_id);
+        poke(kernel, agent_id);
     }
     json!({"removed": removed, "schedule_id": sid})
 }
@@ -900,7 +892,7 @@ async fn set_paused(
             if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
                 return persist_err(verb, &e);
             }
-            poke(agent_id);
+            poke(kernel, agent_id);
         }
         return json!({flag_key: touched > 0, "schedule_id": sid});
     }
@@ -936,7 +928,7 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
         // ROLL THE BUMP BACK (py `s["run_count"] -= 1`): `save_schedules` already
         // wrote the incremented list into the cache.
         schedules[idx]["run_count"] = json!(count);
-        SCHEDULE_CACHE.lock().insert(agent_id.clone(), schedules);
+        schedulers(kernel).cache().insert(agent_id.clone(), schedules);
         return persist_err("tick_now", &e);
     }
     // THE OUTCOME, not just the fact. `{fired:true}` alone hides a target that

@@ -18,7 +18,6 @@ The roster names a ROLE; each runner supplies whatever its kernel has:
 |---|---|
 | `memory` | `file_bridge` data store |
 | `purchase_desk` | `purchase_probe` (test-only) |
-| `render_sink` | `cli` bundle |
 
 `purchase_probe` is a TEST-ONLY bundle (the rust feature `scenario-probes`); a default build
 carries none of it.

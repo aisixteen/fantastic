@@ -12,10 +12,8 @@ use serde_json::Map;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
-/// Per-test agent id. SCHEDULER_TASKS and SCHEDULE_CACHE are
-/// process-global statics; sharing one agent id across parallel
-/// tests would race. Each test derives a unique id from its tempdir
-/// name (already unique by `mktemp` semantics).
+/// Per-test agent id, derived from its tempdir name (already unique by
+/// `mktemp` semantics).
 fn scheduler_id_for(tmp: &TempDir) -> String {
     format!(
         "sch_{}",
@@ -1256,7 +1254,7 @@ async fn recreated_scheduler_drops_the_process_cache() {
         .remove(0)
         .result;
     assert_eq!(
-        SCHEDULE_CACHE.lock().get(&sch).map(Vec::len),
+        schedulers(&kernel).cache().get(&sch).map(Vec::len),
         None,
         "delete evicts the process cache"
     );
@@ -1302,7 +1300,7 @@ async fn failed_tick_persist_does_not_refire_next_tick() {
     let tmp = TempDir::new().unwrap();
     // NO STORE: every `persist_blob` fails, which is the point.
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_np"], None, false).await;
-    SCHEDULE_CACHE.lock().insert(
+    schedulers(&kernel).cache().insert(
         sch.clone(),
         vec![json!({
             "id": "sch_fixed",
@@ -1344,7 +1342,7 @@ async fn failed_tick_persist_does_not_refire_next_tick() {
 async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, _hits) = mk_probed(&tmp, &["p_rb"], None, false).await;
-    SCHEDULE_CACHE.lock().insert(
+    schedulers(&kernel).cache().insert(
         sch.clone(),
         vec![json!({
             "id": "sch_rb",
@@ -1366,7 +1364,7 @@ async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
         .result;
     assert!(r["error"].is_string(), "the persist must fail: {r}");
     assert_eq!(
-        SCHEDULE_CACHE.lock()[&sch][0]["run_count"],
+        schedulers(&kernel).cache()[&sch][0]["run_count"],
         0,
         "tick_now must roll its bump back"
     );
@@ -1379,7 +1377,7 @@ async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
         .result;
     assert!(r["error"].is_string(), "the persist must fail: {r}");
     assert_eq!(
-        SCHEDULE_CACHE.lock()[&sch][0]["paused"],
+        schedulers(&kernel).cache()[&sch][0]["paused"],
         true,
         "pause keeps its change on a failed persist"
     );
@@ -1426,7 +1424,7 @@ async fn a_failed_persist_prints_python_line() {
     // Swap the stderr writer for a buffer. Parallel tests may write into it too,
     // so every assertion is scoped to THIS scheduler's id.
     *LOG_SINK.lock() = Some(Vec::new());
-    SCHEDULE_CACHE.lock().insert(
+    schedulers(&kernel).cache().insert(
         sch.clone(),
         vec![json!({
             "id": "sch_log",
@@ -1618,7 +1616,7 @@ async fn two_schedulers_share_nothing_and_delete_frees_only_its_own() {
         json!(true)
     );
     assert!(
-        SCHEDULE_CACHE.lock().get(&a).is_none(),
+        schedulers(&kernel).cache().get(&a).is_none(),
         "the deleted one's cache is gone"
     );
     stop_tick(&kernel, &b).await;

@@ -19,7 +19,8 @@ use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use crate::{jobs, ExecBridgeBundle, HANDLER_MODULE, SHELL_VAR};
+use crate::{ExecBridgeBundle, HANDLER_MODULE, SHELL_VAR};
+use fantastic_exec::jobs;
 
 fn pty() -> Value {
     json!({"cols": 80, "rows": 24})
@@ -29,7 +30,7 @@ fn pty() -> Value {
 /// echoes one typed line — enough to prove WHICH line was spawned and that it
 /// sits on the terminal.
 fn fake_shell(tmp: &TempDir) -> String {
-    crate::sys::fake_shell(tmp.path(), "fakesh")
+    fantastic_exec::sys::fake_shell(tmp.path(), "fakesh")
         .to_string_lossy()
         .to_string()
 }
@@ -83,8 +84,9 @@ async fn start_call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
 }
 
 /// SIGKILL every job an agent owns, so a shell a test started never outlives it.
-fn teardown(id: &str) {
-    let mut g = jobs::jobs();
+fn teardown(kernel: &Kernel, id: &str) {
+    let table = jobs::jobs(kernel);
+    let mut g = table.lock();
     for j in g.values_mut().filter(|j| j.owner.as_str() == id) {
         jobs::teardown(j);
     }
@@ -147,11 +149,11 @@ async fn a_pty_start_without_command_runs_the_childs_shell() {
     call(
         &k,
         "sh_run",
-        json!({"type": "write", "job_id": jid, "data": format!("hi{}", crate::sys::ENTER)}),
+        json!({"type": "write", "job_id": jid, "data": format!("hi{}", fantastic_exec::sys::ENTER)}),
     )
     .await;
     events_until(&mut rx, |t| t.contains("GOT hi")).await;
-    teardown("sh_run");
+    teardown(&k, "sh_run");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -197,7 +199,7 @@ async fn the_shell_comes_from_the_childs_env_not_the_kernels() {
     )
     .await["jobs"][0];
     assert_eq!(snap["command"], json!(kernel_shell), "{snap}");
-    teardown("sh_env");
+    teardown(&k, "sh_env");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -278,7 +280,7 @@ async fn shell_true_permits_only_the_bare_shell_line() {
     let r = start_call(&k, "sh_bare", json!({"type": "start", "command": sh, "pty": pty()}))
     .await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_bare");
+    teardown(&k, "sh_bare");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -296,7 +298,7 @@ async fn shell_login_permits_exactly_the_login_line() {
     let mut rx = k.ensure_inbox(&AgentId::from("sh_login"));
     // The login line is the shell plus what the OS names a login (`-l` on unix;
     // nothing on Windows, where `cmd.exe` has no login mode).
-    let login = crate::sys::LOGIN_ARGS;
+    let login = fantastic_exec::sys::LOGIN_ARGS;
     if !login.is_empty() {
         // the bare shell, NAMED, is not the login line
         let r = start_call(&k, "sh_login", json!({"type": "start", "command": sh, "pty": pty()}))
@@ -332,7 +334,7 @@ async fn shell_login_permits_exactly_the_login_line() {
     let r = start_call(&k, "sh_login", json!({"type": "start", "args": login, "pty": pty()}))
     .await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_login");
+    teardown(&k, "sh_login");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -365,7 +367,7 @@ async fn without_shell_the_resolved_line_still_needs_allowed() {
     assert!(u.get("error").is_none(), "{u}");
     let r = start_call(&k, "sh_allow", json!({"type": "start", "pty": pty()})).await;
     assert_eq!(r["status"], "running", "{r}");
-    teardown("sh_allow");
+    teardown(&k, "sh_allow");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -373,7 +375,7 @@ async fn shell_does_not_disable_the_allowlist() {
     let tmp = TempDir::new().unwrap();
     let sh = fake_shell(&tmp);
     let k = kernel(&tmp);
-    let echo = crate::sys::echo_script(tmp.path(), "say", "x")
+    let echo = fantastic_exec::sys::echo_script(tmp.path(), "say", "x")
         .to_string_lossy()
         .to_string();
     let allowed = format!(
@@ -391,7 +393,7 @@ async fn shell_does_not_disable_the_allowlist() {
     .await;
     // the allowlisted line ran (it may have ended already)
     assert!(r["job_id"].is_i64() && r.get("reason").is_none(), "{r}");
-    teardown("sh_list");
+    teardown(&k, "sh_list");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -463,6 +465,6 @@ async fn a_relative_cwd_runs_in_the_work_folder() {
     let ran_there = r["lines"]
         .as_array()
         .is_some_and(|l| l.iter().any(|row| row["line"].as_str() == Some(&want)));
-    teardown("rel");
+    teardown(&kernel, "rel");
     assert!(ran_there, "{r}");
 }

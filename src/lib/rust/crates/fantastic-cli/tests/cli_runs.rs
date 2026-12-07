@@ -339,7 +339,7 @@ fn single_positional_prints_usage_and_exits_2() {
         "usage: fantastic <id> <verb> [k=v ...]\n\
          \u{20}      fantastic reflect [<id>]\n\
          \u{20}      fantastic                              (interactive REPL when stdin is a tty;\n\
-         \u{20}                                              daemon when a web agent is persisted)\n",
+         \u{20}                                              daemon if the root says daemon: true)\n",
     );
     assert!(
         !tmp.path().join(".fantastic").exists(),
@@ -511,7 +511,7 @@ fn daemon_output_lines_match_python() {
     std::fs::write(
         tmp.path().join(".fantastic/agent.yaml"),
         "{\"id\": \"kernel_state\", \"handler_module\": \"kernel_state.tools\", \
-         \"memory_store_id\": \"memory\"}",
+         \"memory_store_id\": \"memory\", \"daemon\": true}",
     )
     .unwrap();
     std::fs::create_dir_all(tmp.path().join(".fantastic/agents/memory")).unwrap();
@@ -1120,6 +1120,30 @@ fn post_rest(port: u16, path: &str, execution_id: &str, body: &str) -> String {
 /// `memory_store_id` on the root. A root without one does not start — the
 /// kernel keeps no conversation and no tape; its execution rows live in that
 /// store. Needs [`create_store`] first so the records persist.
+/// The root says this tree runs as a daemon (`daemon: true`).
+fn mark_daemon(dir: &std::path::Path) {
+    let out = run_cli(dir, &["kernel_state", "update_agent", "id=kernel_state", "daemon=true"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A web agent alone does not make a daemon: without `daemon: true` on the root the
+/// run boots nothing, takes no lock and exits 0 (#920: no agent is found by its bundle).
+#[test]
+fn a_web_agent_without_the_daemon_flag_exits() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    create_store(tmp.path());
+    name_memory_store(tmp.path());
+    run_cli(tmp.path(), &["kernel_state", "create_agent", "parent_id=kernel", "handler_module=web.tools", "id=web", "port=0"]);
+    let out = Command::new(fantastic_bin())
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run fantastic");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "nothing booted: {}", String::from_utf8_lossy(&out.stdout));
+    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "no lock taken");
+}
+
 fn name_memory_store(dir: &std::path::Path) {
     let out = run_cli(
         dir,
@@ -1204,6 +1228,7 @@ fn a_daemon_without_a_memory_store_does_not_start() {
             &port_kv,
         ],
     );
+    mark_daemon(tmp.path());
     let out = Command::new(fantastic_bin())
         .current_dir(tmp.path())
         .stdin(std::process::Stdio::null())
@@ -1260,6 +1285,7 @@ fn a_daemon_with_a_store_stops_cleanly_and_releases_its_lock() {
             "can={\"kernel_state\": {\"call\": [\"*\"]}}",
         ],
     );
+    mark_daemon(tmp.path());
     // The relay dispatches into the kernel AS ITSELF: `ingress_rule` says who
     // may call IN, its own `can` says where into the kernel it may land.
     run_cli(
@@ -1621,6 +1647,7 @@ fn sqlite_store_is_in_the_headless_catalog_and_survives_a_stop() {
             &port_kv,
         ],
     );
+    mark_daemon(dir);
     let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
         .current_dir(dir)
         .stdin(std::process::Stdio::null())

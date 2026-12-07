@@ -43,7 +43,7 @@ const AI: &str = "ai";
 const BOSS: &str = "boss";
 const MODEL: &str = "mock-scripted";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
-const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/bundles/fantastic-ai-core/src/constants.rs)
+const ATTEMPTS: usize = 3; // 1 + CALL_RETRIES (src/lib/rust/crates/fantastic-ai/src/constants.rs)
 const REPORT: &str = "[malformed call — nothing ran]";
 const B90: Duration = Duration::from_secs(90);
 

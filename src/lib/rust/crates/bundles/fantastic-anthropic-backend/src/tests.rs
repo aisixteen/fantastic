@@ -1,21 +1,21 @@
 //! anthropic_backend — python `tests/test_anthropic_backend.py`, case for case.
 
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
-use fantastic_ai_core::think::{THINK_CLOSE, THINK_OPEN};
+use fantastic_ai::credentials::CredentialError;
+use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// [`fantastic_ai_core::remote_provider::pair_chat`], plus the chat's line on the
+/// [`fantastic_ai_core::pair_chat`], plus the chat's line on the
 /// test memory store: in a seeded tree the chat's bundle defaults give it
 /// (`memory: {call: [append, read]}`); a test kernel loads no defaults.
 async fn pair_chat(
     kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
     provider: &fantastic_kernel::AgentId,
 ) -> fantastic_kernel::AgentId {
-    let chat = fantastic_ai_core::remote_provider::pair_chat(kernel, provider).await;
+    let chat = fantastic_ai_core::pair_chat(kernel, provider).await;
     fantastic_kernel::test_support::grant(
         kernel,
         chat.as_str(),
@@ -121,7 +121,7 @@ fn provider(endpoint: &str, key: Arc<dyn KeySource>) -> AnthropicProvider {
     provider_idle(
         endpoint,
         key,
-        fantastic_ai_core::provider::stream_idle_of(&serde_json::Map::new()),
+        fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     )
 }
 
@@ -351,9 +351,9 @@ fn stream_idle_seconds_defaults_and_is_validated() {
         m.insert("stream_idle_seconds".to_string(), v);
         m
     };
-    let default = fantastic_ai_core::provider::stream_idle_of(&Map::new());
+    let default = fantastic_ai::provider::stream_idle_of(&Map::new());
     assert_eq!(default, Duration::from_secs(60));
-    let set = fantastic_ai_core::provider::stream_idle_of(&meta(json!(2.5)));
+    let set = fantastic_ai::provider::stream_idle_of(&meta(json!(2.5)));
     assert_eq!(set, Duration::from_millis(2500));
     for bad in [json!(0), json!(-1), json!("soon"), json!(true)] {
         let m = meta(bad.clone());
@@ -590,7 +590,7 @@ async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .unwrap_or("")
         .to_string();
     let to = if verb != "boot"
-        && fantastic_ai_core::declared::chat::VERBS.iter().any(|v| v.name == verb)
+        && fantastic_ai::declared::chat::VERBS.iter().any(|v| v.name == verb)
     {
         pair_chat(kernel, &AgentId::from(target)).await
     } else {
@@ -848,7 +848,7 @@ async fn a_stream_that_never_stops_is_cut_by_the_bound_long_before_the_send_time
     assert!(e.contains("cut at max_tokens=1000000"), "{e}");
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
     assert!(
-        started.elapsed().as_secs_f64() < fantastic_ai_core::constants::SEND_TIMEOUT_SECS / 10.0,
+        started.elapsed().as_secs_f64() < fantastic_ai::constants::SEND_TIMEOUT_SECS / 10.0,
         "took {:?}",
         started.elapsed()
     );
@@ -1549,8 +1549,8 @@ async fn a_one_hour_cache_write_is_counted_apart_from_the_five_minute_one() {
 }
 
 /// Adds counts to `model`'s share of the agent's since-boot usage, and to the total.
-fn spend(id: &AgentId, model: &str, f: impl Fn(&mut Usage)) {
-    usage_of(id).lock().unwrap().bump(model, None, f);
+fn spend(kernel: &Kernel, id: &AgentId, model: &str, f: impl Fn(&mut Usage)) {
+    usage_of(kernel, id).lock().unwrap().bump(model, None, f);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1564,7 +1564,7 @@ async fn a_record_without_cache_prices_uses_the_model_defaults() {
         "f314a",
     )
     .await;
-    spend(&AgentId::from("f314a"), "claude-sonnet-5-5", |u| {
+    spend(&kernel, &AgentId::from("f314a"), "claude-sonnet-5-5", |u| {
         u.cache_read = 1_000_000
     });
     let got = call(&kernel, "f314a", json!({"type": "usage"})).await;
@@ -1577,7 +1577,7 @@ async fn a_record_without_cache_prices_uses_the_model_defaults() {
     let mut explicit = base;
     explicit["prices"]["claude-sonnet-5-5"]["cache_read"] = json!(0.30);
     let kernel = mk_with_id(&tmp2, "http://unused.test/v1/messages", explicit, "f314b").await;
-    spend(&AgentId::from("f314b"), "claude-sonnet-5-5", |u| {
+    spend(&kernel, &AgentId::from("f314b"), "claude-sonnet-5-5", |u| {
         u.cache_read = 1_000_000
     });
     let got = call(&kernel, "f314b", json!({"type": "usage"})).await;
@@ -1596,7 +1596,7 @@ async fn the_usage_verb_returns_the_counts_and_reset_zeroes_them() {
         json!({"prices": {MODEL: {"input": 3.0, "output": 15.0}}}),
     )
     .await;
-    spend(&AgentId::from("a1"), MODEL, |u| {
+    spend(&kernel, &AgentId::from("a1"), MODEL, |u| {
         (u.requests, u.input, u.cache_write, u.cache_read) = (1, 100, 400, 1000);
     });
     let got = call(&kernel, "a1", json!({"type": "usage"})).await;
@@ -1637,7 +1637,7 @@ async fn deleting_an_agent_drops_its_counts() {
     let endpoint = "http://unused.test/v1/messages";
     let kernel = mk_with_id(&tmp, endpoint, json!({}), "gone1").await;
     {
-        let counts = usage_of(&AgentId::from("gone1"));
+        let counts = usage_of(&kernel, &AgentId::from("gone1"));
         let mut u = counts.lock().unwrap();
         (u.requests, u.input, u.cache_write, u.cache_read) = (1, 100, 400, 1000);
     }
@@ -1648,7 +1648,7 @@ async fn deleting_an_agent_drops_its_counts() {
     )
     .await;
     assert_eq!(r["deleted"], json!(true), "{r}");
-    assert!(!usage_table().lock().unwrap().contains_key("gone1"));
+    assert!(!shared(&kernel).usage.lock().unwrap().contains_key("gone1"));
     let kernel = mk_with_id(&tmp, endpoint, json!({}), "gone1").await;
     let zero = call(&kernel, "gone1", json!({"type": "usage"})).await;
     assert_eq!(zero["requests"], json!(0), "{zero}");
@@ -1794,7 +1794,7 @@ async fn a_stalled_api_stream_ends_the_pass_with_an_error_row() {
     .await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert!(
-        fantastic_ai_core::state::settle(&kernel, Duration::from_secs(20)).await,
+        fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
         "the agents never went quiet"
     );
     server.abort();
@@ -2038,10 +2038,9 @@ async fn create_disk_agent(kernel: &Arc<Kernel>, id: &str, endpoint: &str, extra
     kernel.flush_records().await;
 }
 
-/// A restart, in-process: the counts this process held for `id` are gone, and a
-/// fresh boot of the same dir reads what the disk kept.
-async fn restart(tmp: &TempDir, id: &str) -> Arc<Kernel> {
-    forget_counts(id);
+/// A restart, in-process: a fresh kernel boots the same dir, holding none of the counts
+/// the old one did, and reads what the disk kept.
+async fn restart(tmp: &TempDir) -> Arc<Kernel> {
     boot_disk(tmp).await
 }
 
@@ -2061,7 +2060,7 @@ async fn pass(kernel: &Arc<Kernel>, id: &str) {
         pass.insert("max_tokens".into(), json!(8000));
         let endpoint = pass.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        fantastic_ai_core::credentials::key_reader(&AgentId::from(id), kernel, NAME, false)
+        fantastic_ai::credentials::key_reader(&AgentId::from(id), kernel, NAME, false)
             .key(&endpoint, tx, |tx, key| async move {
                 let _ = tx.send(key);
             })
@@ -2096,7 +2095,7 @@ async fn usage_survives_a_restart() {
         agent_dir.join("usage.json").is_file(),
         "no sidecar in {agent_dir:?}"
     );
-    let kernel = restart(&tmp, "u_restart").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "u_restart", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["output_tokens"], json!(35), "{got}");
@@ -2114,14 +2113,14 @@ async fn usage_survives_a_restart_through_the_params_store() {
         "this agent has no usage file"
     );
     // a restart: the counts this process held are gone, the store kept its row
-    forget_counts("u_store");
+    forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["output_tokens"], json!(35), "{got}");
     assert_eq!(got["cache_read_tokens"], json!(1000), "{got}");
     // a new pass adds to what the store held
     pass(&kernel, "u_store").await;
-    forget_counts("u_store");
+    forget_counts(&kernel, "u_store");
     let got = call(&kernel, "u_store", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(2), "{got}");
 }
@@ -2133,7 +2132,7 @@ async fn usage_since_boot_starts_at_zero() {
     let kernel = boot_disk(&tmp).await;
     create_disk_agent(&kernel, "u_since", &ep, json!({})).await;
     pass(&kernel, "u_since").await;
-    let kernel = restart(&tmp, "u_since").await;
+    let kernel = restart(&tmp).await;
     let r = call(&kernel, "u_since", json!({"type": "reflect"})).await;
     assert_eq!(r["usage"]["requests"], json!(1), "{r}");
     assert_eq!(r["usage_since_boot"]["requests"], json!(0), "{r}");
@@ -2153,7 +2152,7 @@ async fn cost_usd_accumulates_across_a_restart() {
     let one = call(&kernel, "u_cost", json!({"type": "usage"})).await["cost_usd"]
         .as_f64()
         .expect("cost_usd");
-    let kernel = restart(&tmp, "u_cost").await;
+    let kernel = restart(&tmp).await;
     pass(&kernel, "u_cost").await;
     let two = call(&kernel, "u_cost", json!({"type": "usage"})).await["cost_usd"]
         .as_f64()
@@ -2171,7 +2170,7 @@ async fn a_corrupt_usage_file_starts_clean() {
     create_disk_agent(&kernel, "u_corrupt", &ep, json!({})).await;
     let file = tmp.path().join(".fantastic/agents/u_corrupt/usage.json");
     std::fs::write(&file, "{ not json \u{0}").unwrap();
-    let kernel = restart(&tmp, "u_corrupt").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "u_corrupt", json!({"type": "usage"})).await;
     assert!(got.get("reason").is_none(), "{got}");
     assert_eq!(got["requests"], json!(0), "{got}");
@@ -2287,7 +2286,7 @@ async fn by_model_survives_a_restart() {
     create_disk_agent(&kernel, "m_restart", &ep, json!({})).await;
     pass(&kernel, "m_restart").await;
     let before = call(&kernel, "m_restart", json!({"type": "usage"})).await;
-    let kernel = restart(&tmp, "m_restart").await;
+    let kernel = restart(&tmp).await;
     let after = call(&kernel, "m_restart", json!({"type": "usage"})).await;
     assert_eq!(after["by_model"], before["by_model"], "{after}");
     assert_eq!(
@@ -2300,7 +2299,7 @@ async fn by_model_survives_a_restart() {
     let mut old: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     old.as_object_mut().unwrap().remove("by_model");
     std::fs::write(&file, old.to_string()).unwrap();
-    let kernel = restart(&tmp, "m_restart").await;
+    let kernel = restart(&tmp).await;
     let got = call(&kernel, "m_restart", json!({"type": "usage"})).await;
     assert_eq!(got["requests"], json!(1), "{got}");
     assert_eq!(got["by_model"], json!({}), "{got}");
@@ -2314,7 +2313,7 @@ async fn usage_reset_true_zeroes_the_boot_counts_per_model() {
     create_disk_agent(&kernel, "m_reset", &ep, json!({})).await;
     pass(&kernel, "m_reset").await;
     // a restart: that pass becomes the base; the next one is this boot's own
-    let kernel = restart(&tmp, "m_reset").await;
+    let kernel = restart(&tmp).await;
     pass(&kernel, "m_reset").await;
     let got = call(&kernel, "m_reset", json!({"type": "usage", "reset": true})).await;
     assert_eq!(
@@ -2573,7 +2572,7 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
         json!(1),
         "{written}"
     );
-    let kernel = restart(&tmp, "g_prov").await;
+    let kernel = restart(&tmp).await;
     let back = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(back["by_agent"], got["by_agent"], "{back}");
     assert_eq!(back["usage_since_boot"]["by_agent"], json!({}), "{back}");
@@ -2581,7 +2580,7 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
     let mut old = written.clone();
     old.as_object_mut().unwrap().remove("by_agent");
     std::fs::write(&file, old.to_string()).unwrap();
-    let kernel = restart(&tmp, "g_prov").await;
+    let kernel = restart(&tmp).await;
     let old_got = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(old_got["by_agent"], json!({}), "{old_got}");
     assert_eq!(old_got["requests"], json!(3), "{old_got}");
@@ -2837,8 +2836,9 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     );
 }
 
-fn stashed(agent: &str, rid: &str) -> bool {
-    stash()
+fn stashed(kernel: &Kernel, agent: &str, rid: &str) -> bool {
+    shared(kernel)
+        .stash
         .lock()
         .unwrap()
         .contains_key(&(agent.to_string(), rid.to_string()))
@@ -2852,7 +2852,7 @@ async fn send_image(kernel: &Arc<Kernel>, agent: &str, rid: &str) {
     .with_binary_key("data", vec![1, 2, 3]);
     let r = fantastic_kernel::test_support::send_settled(kernel, vec![item]).await.remove(0).result;
     assert_eq!(r["bytes"], json!(3), "{r}");
-    assert!(stashed(agent, rid));
+    assert!(stashed(kernel, agent, rid));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2869,7 +2869,7 @@ async fn a_complete_refused_before_the_build_releases_its_images() {
     )
     .await;
     assert!(r.get("error").is_some(), "{r}");
-    assert!(!stashed("img3", "c~3"));
+    assert!(!stashed(&kernel, "img3", "c~3"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2904,24 +2904,26 @@ async fn a_complete_that_errors_releases_its_images() {
     )
     .await;
     assert!(r.get("error").is_some(), "{r}");
-    assert!(!stashed("img4", "c~4"));
+    assert!(!stashed(&kernel, "img4", "c~4"));
 }
 
 #[test]
 fn an_entry_whose_complete_never_comes_is_dropped_after_the_request_timeout() {
     let old = Instant::now()
         .checked_sub(Duration::from_secs_f64(
-            fantastic_ai_core::constants::SEND_TIMEOUT_SECS + 1.0,
+            fantastic_ai::constants::SEND_TIMEOUT_SECS + 1.0,
         ))
         .expect("an instant that far back");
-    stash()
+    let kernel = Kernel::new();
+    shared(&kernel)
+        .stash
         .lock()
         .unwrap()
         .insert(("img5".into(), "c~old".into()), (old, Images::default()));
-    stash_image("img5", "c~new", &json!(1), "image/png", vec![1].into());
-    assert!(!stashed("img5", "c~old"));
-    assert!(stashed("img5", "c~new"));
-    take_images("img5", "c~new");
+    stash_image(&kernel, "img5", "c~new", &json!(1), "image/png", vec![1].into());
+    assert!(!stashed(&kernel, "img5", "c~old"));
+    assert!(stashed(&kernel, "img5", "c~new"));
+    take_images(&kernel, "img5", "c~new");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2969,7 +2971,7 @@ async fn the_paired_chat_may_ask_its_providers_capabilities() {
 /// model no retry mends, a 5xx (529 included) is the link, a 400 is this request's own.
 #[tokio::test]
 async fn http_errors_are_classed_by_the_shared_classifier() {
-    use fantastic_ai_core::provider::ErrorClass;
+    use fantastic_ai::provider::ErrorClass;
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
@@ -2997,14 +2999,14 @@ async fn a_refused_key_on_the_read_is_permanent() {
             .unwrap_err();
         assert_eq!(e.status, Some(code));
         assert_eq!(
-            fantastic_ai_core::provider::read_reason(e.status),
+            fantastic_ai::provider::read_reason(e.status),
             fantastic_kernel::refusal::UNAUTHORIZED
         );
     }
     let (_srv, ep) = models(503, json!({})).await;
     let e = server::read(&rec(json!({"endpoint": ep})), &NoKey).await.unwrap_err();
     assert_eq!(
-        fantastic_ai_core::provider::read_reason(e.status),
+        fantastic_ai::provider::read_reason(e.status),
         fantastic_kernel::refusal::TRANSPORT_ERROR
     );
 }

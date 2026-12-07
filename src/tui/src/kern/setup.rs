@@ -133,10 +133,10 @@ pub fn check_backend(host: &Host, handler: &str) -> Result<(), Value> {
 /// on its own record). `provider_id` is the write's, never the page's.
 fn set_up_schema(backend: &Value) -> Value {
     let mut s = backend.clone();
-    let chat = fantastic_ai_core::chat_bundle::RECORD.schema();
+    let chat = fantastic_ai::chat::RECORD.schema();
     if let (Some(props), Some(more)) = (s.get_mut("properties").and_then(Value::as_object_mut), chat["properties"].as_object()) {
         for (k, v) in more {
-            if k != fantastic_ai_core::remote_provider::PROVIDER_FIELD && !props.contains_key(k) {
+            if k != fantastic_ai::remote_provider::PROVIDER_FIELD && !props.contains_key(k) {
                 props.insert(k.clone(), v.clone());
             }
         }

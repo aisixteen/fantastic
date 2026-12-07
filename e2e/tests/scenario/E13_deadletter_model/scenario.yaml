@@ -28,11 +28,9 @@ roster:
       write: "args: path, bytes — stores the document"
   - role: flaky_plant
     id: plant
-  - role: render_sink
-    id: cli
 
 grants:
-  ai_can: [cli, yaml_store, plant]
+  ai_can: [yaml_store, plant]
 
 # `>= 3` pump runs proves the KERNEL re-ran it: one call, three handler
 # invocations. A model re-sending by hand would show the same total with a

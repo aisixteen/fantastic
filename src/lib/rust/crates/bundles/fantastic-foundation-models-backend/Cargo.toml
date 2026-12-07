@@ -11,7 +11,7 @@ links = "FantasticFMBridge"
 build = "build.rs"
 
 [dependencies]
-fantastic-ai-core = { path = "../fantastic-ai-core" }
+fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 async-trait = { workspace = true }
@@ -23,6 +23,7 @@ futures-util = { workspace = true }
 
 [dev-dependencies]
 fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
+fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }
 fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 # Every AI agent keeps its conversation in a memory store; the tests wire one.

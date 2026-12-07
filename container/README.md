@@ -139,6 +139,7 @@ To compose it explicitly (the documented procedure the image used to do for you)
 fantastic <root> create_agent handler_module=web.tools id=web port=8088 host=0.0.0.0 allowed_origins=http://localhost:8088
 fantastic web   create_agent handler_module=web_ws.tools id=web_ws
 fantastic web   create_agent handler_module=web_rest.tools id=rest
+fantastic <root> update_agent id=<root> daemon=true   # the root says: stay up and serve
 ```
 
 **Host guard (audit W-2, owner-accepted):** the web host answers only the `Host` it

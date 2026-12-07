@@ -4,7 +4,7 @@
 
 use super::server::{self, kv_slots, metrics_url, served_model};
 use super::*;
-use fantastic_ai_core::credentials::CredentialError;
+use fantastic_ai::credentials::CredentialError;
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
@@ -121,7 +121,7 @@ fn rec(endpoint: &str, extra: Value) -> Map<String, Value> {
 fn default_max_tokens_of(window: i64, knobs: Value) -> i64 {
     let mut pass = rec("http://vllm.test/v1", json!({"model": MODEL, "context_window": window, "kv_slots": 1}));
     pass.extend(obj(knobs));
-    crate::configure(&AgentId::from("v1"), &pass, Arc::new(NoKey)).expect("configured").max_tokens
+    crate::configure(&Arc::new(Kernel::new()), &AgentId::from("v1"), &pass, Arc::new(NoKey)).expect("configured").max_tokens
 }
 
 #[test]
@@ -545,7 +545,7 @@ async fn a_refused_key_on_the_server_read_is_permanent() {
     let e = server::read(&rec, &NoKey).await.unwrap_err();
     assert_eq!(e.status, Some(401));
     assert_eq!(
-        fantastic_ai_core::provider::read_reason(e.status),
+        fantastic_ai::provider::read_reason(e.status),
         fantastic_kernel::refusal::UNAUTHORIZED
     );
     // no HTTP status at all (unreachable) stays the field's bad_arg
@@ -554,7 +554,7 @@ async fn a_refused_key_on_the_server_read_is_permanent() {
     let e = server::read(&gone, &NoKey).await.unwrap_err();
     assert_eq!(e.status, None);
     assert_eq!(
-        fantastic_ai_core::provider::read_reason(e.status),
+        fantastic_ai::provider::read_reason(e.status),
         fantastic_kernel::refusal::BAD_ARG
     );
 }

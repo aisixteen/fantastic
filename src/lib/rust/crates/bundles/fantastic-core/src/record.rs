@@ -13,6 +13,9 @@ pub struct Record {
     pub root: Option<String>,
     /// `false` runs no auto-flush loop: the loader serves only the verbs.
     pub watch: Option<bool>,
+    /// On the root: `true` keeps a bare `fantastic-cli` run alive as a daemon serving its
+    /// agents until stopped; absent or `false`, it boots nothing and exits.
+    pub daemon: Option<bool>,
 }
 
 fantastic_kernel::record!(Record, open);

@@ -55,7 +55,7 @@ impl Env {
             std::fs::create_dir_all(work.join(".fantastic"))?;
             std::fs::write(
                 work.join(".fantastic/agent.yaml"),
-                serde_yaml::to_string(&json!({"id": self.spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": secs}))?,
+                serde_yaml::to_string(&json!({"id": self.spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": secs, "daemon": true}))?,
             )?;
         }
         match HostKernel::boot_with(&self.spec, &work, faces.clone()).await {
