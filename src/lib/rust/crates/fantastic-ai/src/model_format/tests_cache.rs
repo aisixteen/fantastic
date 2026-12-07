@@ -1298,7 +1298,7 @@ async fn dropped_chat_frees_cache() {
     let r = Count::new("t");
     let m = conv(&refs(&rows_n(1, 3, 0)), "go");
     let tmp = tempfile::TempDir::new().unwrap();
-    let (kernel, _) = crate::tests::mk_kernel(&tmp, "k45").await;
+    let (kernel, agent) = crate::tests::mk_kernel(&tmp, "k45_del").await;
     let other = fantastic_kernel::AgentId::from("k45_other");
     run(
         &crate::state::state_for(&kernel, &other).render_cache,
@@ -1322,8 +1322,6 @@ async fn dropped_chat_frees_cache() {
     assert!(weak.upgrade().is_none(), "the cache went with the state");
 
     // deleted
-    let tmp = tempfile::TempDir::new().unwrap();
-    let (kernel, agent) = crate::tests::mk_kernel(&tmp, "k45_del").await;
     let weak = {
         let state = crate::state::state_for(&kernel, &agent);
         run(&state.render_cache, &r, &m, &Opts::default());

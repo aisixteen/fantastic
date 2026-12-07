@@ -97,7 +97,7 @@ async fn open_view_finds_only_the_bridges_own_children() {
     let r = call(
         &k,
         "kernel_state",
-        json!({"type": "create_agent", "parent_id": "kernel", "id": "elsewhere",
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": "elsewhere",
                "view": "file", "bridge": "fb", "path": "notes.md"}),
     )
     .await;

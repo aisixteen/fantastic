@@ -258,7 +258,7 @@ const USAGE: &str = concat!(
     "usage: fantastic <id> <verb> [k=v ...]\n",
     "       fantastic reflect [<id>]\n",
     "       fantastic                              (interactive REPL when stdin is a tty;\n",
-    "                                               daemon when the root says daemon: true)",
+    "                                               daemon if the root says daemon: true)",
 );
 
 /// python `_load_dotenv` (`P/kernel/_env.py:9-45`): `KEY=value` lines from `.env`

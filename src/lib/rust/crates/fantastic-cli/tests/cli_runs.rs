@@ -339,7 +339,7 @@ fn single_positional_prints_usage_and_exits_2() {
         "usage: fantastic <id> <verb> [k=v ...]\n\
          \u{20}      fantastic reflect [<id>]\n\
          \u{20}      fantastic                              (interactive REPL when stdin is a tty;\n\
-         \u{20}                                              daemon when the root says daemon: true)\n",
+         \u{20}                                              daemon if the root says daemon: true)\n",
     );
     assert!(
         !tmp.path().join(".fantastic").exists(),
