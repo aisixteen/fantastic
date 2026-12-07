@@ -24,6 +24,9 @@ use crate::kern::host::Host;
 pub const FILE: &str = "prompt.md";
 /// The file view every AI reads it through.
 pub const BRIDGE: &str = "prompt_file";
+/// The persistence bridge the view is a view of (the blueprint's `store`): the seed is written
+/// through it, as the operator; the view itself holds no `write` line.
+const STORE: &str = "store";
 /// What a fresh project's file holds: ai_core's default block, as placeholders,
 /// then the CLI's building rules (owner 2026-10-16: agents through `create_agent`,
 /// a new bundle only when the user asks, `fit` an html cell after placing it).
@@ -34,7 +37,7 @@ fn err_of(r: &Value) -> Option<String> {
 }
 
 /// Seed the file when it is missing: the view is READ (a call), and a read that fails writes
-/// [`DEFAULT`] through the same view (a second call). Both are the operator's, and each is
+/// [`DEFAULT`] through the `store` bridge (a second call). Both are the operator's, and each is
 /// answered in its own continuation: nothing waits, and a trouble is logged when its call
 /// settles. The view not being in the tree is the one answer at once.
 pub async fn ensure(h: &Host) -> Result<(), String> {
@@ -46,7 +49,7 @@ pub async fn ensure(h: &Host) -> Result<(), String> {
         if err_of(&out.result).is_none() {
             return;
         }
-        host.operator_then(BRIDGE, json!({"type": "write", "bytes": DEFAULT}), |out| async move {
+        host.operator_then(STORE, json!({"type": "write", "path": FILE, "bytes": DEFAULT}), |out| async move {
             if let Some(e) = err_of(&out.result) {
                 tracing::warn!("{FILE}: {e}");
             }

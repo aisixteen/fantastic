@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive"] }
 schemars = { version = "0.8", features = ["preserve_order"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 futures-util = "0.3"
+# the line-summary event name only (lane C moves shared ai-core names out of the bundle crate)
+fantastic-ai-core = { path = "../../../lib/rust/crates/bundles/fantastic-ai-core" }
 tokio = { version = "1.40", features = ["sync", "time", "rt"] }
 
 [dev-dependencies]

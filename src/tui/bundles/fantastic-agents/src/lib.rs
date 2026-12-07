@@ -276,7 +276,7 @@ mod tests {
             let r = ask(json!({"type": v, "zzz_unknown": 1})).await.unwrap();
             assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
         }
-        let r = reflect(&host).await;
+        let r = reflect(&kernel).await;
         assert_eq!(r["sentence"], MAN, "{r}");
     }
 
@@ -316,7 +316,7 @@ mod tests {
             std::path::PathBuf::new(),
             false,
         ));
-        let r = reflect(&host).await;
+        let r = reflect(&kernel).await;
         assert!(r.get("view").is_none(), "the agent list is drawn by its renderer: {r}");
         assert_eq!(r["phases"], json!({}), "no chat has moved");
         assert_eq!(r["line_summaries"], json!({}), "no chat has written a line");
@@ -371,18 +371,18 @@ mod tests {
 
     #[tokio::test]
     async fn web_call_unknown_type_is_refused() {
-        let (_kernel, host) = web_world();
-        let r = web(&host, json!({"type": "launch"})).await;
+        let kernel = web_world();
+        let r = web(&kernel, json!({"type": "launch"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
         for ty in WEB_TYPES {
             assert!(r["hint"].as_str().unwrap_or_default().contains(ty), "the hint lists {ty}: {r}");
         }
         // a field a type does not take, a listing with no path
-        let r = web(&host, json!({"type": "tree", "detail": "ids"})).await;
+        let r = web(&kernel, json!({"type": "tree", "detail": "ids"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
-        let r = web(&host, json!({"type": "reflect"})).await;
+        let r = web(&kernel, json!({"type": "reflect"})).await;
         assert_eq!(r["reason"], "unhandled", "its reflect is the plain one: {r}");
-        let r = web(&host, json!({"type": "list"})).await;
+        let r = web(&kernel, json!({"type": "list"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
     }
 
@@ -402,9 +402,9 @@ mod tests {
     #[tokio::test]
     async fn web_call_tree_and_chats_answer_like_the_kernels_reflect() {
         let kernel = web_world();
-        let tree = web(&host, json!({"type": "tree"})).await;
+        let tree = web(&kernel, json!({"type": "tree"})).await;
         assert_eq!(tree, as_agents(&kernel, "kernel", json!({"type": "reflect", "detail": "full"})).await);
-        let chats = web(&host, json!({"type": "chats"})).await;
+        let chats = web(&kernel, json!({"type": "chats"})).await;
         assert_eq!(
             chats,
             as_agents(&kernel, "kernel", json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})).await
@@ -415,7 +415,7 @@ mod tests {
     async fn web_call_inquiries_answers_like_users_inquiries() {
         let kernel = web_world();
         assert_eq!(
-            web(&host, json!({"type": "inquiries"})).await,
+            web(&kernel, json!({"type": "inquiries"})).await,
             as_agents(&kernel, "user", json!({"type": "inquiries"})).await
         );
     }
@@ -425,7 +425,7 @@ mod tests {
         let kernel = web_world();
         for ty in ["list", "watch_path", "unwatch_path"] {
             assert_eq!(
-                web(&host, json!({"type": ty, "path": "."})).await,
+                web(&kernel, json!({"type": ty, "path": "."})).await,
                 as_agents(&kernel, "files", json!({"type": ty, "path": "."})).await,
                 "{ty}"
             );
@@ -492,7 +492,7 @@ mod tests {
         // a chat's call moved: its phase, kept for the view's first read
         emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "thinking"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "thinking"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "thinking"}));
 
         // a chat wrote a line: passed on with the tree state, kept for the view's first read
         emit("c1", json!({"type": "line_summary_changed", "source": "c1", "text": "reading the spec", "ts": 12.5})).await;
@@ -501,7 +501,7 @@ mod tests {
             json!({"type": "line_summary_changed", "agent": "c1", "text": "reading the spec", "ts": 12.5})
         );
         assert_eq!(
-            reflect(&host).await["line_summaries"],
+            reflect(&kernel).await["line_summaries"],
             json!({"c1": {"text": "reading the spec", "ts": 12.5}})
         );
 
@@ -524,14 +524,14 @@ mod tests {
         // the call ended: its end is the chat's last phase, kept until the next call
         emit("c1", json!({"type": "status", "source": "c1", "phase": "failed"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "failed"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "failed"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "failed"}));
         emit("c1", json!({"type": "status", "source": "c1", "phase": "paused"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "paused"}));
-        assert_eq!(reflect(&host).await["phases"], json!({"c1": "paused"}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "paused"}));
         // resumed with nothing held: the chat is at rest
         emit("c1", json!({"type": "status", "source": "c1", "phase": "idle"})).await;
         assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "idle"}));
-        assert_eq!(reflect(&host).await["phases"], json!({}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({}));
         assert!(quiet(&mut rx), "nothing else was published");
 
         // deleted: it follows no more

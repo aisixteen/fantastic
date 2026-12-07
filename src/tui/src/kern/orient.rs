@@ -87,7 +87,7 @@ pub fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), String> {
     let (h, state, work) = (h.clone(), state.to_path_buf(), work.to_path_buf());
     tokio::spawn(async move {
         let host = h.clone();
-        h.operator_then("kernel", json!({"type": "reflect", "tree": "all"}), move |out| async move {
+        h.operator_then("kernel", json!({"type": "reflect", "tree": "all", "detail": "full"}), move |out| async move {
             let tree = out.result["tree"].clone();
             let bridge = crate::kern::mcp_config::BRIDGE;
             let host2 = host.clone();
