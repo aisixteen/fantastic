@@ -298,24 +298,10 @@ agents:
         credential_store_id: page_credentials
         can:
           # the main canvas: its cells, made as the canvas once the asker's own lines
-          # allowed them (the page's, the coding CLI's), and placed by it; each bundle a
-          # cell is, every field free (what it hands out is still only its own lines)
-          canvas_root:
-            create:
-              who: ["*"]
-              what:
-                exec_bridge.tools: {"*": "*"}
-                file_bridge.tools: {"*": "*"}
-                ai_chat.tools: {"*": "*"}
-                anthropic_backend.tools: {"*": "*"}
-                vllm_backend.tools: {"*": "*"}
-                ollama_backend.tools: {"*": "*"}
-                openai_backend.tools: {"*": "*"}
-                responses_backend.tools: {"*": "*"}
-                foundation_models_backend.tools: {"*": "*"}
-                py_agent.tools: {"*": "*"}
-                mcp_client.tools: {"*": "*"}
-                canvas.tools: {"*": "*"}
+          # allowed them (the page's, the coding CLI's), and placed by it; it holds the
+          # whole tree below it, so it hands a new chat its line on the provider it makes
+          # (what it hands out is still only its own lines)
+          canvas_root: {create: {who: ["*"], what: "*"}}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state
           memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
