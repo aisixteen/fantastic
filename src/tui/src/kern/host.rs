@@ -344,7 +344,8 @@ pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
 /// Boot every agent the kernel's start did not (`done`), in [`boot_order`]. A recorded
 /// `web` host boots too, in every mode: it is the one HTTP/WS listener, and every agent with
 /// a route reuses it. `web_port`/`web_bind` (`--port`/`--host`) are set on it before
-/// it listens; a `web` with neither the flag nor a recorded port gets a free one. A tree with no `web` record binds no port. A failure is a note, and the boot
+/// it listens; a `web` with neither the flag nor a recorded port is asked for port `0`: it binds
+/// the port the OS gives, and the port it reports is recorded. A tree with no `web` record binds no port. A failure is a note, and the boot
 /// goes on.
 async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u16>, web_bind: Option<&str>) -> Vec<String> {
     let mut notes = Vec::new();
@@ -355,19 +356,18 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
             continue;
         }
         let declares_boot = kernel.advertises(&id, "boot").await;
+        let mut asks_the_os = false;
         if web.as_deref() == Some(id.as_str()) {
-            // No `--port` and none recorded (a `web` seeded without one): a free port is
-            // picked once and recorded, as the first `canvas` does; later runs reuse it.
+            // No `--port` and none recorded (a `web` seeded without one): the web binds port 0
+            // itself and its reported port is recorded once it listens, as the first `canvas`
+            // does; later runs reuse it.
             let recorded = kernel.resolve_target(id.as_str())
                 .is_some_and(|a| a.record().meta.get("port").and_then(Value::as_u64).is_some_and(|p| p > 0));
             let picked = match (web_port, recorded) {
-                (None, false) => match crate::kern::web::free_port() {
-                    Ok(p) => Some(p),
-                    Err(e) => {
-                        notes.push(format!("{id}: {e}"));
-                        None
-                    }
-                },
+                (None, false) => {
+                    asks_the_os = true;
+                    Some(0)
+                }
                 _ => web_port,
             };
             if let Some(p) = picked {
@@ -392,9 +392,20 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
         let reply = out.result;
         if let Some(err) = reply.get("error").and_then(Value::as_str) {
             notes.push(format!("{id}: boot failed: {err}"));
+        } else if asks_the_os {
+            record_bound_port(kernel, &id, &mut notes).await;
         }
     }
     notes
+}
+
+/// The port `web` bound when it was asked for `0`, from its own `reflect`, recorded as its `port`.
+async fn record_bound_port(kernel: &Arc<Kernel>, id: &AgentId, notes: &mut Vec<String>) {
+    let reflected = kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "reflect"}))).await.result;
+    match reflected.get("port").and_then(Value::as_u64).filter(|p| *p > 0) {
+        Some(p) => set_web_field(kernel, id, "port", "the port it bound", json!(p), notes).await,
+        None => notes.push(format!("{id}: it reported no bound port: {reflected}")),
+    }
 }
 
 impl Host {
@@ -1063,6 +1074,17 @@ mod tests {
         false
     }
 
+    /// A port nothing answers on: the stop is asynchronous, so the close is waited for.
+    async fn closes(port: u16) -> bool {
+        for _ in 0..100 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+
     /// The web host table is process-wide and keyed by agent id, so each test names its own.
     async fn make_web(k: &Arc<Kernel>, id: &str, root: &str, port: u16) {
         let made = send(
@@ -1087,11 +1109,26 @@ mod tests {
         let root = k.root().expect("root").id.0.clone();
         let p = free_port();
         make_web(&k, "web560a", &root, p).await;
-        assert!(!accepts(p).await, "nothing listens before the boot");
+        assert!(closes(p).await, "nothing listens before the boot");
         let notes = boot_the_rest(&k, &[root], None, None).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert!(accepts(p).await, "the recorded web must listen");
         send(&k, "web560a", json!({"type": "stop"})).await;
+    }
+
+    /// A `web` with no recorded port and no `--port` binds port 0 itself; the port it reports is
+    /// the one recorded, and it listens there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_web_with_no_port_binds_one_itself_and_its_reported_port_is_recorded() {
+        let k = host_kernel("g935c");
+        let root = k.root().expect("root").id.0.clone();
+        make_web(&k, "web935c", &root, 0).await;
+        let notes = boot_the_rest(&k, &[root], None, None).await;
+        assert!(notes.is_empty(), "{notes:?}");
+        let got = k.resolve_target("web935c").expect("web").record().meta["port"].as_u64().expect("a port");
+        assert!(got > 0, "the record holds the port web bound, not 0");
+        assert!(accepts(got as u16).await, "the web listens on the port it reported");
+        send(&k, "web935c", json!({"type": "stop"})).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1100,7 +1137,7 @@ mod tests {
         let root = k.root().expect("root").id.0.clone();
         let (a, b) = (free_port(), free_port());
         make_web(&k, "web560b", &root, a).await;
-        assert!(!accepts(a).await, "stopped before the boot");
+        assert!(closes(a).await, "stopped before the boot");
         let notes = boot_the_rest(&k, &[root], Some(b), None).await;
         assert!(notes.is_empty(), "{notes:?}");
         let got = k.resolve_target("web560b")

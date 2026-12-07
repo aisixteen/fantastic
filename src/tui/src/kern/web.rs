@@ -168,15 +168,6 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     .await;
 }
 
-/// A port free on this machine now (the OS picks it), for the first run that names none.
-pub fn free_port() -> Result<u16, String> {
-    let l = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| format!("no free port to pick: {e}"))?;
-    l.local_addr()
-        .map(|a| a.port())
-        .map_err(|e| format!("no free port to pick: {e}"))
-}
-
 /// The page of canvas `canvas` at `authority`: one canvas per tab, by `?canvas`.
 #[must_use]
 pub fn page_url(authority: &str, canvas: &str) -> String {
