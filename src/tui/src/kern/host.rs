@@ -400,12 +400,21 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
 }
 
 /// The port `web` bound when it was asked for `0`, from its own `reflect`, recorded as its `port`.
+/// The boot's answer comes before the listener binds (its children mount as calls first), so
+/// `reflect` is asked again, a short while apart, until it names the port: the shell's boot returns
+/// only once the record holds the port web really listens on.
 async fn record_bound_port(kernel: &Arc<Kernel>, id: &AgentId, notes: &mut Vec<String>) {
-    let reflected = kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "reflect"}))).await.result;
-    match reflected.get("port").and_then(Value::as_u64).filter(|p| *p > 0) {
-        Some(p) => set_web_field(kernel, id, "port", "the port it bound", json!(p), notes).await,
-        None => notes.push(format!("{id}: it reported no bound port: {reflected}")),
+    let mut reflected = Value::Null;
+    for _ in 0..250 {
+        reflected = kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "reflect"}))).await.result;
+        if let Some(p) = reflected.get("port").and_then(Value::as_u64).filter(|p| *p > 0) {
+            // asked for `0`, a port `reflect` names is the one the listener bound
+            set_web_field(kernel, id, "port", "the port it bound", json!(p), notes).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    notes.push(format!("{id}: it reported no bound port: {reflected}"));
 }
 
 impl Host {
