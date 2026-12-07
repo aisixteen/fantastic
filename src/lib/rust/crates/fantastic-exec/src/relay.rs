@@ -232,6 +232,7 @@ async fn read_frame(rd: &mut CtrlReadHalf) -> Option<Vec<u8>> {
 /// Both endings leave by the SAME door: the release block after the loop. That is
 /// the whole point of the signal — the previous teardown aborted this task, which
 /// skipped that block and leaked every proxy the job held.
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     rd: CtrlReadHalf,
     wr: CtrlWriteHalf,

@@ -85,7 +85,7 @@ async fn start_call(kernel: &Arc<Kernel>, id: &str, p: Value) -> Value {
 
 /// SIGKILL every job an agent owns, so a shell a test started never outlives it.
 fn teardown(kernel: &Kernel, id: &str) {
-    let table = jobs::jobs(&kernel);
+    let table = jobs::jobs(kernel);
     let mut g = table.lock();
     for j in g.values_mut().filter(|j| j.owner.as_str() == id) {
         jobs::teardown(j);

@@ -350,8 +350,8 @@ fn py_g(x: f64) -> String {
 
 // ─── the thinking budget a pass SENT, per agent ─────────────────────────────
 
-/// What the last pass of each agent actually sent as `thinking_token_budget` is kept
-/// in [`Shared`], keyed by agent id.
+// What the last pass of each agent actually sent as `thinking_token_budget` is kept
+// in `Shared`, keyed by agent id.
 
 /// One agent's token counts since its kernel started (RAM — a restart zeroes them),
 /// from the `usage` of each streamed reply, side calls included (#192).
