@@ -310,7 +310,7 @@ impl PyAgentBundle {
                 outbound: out_rx,
             }),
             // a py_agent takes no mail: nothing a program declares is delivered
-            |_, _| false,
+            |_, _, _| false,
         );
         // the ops py_agent adds to the relay: hello, result
         let (k, me, r) = (Arc::clone(kernel), id.clone(), Arc::clone(&run));
@@ -536,7 +536,7 @@ impl Handler for PyAgentBundle {
 
     /// The program's verbs, as the agent's record names them: each with its doc and
     /// its declared argument schema.
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<DynVerb> {
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<DynVerb> {
         let record = agent.record().meta;
         let Some(verbs) = record.get("verbs").and_then(Value::as_object) else {
             return Vec::new();

@@ -2529,9 +2529,6 @@ impl fantastic_kernel::Handler for SayProbe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         say_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        say_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -3367,9 +3364,6 @@ impl fantastic_kernel::Handler for OddSource {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         odd_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        odd_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

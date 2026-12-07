@@ -512,7 +512,7 @@ impl Handler for McpClientBundle {
 
     /// THE SERVER'S CURRENT TOOL LIST: each tool is a verb of this agent, its arguments
     /// the tool's own `inputSchema`, checked by the one engine like any declared verb.
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<DynVerb> {
+    fn dynamic_verbs(&self, agent: &Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<DynVerb> {
         let no_schema = Map::new();
         self.get(agent.id.as_str())
             .tools

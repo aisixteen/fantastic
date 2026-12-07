@@ -187,8 +187,8 @@ impl fantastic_kernel::bundle::Handler for HeldBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::bundle::Handler::verbs(&self.inner)
     }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_kernel::bundle::Handler::dynamic_verbs(&self.inner, a)
+    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        fantastic_kernel::bundle::Handler::dynamic_verbs(&self.inner, a, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::bundle::Handler::record(&self.inner)

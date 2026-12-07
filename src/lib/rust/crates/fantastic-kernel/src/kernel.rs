@@ -585,7 +585,7 @@ impl Kernel {
             return false;
         };
         bundle.verbs().iter().any(|v| v.name == verb)
-            || bundle.dynamic_verbs(&agent).iter().any(|v| v.name == verb)
+            || bundle.dynamic_verbs(&agent, self).iter().any(|v| v.name == verb)
     }
 
     /// Write agent `id`'s fields `patch` with an ordinary `update_agent` send from

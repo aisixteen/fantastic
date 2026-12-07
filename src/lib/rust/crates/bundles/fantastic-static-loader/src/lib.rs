@@ -362,10 +362,6 @@ impl Handler for StaticLoaderBundle {
         declared::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        declared::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &RECORD
     }

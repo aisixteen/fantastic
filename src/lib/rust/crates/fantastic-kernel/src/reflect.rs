@@ -720,7 +720,7 @@ pub async fn apply_reflect_flags(
     if bundle.is_some() || target.parent_id.is_none() {
         let dynamic = bundle
             .as_ref()
-            .map(|b| b.dynamic_verbs(target))
+            .map(|b| b.dynamic_verbs(target, kernel))
             .unwrap_or_default();
         let lists = verb_lists(target, bundle.as_deref());
         // below the whole reply, only the verbs the caller may call; on the root a

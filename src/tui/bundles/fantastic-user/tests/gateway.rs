@@ -32,9 +32,6 @@ impl Handler for Canvas {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         canvas_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        canvas_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -77,9 +74,6 @@ impl Handler for Echo {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         echo_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        echo_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -110,9 +104,6 @@ impl Handler for Relay {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         relay_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        relay_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()

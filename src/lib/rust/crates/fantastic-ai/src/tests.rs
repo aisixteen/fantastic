@@ -385,9 +385,6 @@ impl fantastic_kernel::bundle::Handler for Sleeper {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         sleeper_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        sleeper_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -2373,9 +2370,6 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
         }
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             VERBS
-        }
-        fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            dynamic_verbs(a)
         }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &crate::tests_decl::any::RECORD
@@ -7211,9 +7205,6 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             clash_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-            clash_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -7310,9 +7301,6 @@ async fn a_routing_name_in_the_payload_of_a_routed_call_is_delivered() {
         }
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             clash2_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-            clash2_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
@@ -7877,9 +7865,6 @@ impl Handler for EchoProvider {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         provider_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider_verbs::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD

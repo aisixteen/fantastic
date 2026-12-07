@@ -275,8 +275,8 @@ impl Handler for ExecBridgeBundle {
     }
 
     /// The verbs the agent's running program declared (mail).
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        fantastic_exec::mail::declared(&agent.id)
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        fantastic_exec::mail::declared(kernel, &agent.id)
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -420,7 +420,7 @@ impl Handler for ExecBridgeBundle {
                 jobs::teardown(j);
             }
         }
-        fantastic_exec::mail::forget(agent_id);
+        fantastic_exec::mail::forget(kernel, agent_id);
         Ok(())
     }
     /// Shutdown frees what delete frees — declared, never a fallback.

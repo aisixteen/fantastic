@@ -37,9 +37,6 @@ impl Handler for MockBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         mock_verbs::VERBS
     }
-    fn dynamic_verbs(&self, a: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        mock_verbs::dynamic_verbs(a)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &mock_record::RECORD
     }

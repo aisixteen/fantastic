@@ -504,9 +504,6 @@ impl crate::Handler for Hooked {
     fn verbs(&self) -> &'static [crate::Verb] {
         hooked_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        hooked_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -594,9 +591,6 @@ impl crate::Handler for OnlyDelete {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         onlydelete_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        onlydelete_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -731,9 +725,6 @@ impl crate::Handler for DeclaresNone {
     fn verbs(&self) -> &'static [crate::Verb] {
         crate::test_support::no_verbs()
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -759,9 +750,6 @@ impl crate::Handler for DeclaresShutdown {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         declares_shutdown_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        crate::test_support::no_dynamic(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()

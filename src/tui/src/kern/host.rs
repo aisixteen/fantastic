@@ -878,10 +878,6 @@ mod tests {
             extra_probe_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            extra_probe_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1129,10 +1125,6 @@ mod tests {
             stub_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            stub_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1220,10 +1212,6 @@ mod tests {
             rows_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            rows_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1309,10 +1297,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             rows_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            rows_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1543,10 +1527,6 @@ mod tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             hang_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            hang_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {

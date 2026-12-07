@@ -683,9 +683,9 @@ async fn wait_drains(kernel: &Arc<Kernel>, owner: &AgentId, drains: &[&str], sec
 
 /// Waits until the running program has declared its verbs (mail is refused by name
 /// before that).
-async fn wait_declared(owner: &AgentId, secs: u64) {
+async fn wait_declared(kernel: &Kernel, owner: &AgentId, secs: u64) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
-    while fantastic_exec::mail::declared(owner).is_empty() {
+    while fantastic_exec::mail::declared(kernel, owner).is_empty() {
         assert!(
             tokio::time::Instant::now() < deadline,
             "{owner} never declared its verbs"
@@ -888,7 +888,7 @@ threading.Event().wait()
 "#;
     let _ = started(&kernel, &a.clone(), py_start(&py, code, true)).await;
     // Sent as soon as the program declared `ping`: it is still in its 2.5 s startup sleep.
-    wait_declared(&a, 30).await;
+    wait_declared(&kernel, &a, 30).await;
     let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
         .await
         .remove(0)
@@ -940,10 +940,10 @@ async fn declare_verbs_needs_a_running_job_and_a_free_name() {
         .remove(0)
         .result;
     assert_eq!(r["reason"], "not_found", "{r}");
-    assert!(fantastic_exec::mail::declared(&a).is_empty());
+    assert!(fantastic_exec::mail::declared(&kernel, &a).is_empty());
     // a name the agent answers is refused by the shared registry
     let list = json!([{"name": "start", "description": "x", "inputSchema": {"type": "object"}}]);
-    let r = crate::mail::declare_for_test_result(&a, &list).expect_err("reserved");
+    let r = crate::mail::declare_for_test_result(&kernel, &a, &list).expect_err("reserved");
     assert!(r["error"].as_str().unwrap().contains("already a verb"), "{r}");
 }
 
@@ -1030,9 +1030,6 @@ impl Handler for BlobStore {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         blob_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        blob_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
@@ -1451,7 +1448,7 @@ async fn mail_without_a_line_never_reaches_the_program() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     callers(&kernel, &a);
-    crate::mail::declare_for_test(&a, &["probe_mail", "after"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail", "after"]);
     let (mut child, stop, relay) = wire(&kernel, &a, 9006);
     wire_write(&mut child, &json!({"op": "onmessage"})).await;
     // the owner proxy's drain runs: mail sent from here reaches the program (its
@@ -1510,7 +1507,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     callers(&kernel, &a);
-    crate::mail::declare_for_test(&a, &["probe_mail", "after"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail", "after"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9101);
     let proxy = AgentId::from("_xbself_9101");
     assert!(fantastic_kernel::send::as_operator(kernel.watch(&a, proxy)).await.is_none());
@@ -1520,7 +1517,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     let first = rx.recv().await.expect("after queued");
     assert_eq!(*first.payload, json!({"type": "after"}));
     assert_eq!(
-        fantastic_exec::relay::drain_verdict(&first.payload, &a, crate::mail::is_mail),
+        fantastic_exec::relay::drain_verdict(&kernel, &first.payload, &a, crate::mail::is_mail),
         Some(json!({"op": "inbox", "payload": {"type": "after"}}))
     );
 }
@@ -1531,7 +1528,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
 async fn a_builtin_verb_is_never_mail() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    crate::mail::declare_for_test(&a, &["probe_mail"]);
+    crate::mail::declare_for_test(&kernel, &a, &["probe_mail"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9104);
     assert!(fantastic_kernel::send::as_operator(kernel
         .watch(&a, AgentId::from("_xbself_9104")))
@@ -1540,7 +1537,7 @@ async fn a_builtin_verb_is_never_mail() {
     let w = json!({"type": "write", "job_id": 1, "data": "keys\n"});
     send_to(&kernel, &a, w).await;
     let it = rx.recv().await.expect("write queued");
-    assert_eq!(fantastic_exec::relay::drain_verdict(&it.payload, &a, crate::mail::is_mail), None);
+    assert_eq!(fantastic_exec::relay::drain_verdict(&kernel, &it.payload, &a, crate::mail::is_mail), None);
 }
 
 /// The fanout mirrors every payload sent to the leg into the owner inbox; the program
@@ -1551,7 +1548,7 @@ async fn a_builtin_verb_is_never_mail() {
 async fn the_inbox_hands_the_program_only_its_declared_mail() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    crate::mail::declare_for_test(&a, &["mail"]);
+    crate::mail::declare_for_test(&kernel, &a, &["mail"]);
     let (mut child, stop, relay) = wire(&kernel, &a, 9008);
     wire_write(&mut child, &json!({"op": "onmessage"})).await;
     // the owner proxy's drain runs: mail sent from here reaches the program (its
@@ -2284,7 +2281,7 @@ async fn liveness_is_process_exit_not_pipe_eof() {
         1,
         "reflect counts a live process whose pipes are closed"
     );
-    crate::mail::declare_for_test(&a, &["ping"]);
+    crate::mail::declare_for_test(&kernel, &a, &["ping"]);
     let mail = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
         .await
         .remove(0)

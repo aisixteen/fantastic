@@ -39,9 +39,6 @@ impl fantastic_kernel::Handler for Capture {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         capture_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        capture_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }

@@ -18,9 +18,6 @@ impl Handler for FakeBundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         fakebundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        fakebundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -81,9 +78,6 @@ async fn default_handle_binary_dispatches_header_and_drops_blob() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             capturebundle_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            capturebundle_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()

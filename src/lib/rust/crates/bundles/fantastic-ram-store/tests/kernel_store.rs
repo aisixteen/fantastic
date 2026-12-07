@@ -52,9 +52,6 @@ impl Handler for Probe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
@@ -674,8 +671,8 @@ impl Handler for FlakyStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.inner.verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        self.inner.dynamic_verbs(agent)
+    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+        self.inner.dynamic_verbs(agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         self.inner.record()

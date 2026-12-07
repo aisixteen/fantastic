@@ -1230,9 +1230,6 @@ impl Handler for BouncerBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         bouncer_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &Agent) -> Vec<fantastic_kernel::DynVerb> {
-        bouncer_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }

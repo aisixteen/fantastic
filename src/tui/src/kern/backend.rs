@@ -1107,10 +1107,6 @@ impl Handler for BackendBundle {
         verbs::VERBS
     }
 
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        verbs::dynamic_verbs(agent)
-    }
-
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &record::RECORD
     }
@@ -1237,10 +1233,6 @@ pub(crate) mod create_tests {
             fake_ai_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            fake_ai_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
         }
@@ -1288,10 +1280,6 @@ pub(crate) mod create_tests {
             refusing_ai_verbs::VERBS
         }
 
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            refusing_ai_verbs::dynamic_verbs(agent)
-        }
-
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &needs_field::RECORD
         }
@@ -1327,10 +1315,6 @@ pub(crate) mod create_tests {
 
         fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
             store_verbs::VERBS
-        }
-
-        fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-            store_verbs::dynamic_verbs(agent)
         }
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {

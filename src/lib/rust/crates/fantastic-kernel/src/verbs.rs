@@ -267,12 +267,11 @@ pub trait Parse: Sized + Send + 'static {
 /// Declare a bundle's verbs: `verbs! { "name" => Struct, … }` generates
 /// `pub static VERBS`, `pub enum Call` with one variant per struct (named like it)
 /// and its ENTRY, `impl Parse for Call`: the shared parse + validation that replies
-/// with the refusal when the call is not one of the verbs. A bundle with no dynamic
-/// verbs also gets `dynamic_verbs(&agent)`, an explicit empty list.
+/// with the refusal when the call is not one of the verbs.
 ///
 /// `verbs! { dynamic; "name" => Struct, … }` is the form for a bundle whose agents
 /// also carry verbs built at runtime: `Call` has a `Dynamic(DynCall)` variant and
-/// the bundle writes its own `dynamic_verbs`.
+/// the bundle implements `Handler::dynamic_verbs`.
 #[macro_export]
 macro_rules! verbs {
     // The kernel's own lists (`declared`): no `Reflect` variant added, nothing
@@ -380,12 +379,6 @@ macro_rules! verbs {
             }
         }
 
-        /// This bundle's agents carry no verbs built at runtime: an explicit empty list
-        /// (what `Handler::dynamic_verbs` returns).
-        #[must_use]
-        pub fn dynamic_verbs(_agent: &$crate::Agent) -> Vec<$crate::verbs::DynVerb> {
-            Vec::new()
-        }
     };
     ($($name:literal => $ty:ident),+ $(,)?) => {
         $crate::verbs!(
@@ -427,12 +420,6 @@ macro_rules! verbs {
                     }
                 }
             }
-        }
-        /// This bundle's agents carry no verbs built at runtime: an explicit empty list
-        /// (what `Handler::dynamic_verbs` returns).
-        #[must_use]
-        pub fn dynamic_verbs(_agent: &$crate::Agent) -> Vec<$crate::verbs::DynVerb> {
-            Vec::new()
         }
     };
     (@list $args:ident

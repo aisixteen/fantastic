@@ -44,9 +44,6 @@ impl Handler for Echo {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         provider_verbs::VERBS
     }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider_verbs::dynamic_verbs(a)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
@@ -168,9 +165,6 @@ impl Handler for Knobbed {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         provider_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider_verbs::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
@@ -488,9 +482,6 @@ impl Handler for Many {
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         provider_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        provider_verbs::dynamic_verbs(a)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD

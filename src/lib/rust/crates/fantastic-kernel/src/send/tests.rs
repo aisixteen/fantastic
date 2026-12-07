@@ -227,9 +227,6 @@ async fn a_binary_item_routes_through_bundle_handle_binary() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -352,9 +349,6 @@ async fn a_binary_bundle_error_settles_raised() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -493,9 +487,6 @@ async fn a_handler_reads_its_caller_not_itself() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -900,9 +891,6 @@ impl crate::bundle::Handler for C36Bundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         c36bundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        c36bundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -1221,9 +1209,6 @@ impl crate::bundle::Handler for PeekInbox {
     fn verbs(&self) -> &'static [crate::Verb] {
         sent_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        sent_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -1370,9 +1355,6 @@ async fn a_fork_is_rowed_before_the_dispatch_settles_and_its_body_runs_under_it(
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -1463,9 +1445,6 @@ async fn a_watched_write_stream_reaches_the_watcher_with_its_body() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -1549,9 +1528,6 @@ async fn a_binary_body_rides_at_its_payload_path() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -1690,9 +1666,6 @@ async fn a_literal_key_body_is_one_top_level_key() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -1798,9 +1771,6 @@ async fn binary_dispatch_runs_the_same_pre_bundle_path_as_text() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -2237,9 +2207,6 @@ impl crate::bundle::Handler for NoReply {
     fn verbs(&self) -> &'static [crate::Verb] {
         noreply_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        noreply_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -2378,9 +2345,6 @@ impl crate::bundle::Handler for Hop {
     }
     fn verbs(&self) -> &'static [crate::Verb] {
         sent_verbs::VERBS
-    }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        sent_verbs::dynamic_verbs(agent)
     }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
@@ -2718,9 +2682,6 @@ async fn a_marked_value_is_shown_never_kept() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -2810,9 +2771,6 @@ async fn a_bundle_names_its_own_secret_paths() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -2914,9 +2872,6 @@ async fn a_call_error_echoing_a_secret_is_shown_in_the_row() {
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -2986,9 +2941,6 @@ async fn a_handler_noting_reply_secret_marks_its_settle_row() {
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -3066,9 +3018,6 @@ async fn two_agents_sending_to_each_other_from_their_handlers_both_finish_losing
         }
         fn verbs(&self) -> &'static [crate::Verb] {
             sent_verbs::VERBS
-        }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            sent_verbs::dynamic_verbs(agent)
         }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
@@ -3263,9 +3212,6 @@ async fn a_web_call_typed_reflect_is_the_handlers_answer_only() {
         fn verbs(&self) -> &'static [crate::Verb] {
             webonly_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-            webonly_verbs::dynamic_verbs(agent)
-        }
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
@@ -3450,9 +3396,6 @@ mod shared_payloads {
             }
             fn verbs(&self) -> &'static [crate::Verb] {
                 sent_verbs::VERBS
-            }
-            fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-                sent_verbs::dynamic_verbs(agent)
             }
             fn record(&self) -> &'static crate::RecordDecl {
                 crate::fixture_record!()

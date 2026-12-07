@@ -147,9 +147,6 @@ impl fantastic_kernel::bundle::Handler for LifecycleProbe {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         probe::VERBS
     }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent) -> Vec<fantastic_kernel::DynVerb> {
-        probe::dynamic_verbs(a)
-    }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &probe::RECORD
     }

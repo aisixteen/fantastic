@@ -76,9 +76,6 @@ impl Handler for SlowBundle {
     fn verbs(&self) -> &'static [crate::Verb] {
         slowbundle_verbs::VERBS
     }
-    fn dynamic_verbs(&self, agent: &crate::Agent) -> Vec<crate::DynVerb> {
-        slowbundle_verbs::dynamic_verbs(agent)
-    }
     fn record(&self) -> &'static crate::RecordDecl {
         crate::fixture_record!()
     }
@@ -1277,7 +1274,7 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
         fn verbs(&self) -> &'static [crate::Verb] {
             per_instance_verbs::VERBS
         }
-        fn dynamic_verbs(&self, agent: &Agent) -> Vec<crate::DynVerb> {
+        fn dynamic_verbs(&self, agent: &Agent, _kernel: &crate::Kernel) -> Vec<crate::DynVerb> {
             if agent.id.as_str() == "plain" {
                 return Vec::new();
             }
