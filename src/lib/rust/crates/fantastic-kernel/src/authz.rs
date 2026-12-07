@@ -7,9 +7,9 @@
 //!   `who` under the target, and updating, calling and deleting the agents
 //!   strictly under it that it selects). `*` means everything in any slot; a
 //!   target is never a wildcard. Nothing is inherited and nothing is stamped.
-//! - **Position.** An agent calls its own tree, itself included, and creates
-//!   under it, with no line. Anything outside it needs a line, the parent
-//!   included. Nothing changes or
+//! - **Position.** An agent calls its own tree, itself included, creates under
+//!   it, and updates and deletes the agents below it, with no line. Anything
+//!   outside it needs a line, the parent included. Nothing changes or
 //!   deletes its own record or an ancestor's; `id`, `parent` and
 //!   `handler_module` are not fields.
 //! - **The caller's lines and the cap.** The kernel checks every call against

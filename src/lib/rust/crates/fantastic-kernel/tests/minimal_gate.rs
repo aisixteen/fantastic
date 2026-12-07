@@ -866,7 +866,7 @@ async fn delete_needs_the_right_on_the_target_only_and_a_locked_descendant_refus
 }
 
 #[tokio::test]
-async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
+async fn a_bare_agent_is_created_by_the_operator_only_and_deleted_from_above() {
     let k = mk_v9();
     // no handler: refused by the declaration, for every sender
     let bare = json!({"type": "create_agent", "parent_id": "t1_lead", "handler_module": "",
@@ -874,7 +874,8 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
     let r = as_agent(&k, "t1_lead", "kernel", bare.clone()).await.result;
     assert!(r.get("error").is_some(), "{r}");
     assert!(!k.exists("t1_wbare"));
-    // a bare agent the operator placed: the lead's line never covers it
+    // a bare agent the operator placed under the lead: its line never covers it, but the
+    // lead deletes what is below it by position
     let a = Agent::new(
         AgentId::from("t1_wbare"),
         None,
@@ -884,11 +885,13 @@ async fn a_bare_agent_is_created_and_deleted_by_the_operator_only() {
         true,
     );
     fantastic_kernel::test_support::adopt(&k, a);
+    let r = as_agent(&k, "t1_w1", "kernel", json!({"type": "delete_agent", "id": "t1_wbare"}))
+        .await
+        .result;
+    assert_eq!(r["deleted"], false, "a sibling deletes nothing: {r}");
     let r = as_agent(&k, "t1_lead", "kernel", json!({"type": "delete_agent", "id": "t1_wbare"}))
         .await
         .result;
-    assert_eq!(r["deleted"], false, "{r}");
-    let r = op(&k, "kernel", json!({"type": "delete_agent", "id": "t1_wbare"})).await;
     assert_eq!(r["deleted"], true, "{r}");
 }
 
