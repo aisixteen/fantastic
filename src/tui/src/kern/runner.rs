@@ -170,7 +170,7 @@ impl Runner {
                 let r = crate::kern::keys::mode().map(|(m, w)| (m.map(|m| m.name().to_string()), w));
                 self.got(Got::KeyMode(r)).await
             }
-            Cmd::Keys => self.got(Got::Keys(crate::kern::keys::stored())).await,
+            Cmd::Keys => self.got(Got::Keys(crate::kern::keys::shell_stored(&self.host))).await,
             Cmd::Saved => send_shelf(Arc::clone(&self.host), self.tx.clone(), false).await,
             Cmd::Prefer { name } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
@@ -480,7 +480,7 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
         &h,
         done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-            let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::stored()))).await;
+            let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
             let _ = tx.send(Ev::Got(Got::Created(r))).await;
         }),
     )
@@ -489,12 +489,13 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
 
 /// The shelf, read (a call), then told to the shell; the keys with it when `keys`.
 async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
+    let h = Arc::clone(&host);
     crate::kern::saved::shelf(
-        &host,
+        &h,
         done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
             if keys {
-                let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::stored()))).await;
+                let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
             }
         }),
     )

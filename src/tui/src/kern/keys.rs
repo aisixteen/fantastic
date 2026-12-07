@@ -163,7 +163,7 @@ fn store_update(h: &Host, store: &str) -> Result<Option<Value>, String> {
     let home = std::path::absolute(s.home()?).map_err(|e| format!("the user's home: {e}"))?;
     let mut fields = m.store(&home, store).as_object().cloned().unwrap_or_default();
     let mut refs = store_meta(h, store).map(|m| refs_of(&m)).unwrap_or_default();
-    for (r, host) in s.refs()? {
+    for (r, host) in s.refs(store)? {
         let e = refs.entry(r).or_insert_with(|| json!({}));
         if let Some(o) = e.as_object_mut() {
             o.entry("host").or_insert(json!(host));
@@ -188,7 +188,7 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
         Err(e) => return done(Err(e)).await,
     };
     if now.is_some_and(|n| n != m) {
-        match s.refs() {
+        match s.every_ref() {
             Ok(refs) if !refs.is_empty() => {
                 return done(Err(format!(
                     "{} key(s) are kept {} — they cannot move to another mode; forget them first",
@@ -269,7 +269,7 @@ pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: 
                     if let Err(e) = res {
                         return done(Err(e)).await;
                     }
-                    let (remember, hostname) = (r.clone(), host);
+                    let (remember, hostname, kept) = (r.clone(), host, store.clone());
                     h3.operator_secret_then(
                         &store,
                         json!({"type": "set", "ref": r, "fields": {FIELD: secret}}),
@@ -278,7 +278,7 @@ pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: 
                             if let Some(e) = out.result.get("error").and_then(Value::as_str) {
                                 return done(Err(format!("the key was not stored: {e}"))).await;
                             }
-                            done(secrets().remember_ref(&remember, &hostname).map(|()| remember)).await;
+                            done(secrets().remember_ref(&kept, &remember, &hostname).map(|()| remember)).await;
                         },
                     )
                     .await;
@@ -301,10 +301,15 @@ pub async fn store_as_shell(h: &Host, store_id: &str, module: &str, endpoint: &s
     tokio::spawn(fantastic_kernel::send::as_operator(async move { store(&h, &store_id, &module, &endpoint, &secret, done).await }));
 }
 
-/// Every key the user's home remembers: `(ref, host)` — metadata only, never
-/// a value (the set-up wizard's "saved keys").
-pub fn stored() -> Result<Vec<(String, String)>, String> {
-    secrets().refs()
+/// Every key the user's home remembers in key store `store`: `(ref, host)` —
+/// metadata only, never a value (the set-up wizard's "saved keys").
+pub fn stored(store: &str) -> Result<Vec<(String, String)>, String> {
+    secrets().refs(store)
+}
+
+/// [`stored`] for the shell's own key store ([`SHELL_HOLDER`]'s).
+pub fn shell_stored(h: &Host) -> Result<Vec<(String, String)>, String> {
+    store_for(h, SHELL_HOLDER).and_then(|s| stored(&s))
 }
 
 /// Whether `module`'s records take a key: `Some(required)` when its record

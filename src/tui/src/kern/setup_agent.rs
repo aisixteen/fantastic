@@ -74,7 +74,7 @@ impl SetupBundle {
             })).collect::<Vec<_>>()}))
             .await,
             // the keys stored so far (ref + host, never a value) and where they are kept
-            Call::Keys(_) => done(match (crate::kern::keys::stored(), crate::kern::keys::mode()) {
+            Call::Keys(_) => done(match (key_store(host, by).and_then(|s| crate::kern::keys::stored(&s)), crate::kern::keys::mode()) {
                 (Ok(refs), Ok((m, w))) => json!({
                     "keys": refs.iter().map(|(r, h)| json!({"ref": r, "host": h})).collect::<Vec<_>>(),
                     "mode": m.map(|m| m.name()),
