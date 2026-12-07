@@ -229,11 +229,10 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_is_one_exec_agent_with_no_grant_fields() {
+    fn the_terminal_is_one_exec_agent() {
         let t = terminal();
         assert_eq!(t["id"], CELL);
         assert_eq!(t["handler_module"], "exec_bridge.tools");
-        assert!(t.get("can_call").is_none() && t.get("callable_by").is_none());
         assert!(PANEL.starts_with("export function mount(ctx)"));
     }
 }

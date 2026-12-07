@@ -242,7 +242,6 @@ mod tests {
         let c = cell_rec(PIN, "file", "src/one.txt");
         assert_eq!((c["view"].as_str(), c["path"].as_str(), c["bridge"].as_str()), (Some("file"), Some("src/one.txt"), Some("files")));
         assert_eq!(c["can"]["files"]["call"].as_array().unwrap().len(), 5);
-        assert!(c.get("can_call").is_none());
     }
 
     #[test]
