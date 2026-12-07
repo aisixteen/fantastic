@@ -472,9 +472,8 @@ impl Host {
         // written when missing, read by every AI through its view (`kern/prompt`).
         // What the steps below call (#795) says its trouble when the call settles:
         // boot waits for none of it.
-        match crate::kern::prompt::ensure(&host).await {
-            Ok(()) => crate::kern::prompt::stamp_all(&host).await,
-            Err(e) => notes.push(e),
+        if let Err(e) = crate::kern::prompt::ensure(&host).await {
+            notes.push(e);
         }
         // THE PROJECT'S `.mcp.json`: written by the `mcp` leg's boot, through its
         // bridge (`kern/mcp_config`) — its write error, if any
