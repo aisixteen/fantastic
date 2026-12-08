@@ -123,9 +123,11 @@ impl Provider for MockProvider {
         messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
+        // THE GATE IS TAKEN BEFORE THE REQUEST IS RECORDED: a test that saw this request
+        // (`until_passes`) and then holds the next one never replaces this one's gate
+        let gate = self.script.gate.lock().unwrap().take();
         self.script.requests.lock().unwrap().push(messages.to_vec());
         self.script.served.notify_one();
-        let gate = self.script.gate.lock().unwrap().take();
         if let Some(gate) = gate {
             gate.notified().await;
         }
