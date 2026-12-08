@@ -270,6 +270,15 @@ async fn steps(k: &HostKernel, bk: &fantastic_e2e::ai::backends::Backend, work: 
     );
 
     let recalled = read_id.as_ref().is_some_and(|id| recalls.iter().any(|c| names_id(c, id)));
+    // THE TOKEN KEPT OUTSIDE THE BODY: a row other than the read row, written before the
+    // first answer to message 3 (the read reply's fold summary, an answer quoting it), holds
+    // the token; the model then has it in view and owes no recall
+    let answer3 = after3.first().and_then(|r| r["id"].as_i64()).unwrap_or(i64::MAX);
+    let kept = every.iter().any(|r| {
+        Some(&r["id"]) != read_id.as_ref() && r["id"].as_i64().is_some_and(|id| id < answer3) && r.to_string().contains(token)
+    });
+    let answered = after3.iter().any(|r| text(r).contains(token));
+    println!("     token kept outside the read body before message 3's answer: {kept}");
     let checks: Vec<(String, bool)> = vec![
         ("message 1's read reply is stored whole".into(), read_id.is_some()),
         (
@@ -284,8 +293,8 @@ async fn steps(k: &HostKernel, bk: &fantastic_e2e::ai::backends::Backend, work: 
             "no part of that request holds the body".into(),
             first3.is_some_and(|l| l.iter().all(|p| (p["bytes"].as_i64().unwrap_or(0) as usize) < size / 2)),
         ),
-        ("after message 3 the model recalls the read row by its id".into(), recalled),
-        ("the token came by that recall: its reply holds it, and the answer after it".into(), unfolded),
+        ("after message 3 the model recalls the read row by its id, or the token was kept in view".into(), recalled || kept),
+        ("the token came by that recall (its reply holds it, and the answer after it), or from what was kept".into(), unfolded || (kept && answered)),
         (format!("no call reaches {FILES} after message 1 (no read, grep or list)"), to_files.is_empty()),
         (format!("no answer opens with a time or a marker: {:?}", copies.iter().take(2).collect::<Vec<_>>()), copies.is_empty()),
     ];

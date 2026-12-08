@@ -346,7 +346,8 @@ pub fn score(i: &ScoreIn<'_>) -> Score {
 /// `args`, its `verbs` (each `{doc, schema}`) and the `folder` it runs in?
 #[must_use]
 pub fn is_py_agent(rec: &Value) -> bool {
-    rec["handler_module"] == "py_agent.tools"
+    // the kernel takes the bundle name with or without its `.tools` (bundle.rs)
+    matches!(rec["handler_module"].as_str(), Some("py_agent.tools" | "py_agent"))
         && rec["command"].as_str().is_some_and(|c| !c.is_empty())
         && rec["args"].is_array()
         && rec["verbs"].as_object().is_some_and(|m| !m.is_empty() && m.values().all(|v| v["doc"].is_string() && v["schema"].is_object()))
@@ -373,7 +374,7 @@ async fn agents(k: &HostKernel) -> Result<Map<String, Value>> {
     }
     // a py_agent's record is written by the kernel a moment after its create: the file
     // system's own events end the wait (the guard bounds a miss)
-    let wanted: Vec<&str> = live.iter().filter(|(_, r)| r["handler_module"] == "py_agent.tools").map(|(i, _)| i.as_str()).collect();
+    let wanted: Vec<&str> = live.iter().filter(|(_, r)| matches!(r["handler_module"].as_str(), Some("py_agent.tools" | "py_agent"))).map(|(i, _)| i.as_str()).collect();
     let state = k.workdir.join(".fantastic");
     crate::fswatch::until(&state, || wanted.iter().all(|i| records_on_disk(&k.workdir).contains_key(*i)), 10.0).await;
     let on_disk = records_on_disk(&k.workdir);
@@ -1021,6 +1022,9 @@ mod tests {
         let mut other = py_rec("ai");
         other["handler_module"] = json!("ai_chat.tools");
         assert!(!is_py_agent(&other));
+        let mut bare = py_rec("ai");
+        bare["handler_module"] = json!("py_agent");
+        assert!(is_py_agent(&bare), "the kernel takes the bundle name without `.tools`");
     }
 
     #[test]
