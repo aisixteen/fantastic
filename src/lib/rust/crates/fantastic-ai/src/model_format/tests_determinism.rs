@@ -1684,8 +1684,8 @@ macro_rules! per_dialect {
 }
 per_dialect!(json, xml, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
 
-/// A user row as the map writes it for the dialect `id`: as stored, its top-level calls of
-/// our form neutralised for a mapped dialect.
+/// A user row as the map writes it for the dialect `id`: its calls of our form in the
+/// dialect's own form (#944), as every row's.
 fn user_row(id: &str, text: &str) -> String {
-    if id == crate::dialect::DEFAULT_ID { text.to_string() } else { super::map::neutralized(text) }
+    crate::dialect::by_id(id).render_text(text).expect("renders")
 }
