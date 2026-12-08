@@ -953,7 +953,7 @@ impl BackendBundle {
 
     /// The kept dialogs: `dialog` rows in the AI store, the newest row per AI wins — `{id: {name,
     /// saved set-up, record}}`. Read with [`By::own`]: inside a handler (the canvas
-    /// node's, a setup agent's) the read is that agent's, checked against its own line on the
+    /// node's) the read is that agent's, checked against its own line on the
     /// store, and the rows are those under its own key; from the shell, the operator's. `done`
     /// gets them with the read's settle.
     pub(crate) async fn dialogs_map(host: &Host, by: &By, me: &AgentId, done: Done<Result<Map<String, Value>, String>>) {

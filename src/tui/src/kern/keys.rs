@@ -3,7 +3,7 @@
 //!
 //! - ONE STORE PER TRUST AREA (#918), each a blueprint record under `user`, beside
 //!   the user space: `page_credentials` for the page (its leg, the main canvas,
-//!   the canvas's set-up cell) and `cli_credentials` for the shell's set-up wizard
+//!   and its AI-setup flow) and `cli_credentials` for the shell's set-up wizard
 //!   and the coding CLI's leg. Which store a flow uses is NAMED, never found: the
 //!   `credential_store_id` of the asker or of the agent the flow runs at, or of its
 //!   nearest ancestor naming one ([`store_for`]). A value is kept per store: a key
