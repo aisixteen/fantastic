@@ -1,4 +1,4 @@
-target/
+/target
 **/*.rs.bk
 *.pdb
 # Cargo.lock IS committed — fantastic-cli is a binary crate, so a
