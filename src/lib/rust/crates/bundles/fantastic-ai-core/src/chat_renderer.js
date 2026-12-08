@@ -685,7 +685,7 @@ export function mount(ctx) {
         var kind = s(p, "kind");
         if (kind === "call") break; // the tool group shows calls
         if (kind === "text") streamed = true;
-        var node =kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
+        var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
         if (kind === "thinking") { node.append(el("summary", "", "thinking"), el("div", "body")); node.dataset.t0 = String(Date.now()); }
         push(node);
         drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
@@ -868,9 +868,9 @@ export function mount(ctx) {
     var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
       ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
-    // a redraw on the way (soft) never takes this view's live call away (another client's
-    // call draws nothing live here: its rows are what it shows)
-    if (soft && (inflight !== null || Object.keys(drafts).length > 0)) return false;
+    // a redraw on the way (soft) never takes this view's live call or queued sends away
+    // (another client's call draws nothing live here: its rows are what it shows)
+    if (soft && (inflight !== null || pending.length > 0 || Object.keys(drafts).length > 0)) return false;
     tail = null;
     var kids = Array.prototype.slice.call(dialog.children, 1);
     kids.forEach(function (k) { release(k); k.remove(); });
