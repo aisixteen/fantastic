@@ -153,7 +153,7 @@ fn decode_all(body: &str, bounded: bool) -> (String, Option<String>, ReportCell)
                     out.push_str(&t);
                 }
             }
-            Err(e) => return (out, Some(e), report),
+            Err(e) => return (out, Some(e.message), report),
         }
         if st.stop {
             break;
@@ -363,6 +363,67 @@ fn response_failed_and_a_native_function_call_are_loud() {
         why.contains("native function_call") && why.contains("{json}"),
         "{why}"
     );
+}
+
+/// The first error a pass raises when the endpoint answers 200, streams some text, then
+/// sends `fault` — an `error` or `response.failed` event (issue #945).
+async fn in_stream_fault(fault: Value) -> ProviderError {
+    let (_srv, ep) = serve(sse(&[
+        json!({"type": "response.created", "response": {"status": "in_progress"}}),
+        json!({"type": "response.output_item.added", "item": {"type": "message"}}),
+        json!({"type": "response.output_text.delta", "delta": "some"}),
+        fault,
+    ]))
+    .await;
+    let p = provider(ep, 16, Map::new());
+    let mut s = p.chat(&msgs(), None).await.map_err(|e| e.message).expect("the stream opens");
+    while let Some(ev) = s.next().await {
+        if let Err(e) = ev {
+            return e;
+        }
+    }
+    panic!("the pass raised no error");
+}
+
+/// Both spellings of an in-stream failure for one `code`.
+async fn in_stream_faults(code: &str) -> [ProviderError; 2] {
+    [
+        in_stream_fault(json!({"type": "error", "code": code, "message": "boom"})).await,
+        in_stream_fault(json!({
+            "type": "response.failed",
+            "response": {"error": {"code": code, "message": "boom"}}
+        }))
+        .await,
+    ]
+}
+
+#[tokio::test]
+async fn an_in_stream_server_fault_is_transport() {
+    for code in ["server_error", "rate_limit_exceeded", "overloaded_error"] {
+        for e in in_stream_faults(code).await {
+            assert!(e.is_transient(), "{code}: {e}");
+            assert!(e.message.contains("boom"), "{e}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_in_stream_bad_request_stays_a_pass_failure() {
+    for code in ["invalid_prompt", "invalid_request_error"] {
+        for e in in_stream_faults(code).await {
+            assert_eq!(e.class, fantastic_ai::provider::ErrorClass::Pass, "{code}: {e}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_in_stream_refusal_is_permanent() {
+    use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
+    for (code, want) in [("invalid_api_key", UNAUTHORIZED), ("model_not_found", NOT_FOUND)] {
+        for e in in_stream_faults(code).await {
+            assert_eq!(e.permanent_code(), Some(want), "{code}: {e}");
+        }
+    }
 }
 
 #[tokio::test]

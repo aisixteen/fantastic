@@ -388,6 +388,44 @@ async fn an_error_event_carries_the_apis_own_message() {
     );
 }
 
+/// The first error a pass raises when the API answers 200, streams some text, then sends
+/// an in-stream `error` event of `kind` (issue #945).
+async fn in_stream_error(kind: &str) -> ProviderError {
+    let err = json!({"type": "error", "error": {"type": kind, "message": "boom"}});
+    let (_srv, ep) = api(200, sse(&[start(), text("some"), err])).await;
+    pass_error(&provider(&ep, Arc::new(NoKey))).await
+}
+
+#[tokio::test]
+async fn an_in_stream_server_fault_is_transport() {
+    for kind in ["api_error", "overloaded_error", "rate_limit_error", "timeout_error"] {
+        let e = in_stream_error(kind).await;
+        assert!(e.is_transient(), "{kind}: {e}");
+        assert!(e.message.contains(&format!("stream error: {kind}: boom")), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn an_in_stream_bad_request_stays_a_pass_failure() {
+    for kind in ["invalid_request_error", "a_kind_nobody_knows"] {
+        let e = in_stream_error(kind).await;
+        assert_eq!(e.class, fantastic_ai::provider::ErrorClass::Pass, "{kind}: {e}");
+    }
+}
+
+#[tokio::test]
+async fn an_in_stream_refusal_is_permanent() {
+    use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
+    for (kind, code) in [
+        ("authentication_error", UNAUTHORIZED),
+        ("permission_error", UNAUTHORIZED),
+        ("not_found_error", NOT_FOUND),
+    ] {
+        let e = in_stream_error(kind).await;
+        assert_eq!(e.permanent_code(), Some(code), "{kind}: {e}");
+    }
+}
+
 #[tokio::test]
 async fn a_refused_key_says_to_name_credentials() {
     let (_srv, ep) = api(401, "{\"type\":\"error\"}".into()).await;

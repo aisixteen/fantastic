@@ -73,6 +73,26 @@ pub fn http_class(status: u16) -> ErrorClass {
     }
 }
 
+/// THE ONE IN-STREAM CLASSIFIER: what an error EVENT inside a 200 stream means for the
+/// chain, by the kind the provider names it with. The server's own fault or load
+/// (`api_error`, `overloaded_error`, `rate_limit_error`, `timeout_error`, `server_error`,
+/// `rate_limit_exceeded`, `service_unavailable_error`) is transient, like a 5xx/429 before
+/// the stream; a refused key is `unauthorized`, an unknown model `not_found`; a bad
+/// request, and any kind not named here, is this pass's failure.
+#[must_use]
+pub fn in_stream_class(kind: &str) -> ErrorClass {
+    use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
+    match kind {
+        "api_error" | "overloaded_error" | "rate_limit_error" | "timeout_error" | "server_error"
+        | "rate_limit_exceeded" | "service_unavailable_error" => ErrorClass::Transient,
+        "authentication_error" | "permission_error" | "invalid_api_key" => {
+            ErrorClass::Permanent(UNAUTHORIZED)
+        }
+        "not_found_error" | "model_not_found" => ErrorClass::Permanent(NOT_FOUND),
+        _ => ErrorClass::Pass,
+    }
+}
+
 /// The class a wire `reason` names — how a failure crosses a `complete` reply
 /// ([`ProviderError::reason`] is the other direction). A provider that cannot be
 /// reached by name, or refuses the caller, is permanent like a refused key.
@@ -189,6 +209,17 @@ impl ProviderError {
     pub fn for_status(mut self, status: u16) -> Self {
         self.class = http_class(status);
         self
+    }
+
+    /// An error the provider sent INSIDE a 200 stream (after the HTTP status), classed by
+    /// the `kind` (Anthropic `error.type`, Responses `code`) it names it by: [`in_stream_class`].
+    /// Issue #945: a server fault mid-stream is the load, not this request.
+    pub fn in_stream(message: impl Into<String>, kind: &str) -> Self {
+        Self {
+            message: message.into(),
+            kind: "RuntimeError",
+            class: in_stream_class(kind),
+        }
     }
 
     /// A failure of the link: a retry may succeed.

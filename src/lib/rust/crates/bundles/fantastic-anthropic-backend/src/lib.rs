@@ -1457,12 +1457,17 @@ impl SseState {
             }
             "error" => {
                 let err = &evt["error"];
-                return Err(ProviderError::raised(format!(
-                    "{NAME}: {} stream error: {}: {}",
-                    self.endpoint,
-                    fantastic_ai::helpers::shown(err.get("type").unwrap_or(&Value::Null)),
-                    fantastic_ai::helpers::shown(err.get("message").unwrap_or(&Value::Null)),
-                )));
+                // classed by error.type: a server fault is retried, a refusal is not (#945)
+                let kind = err.get("type").and_then(Value::as_str).unwrap_or("");
+                return Err(ProviderError::in_stream(
+                    format!(
+                        "{NAME}: {} stream error: {}: {}",
+                        self.endpoint,
+                        fantastic_ai::helpers::shown(err.get("type").unwrap_or(&Value::Null)),
+                        fantastic_ai::helpers::shown(err.get("message").unwrap_or(&Value::Null)),
+                    ),
+                    kind,
+                ));
             }
             _ => {}
         }
