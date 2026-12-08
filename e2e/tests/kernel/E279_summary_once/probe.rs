@@ -4,24 +4,24 @@
 //! chat, completing through a `vllm_backend` provider on the PACKAGED rust host, runs the
 //! chain, every call from the test through `web_rest`.
 //!
-//! The script, one model answer per request:
+//! The script, one model answer per chat request:
 //!
 //!   1. a `read` of a file over the fold size: its reply is a large reply;
-//!   2. the summary task of that reply (#868): thinking only, no text;
-//!   3. `done`;
+//!   2. `done` (before it, the summary task of the reply (#868), which the mock answers
+//!      with thinking only, no text);
 //!   - a second message to the chat;
-//!   4. `done`.
+//!   3. `done`.
 //!
-//! Checks: four requests, one of them a summary task; the chat stores no `keep` row with
-//! an empty summary (none at all); request 3 holds the reply folded, without its body and
-//! without a summary; requests 1, 3 and 4 each extend the one before, message for message.
+//! Checks: three chat requests and one summary task; the chat stores no `keep` row with
+//! an empty summary (none at all); chat request 2 holds the reply folded, without its body
+//! and without a summary; each chat request extends the one before, message for message.
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::fixtures::provider;
 use fantastic_e2e::kernel_fx::{idle, messages, passes_at_least};
 use fantastic_e2e::lines::all;
-use fantastic_e2e::mocks::{Mock, Request};
+use fantastic_e2e::mocks::{Kind, Mock};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{short, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -36,8 +36,6 @@ const FILES: &str = "files";
 const PROV: &str = "ai_prov";
 const MODEL: &str = "mock-scripted";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
-/// The summary task's system block opens with these words.
-const SUMMARY_TASK: &str = "Summarize the conversation excerpt";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let name = runtime(&ctx.runtime)?;
@@ -55,10 +53,6 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let _ = std::fs::remove_dir_all(&work);
     out?;
     Ok(c.outcome(&ctx.runtime))
-}
-
-fn is_summary(r: &Request) -> bool {
-    messages(r).first().and_then(|x| x["content"].as_str()).is_some_and(|t| t.starts_with(SUMMARY_TASK))
 }
 
 /// `None` when `prev` is a prefix of `next`; else the first message that differs.
@@ -83,31 +77,29 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
+    m.task_answer("<think>The reply is long; I keep thinking about how to put it and the budget runs out.</think>");
     m.reply_all(vec![
         send_text(FILES, &json!({"type": "read", "path": "big.txt"})),
-        "<think>The reply is long; I keep thinking about how to put it and the budget runs out.</think>".to_string(),
         format!("Read it.\n{DONE}"),
         format!("Still here.\n{DONE}"),
     ]);
     let out = hk.send(AI, json!({"type": "send", "text": "Read big.txt."})).await?;
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
-    passes_at_least(m, 3, Duration::from_secs(60)).await;
+    passes_at_least(m, 2, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the first message");
     let out = hk.send(AI, json!({"type": "send", "text": "Again."})).await?;
     c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
-    passes_at_least(m, 4, Duration::from_secs(60)).await;
+    passes_at_least(m, 3, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the second message");
 
-    let passes = m.passes();
-    let summaries = passes.iter().filter(|r| is_summary(r)).count();
-    c.need(passes.len() == 4, format!("four requests in all: {}", passes.len()));
+    let summaries = m.requests().iter().filter(|r| r.kind == Kind::Task).count();
     c.need(summaries == 1, format!("one summary request for the large reply: {summaries}"));
 
     let rows = hk.send(AI, json!({"type": "rows"})).await?;
     let keeps: Vec<Value> = rows["rows"].as_array().cloned().unwrap_or_default().into_iter().filter(|r| r["kind"] == "keep").collect();
     c.need(keeps.is_empty(), format!("a summary that says nothing keeps no row: {}", short(&json!(keeps), 300)));
 
-    let chats: Vec<Vec<Value>> = passes.iter().filter(|r| !is_summary(r)).map(messages).collect();
+    let chats: Vec<Vec<Value>> = m.passes().iter().map(messages).collect();
     c.need(chats.len() == 3, format!("three chat requests: {}", chats.len()));
     if chats.len() == 3 {
         let after = json!(chats[1]).to_string();

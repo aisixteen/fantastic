@@ -212,6 +212,8 @@ struct State {
     script: Option<Script>,
     prompt_tokens: u64,
     completion_tokens: Option<u64>,
+    /// What a summary task is answered with, when not [`TASK_SUMMARY`].
+    task_answer: Option<String>,
 }
 
 pub(crate) struct Inner {
@@ -345,6 +347,12 @@ impl Mock {
         s.requests.clear();
         s.replies.clear();
         drop(s);
+        self
+    }
+
+    /// Answer every summary task with `text` instead of [`TASK_SUMMARY`].
+    pub fn task_answer(&self, text: &str) -> &Self {
+        self.st().task_answer = Some(text.to_string());
         self
     }
 
@@ -698,7 +706,8 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     let task = text_of_req.contains(SUMMARY_TASK_HEAD) && !text_of_req.contains(FOLD_ASK_HEAD);
     let script = i.state.lock().expect("mock state").script.clone();
     let (text, plan) = if task {
-        (TASK_SUMMARY.to_string(), Plan::default())
+        let answer = i.state.lock().expect("mock state").task_answer.clone();
+        (answer.unwrap_or_else(|| TASK_SUMMARY.to_string()), Plan::default())
     } else {
         match script {
             Some(f) => f(&reqbody),

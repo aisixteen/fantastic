@@ -5,11 +5,11 @@ Free: no model. The vLLM mock with its thought channel plays the model of the ke
 driven over `web_rest`.
 
 The script: the chat reads a file over the fold size (a `file_bridge` `read`); its reply is a
-large reply, summarised before its first send (#868). The summary answer is thinking only
-(the text is empty, as when a thinking model spends its budget thinking). Then a plain `done`,
-a second message, and a second `done`.
+large reply, summarised before its first send (#868). The mock answers the summary task
+with thinking only (`Mock::task_answer`: the text is empty, as when a thinking model spends
+its budget thinking). Then a plain `done`, a second message, and a second `done`.
 
-Checks: one summary request in the whole run; no `keep` row with an empty summary; the
+Checks: one summary task in the whole run; no `keep` row with an empty summary; the
 request after the summary folds the reply (no body) with no summary; each chat request
 extends the one before it byte for byte. The checks are listed in `probe.rs`'s header.
 
