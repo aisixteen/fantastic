@@ -814,6 +814,25 @@ async fn a_max_tokens_left_on_the_provider_is_not_sent() {
     assert_eq!(b["max_tokens"], json!(64000), "{b}");
 }
 
+/// #940: what a pass sends is `min(ours, the model's own maximum)`.
+#[test]
+fn capped_is_the_smaller_of_ours_and_the_models() {
+    assert_eq!(server::capped(1_000_000, Some(128_000)), 128_000);
+    assert_eq!(server::capped(8_000, Some(128_000)), 8_000);
+    assert_eq!(server::capped(8_000, None), 8_000);
+    assert_eq!(server::capped(64_000, Some(64_000)), 64_000);
+}
+
+/// #940: a chat's `max_tokens` above the model's own maximum goes out as the model's
+/// (the API refuses more with HTTP 400); one below it goes out as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_max_tokens_above_the_models_is_sent_as_the_models() {
+    let b = sent_body(MODEL, json!({}), 64000, json!({"max_tokens": 200_000})).await;
+    assert_eq!(b["max_tokens"], json!(64000), "{b}");
+    let b = sent_body(MODEL, json!({}), 64000, json!({"max_tokens": 1000})).await;
+    assert_eq!(b["max_tokens"], json!(1000), "{b}");
+}
+
 /// A model that never stops of its own accord: it answers with one delta per 1024
 /// tokens of the request's `max_tokens`, then ends on `max_tokens` — the API's own
 /// cut at the bound it was given.
@@ -1879,6 +1898,14 @@ async fn a_stalled_api_stream_ends_the_pass_with_an_error_row() {
     let tmp = TempDir::new().unwrap();
     // the failed pass is not re-run (#795): its error row and status end it
     let kernel = mk_with_store(&tmp, &ep, json!({"stream_idle_seconds": 0.2}), json!({})).await;
+    // the chat names a max_tokens, which the model entry caps (#940); the maximum kept
+    // from an earlier pass on this model stands in for that read, so the silent endpoint
+    // sees the pass alone
+    crate::shared(&kernel)
+        .budgets
+        .lock()
+        .expect("budgets poisoned")
+        .insert(format!("{STALL_AGENT} {ep} {MODEL} 0"), 64000);
     let started = std::time::Instant::now();
     let r = call(
         &kernel,
