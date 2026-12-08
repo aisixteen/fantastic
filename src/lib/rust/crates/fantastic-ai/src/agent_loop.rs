@@ -797,6 +797,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             Arc::clone(&rec.run.state),
             rec.run.epoch,
         );
+        crate::audit::last_system_block(&kernel, &self_id, &request);
         let (serial, abort) = {
             let mut cur = state.current_meta.lock().expect("current poisoned");
             match cur.as_mut() {

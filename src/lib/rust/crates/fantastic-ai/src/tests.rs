@@ -1601,13 +1601,15 @@ async fn history_persists_and_round_trips() {
     // Every row carries the id the counter gave it, ascending.
     let ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
-    // NOTHING went to the AI's file leg. Persisting the store is a loader's job.
+    // NOTHING went to the AI's file leg but the audit file (#942, `last_system_block.txt`):
+    // persisting the store is a loader's job, so no conversation sidecar.
+    let own = tmp.path().join(".fantastic").join(format!("agents/{backend}"));
+    let names: Vec<String> = std::fs::read_dir(&own)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
     assert!(
-        !tmp.path()
-            .join(".fantastic")
-            .join(format!("agents/{backend}"))
-            .exists(),
-        "the AI wrote a conversation sidecar on its own leg"
+        names.iter().all(|n| n == "last_system_block.txt"),
+        "the AI wrote a conversation sidecar on its own leg: {names:?}"
     );
 
     // No chat AGENT exists any more — the sidecar is a file, not a child.
@@ -6716,6 +6718,10 @@ async fn history_by_fold_takes_an_integer_id_and_refuses_the_rest() {
 /// The record's `system_prompt` — its own file, over this harness.
 #[path = "tests_system_prompt.rs"]
 mod system_prompt;
+
+/// The last system block, written for audit (#942).
+#[path = "tests_audit.rs"]
+mod audit;
 
 /// The system block's placeholders and its FILE (`system_prompt_file`), over this
 /// harness.

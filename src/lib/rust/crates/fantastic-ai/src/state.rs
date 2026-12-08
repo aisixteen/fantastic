@@ -140,6 +140,9 @@ pub struct BackendState {
     /// How many trace rows the chat's store holds (#766, 1.10): RAM, read from the store
     /// once per process, before the chat's first trace append; then kept by the writer.
     pub(crate) trace_count: Mutex<Option<usize>>,
+    /// The system block last written to `last_system_block.txt` ([`crate::audit`], #942): RAM
+    /// only, so an unchanged block is not written again; never read to restore anything.
+    pub(crate) audit_block: Mutex<Option<String>>,
 }
 
 /// One message stored in the agent's memory and not yet read by a pass.
@@ -236,6 +239,7 @@ impl BackendState {
             used_pending: Mutex::new(crate::used::Pending::default()),
             last_type: Mutex::new(None),
             trace_count: Mutex::new(None),
+            audit_block: Mutex::new(None),
         })
     }
 }
