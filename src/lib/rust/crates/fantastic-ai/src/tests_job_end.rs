@@ -6,7 +6,8 @@
 //! The exec agent here is a stand-in that does what `exec_bridge` does: `start` acks at
 //! once with a `job_id`, and the job's end is ONE `send` to the starter, made as the
 //! starter's own call (`fantastic-exec/src/jobs.rs` `send_exit`), whose text is
-//! `[exec job N ended] {result}`. The test ends a job with the stand-in's `end`.
+//! `[exec job N ended] {result}`. The test ends a job with the stand-in's `end`. A test
+//! can hold the next `start`'s ack until it releases it.
 
 use super::*;
 use std::sync::Mutex;
@@ -19,9 +20,14 @@ fantastic_kernel::stand_in_verbs!(job_verbs {
     End "end" { job_id: i64 },
 });
 
-/// The jobs the stand-in started, in start order, each with who started it.
+/// The jobs the stand-in started, in start order, each with who started it; the hold
+/// the next `start`'s ack waits on, if a test set one; a permit per job started.
 #[derive(Default)]
-struct Started(Mutex<Vec<(i64, Option<fantastic_kernel::Asker>)>>);
+struct Started(
+    Mutex<Vec<(i64, Option<fantastic_kernel::Asker>)>>,
+    Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    tokio::sync::Notify,
+);
 
 /// An exec agent stand-in: `start` acks with a fresh `job_id`; `end` sends the job's
 /// end message to its starter, as the starter's own call.
@@ -52,7 +58,17 @@ impl fantastic_kernel::bundle::Handler for FakeExec {
             job_verbs::Call::Start(_) => {
                 let job = kernel.mint_id();
                 self.0 .0.lock().unwrap().push((job, fantastic_kernel::Asker::current()));
-                json!({"job_id": job, "status": "running", "pty": false})
+                self.0 .2.notify_one();
+                let ack = json!({"job_id": job, "status": "running", "pty": false});
+                let Some(hold) = self.0 .1.lock().unwrap().take() else { return Ok(Some(ack)) };
+                // the ack settles once the test releases it
+                let pid = kernel.defer().expect("a dispatch defers").pid();
+                let k = Arc::clone(kernel);
+                tokio::spawn(async move {
+                    let _ = hold.await;
+                    k.settle_deferred(pid, fantastic_kernel::Outcome::new(Some(pid), fantastic_kernel::Status::Completed, ack));
+                });
+                Value::Null
             }
             job_verbs::Call::End(a) => {
                 let asker = self
@@ -232,6 +248,29 @@ async fn a_job_started_before_a_clear_ends_late() {
     let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "build it"}))).await;
     let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
     assert!(r.get("cleared").is_some(), "{r}");
+    let id = job(&started, 0);
+    end(&kernel, id).await;
+    assert_eq!(s.passes_served(), 1, "the old thread's job woke a pass");
+    let late = late_rows(&kernel, &backend).await;
+    assert!(late.iter().any(|c| c.contains(&ended(id))), "{late:?}");
+}
+
+/// A job whose `start` acks only after a `context_clear` landed (the routing decided
+/// before the clear): the job is the old thread's, so its end is `late` and wakes no pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_whose_start_acks_after_a_clear_ends_late() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend, _, started) = with_jobs(&tmp, "jobclearack").await;
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *started.1.lock().unwrap() = Some(hold);
+    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
+    let _ = op(&kernel, &backend, json!({"type": "send", "text": "build it"})).await;
+    let begun = tokio::time::timeout(Duration::from_secs(60), started.2.notified()).await;
+    assert!(begun.is_ok(), "the job never started");
+    let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
+    assert!(r.get("cleared").is_some(), "{r}");
+    release.send(()).expect("the start still waits for its ack");
+    assert!(settle(&kernel).await, "the agents never went quiet");
     let id = job(&started, 0);
     end(&kernel, id).await;
     assert_eq!(s.passes_served(), 1, "the old thread's job woke a pass");

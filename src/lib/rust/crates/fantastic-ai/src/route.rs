@@ -583,8 +583,7 @@ async fn keep_note(
 }
 
 /// THE JOBS THIS AGENT'S CALLS STARTED (#961), by `(agent, job_id)`: the chain of the
-/// call that started each (its incarnation and stops when the routing decided, its
-/// clears when the `start` replied). Kept on the kernel past a delete, as the
+/// call that started each: its incarnation, stops and clears when the routing decided). Kept on the kernel past a delete, as the
 /// incarnation is: a job of a deleted agent's chain is still that chain's.
 type JobChains = Mutex<HashMap<(String, i64), (Born, u64)>>;
 
@@ -1112,8 +1111,9 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         // it has one, so every `↑` and every `batch` names a row the model can see.
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
-        // this agent's own chain, read now: a job a call of it starts is this chain's
-        own: Born::of(&kernel, self_id.as_str()),
+        // this agent's own chain, read now: a job a call of it starts is this chain's,
+        // even when a clear lands before the `start` replies
+        own: (Born::of(&kernel, self_id.as_str()), state_for(&kernel, &self_id).life.lock().expect("life poisoned").clears),
     };
     let owed: HashMap<String, usize> = units.iter().fold(HashMap::new(), |mut m, u| {
         *m.entry(u.dest.clone()).or_insert(0) += 1;
@@ -1191,9 +1191,9 @@ struct Batch {
     message_id: Option<i64>,
     token: String,
     cap: i64,
-    /// This agent's own incarnation and stops when the routing decided: the chain a
-    /// job its calls start belongs to.
-    own: Born,
+    /// This agent's own incarnation, stops and clears when the routing decided: the
+    /// chain a job its calls start belongs to.
+    own: (Born, u64),
 }
 
 impl Batch {
@@ -1290,12 +1290,10 @@ impl Reply {
             return;
         }
         let Some(job) = out.result.get("job_id").and_then(Value::as_i64) else { return };
-        let me = &self.batch.self_id;
-        let clears = state_for(kernel, me).life.lock().expect("life poisoned").clears;
         jobs(kernel)
             .lock()
             .expect("jobs poisoned")
-            .insert((me.as_str().to_string(), job), (self.batch.own, clears));
+            .insert((self.batch.self_id.as_str().to_string(), job), self.batch.own);
     }
 
     /// The row id of a settled `recall` this agent made of its own rows (by id).
