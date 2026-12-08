@@ -1901,11 +1901,12 @@ async fn a_stalled_api_stream_ends_the_pass_with_an_error_row() {
     // the chat names a max_tokens, which the model entry caps (#940); the maximum kept
     // from an earlier pass on this model stands in for that read, so the silent endpoint
     // sees the pass alone
+    let kept = server::kept_key(&AgentId::from(STALL_AGENT), &rec(json!({"endpoint": ep})));
     crate::shared(&kernel)
         .budgets
         .lock()
         .expect("budgets poisoned")
-        .insert(format!("{STALL_AGENT} {ep} {MODEL} 0"), 64000);
+        .insert(kept, 64000);
     let started = std::time::Instant::now();
     let r = call(
         &kernel,
@@ -3130,4 +3131,89 @@ async fn a_refused_key_on_the_read_is_permanent() {
         fantastic_ai::provider::read_reason(e.status),
         fantastic_kernel::refusal::TRANSPORT_ERROR
     );
+}
+
+// ─── the chat's max_tokens and the model entry (#940) ────────────────────────
+
+/// `n` passes of a chat that names `chat_max`, the models GET answering `get_status` with
+/// `entry`: the POST bodies sent, and the number of GETs the models endpoint saw.
+async fn chat_max_passes(get_status: u16, entry: Value, extra: Value, chat_max: i64, n: usize) -> (Vec<Value>, usize) {
+    let tmp = TempDir::new().unwrap();
+    let srv = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/models/{MODEL}")))
+        .respond_with(ResponseTemplate::new(get_status).set_body_string(entry.to_string()))
+        .mount(&srv)
+        .await;
+    let mut events = vec![start(), text(&json!({"name": "done", "arguments": {}}).to_string())];
+    events.extend(stop("end_turn"));
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(sse(&events), "text/event-stream"))
+        .mount(&srv)
+        .await;
+    let ep = format!("{}/v1/messages", srv.uri());
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let id = format!("capmax{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let kernel = mk_unbounded_store(&tmp, &ep, &id, extra).await;
+    let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
+    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": chat_max})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for _ in 0..n {
+        call(&kernel, &id, json!({"type": "send", "text": "hi", "client_id": "t"})).await;
+        assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await, "the agents never went quiet");
+    }
+    let reqs = srv.received_requests().await.unwrap_or_default();
+    let gets = reqs.iter().filter(|r| r.method.as_str() == "GET").count();
+    let posts = reqs
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| serde_json::from_slice(&r.body).expect("json body"))
+        .collect();
+    (posts, gets)
+}
+
+/// #940: a chat that names `max_tokens` and a record with no `context_window`: the entry is
+/// read for the window; an entry with no `max_tokens` of its own does not refuse the pass,
+/// the chat's max is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_max_needs_no_max_tokens_on_the_entry() {
+    let entry = json!({"id": MODEL, "max_input_tokens": 200_000});
+    let (posts, gets) = chat_max_passes(200, entry, json!({}), 1000, 1).await;
+    assert_eq!(posts.len(), 1, "the pass did not run: {posts:?}");
+    assert_eq!(posts[0]["max_tokens"], json!(1000), "{:?}", posts[0]);
+    assert_eq!(gets, 1);
+}
+
+/// #940, the failure path: the models GET answers 500 and nothing else is left to read
+/// (the record names its window): the chat's own max stands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_models_read_that_fails_leaves_the_chats_max_standing() {
+    let (posts, gets) = chat_max_passes(500, json!({}), json!({"context_window": 200_000}), 1000, 1).await;
+    assert_eq!(posts.len(), 1, "the pass did not run: {posts:?}");
+    assert_eq!(posts[0]["max_tokens"], json!(1000), "{:?}", posts[0]);
+    assert_eq!(gets, 1);
+}
+
+/// #940, the kept path: the model's maximum read by the first pass is kept; the second pass
+/// of the same provider, endpoint and model caps by it without a GET.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_kept_maximum_spares_the_second_pass_its_read() {
+    let (posts, gets) = chat_max_passes(200, entry_max(64000), json!({}), 200_000, 2).await;
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[0]["max_tokens"], json!(64000), "{:?}", posts[0]);
+    assert_eq!(posts[1]["max_tokens"], json!(64000), "{:?}", posts[1]);
+    assert_eq!(gets, 1, "the second pass read the entry again");
+}
+
+/// #940: the chat's `max_tokens` knob is a positive int at its write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_non_positive_chat_max_is_refused_at_the_write() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_unbounded_store(&tmp, "http://unused.test/v1/messages", "capmax_zero", json!({})).await;
+    let chat = pair_chat(&kernel, &AgentId::from("capmax_zero")).await;
+    for bad in [0, -5] {
+        let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": bad})).await;
+        assert!(r.get("error").is_some(), "max_tokens={bad} was accepted: {r}");
+    }
 }
