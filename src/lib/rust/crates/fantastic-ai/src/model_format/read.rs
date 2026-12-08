@@ -1,7 +1,7 @@
 //! THE ANSWER, READ ONCE (#854): a pass's finished raw text, read with the dialect's
-//! `parse` ([`crate::dialect`]) into prose and calls of ours — no incremental call parsing
-//! and no streaming reader: the live stream shows text only, and what runs is read here,
-//! when the answer is whole.
+//! `parse` ([`crate::dialect`]) into prose and calls of ours. What runs is read here, when
+//! the answer is whole; the stream is read live only to find where the answer ends
+//! ([`super::end`], #947).
 //!
 //! What comes out ([`Read`]):
 //! - `text`, the answer as it is STORED: its prose and its calls in OUR form
