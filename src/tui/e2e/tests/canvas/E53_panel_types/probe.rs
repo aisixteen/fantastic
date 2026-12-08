@@ -24,6 +24,9 @@ fn overlay() -> String {
 /// A program with no verbs and no web handlers: the panel only draws.
 const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
+/// Whether the html panel's paragraph is drawn.
+const HTML_SHOWN: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>!!b.shadowRoot && b.shadowRoot.textContent.includes('html-53'))";
+
 /// The html panel: its renderer draws one marked paragraph.
 const HTML_JS: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = \"<p id='x'>html-53</p>\";\n}\n";
 
@@ -78,12 +81,14 @@ async fn drive(rig: &mut Rig, fit: bool) -> Result<(Value, Vec<Value>, Vec<Strin
         if !fit {
             rp.until(&format!("String({TERM_TEXT}).trim().length > 0"), seconds).await?;
         }
+        // the html renderer mounts after the frame is placed: its paragraph drawn, not a guessed wait
+        rp.until(HTML_SHOWN, seconds).await?;
         rp.settled().await?;
         let term_text = rp.js(TERM_TEXT).await?;
         seen.push(json!({
             "ids": rp.js(IDS).await?,
             "term": rp.js(&format!("{TERM_TEXT}.includes('MARK-53')")).await?,
-            "html": rp.js("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>!!b.shadowRoot && b.shadowRoot.textContent.includes('html-53'))").await?,
+            "html": rp.js(HTML_SHOWN).await?,
             "term_text": term_text.as_str().unwrap_or("").trim().chars().take(300).collect::<String>(),
             "overlay": rp.js(&overlay()).await?,
         }));
