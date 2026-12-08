@@ -9,8 +9,9 @@
 //! 2. The request's SETTLE is the next step ([`settled`]): the WHOLE answer is read once
 //!    with the dialect's parse ([`crate::model_format::read`]) — the stream fed only the live view. An answer whose calls
 //!    are malformed or foreign, or that has no call, is re-asked with a second request,
-//!    up to [`CALL_RETRIES`] times, with the failed answer and its report; nothing of a
-//!    failed attempt is stored or routed. After the last one the harness stops the
+//!    up to [`CALL_RETRIES`] times, with the failed answer and its report; each failed
+//!    attempt and its re-ask are stored as rows (`kind: attempt`, #862), never routed
+//!    and never taken as run. After the last one the harness stops the
 //!    pass with the `stop` call. An attempt whose thinking the harness cut at the
 //!    chat's cap (`stop_reason` [`THINKING_CUT`], #782) is re-asked ONCE with a short
 //!    "answer now" note; a second cut stops it the same way.
