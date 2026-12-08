@@ -1561,6 +1561,8 @@ async fn recall_pages_durable_store_and_context_status_shape() {
 async fn history_persists_and_round_trips() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "hist").await;
+    // The AI's own folder, as a persisted agent has it (the audit file never creates it).
+    std::fs::create_dir_all(tmp.path().join(".fantastic").join(format!("agents/{backend}"))).unwrap();
     // `done` because an answer with no call is re-asked (#795).
     script(
         &backend,
@@ -1605,8 +1607,10 @@ async fn history_persists_and_round_trips() {
     // persisting the store is a loader's job, so no conversation sidecar.
     let own = tmp.path().join(".fantastic").join(format!("agents/{backend}"));
     let names: Vec<String> = std::fs::read_dir(&own)
-        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
-        .unwrap_or_default();
+        .expect("the AI's own folder is readable")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
     assert!(
         names.iter().all(|n| n == "last_system_block.txt"),
         "the AI wrote a conversation sidecar on its own leg: {names:?}"
