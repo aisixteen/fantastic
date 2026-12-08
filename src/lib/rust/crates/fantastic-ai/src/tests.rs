@@ -6740,6 +6740,9 @@ mod stopped;
 /// The thinking cap per pass and the harness cut (#782).
 #[path = "tests_thinking_cap.rs"]
 mod thinking_cap;
+/// The end of an answer read while it streams (#947).
+#[path = "tests_done_cut.rs"]
+mod done_cut;
 /// The pass path of a pass and of its helpers; retries inside the pass (#766).
 #[path = "tests_pass_retry.rs"]
 mod pass_retry;

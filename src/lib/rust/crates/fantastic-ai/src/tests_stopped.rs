@@ -377,27 +377,21 @@ async fn model_stop_fails_chain() {
 }
 
 // T25
-/// `stop` beside `done`: `stop` wins, and the chain ends as in T24.
-/// Beside a `send`, the `send` is dispatched, as it is beside `done` (section 5, item 5).
+/// The first of `stop` and `done` ends the answer (#947): a `stop` first ends the chain as
+/// in T24 and the `done` after it is never read; a `stop` written after a `done` is never
+/// read. Beside a `send`, the `send` is dispatched, as it is beside `done` (section 5, item 5).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_beside_other_calls() {
     let why = "the task names a repository that is not there";
-    for (tag, other) in [("st_t25d", DONE)] {
-        for (i, answer) in [
-            format!("{}\n{other}", stop_call(why)),
-            format!("{other}\n{}", stop_call(why)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let tag = format!("{tag}{i}");
-            let out = run_chain(&tag, None, vec![pass(answer.clone()), pass(DONE)]).await;
-            assert_eq!(out.passes, 1, "{answer}");
-            assert_eq!(out.row, answer);
-            assert_model_stop(&out.status, why);
-            assert!(out.closed.contains(why), "{answer}: {}", out.closed);
-        }
-    }
+    let answer = format!("{}\n{DONE}", stop_call(why));
+    let out = run_chain("st_t25d0", None, vec![pass(answer.clone()), pass(DONE)]).await;
+    assert_eq!(out.passes, 1, "{answer}");
+    assert_eq!(out.row, stop_call(why), "the done after the stop is not read");
+    assert_model_stop(&out.status, why);
+    assert!(out.closed.contains(why), "{answer}: {}", out.closed);
+    let answer = format!("{DONE}\n{}", stop_call(why));
+    let decl = crate::model_format::of(crate::dialect::DEFAULT_ID);
+    assert_eq!(crate::model_format::end::settle(&answer, decl), (DONE, None), "the stop after the done is not read");
 
     // beside a `send`: the `send` reaches its target, and the chain ends failed
     let tmp = TempDir::new().unwrap();
@@ -457,4 +451,26 @@ async fn two_writers_same_outcome() {
     assert_eq!(harness.stops[0]["reason"], model.stops[0]["reason"]);
     assert_eq!(harness.stops[0]["errors"].as_array().map(Vec::len), Some(n));
     assert!(model.stops[0].get("errors").is_none(), "{}", model.stops[0]);
+}
+
+/// THE REPEAT (#947): an answer writing the same call three times in a row runs none of
+/// it; the model is re-asked once with the note naming the call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_call_runs_nothing_and_is_re_asked() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "st_rep").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    let fb = script(&b, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let side = call_envelope(b.as_str(), json!({"type": "send", "text": "once more"}), Some("null"));
+    let s = script(&a, vec![pass(format!("{side}\n{side}\n{side}\n{side}")), pass(DONE)], Duration::ZERO);
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            a.clone(),
+            json!({"type": "send", "text": "go", "client_id": "probe"}),
+        )]))
+        .await;
+    assert!(until_passes(&s, 2).await, "the repeat was never re-asked");
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(fb.passes_served(), 0, "nothing of the repeating answer ran");
+    let note = crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", "send"), ("count", "3")]);
+    assert!(s.request(1).contains(&note), "{}", s.request(1));
 }

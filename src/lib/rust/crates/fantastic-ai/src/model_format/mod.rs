@@ -13,6 +13,7 @@
 //! keep it ([`crate::tool_parse`]).
 
 pub(crate) mod cache;
+pub(crate) mod end;
 pub(crate) mod map;
 pub(crate) mod model_id;
 pub(crate) mod pass;
@@ -22,6 +23,8 @@ pub(crate) mod trace;
 
 #[cfg(test)]
 mod tests_cache;
+#[cfg(test)]
+mod tests_end;
 #[cfg(test)]
 mod tests_chain;
 #[cfg(test)]
@@ -182,6 +185,8 @@ pub(crate) const NOTICE_OMITTED: &str = include_str!("res/shared/notice_omitted.
 pub(crate) const NOTICE_STRIPPED: &str = include_str!("res/shared/notice_stripped.txt");
 /// The re-ask after the harness cut a pass's thinking at its cap (`{budget}`, #782).
 pub(crate) const NOTICE_THINKING_CUT: &str = include_str!("res/shared/notice_thinking_cut.txt");
+/// The note that re-asks an answer that repeated a call (#947): `{name}`, `{count}`.
+pub(crate) const NOTICE_REPEAT: &str = include_str!("res/shared/notice_repeat.txt");
 /// The harness's `stop` reason after a second thinking cut in one pass (`{budget}`, #782).
 pub(crate) const STOP_REASON_THINKING: &str = include_str!("res/shared/stop_reason_thinking.txt");
 

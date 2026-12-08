@@ -443,6 +443,8 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     };
     let mut meter = harness_meter(args, provider.as_ref());
     let mut cut = false;
+    // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends
+    let mut end = crate::model_format::end::Live::new(&provider.model(), call_form(agent_id, kernel).as_deref());
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
     // which feed only the live view
     let mut whole = String::new();
@@ -463,6 +465,10 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
                     cut = true;
                     break;
                 }
+                if let Some(at) = end.end(&whole) {
+                    whole.truncate(at);
+                    break;
+                }
             }
             Err(e) => return failed(&rid, &e),
         }
@@ -479,6 +485,14 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
         }
     }
     reply
+}
+
+/// The call form `agent_id`'s record names ([`crate::dialect::CALL_FORM`]).
+pub(crate) fn call_form(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Option<String> {
+    crate::helpers::agent_meta(agent_id, kernel)
+        .get(crate::dialect::CALL_FORM)
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its

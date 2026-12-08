@@ -899,7 +899,12 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // read in a clean fault scope: a report written for the model (its form, its hint) that
     // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
     let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
-    let (mut read, refused) = crate::model_format::map::capture(|| crate::model_format::read::read_at(&raw, rec.cur().decl, bound));
+    // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
+    let decl = rec.cur().decl;
+    let ((mut read, repeated), refused) = crate::model_format::map::capture(|| {
+        let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
+        (crate::model_format::read::read_at(kept, decl, bound), repeated)
+    });
     if let Some(fault) = refused {
         let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
         let f = abort_parts(&rec.parts, e).await;
@@ -916,6 +921,11 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let thought_cut = read.bad.is_none() && report.stop_reason.as_deref() == Some(THINKING_CUT);
     if thought_cut {
         read.bad = Some(thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta));
+    }
+    // A REPEAT (#947): nothing of the answer runs, it is re-asked with a note naming the call
+    if let (None, Some(name)) = (&read.bad, &repeated) {
+        let n = crate::model_format::end::REPEATS.to_string();
+        read.bad = Some(crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", name), ("count", &n)]));
     }
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
