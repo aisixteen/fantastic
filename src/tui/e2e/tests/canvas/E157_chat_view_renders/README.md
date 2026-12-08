@@ -18,5 +18,5 @@ provider writes calls in the `xml` form.
 | 7 | after a page reload the cell draws the same history (bubbles, the `2 tool calls` row first, the inquiry's rows after it, no raw `[reply to` text in a bubble) |
 | 8 | a message sent to the chat from outside the page (its `send`, another client) shows as a person bubble while the stub still holds its answer (#963) |
 | 9 | once the answer came, that message shows once, above the answer |
-| 10 | a second chat on `call_form: xml` answers words and a raw `<invoke name="done">`: once the pass settles its bubble is the words alone, no raw call text, with no reload (#951) |
+| 10 | a second chat on `call_form: xml` answers words and a raw `<invoke name="done">` twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951) |
 | 11 | no page error |

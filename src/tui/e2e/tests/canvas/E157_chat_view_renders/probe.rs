@@ -35,6 +35,7 @@ const OUTSIDE: &str = "a note from outside the page";
 const HOLD: f64 = 6.0;
 /// The xml chat's answer: words, then a raw `done` call in the `xml` form.
 const XML_ANSWER: &str = "All set.\n<invoke name=\"done\">\n</invoke>";
+const XML_FIRST: &str = "Warmed up.\n<invoke name=\"done\">\n</invoke>";
 
 /// The scripted model: the newest message picks the pass.
 fn responder(req: &Value) -> (String, Plan) {
@@ -54,6 +55,9 @@ fn responder(req: &Value) -> (String, Plan) {
     }
     if last.contains(OUTSIDE) {
         return (format!("Outside answered. {DONE}"), Plan::stalled(HOLD));
+    }
+    if last.contains("first settle xml") {
+        return (XML_FIRST.to_string(), Plan::default());
     }
     if last.contains("settle xml") {
         return (XML_ANSWER.to_string(), Plan::default());
@@ -137,8 +141,31 @@ async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut M
     Ok(())
 }
 
-/// f) a chat writing calls in the `xml` form: once its pass settles, its bubble is the
-/// answer's words, the raw call gone, with no reload.
+/// Type `text` into chat cell `id` and press Send.
+async fn say_in(pg: &Page, id: &str, text: &str) -> Result<()> {
+    let js = format!(
+        "(()=>{{const i=doc.getElementById('text'); i.value={}; i.dispatchEvent(new Event('input',{{bubbles:true}})); doc.getElementById('send').click(); return true;}})()",
+        serde_json::to_string(text)?
+    );
+    in_frame(pg, id, &js).await?;
+    Ok(())
+}
+
+/// Until chat cell `id` has streamed `raw` live (the recorder below saw a bubble opening with
+/// its words and holding a raw call) and then ended
+/// its pass (its call's end read: idle, reason ok), at most `secs`.
+async fn streamed_and_ended(pg: &Page, id: &str, raw: &str, secs: f64) -> Result<bool> {
+    let js = format!(
+        "(()=>{{const st=doc.getElementById('state').dataset; return (window.__e157x||[]).some(t=>t.trim().startsWith({})) && st.phase==='idle' && st.reason==='ok';}})()",
+        serde_json::to_string(raw.split('\n').next().unwrap_or(raw))?
+    );
+    pg.until_fn(secs, || async { Ok(truthy(&in_frame(pg, id, &js).await?)) }).await
+}
+
+/// f) a chat writing calls in the `xml` form: once a pass settles, its bubble is the
+/// answer's words, the raw call gone, with no reload. Two passes: the first of a fresh
+/// view is drawn again anyway (its view still owes a redraw from its boot); the second
+/// is the case.
 async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let made = make_chat(rig, json!({"id": "chat_e157x", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
         "call_form": "xml", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 800).await?;
@@ -147,28 +174,38 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
     if !drawn {
         return Err(format!("the xml chat view never drew: {made}").into());
     }
+    // what the bubbles show live, kept as they change: the raw call is seen streaming
     in_frame(
         pg,
         "chat_e157x",
-        "(()=>{const i=doc.getElementById('text'); i.value='please settle xml'; i.dispatchEvent(new Event('input',{bubbles:true})); doc.getElementById('send').click(); return true;})()",
+        "(()=>{window.__e157x=[]; new MutationObserver(()=>{for (const m of doc.querySelectorAll('#dialog .who.assistant .msg')) if (m.textContent.includes('</invoke>') && !window.__e157x.includes(m.textContent)) window.__e157x.push(m.textContent);}).observe(doc.getElementById('dialog'),{childList:true,subtree:true,characterData:true}); return true;})()",
     )
     .await?;
+    say_in(pg, "chat_e157x", "first settle xml").await?;
+    let first = streamed_and_ended(pg, "chat_e157x", XML_FIRST, 25.0).await?;
+    say_in(pg, "chat_e157x", "please settle xml").await?;
+    let ended = streamed_and_ended(pg, "chat_e157x", XML_ANSWER, 25.0).await?;
+    let words = |g: &Value| {
+        let agent = strings(&g["agent"]);
+        agent.iter().any(|m| m.trim() == "Warmed up.") && agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains("<invoke"))
+    };
     let got = std::sync::Mutex::new(json!({}));
-    pg.until_fn(25.0, || async {
+    pg.until_fn(10.0, || async {
         let now = in_frame(pg, "chat_e157x", BUBBLES).await?;
-        let agent = strings(&now["agent"]).iter().map(|m| (*m).to_string()).collect::<Vec<_>>();
-        let hit = agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains("<invoke"));
+        let hit = words(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
     })
     .await?;
     let got = got.into_inner().expect("lock");
-    info.insert("xml_settled".into(), got.clone());
+    let live = pg.js("window.__e157x || []").await?;
+    let hist = rig.cell_call("chat_e157x", json!({"type": "history"})).await?;
+    let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["id"], x["role"], x["kind"], x["head"]])).collect();
+    info.insert("history_xml".into(), json!(rows));
+    info.insert("xml_settled".into(), json!({"first": first, "ended": ended, "view": got, "live_raw": live}));
     r.set(
         "10 a settled xml answer shows its words, no raw call, with no reload",
-        strings(&got["user"]).iter().any(|m| m.contains("please settle xml"))
-            && strings(&got["agent"]).iter().any(|m| m.trim() == "All set.")
-            && !strings(&got["agent"]).iter().any(|m| m.contains("<invoke")),
+        first && ended && strings(&got["user"]).iter().any(|m| m.contains("please settle xml")) && words(&got),
     );
     Ok(())
 }
@@ -273,6 +310,7 @@ mod tests {
         assert_eq!(pick("something"), format!("ok {DONE}"));
         assert_eq!(pick(&format!("[from x]\n{OUTSIDE}")), format!("Outside answered. {DONE}"));
         assert_eq!(pick("please settle xml"), XML_ANSWER);
+        assert_eq!(pick("first settle xml"), XML_FIRST);
     }
 
     #[test]
