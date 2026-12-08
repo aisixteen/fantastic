@@ -6747,6 +6747,9 @@ mod stall;
 /// The `stop` call: the harness's and the model's (#766).
 #[path = "tests_stopped.rs"]
 mod stopped;
+/// A job's end message and the chain that started it (#961).
+#[path = "tests_job_end.rs"]
+mod job_end;
 /// The thinking cap per pass and the harness cut (#782).
 #[path = "tests_thinking_cap.rs"]
 mod thinking_cap;

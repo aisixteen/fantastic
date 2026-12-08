@@ -582,6 +582,42 @@ async fn keep_note(
     None
 }
 
+/// THE JOBS THIS AGENT'S CALLS STARTED (#961), by `(agent, job_id)`: the chain of the
+/// call that started each (its incarnation and stops when the routing decided, its
+/// clears when the `start` replied). Kept on the kernel past a delete, as the
+/// incarnation is: a job of a deleted agent's chain is still that chain's.
+type JobChains = Mutex<HashMap<(String, i64), (Born, u64)>>;
+
+fn jobs(kernel: &Kernel) -> Arc<JobChains> {
+    kernel.extension::<JobChains>("ai_core.job_chains")
+}
+
+/// The job id an exec job's end message names: its text opens with
+/// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`).
+fn ended_job_id(text: &str) -> Option<i64> {
+    text.strip_prefix("[exec job ")?.split_once(" ended]")?.0.parse().ok()
+}
+
+/// THE END OF A JOB THIS AGENT STARTED, from its own end message (sent as the agent's own
+/// call): whether the chain whose call started it has ended — a stop, a clear, a
+/// previous incarnation. Such a message is kept as a `late` row and wakes nothing, as a
+/// late reply is ([`crate::verbs::save_late`]). A pass that ended with `done` did not end
+/// its chain. The job is forgotten here: its end comes once. A text that is no job end,
+/// or names a job no call of this agent started, is not one.
+pub(crate) fn job_ended(kernel: &Kernel, self_id: &AgentId, text: &str) -> bool {
+    let Some(job) = ended_job_id(text) else { return false };
+    let Some((born, clears)) = jobs(kernel)
+        .lock()
+        .expect("jobs poisoned")
+        .remove(&(self_id.as_str().to_string(), job))
+    else {
+        return false;
+    };
+    let now = Born::of(kernel, self_id.as_str());
+    let cleared = state_for(kernel, self_id).life.lock().expect("life poisoned").clears;
+    now.0 != born.0 || now.1 != born.1 || cleared != clears
+}
+
 /// Drop a deleted agent's open inquiries ([`crate::verbs::on_delete`]).
 pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
     open_inquiries(kernel)
@@ -1076,6 +1112,8 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         // it has one, so every `↑` and every `batch` names a row the model can see.
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
+        // this agent's own chain, read now: a job a call of it starts is this chain's
+        own: Born::of(&kernel, self_id.as_str()),
     };
     let owed: HashMap<String, usize> = units.iter().fold(HashMap::new(), |mut m, u| {
         *m.entry(u.dest.clone()).or_insert(0) += 1;
@@ -1153,6 +1191,9 @@ struct Batch {
     message_id: Option<i64>,
     token: String,
     cap: i64,
+    /// This agent's own incarnation and stops when the routing decided: the chain a
+    /// job its calls start belongs to.
+    own: Born,
 }
 
 impl Batch {
@@ -1242,6 +1283,21 @@ impl Reply {
         self.settle(kernel, out, None).await;
     }
 
+    /// A `start` that started a job: the job is this pass's chain's, and its end message
+    /// is judged by it ([`job_ended`]). The reply's `job_id` names it.
+    fn note_job(&self, kernel: &Kernel, out: &fantastic_kernel::Outcome) {
+        if out.status != Status::Completed || self.sent.1.get("type").and_then(Value::as_str) != Some("start") {
+            return;
+        }
+        let Some(job) = out.result.get("job_id").and_then(Value::as_i64) else { return };
+        let me = &self.batch.self_id;
+        let clears = state_for(kernel, me).life.lock().expect("life poisoned").clears;
+        jobs(kernel)
+            .lock()
+            .expect("jobs poisoned")
+            .insert((me.as_str().to_string(), job), (self.batch.own, clears));
+    }
+
     /// The row id of a settled `recall` this agent made of its own rows (by id).
     fn image_recall(&self, out: &fantastic_kernel::Outcome) -> Option<i64> {
         let o = self.owed.as_ref()?;
@@ -1253,6 +1309,7 @@ impl Reply {
     /// The reply is rendered and delivered, with the images of the row it recalled.
     async fn settle(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome, attached: Option<crate::images::Attached>) {
         let me = &self.batch.self_id;
+        self.note_job(kernel, &out);
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
