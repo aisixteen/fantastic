@@ -443,6 +443,12 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     };
     let mut meter = harness_meter(args, provider.as_ref());
     let mut cut = false;
+    // a whole `done` ends the answer: calls written after it are never read (#947)
+    let call_form = crate::helpers::agent_meta(agent_id, kernel)
+        .get(crate::dialect::CALL_FORM)
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut done_cut = crate::dialect::DoneCut::new(&provider.model(), call_form.as_deref());
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
     // which feed only the live view
     let mut whole = String::new();
@@ -461,6 +467,11 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
                         .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": THINK_CLOSE}))
                         .await;
                     cut = true;
+                    break;
+                }
+                if let Some(at) = done_cut.as_mut().and_then(|d| d.end(&whole)) {
+                    whole.truncate(at);
+                    whole.truncate(whole.trim_end().len());
                     break;
                 }
             }

@@ -485,6 +485,12 @@ pub async fn begin(
         return remote.begin(messages, max_tokens, deadline, live, done, launched).await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
+    // a whole `done` ends the answer: calls written after it are never read (#947)
+    let call_form = crate::helpers::agent_meta(owner, kernel)
+        .get(crate::dialect::CALL_FORM)
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut done_cut = crate::dialect::DoneCut::new(&provider.model(), call_form.as_deref());
     let pid = kernel.spawn_task(owner, "complete", async move {
         let mut done = done;
         let read = async {
@@ -494,6 +500,11 @@ pub async fn begin(
                 let ProviderEvent::Token(t) = ev?;
                 live.token(&t).await;
                 text.push_str(&t);
+                if let Some(at) = done_cut.as_mut().and_then(|d| d.end(&text)) {
+                    text.truncate(at);
+                    text.truncate(text.trim_end().len());
+                    break;
+                }
             }
             Ok(text)
         };

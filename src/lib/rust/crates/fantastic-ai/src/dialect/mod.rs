@@ -146,6 +146,42 @@ pub fn for_model(model: &str, call_form: Option<&str>) -> &'static Dialect {
         .map_or_else(|| by_id(if call_form == Some(XML_ID) { XML_ID } else { DEFAULT_ID }), |(_, _, d)| &**d)
 }
 
+/// THE END OF AN ANSWER (#947): a model writing one of our own forms ([`DEFAULT_ID`],
+/// [`XML_ID`]) that writes a SECOND whole `done` call is past its answer: the answer ends
+/// where that second `done` starts, and the stream is read no further. Every call before it
+/// stands (a `stop` beside the first `done` still wins). A model with a native dialect ends
+/// on its template's own tokens: never cut here.
+pub struct DoneCut {
+    dialect: &'static Dialect,
+    /// Call blocks already looked at.
+    seen: usize,
+}
+
+impl DoneCut {
+    /// The cut for `model` on a provider whose record names `call_form`; none for a
+    /// native dialect.
+    #[must_use]
+    pub fn new(model: &str, call_form: Option<&str>) -> Option<Self> {
+        let dialect = for_model(model, call_form);
+        [DEFAULT_ID, XML_ID].contains(&dialect.id).then_some(Self { dialect, seen: 0 })
+    }
+
+    /// Fed the whole answer so far: `Some(at)` when it ended at byte `at`, where its second
+    /// whole `done` starts. A block is judged once the next one starts.
+    pub fn end(&mut self, whole: &str) -> Option<usize> {
+        let starts = (self.dialect.starts)(whole);
+        if starts.len() <= self.seen {
+            return None;
+        }
+        let from = self.seen.max(2);
+        self.seen = starts.len();
+        let dones = |upto: usize| {
+            (self.dialect.parse)(&whole[..upto]).map_or(0, |(_, calls)| calls.iter().filter(|c| c.name == "done").count())
+        };
+        (from..starts.len()).find(|&i| dones(starts[i]) >= 2).map(|i| starts[i - 1])
+    }
+}
+
 /// The id of our own form: the dialect of every model not declared.
 pub const DEFAULT_ID: &str = "json";
 

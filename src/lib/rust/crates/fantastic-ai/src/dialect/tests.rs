@@ -683,3 +683,46 @@ fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     let bad = r.bad.expect("reported");
     assert!(bad.contains("<invoke name=\"done\">"), "{bad}");
 }
+
+/// #947: an answer of our own form ends where its SECOND whole `done` starts, fed piece by
+/// piece: the calls before it stand (a `stop` beside the first `done` included); one `done`
+/// with prose or calls after it, calls with no `done` and a native dialect are never cut.
+#[test]
+fn a_second_done_ends_an_answer_of_our_form() {
+    let feed = |cut: &mut DoneCut, text: &str| -> Option<usize> {
+        let mut whole = String::new();
+        for ch in text.chars() {
+            whole.push(ch);
+            if let Some(at) = cut.end(&whole) {
+                return Some(at);
+            }
+        }
+        None
+    };
+    let send = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"worker_exec\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"reflect\"}</parameter>\n</invoke>\n\n";
+    let done = "<invoke name=\"done\">\n</invoke>\n\n";
+    let stop = "<invoke name=\"stop\">\n<parameter name=\"reason\">\"x\"</parameter>\n</invoke>\n\n";
+    let runaway = format!("{send}{done}{stop}{}", done.repeat(50));
+    let mut cut = DoneCut::new("claude-sonnet-5-5", Some(XML_ID)).expect("xml is ours");
+    let at = feed(&mut cut, &runaway).expect("cut");
+    assert_eq!(&runaway[..at], format!("{send}{done}{stop}"), "the answer ends where the second done starts");
+    let (_, calls) = (by_id(XML_ID).parse)(&runaway[..at]).unwrap();
+    assert_eq!(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["send", "done", "stop"]);
+
+    let json_send = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"a\"},\"payload\":{\"type\":\"reflect\"}}}\n";
+    let json_done = "{\"name\":\"done\",\"arguments\":{}}\n";
+    let json_runaway = format!("{json_send}{json_done}{}", json_done.repeat(20));
+    let mut cut = DoneCut::new("claude-sonnet-5-5", None).expect("json is ours");
+    let at = feed(&mut cut, &json_runaway).expect("cut");
+    assert_eq!(&json_runaway[..at], format!("{json_send}{json_done}"));
+
+    for (why, text) in [
+        ("prose after done", format!("{send}{done}That is all for now.")),
+        ("a stop after done", format!("{send}{done}{stop}")),
+        ("no done", send.repeat(5)),
+    ] {
+        let mut cut = DoneCut::new("claude-sonnet-5-5", Some(XML_ID)).unwrap();
+        assert_eq!(feed(&mut cut, &text), None, "{why}");
+    }
+    assert!(DoneCut::new("qwen3.5-27b", Some(XML_ID)).is_none(), "a native dialect ends on its own tokens");
+}
