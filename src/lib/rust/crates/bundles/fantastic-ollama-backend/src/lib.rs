@@ -299,6 +299,12 @@ fn consume_ndjson(
                         };
                         note_usage(&parsed, &st.report);
                         decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
+                        if pending.back().is_some_and(Result::is_err) {
+                            // An in-stream error ends the pass: nothing after it is read.
+                            finished = true;
+                            st.buf.clear();
+                            break;
+                        }
                     }
                 }
             }
@@ -366,6 +372,11 @@ fn decode_chunk_into(
     wrap: &mut ThinkWrap,
     out: &mut VecDeque<Result<ProviderEvent, ProviderError>>,
 ) {
+    // An `{"error": "..."}` line after the 200 is a failed pass, not an end of stream (issue #945).
+    if let Some(e) = parsed.get("error").and_then(Value::as_str) {
+        out.push_back(Err(ProviderError::transport(format!("ollama: stream error: {e}"))));
+        return;
+    }
     let Some(msg) = parsed.get("message") else {
         return;
     };

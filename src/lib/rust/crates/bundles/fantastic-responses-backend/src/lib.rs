@@ -515,18 +515,19 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|r| r.get("error"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            let code = err.get("code").and_then(Value::as_str).unwrap_or("");
             return Err(ProviderError::in_stream(
                 format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)),
-                code,
+                fantastic_ai::provider::in_stream_kind(&err),
             ));
         }
         "error" => {
-            let code = obj
-                .get("code")
-                .or_else(|| obj.get("error").and_then(|e| e.get("code")))
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            // The event's own `code`, else the nested error's `code` or `type`.
+            let top = obj.get("code").and_then(Value::as_str).unwrap_or("");
+            let code = if fantastic_ai::provider::in_stream_class(top) == fantastic_ai::provider::ErrorClass::Pass {
+                obj.get("error").map_or(top, fantastic_ai::provider::in_stream_kind)
+            } else {
+                top
+            };
             return Err(ProviderError::in_stream(
                 format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)),
                 code,

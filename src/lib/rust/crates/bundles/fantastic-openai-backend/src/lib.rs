@@ -209,6 +209,12 @@ fn consume_sse(
                     while let Some(pos) = st.buf.iter().position(|b| *b == b'\n') {
                         let line: Vec<u8> = st.buf.drain(..=pos).collect();
                         decode_line(&line[..line.len() - 1], &mut st, &mut pending);
+                        if pending.back().is_some_and(Result::is_err) {
+                            // An in-stream error ends the pass: nothing after it is read.
+                            finished = true;
+                            st.buf.clear();
+                            break;
+                        }
                     }
                 }
             }
@@ -236,6 +242,11 @@ fn decode_line(line: &[u8], st: &mut SseState, out: &mut VecDeque<Result<Provide
     let Ok(parsed) = serde_json::from_str::<Value>(data) else {
         return;
     };
+    // An `{"error": {..}}` line after the 200 is a failed pass, not an end of stream (issue #945).
+    if let Some(err) = parsed.get("error").filter(|e| e.is_object()) {
+        out.push_back(Err(ProviderError::in_stream_error("openai: stream error", err)));
+        return;
+    }
     note_usage(&parsed, &st.report);
     decode_chunk_into(&parsed, &mut st.wrap, out);
 }

@@ -93,6 +93,20 @@ pub fn in_stream_class(kind: &str) -> ErrorClass {
     }
 }
 
+/// The kind an in-stream `error` object names itself by: its `code` when that is a kind
+/// [`in_stream_class`] knows (OpenAI's `invalid_api_key` rides under the type
+/// `invalid_request_error`), else its `type`, else the `code`. Neither a string: empty (Pass).
+#[must_use]
+pub fn in_stream_kind(err: &Value) -> &str {
+    let code = err.get("code").and_then(Value::as_str).unwrap_or("");
+    let ty = err.get("type").and_then(Value::as_str).unwrap_or("");
+    if in_stream_class(code) != ErrorClass::Pass || ty.is_empty() {
+        code
+    } else {
+        ty
+    }
+}
+
 /// The class a wire `reason` names — how a failure crosses a `complete` reply
 /// ([`ProviderError::reason`] is the other direction). A provider that cannot be
 /// reached by name, or refuses the caller, is permanent like a refused key.
@@ -220,6 +234,16 @@ impl ProviderError {
             kind: "RuntimeError",
             class: in_stream_class(kind),
         }
+    }
+
+    /// An `error` OBJECT the provider sent inside a 200 stream (`{message, type, code}`):
+    /// its message behind `prefix`, classed by [`in_stream_kind`]. Issue #945.
+    pub fn in_stream_error(prefix: &str, err: &Value) -> Self {
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .map_or_else(|| crate::helpers::shown(err), str::to_string);
+        Self::in_stream(format!("{prefix}: {msg}"), in_stream_kind(err))
     }
 
     /// A failure of the link: a retry may succeed.

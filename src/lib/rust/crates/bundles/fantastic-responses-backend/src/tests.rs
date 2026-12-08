@@ -1048,3 +1048,16 @@ fn caching_takes_the_two_modes_and_refuses_anything_else() {
         assert_eq!(refused["arg"], json!("caching"), "{refused}");
     }
 }
+
+#[tokio::test]
+async fn an_in_stream_error_with_only_a_type_is_classed_by_it() {
+    for fault in [
+        json!({"type": "error", "error": {"type": "server_error", "message": "boom"}}),
+        json!({"type": "response.failed", "response": {"error": {"type": "server_error", "message": "boom"}}}),
+    ] {
+        let e = in_stream_fault(fault).await;
+        assert!(e.is_transient(), "{e}");
+    }
+    let e = in_stream_fault(json!({"type": "error", "error": {"type": "whatever", "message": "boom"}})).await;
+    assert_eq!(e.class, fantastic_ai::provider::ErrorClass::Pass, "{e}");
+}

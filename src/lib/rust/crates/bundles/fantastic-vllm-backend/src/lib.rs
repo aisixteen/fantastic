@@ -870,6 +870,10 @@ impl SseState {
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
         })?;
+        // An `{"error": {..}}` chunk after the 200 is a failed pass, with its own message (issue #945).
+        if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
+            return Err(ProviderError::in_stream_error("vllm: stream error", err));
+        }
         // `usage.prompt_tokens` and a `length` finish → `max_tokens`
         fantastic_ai::think::note_openai_usage(&obj, &self.report);
         if let Some(u) = obj.get("usage").filter(|u| u.is_object()) {
