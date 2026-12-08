@@ -430,7 +430,7 @@ impl SseState {
 }
 
 /// Decode ONE `data:` line into the events it produces. `Err` is terminal.
-fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, String> {
+fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, ProviderError> {
     let mut out: Vec<ProviderEvent> = Vec::new();
     if !line.starts_with("data:") {
         return Ok(out);
@@ -476,12 +476,12 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
             st.kinds.push(kind.clone());
             if kind.as_str() == Some("function_call") {
                 let name = item.get("name").cloned().unwrap_or(Value::Null);
-                return Err(format!(
+                return Err(ProviderError::raised(format!(
                     "responses stream carried a native function_call item ({}): the \
                      model wrote a JSON tool call, which this kernel does not parse — \
                      calls are `{{json}}` text",
                     py_repr_value(&name)
-                ));
+                )));
             }
         }
         "response.completed" | "response.incomplete" => {
@@ -515,10 +515,23 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|r| r.get("error"))
                 .cloned()
                 .unwrap_or(Value::Null);
-            return Err(format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)));
+            return Err(ProviderError::in_stream(
+                format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)),
+                fantastic_ai::provider::in_stream_kind(&err),
+            ));
         }
         "error" => {
-            return Err(format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)));
+            // The event's own `code`, else the nested error's `code` or `type`.
+            let top = obj.get("code").and_then(Value::as_str).unwrap_or("");
+            let code = if fantastic_ai::provider::in_stream_class(top) == fantastic_ai::provider::ErrorClass::Pass {
+                obj.get("error").map_or(top, fantastic_ai::provider::in_stream_kind)
+            } else {
+                top
+            };
+            return Err(ProviderError::in_stream(
+                format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)),
+                code,
+            ));
         }
         _ => {} // created / in_progress / *.done / content_part.* — ignored
     }
@@ -621,7 +634,7 @@ fn consume_sse(
                             Ok(events) => pending.extend(events.into_iter().map(Ok)),
                             Err(e) => {
                                 finished = true;
-                                pending.push_back(Err(ProviderError::raised(e)));
+                                pending.push_back(Err(e));
                                 break;
                             }
                         }

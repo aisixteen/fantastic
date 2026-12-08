@@ -150,3 +150,44 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
         );
     }
 }
+
+/// Two tokens stream, then a data line carrying `{"error": <error>}` (issue #945): the errors raised.
+fn error_after_tokens(error: &str) -> ProviderError {
+    let mut s = st();
+    let mut out = VecDeque::new();
+    for l in [
+        r#"data: {"choices":[{"delta":{"content":"par"}}]}"#,
+        r#"data: {"choices":[{"delta":{"content":"tial"}}]}"#,
+    ] {
+        decode_line(l.as_bytes(), &mut s, &mut out);
+    }
+    decode_line(format!("data: {{\"error\":{error}}}").as_bytes(), &mut s, &mut out);
+    assert_eq!(tokens(&out), "partial");
+    let errs: Vec<ProviderError> = out.into_iter().filter_map(Result::err).collect();
+    assert_eq!(errs.len(), 1, "an in-stream error line must raise one error, not end the stream as a finished answer");
+    errs.into_iter().next().unwrap()
+}
+
+#[test]
+fn an_in_stream_server_error_line_is_transient() {
+    for error in [
+        r#"{"message":"overloaded","type":"server_error"}"#,
+        r#"{"message":"overloaded","code":"server_error"}"#,
+    ] {
+        let e = error_after_tokens(error);
+        assert!(e.is_transient(), "{e}");
+        assert!(e.message.contains("overloaded"), "{e}");
+    }
+}
+
+#[test]
+fn an_in_stream_bad_request_line_stays_a_pass_failure() {
+    let e = error_after_tokens(r#"{"message":"bad","type":"invalid_request_error","code":null}"#);
+    assert_eq!(e.class, fantastic_ai::provider::ErrorClass::Pass, "{e}");
+}
+
+#[test]
+fn an_in_stream_refused_key_line_is_permanent() {
+    let e = error_after_tokens(r#"{"message":"no","type":"invalid_request_error","code":"invalid_api_key"}"#);
+    assert_eq!(e.permanent_code(), Some(fantastic_kernel::refusal::UNAUTHORIZED), "{e}");
+}

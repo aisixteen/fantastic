@@ -1170,3 +1170,22 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
         );
     }
 }
+
+/// A token streams, then the chunk `error` (issue #945): the errors raised.
+fn error_after_tokens(error: Value) -> ProviderError {
+    let mut wrap = ThinkWrap::new();
+    let mut out: VecDeque<Result<ProviderEvent, ProviderError>> = VecDeque::new();
+    decode_chunk_into(&json!({"message": {"content": "par"}}), &mut wrap, &mut out);
+    decode_chunk_into(&error, &mut wrap, &mut out);
+    let errs: Vec<ProviderError> = out.into_iter().filter_map(Result::err).collect();
+    assert_eq!(errs.len(), 1, "an in-stream error line must raise one error, not end the stream as a finished answer");
+    errs.into_iter().next().unwrap()
+}
+
+#[test]
+fn an_in_stream_error_line_is_a_transport_failure() {
+    let e = error_after_tokens(json!({"error": "model runner has unexpectedly stopped"}));
+    assert!(e.is_transient(), "{e}");
+    assert!(e.message.contains("model runner has unexpectedly stopped"), "{e}");
+    assert!(e.message.contains("ollama: stream error"), "{e}");
+}

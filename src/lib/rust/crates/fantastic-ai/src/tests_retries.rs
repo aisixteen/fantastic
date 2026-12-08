@@ -222,3 +222,31 @@ fn a_credential_error_is_permanent() {
         Some(fantastic_kernel::refusal::UNAUTHORIZED)
     );
 }
+
+/// Issue #945: the whole in-stream classifier, one row per kind it names.
+#[test]
+fn in_stream_class_names_every_kind() {
+    use crate::provider::{in_stream_class, ErrorClass};
+    use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
+    let table = [
+        ("api_error", ErrorClass::Transient),
+        ("overloaded_error", ErrorClass::Transient),
+        ("rate_limit_error", ErrorClass::Transient),
+        ("timeout_error", ErrorClass::Transient),
+        ("server_error", ErrorClass::Transient),
+        ("rate_limit_exceeded", ErrorClass::Transient),
+        ("service_unavailable_error", ErrorClass::Transient),
+        ("authentication_error", ErrorClass::Permanent(UNAUTHORIZED)),
+        ("permission_error", ErrorClass::Permanent(UNAUTHORIZED)),
+        ("invalid_api_key", ErrorClass::Permanent(UNAUTHORIZED)),
+        ("not_found_error", ErrorClass::Permanent(NOT_FOUND)),
+        ("model_not_found", ErrorClass::Permanent(NOT_FOUND)),
+        ("invalid_request_error", ErrorClass::Pass),
+        ("invalid_prompt", ErrorClass::Pass),
+        ("something_new", ErrorClass::Pass),
+        ("", ErrorClass::Pass),
+    ];
+    for (kind, want) in table {
+        assert_eq!(in_stream_class(kind), want, "{kind:?}");
+    }
+}
