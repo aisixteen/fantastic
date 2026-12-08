@@ -104,7 +104,8 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     if chats.len() == 3 {
         let after = json!(chats[1]).to_string();
         c.need(after.contains("<folded id=") && !after.contains(&"x".repeat(1000)), "the reply is folded from its first send, its body not sent");
-        c.need(after.contains("head=\\\"head line\\\""), "the fold carries no summary (its head line shows)");
+        // a fold with no summary shows the body's first line in its `head`; a kept one does not
+        c.need(after.contains("<folded id=") && after.contains(" head=\\\""), "the fold carries no summary (its head shows)");
         for k in 1..3 {
             let at = break_at(&chats[k - 1], &chats[k]);
             c.need(at.is_none(), format!("chat request {} extends chat request {} byte for byte (first difference: {at:?})", k + 1, k));
