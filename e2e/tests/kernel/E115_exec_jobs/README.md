@@ -18,7 +18,7 @@ What it proves (details in `probe.rs`'s header):
 - a PTY job: `write` reaches it, `tail`/`output` read it, `status` carries cols/rows;
 - kernel `cancel task_id=<job_id>`: `ps` listed the job, the OS process dies, the row
   settles `stopped` and leaves `ps`;
-- `status` shape for one job (with `cwd`) and for the summary (without); a string
+- `status` shape for one job (with `cwd`) and for the summary (the running jobs only, `{job_id, status, started_at, pty}`); a string
   `job_id` is `bad_arg`, an unknown one `not_found`.
 
 ```sh

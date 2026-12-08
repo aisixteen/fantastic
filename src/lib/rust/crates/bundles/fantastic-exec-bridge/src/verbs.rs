@@ -145,11 +145,11 @@ impl JsonSchema for Run {
     }
 }
 
-/// One job (with its `cwd`; read its output with `tail`/`grep`), or all of this agent's jobs (summary). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
+/// One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, only this agent's RUNNING jobs, each {job_id, status, started_at, pty} with no output lines (a finished job is asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Status {
-    /// The job; absent, every job of this agent.
+    /// The job; absent, every running job of this agent.
     pub job_id: Option<i64>,
 }
 

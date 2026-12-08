@@ -18,7 +18,7 @@
 //!      exactly {type, job_id, exit_code, ok}, `status` carries cols/rows;
 //!   5. kernel `cancel task_id=<job_id>` on a running job: `ps` listed it, the OS
 //!      process is gone, the row settles `stopped` and leaves `ps`;
-//!   6. `status` shape: one job (with `cwd`) and the summary (without).
+//!   6. `status` shape: one job (with `cwd`) and the summary (the running jobs only, no output).
 //!
 //! Every job is a Python interpreter running a `-c` program (absolute path, so the
 //! child needs no PATH; output written as bytes, so no OS rewrites a line ending) —
@@ -409,11 +409,10 @@ async fn steps(
     );
     let all = fx.ex(json!({"type": "status"}), "ex").await?;
     let allj = all["jobs"].as_array().cloned().unwrap_or_default();
+    let want: BTreeSet<String> = ["job_id", "status", "started_at", "pty"].iter().map(|k| (*k).to_string()).collect();
     c.need(
-        allj.len() >= 6
-            && allj.iter().filter(|j| !truthy(&j["pty"])).all(|j| keys(j) == snap_keys(&[], false))
-            && allj.iter().filter(|j| truthy(&j["pty"])).all(|j| keys(j) == snap_keys(&["cols", "rows"], true)),
-        format!("status summary: {} jobs, keys {:?}", allj.len(), allj.iter().flat_map(keys).collect::<BTreeSet<_>>()),
+        allj.iter().all(|j| keys(j) == want && j["status"] == "running") && !allj.iter().any(|j| j["job_id"] == jid),
+        format!("status summary: only running jobs, {} rows, keys {:?}", allj.len(), allj.iter().flat_map(keys).collect::<BTreeSet<_>>()),
     );
     let r = fx.ex(json!({"type": "status", "job_id": "1"}), "ex").await?;
     c.need(r["reason"] == "bad_arg", format!("a string job_id is refused, never coerced: {}", short(&r, 120)));

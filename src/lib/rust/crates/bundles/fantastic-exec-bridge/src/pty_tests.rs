@@ -942,3 +942,27 @@ async fn a_flood_after_the_viewer_stream_ends_pauses_the_reader() {
         "{st}"
     );
 }
+
+/// A running PTY job is listed by `status` with no job_id as `{job_id, status,
+/// started_at, pty: true}` and no output lines.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_without_a_job_id_lists_a_running_pty_job() {
+    let Some(py) = python() else { return };
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_l", json!({})).await;
+    let mut rx = k.ensure_inbox(&AgentId::from("term_l"));
+    let jid = start(&k, "term_l", &py).await;
+    output_until(&mut rx, |t| t.contains("SIZE")).await;
+    let st = call(&k, "term_l", json!({"type": "status"})).await;
+    let rows = st["jobs"].as_array().expect("jobs");
+    assert_eq!(rows.len(), 1, "{st}");
+    let row = rows[0].as_object().unwrap();
+    let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["job_id", "pty", "started_at", "status"], "{st}");
+    assert_eq!((&row["job_id"], &row["status"], &row["pty"]), (&json!(jid), &json!("running"), &json!(true)), "{st}");
+    call(&k, "term_l", json!({"type": "write", "job_id": jid, "data": format!("x{ENTER}")})).await;
+    next_of(&mut rx, "job_done").await;
+    let after = call(&k, "term_l", json!({"type": "status"})).await;
+    assert_eq!(after["jobs"], json!([]), "{after}");
+}
