@@ -400,13 +400,14 @@ pub(crate) fn chat_rows(rows: Vec<Value>) -> Vec<Value> {
     // is memory, not a message: it stays in the store, `grep` finds it, the view never
     // renders it as a message it cannot be.
     // WHAT THE MODEL KEPT (#641): each `keep` row's summary rides on the reply block it
-    // names, in `attributes.keep` (the newest wins); never rendered but by the fold.
-    let mut kept: std::collections::HashMap<i64, Value> = std::collections::HashMap::new();
-    for r in rows.iter().filter(|r| kind_of(r) == Some("keep")) {
-        if let (Some(of), Some(s)) = (r.get("of").and_then(Value::as_i64), r.get("summary")) {
-            kept.insert(of, s.clone());
-        }
-    }
+    // names, in `attributes.keep` (the newest before the block's first send); never rendered
+    // but by the fold.
+    // A FOLD KEEPS THE FORM IT WAS FIRST SENT IN (#960): only a keep stored before that send
+    let kept: Vec<(i64, i64, Value)> = rows
+        .iter()
+        .filter(|r| kind_of(r) == Some("keep"))
+        .filter_map(|r| Some((r.get("id")?.as_i64()?, r.get("of")?.as_i64()?, r.get("summary")?.clone())))
+        .collect();
     let mut rows: Vec<Value> = rows
         .into_iter()
         .filter(|r| !kind_of(r).is_some_and(|k| BOOKKEEPING.contains(&k)))
@@ -418,6 +419,16 @@ pub(crate) fn chat_rows(rows: Vec<Value>) -> Vec<Value> {
         .collect();
     crate::history_view::attach_kept(&mut rows, &kept);
     sent_order(rows)
+}
+
+/// The parent of a row a pass wrote (an answer or a kept attempt): the last row its request
+/// read. `None` for any other row.
+pub(crate) fn pass_parent(r: &Value) -> Option<i64> {
+    let pass = r.get("role").and_then(Value::as_str) == Some("assistant") || kind_of(r) == Some("attempt");
+    match (pass, r.get("id").and_then(Value::as_i64), r.get("parent").and_then(Value::as_i64)) {
+        (true, Some(me), Some(p)) if p < me => Some(p),
+        _ => None,
+    }
 }
 
 /// THE CONVERSATION IN THE ORDER IT WAS SENT (owner, 2026-12-03: strict order, so each
@@ -432,13 +443,6 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
     fn id(r: &Value) -> Option<i64> {
         r.get("id").and_then(Value::as_i64)
     }
-    fn of_pass(r: &Value) -> Option<i64> {
-        let pass = r.get("role").and_then(Value::as_str) == Some("assistant") || kind_of(r) == Some("attempt");
-        match (pass, id(r), r.get("parent").and_then(Value::as_i64)) {
-            (true, Some(me), Some(p)) if p < me => Some(p),
-            _ => None,
-        }
-    }
     fn from_outside(r: &Value) -> bool {
         kind_of(r).is_none_or(|k| ["notice", "reply", "message", "late"].contains(&k))
     }
@@ -448,7 +452,7 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
     // each pass: (its parent, its newest row)
     let mut spans: Vec<(i64, i64)> = Vec::new();
     for r in &rows {
-        if let (Some(p), Some(me)) = (of_pass(r), id(r)) {
+        if let (Some(p), Some(me)) = (pass_parent(r), id(r)) {
             match spans.iter_mut().find(|s| s.0 == p) {
                 Some(s) => s.1 = s.1.max(me),
                 None => spans.push((p, me)),
@@ -457,7 +461,7 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
     }
     let key = |r: &Value| -> (i64, u8, i64) {
         let me = id(r).unwrap_or(0);
-        if let Some(p) = of_pass(r) {
+        if let Some(p) = pass_parent(r) {
             return (p, 1, me);
         }
         if !from_outside(r) {

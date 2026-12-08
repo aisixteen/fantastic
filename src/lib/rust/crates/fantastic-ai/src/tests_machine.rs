@@ -124,6 +124,9 @@ fn large_reply(pid: i64) -> String {
 /// The chat's answer to its n-th request, given the request.
 type Answer = Box<dyn Fn(usize, &[Value]) -> String + Send + Sync>;
 
+/// The answer to the chat's n-th summary task.
+type Summary = Box<dyn Fn(usize) -> String + Send + Sync>;
+
 /// One chat on the scripted provider. Its chat requests are answered by `answer` (with the
 /// request's index among the chat's own); a summary task is answered `SUMMARY-<n>`, a
 /// recall's choice with no expansion.
@@ -136,6 +139,12 @@ struct Rig {
 
 impl Rig {
     async fn new(tag: &str, window: Option<i64>, answer: Answer) -> Rig {
+        Rig::summarised(tag, window, answer, Box::new(|n| format!("SUMMARY-{}", n + 1))).await
+    }
+
+    /// [`Rig::new`] whose summary tasks are answered by `summary` (with the task's index
+    /// among the summaries).
+    async fn summarised(tag: &str, window: Option<i64>, answer: Answer, summary: Summary) -> Rig {
         let tmp = TempDir::new().unwrap();
         let (kernel, agent) = mk_kernel(&tmp, tag).await;
         let rig = Rig { _tmp: tmp, kernel, agent: agent.clone(), s: script(&agent, Vec::new(), Duration::ZERO) };
@@ -149,7 +158,7 @@ impl Rig {
                 return Some(r#"{"expand": [], "why": "fine"}"#.to_string());
             }
             if is_task(msgs) {
-                return Some(format!("SUMMARY-{}", sums.fetch_add(1, Ordering::SeqCst) + 1));
+                return Some(summary(sums.fetch_add(1, Ordering::SeqCst)));
             }
             Some(answer(chats.fetch_add(1, Ordering::SeqCst), msgs))
         }));
@@ -827,4 +836,83 @@ async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_t
     assert_eq!(t2.matches("<thought id=").count(), 1, "pass 2 holds the first thought");
     assert_eq!(t3.matches("<thought id=").count(), 2, "pass 3 holds both");
     assert_eq!(r2[..], r3[..r2.len()], "request 2 is a prefix of request 3, byte for byte");
+}
+
+// ─── #960: a summary that says nothing ──────────────────────────────────────
+
+/// How many summary tasks of a large reply the chat's provider was handed.
+fn reply_summaries(s: &MockScript) -> usize {
+    let head = crate::model_format::texts::KEEP_SUMMARY_ASK.split("{budget}").next().unwrap();
+    s.requests.lock().unwrap().iter().filter(|m| serde_json::to_string(m).unwrap().contains(head)).count()
+}
+
+/// The model's `keep` of the reply `pid`, with `done`.
+fn keep_then_done(pid: i64, n: usize) -> String {
+    format!("{{\"name\":\"keep\",\"arguments\":{{\"of\":\"{pid}\",\"summary\":\"LATE-{n}\"}}}}\n{DONE}")
+}
+
+/// S22 an empty summary: asked once, nothing kept, the fold goes plain and stays plain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s22_an_empty_summary_folds_without_one_and_every_request_extends_the_last() {
+    let rig = Rig::summarised("mc_empty_sum", Some(1_000_000), done_answer(), Box::new(|_| String::new())).await;
+    rig.say("go").await;
+    rig.say(&large_reply(9)).await;
+    rig.say("again").await;
+    rig.say("and again").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 4);
+    assert_eq!(reply_summaries(&rig.s), 1, "one summary task for the reply");
+    assert!(!rig.rows().await.iter().any(|r| r["kind"] == json!("keep")), "no keep row");
+    let seen = serde_json::to_string(&reqs[1]).unwrap();
+    assert!(seen.contains("head=\\\"head line\\\"") && !seen.contains(&"x".repeat(1000)), "the plain fold from the first send");
+}
+
+/// S23 the model keeps a reply after its fold was sent, with a summary and without: the
+/// keep is stored, and no sent byte moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s23_a_keep_call_after_the_first_send_moves_no_byte() {
+    for (tag, sum) in [("mc_late_kept", "THE-SUMMARY"), ("mc_late_plain", "")] {
+        let sum = sum.to_string();
+        let rig = Rig::summarised(
+            tag,
+            Some(1_000_000),
+            Box::new(|n, _| if n == 1 { keep_then_done(9, n) } else { done(n) }),
+            Box::new(move |_| sum.clone()),
+        )
+        .await;
+        rig.say("go").await;
+        rig.say(&large_reply(9)).await;
+        rig.say("again").await;
+        rig.say("and again").await;
+        let reqs = assert_append_only(&rig.s, 1);
+        assert_eq!(reply_summaries(&rig.s), 1, "{tag}");
+        assert!(rig.rows().await.iter().any(|r| r["kind"] == json!("keep") && r["summary"] == json!("LATE-1")), "{tag}: the keep is stored");
+        let folds: Vec<&str> = reqs.last().unwrap().iter().map(text_of).filter(|t| t.contains("<folded id=")).collect();
+        assert_eq!(folds.len(), 1, "{tag}: {folds:?}");
+        assert!(!folds[0].contains("LATE-1"), "{tag}: the fold shows no late keep: {}", folds[0]);
+        assert_eq!(folds[0].ends_with("THE-SUMMARY"), tag == "mc_late_kept", "{tag}: the fold as first sent: {}", folds[0]);
+    }
+}
+
+/// S24 a restart after a failed summary: the reply was sent without one, so the chat after
+/// the restart sends it the same way, asks nothing, and every request extends the last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
+    let rig = Rig::summarised(
+        "mc_boot_sum",
+        Some(1_000_000),
+        done_answer(),
+        Box::new(|n| if n == 0 { String::new() } else { format!("SUMMARY-{n}") }),
+    )
+    .await;
+    rig.say(&large_reply(9)).await;
+    rig.say("one").await;
+    // a restart: the chat's RAM is gone, its records stay
+    crate::state::drop_state(&rig.kernel, &rig.agent);
+    rig.say("two").await;
+    rig.say("three").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 4);
+    assert_eq!(reply_summaries(&rig.s), 1, "a sent reply is never asked again, a restart included");
+    assert!(!serde_json::to_string(&reqs[3]).unwrap().contains("SUMMARY-"));
 }

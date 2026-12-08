@@ -129,6 +129,11 @@ pub(crate) fn quote(s: &str) -> String {
     out
 }
 
+/// The ask a large reply's summary goes with (#868, #960): it bounds the summary to
+/// `{budget}` tokens ([`crate::constants::KEEP_SUMMARY_MAX`]); the request itself has no
+/// output cap, so a model that thinks first still has room to answer.
+pub(crate) const KEEP_SUMMARY_ASK: &str = include_str!("res/texts/keep_summary_ask.txt");
+
 /// What a recall of an image row says of its images, in the reply row that carries them: `{n}`.
 pub(crate) const RECALL_IMAGES_HERE: &str = include_str!("res/texts/recall_images_here.txt");
 /// The same, for a model that is not shown images: `{n}`.

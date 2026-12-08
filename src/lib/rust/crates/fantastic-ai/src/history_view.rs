@@ -203,12 +203,17 @@ fn block_folds(block: &str) -> bool {
     verb != "recall" && verb != "reflect" && body_tokens(body_of(block)) > AUTOFOLD_AT
 }
 
-/// The large reply blocks of `rows` that carry no summary yet (no `keep` for their pid):
-/// `(pid, body)`, each to be summarised before its first send (#868).
+/// The large reply blocks of `rows` that carry no summary yet (no `keep` for their pid) and
+/// were never sent: `(pid, body)`, each to be summarised before its first send (#868). A
+/// block already sent keeps the form it was sent in, so it is never asked again.
 #[must_use]
 pub fn unsummarised_large(rows: &[Value]) -> Vec<(i64, String)> {
+    let passes = pass_spans(rows);
     let mut out = Vec::new();
     for row in rows.iter().filter(|r| r.get("role").and_then(Value::as_str) == Some("user")) {
+        if first_send(&passes, row).is_some() {
+            continue;
+        }
         for b in reply_blocks(content_of(row)) {
             if !block_folds(b) {
                 continue;
@@ -258,26 +263,66 @@ fn kept_summary(row: &Value, pid: Option<i64>) -> Option<&str> {
         .get(pid?.to_string())?
         .as_str()?
         .trim();
-    let real = !text
-        .trim_matches(|c: char| c == '.' || c == '\u{2026}' || c.is_whitespace())
-        .is_empty();
-    (real && body_tokens(text) <= KEEP_SUMMARY_MAX).then_some(text)
+    (says_something(text) && body_tokens(text) <= KEEP_SUMMARY_MAX).then_some(text)
 }
 
-/// The summaries `kept` (by block pid) onto the rows that carry those blocks, as
-/// `attributes.keep` (pid to summary): what [`autofold`] reads.
-pub fn attach_kept(rows: &mut [Value], kept: &std::collections::HashMap<i64, Value>) {
+/// Whether a summary says anything: an empty text, or one of dots and blanks only (the
+/// placeholder copied back), says nothing (#960: a failed attempt, never kept).
+#[must_use]
+pub(crate) fn says_something(text: &str) -> bool {
+    !text
+        .trim_matches(|c: char| c == '.' || c == '\u{2026}' || c.is_whitespace())
+        .is_empty()
+}
+
+/// Each pass of `rows` as `(parent, id)` of one of its rows: the request that pass sent
+/// read every row up to its parent ([`crate::memory::pass_parent`]).
+fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
+    rows.iter()
+        .filter_map(|r| Some((crate::memory::pass_parent(r)?, r.get("id")?.as_i64()?)))
+        .collect()
+}
+
+/// THE FIRST SEND of `row` (#868, #960): the oldest pass row whose request read it (its
+/// parent is the row or later); `None` while no request has sent it.
+fn first_send(passes: &[(i64, i64)], row: &Value) -> Option<i64> {
+    let me = row.get("id")?.as_i64()?;
+    passes.iter().filter(|(parent, _)| *parent >= me).map(|(_, id)| *id).min()
+}
+
+/// The `keep` rows `keeps` (`(row id, block pid, summary)`) onto the rows that carry those
+/// blocks, as `attributes.keep` (pid to summary): what [`autofold`] reads.
+///
+/// A FOLD KEEPS THE FORM IT WAS FIRST SENT IN (#868 append-only, #960): a block takes
+/// the newest `keep` stored before its row's first send; a `keep` stored after it (the
+/// model's own `keep` call, a summary that came late) never changes a sent fold.
+pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)]) {
+    if keeps.is_empty() {
+        return;
+    }
+    let passes = pass_spans(rows);
     for row in rows
         .iter_mut()
         .filter(|r| r.get("role").and_then(Value::as_str) == Some("user"))
     {
+        let sent = first_send(&passes, row);
         let mine: serde_json::Map<String, Value> = reply_blocks(content_of(row))
             .into_iter()
             .filter_map(reply_pid)
-            .filter_map(|pid| kept.get(&pid).map(|s| (pid.to_string(), s.clone())))
+            .filter_map(|pid| {
+                keeps
+                    .iter()
+                    .filter(|(id, of, _)| *of == pid && sent.is_none_or(|s| *id < s))
+                    .max_by_key(|(id, _, _)| *id)
+                    .map(|(_, _, s)| (pid.to_string(), s.clone()))
+            })
             .collect();
-        if !mine.is_empty() {
-            row["attributes"]["keep"] = Value::Object(mine);
+        if mine.is_empty() {
+            continue;
+        }
+        match row["attributes"]["keep"].as_object_mut() {
+            Some(had) => had.extend(mine),
+            None => row["attributes"]["keep"] = Value::Object(mine),
         }
     }
 }
@@ -718,5 +763,100 @@ mod tests {
         );
         let own = json!({"error": "x", "reason": "missing_arg", "arg": "path", "hint": "h"});
         assert!(point_to_docs("files", "write", &own).is_none());
+    }
+
+    // ─── #960: a fold keeps the form it was first sent in ───────────────────
+
+    fn big(pid: i64) -> String {
+        format!("[reply to {pid} · ai read]\nhead\n{}", "x".repeat(AUTOFOLD_AT * 4 + 4))
+    }
+
+    /// A conversation: the large reply (row 10), and a pass that read it when `sent`.
+    fn sent_or_not(pid: i64, sent: bool) -> Vec<Value> {
+        let mut rows = vec![row(9, "user", "go"), json!({"role": "user", "id": 10, "content": big(pid)})];
+        if sent {
+            rows.push(json!({"role": "assistant", "id": 20, "parent": 10, "content": "ok"}));
+        }
+        rows
+    }
+
+    fn kept_of(rows: &[Value], pid: i64) -> Option<Value> {
+        rows[1].get("attributes")?.get("keep")?.get(pid.to_string()).cloned()
+    }
+
+    #[test]
+    fn says_something_is_false_for_empty_blank_and_dots_only() {
+        for nothing in ["", "  \n\t", "...", "\u{2026}", " . \u{2026} . "] {
+            assert!(!says_something(nothing), "{nothing:?}");
+        }
+        for real in ["a", "... the file has 3 lines", "0"] {
+            assert!(says_something(real), "{real:?}");
+        }
+    }
+
+    #[test]
+    fn a_keep_before_the_first_send_rides_on_the_fold() {
+        let mut rows = sent_or_not(3, true);
+        attach_kept(&mut rows, &[(15, 3, json!("before"))]);
+        assert_eq!(kept_of(&rows, 3), Some(json!("before")));
+    }
+
+    #[test]
+    fn a_keep_after_the_first_send_never_rides_on_the_fold() {
+        let mut rows = sent_or_not(3, true);
+        attach_kept(&mut rows, &[(25, 3, json!("after"))]);
+        assert_eq!(kept_of(&rows, 3), None, "the fold was sent plain and stays plain");
+        let mut rows = sent_or_not(3, true);
+        attach_kept(&mut rows, &[(15, 3, json!("before")), (25, 3, json!("after"))]);
+        assert_eq!(kept_of(&rows, 3), Some(json!("before")), "the fold keeps the summary it was sent with");
+    }
+
+    #[test]
+    fn an_unsent_reply_takes_its_newest_keep() {
+        let mut rows = sent_or_not(3, false);
+        attach_kept(&mut rows, &[(15, 3, json!("older")), (25, 3, json!("newer")), (30, 4, json!("other"))]);
+        assert_eq!(kept_of(&rows, 3), Some(json!("newer")));
+        assert_eq!(kept_of(&rows, 4), None, "a keep of another reply is not this one's");
+    }
+
+    #[test]
+    fn a_pass_that_read_only_older_rows_did_not_send_the_reply() {
+        // the pass's request read up to row 9: the reply (row 10) came during it
+        let mut rows = sent_or_not(3, false);
+        rows.push(json!({"role": "assistant", "id": 20, "parent": 9, "content": "ok"}));
+        attach_kept(&mut rows, &[(25, 3, json!("late but first"))]);
+        assert_eq!(kept_of(&rows, 3), Some(json!("late but first")));
+        assert_eq!(unsummarised_large(&sent_or_not(3, false)).len(), 1);
+    }
+
+    #[test]
+    fn a_kept_attempt_is_a_send_too() {
+        let mut rows = sent_or_not(3, false);
+        rows.push(json!({"role": "assistant", "kind": "attempt", "id": 20, "parent": 10, "content": "prose"}));
+        attach_kept(&mut rows, &[(25, 3, json!("after"))]);
+        assert_eq!(kept_of(&rows, 3), None);
+        assert!(unsummarised_large(&rows).is_empty());
+    }
+
+    #[test]
+    fn attaching_a_keep_adds_to_the_keeps_a_row_already_carries() {
+        let both = format!("{}\n\n{}", big(3), big(4));
+        let mut rows = vec![json!({"role": "user", "id": 10, "content": both, "attributes": {"keep": {"3": "three"}}})];
+        attach_kept(&mut rows, &[(15, 4, json!("four"))]);
+        assert_eq!(rows[0]["attributes"]["keep"], json!({"3": "three", "4": "four"}));
+    }
+
+    #[test]
+    fn only_an_unsent_large_reply_with_no_summary_is_asked() {
+        assert_eq!(unsummarised_large(&sent_or_not(3, false)), vec![(3, big(3)[big(3).find('\n').unwrap() + 1..].to_string())]);
+        assert!(unsummarised_large(&sent_or_not(3, true)).is_empty(), "a sent reply keeps the form it was sent in");
+        let mut kept = sent_or_not(3, false);
+        attach_kept(&mut kept, &[(15, 3, json!("got it"))]);
+        assert!(unsummarised_large(&kept).is_empty(), "a kept one is not asked again");
+        let mut empty = sent_or_not(3, false);
+        empty[1]["attributes"] = json!({"keep": {"3": " ... "}});
+        assert_eq!(unsummarised_large(&empty).len(), 1, "a summary that says nothing is none");
+        let recall = vec![json!({"role": "user", "id": 10, "content": big(3).replace("ai read", "ai recall")})];
+        assert!(unsummarised_large(&recall).is_empty(), "a recall reply is never summarised");
     }
 }

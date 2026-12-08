@@ -533,24 +533,39 @@ impl Prep {
                 run.parent = run.parent.max(n);
             }
         }
-        // A LARGE REPLY IS FOLDED BEFORE ITS FIRST SEND, AND A FOLD ALWAYS CARRIES ITS SUMMARY
-        // (owner, 2026-12-03; #868): a large reply not summarised yet is summarised now by the
-        // task pass every summary uses (`strategies::summarize`), kept as its `keep` row, and
-        // only then is the request built: its fold never changes after it is sent
-        let need = match &store {
-            Ok(rows) => crate::history_view::unsummarised_large(rows),
+        // A LARGE REPLY IS FOLDED BEFORE ITS FIRST SEND (owner, 2026-12-03; #868): a large reply
+        // not summarised yet is summarised now by the task pass every summary uses
+        // (`strategies::summarize`), kept as its `keep` row, and only then is the request
+        // built: its fold never changes after it is sent.
+        // ONE ATTEMPT (#960): the summary has room to think (no output cap; its ask bounds
+        // it); an answer that says nothing (empty, dots, a failed request) is a failed attempt:
+        // no keep row, the fold goes without a summary and stays so, and no later pass of this
+        // run asks for that reply again. The request is built from the history read before
+        // the summary request: what arrives meanwhile joins the next pass.
+        let tried = Arc::clone(&run.state);
+        let need: Vec<(i64, String)> = match &store {
+            Ok(rows) => {
+                let asked = tried.summaries_asked.lock().expect("summaries_asked poisoned");
+                crate::history_view::unsummarised_large(rows)
+                    .into_iter()
+                    .filter(|(pid, _)| !asked.contains(pid))
+                    .collect()
+            }
             Err(_) => Vec::new(),
         };
         if need.is_empty() {
             return Self::assemble_now(run, caching, pass, store).await;
         }
         let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
+        let pids: Vec<i64> = need.iter().map(|(pid, _)| *pid).collect();
+        let ask = crate::model_format::texts::KEEP_SUMMARY_ASK
+            .replace("{budget}", &crate::constants::KEEP_SUMMARY_MAX.to_string());
         let helper = move |pass: &Pass, _: &mut (Run, (crate::caching::Caching, Option<i64>), crate::memory::MemResult<Vec<Value>>)| {
             need.iter()
                 .map(|(pid, body)| {
-                    let msgs = [json!({"role": "user", "content": body})];
-                    crate::strategies::summarize(pass, &msgs, Some(crate::constants::KEEP_SUMMARY_MAX as i64))
-                        .map(|(text, _cut)| (*pid, text.trim().to_string()))
+                    let msgs = [json!({"role": "user", "content": format!("{ask}{body}")})];
+                    crate::strategies::summarize(pass, &msgs, None)
+                        .map(|(text, _cut)| (*pid, crate::think::without_thinking(&text).trim().to_string()))
                 })
                 .collect::<Result<Vec<(i64, String)>, crate::model_format::pass::Pending>>()
         };
@@ -558,15 +573,23 @@ impl Prep {
             if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                 return;
             }
-            let rows: Vec<Value> = sums.iter().map(|(of, s)| json!({"kind": "keep", "of": of, "summary": s})).collect();
+            tried.summaries_asked.lock().expect("summaries_asked poisoned").extend(pids);
+            let keeps: Vec<(i64, i64, Value)> = sums
+                .into_iter()
+                .filter(|(_, s)| crate::history_view::says_something(s))
+                .map(|(of, s)| (run.kernel.mint_id(), of, json!(s)))
+                .collect();
+            if keeps.is_empty() {
+                return Self::assemble_now(run, caching, pass, store).await;
+            }
+            let rows: Vec<Value> = keeps.iter().map(|(id, of, s)| json!({"id": id, "kind": "keep", "of": of, "summary": s})).collect();
             let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-            crate::steps::append(&me, &k, &rows, (run, caching, pass, store, sums), |(run, caching, pass, store, sums), r| async move {
+            crate::steps::append(&me, &k, &rows, (run, caching, pass, store, keeps), |(run, caching, pass, store, keeps), r| async move {
                 if let Err(e) = r {
                     return failed(run, GenFailure::Store(e)).await;
                 }
-                let kept: std::collections::HashMap<i64, Value> = sums.into_iter().map(|(of, s)| (of, json!(s))).collect();
                 let store = store.map(|mut rows| {
-                    crate::history_view::attach_kept(&mut rows, &kept);
+                    crate::history_view::attach_kept(&mut rows, &keeps);
                     rows
                 });
                 Self::assemble_now(run, caching, pass, store).await;
