@@ -110,7 +110,7 @@ impl TestCase {
     }
 
     /// The env this test's process gets beyond the launcher's own: the yaml `env:`,
-    /// the limits table, `MAX_TOKENS` (the think budget unless the env names one).
+    /// the limits table. No `MAX_TOKENS`: a plug names max_tokens only when the env does.
     #[must_use]
     pub fn limit_env(&self) -> BTreeMap<String, String> {
         let mut out = self.env.clone();
@@ -120,9 +120,6 @@ impl TestCase {
                 out.insert(var.to_string(), scalar(v));
             }
         }
-        out.entry("MAX_TOKENS".into()).or_insert_with(|| {
-            std::env::var("MAX_TOKENS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| THINK_BUDGET.to_string())
-        });
         out
     }
 
@@ -387,7 +384,7 @@ mod tests {
         let e = t.limit_env();
         assert_eq!(e["IDLE"], "60");
         assert_eq!(e["MAX_PASSES"], "7");
-        assert!(e.contains_key("MAX_TOKENS"));
+        assert!(!e.contains_key("MAX_TOKENS"));
         assert!(!e.contains_key("NO_PROGRESS"));
         assert_eq!(t.no_progress_secs(), 120);
         assert_eq!(case("t", json!({"no_progress_seconds": 300})).no_progress_secs(), 300);

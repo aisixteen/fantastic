@@ -492,7 +492,7 @@ async fn what_the_record_leaves_out_is_read_from_the_model_entry() {
         .expect("read");
     assert_eq!(
         Value::Object(got),
-        json!({"max_tokens": 1_000_000, "context_window": 200_000})
+        json!({"max_tokens": 64000, "context_window": 200_000})
     );
     let reqs = srv.received_requests().await.unwrap_or_default();
     assert_eq!(
@@ -784,8 +784,8 @@ async fn the_chats_caching_places_the_marks_and_the_provider_forwards_them() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_record_with_no_max_tokens_sends_one_million() {
-    assert_eq!(sent_max_tokens(MODEL, json!({}), 64000).await, json!(1_000_000));
+async fn a_record_with_no_max_tokens_sends_the_models_own_max() {
+    assert_eq!(sent_max_tokens(MODEL, json!({}), 64000).await, json!(64000));
     assert_eq!(
         sent_max_tokens(MODEL, json!({}), 1_000_000).await,
         json!(1_000_000)
@@ -793,10 +793,10 @@ async fn a_record_with_no_max_tokens_sends_one_million() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_thinking_budget_leaves_the_million() {
+async fn a_thinking_budget_leaves_the_models_max() {
     assert_eq!(
         sent_max_tokens(OLD, json!({"thinking_budget": 2048}), 64000).await,
-        json!(1_000_000)
+        json!(64000)
     );
 }
 
@@ -811,7 +811,7 @@ async fn the_chats_max_tokens_and_temperature_ride_the_request() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_max_tokens_left_on_the_provider_is_not_sent() {
     let b = sent_body_over(MODEL, json!({}), 64000, json!({}), json!({"max_tokens": 777})).await;
-    assert_eq!(b["max_tokens"], json!(1_000_000), "{b}");
+    assert_eq!(b["max_tokens"], json!(64000), "{b}");
 }
 
 /// A model that never stops of its own accord: it answers with one delta per 1024
@@ -846,7 +846,7 @@ async fn a_stream_that_never_stops_is_cut_by_the_bound_long_before_the_send_time
     p.max_tokens = read["max_tokens"].as_i64().unwrap();
     let started = std::time::Instant::now();
     let e = drain(&p, None).await.unwrap_err();
-    assert!(e.contains("cut at max_tokens=1000000"), "{e}");
+    assert!(e.contains("cut at max_tokens=64000"), "{e}");
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
     assert!(
         started.elapsed().as_secs_f64() < fantastic_ai::constants::SEND_TIMEOUT_SECS / 10.0,
