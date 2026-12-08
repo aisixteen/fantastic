@@ -17,9 +17,8 @@
 # by the writer and capped like any other: `new_canvas` (a new canvas's own lines,
 # `kern/web::canvas_lines`), the canvas's AI pair (`kern/backend::pair_specs`: the
 # chat's lines on `user`, its store, the prompt view and its provider, the provider's
-# key line), `add_mcp` / `configure_mcp` (an MCP agent's key line), the set-up cell's
-# `configure_ai` (an AI's key line), and a file view's forced line on its bridge
-# (`fantastic-file` views).
+# key line), `add_mcp` / `configure_mcp` (an MCP agent's key line), and a file view's
+# forced line on its bridge (`fantastic-file` views).
 #
 #   <root>                       (the kernel's own)
 #   ├── kernel_memory              ram_store — the KERNEL'S store, RAM only

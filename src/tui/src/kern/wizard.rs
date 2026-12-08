@@ -8,8 +8,6 @@
 //!   free `<name>-<n>`;
 //! - [`from_saved`]: an AI agent from a saved set-up, as it is;
 //! - [`save_edit`]: a saved set-up's fields rewritten under its name.
-//!
-//! The same steps the canvas's set-up cell takes through `kern/setup_agent`.
 
 use serde_json::{json, Map, Value};
 
