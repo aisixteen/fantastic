@@ -559,6 +559,8 @@ async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
     .remove(0)
     .result;
     assert!(next.get("raised").is_none(), "{next}");
+    // the send is acked when stored: the pass's request follows, after the audit write (#942)
+    until_requests(&fp, 2).await;
     assert_eq!(fp.requests(), 2, "the next send ran its own pass");
     let _ = pass_task.await;
 }
@@ -623,6 +625,8 @@ async fn stop_reaches_a_reply_woken_pass() {
     .remove(0)
     .result;
     assert!(next.get("raised").is_none(), "{next}");
+    // the send is acked when stored: the pass's request follows, after the audit write (#942)
+    until_requests(&fp, 2).await;
     assert_eq!(fp.requests(), 2, "the next send ran its own pass");
 }
 
@@ -696,6 +700,8 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     .remove(0)
     .result;
     assert!(next.get("raised").is_none(), "{next}");
+    // the send is acked when stored: the pass's request follows, after the audit write (#942)
+    until_requests(&fp, 2).await;
     assert_eq!(fp.requests(), 2, "the next send ran its own pass");
 }
 
