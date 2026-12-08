@@ -1492,7 +1492,7 @@ fn the_catalog_carries_the_on_device_backend() {
         .unwrap_or_else(|| panic!("no foundation_models_backend in {r}"));
     let fields = fm["schema"]["fields"].as_array().expect("a schema");
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "memory_store_id", "context_window"]);
+    assert_eq!(names, ["caching", "call_form", "memory_store_id", "context_window"]);
     // the window is the model's own, read at use: the record declares no default
     assert!(fields[2].get("default").is_none(), "{}", fields[2]);
 }
