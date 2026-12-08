@@ -485,6 +485,11 @@ pub async fn begin(
         return remote.begin(messages, max_tokens, deadline, live, done, launched).await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
+    // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends
+    let mut end = crate::model_format::end::Live::new(
+        &provider.model(),
+        crate::remote_provider::call_form(owner, kernel).as_deref(),
+    );
     let pid = kernel.spawn_task(owner, "complete", async move {
         let mut done = done;
         let read = async {
@@ -494,6 +499,10 @@ pub async fn begin(
                 let ProviderEvent::Token(t) = ev?;
                 live.token(&t).await;
                 text.push_str(&t);
+                if let Some(at) = end.end(&text) {
+                    text.truncate(at);
+                    break;
+                }
             }
             Ok(text)
         };
