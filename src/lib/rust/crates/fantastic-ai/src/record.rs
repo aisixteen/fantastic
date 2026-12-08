@@ -27,6 +27,17 @@ pub enum ContextStrategy {
     None,
 }
 
+/// Which of our own call forms a model with no native dialect is written in (#944).
+/// Absent: `json`. A model with a native dialect keeps it.
+#[derive(Debug, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CallForm {
+    /// `{"name": …, "arguments": {…}}`.
+    Json,
+    /// `<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
+    Xml,
+}
+
 /// How the conversation is kept in the model's view. Absent: `provider_cache`.
 #[derive(Debug, JsonSchema)]
 #[serde(rename_all = "snake_case")]

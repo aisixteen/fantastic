@@ -612,7 +612,7 @@ fn a_context_never_mixes_call_forms() {
 }
 
 /// ONE FORM, EVERY DIALECT: a history rendered for any declared dialect never trips the
-/// one-form check (its own calls are its own form; user rows are neutralised).
+/// one-form check (every row's calls, a user row's included, are its own form).
 #[test]
 fn every_dialect_context_holds_one_call_form() {
     use serde_json::json;

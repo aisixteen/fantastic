@@ -168,7 +168,7 @@ fn golden_render_identity_on_history() {
     }
     assert!(n > 0);
     assert_eq!(d.name(), DEFAULT);
-    assert_eq!(dialect::for_model("some-unknown-model").id, DEFAULT);
+    assert_eq!(dialect::for_model("some-unknown-model", None).id, DEFAULT);
 }
 
 /// What the reader says of an answer, as the first line of its report.

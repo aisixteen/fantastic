@@ -298,6 +298,7 @@ fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
         .into_iter()
         .filter(|(label, calls)| {
             id == "json"
+                || id == XML_ID
                 || (!OUR_FORM_ONLY.contains(&label.as_str())
                     && !calls.iter().any(plain_markup))
         })
@@ -308,11 +309,9 @@ fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
 /// parse it back; it must be the very call.
 #[test]
 fn every_dialect_round_trips_our_calls() {
-    let mut models: Vec<&str> = DIALECTS.iter().map(|(_, frags, _)| frags[0]).collect();
-    models.push("some-unknown-model");
     let mut bad = vec![];
-    for m in models {
-        let d = for_model(m);
+    for id in ids() {
+        let d = by_id(id);
         for (label, calls) in corpus_for(d.id) {
             let out = (d.render)(&calls).and_then(|text| (d.parse)(&text).map(|(_, got)| (text, got)));
             match out {
@@ -421,8 +420,8 @@ const REAL_IDS: &[(&str, &str)] = &[
 fn a_model_id_picks_its_dialect() {
     let bad: Vec<String> = REAL_IDS
         .iter()
-        .filter(|(model, id)| for_model(model).id != *id)
-        .map(|(model, id)| format!("{model}: want {id}, got {}", for_model(model).id))
+        .filter(|(model, id)| for_model(model, None).id != *id)
+        .map(|(model, id)| format!("{model}: want {id}, got {}", for_model(model, None).id))
         .collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -431,11 +430,9 @@ fn a_model_id_picks_its_dialect() {
 /// (history shown to the model is stable however often it is re-rendered).
 #[test]
 fn every_dialect_round_trips_its_own_text() {
-    let mut models: Vec<&str> = DIALECTS.iter().map(|(_, frags, _)| frags[0]).collect();
-    models.push("some-unknown-model");
     let mut bad = vec![];
-    for m in models {
-        let d = for_model(m);
+    for id in ids() {
+        let d = by_id(id);
         for (label, calls) in corpus_for(d.id) {
             let r = (d.render)(&calls).and_then(|t1| {
                 let (_, back) = (d.parse)(&t1)?;
@@ -460,7 +457,7 @@ enum Turn {
 
 /// The context a model of `model` is sent: every turn rendered in its dialect.
 fn context(model: &str, turns: &[Turn]) -> String {
-    let d = for_model(model);
+    let d = for_model(model, None);
     turns
         .iter()
         .map(|t| match t {
@@ -473,7 +470,7 @@ fn context(model: &str, turns: &[Turn]) -> String {
 /// A model of `model` answers with `calls`: it writes them in its own dialect, the reply is
 /// parsed, and history stores what came back.
 fn answer(model: &str, calls: &[Call]) -> Turn {
-    let d = for_model(model);
+    let d = for_model(model, None);
     let text = (d.render)(calls).expect("renders");
     let (_, got) = (d.parse)(&text).expect("parses");
     assert_eq!(got, calls, "{model}: the reply parses to the calls it was written from");
@@ -583,7 +580,7 @@ fn control_strings_with_markup_round_trip_everywhere() {
         Call { name: "line_summary".into(), arguments: json!({"text": tricky}) },
     ];
     for (id, _, src) in DIALECTS {
-        if !matches!(src, Source::Crate { .. }) {
+        if matches!(src, Source::Default) {
             continue;
         }
         let d = by_id(id);
@@ -611,4 +608,78 @@ fn a_render_does_not_depend_on_what_was_rendered_before() {
         let backward: Vec<String> = backward.into_iter().rev().collect();
         assert_eq!(forward, backward, "{id}");
     }
+}
+
+/// OUR OWN FORMS (#944): the provider's `call_form` picks `xml` for a model with no native
+/// dialect; a native dialect wins over it; absent or anything else is `json`.
+#[test]
+fn a_call_form_picks_one_of_our_own_forms() {
+    assert_eq!(for_model("claude-sonnet-5-5", Some("xml")).id, XML_ID);
+    assert_eq!(for_model("some-unknown-model", Some("xml")).id, XML_ID);
+    assert_eq!(for_model("claude-sonnet-5-5", None).id, DEFAULT_ID);
+    assert_eq!(for_model("claude-sonnet-5-5", Some("json")).id, DEFAULT_ID);
+    assert_eq!(for_model("claude-sonnet-5-5", Some("yaml")).id, DEFAULT_ID);
+    assert_eq!(for_model("Qwen/Qwen3-8B", Some("xml")).id, "qwen3", "a native dialect wins");
+    assert_eq!(for_model("qwen2.5-vl-7b", Some("xml")).id, DEFAULT_ID, "an id kept on json stays json");
+}
+
+/// THE XML TWIN'S TEXT: each argument one parameter, its value the JSON text with markup
+/// escaped; calls one per block, joined by a newline.
+#[test]
+fn xml_writes_each_argument_as_one_parameter() {
+    let d = by_id(XML_ID);
+    let calls = vec![
+        Call { name: "send".into(), arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a<b>.rs"}}) },
+        Call { name: "done".into(), arguments: json!({}) },
+    ];
+    let text = (d.render)(&calls).unwrap();
+    assert_eq!(
+        text,
+        "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"files\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"read\",\"path\":\"a\\u003cb\\u003e.rs\"}</parameter>\n</invoke>\n<invoke name=\"done\">\n</invoke>"
+    );
+    let (prose, back) = (d.parse)(&format!("Reading it.\n{text}")).unwrap();
+    assert_eq!((prose.as_str(), back), ("Reading it.\n\n", calls));
+}
+
+/// A string a model writes raw (no JSON text) is kept as its string.
+#[test]
+fn xml_keeps_a_raw_string_as_written() {
+    let d = by_id(XML_ID);
+    let (_, got) = (d.parse)("<invoke name=\"stop\">\n<parameter name=\"reason\">the file is gone</parameter>\n</invoke>").unwrap();
+    assert_eq!(got, vec![Call { name: "stop".into(), arguments: json!({"reason": "the file is gone"}) }]);
+}
+
+/// A block that is no parameters is not read: the unread block is a fault, never a loss;
+/// a block that never closes is cut.
+#[test]
+fn xml_faults_an_unread_or_cut_block() {
+    let d = by_id(XML_ID);
+    let unread = (d.parse)("<invoke name=\"send\">\nrouting: files\n</invoke>").unwrap_err();
+    assert!(unread.contains("only 0 of 1 call blocks"), "{unread}");
+    let twice = (d.parse)("<invoke name=\"stop\">\n<parameter name=\"reason\">\"a\"</parameter>\n<parameter name=\"reason\">\"b\"</parameter>\n</invoke>").unwrap_err();
+    assert!(twice.contains("only 0 of 1 call blocks"), "{twice}");
+    let cut = (d.parse)("<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"files\"}").unwrap_err();
+    assert_eq!(cut, crate::model_format::texts::FAULT_CUT);
+}
+
+/// An XML call written inside code is shown, not run; one in the prose runs.
+#[test]
+fn an_xml_call_inside_code_does_not_run() {
+    let x = crate::model_format::of(XML_ID);
+    let block = "<invoke name=\"done\">\n</invoke>";
+    let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
+    assert!(crate::tool_parse::calls_of(&fenced.text).is_empty(), "{}", fenced.text);
+    let real = crate::model_format::read::read(&format!("Done.\n{block}"), x);
+    assert_eq!(crate::tool_parse::calls_of(&real.text).len(), 1, "{}", real.text);
+    assert_eq!(real.bad, None);
+}
+
+/// A call of our JSON form in an xml answer is reported in the xml form, not run.
+#[test]
+fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
+    let x = crate::model_format::of(XML_ID);
+    let r = crate::model_format::read::read("Done.\n{\"name\":\"done\",\"arguments\":{}}", x);
+    assert!(crate::tool_parse::calls_of(&r.text).is_empty(), "{}", r.text);
+    let bad = r.bad.expect("reported");
+    assert!(bad.contains("<invoke name=\"done\">"), "{bad}");
 }

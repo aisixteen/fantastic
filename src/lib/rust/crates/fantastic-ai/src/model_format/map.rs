@@ -181,19 +181,6 @@ pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, Option<String>) {
     (out, take_render_fault())
 }
 
-/// `text` with every TOP-LEVEL call of our form neutralised (its opening brace swapped for
-/// `｛`): readable, but no call form. A call inside a tag or a native marker (the model's
-/// own form, as a marker writes it) is left alone (owner, 2026-12-03).
-pub(crate) fn neutralized(text: &str) -> String {
-    let mut out = text.to_string();
-    for s in crate::tool_parse::markup::scan(text).iter().rev() {
-        if s.wrapper.is_none() {
-            out.replace_range(s.found.start..s.found.start + 1, "\u{FF5B}");
-        }
-    }
-    out
-}
-
 /// Records `fault` as this mapping's render fault (the first one wins).
 pub(crate) fn record_fault(fault: String) {
     RENDER_FAULT.with(|f| {
@@ -616,12 +603,12 @@ pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
     row_as(decl, own, pieces, true)
 }
 
-/// [`row`] for a row of any role: only an ASSISTANT row's stored text goes through the
-/// call renderer (owner, 2026-12-03) — a user or reply row stays byte for byte; markers are
-/// filled either way.
+/// [`row`] for a row of any role: with `render`, its stored text goes through the call
+/// renderer (every role, #944); without, it stays byte for byte (a kept attempt); markers
+/// are filled either way.
 #[must_use]
-pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) -> String {
-    let text_of = |t: &str| if assistant { shown_as(decl, t) } else { t.to_string() };
+pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], render: bool) -> String {
+    let text_of = |t: &str| if render { shown_as(decl, t) } else { t.to_string() };
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -653,17 +640,13 @@ pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], assistant: bool) 
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        // assistant and system rows go through the call renderer; a user (or reply) row
-        // stays as written, a call-shaped object in it neutralised for a mapped model; any
-        // other role is a fault (owner, 2026-12-03)
+        // every row goes through the call renderer: a whole call of our form in a user (or
+        // reply) row is shown in the model's own form too, so a task's calls read as the
+        // system block's do (owner, 2026-12-08, #944); any other role is a fault
         // a kept attempt goes out exactly as it went the first time (the cache holds it)
         Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
         Body::Pieces(p) => match shown.role.as_str() {
-            Some("assistant" | "system") => Value::String(row_as(decl, own, p, true)),
-            Some("user") => {
-                let text = row_as(decl, own, p, false);
-                Value::String(if decl.dialect.id == crate::dialect::DEFAULT_ID { text } else { neutralized(&text) })
-            }
+            Some("assistant" | "system" | "user") => Value::String(row_as(decl, own, p, true)),
             other => {
                 record_fault(texts::FAULT_UNKNOWN_ROLE.replace("{role}", &format!("{other:?}")));
                 Value::String(row_as(decl, own, p, false))

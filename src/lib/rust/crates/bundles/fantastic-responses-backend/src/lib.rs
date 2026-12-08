@@ -660,6 +660,8 @@ pub struct ResponsesRecord {
     pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
+    /// Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.
+    pub call_form: Option<fantastic_ai::record::CallForm>,
     /// Runner params merged verbatim into the request body.
     pub sampling: Option<Map<String, Value>>,
     /// The credential store and ref holding the key, read at each request.
