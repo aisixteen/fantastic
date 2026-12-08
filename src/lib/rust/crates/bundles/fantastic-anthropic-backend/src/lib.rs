@@ -8,7 +8,7 @@
 //! - ONE `system` string, top level — every system message joined; `messages` holds
 //!   only `user` / `assistant`, consecutive messages of one role merged.
 //! - `max_tokens` on every request (the API requires it): the calling chat's (#632;
-//!   left out, read from the model entry and bounded, [`server`]), or a side call's
+//!   capped by the model entry's own maximum, #940; left out, that maximum, [`server`]), or a side call's
 //!   own bound. `temperature` is the chat's too, sent only when it sets one.
 //! - THE THOUGHT CHANNEL: with `thinking_budget` set, `thinking_delta`s stream
 //!   before the answer, wrapped once in `<think>…</think>`.
@@ -245,8 +245,9 @@ pub(crate) struct Shared {
     /// Each agent's counts from before this kernel, keyed by id: loaded once from its
     /// sidecar, the base the since-boot counts add to.
     base: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
-    /// The output budgets read for a chat that names none, by provider, endpoint, model
-    /// and thinking budget: the API is asked once per kernel.
+    /// The model's output maximum read from the API (the budget of a chat that names no
+    /// `max_tokens`, the cap of one that names a max), by [`server::kept_key`]: provider,
+    /// endpoint, model and thinking budget; the API is asked once per kernel.
     budgets: Mutex<HashMap<String, i64>>,
 }
 

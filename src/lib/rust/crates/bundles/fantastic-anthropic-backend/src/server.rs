@@ -7,7 +7,9 @@
 //! `/messages` replaced by `/models`: `context_window` from its `max_input_tokens`,
 //! WRITTEN BACK to the provider's record; `max_tokens` from its `max_tokens` (the
 //! model's own output maximum), for that pass, and kept in this process for the next
-//! pass on the same model.
+//! pass on the same model. A chat that names a `max_tokens` triggers the read too (#940):
+//! its ask is capped by the model's maximum (the API refuses more). There the entry's
+//! `max_tokens` is optional: an entry that names none leaves the chat's max standing.
 
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::helpers;
@@ -59,6 +61,27 @@ pub fn missing(rec: &Map<String, Value>) -> Vec<&'static str> {
         .into_iter()
         .filter(|f| rec.get(*f).is_none_or(Value::is_null))
         .collect()
+}
+
+/// The output budget a request may carry: `min(ours, the model's own maximum)` (#940).
+/// `ours` is the chat's `max_tokens`; `model_max` the `max_tokens` of the model entry,
+/// `None` when it is not known (then `ours` stands).
+#[must_use]
+pub fn capped(ours: i64, model_max: Option<i64>) -> i64 {
+    model_max.map_or(ours, |m| ours.min(m))
+}
+
+/// The key a model's kept output maximum is stored under: provider, endpoint, model and
+/// thinking budget of the record.
+#[must_use]
+pub fn kept_key(agent_id: &AgentId, rec: &Map<String, Value>) -> String {
+    format!(
+        "{} {} {} {}",
+        agent_id.as_str(),
+        rec.get("endpoint").and_then(Value::as_str).unwrap_or(""),
+        rec.get("model").and_then(Value::as_str).unwrap_or(""),
+        rec.get("thinking_budget").and_then(Value::as_i64).unwrap_or(0)
+    )
 }
 
 /// The model list beside a Messages endpoint; `None` when the endpoint does not end
@@ -142,6 +165,16 @@ pub async fn read(
     rec: &Map<String, Value>,
     key: &dyn KeySource,
 ) -> Result<Map<String, Value>, ServerReadError> {
+    read_with(rec, key, false).await
+}
+
+/// [`read`]; with `max_optional`, an entry that names no `max_tokens` leaves it out of the
+/// answer instead of failing it (the chat names its own max, #940: the entry only caps it).
+async fn read_with(
+    rec: &Map<String, Value>,
+    key: &dyn KeySource,
+    max_optional: bool,
+) -> Result<Map<String, Value>, ServerReadError> {
     let want = missing(rec);
     let first = want.first().copied().unwrap_or("max_tokens");
     let endpoint = rec
@@ -208,6 +241,7 @@ pub async fn read(
             Some(n) if !entry[src].is_boolean() => {
                 out.insert(f.to_string(), json!(n));
             }
+            _ if f == "max_tokens" && max_optional => {}
             _ => {
                 return Err(fail(
                     f,
@@ -220,10 +254,15 @@ pub async fn read(
 }
 
 /// Read what a pass leaves to the API: the record's absent `context_window`, to be
-/// written back (the caller's step), and — when the chat names no `max_tokens`
-/// (`chat_max`) — the pass's output budget. `Ok` carries that budget (`None`: the chat
-/// names one, or nothing can be read) and the fields to write (empty: none); `Err` is
-/// the verb's refusal.
+/// written back (the caller's step), and the pass's output budget: the model entry's own
+/// maximum when the chat names no `max_tokens` (`chat_max`); when it names one, that ask
+/// capped by the entry's maximum (#940), the entry's `max_tokens` being optional then.
+/// `Ok` carries that budget (`None`: no chat max, and nothing to read it from) and the
+/// fields to write (empty: none); `Err` is the verb's refusal. A read that fails leaves
+/// the chat's max standing when nothing else is left to read.
+///
+/// A chat's `max_tokens` is a positive int: its write refuses less than 1, so `capped`
+/// never sees a non-positive ask.
 ///
 /// `key`: the key read for the record's endpoint (a step before, #795).
 ///
@@ -243,37 +282,45 @@ pub async fn resolve(
     }
     // a pass's output budget is the chat's alone: never the provider's record
     rec.remove("max_tokens");
-    if let Some(m) = chat_max {
-        rec.insert("max_tokens".into(), json!(m));
-    }
-    let kept_key = format!(
-        "{} {} {} {}",
-        agent_id.as_str(),
-        rec.get("endpoint").and_then(Value::as_str).unwrap_or(""),
-        rec.get("model").and_then(Value::as_str).unwrap_or(""),
-        rec.get("thinking_budget").and_then(Value::as_i64).unwrap_or(0)
-    );
+    let kept_key = kept_key(agent_id, &rec);
+    let kept = crate::shared(kernel).budgets.lock().expect("budgets poisoned").get(&kept_key).copied();
     if chat_max.is_none() {
-        let shared = crate::shared(kernel);
-        let kept = shared.budgets.lock().expect("budgets poisoned").get(&kept_key).copied();
         if let Some(n) = kept {
             rec.insert("max_tokens".into(), json!(n));
         }
     }
-    let pass_max = rec.get("max_tokens").and_then(Value::as_i64).filter(|_| chat_max.is_none());
+    let pass_max = rec.get("max_tokens").and_then(Value::as_i64);
     let named = |k: &str| {
         rec.get(k)
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty())
     };
+    let context_known = !missing(&rec).contains(&"context_window");
+    // the chat's own ask is capped by the model's maximum (#940): the API refuses more.
+    // The maximum kept from an earlier read needs no new one.
+    if let (Some(c), Some(k)) = (chat_max, kept) {
+        if context_known {
+            return Ok((Some(capped(c, Some(k))), Map::new()));
+        }
+    }
     // nothing to read, or nothing to read it with — the provider names a missing
     // `model` / `endpoint` when it is built
-    if missing(&rec).is_empty() || !named("model") || !named("endpoint") {
+    if !named("model") || !named("endpoint") || (chat_max.is_none() && missing(&rec).is_empty()) {
         return Ok((pass_max, Map::new()));
     }
-    let mut values = match read(&rec, key).await {
+    // the model entry is read for its `max_tokens` too, though the chat names one
+    let mut probe = rec.clone();
+    if chat_max.is_some() {
+        probe.remove("max_tokens");
+    }
+    let mut values = match read_with(&probe, key, chat_max.is_some()).await {
         Ok(v) => v,
         Err(e) => {
+            // the cap is a failsafe: when the API does not answer and nothing else is
+            // left to it, the chat's own max stands
+            if chat_max.is_some() && context_known {
+                return Ok((chat_max, Map::new()));
+            }
             // a key the store refuses is permanent too: no retry mends it
             let reason = if e.field == "credentials" {
                 fantastic_kernel::refusal::UNAUTHORIZED
@@ -298,7 +345,11 @@ pub async fn resolve(
     if let Some(n) = read_max {
         crate::shared(kernel).budgets.lock().expect("budgets poisoned").insert(kept_key, n);
     }
-    Ok((read_max.or(pass_max), values))
+    let budget = match chat_max {
+        Some(c) => Some(capped(c, read_max)),
+        None => read_max.or(pass_max),
+    };
+    Ok((budget, values))
 }
 
 
