@@ -874,6 +874,7 @@ mod tests {
         // Nothing that was never asked for. A bundle registered here is a bundle a
         // stray record could become.
         for m in [
+            "setup.tools",
             "web_rest.tools",
             "web_ui.tools",
             "static_loader.tools",
