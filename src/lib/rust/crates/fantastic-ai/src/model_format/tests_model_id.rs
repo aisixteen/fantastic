@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// The dialect id the model id `m` is read with.
 fn dialect_of(m: Option<&str>) -> &'static str {
-    crate::dialect::for_model(m.unwrap_or("")).id
+    crate::dialect::for_model(m.unwrap_or(""), None).id
 }
 
 fn meta(pairs: &[(&str, &str)]) -> Map<String, Value> {

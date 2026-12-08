@@ -7,10 +7,13 @@
 //! - CRATE: the `tool-parser` crate parses; the model's OWN chat template (bundled under
 //!   `templates/`, rendered with minijinja) renders. `routing`/`payload` travel as JSON
 //!   strings, so a format that writes nested values untyped (Gemma) keeps their types.
-//! - CUSTOM: a hand-written pair, for a model no crate parser reads (none yet; the slot is
-//!   [`Source::Custom`]).
+//! - CUSTOM: a hand-written pair ([`Source::Custom`]): `xml`, our own form's exact twin in
+//!   XML (`<invoke name="send"><parameter name="routing">{…}</parameter>…</invoke>`, #944).
 //! - DEFAULT: our own pure-JSON form, `{json}`, for every model not declared
 //!   (hosted Claude, Gemini, GPT included: they are taught it).
+//!
+//! OUR OWN FORMS (#944): a model with no native dialect is written in one of ours, `json`
+//! or `xml`, as its provider record's `call_form` names ([`CALL_FORM`]); absent: `json`.
 
 use std::sync::{Arc, OnceLock};
 
@@ -55,8 +58,7 @@ enum Source {
     /// `per_call` is the literal that opens EACH call of a format whose marker opens a
     /// whole section of them (empty: the marker opens one call).
     Crate { parser: &'static str, template: &'static str, per_call: &'static str },
-    /// A hand-written pair (none yet).
-    #[allow(dead_code)]
+    /// A hand-written pair.
     Custom(fn() -> Dialect),
 }
 
@@ -82,6 +84,8 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         ],
         Source::Default,
     ),
+    // our own form in XML: chosen by a provider's `call_form`, never by a model id
+    ("xml", &[], Source::Custom(xml_dialect)),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
     ("qwen35", &["qwen3.5"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
     ("qwen3coder", &["qwen3-coder"], crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja"))),
@@ -131,18 +135,26 @@ fn built() -> &'static Built {
     })
 }
 
-/// The dialect for `model`: the first declared id with a matching fragment, else our own
-/// form ([`DEFAULT_ID`]).
-pub fn for_model(model: &str) -> &'static Dialect {
+/// The dialect for `model`: the first declared id with a matching fragment, else the one
+/// of our own forms `call_form` names (the provider record's [`CALL_FORM`]): [`XML_ID`],
+/// or [`DEFAULT_ID`] for anything else and when absent.
+pub fn for_model(model: &str, call_form: Option<&str>) -> &'static Dialect {
     let m = model.to_ascii_lowercase();
     built()
         .iter()
         .find(|(_, frags, _)| frags.iter().any(|f| m.contains(f)))
-        .map_or_else(|| by_id(DEFAULT_ID), |(_, _, d)| &**d)
+        .map_or_else(|| by_id(if call_form == Some(XML_ID) { XML_ID } else { DEFAULT_ID }), |(_, _, d)| &**d)
 }
 
 /// The id of our own form: the dialect of every model not declared.
 pub const DEFAULT_ID: &str = "json";
+
+/// The id of our own form's XML twin.
+pub const XML_ID: &str = "xml";
+
+/// The provider record field that picks which of our own forms a model with no native
+/// dialect is written in: `json` (the default) or `xml`.
+pub const CALL_FORM: &str = "call_form";
 
 /// The dialect declared as `id`. A pass keeps its dialect's id; this reads it back.
 ///
@@ -443,6 +455,94 @@ pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
     out
 }
 
+// ─── XML: our own form's exact twin ──────────────────────────────────────────
+
+/// What opens an XML call: `<invoke name="` (the name, then `">`).
+const INVOKE_OPEN: &str = "<invoke name=\"";
+/// What closes it.
+const INVOKE_CLOSE: &str = "</invoke>";
+/// What opens one argument: `<parameter name="` (the key, then `">`).
+const PARAM_OPEN: &str = "<parameter name=\"";
+/// What closes it.
+const PARAM_CLOSE: &str = "</parameter>";
+
+/// One call in XML: each argument its own `parameter`, its value the argument's JSON
+/// text with markup escaped ([`escape_markup`]), so no value holds a tag. A name or a key
+/// holding `"`, `<` or `>` cannot be written.
+fn xml_one(c: &Call) -> Result<String, String> {
+    let bad = |s: &str| s.contains(['"', '<', '>']);
+    if bad(&c.name) {
+        return Err(format!("xml: the call name `{}` holds markup", c.name));
+    }
+    let args = c.arguments.as_object().ok_or_else(|| "xml: a call's arguments are not an object".to_string())?;
+    let mut out = format!("{INVOKE_OPEN}{}\">\n", c.name);
+    for (k, v) in args {
+        if bad(k) {
+            return Err(format!("xml: the argument name `{k}` holds markup"));
+        }
+        out.push_str(&format!("{PARAM_OPEN}{k}\">{}{PARAM_CLOSE}\n", escape_markup(&v.to_string())));
+    }
+    out.push_str(INVOKE_CLOSE);
+    Ok(out)
+}
+
+/// The body of one XML call (the text between `<invoke name="…">` and `</invoke>`) as its
+/// arguments: only parameters and white space, each key once; `None` for any other body.
+/// A value that is no JSON text is kept as its string, as written.
+fn xml_args(body: &str) -> Option<Value> {
+    let mut args = Map::new();
+    let mut rest = body.trim_start();
+    while !rest.is_empty() {
+        let (key, after) = rest.strip_prefix(PARAM_OPEN)?.split_once("\">")?;
+        let (raw, after) = after.split_once(PARAM_CLOSE)?;
+        let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+        if args.insert(key.to_string(), v).is_some() {
+            return None;
+        }
+        rest = after.trim_start();
+    }
+    Some(Value::Object(args))
+}
+
+/// Where each XML call opens in `text`.
+fn xml_starts(text: &str) -> Vec<usize> {
+    text.match_indices(INVOKE_OPEN).map(|(i, _)| i).collect()
+}
+
+fn xml_dialect() -> Dialect {
+    Dialect {
+        id: XML_ID,
+        render: Box::new(|calls| calls.iter().map(xml_one).collect::<Result<Vec<_>, _>>().map(|v| v.join("\n"))),
+        marker: Box::new(|text| text.contains(INVOKE_OPEN)),
+        starts: Box::new(xml_starts),
+        parse: Box::new(|text| {
+            let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
+            let blocks = xml_starts(text);
+            for &o in &blocks {
+                if o < at {
+                    continue;
+                }
+                prose.push_str(&text[at..o]);
+                let head = &text[o + INVOKE_OPEN.len()..];
+                let (name, body) = head.split_once("\">").ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
+                let end = body.find(INVOKE_CLOSE).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
+                // a block whose body is no parameters is not read, as a native parser leaves it
+                if let Some(arguments) = xml_args(&body[..end]) {
+                    calls.push(Call { name: name.to_string(), arguments });
+                }
+                at = o + INVOKE_OPEN.len() + name.len() + 2 + end + INVOKE_CLOSE.len();
+            }
+            prose.push_str(&text[at..]);
+            // THE UNREAD BLOCK (decision 10), as for a crate dialect
+            if calls.len() < blocks.len() {
+                let (read, blocks) = (calls.len().to_string(), blocks.len().to_string());
+                return Err(crate::model_format::fill(crate::model_format::texts::FAULT_BLOCKS, &[("read", &read), ("blocks", &blocks)]));
+            }
+            Ok((prose, calls))
+        }),
+    }
+}
+
 // ─── CRATE: the crate parses, the model's own template renders ───────────────
 
 /// The argument keys that travel as JSON strings (typed values survive every format).
@@ -554,7 +654,8 @@ const THOUGHT_TAGS: [(&str, &str); 2] = [(crate::think::THINK_OPEN, crate::think
 /// The native dialects' call blocks (opener, closer): a `</think>` inside one is a value's
 /// text, never a thought's end ([`crate::think::stray_end`]). The markup of every bundled
 /// format stands here, in the layer, and nowhere else.
-pub(crate) const NATIVE_BLOCKS: [(&str, &str); 8] = [
+pub(crate) const NATIVE_BLOCKS: [(&str, &str); 9] = [
+    (INVOKE_OPEN, INVOKE_CLOSE),
     ("<tool_call>", "</tool_call>"),
     ("<minimax:tool_call>", "</minimax:tool_call>"),
     ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),

@@ -93,6 +93,9 @@ pub(crate) struct Pass {
     pub(crate) model: Option<String>,
     /// The chat record's `provider_id`.
     pub(crate) provider_id: Option<String>,
+    /// The provider record's `call_form` (#944): which of our own forms a model with no
+    /// native dialect is written in.
+    pub(crate) call_form: Option<String>,
     /// The trace events of the pass's requests, both modes, in order: a pass takes
     /// them at its end; a verb's pass drops them (a task pass outside a pass writes no
     /// trace row).
@@ -143,7 +146,13 @@ impl Pass {
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let model = super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
-        let pass = Self::with_model(provider, self_id, state, &meta, model);
+        // the provider record's `call_form` (#944), read where the provider is local
+        let call_form = meta
+            .get(crate::remote_provider::PROVIDER_FIELD)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .and_then(|p| crate::helpers::agent_meta(&AgentId::from(p), kernel).get(crate::dialect::CALL_FORM).and_then(Value::as_str).map(str::to_string));
+        let pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
         next(rec, pass).await;
     }
 
@@ -171,8 +180,9 @@ impl Pass {
         state: &Arc<BackendState>,
         meta: &Map<String, Value>,
         model: Option<String>,
+        call_form: Option<String>,
     ) -> Self {
-        let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default()).id;
+        let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default(), call_form.as_deref()).id;
         let provider_id = meta
             .get(crate::remote_provider::PROVIDER_FIELD)
             .and_then(Value::as_str)
@@ -184,6 +194,7 @@ impl Pass {
             kind,
             model,
             provider_id,
+            call_form,
             self_id.as_str(),
         )
     }
@@ -195,6 +206,7 @@ impl Pass {
         kind: &str,
         model: Option<String>,
         provider_id: Option<String>,
+        call_form: Option<String>,
         own: &str,
     ) -> Self {
         let decl = super::of(kind);
@@ -206,6 +218,7 @@ impl Pass {
             own: own.to_string(),
             model,
             provider_id,
+            call_form,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
             book: Mutex::new(Book::default()),
@@ -219,7 +232,7 @@ impl Pass {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let own = format!("pass_test_{n}");
         let state = crate::state::BackendState::new();
-        Self::of(provider, state, super::DEFAULT, None, None, &own)
+        Self::of(provider, state, super::DEFAULT, None, None, None, &own)
     }
 
     /// A pass of type `kind` over `provider` on `state`, for model `model` (tests).
@@ -236,6 +249,7 @@ impl Pass {
             kind,
             model.map(str::to_string),
             Some("p".to_string()),
+            None,
             "ai",
         )
     }
@@ -260,7 +274,7 @@ impl Pass {
         if model.is_empty() {
             return None;
         }
-        let kind = crate::dialect::for_model(model).id;
+        let kind = crate::dialect::for_model(model, self.call_form.as_deref()).id;
         if kind == self.kind {
             return None;
         }
@@ -270,6 +284,7 @@ impl Pass {
             kind,
             Some(model.to_string()),
             self.provider_id.clone(),
+            self.call_form.clone(),
             &self.own,
         );
         let moved = self.take_events();

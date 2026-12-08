@@ -59,7 +59,7 @@ pub(super) fn wrap(text: &str) -> String {
 
 /// The dialect id a model id is read with.
 pub(super) fn type_of(model: &str) -> &'static str {
-    crate::dialect::for_model(model).id
+    crate::dialect::for_model(model, None).id
 }
 
 /// A call in our form, the arguments in the old flat shape: for a `send`, the routing

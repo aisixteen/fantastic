@@ -305,6 +305,10 @@ fn anthropic(env: Env<'_>) -> Result<Backend> {
         b.extra.insert("max_tokens".into(), json!(max_tokens(env, 0)?));
     }
     b.extra.insert("caching".into(), json!(caching));
+    // which of our own call forms the model is written in (#944): absent, json
+    if let Some(f) = nonempty(env, "CALL_FORM") {
+        b.extra.insert("call_form".into(), json!(f));
+    }
     if let Some(ep) = nonempty(env, "ANTHROPIC_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }

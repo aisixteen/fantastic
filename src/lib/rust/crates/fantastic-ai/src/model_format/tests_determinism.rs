@@ -38,16 +38,16 @@ fn the_dialect_of_a_model_id_is_a_function() {
             base.chars().map(|c| if g.below(2) == 0 { c.to_ascii_uppercase() } else { c }).collect()
         })
         .collect();
-    let first: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id).id).collect();
+    let first: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect();
     for round in 0..3 {
-        let again: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id).id).collect();
+        let again: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect();
         assert_eq!(again, first, "round {round}");
     }
     let ids = Arc::new(ids);
     let handles: Vec<_> = (0..8)
         .map(|_| {
             let ids = Arc::clone(&ids);
-            std::thread::spawn(move || ids.iter().map(|id| crate::dialect::for_model(id).id).collect::<Vec<_>>())
+            std::thread::spawn(move || ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect::<Vec<_>>())
         })
         .collect();
     for h in handles {
@@ -1682,7 +1682,7 @@ macro_rules! per_dialect {
         }
     };
 }
-per_dialect!(json, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
+per_dialect!(json, xml, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
 
 /// A user row as the map writes it for the dialect `id`: as stored, its top-level calls of
 /// our form neutralised for a mapped dialect.
