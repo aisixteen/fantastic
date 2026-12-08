@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(s.len(), 5);
         assert!(s[0].js.contains("ctx.agent.call({type: 'build'})") && s[0].js.contains("ctx.bus.post('app', {type: 'reload'})"));
         assert!(s[1].js.contains("ctx.bus.on('buildlog',") && s[1].js.contains("'\\n'"));
-        assert!(s[4].js.contains("127.0.0.1:4321/?"));
+        assert!(s[4].js.contains("127.0.0.1:4321/'") && s[4].js.contains("url + '?'"));
         let prog = program(4321);
         assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && !prog.contains("watch"));
         assert!(prog.contains("fa.serve({\"send\": ended}"));
