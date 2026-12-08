@@ -664,12 +664,16 @@ export function mount(ctx) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) stale = true;
           else { anyRunning = true; if (!inflight && ph !== "retrying") phase(ph); refresh(); follow(); }
+          // its pass starts once what it reads is stored: the messages it answers are drawn now
+          if (ph === "thinking") { stale = true; rowsSoon(); }
           break;
         }
         if (ph === "thinking" || ph === "streaming") { if (!inflight || inflight.sendId !== sid) promote(sid); phase(ph); }
         else if (ph === "tool_calling") { tool(o(det, "tool")); phase(ph); }
         else if (endsCall(ph)) {
           if (inflight && (!sid || inflight.sendId === sid)) inflight = null;
+          // the text it streamed is drawn again from its stored row, once that row is read
+          if (streamed) { streamed = false; settling = true; }
           refresh();
           var why = s(det, "reason");
           phase("idle", why);
@@ -680,7 +684,8 @@ export function mount(ctx) {
         if (!toMe(p)) break;
         var kind = s(p, "kind");
         if (kind === "call") break; // the tool group shows calls
-        var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
+        if (kind === "text") streamed = true;
+        var node =kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
         if (kind === "thinking") { node.append(el("summary", "", "thinking"), el("div", "body")); node.dataset.t0 = String(Date.now()); }
         push(node);
         drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
@@ -795,7 +800,8 @@ export function mount(ctx) {
   }
 
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
-  var lastRow = 0, stale = false;
+  // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
+  var lastRow = 0, stale = false, streamed = false, settling = false;
   async function newRows() {
     var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
     var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
@@ -810,6 +816,9 @@ export function mount(ctx) {
         else if (!have) push(cardEl(s(m, "head")));
       } else if (s(m, "head").indexOf(MALFORMED) >= 0) notice(s(m, "head").slice(s(m, "head").indexOf(MALFORMED)), "report warn");
     });
+    // the answer row of a call that streamed is stored: its live text (a call form's raw text
+    // among it) gives way to the row as drawn
+    if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; stale = true; }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
     if (stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
       stale = !(await drawHistory(keepRows, true));
@@ -859,8 +868,9 @@ export function mount(ctx) {
     var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
       ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
-    // a redraw on the way (soft) never takes a call's live text away
-    if (soft && (busy() || Object.keys(drafts).length > 0)) return false;
+    // a redraw on the way (soft) never takes this view's live call away (another client's
+    // call draws nothing live here: its rows are what it shows)
+    if (soft && (inflight !== null || Object.keys(drafts).length > 0)) return false;
     tail = null;
     var kids = Array.prototype.slice.call(dialog.children, 1);
     kids.forEach(function (k) { release(k); k.remove(); });
