@@ -27,10 +27,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// The Anthropic output cap when `MAX_TOKENS` is unset. Hosted Claude models accept far
-/// more output than this, so the cap is a per-run budget, not a model limit; the
-/// operator names the real one with `MAX_TOKENS` for a model that needs it.
-pub const ANTHROPIC_OUTPUT_CAP: u64 = 32_000;
 
 /// The caching modes the anthropic backend takes (`none` sends every row with no
 /// marks, `provider_cache` reuses the prompt prefix the provider caches).
@@ -304,7 +300,10 @@ fn anthropic(env: Env<'_>) -> Result<Backend> {
     }
     let model = model_or_die("anthropic", env)?;
     let mut b = Backend::new("anthropic", "anthropic_backend.tools", &model);
-    b.extra.insert("max_tokens".into(), json!(max_tokens(env, ANTHROPIC_OUTPUT_CAP)?));
+    // no max_tokens unless the operator names one: the backend's own default applies (#870)
+    if nonempty(env, "MAX_TOKENS").is_some() {
+        b.extra.insert("max_tokens".into(), json!(max_tokens(env, 0)?));
+    }
     b.extra.insert("caching".into(), json!(caching));
     if let Some(ep) = nonempty(env, "ANTHROPIC_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
@@ -499,7 +498,7 @@ mod tests {
         ]);
         let rec = backend_in("anthropic", &e, &dir()).unwrap().record(None, &Map::new());
         assert_eq!(rec["caching"], "provider_cache");
-        assert_eq!(rec["max_tokens"], json!(ANTHROPIC_OUTPUT_CAP));
+        assert!(rec.get("max_tokens").is_none(), "no max_tokens unless MAX_TOKENS names one");
         assert_eq!(rec["prices"], json!({"c": {"input": 3.0, "output": 15.0}}));
     }
 

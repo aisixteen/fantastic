@@ -5,8 +5,8 @@
 //! `complete`, the verb that runs a pass, each one still absent is read from the
 //! API's model entry — `GET {models}/{model}`, `{models}` being the endpoint with its
 //! `/messages` replaced by `/models`: `context_window` from its `max_input_tokens`,
-//! WRITTEN BACK to the provider's record; `max_tokens` is [`MAX_TOKENS`] (one million,
-//! not the entry's own maximum), for that pass, and kept in this process for the next
+//! WRITTEN BACK to the provider's record; `max_tokens` from its `max_tokens` (the
+//! model's own output maximum), for that pass, and kept in this process for the next
 //! pass on the same model.
 
 use fantastic_ai::credentials::KeySource;
@@ -20,8 +20,6 @@ use std::time::Duration;
 /// The fields a record may leave to the API, in the order they are read.
 pub const INFERRED: [&str; 2] = ["max_tokens", "context_window"];
 
-/// The output budget a pass carries when the chat names no `max_tokens`: one million.
-pub const MAX_TOKENS: i64 = 1_000_000;
 /// The verbs that run a pass of the model — the ones the API is read for.
 /// Seconds to wait on the model entry.
 pub const READ_TIMEOUT: f64 = 30.0;
@@ -208,8 +206,6 @@ pub async fn read(
         let src = source(f);
         match entry.get(src).and_then(Value::as_i64).filter(|n| *n >= 1) {
             Some(n) if !entry[src].is_boolean() => {
-                // a chat that names no `max_tokens` gets one million, not the entry's
-                let n = if f == "max_tokens" { MAX_TOKENS } else { n };
                 out.insert(f.to_string(), json!(n));
             }
             _ => {
