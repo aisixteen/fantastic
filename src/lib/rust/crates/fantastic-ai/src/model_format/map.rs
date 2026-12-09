@@ -320,13 +320,6 @@ pub(crate) struct SysPiece {
     pub(crate) body: SysBody,
 }
 
-/// `reflect`'s declaration, detailed: the `{detail}` of the reflect section.
-fn reflect_detail() -> String {
-    let rows = fantastic_kernel::verbs::rows(&[fantastic_kernel::declared::common::VERBS], &[]);
-    rows.first()
-        .map(fantastic_kernel::verbs::detail)
-        .unwrap_or_default()
-}
 
 /// One section in the type's words.
 fn section(s: Section, h: &Howto) -> String {
@@ -340,7 +333,6 @@ fn section(s: Section, h: &Howto) -> String {
             fill(text, &[("date", &date), ("offset", &offset)])
         }
         Section::Memory => fill(text, &[("store", &h.store)]),
-        Section::Reflect => fill(text, &[("detail", &reflect_detail())]),
         _ => text.to_string(),
     }
 }

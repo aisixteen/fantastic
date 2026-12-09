@@ -683,7 +683,7 @@ async fn s12_a_live_system_prompt_edit_does_not_change_the_running_chat() {
 /// A compaction the window forces: its request is the one planned break.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_each_other() {
-    let rig = Rig::new("mc_compact", Some(8000), done_answer()).await;
+    let rig = Rig::new("mc_compact", Some(7000), done_answer()).await;
     for t in ["one", "two", "three"] {
         rig.say(t).await;
     }
