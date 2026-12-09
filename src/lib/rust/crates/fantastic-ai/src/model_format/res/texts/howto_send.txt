@@ -28,10 +28,11 @@ Every call is accepted at once and runs under a pid; its reply comes LATER as it
 `[reply to <pid> · <agent> <verb>]`, in JSON. The calls of one answer run CONCURRENTLY: if B
 needs A, send B after A's reply. Each reply wakes you (`k of M in batch …`); replies that land
 while you work come in your next message. An unseen reply is in flight — never re-issue it;
-send `kernel` the verb `ps` to check. A message to another AI agent is only `accepted`; its
-answer, if any, comes later as `[from <agent> · msg N · re M]`. To answer a message, `send` its
-sender with `re` set to N in `routing`. A call past its deadline (600 s unless set) comes back
-as a dead letter: resend it, or drop it with `kernel` the verb `ack_deadletter`.
+send `kernel` the verb `ps` to check. A message to another AI agent is its verb `send` with
+`text` ("payload":{"type":"send","text":"…"}) and is only `accepted`; its answer, if any,
+comes later as `[from <agent> · msg N · re M]`. To answer a message, `send` its sender with
+`re` set to N in `routing`. A call past its deadline (600 s unless set) comes back as a dead
+letter: resend it, or drop it with `kernel` the verb `ack_deadletter`.
 
 ## Inquiries
 Look it up, or take the obvious reading and say your assumption. Send an `inquiry` only when
