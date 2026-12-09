@@ -760,18 +760,24 @@ async fn start_job(
             // directory: 'nope'`). A MISSING `cwd` is named instead: a leg
             // whose cwd does not exist answering `No such file or directory:
             // 'python3'` would send the model hunting an interpreter that is there.
-            let culprit = if sys::cwd_failed(&e, &cwd) {
-                &cwd
-            } else {
-                &command
-            };
-            return Err(refusal(
-                TRANSPORT_ERROR,
-                format!(
-                    "exec_bridge: spawn failed: {}",
-                    io_error_str(&e, std::path::Path::new(culprit))
-                ),
-            ));
+            let cwd_failed = sys::cwd_failed(&e, &cwd);
+            let culprit = if cwd_failed { &cwd } else { &command };
+            let error = format!(
+                "exec_bridge: spawn failed: {}",
+                io_error_str(&e, std::path::Path::new(culprit))
+            );
+            // A whole shell line given as `command` is looked up as ONE file name.
+            // No shell reads it: say how a line is given instead.
+            if !cwd_failed && command.trim().contains(char::is_whitespace) {
+                return Err(refusal_hint(
+                    TRANSPORT_ERROR,
+                    error,
+                    "`command` is the executable alone and each argument one item of `args`; \
+                     no shell reads it. A shell line runs as `command` \"sh\", `args` \
+                     [\"-c\", LINE], where `allowed` permits it",
+                ));
+            }
+            return Err(refusal(TRANSPORT_ERROR, error));
         }
     };
     let spawn::Spawned { child, ctrl } = spawned;

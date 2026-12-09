@@ -2311,6 +2311,18 @@ async fn spawn_failure_text_matches_python() {
     assert_eq!(r["reason"], "transport_error");
 }
 
+/// A whole shell line given as `command` fails as one file name, and the refusal
+/// says how a line is given: the executable alone, or `sh` with `-c`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_line_as_command_is_told_how_to_run() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let r = started(&kernel, &a.clone(), json!({"type": "run", "command": "ls; git status"})).await;
+    assert_eq!(r["reason"], "transport_error", "{r}");
+    let hint = r["hint"].as_str().unwrap_or_default();
+    assert!(hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"), "{r}");
+}
+
 /// A MISSING `cwd` is named, not the command — CPython's `noexec:chdir` text.
 /// `No such file or directory: 'python3'` for a leg whose cwd does not exist
 /// would send the model hunting an interpreter that is there.
