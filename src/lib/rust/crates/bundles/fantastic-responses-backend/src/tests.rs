@@ -347,6 +347,30 @@ fn a_reasoning_summary_is_the_thought_channel_too() {
     assert_eq!(decode_all(&body, false).0, "<think>sum</think>out");
 }
 
+/// A REASONING ITEM IS THINKING (#973), text or none: the span opens when the item is
+/// added and closes when it is done, so a model reasoning with nothing shown is seen
+/// thinking; a summary streamed inside the item is wrapped once.
+#[test]
+fn a_reasoning_item_with_no_text_opens_and_closes_the_thought() {
+    let item = |ty: &str| json!({"type": ty, "item": {"type": "reasoning", "summary": []}});
+    let body = sse(&[
+        item("response.output_item.added"),
+        item("response.output_item.done"),
+        json!({"type": "response.output_item.added", "item": {"type": "message"}}),
+        json!({"type": "response.output_text.delta", "delta": "answer"}),
+        done("completed", None, 1),
+    ]);
+    assert_eq!(decode_all(&body, false).0, "<think></think>answer");
+    let body = sse(&[
+        item("response.output_item.added"),
+        json!({"type": "response.reasoning_summary_text.delta", "delta": "sum"}),
+        item("response.output_item.done"),
+        json!({"type": "response.output_text.delta", "delta": "out"}),
+        done("completed", None, 1),
+    ]);
+    assert_eq!(decode_all(&body, false).0, "<think>sum</think>out");
+}
+
 #[test]
 fn all_thought_pass_still_closes_the_wrapper() {
     let body = sse(&[

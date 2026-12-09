@@ -263,6 +263,11 @@ pub const THINKING_CUT: &str = "thinking_budget";
 /// (a marker split across tokens included), against the budget in tokens at
 /// [`crate::constants::CHARS_PER_TOKEN`] — the same estimate the rest of ai-core counts
 /// thinking by.
+///
+/// HIDDEN THINKING (#973): while an open span has streamed no text, there is nothing to
+/// count, so the meter keeps its time instead, against the budget's seconds at
+/// [`crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC`] ([`Self::hidden_left`]); the time
+/// of every such span of the pass adds up, as the characters do.
 #[derive(Debug)]
 pub struct ThinkMeter {
     cap_chars: usize,
@@ -270,19 +275,31 @@ pub struct ThinkMeter {
     open: bool,
     /// The end of the text seen so far that may be the start of a marker.
     tail: String,
+    /// The most time spans may stay open with no text.
+    cap_hidden: std::time::Duration,
+    /// The time spans already stayed open with no text.
+    hidden_spent: std::time::Duration,
+    /// When the open span opened, while it has streamed no text.
+    hidden_since: Option<tokio::time::Instant>,
 }
 
 impl ThinkMeter {
     /// A meter for a cap of `budget` thinking tokens.
     #[must_use]
     pub fn new(budget: i64) -> Self {
+        let tokens = budget.max(0);
+        #[allow(clippy::cast_precision_loss)]
+        let secs = tokens as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC;
         Self {
-            cap_chars: usize::try_from(budget.max(0))
+            cap_chars: usize::try_from(tokens)
                 .unwrap_or(usize::MAX)
                 .saturating_mul(crate::constants::CHARS_PER_TOKEN),
             spent: 0,
             open: false,
             tail: String::new(),
+            cap_hidden: std::time::Duration::from_secs_f64(secs),
+            hidden_spent: std::time::Duration::ZERO,
+            hidden_since: None,
         }
     }
 
@@ -295,7 +312,10 @@ impl ThinkMeter {
             let marker = if self.open { THINK_CLOSE } else { THINK_OPEN };
             if let Some(r) = s[i..].find(marker) {
                 if self.open {
-                    self.spent += s[i..i + r].chars().count();
+                    self.count(s[i..i + r].chars().count());
+                    self.stop_hidden_clock();
+                } else {
+                    self.hidden_since = Some(tokio::time::Instant::now());
                 }
                 self.open = !self.open;
                 i += r + marker.len();
@@ -307,12 +327,35 @@ impl ThinkMeter {
                 keep += 1;
             }
             if self.open {
-                self.spent += s[i..keep].chars().count();
+                self.count(s[i..keep].chars().count());
             }
             self.tail = s[keep..].to_string();
             break;
         }
         self.spent > self.cap_chars
+    }
+
+    /// `n` characters of thinking: once the open span has text, its clock stops.
+    fn count(&mut self, n: usize) {
+        if n > 0 {
+            self.spent += n;
+            self.stop_hidden_clock();
+        }
+    }
+
+    /// The open span's time with no text is added to the pass's.
+    fn stop_hidden_clock(&mut self) {
+        if let Some(t0) = self.hidden_since.take() {
+            self.hidden_spent += t0.elapsed();
+        }
+    }
+
+    /// While an open span has streamed no text: the time it may still stay open before the
+    /// cap is passed (zero once it is); `None` otherwise.
+    #[must_use]
+    pub fn hidden_left(&self) -> Option<std::time::Duration> {
+        let t0 = self.hidden_since?;
+        Some(self.cap_hidden.saturating_sub(self.hidden_spent + t0.elapsed()))
     }
 
     /// Whether a thinking span is open.

@@ -56,6 +56,9 @@ fn the_meter_counts_only_thinking_and_reads_a_split_marker() {
 /// `pulled` counts the chunks its streams were read for.
 struct Thinker {
     enforces: bool,
+    /// Thinks with no text (#973): `<think>`, then, past any cap (`n` of 100), nothing
+    /// until the request is dropped; else `</think>` and the answer.
+    hidden: bool,
     answer: String,
     n: usize,
     pulled: Arc<AtomicUsize>,
@@ -64,6 +67,14 @@ struct Thinker {
 #[async_trait]
 impl Provider for Thinker {
     async fn chat(&self, _m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
+        if self.hidden {
+            let opened = futures_util::stream::iter([Ok(ProviderEvent::Token(THINK_OPEN.to_string()))]);
+            if self.n >= 100 {
+                return Ok(Box::pin(opened.chain(futures_util::stream::pending())));
+            }
+            let rest = [THINK_CLOSE.to_string(), self.answer.clone()].map(|t| Ok(ProviderEvent::Token(t)));
+            return Ok(Box::pin(opened.chain(futures_util::stream::iter(rest))));
+        }
         let mut toks = vec![THINK_OPEN.to_string()];
         toks.extend(std::iter::repeat_n("abcd".to_string(), self.n));
         toks.push(THINK_CLOSE.to_string());
@@ -124,6 +135,7 @@ impl Handler for ThinkerProvider {
             };
             Arc::new(Thinker {
                 enforces: m.get("enforces").and_then(Value::as_bool).unwrap_or(false),
+                hidden: m.get("hidden").and_then(Value::as_bool).unwrap_or(false),
                 answer: ANSWER.into(),
                 n: if nth < runaway { 100 } else { 3 },
                 pulled: Arc::default(),
@@ -154,7 +166,7 @@ async fn complete_cuts_a_thinking_past_the_budget() {
             let a: crate::declared::Complete = serde_json::from_value(args).unwrap();
             let pulled = Arc::new(AtomicUsize::new(0));
             let p: Arc<dyn Provider> =
-                Arc::new(Thinker { enforces, answer: "ok".into(), n: 100, pulled: Arc::clone(&pulled) });
+                Arc::new(Thinker { enforces, hidden: false, answer: "ok".into(), n: 100, pulled: Arc::clone(&pulled) });
             let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
             (r, pulled.load(Ordering::SeqCst))
         }
@@ -272,4 +284,109 @@ async fn an_enforcing_server_is_not_cut() {
         .result;
     assert_eq!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
     assert!(retries(&kernel, &chat).await.is_empty());
+}
+
+// ── hidden thinking (#973) ────────────────────────────────────────────────────
+
+/// A span with no text is metered by its time: the budget's tokens at
+/// [`crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC`]; text in the span stops its clock,
+/// and the time of every textless span of the pass adds up.
+#[tokio::test(start_paused = true)]
+async fn the_meter_keeps_the_time_of_a_span_with_no_text() {
+    use std::time::Duration;
+    let budget = 100_i64;
+    #[allow(clippy::cast_precision_loss)]
+    let cap = Duration::from_secs_f64(budget as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC);
+    let mut m = ThinkMeter::new(budget);
+    assert_eq!(m.hidden_left(), None, "no span open");
+    assert!(!m.feed(THINK_OPEN));
+    assert_eq!(m.hidden_left(), Some(cap));
+    tokio::time::advance(cap / 4).await;
+    assert!(!m.feed(THINK_CLOSE));
+    assert_eq!(m.hidden_left(), None, "closed");
+    assert!(!m.feed(&format!("an answer {THINK_OPEN}")));
+    assert_eq!(m.hidden_left(), Some(cap - cap / 4), "a second span adds to the first");
+    tokio::time::advance(cap).await;
+    assert_eq!(m.hidden_left(), Some(Duration::ZERO), "past the cap");
+    // a span with text is counted by its characters, never by its clock
+    let mut m = ThinkMeter::new(budget);
+    m.feed(THINK_OPEN);
+    m.feed("a thought");
+    assert_eq!(m.hidden_left(), None);
+    tokio::time::advance(cap * 2).await;
+    assert!(!m.feed(" goes on"), "under the characters' cap");
+}
+
+/// THE SCRIPTED HIDDEN THINKING through `complete`: a span that opens and streams nothing
+/// is cut once it stayed open the cap's time; its span is closed and the stop reason
+/// says why. A server that enforces the budget is not timed.
+#[tokio::test]
+async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
+    let a: crate::declared::Complete =
+        serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h1", "knobs": {"max_tokens": 20}}))
+            .unwrap();
+    let p: Arc<dyn Provider> =
+        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 100, pulled: Arc::default() });
+    // a cap of 10 tokens is 0.2 s at 50 tokens a second
+    let r = tokio::time::timeout(std::time::Duration::from_secs(10), crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p))
+        .await
+        .expect("the hidden thinking is cut, not waited out");
+    assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
+    assert_eq!(r["text"], json!(format!("{THINK_OPEN}{THINK_CLOSE}")), "{r}");
+    let p: Arc<dyn Provider> =
+        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 3, pulled: Arc::default() });
+    let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
+    assert_eq!(r["stop_reason"], Value::Null, "{r}");
+    assert_eq!(r["text"], json!(format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}")), "{r}");
+}
+
+/// THE HARNESS CUT OF A HIDDEN THINKING, end to end: the chat's pass opens a thought and
+/// streams nothing past its cap's time; it is cut and re-asked once, and the second pass's
+/// answer is the pass's. No thinking text is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat) =
+        chat_on_thinker(&tmp, "thinker_hidden_once", json!({"max_tokens": 20}), json!({"runaway": 1, "hidden": true})).await;
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
+    let retries = retries(&kernel, &chat).await;
+    assert_eq!(retries.len(), 1, "{retries:?}");
+    let note = crate::model_format::NOTICE_THINKING_CUT.replace("{budget}", "10");
+    assert_eq!(retries[0]["error"], json!(note), "{retries:?}");
+    assert_eq!(served_by("thinker_hidden_once"), 2);
+    let all = fantastic_kernel::test_support::as_agent(
+        chat.clone(),
+        crate::memory::store_call(&chat, &kernel, json!({"type": "read"})),
+    )
+    .await
+    .expect("store read");
+    let rows = all["rows"].as_array().cloned().unwrap_or_default();
+    let answer = rows.iter().rev().find(|r| r["role"] == json!("assistant")).expect("an assistant row");
+    assert_eq!(answer["content"], json!(ANSWER), "{answer}");
+    assert!(answer.get("thinking").is_none(), "no thinking text is stored: {answer}");
+}
+
+/// A second hidden cut in the same pass stops it, as a second counted cut does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_hidden_cut_stops_the_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat) =
+        chat_on_thinker(&tmp, "thinker_hidden_twice", json!({"max_tokens": 20}), json!({"runaway": 99, "hidden": true})).await;
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+        .await
+        .remove(0)
+        .result;
+    assert_ne!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
+    assert_eq!(served_by("thinker_hidden_twice"), 2, "two passes, then the stop: {r}");
+    assert_eq!(retries(&kernel, &chat).await.len(), 2);
+    let stops = traces(&kernel, &chat, "stop").await;
+    let why = crate::model_format::STOP_REASON_THINKING.replace("{budget}", "10");
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0]["reason"], json!(why), "{stops:?}");
 }
