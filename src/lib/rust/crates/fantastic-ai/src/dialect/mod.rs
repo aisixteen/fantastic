@@ -101,7 +101,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     ("minimax_m2", &["minimax-m2"], crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja"))),
     ("gemma4", &["gemma-4", "gemma4"], crate_src("gemma4", include_str!("templates/gemma4.jinja"))),
     ("inkling", &["inkling"], crate_src("inkling", include_str!("templates/inkling.jinja"))),
-    ("granite", &["granite-3"], crate_src("qwen", include_str!("templates/granite.jinja"))),
+    ("granite", &["granite-3", "granite-4"], crate_src("qwen", include_str!("templates/granite.jinja"))),
 ];
 
 const fn crate_src(parser: &'static str, template: &'static str) -> Source {
