@@ -2986,60 +2986,59 @@ async fn send_as_root(kernel: &Arc<Kernel>, a: &AgentId, payload: Value) -> Valu
         .result
 }
 
-/// Ten finished jobs and one running: `status` with no job_id lists the running one
-/// only, as `{job_id, status, started_at, pty}` and nothing else; the finished job's
-/// detail is still asked by its id.
+/// The keys of a `status` summary row, sorted.
+fn row_keys(row: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = row.as_object().expect("a row").keys().cloned().collect();
+    keys.sort_unstable();
+    keys
+}
+
+/// Ten finished jobs and one running: `status` with no job_id lists all eleven, each as
+/// `{job_id, status, exit_code, started_at, pty}` and nothing else; a job's command and last
+/// line are asked by its id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_lists_only_the_running_job() {
+async fn status_lists_every_job_short() {
     let Some(py) = find_real_python() else { return };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let mut first = 0;
+    let mut done = Vec::new();
     for n in 0..10 {
-        let jid = finished_job(&kernel, &a, &mut rx, n).await;
-        if n == 0 {
-            first = jid;
-        }
+        done.push(finished_job(&kernel, &a, &mut rx, n).await);
     }
     let run = send_as_root(&kernel, &a, py_start(&py, SAY_READY_THEN_SLEEP, false)).await;
     let running = run["job_id"].as_i64().unwrap();
     ready(&mut rx).await;
     let st = send_as_root(&kernel, &a, json!({"type": "status"})).await;
     let rows = st["jobs"].as_array().expect("jobs");
-    assert_eq!(rows.len(), 1, "{st}");
-    let row = rows[0].as_object().unwrap();
-    let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["job_id", "pty", "started_at", "status"], "{st}");
-    assert_eq!(row["job_id"], json!(running), "{st}");
-    assert_eq!(row["status"], json!("running"), "{st}");
-    assert_eq!(row["pty"], json!(false), "{st}");
-    let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": first})).await;
-    assert_eq!(one["jobs"][0]["job_id"], json!(first), "{one}");
-    assert_eq!(one["jobs"][0]["exit_code"], json!(0), "{one}");
+    assert_eq!(rows.len(), 11, "{st}");
+    for row in rows {
+        assert_eq!(row_keys(row), ["exit_code", "job_id", "pty", "started_at", "status"], "{st}");
+    }
+    let by_id = |id: i64| rows.iter().find(|r| r["job_id"] == json!(id)).unwrap_or_else(|| panic!("job {id} not listed: {st}"));
+    for id in &done {
+        assert_eq!((&by_id(*id)["status"], &by_id(*id)["exit_code"]), (&json!("done"), &json!(0)), "{st}");
+    }
+    assert_eq!((&by_id(running)["status"], &by_id(running)["exit_code"]), (&json!("running"), &Value::Null), "{st}");
+    let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": done[3]})).await;
+    assert_eq!(one["jobs"][0]["command"], json!("echo"), "{one}");
+    assert_eq!(one["jobs"][0]["last_line"], json!("3"), "{one}");
     let _ = send_as_root(&kernel, &a, json!({"type": "stop", "job_id": running})).await;
 }
 
-/// Only finished jobs in the table: `status` lists none.
+/// An agent that never started a job: `status` lists none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_lists_none_when_nothing_runs() {
+async fn status_lists_none_before_any_job() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let mut rx = inbox(&kernel, &a);
-    let jid = finished_job(&kernel, &a, &mut rx, 1).await;
     let st = send_as_root(&kernel, &a, json!({"type": "status"})).await;
     assert_eq!(st["jobs"], json!([]), "{st}");
-    let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": jid})).await;
-    assert_eq!(one["jobs"][0]["status"], json!("done"), "{one}");
-    assert_eq!(one["jobs"][0]["lines"], json!(1), "{one}");
-    assert_eq!(one["jobs"][0]["last_line"], json!("1"), "{one}");
 }
 
-/// A job that ends between two `status` calls: listed by the first, gone from the
-/// second, its own detail still answered by id.
+/// A job that ends between two `status` calls: `running` with no exit code in the
+/// first, ended with its exit code in the second; its detail still answered by id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_job_that_ends_between_two_statuses_leaves_the_list() {
+async fn a_job_that_ends_between_two_statuses_shows_its_end() {
     let Some(py) = find_real_python() else { return };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
@@ -3048,13 +3047,15 @@ async fn a_job_that_ends_between_two_statuses_leaves_the_list() {
     let jid = run["job_id"].as_i64().unwrap();
     ready(&mut rx).await;
     let before = send_as_root(&kernel, &a, json!({"type": "status"})).await;
-    assert_eq!(before["jobs"][0]["job_id"], json!(jid), "{before}");
+    assert_eq!(before["jobs"], json!([{"job_id": jid, "status": "running", "exit_code": null, "started_at": before["jobs"][0]["started_at"], "pty": false}]), "{before}");
     let _ = send_as_root(&kernel, &a, json!({"type": "stop", "job_id": jid})).await;
     until(&mut rx, |v| v["type"] == "job_done" && v["job_id"] == json!(jid), 25)
         .await
         .expect("no job_done");
     let after = send_as_root(&kernel, &a, json!({"type": "status"})).await;
-    assert_eq!(after["jobs"], json!([]), "{after}");
+    assert_eq!(after["jobs"].as_array().map(Vec::len), Some(1), "{after}");
+    assert_ne!(after["jobs"][0]["status"], json!("running"), "{after}");
     let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": jid})).await;
-    assert_ne!(one["jobs"][0]["status"], json!("running"), "{one}");
+    assert_eq!(one["jobs"][0]["status"], after["jobs"][0]["status"], "{one}");
+    assert_eq!(one["jobs"][0]["exit_code"], after["jobs"][0]["exit_code"], "{one}");
 }
