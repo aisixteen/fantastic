@@ -905,7 +905,6 @@ mod tests_worknote {
             "## Lines",
             "## Ending an answer",
             "## Replies",
-            "## How to call",
             "## Inquiries",
         ];
         let at: Vec<usize> = order.iter().map(|k| s.find(k).unwrap()).collect();

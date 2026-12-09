@@ -6,7 +6,8 @@
 //! match wins:
 //! - CRATE: the `tool-parser` crate parses; the model's OWN chat template (bundled under
 //!   `templates/`, rendered with minijinja) renders. `routing`/`payload` travel as JSON
-//!   strings, so a format that writes nested values untyped (Gemma) keeps their types.
+//!   strings, so a format that writes nested values untyped (Gemma) keeps their types; a
+//!   JSON-bodied format (the `qwen` parser: granite, qwen3, qwen25) gets them as objects.
 //! - CUSTOM: a hand-written pair ([`Source::Custom`]): `xml`, our own form's exact twin in
 //!   XML (`<invoke name="send"><parameter name="routing">{…}</parameter>…</invoke>`, #944).
 //! - DEFAULT: our own pure-JSON form, `{json}`, for every model not declared
@@ -101,7 +102,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     ("minimax_m2", &["minimax-m2"], crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja"))),
     ("gemma4", &["gemma-4", "gemma4"], crate_src("gemma4", include_str!("templates/gemma4.jinja"))),
     ("inkling", &["inkling"], crate_src("inkling", include_str!("templates/inkling.jinja"))),
-    ("granite", &["granite-3"], crate_src("qwen", include_str!("templates/granite.jinja"))),
+    ("granite", &["granite-3", "granite-4"], crate_src("qwen", include_str!("templates/granite.jinja"))),
 ];
 
 const fn crate_src(parser: &'static str, template: &'static str) -> Source {
@@ -618,6 +619,11 @@ fn tools() -> Vec<openai_protocol::common::Tool> {
         .collect()
 }
 
+/// The stand-in a typed dialect's call `i` carries through its template (see `render`).
+fn args_marker(i: usize) -> String {
+    format!("\u{2063}ARGS{i}\u{2063}")
+}
+
 fn env_for(template: &'static str) -> Environment<'static> {
     let mut env = Environment::new();
     minijinja_contrib::add_to_environment(&mut env);
@@ -690,6 +696,10 @@ fn marker_starts(marker: &MarkerFn, text: &str) -> Vec<usize> {
 }
 
 fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str) -> Dialect {
+    // A JSON-BODIED FORMAT (the `qwen` parser: `<tool_call>{json}</tool_call>`, granite, qwen3,
+    // qwen25) keeps every value's type itself: its arguments go to the template as the
+    // objects they are, as its own `tojson` writes them, never as JSON text in a string
+    let typed = parser == "qwen";
     let env = env_for(template);
     // FIXED PER DIALECT, computed once, exactly (no guess): a template only appends, so
     // `[user]` written alone is a prefix of `[user, assistant]`; a plain answer written after
@@ -726,7 +736,14 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
             return Ok(hit.clone());
         }
-        let encoded: Vec<Value> = calls.iter().map(|c| encode(&c.arguments)).collect::<Result<_, _>>()?;
+        let encoded: Vec<Value> = calls
+            .iter()
+            // typed: a marker per call, replaced below by the arguments object's own JSON text
+            // (key order kept, markup escaped) — whether the template writes a string argument
+            // as given (granite) or through `tojson` (qwen)
+            .enumerate()
+            .map(|(i, c)| if typed { c.arguments.as_object().map(|_| Value::String(args_marker(i))).ok_or_else(|| "a call's arguments are not an object".to_string()) } else { encode(&c.arguments) })
+            .collect::<Result<_, _>>()?;
         let tc = |as_str: bool| -> Value {
             Value::Array(calls.iter().zip(&encoded).enumerate().map(|(i, (c, a))| {
                 let a = a.clone();
@@ -756,7 +773,14 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         for (open, close) in THOUGHT_TAGS {
             out = out.strip_prefix(open).and_then(|r| r.trim_start().strip_prefix(close)).map_or(out, str::trim_start);
         }
-        let out = out.to_string();
+        let mut out = out.to_string();
+        if typed {
+            for (i, c) in calls.iter().enumerate() {
+                let (m, text) = (args_marker(i), escape_markup(&c.arguments.to_string()));
+                let quoted = Value::String(m.clone()).to_string();
+                out = if out.contains(&quoted) { out.replacen(&quoted, &text, 1) } else { out.replacen(&m, &text, 1) };
+            }
+        }
         let size = key.len() + out.len();
         if size > CACHE_BYTES / 4 {
             return Ok(out);
@@ -796,7 +820,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             .into_iter()
             .map(|c| {
                 let args: Value = serde_json::from_str(&c.function.arguments).map_err(|e| format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON))?;
-                Ok(Call { name: c.function.name, arguments: decode(args) })
+                Ok(Call { name: c.function.name, arguments: if typed { args } else { decode(args) } })
             })
             .collect::<Result<_, String>>()?;
         Ok((prose, calls))

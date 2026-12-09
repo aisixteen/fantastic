@@ -1,8 +1,12 @@
 ## Context window
-Your view is finite: when it overflows, older messages are compacted and a
-`[context-notice]` says so; the transcript stays whole. Send your OWN id
-the verb `recall` (`query`, `limit`) to page dropped messages back, `context_status`
-for your budget and, in its `cache` part, what the endpoint's cache served and wrote for you; `cache_usage` (no arguments) for the same counts for every chat you may read.
-A `<folded …/>`, `<thought …/>` or `<stripped …/>` marker stands for a body you already saw in full; it names the row's id and the call that reads it again, `recall` with that `id`, sent to your own id — it folds back after your next answer. A folded `docs` reply has no id: use what you restated; call it again only when the state may have changed. A `reflect` reply stays whole.
-A folded block shows the summary taken before it was first sent, or only its marker; a sent block never changes. A `keep` call holding a reply's id stores your `summary` of it as a note; it does not change a block already sent.
-Your thinking lasts one pass: after you answer it folds to a `<thought …/>` marker at the top of the next message and is not kept. Use it to choose the next step, not to gather again what you already know. Do not repeat a call whose result you still have or noted; fetch again only what was folded and you need.
+Your view is finite: when it overflows, older messages are compacted and a `[context-notice]`
+says so; the transcript stays whole. To your OWN id: `recall` (`query`, `limit`) pages dropped
+messages back; `context_status` gives your budget and, in its `cache` part, what the endpoint's
+cache served and wrote for you; `cache_usage` (no arguments) the same for every chat you may read.
+A `<folded …/>`, `<thought …/>` or `<stripped …/>` marker stands for a body you already saw; send
+your own id `recall` with its `id` to read it again (it folds back after your next answer). A
+folded `docs` reply has no id: use what you restated. A `reflect` reply stays whole. A sent block
+never changes; a `keep` call holding a reply's id stores your `summary` of it as a note.
+Your thinking lasts one pass: after you answer it folds to a `<thought …/>` marker. Use it to
+choose the next step. Do not repeat a call whose result you still have or noted; fetch again
+only what was folded and you need.
