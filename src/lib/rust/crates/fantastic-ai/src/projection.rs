@@ -402,6 +402,15 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     // `none`: never shrink. An over-budget message is refused here, before any
     // model call or row write, and nothing is dropped.
     if strat_name == "none" {
+        // a request over the model's image limit is refused for that reason (#915), not as a full context
+        if images_over {
+            return Err(ProjectFail::Refusal(json!({
+                "error": format!(
+                    "{name}: too many images: {image_count} in the request, and this model takes {} per request — remove images, clear, or choose another context_strategy",
+                    max_images.unwrap_or_default()
+                ),
+            })));
+        }
         return Err(ProjectFail::Refusal(json!({
             "error": format!(
                 "{name}: context full: {}k of {}k tokens — clear, fold by hand, or raise context_window",

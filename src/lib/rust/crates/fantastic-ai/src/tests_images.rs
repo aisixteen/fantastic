@@ -692,3 +692,32 @@ fn a_row_without_images_attaches_nothing() {
     let rows = vec![json!({"id": 7, "role": "user", "content": "plain"})];
     assert!(crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none());
 }
+
+/// Under `context_strategy: none` a request over the model's image limit is refused for
+/// that reason, not as a full context (#915).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn under_none_a_request_over_the_image_limit_is_refused_for_the_images() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, script) =
+        chat_with(&tmp, "img_none", caps(true, 2, 5_000_000, 1_150_000)).await;
+    update(&kernel, &chat, json!({"context_strategy": "none"})).await;
+    put_file(&tmp, "pic.png", &png(32, 32));
+    let mut rx = rebind_backend_inbox(&kernel, &chat);
+    for n in 0..2 {
+        say(&kernel, &chat, &format!("pic {n}"), json!([{"path": "pic.png"}])).await;
+        drain(&mut rx).await;
+    }
+    let served = script.passes_served();
+    say(&kernel, &chat, "pic over", json!([{"path": "pic.png"}])).await;
+    let evs = drain(&mut rx).await;
+    let err = evs
+        .iter()
+        .find(|v| v["type"] == json!("status") && v["phase"] == json!("failed"))
+        .and_then(|v| v["detail"]["error"].as_str())
+        .unwrap_or_else(|| panic!("the refusal is said: {evs:#?}"))
+        .to_string();
+    assert!(err.contains("images"), "{err}");
+    assert!(err.contains("2"), "the limit is named: {err}");
+    assert!(!err.contains("context full"), "{err}");
+    assert_eq!(script.passes_served(), served, "no request reached the backend");
+}
