@@ -4,6 +4,10 @@
 //! - the same call (name and arguments) finished [`REPEATS`] times in a row: nothing of
 //!   the answer runs, it is re-asked once with a note naming the call.
 //!
+//! A block is finished once a later one opens or its own end (our JSON closed, a native
+//! closer) has arrived: a closed block that reads bad ends the answer even when only
+//! loose text follows it.
+//!
 //! The provider reads its stream with [`Live`]: only the STABLE prefix (up to the last
 //! newline before the last [`HOLD`] bytes) is read, and only when a new call block opens
 //! in it or it grew by an eighth since the last read; the stream is dropped at the end.
@@ -117,7 +121,16 @@ pub(crate) fn end_of(raw: &str, decl: &Decl, whole: bool) -> Option<(usize, End)
     let by_call = first_end(&finished).map(|(i, why)| (after_call(raw, decl, i), why));
     // a broken block is finished once a later one opens; the settle judges a whole answer
     let by_fault = bad_at.filter(|_| !whole).map(|at| (at, End::Malformed));
-    [by_call, by_fault].into_iter().flatten().min_by_key(|(at, _)| *at)
+    // ...or once its own end has arrived: a last block that closed and cannot run (read
+    // by itself: what stands around it is judged by the settle) is finished whatever
+    // follows it — text that opens no block keeps nothing open
+    let by_close = starts
+        .last()
+        .filter(|_| !whole && bad_at.is_none())
+        .and_then(|&s| crate::dialect::block_end(decl.dialect, raw, s).map(|e| (s, e)))
+        .filter(|&(s, e)| !calls(&raw[s..e], decl).1)
+        .map(|(_, e)| (e, End::Malformed));
+    [by_call, by_fault, by_close].into_iter().flatten().min_by_key(|(at, _)| *at)
 }
 
 /// The settle's cut of a finished answer: the text it keeps (up to its first `done` or

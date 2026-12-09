@@ -672,6 +672,32 @@ pub(crate) const NATIVE_BLOCKS: [(&str, &str); 9] = [
     ("<|content_invoke_tool_text|>", "<|end_message|>"),
 ];
 
+/// Where the call block that starts at `start` of `text` ends, once its end has arrived:
+/// our form's JSON value closed, or a native block's closer (the first after its start;
+/// the pair whose opener stands at `start` when one does, any pair inside a section).
+/// `None` while it is still forming. Every bundled form, the markup of [`NATIVE_BLOCKS`].
+pub(crate) fn block_end(d: &Dialect, text: &str, start: usize) -> Option<usize> {
+    let rest = text.get(start..)?;
+    if d.id == DEFAULT_ID {
+        return scan(rest).first().filter(|f| !matches!(f.body, Body::Open)).map(|f| start + f.end);
+    }
+    let own: Vec<&(&str, &str)> = NATIVE_BLOCKS.iter().filter(|(open, _)| rest.starts_with(open)).collect();
+    let pairs = if own.is_empty() { NATIVE_BLOCKS.iter().collect() } else { own };
+    pairs
+        .into_iter()
+        .filter_map(|(open, close)| {
+            let from = if rest.starts_with(open) { open.len() } else { 0 };
+            rest[from..].find(close).map(|i| start + from + i + close.len())
+        })
+        .min()
+}
+
+/// Whether `text` holds the closer of a native call block ([`NATIVE_BLOCKS`]).
+#[cfg(test)]
+pub(crate) fn closes_block(text: &str) -> bool {
+    NATIVE_BLOCKS.iter().any(|(_, close)| text.contains(close))
+}
+
 /// The start of every tool marker in `text`, in order: the last one is found by bisection
 /// (the suffixes that hold a marker are a prefix of the char starts), then the text before
 /// it is searched again.
