@@ -7,7 +7,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use crate::constants::DEFAULT_THINKING_BUDGET;
 
@@ -215,16 +215,47 @@ pub struct ProviderRecord {
     pub context_window: Option<i64>,
 }
 
-/// How much a reasoning model wants to think: a chat-template input (a soft steer).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+/// THE EFFORT (#965): how much a model thinks, in our own four levels. A chat sets it on
+/// its record and every request carries one (a helper pass its own, [`Effort::Low`]); each
+/// backend maps it to its own server's control in its mapper, and one with no such control
+/// ignores it and says so in its `reflect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum ReasoningEffort {
+pub enum Effort {
     /// Low.
     Low,
     /// Medium.
     Medium,
-    /// Extra high: needs a thinking_token_budget.
-    Xhigh,
+    /// High.
+    High,
+    /// Maximum: a backend whose top level is lower sends its top.
+    Max,
+}
+
+impl Effort {
+    /// The level's name, as the record and the request carry it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Max => "max",
+        }
+    }
+
+    /// This level on a backend whose levels end at `top`: above it, `top`.
+    #[must_use]
+    pub fn at_most(self, top: Effort) -> Effort {
+        self.min(top)
+    }
+}
+
+/// The pass's effort, as `complete` lays the request's knobs over the provider's record:
+/// `None` when the request carries none (the backend then sends no control at all).
+#[must_use]
+pub fn effort_of(meta: &Map<String, Value>) -> Option<Effort> {
+    meta.get("effort").and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
 /// THE REQUEST KNOBS (#632): what a CHAT sends with each request. They change the
@@ -245,13 +276,9 @@ pub struct RequestKnobs {
     /// Min-p sampling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_p: Option<f64>,
-    /// How much the model wants to think (xhigh needs a thinking_token_budget).
+    /// How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<ReasoningEffort>,
-    /// The hard cap on thinking tokens per pass, below max_tokens; absent, 8192 (half of max_tokens when that is lower); null, no cap.
-    #[schemars(range(min = 1))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub thinking_token_budget: Option<i64>,
+    pub effort: Option<Effort>,
     /// Presence penalty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presence_penalty: Option<f64>,
@@ -277,13 +304,12 @@ pub struct RequestKnobs {
 }
 
 /// The names of the [`RequestKnobs`], in declaration order.
-pub const KNOBS: [&str; 13] = [
+pub const KNOBS: [&str; 12] = [
     "temperature",
     "top_p",
     "top_k",
     "min_p",
-    "reasoning_effort",
-    "thinking_token_budget",
+    "effort",
     "presence_penalty",
     "frequency_penalty",
     "repetition_penalty",
@@ -293,42 +319,25 @@ pub const KNOBS: [&str; 13] = [
     "max_tokens",
 ];
 
-/// The knobs a chat's record sets (a null is unset), as a `complete` carries them, with
-/// THE THINKING CAP (#782) every pass carries: the record's `thinking_token_budget`; when
-/// the record names none, [`DEFAULT_THINKING_BUDGET`] — half the chat's `max_tokens` when
-/// that is lower, so the cap can fire; a `null` on the record is no cap. One field holds
-/// all three: absent (the default), a number (the chat's), null (none).
+/// The knobs a chat's record sets (a null is unset), as a `complete` carries them.
 #[must_use]
 pub fn knobs_of(meta: &Map<String, Value>) -> Map<String, Value> {
-    let mut knobs: Map<String, Value> = KNOBS
+    KNOBS
         .iter()
         .filter_map(|k| meta.get(*k).filter(|v| !v.is_null()).map(|v| ((*k).to_string(), v.clone())))
-        .collect();
-    if !meta.contains_key("thinking_token_budget") {
-        let fitted = match meta.get("max_tokens").and_then(Value::as_i64) {
-            Some(m) => DEFAULT_THINKING_BUDGET.min(m.div_euclid(2)),
-            None => DEFAULT_THINKING_BUDGET,
-        };
-        if fitted >= 1 {
-            knobs.insert("thinking_token_budget".into(), json!(fitted));
-        }
-    }
-    knobs
+        .collect()
 }
 
-/// A write a chat's knobs cannot honour, on the MERGED record: a thinking budget not
-/// below the output budget could never fire, and a pass would end mid-thought.
+/// THE THINKING CAP (#782) of a pass whose knobs (or record) are `meta`:
+/// [`DEFAULT_THINKING_BUDGET`], half its `max_tokens` when that is lower, so the cap can
+/// fire; `None` when that leaves nothing.
 #[must_use]
-pub fn knobs_refusal(meta: &Map<String, Value>, record: &Map<String, Value>) -> Option<String> {
-    let pick = |k: &str| meta.get(k).or_else(|| record.get(k)).and_then(Value::as_i64);
-    match (pick("thinking_token_budget"), pick("max_tokens")) {
-        (Some(b), Some(m)) if b >= m => Some(format!(
-            "thinking_token_budget={b} is not below max_tokens={m} — it could \
-             never fire, and a pass would end mid-thought with no answer; keep it \
-             below max_tokens (half is a good start)"
-        )),
-        _ => None,
-    }
+pub fn thinking_cap(meta: &Map<String, Value>) -> Option<i64> {
+    let fitted = match meta.get("max_tokens").and_then(Value::as_i64) {
+        Some(m) => DEFAULT_THINKING_BUDGET.min(m.div_euclid(2)),
+        None => DEFAULT_THINKING_BUDGET,
+    };
+    (fitted >= 1).then_some(fitted)
 }
 
 /// The schema of a positive number of seconds, or none, with its declared `default`.

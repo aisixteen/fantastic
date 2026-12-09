@@ -74,12 +74,6 @@ fn default_render_cache_bytes() -> Option<i64> {
 
 fantastic_kernel::record!(ChatRecord);
 
-/// A chat record's knobs, checked against what its provider declares.
-#[must_use]
-pub fn validate_meta(meta: &serde_json::Map<String, Value>, record: &serde_json::Map<String, Value>) -> Option<String> {
-    crate::record::knobs_refusal(meta, record)
-}
-
 /// EVERY VERB OF A CHAT, its renderer's `web_call` included ([`crate::web`]):
 /// answered by [`verbs::handle`] with the chat's provider and its own `reflect` extras.
 ///
@@ -145,9 +139,6 @@ pub(crate) mod test_chat {
         }
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &RECORD
-        }
-        fn validate_meta(&self, meta: &serde_json::Map<String, Value>, record: &serde_json::Map<String, Value>) -> Option<String> {
-            validate_meta(meta, record)
         }
         async fn handle(&self, agent_id: &AgentId, call: Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
             Ok(Some(handle(agent_id, call, kernel).await?))

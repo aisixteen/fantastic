@@ -22,6 +22,9 @@
 //! native tools — a `function_call` output item is a loud error. The stream's
 //! `response.reasoning_text` / `reasoning_summary_text` deltas are wrapped once per
 //! pass in `<think>…</think>`; `response.output_text` deltas are the output.
+//!
+//! THE EFFORT (#965): the pass's effort is sent as `reasoning: {effort}` (`low|medium|high`;
+//! our `max` is its `high`); no effort, none is sent. `sampling` may not set `reasoning`.
 
 #![deny(missing_docs)]
 
@@ -32,7 +35,7 @@ use fantastic_ai::provider::{
     ReportCell, Unconfigured,
 };
 use fantastic_ai::declared::provider;
-use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -203,6 +206,8 @@ struct ResponsesProvider {
     /// fixed fields; it may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
     sampling: Map<String, Value>,
+    /// The pass's effort (#965); `None` sends none.
+    effort: Option<Effort>,
     /// The endpoint's reported prompt size and the last stop reason — ai_core
     /// calibrates on the first and refuses a cut fold summary on the second.
     report: ReportCell,
@@ -252,7 +257,7 @@ impl Provider for ResponsesProvider {
             ));
         }
         // THE KEY ORDER — `model, input, max_output_tokens, stream, store,
-        // instructions`, then the record's sampling knobs.
+        // instructions, reasoning`, then the record's sampling knobs.
         let (instructions, items) = to_responses(messages);
         let mut body = Map::new();
         body.insert("model".into(), json!(self.model));
@@ -267,6 +272,10 @@ impl Provider for ResponsesProvider {
         body.insert("store".into(), json!(false));
         if let Some(ins) = instructions {
             body.insert("instructions".into(), ins);
+        }
+        // THE EFFORT (#965): the API's reasoning effort, whose levels end at `high`
+        if let Some(e) = self.effort {
+            body.insert("reasoning".into(), json!({"effort": e.at_most(Effort::High).name()}));
         }
         for (k, v) in &self.sampling {
             body.insert(k.clone(), v.clone());
@@ -791,7 +800,7 @@ fn build_provider_with(
         owned.sort_unstable();
         return Arc::new(Unconfigured(ProviderError::value_error(format!(
             "responses_backend: `sampling` may not set {} — those are the pass's \
-             (`model`, the chat's `max_tokens`) or the provider's own",
+             (`model`, the chat's `max_tokens` and `effort`) or the provider's own",
             owned.join(", ")
         ))));
     }
@@ -812,19 +821,21 @@ fn build_provider_with(
         key,
         max_tokens,
         sampling,
+        effort: effort_of(&meta),
         report: ReportCell::default(),
         stream_idle,
     })
 }
 
 /// Request-body keys this provider sets itself; `sampling` may not touch them.
-const OWNED_KEYS: [&str; 6] = [
+const OWNED_KEYS: [&str; 7] = [
     "model",
     "input",
     "instructions",
     "max_output_tokens",
     "stream",
     "store",
+    "reasoning",
 ];
 
 /// `reflect` with no extra fields.

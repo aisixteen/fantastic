@@ -37,8 +37,8 @@ runs:
   # overflow, advanced (enter opens the provider's fields — context_window, kv_slots,
   # metrics_url, server_dialect, … caching — then the chat's: its conversation's
   # settings (… line_summaries, render_cache_bytes, output_reserve …), then the
-  # request knobs, temperature … reasoning_effort (32nd), thinking_token_budget,
-  # … max_tokens (40th, the last); #632: the knobs are the chat's record, the
+  # request knobs, temperature … effort (32nd; #965), … max_tokens (39th, the
+  # last); #632: the knobs are the chat's record, the
   # set-up writes each on its own record). The form has no search: the walk is
   # counted against that list, and the at_* frames name the field the cursor (▸)
   # stands on, so a list that changes fails here by name, not by a wrong write)
@@ -115,7 +115,7 @@ runs:
       key enter
       type {vllm_kv_slots}
       key enter
-      # kv_slots (2nd) → reasoning_effort (32nd): 30 down
+      # kv_slots (2nd) → effort (32nd): 30 down
       key down
       key down
       key down
@@ -148,11 +148,7 @@ runs:
       key down
       shot at_effort
       key left
-      key down
-      key enter
-      type 32768
-      key enter
-      # thinking_token_budget (33rd) → max_tokens (40th, the last): 7 down
+      # effort (32nd) → max_tokens (39th, the last): 7 down
       key down
       key down
       key down
@@ -166,8 +162,7 @@ runs:
       key enter
       wait 200
       shot filled
-      # max_tokens (40th) → the advanced line: 40 up
-      key up
+      # max_tokens (39th) → the advanced line: 39 up
       key up
       key up
       key up
@@ -220,11 +215,11 @@ runs:
     frames:
       page: {contains: ["NEW AI AGENT", "1 / 2"], lacks: ["vllm    not in this build"]}
       # the counted walk lands on each field by name (the cursor ▸ before its label)
-      at_effort: {contains: ["▸ reasoning effort"]}
+      at_effort: {contains: ["▸ effort"]}
       at_max: {contains: ["▸ max tokens"]}
       at_advanced: {contains: ["▸ ▾ advanced"]}
       # the key masked, PLAIN in the run's throwaway home — never the real keychain
-      filled: {contains: ["vllm-1", "{ctx}", "xhigh", "32768", "‹ a 0600 text file (plain) ›", "‹ paste a new key ›"]}
+      filled: {contains: ["vllm-1", "{ctx}", "max", "‹ a 0600 text file (plain) ›", "‹ paste a new key ›"]}
       # made, its chat open: the agent is the selected one
       written: {contains: [" · vllm-1 · "], lacks: ["✕"]}
     after_exit:

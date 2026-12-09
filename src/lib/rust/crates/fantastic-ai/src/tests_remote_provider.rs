@@ -103,6 +103,11 @@ impl crate::provider::Live for Shown {
 /// ONE REQUEST OF `chat` AS A MESSAGE ([`RemoteProvider::begin`]), as `chat`: what its
 /// live view was shown, and the whole answer its settle carried (or why it failed).
 async fn request(rp: &RemoteProvider, chat: &str) -> (String, Result<String, ProviderError>) {
+    request_with(rp, chat, None).await
+}
+
+/// [`request`] with this request's own `effort` (a helper's, #965).
+async fn request_with(rp: &RemoteProvider, chat: &str, effort: Option<crate::record::Effort>) -> (String, Result<String, ProviderError>) {
     let live = Arc::new(Shown(std::sync::Mutex::new(String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, ProviderError>>();
     let done: crate::provider::Done = Box::new(move |r| {
@@ -114,6 +119,7 @@ async fn request(rp: &RemoteProvider, chat: &str) -> (String, Result<String, Pro
         rp.begin(
             vec![json!({"role": "user", "content": "hi"})],
             None,
+            effort,
             (Duration::from_secs(30), 30.0),
             Arc::clone(&live) as Arc<dyn crate::provider::Live>,
             done,
@@ -182,7 +188,13 @@ impl Handler for Knobbed {
         }
         let build = |m: Map<String, Value>| -> Arc<dyn Provider> {
             let knob = |k: &str| m.get(k).map_or_else(|| "-".to_string(), ToString::to_string);
-            Arc::new(Named(format!("t={} m={} stop={}", knob("temperature"), knob("max_tokens"), knob("stop"))))
+            Arc::new(Named(format!(
+                "t={} m={} stop={} e={}",
+                knob("temperature"),
+                knob("max_tokens"),
+                knob("stop"),
+                knob("effort")
+            )))
         };
         use provider_verbs::Call;
         Ok(Some(match call {
@@ -231,24 +243,129 @@ async fn two_chats_on_one_provider_each_send_their_own_knobs() {
         request(&rp, chat).await.1.unwrap();
         seen.push(rp.model());
     }
-    assert_eq!(seen, ["t=0.1 m=64 stop=-", "t=0.7 m=- stop=[\"END\"]", "t=- m=- stop=-"]);
+    assert_eq!(seen, ["t=0.1 m=64 stop=- e=-", "t=0.7 m=- stop=[\"END\"] e=-", "t=- m=- stop=- e=-"]);
 }
 
-#[test]
-fn a_chats_budget_not_below_its_max_tokens_is_refused_on_the_merged_record() {
-    let o = |v: Value| v.as_object().cloned().unwrap();
-    let why = crate::record::knobs_refusal(&o(json!({"thinking_token_budget": 8000})), &o(json!({"max_tokens": 8000})));
-    assert!(why.is_some_and(|w| w.contains("not below max_tokens=8000")));
-    assert!(crate::record::knobs_refusal(&o(json!({"max_tokens": 9000})), &o(json!({"thinking_token_budget": 8000}))).is_none());
-    // the knobs' shapes are the chat record's: an effort vLLM refuses is refused at the write
-    let r = fantastic_kernel::verbs::check_record(
-        "update_agent",
-        "ai_chat",
-        &o(json!({"reasoning_effort": "high"})),
-        &fantastic_kernel::declared::record::RECORD,
-        &crate::chat::RECORD,
+/// A kernel with the knob-reporting provider agents `providers` and the echo agents
+/// `chats` (id, record), each chat holding `complete` and `watch` on every provider.
+fn knobbed_kernel(tmp: &tempfile::TempDir, providers: &[&str], chats: &[(&str, Value)]) -> Arc<Kernel> {
+    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    k.bundles.register("knobbed.tools", Knobbed);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    let mut line = Map::new();
+    for p in providers {
+        fantastic_kernel::test_support::register(&k, fantastic_kernel::Agent::new(
+            AgentId::from(*p),
+            Some("knobbed.tools".into()),
+            Some(root.id.clone()),
+            Map::new(),
+            tmp.path().join(p),
+            false,
+        ));
+        line.insert((*p).to_string(), json!({"call": ["complete", "watch"]}));
+    }
+    for (id, meta) in chats {
+        let mut meta = meta.clone();
+        meta["can"] = Value::Object(line.clone());
+        agent(&k, &root, id, meta, tmp.path());
+    }
+    k
+}
+
+/// THE EFFORT RIDES THE CHAT (#965): a chat's effort is its own knob, so the request it
+/// sends after its provider changed carries the same effort; a chat that sets none sends none.
+#[tokio::test]
+async fn a_chats_effort_survives_a_provider_switch() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = knobbed_kernel(&tmp, &["p1", "p2"], &[("a", json!({"effort": "high"})), ("n", json!({}))]);
+    let mut seen = Vec::new();
+    for provider in ["p1", "p2"] {
+        let rp = RemoteProvider::new(&k, &AgentId::from("a"), provider);
+        request(&rp, "a").await.1.unwrap();
+        seen.push(rp.model());
+    }
+    assert_eq!(seen, ["t=- m=- stop=- e=\"high\"", "t=- m=- stop=- e=\"high\""]);
+    let rp = RemoteProvider::new(&k, &AgentId::from("n"), "p1");
+    request(&rp, "n").await.1.unwrap();
+    assert_eq!(rp.model(), "t=- m=- stop=- e=-", "no effort, none sent");
+}
+
+/// A HELPER THINKS LITTLE (#965): in a chat whose effort is high, the chat's own request
+/// carries high, and a summary helper's request, sent through the helper step
+/// ([`crate::model_format::pass::drive`]), carries low.
+#[tokio::test]
+async fn a_summary_helper_carries_low_while_the_chats_pass_carries_its_own() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = knobbed_kernel(&tmp, &["p"], &[("a", json!({"effort": "high", "max_tokens": 64}))]);
+    let chat = AgentId::from("a");
+    let rp = Arc::new(RemoteProvider::new(&k, &chat, "p"));
+    request(&rp, "a").await.1.unwrap();
+    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"high\"", "the chat's pass");
+    let state = crate::state::state_for(&k, &chat);
+    let meta = crate::helpers::agent_meta(&chat, &k);
+    let pass = crate::model_format::pass::Pass::with_model(
+        Arc::clone(&rp) as Arc<dyn Provider>,
+        &chat,
+        &state,
+        &meta,
+        Some("m".into()),
+        None,
     );
-    assert!(r.is_err_and(|e| e.to_string().contains("reasoning_effort")));
+    let rows = vec![json!({"role": "user", "id": 1, "content": "go"})];
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let (kk, me) = (Arc::clone(&k), chat.clone());
+    fantastic_kernel::test_support::as_agent(chat.clone(), async move {
+        crate::model_format::pass::drive(
+            kk,
+            me,
+            pass,
+            Some(tx),
+            move |p, _| crate::strategies::summarize(p, &rows, None).map(|(text, _)| text),
+            |mut tx, _pass, text| async move {
+                if let Some(tx) = tx.take() {
+                    let _ = tx.send(text);
+                }
+            },
+        )
+        .await;
+    })
+    .await;
+    let text = tokio::time::timeout(Duration::from_secs(20), rx).await.expect("the helper settled").expect("it ran");
+    assert_eq!(text, "ok", "the helper's answer");
+    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"low\"", "the helper's request");
+    request(&rp, "a").await.1.unwrap();
+    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"high\"", "the chat's next pass, its own again");
+    request_with(&rp, "a", Some(crate::record::Effort::Low)).await.1.unwrap();
+    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"low\"", "a request's own effort");
+}
+
+/// THE OLD THINKING FIELDS ARE GONE (#965): a chat record write carrying one is refused,
+/// naming it; `effort` takes our four levels and nothing else.
+#[test]
+fn a_chat_record_with_an_old_thinking_field_is_refused_naming_it() {
+    let check = |fields: Value| {
+        fantastic_kernel::verbs::check_record(
+            "update_agent",
+            "ai_chat",
+            fields.as_object().unwrap(),
+            &fantastic_kernel::declared::record::RECORD,
+            &crate::chat::RECORD,
+        )
+    };
+    for (field, v) in [("reasoning_effort", json!("high")), ("thinking_token_budget", json!(8000))] {
+        let r = check(json!({field: v}));
+        assert!(r.as_ref().is_err_and(|e| e.to_string().contains(field)), "{field}: {r:?}");
+    }
+    for e in ["low", "medium", "high", "max"] {
+        assert!(check(json!({"effort": e})).is_ok(), "{e}");
+    }
+    assert!(check(json!({"effort": "xhigh"})).is_err_and(|e| e.to_string().contains("effort")));
 }
 
 #[tokio::test]
@@ -534,6 +651,7 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
         rp.begin(
             vec![json!({"role": "user", "content": "hi"})],
             None,
+            None,
             (Duration::from_secs(30), 30.0),
             Arc::clone(&live) as Arc<dyn crate::provider::Live>,
             done,
@@ -591,6 +709,7 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
         fantastic_kernel::test_support::as_agent(chat.clone(), async {
             rp.begin(
                 vec![json!({"role": "user", "content": "hi"})],
+                None,
                 None,
                 (Duration::from_secs(30), 30.0),
                 Arc::clone(&live) as Arc<dyn crate::provider::Live>,

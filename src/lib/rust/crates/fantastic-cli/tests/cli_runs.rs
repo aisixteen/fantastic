@@ -1435,12 +1435,12 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
         .iter()
         .map(|f| (f["name"].as_str().unwrap(), f))
         .collect();
-    for n in ["temperature", "thinking_token_budget", "max_tokens", "stop"] {
+    for n in ["temperature", "effort", "max_tokens", "stop"] {
         assert!(chat[n].get("default").is_none(), "{n}");
     }
     assert_eq!(
-        chat["reasoning_effort"]["type"],
-        serde_json::json!("'low'|'medium'|'xhigh'")
+        chat["effort"]["type"],
+        serde_json::json!("'low'|'medium'|'high'|'max'")
     );
     // the key: optional where a server may be keyless, required where it never is
     assert_eq!(fields["credentials"]["type"], serde_json::json!("object"));

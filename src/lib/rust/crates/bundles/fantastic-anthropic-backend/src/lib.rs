@@ -10,8 +10,11 @@
 //! - `max_tokens` on every request (the API requires it): the calling chat's (#632;
 //!   capped by the model entry's own maximum, #940; left out, that maximum, [`server`]), or a side call's
 //!   own bound. `temperature` is the chat's too, sent only when it sets one.
-//! - THE THOUGHT CHANNEL: with `thinking_budget` set, `thinking_delta`s stream
-//!   before the answer, wrapped once in `<think>…</think>`.
+//! - THE EFFORT (#965): the pass's effort (the calling chat's, or a helper's `low`) is sent
+//!   as `output_config.effort`, one to one; no effort, none is sent. The thinking MODE is
+//!   the provider's `thinking_display` (adaptive thinking, shown or hidden).
+//! - THE THOUGHT CHANNEL: with adaptive thinking shown (`thinking_display: summarized`),
+//!   `thinking_delta`s stream before the answer, wrapped once in `<think>…</think>`.
 //! - The SSE stream ends with `message_stop`; a stream that ends without it did not
 //!   finish. An `error` event is raised with the API's own type and message.
 //! - THE KEY: the record's optional `credentials` ref, sent as `x-api-key` (with
@@ -36,7 +39,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::record::Credentials;
+use fantastic_ai::record::{effort_of, Credentials, Effort};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::USAGE_KEYS;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
@@ -67,8 +70,6 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// Seconds to reach the API. The stream has no read clock: the pass's one bound is
 /// ai-core's send timeout.
 pub const CONNECT_TIMEOUT: f64 = 15.0;
-/// Below this no thinking is asked for: the API needs `budget_tokens >= 1024`.
-pub const THINKING_FLOOR: i64 = 1024;
 
 const CFG: BackendConfig = BackendConfig {
     name: NAME,
@@ -989,8 +990,8 @@ struct AnthropicProvider {
     key: Arc<dyn KeySource>,
     max_tokens: i64,
     temperature: Option<f64>,
-    thinking_budget: Option<i64>,
-    effort: Option<String>,
+    /// The pass's effort (#965); `None` sends none.
+    effort: Option<Effort>,
     thinking_display: Option<String>,
     /// The since-boot counts this process adds to.
     usage: Arc<Mutex<Usage>>,
@@ -1040,20 +1041,13 @@ impl AnthropicProvider {
         if let Some(t) = self.temperature {
             body.insert("temperature".into(), json!(t));
         }
-        if let Some(e) = &self.effort {
-            body.insert("output_config".into(), json!({"effort": e}));
+        // THE EFFORT (#965): ours maps one to one onto the API's levels
+        if let Some(e) = self.effort {
+            body.insert("output_config".into(), json!({"effort": e.name()}));
         }
+        // ITS THINKING MODE: adaptive, shown as the provider's `thinking_display` says
         if let Some(d) = &self.thinking_display {
-            // adaptive thinking: its display is the mode, so a budget adds nothing
             body.insert("thinking".into(), json!({"type": "adaptive", "display": d}));
-        } else if let Some(b) = self
-            .thinking_budget
-            .filter(|b| *b >= THINKING_FLOOR && *b < call_max)
-        {
-            body.insert(
-                "thinking".into(),
-                json!({"type": "enabled", "budget_tokens": b}),
-            );
         }
         Value::Object(body)
     }
@@ -1079,12 +1073,6 @@ impl Provider for AnthropicProvider {
 
     fn clear_stop_reason(&self) {
         self.report.lock().expect("report poisoned").stop_reason = None;
-    }
-
-    /// Budgeted thinking (`budget_tokens`, capped at the chat's) is ended by the API; the
-    /// ADAPTIVE mode (`thinking_display`) takes no budget, so the harness cuts it (#782).
-    fn enforces_thinking_budget(&self) -> bool {
-        self.thinking_display.is_none()
     }
 
     async fn chat(
@@ -1582,7 +1570,7 @@ impl SseState {
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
             out.push_back(Err(ProviderError::raised(format!(
                 "{NAME}: the pass was cut at max_tokens={bound} (stop_reason=max_tokens) — it \
-                 did not finish; raise the chat's max_tokens, or lower thinking_budget"
+                 did not finish; raise the chat's max_tokens, or lower its effort"
             ))));
         }
     }
@@ -1593,14 +1581,6 @@ impl SseState {
 /// A positive integer field of the record, as its declaration types it (`range(min = 1)`).
 fn int_of(v: Option<&Value>) -> Option<i64> {
     v.and_then(Value::as_i64)
-}
-
-/// The `budget_tokens` a pass asks for: the record's `thinking_budget` (the mode that
-/// turns budgeted thinking on), never above the calling chat's thinking cap
-/// (`thinking_token_budget`, #782) — the API then ends the thinking at it.
-fn budget_tokens_of(meta: &Map<String, Value>) -> Option<i64> {
-    let own = int_of(meta.get("thinking_budget"))?;
-    Some(int_of(meta.get("thinking_token_budget")).map_or(own, |cap| own.min(cap)))
 }
 
 /// The pass's output budget: the calling chat's `max_tokens`, else the one read from the API.
@@ -1638,8 +1618,7 @@ fn build_provider_with(
             key,
             max_tokens: pass_max_tokens(&meta)?,
             temperature: meta.get("temperature").and_then(Value::as_f64),
-            thinking_budget: budget_tokens_of(&meta),
-            effort: meta.get("effort").and_then(Value::as_str).map(String::from),
+            effort: effort_of(&meta),
             thinking_display: meta
                 .get("thinking_display")
                 .and_then(Value::as_str)
@@ -1722,10 +1701,6 @@ fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel, capabilities: Value) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
-    out.insert(
-        "thinking_budget".into(),
-        meta.get("thinking_budget").cloned().unwrap_or(Value::Null),
-    );
     out.insert(
         "caching".into(),
         meta.get("caching")
@@ -1827,27 +1802,6 @@ where
     .await;
 }
 
-/// #182 — 4.7+ and 5.x models run adaptive thinking and 400 on
-/// `thinking: {type: "enabled", budget_tokens}`. Ids that do not parse as
-/// `claude-<family>-<major>-<minor>` (`claude-3-5-sonnet-…`, custom names) are not
-/// refused.
-#[must_use]
-pub fn budget_thinking_refused(model: &str) -> bool {
-    let parts: Vec<&str> = model.split('-').collect();
-    if parts.len() < 3 || parts[0] != "claude" || !parts[1].chars().all(|c| c.is_ascii_alphabetic())
-    {
-        return false;
-    }
-    let Ok(major) = parts[2].parse::<u32>() else {
-        return false;
-    };
-    if major >= 5 {
-        return true;
-    }
-    let minor = parts.get(3).and_then(|p| p.parse::<u32>().ok());
-    major == 4 && minor.is_some_and(|m| m >= 7)
-}
-
 /// Refuse a write this backend cannot honour, AT THE WRITE, on the MERGED record —
 /// then every required field, named at once.
 #[must_use]
@@ -1855,26 +1809,6 @@ pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
     let mut merged = record.clone();
     for (k, v) in meta {
         merged.insert(k.clone(), v.clone());
-    }
-    let has_display = merged
-        .get("thinking_display")
-        .filter(|v| !v.is_null())
-        .is_some();
-    let has_budget = merged
-        .get("thinking_budget")
-        .filter(|v| !v.is_null())
-        .is_some();
-    if has_display && has_budget {
-        return Some(
-            "thinking_display and thinking_budget are two thinking modes — set one".to_string(),
-        );
-    }
-    let model = merged.get("model").and_then(Value::as_str).unwrap_or("");
-    if has_budget && budget_thinking_refused(model) {
-        return Some(format!(
-            "thinking_budget is refused by {model} (4.7+ and 5.x models use adaptive thinking) \
-             — set thinking_display (summarized|omitted) and effort instead"
-        ));
     }
     let endpoint = merged
         .get("endpoint")
@@ -1898,22 +1832,6 @@ pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
     None
 }
 
-/// The model's effort per pass.
-#[derive(Debug, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    /// Low.
-    Low,
-    /// Medium.
-    Medium,
-    /// High.
-    High,
-    /// Extra high.
-    Xhigh,
-    /// Maximum.
-    Max,
-}
-
 /// How adaptive thinking is shown.
 #[derive(Debug, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -1935,11 +1853,6 @@ pub struct AnthropicRecord {
     /// The model's input window (tokens); left out, read from the API (max_input_tokens).
     #[schemars(range(min = 1))]
     pub context_window: Option<i64>,
-    /// Extended thinking per pass (tokens, at least the API's floor); sent only below the pass's max_tokens; not for 4.7+ or 5.x models: use thinking_display and effort.
-    #[schemars(range(min = 1024))]
-    pub thinking_budget: Option<i64>,
-    /// The model's effort per pass, sent as output_config.effort.
-    pub effort: Option<Effort>,
     /// Adaptive thinking with its text shown (summarized) or hidden (omitted).
     pub thinking_display: Option<ThinkingDisplay>,
     /// USD per million tokens by model: {<model>: {input, output, cache_read?, cache_write_5m?}}; a model with no entry is unpriced (never $0).

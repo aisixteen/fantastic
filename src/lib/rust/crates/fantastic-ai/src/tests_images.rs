@@ -648,6 +648,7 @@ async fn the_images_of_a_request_reach_the_provider_on_the_binary_path_before_th
         rp.begin(
             messages,
             None,
+            None,
             (std::time::Duration::from_secs(30), 30.0),
             Arc::new(NoLive) as Arc<dyn crate::provider::Live>,
             done,

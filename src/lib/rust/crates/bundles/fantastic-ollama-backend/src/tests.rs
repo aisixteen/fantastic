@@ -577,7 +577,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         temperature: None,
         num_ctx: None,
         num_predict: None,
-        think: None,
+        effort: None,
         key: Arc::new(crate::tests_server::NoKey),
         report: Default::default(),
         stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
@@ -603,7 +603,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             temperature: None,
             num_ctx: None,
             num_predict: None,
-            think: None,
+            effort: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
@@ -634,7 +634,7 @@ async fn reflect_extras_are_null_unless_set() {
         .await
         .remove(0)
         .result;
-    let keys: Vec<String> = r.as_object().unwrap().keys().take(11).cloned().collect();
+    let keys: Vec<String> = r.as_object().unwrap().keys().take(10).cloned().collect();
     assert_eq!(
         keys,
         vec![
@@ -648,7 +648,6 @@ async fn reflect_extras_are_null_unless_set() {
             "credentials",
             "generating",
             "num_ctx",
-            "think",
         ]
         .into_iter()
         .map(String::from)
@@ -657,13 +656,12 @@ async fn reflect_extras_are_null_unless_set() {
     );
     assert_eq!(r["sentence"], crate::MAN);
     assert_eq!(r["num_ctx"], Value::Null);
-    assert_eq!(r["think"], Value::Null);
 
     // Set them: what the record names is shown as it is.
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": backend.as_str(),
-                   "num_ctx": 4096, "think": false}),
+                   "num_ctx": 4096}),
         )])
         .await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend, json!({"type": "reflect"}))])
@@ -671,7 +669,49 @@ async fn reflect_extras_are_null_unless_set() {
         .remove(0)
         .result;
     assert_eq!(r["num_ctx"], 4096);
-    assert_eq!(r["think"], false);
+}
+
+/// THE EFFORT (#965) on ollama, per call form (a pass, and a side call bounded by its own
+/// `max_tokens`): `think` is ollama's one reasoning control, a toggle, so `low` lands as
+/// `think: false` and every higher level as `think: true`; no effort sends no `think`.
+#[tokio::test]
+async fn each_effort_lands_as_the_think_toggle() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(ndjson_body(&[
+            json!({"message": {"content": "ok"}, "done": true}),
+        ])))
+        .mount(&server)
+        .await;
+    let efforts = [None, Some(Effort::Low), Some(Effort::Medium), Some(Effort::High), Some(Effort::Max)];
+    for effort in efforts {
+        let p = OllamaProvider {
+            endpoint: server.uri(),
+            model: "test-model".to_string(),
+            temperature: None,
+            num_ctx: None,
+            num_predict: None,
+            effort,
+            key: Arc::new(crate::tests_server::NoKey),
+            report: Default::default(),
+            stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
+        };
+        for bound in [None, Some(200)] {
+            let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], bound).await.expect("pass");
+            while s.next().await.is_some() {}
+        }
+    }
+    let thinks: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap().get("think").cloned().unwrap_or(Value::Null))
+        .collect();
+    let f = json!(false);
+    let t = json!(true);
+    assert_eq!(thinks, vec![Value::Null, Value::Null, f.clone(), f, t.clone(), t.clone(), t.clone(), t.clone(), t.clone(), t]);
 }
 
 /// The handler's `{name}: unknown type {t!r}`: the repr uses single
@@ -1150,7 +1190,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             temperature: None,
             num_ctx: None,
             num_predict: None,
-            think: None,
+            effort: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
@@ -1188,4 +1228,18 @@ fn an_in_stream_error_line_is_a_transport_failure() {
     assert!(e.is_transient(), "{e}");
     assert!(e.message.contains("model runner has unexpectedly stopped"), "{e}");
     assert!(e.message.contains("ollama: stream error"), "{e}");
+}
+
+/// THE OLD TOGGLE IS GONE (#965): an ollama record write carrying `think` is refused,
+/// naming it; the chat's `effort` is the one control.
+#[test]
+fn a_record_with_the_old_think_field_is_refused_naming_it() {
+    let r = fantastic_kernel::verbs::check_record(
+        "update_agent",
+        "ollama_backend",
+        json!({"think": false}).as_object().unwrap(),
+        &fantastic_kernel::declared::record::RECORD,
+        &RECORD,
+    );
+    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("think")), "{r:?}");
 }

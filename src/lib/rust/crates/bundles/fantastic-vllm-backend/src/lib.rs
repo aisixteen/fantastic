@@ -14,7 +14,11 @@
 //! - A DEAD PASS — all thinking, no answer — is the worst outcome in an agent
 //!   loop. `thinking_token_budget` is vLLM's hard stop for it: once spent, vLLM
 //!   injects the end-of-reasoning token and the model continues into the
-//!   answer. It must be BELOW `max_tokens` or it never fires.
+//!   answer. It must be BELOW `max_tokens` or it never fires. The pass's cap
+//!   ([`fantastic_ai::record::thinking_cap`], #782) is sent as it.
+//! - THE EFFORT (#965): the pass's effort is sent as vLLM's `reasoning_effort`, the
+//!   chat-template input a reasoning model's template reads (`low|medium|high`; our
+//!   `max` is its `high`); no effort, none is sent.
 //! - ONE system message, at index 0 — Qwen's chat template raises "System
 //!   message must be at the beginning" otherwise.
 //! - A stream that ends with NO `finish_reason` means vLLM died mid-answer;
@@ -39,7 +43,7 @@ use fantastic_ai::provider::{
     Unconfigured,
 };
 use fantastic_ai::constants::default_max_tokens;
-use fantastic_ai::record::Credentials;
+use fantastic_ai::record::{effort_of, thinking_cap, Credentials, Effort};
 use fantastic_ai::think::{decode_openai_delta, ThinkWrap};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -72,9 +76,9 @@ const CFG: BackendConfig = BackendConfig {
 
 /// THE SAMPLING KNOBS A REQUEST MAY CARRY: the calling chat's (#632: the request knobs are
 /// the chat's, sent with each `complete`), in a fixed key order. A knob the chat leaves out
-/// is NOT sent: the server's own defaults (the model card) apply. `reasoning_effort` is a
-/// CHAT-TEMPLATE input. The HARD thinking limit is the chat's alone (#782).
-const SAMPLING_KEYS: [&str; 4] = ["temperature", "top_p", "top_k", "reasoning_effort"];
+/// is NOT sent: the server's own defaults (the model card) apply. How much the model
+/// thinks is the pass's effort (#965), mapped in [`VllmProvider::body`].
+const SAMPLING_KEYS: [&str; 3] = ["temperature", "top_p", "top_k"];
 
 /// Below this, NO thinking budget is sent: a handful of tokens of thinking is
 /// no thinking, and a model starved of it stops with an empty answer.
@@ -416,8 +420,10 @@ struct VllmProvider {
     /// The effective sampling: the chat's knobs over the defaults, plus any
     /// PASSTHROUGH knob the chat set.
     sampling: Map<String, Value>,
-    /// The pass's `thinking_token_budget` (the chat's knob); `None`, no cap.
+    /// The pass's thinking cap ([`fantastic_ai::record::thinking_cap`]); `None`, no cap.
     budget: Option<i64>,
+    /// The pass's effort (#965); `None` sends none.
+    effort: Option<Effort>,
     connect_timeout: f64,
     /// THE READ CLOCK: the longest the server may go without a byte, headers
     /// included — the record's `stream_idle_seconds`, else `read_timeout` (#177).
@@ -429,8 +435,8 @@ impl VllmProvider {
     /// The `thinking_token_budget` to send on a call bounded by `call_max`
     /// (`_budget_for`):
     ///
-    /// - a MAIN pass sends the chat's budget as it carries it when it is below
-    ///   `call_max` — the chat keeps it below its `max_tokens`, so it can fire;
+    /// - a MAIN pass sends its cap as it is when it is below `call_max` — the cap is
+    ///   fitted below the chat's `max_tokens`, so it can fire;
     /// - otherwise (a main pass bounded at or below it by the server's window, or
     ///   any budget on a bounded SIDE CALL such as a fold summary) it is
     ///   `min(budget, call_max / 2)`, so at least half of the call's output is
@@ -482,13 +488,14 @@ impl VllmProvider {
         body.insert("stream".into(), json!(true));
         // the final chunk carries usage (and an EMPTY choices array)
         body.insert("stream_options".into(), json!({"include_usage": true}));
-        for key in ["temperature", "top_p", "top_k", "reasoning_effort"]
-            .into_iter()
-            .chain(PASSTHROUGH)
-        {
+        for key in SAMPLING_KEYS.into_iter().chain(PASSTHROUGH) {
             if let Some(v) = self.sampling.get(key).filter(|v| !v.is_null()) {
                 body.insert(key.into(), v.clone());
             }
+        }
+        // THE EFFORT (#965): vLLM's reasoning control tops out at `high`
+        if let Some(e) = self.effort {
+            body.insert("reasoning_effort".into(), json!(e.at_most(Effort::High).name()));
         }
         let budget = self.budget_for(call_max, side_call)?;
         shared(&self.kernel)
@@ -947,7 +954,7 @@ impl SseState {
             out.push_back(Err(ProviderError::raised(format!(
                 "{NAME}: the pass was cut at max_tokens={bound} (finish_reason=length) — \
                  it did not finish; raise the chat's max_tokens, or lower \
-                 thinking_token_budget / reasoning_effort"
+                 its effort"
             ))));
         }
     }
@@ -1028,7 +1035,7 @@ fn configure(
     key: Arc<dyn KeySource>,
 ) -> Result<VllmProvider, ProviderError> {
     let sampling = sampling(meta);
-    let budget = meta.get("thinking_token_budget").and_then(Value::as_i64);
+    let budget = thinking_cap(meta);
     let Some(kv_overflow) = meta.get("kv_overflow").and_then(Value::as_str) else {
         return Err(ProviderError::value_error(format!(
             "{NAME}: `kv_overflow` is not on the agent record (update_agent <id> kv_overflow=…)"
@@ -1040,8 +1047,8 @@ fn configure(
         .unwrap_or("vllm")
         .to_string();
     let window = required_int(meta, "context_window")?;
-    // the chat's output budget, else the server's default for it: 260000, plus the chat's
-    // thinking budget, never above the window (#495)
+    // the chat's output budget, else the server's default for it: 260000, plus the pass's
+    // thinking cap, never above the window (#495)
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
@@ -1062,6 +1069,7 @@ fn configure(
         kv_ttl: seconds(meta, "kv_ttl"),
         sampling,
         budget,
+        effort: effort_of(meta),
         connect_timeout: seconds(meta, "connect_timeout"),
         read_clock: read_clock_of(meta, seconds(meta, "read_timeout")),
         report: ReportCell::default(),

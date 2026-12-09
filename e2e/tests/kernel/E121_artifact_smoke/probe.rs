@@ -66,9 +66,9 @@ const NO_INSTANCE: [(&str, &str); 2] = [
 #[rustfmt::skip]
 const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("ai_chat", &["boot", "cache_usage", "context_clear", "context_fold", "context_forget", "context_recall", "context_status", "embed", "fork", "fork_points", "grep", "history", "inquiry", "mark", "pause", "recall", "reflect", "resume", "rows", "send", "status", "stop", "unembed", "unwatch", "watch", "web_call"],
-     &["cache_primer_until", "caching", "context_async", "context_strategy", "context_titles", "context_window", "file_bridge_id", "frequency_penalty", "image_max_bytes", "image_max_pixels", "line_summaries", "max_tokens", "min_p", "model", "no_repeat_ngram_size", "output_reserve", "post_system_prompt", "pre_system_prompt", "presence_penalty", "provider_capabilities", "provider_id", "reasoning_effort", "recent_n", "render_cache_bytes", "repetition_penalty", "seed", "stop", "system_prompt", "system_prompt_file", "temperature", "thinking_token_budget", "top_k", "top_p", "transport_retries"]),
+     &["cache_primer_until", "caching", "context_async", "context_strategy", "context_titles", "context_window", "effort", "file_bridge_id", "frequency_penalty", "image_max_bytes", "image_max_pixels", "line_summaries", "max_tokens", "min_p", "model", "no_repeat_ngram_size", "output_reserve", "post_system_prompt", "pre_system_prompt", "presence_penalty", "provider_capabilities", "provider_id", "recent_n", "render_cache_bytes", "repetition_penalty", "seed", "stop", "system_prompt", "system_prompt_file", "temperature", "top_k", "top_p", "transport_retries"]),
     ("anthropic_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model", "usage"],
-     &["caching", "call_form", "context_window", "credentials", "effort", "endpoint", "file_bridge_id", "long_context_tokens", "memory_store_id", "model", "models", "price_cache_write_1h_per_mtok", "price_input_long_per_mtok", "price_output_long_per_mtok", "prices", "stream_idle_seconds", "thinking_budget", "thinking_display", "usage_log"]),
+     &["caching", "call_form", "context_window", "credentials", "endpoint", "file_bridge_id", "long_context_tokens", "memory_store_id", "model", "models", "price_cache_write_1h_per_mtok", "price_input_long_per_mtok", "price_output_long_per_mtok", "prices", "stream_idle_seconds", "thinking_display", "usage_log"]),
     ("credential_store", &["forget", "get", "list", "reflect", "set", "web_call"],
      &["backend", "file", "keychain_namespace", "refs"]),
     ("exec_bridge", &["ack", "clear", "connector", "declare_verbs", "grep", "interrupt", "monitor", "monitors", "output", "paste_image", "reflect", "resize", "run", "shutdown", "start", "status", "stop", "tail", "unmonitor", "web_call", "write"],
@@ -82,7 +82,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("mcp_client", &["boot", "reflect"],
      &["credentials", "url"]),
     ("ollama_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
-     &["caching", "call_form", "context_window", "credentials", "endpoint", "memory_store_id", "model", "models", "num_ctx", "prices", "stream_idle_seconds", "think"]),
+     &["caching", "call_form", "context_window", "credentials", "endpoint", "memory_store_id", "model", "models", "num_ctx", "prices", "stream_idle_seconds"]),
     ("openai_backend", &["boot", "complete", "models", "reflect", "set_default_model"],
      &["caching", "call_form", "context_window", "credentials", "endpoint", "max_tokens", "memory_store_id", "model", "models", "prices", "stream_idle_seconds", "temperature"]),
     ("ram_store", &["append", "copy", "dump", "get_bytes", "inject", "prune", "put_bytes", "read", "reflect", "search", "web_call"],

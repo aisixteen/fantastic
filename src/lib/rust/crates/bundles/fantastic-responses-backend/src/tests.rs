@@ -99,6 +99,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
         key: Arc::new(FixedKey("sk-test")),
         max_tokens,
         sampling,
+        effort: None,
         report: ReportCell::default(),
         stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     }
@@ -281,6 +282,41 @@ async fn request_is_stateless_typed_items_no_tools_in_a_fixed_key_order() {
     let reqs = server.received_requests().await.unwrap();
     let body: Value = serde_json::from_slice(&reqs[1].body).unwrap();
     assert_eq!(body["max_output_tokens"], 64);
+}
+
+/// THE EFFORT (#965) on the Responses API, per call form (a pass, and a side call bounded
+/// by its own `max_tokens`): each level lands as `reasoning.effort`, and `max` as its top,
+/// `high`; no effort sends no `reasoning`. `sampling` may not set it.
+#[tokio::test]
+async fn each_effort_lands_as_reasoning_effort() {
+    let (server, ep) = serve(text(&["ok"], "completed", None)).await;
+    let efforts = [None, Some(Effort::Low), Some(Effort::Medium), Some(Effort::High), Some(Effort::Max)];
+    for effort in efforts {
+        let mut p = provider(ep.clone(), 900, Map::new());
+        p.effort = effort;
+        drain(&p, None).await.unwrap();
+        drain(&p, Some(64)).await.unwrap();
+    }
+    let sent: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap().get("reasoning").cloned().unwrap_or(Value::Null))
+        .collect();
+    let want: Vec<Value> = [Value::Null, json!({"effort": "low"}), json!({"effort": "medium"}), json!({"effort": "high"}), json!({"effort": "high"})]
+        .into_iter()
+        .flat_map(|v| [v.clone(), v])
+        .collect();
+    assert_eq!(sent, want);
+    let meta = json!({"endpoint": ep, "model": "m", "credentials": {"store": "s", "ref": "r"},
+                      "sampling": {"reasoning": {"effort": "low"}}});
+    let p = build_provider_with(&Arc::new(Kernel::new()), &AgentId::from("r1"), meta.as_object().cloned().unwrap(), Arc::new(FixedKey("k")));
+    let err = match p.chat(&msgs(), None).await {
+        Ok(_) => panic!("a sampling that sets reasoning must refuse the pass"),
+        Err(e) => e.message,
+    };
+    assert!(err.contains("`sampling` may not set reasoning"), "{err}");
 }
 
 #[test]
@@ -685,7 +721,7 @@ async fn sampling_may_not_override_what_the_provider_owns() {
     assert!(
         failed.iter().any(|e| e.contains(
             "responses_backend: `sampling` may not set model, store — those \
-             are the pass's (`model`, the chat's `max_tokens`) or the provider's own"
+             are the pass's (`model`, the chat's `max_tokens` and `effort`) or the provider's own"
         )),
         "{failed:?}"
     );

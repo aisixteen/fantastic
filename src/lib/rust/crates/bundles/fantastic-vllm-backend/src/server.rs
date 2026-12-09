@@ -11,7 +11,7 @@
 //!   serving several names them, and the record must pick one.
 //! - `context_window` — that model's `max_model_len` (same list). A pass's
 //!   `max_tokens` is the chat's (#632); a chat that names none gets 260000, plus its
-//!   `thinking_token_budget` when it sets one, never above the window (#495). A main
+//!   pass's thinking cap, never above the window (#495). A main
 //!   pass whose `max_tokens` could overrun the window sends NO `max_tokens`, so the
 //!   server bounds the reply by what the prompt leaves.
 //! - `kv_slots` — how many full-length conversations the server's KV cache holds:

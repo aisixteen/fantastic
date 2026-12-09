@@ -114,8 +114,8 @@ impl FoundationModelsBackendBundle {
     }
 
     /// `reflect` — the shared base, then (in this order) whether the model can
-    /// answer and why not, and its real window. Swift `reflectExtra`; the knobs
-    /// are each chat's (#632).
+    /// answer and why not, its real window, and that a pass's effort is ignored. Swift
+    /// `reflectExtra`; the knobs are each chat's (#632).
     fn reflect_reply(&self, agent_id: &AgentId, kernel: &Kernel) -> Value {
         let mut out = verbs::reflect_base(agent_id, kernel, MAN, self.cfg().model_window);
         let a = self.engine.availability();
@@ -128,9 +128,14 @@ impl FoundationModelsBackendBundle {
             "context_size".to_string(),
             json!(self.engine.context_size()),
         );
+        // THE EFFORT (#965): the on-device model has no reasoning control to map it to
+        out.insert("effort".to_string(), json!(EFFORT_IGNORED));
         Value::Object(out)
     }
 }
+
+/// What `reflect` says of a pass's effort (#965): this backend sends none.
+pub const EFFORT_IGNORED: &str = "ignored: the on-device model has no reasoning control";
 
 /// What the bundle is for — its one short man text.
 const MAN: &str = "The on-device Apple Foundation Models provider: it streams one completion pass of the system model for a chat that names it, lists it and keeps a default model.";

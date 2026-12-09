@@ -126,12 +126,14 @@ fn default_max_tokens_of(window: i64, knobs: Value) -> i64 {
 #[test]
 fn a_chat_with_no_max_tokens_gets_the_bounded_default() {
     assert_eq!(default_max_tokens_of(65536, json!({})), 65536);
-    assert_eq!(default_max_tokens_of(1_000_000, json!({})), 260_000);
-    // an explicit thinking budget adds to it
-    assert_eq!(default_max_tokens_of(1_000_000, json!({"thinking_token_budget": 2000})), 2000 + 260_000);
+    // the pass's thinking cap adds to it
+    assert_eq!(
+        default_max_tokens_of(1_000_000, json!({})),
+        fantastic_ai::constants::DEFAULT_THINKING_BUDGET + 260_000
+    );
     // never above the server's window
     assert_eq!(default_max_tokens_of(8192, json!({})), 8192);
-    assert_eq!(default_max_tokens_of(20000, json!({"thinking_token_budget": 8000})), 20000);
+    assert_eq!(default_max_tokens_of(20000, json!({})), 20000);
     // the chat's own is used as it names it
     assert_eq!(default_max_tokens_of(65536, json!({"max_tokens": 40000})), 40000);
 }
