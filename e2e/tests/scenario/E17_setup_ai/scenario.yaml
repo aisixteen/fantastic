@@ -5,7 +5,7 @@
 # (VLLM_ENDPOINT, FANTASTIC_AI_MODEL), the window and output (CTX, MAX_TOKENS;
 # a frame's `{ctx}` is the same CTX), the KV table (VLLM_KV_SLOTS, VLLM_KV_OVERFLOW), the key
 # (VLLM_API_KEY / VLLM_API_KEY_FILE — typed into the page, never printed).
-# Reasoning: xhigh with a 32k thinking budget (it must stay below max_tokens).
+# Effort: max (#965; vLLM caps it at its top level, high, sent as reasoning_effort).
 
 id: setup_ai
 title: fantastic — the set-up page writes the configured AI agent, stores its key, it answers (live)
