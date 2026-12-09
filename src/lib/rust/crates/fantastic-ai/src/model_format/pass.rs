@@ -630,8 +630,7 @@ pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], attempts: &[bo
                 return Some(format!("{}: our call form in message {i} ({role}): {shown}", decl.dialect.id));
             }
         } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
-            let masked = crate::tool_parse::markup::code_masked(text);
-            if let Some((o, _)) = crate::dialect::NATIVE_BLOCKS.iter().find(|(o, _)| masked.contains(o)) {
+            if let Some((o, _, _)) = crate::tool_parse::markup::native_block(text) {
                 return Some(format!("a native call block ({o}) in message {i}"));
             }
         }

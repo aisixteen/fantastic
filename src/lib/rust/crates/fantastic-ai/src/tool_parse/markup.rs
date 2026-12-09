@@ -219,6 +219,23 @@ pub fn scan(text: &str) -> Vec<Scanned> {
     out
 }
 
+/// The first native call block of `text` outside code, thinking and our own calls (a
+/// call's argument may hold the markup as its text) (#971): its opener and its byte span,
+/// to its closer or, unclosed, to the end of the text. One test for both sides of the
+/// one-form rule: an answer of our form holding one is re-asked
+/// ([`crate::model_format::read`]), and a context of our form holding one is refused
+/// ([`crate::model_format::pass::mixed_forms`]).
+pub(crate) fn native_block(text: &str) -> Option<(&'static str, usize, usize)> {
+    let masked = code_masked(&blank_found(text, &dialect::scan(text)));
+    let (opener, closer, start) = dialect::NATIVE_BLOCKS
+        .iter()
+        .filter_map(|(o, c)| masked.find(o).map(|at| (*o, *c, at)))
+        .min_by_key(|(_, _, at)| *at)?;
+    let body = start + opener.len();
+    let end = masked[body..].find(closer).map_or(text.len(), |r| body + r + closer.len());
+    Some((opener, start, end))
+}
+
 /// The earliest native call marker opened in `before` and not closed after it.
 fn native_open(before: &str) -> Option<OpenTag> {
     dialect::NATIVE_BLOCKS

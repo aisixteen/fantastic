@@ -369,3 +369,40 @@ fn golden_corpus() {
         assert_eq!(got, names, "{text:?}");
     }
 }
+
+/// A native `<invoke>` block, as a model trained on another call form writes it (#971).
+const INVOKE: &str = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"notes\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"read\",\"path\":\"a.md\"}</parameter>\n</invoke>";
+
+// #971: a native call block in an answer of our form is no call of ours: the answer is
+// re-asked whole, alone or next to a valid call, and the report shows the block
+#[test]
+fn a_native_block_fails_an_answer_of_our_form() {
+    let done = render_call(&call("done", json!({})));
+    for text in [format!("Sending.\n{INVOKE}"), format!("{INVOKE}\n{INVOKE}"), format!("Reading it.\n{INVOKE}\n{done}")] {
+        let r = read(&text, of(DEFAULT));
+        let bad = r.bad.unwrap_or_else(|| panic!("re-asked: {text}"));
+        assert!(bad.starts_with("call NOT dispatched: this is not your call form: it is not run. Nothing ran."), "{bad}");
+        assert!(bad.ends_with(&format!("your block:\n{INVOKE}")), "the first block, whole: {bad}");
+        assert_eq!(r.text, text, "{text}");
+    }
+    // a block in code or in thinking is a mention: the answer stands
+    for text in [format!("like this:\n```\n{INVOKE}\n```\n{done}"), format!("<think>{INVOKE}</think>\n{done}")] {
+        assert_eq!(read(&text, of(DEFAULT)).bad, None, "{text}");
+    }
+    // a call's argument holding the markup as its text is a value: the answer stands, and a
+    // context holding it as a row is not refused either (one test for both)
+    let write = render_call(&send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": "<tool_call>x</tool_call>"}})));
+    let text = format!("{write}\n{done}");
+    assert_eq!(read(&text, of(DEFAULT)).bad, None, "{text}");
+    assert_eq!(super::pass::mixed_forms(of(DEFAULT), &[json!({"role": "assistant", "content": text})], &[]), None);
+}
+
+// #971: in an `xml` chat the `<invoke>` block IS the call: read and run, nothing re-asked
+#[test]
+fn an_invoke_block_is_the_call_of_an_xml_chat() {
+    let text = format!("Reading it.\n{INVOKE}\n<invoke name=\"done\">\n</invoke>");
+    let r = read(&text, of(crate::dialect::XML_ID));
+    assert_eq!(r.bad, None, "{text}");
+    let got: Vec<String> = calls_of(&r.text).into_iter().map(|c| c.name).collect();
+    assert_eq!(got, ["send", "done"]);
+}
