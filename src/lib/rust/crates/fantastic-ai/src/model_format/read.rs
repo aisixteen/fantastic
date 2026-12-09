@@ -72,7 +72,8 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
     }
 }
 
-/// An answer of our own form: stored as it is, its calls checked where they stand.
+/// An answer of our own form: stored as it is, its calls checked where they stand; a
+/// native call block outside code fails it whole (#971).
 fn ours(raw: &str, d: &Dialect) -> Read {
     let scanned = markup::scan(raw);
     if scanned.last().is_some_and(|s| matches!(s.found.body, Body::Open)) {
@@ -91,6 +92,13 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&answer_of(raw), 0, d));
+    // A NATIVE CALL BLOCK (#971): not our form, whatever else the answer holds — none of
+    // its calls run, it is re-asked and kept as an attempt, never stored as a plain row
+    if blocks.is_empty() {
+        if let Some((_, start, end)) = markup::native_block(raw) {
+            blocks.push(malformed(d, super::texts::REPORT_OTHER_FORM, &raw[start..end]));
+        }
+    }
     Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
 }
 

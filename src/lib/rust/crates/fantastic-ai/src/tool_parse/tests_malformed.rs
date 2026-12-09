@@ -108,10 +108,10 @@ fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
     assert_eq!(bad_of(&text), None);
 }
 
-/// A leftover native tool-call fragment (`<invoke …>`) BEFORE valid calls is not a call:
-/// the valid calls after it still dispatch (#177).
+/// A native block (`<invoke …>`) BEFORE valid calls is no call of ours, and it fails the
+/// whole answer (#971): the calls after it still read, none of them runs, it is re-asked.
 #[test]
-fn a_leading_invoke_fragment_leaves_the_valid_calls_after_it() {
+fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     let text = format!(
         "<invoke name=\"x\"></invoke>\n{}\n{}",
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
@@ -120,13 +120,14 @@ fn a_leading_invoke_fragment_leaves_the_valid_calls_after_it() {
     let calls = calls_of(&text);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!((calls[0].name.as_str(), calls[1].name.as_str()), ("send", "done"));
-    assert_eq!(bad_of(&text), None);
+    let bad = bad_of(&text).expect("re-asked");
+    assert!(bad.ends_with("your block:\n<invoke name=\"x\"></invoke>"), "{bad}");
 }
 
-/// Both at once: an `<invoke …>` fragment before the calls and a fence after them. Every
-/// valid call dispatches, in order, and nothing is reported (#177).
+/// Both at once: an `<invoke …>` block before the calls and a fence after them. The calls
+/// still read, in order, and the block is reported (#971).
 #[test]
-fn a_leading_invoke_fragment_and_a_trailing_fence_together() {
+fn a_leading_invoke_block_and_a_trailing_fence_together() {
     let text = format!(
         "<invoke name=\"x\"></invoke>\n{}\n{}\n```\n",
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
@@ -134,7 +135,7 @@ fn a_leading_invoke_fragment_and_a_trailing_fence_together() {
     );
     let calls = calls_of(&text);
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert_eq!(bad_of(&text), None);
+    assert!(bad_of(&text).is_some_and(|b| b.ends_with("your block:\n<invoke name=\"x\"></invoke>")));
 }
 
 // ── the same cases, in a model's own (native) form ───────────────────────────────────

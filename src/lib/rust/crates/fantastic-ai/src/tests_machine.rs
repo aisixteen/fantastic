@@ -317,6 +317,73 @@ async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
     assert!(rig.rows().await.iter().any(|r| r["kind"] == json!("attempt")), "attempts are stored rows");
 }
 
+/// A native `<invoke>` block, written by a model trained on another call form (#971).
+const INVOKE: &str = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"notes\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"read\",\"path\":\"a.md\"}</parameter>\n</invoke>";
+/// The first line of the re-ask a foreign answer gets.
+const FOREIGN_NOTE: &str = "call NOT dispatched: this is not your call form: it is not run.";
+
+/// The chat's assistant rows that are no kept attempt.
+async fn accepted(rig: &Rig) -> Vec<String> {
+    rig.rows()
+        .await
+        .into_iter()
+        .filter(|r| r["role"] == json!("assistant") && r["kind"] != json!("attempt"))
+        .map(|r| text_of(&r).to_string())
+        .collect()
+}
+
+/// S5b foreign answers (#971): an answer of `<invoke>` blocks, and one with our `done` next
+/// to them, are each kept as an attempt and re-asked; the `done` does not run; every request
+/// extends the one before; the passes after them are not refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
+    // turn 1: invoke only, then a call; turn 2: done + invoke, then a call; turn 3: a call
+    let rig = Rig::new(
+        "mc_foreign",
+        None,
+        Box::new(|n, _| match n {
+            0 => format!("Sending.\n{INVOKE}"),
+            2 => format!("Reading it.\n{INVOKE}\n{DONE}"),
+            n => done(n),
+        }),
+    )
+    .await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), 5, "each foreign answer is re-asked once, its done never ran");
+    for k in [1, 3] {
+        let note = text_of(reqs[k].last().unwrap());
+        assert!(note.starts_with(FOREIGN_NOTE), "request {k} re-asks with the note: {note}");
+        assert!(text_of(&reqs[k][reqs[k].len() - 2]).contains(INVOKE), "request {k} holds the foreign answer as sent");
+    }
+    let attempts: Vec<Value> = rig.rows().await.into_iter().filter(|r| r["kind"] == json!("attempt")).collect();
+    assert_eq!(attempts.len(), 4, "two answers and their re-asks are kept: {attempts:#?}");
+    assert!(attempts.iter().filter(|r| r["role"] == json!("assistant")).all(|r| text_of(r).contains(INVOKE)));
+    let rows = accepted(&rig).await;
+    assert!(rows.iter().all(|t| !t.contains("<invoke")), "no foreign answer is a plain row: {rows:#?}");
+    // the later passes were sent and accepted: nothing refused them
+    assert_eq!(rows, [done(1), done(3), done(4)]);
+}
+
+/// S5c foreign answers to the end (#971): a chat that keeps answering `<invoke>` blocks ends
+/// its pass as malformed answers do (the harness's `stop`, attempts kept), and the next
+/// pass runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5c_foreign_answers_to_the_end_stop_the_pass_and_the_next_runs() {
+    let give_up = 1 + crate::constants::CALL_RETRIES;
+    let rig = Rig::new("mc_foreign_stop", None, Box::new(move |n, _| if n < give_up { format!("Sending.\n{INVOKE}") } else { done(n) })).await;
+    rig.say("one").await;
+    rig.say("two").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    assert_eq!(reqs.len(), give_up + 1, "the model is not asked again after the last attempt");
+    let rows = accepted(&rig).await;
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert!(rows[0].contains("{\"name\":\"stop\""), "the harness stop: {}", rows[0]);
+    assert_eq!(rows[1], done(give_up), "the next pass is not refused");
+}
+
 /// A send that does not wait for the chat to go quiet (a held pass would never).
 async fn raw_send(rig: &Rig, text: &str) -> Value {
     fantastic_kernel::test_support::send_settled(&rig.kernel, vec![Item::new(rig.agent.clone(), json!({"type": "send", "text": text, "client_id": "t"}))])
