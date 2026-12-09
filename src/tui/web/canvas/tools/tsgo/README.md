@@ -32,7 +32,7 @@ GOTOOLCHAIN=go1.26.11 CGO_ENABLED=0 GOFLAGS=-trimpath \
   **go1.26.11**
 - Go ≥ 1.21 on PATH is the only requirement (it fetches go1.26.11 itself); the
   toolchain and the module come through Go's checksum database.
-- platforms in `SHA256SUMS`: `linux-x64`
+- platforms in `SHA256SUMS`: `linux-x64`, `darwin-arm64`
 
 ## Adding a platform
 
