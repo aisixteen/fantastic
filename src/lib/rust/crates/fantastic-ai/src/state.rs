@@ -128,6 +128,9 @@ pub struct BackendState {
     /// The chat's own RENDER CACHE (#766): its rows rendered for the model type, RAM
     /// only, bounded by its record's `render_cache_bytes`. It goes with this state.
     pub(crate) render_cache: Arc<crate::model_format::cache::RenderCache>,
+    /// The large replies (by pid) this run asked a summary of (#960): each is asked once
+    /// per run, whatever the answer; RAM only, so a restart may ask once more.
+    pub(crate) summaries_asked: Mutex<std::collections::HashSet<i64>>,
     /// The chat's token counts since its first pass (#766, 1.7): RAM, `None` until seeded
     /// from the newest assistant row ([`crate::used::seed`]).
     pub(crate) used_running: Mutex<Option<crate::used::Used>>,
@@ -243,6 +246,7 @@ impl BackendState {
             last_type: Mutex::new(None),
             trace_count: Mutex::new(None),
             audit_block: Mutex::new(None),
+            summaries_asked: Mutex::new(std::collections::HashSet::new()),
         })
     }
 }

@@ -1,0 +1,2 @@
+Summarize this reply in at most {budget} tokens: what it holds, with the names, ids, numbers and open points the work needs. Write the summary only.
+

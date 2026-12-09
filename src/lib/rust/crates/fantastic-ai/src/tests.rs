@@ -54,6 +54,8 @@ pub(crate) struct MockScript {
     /// Every `chat()` served, in order — the model-view message list it was
     /// handed. Pass 2's entry is how a test proves a reply actually came back.
     requests: std::sync::Mutex<Vec<Vec<Value>>>,
+    /// The output cap each request was sent with, in the order of `requests`.
+    caps: std::sync::Mutex<Vec<Option<i64>>>,
     delay: Duration,
     /// Answers a request before the queue does when it returns `Some` — the
     /// mock `responder` (a fold's summary side call, answered in its own shape).
@@ -101,6 +103,11 @@ impl MockScript {
         Value::Array(msgs.clone()).to_string()
     }
 
+    /// The output cap request `n` was sent with (`None`: no cap).
+    pub(crate) fn cap(&self, n: usize) -> Option<i64> {
+        *self.caps.lock().unwrap().get(n).unwrap_or_else(|| panic!("pass {n} never happened"))
+    }
+
     /// The model-view messages handed to pass `n`, as values.
     pub(crate) fn request_messages(&self, n: usize) -> Vec<Value> {
         let reqs = self.requests.lock().unwrap();
@@ -121,11 +128,12 @@ impl Provider for MockProvider {
     async fn chat(
         &self,
         messages: &[Value],
-        _max_tokens: Option<i64>,
+        max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         // THE GATE IS TAKEN BEFORE THE REQUEST IS RECORDED: a test that saw this request
         // (`until_passes`) and then holds the next one never replaces this one's gate
         let gate = self.script.gate.lock().unwrap().take();
+        self.script.caps.lock().unwrap().push(max_tokens);
         self.script.requests.lock().unwrap().push(messages.to_vec());
         self.script.served.notify_one();
         if let Some(gate) = gate {
@@ -220,6 +228,7 @@ pub(crate) fn script(
     let s = Arc::new(MockScript {
         passes: std::sync::Mutex::new(passes.into_iter().collect()),
         requests: std::sync::Mutex::new(Vec::new()),
+        caps: std::sync::Mutex::new(Vec::new()),
         delay,
         responder: std::sync::Mutex::new(None),
         served: tokio::sync::Notify::new(),
@@ -309,6 +318,7 @@ fn script_for(agent: &AgentId) -> Arc<MockScript> {
         Arc::new(MockScript {
             passes: std::sync::Mutex::new(std::collections::VecDeque::new()),
             requests: std::sync::Mutex::new(Vec::new()),
+            caps: std::sync::Mutex::new(Vec::new()),
             delay: Duration::ZERO,
             responder: std::sync::Mutex::new(None),
             served: tokio::sync::Notify::new(),

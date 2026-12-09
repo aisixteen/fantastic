@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# plays the model for the kernel's own ai_chat.tools chat over a vllm_backend provider, driven over web_rest.
+id: summary_once
+group: kernel
+title: "a large reply whose summary answer says nothing (all thinking, no text): one summary request only, no keep row with empty text, the fold goes without a summary, and every chat request extends the one before byte for byte (#960)"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
