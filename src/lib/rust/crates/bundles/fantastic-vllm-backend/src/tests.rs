@@ -107,6 +107,7 @@ fn provider_on(kernel: &Arc<Kernel>, endpoint: &str) -> VllmProvider {
         kv_ttl: KV_TTL,
         sampling,
         budget: None,
+        effort: None,
         connect_timeout: CONNECT_TIMEOUT,
         read_clock: READ_TIMEOUT,
         report: ReportCell::default(),
@@ -679,8 +680,7 @@ async fn a_budget_not_below_the_pass_halves_and_none_below_the_floor() {
     assert_eq!(last, Some(None));
 }
 
-/// A pass whose chat says `thinking_token_budget: null` (no cap, #782) sends none: the
-/// backend adds no default of its own.
+/// A pass with no thinking cap (#782) sends none: the backend adds no default of its own.
 #[tokio::test]
 async fn a_pass_with_no_budget_sends_none() {
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
@@ -692,7 +692,7 @@ async fn a_pass_with_no_budget_sends_none() {
 }
 
 #[tokio::test]
-async fn the_chats_budget_rules_the_pass_and_halves_on_a_side_call() {
+async fn the_passs_cap_rules_the_pass_and_halves_on_a_side_call() {
     // the proxy runs' 8000: a main pass sends it as set; a fold summary bounded
     // at 2000 gets 1000 instead of being refused; a tiny call gets none
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
@@ -708,6 +708,38 @@ async fn the_chats_budget_rules_the_pass_and_halves_on_a_side_call() {
         .map(|b| b["thinking_token_budget"].clone())
         .collect();
     assert_eq!(sent, vec![json!(8000), json!(1000), Value::Null]);
+}
+
+/// THE EFFORT (#965) on vLLM, per call form (a pass, and a side call bounded by its own
+/// `max_tokens`), on every dialect: each level lands as `reasoning_effort`, the
+/// chat-template input, and `max` as its top, `high`; no effort sends none. `configure`
+/// reads it from the pass's knobs.
+#[test]
+fn each_effort_lands_as_reasoning_effort() {
+    for dialect in DIALECTS {
+        for (e, wire) in [
+            (Effort::Low, "low"),
+            (Effort::Medium, "medium"),
+            (Effort::High, "high"),
+            (Effort::Max, "high"),
+        ] {
+            let mut p = provider("http://unused/v1");
+            p.dialect = dialect.into();
+            p.effort = Some(e);
+            for side_call in [false, true] {
+                let b = p.body(&hi(), 8000, side_call).expect("body");
+                assert_eq!(b["reasoning_effort"], json!(wire), "{dialect} {e:?} side={side_call}: {b}");
+            }
+        }
+        let mut p = provider("http://unused/v1");
+        p.dialect = dialect.into();
+        let b = p.body(&hi(), 8000, false).expect("body");
+        assert!(b.get("reasoning_effort").is_none(), "{dialect}: no effort, none sent: {b}");
+    }
+    let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
+                         "kv_overflow": "evict", "effort": "max"}));
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    assert_eq!(p.effort, Some(Effort::Max));
 }
 
 #[test]
@@ -762,10 +794,10 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
     });
     assert!(at_the_write(meta.as_object().unwrap(), &record).is_none());
 
-    // the budget is the chat's (#632): a llamacpp server takes none per request, so the
-    // harness cuts the stream at it (#782) instead of the pass ignoring it
+    // the cap is the pass's (#782: half the chat's max_tokens): a llamacpp server takes none
+    // per request, so the harness cuts the stream at it instead of the pass ignoring it
     let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
-                         "kv_overflow": "evict", "server_dialect": "llamacpp", "thinking_token_budget": 4000}));
+                         "kv_overflow": "evict", "server_dialect": "llamacpp", "max_tokens": 8000}));
     let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
     assert_eq!(p.budget, Some(4000));
     assert!(!p.enforces_thinking_budget(), "the harness enforces it");
@@ -779,8 +811,8 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 
 /// THE PASS'S KNOBS (#632): `configure` reads the sampling and the output budget from the
 /// map `complete` builds — the provider's record with the calling chat's knobs over it — and
-/// a chat that names no max_tokens gets the server's default (260000 plus its budget, never
-/// above the window).
+/// a chat that names no max_tokens gets the server's default (260000 plus the pass's thinking
+/// cap, never above the window).
 #[test]
 fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
@@ -791,13 +823,9 @@ fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     assert_eq!((p.sampling["temperature"].clone(), p.sampling["top_k"].clone()), (json!(0.9), json!(5)));
     assert!(p.sampling.get("top_p").is_none(), "an unset knob is not defaulted");
     assert_eq!(p.sampling["seed"], json!(11), "a passthrough knob");
-    assert_eq!(p.budget, None, "no budget of the backend's own");
-    let mut capped = obj(base.clone());
-    capped.extend(obj(json!({"thinking_token_budget": 8192})));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &capped, Arc::new(NoKey)).expect("configured");
-    assert_eq!((p.budget, p.max_tokens), (Some(8192), 32768), "the chat's budget, the window's bound");
+    assert_eq!(p.budget, Some(2048), "the cap, half the chat's max_tokens");
     let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
-    assert_eq!(p.max_tokens, 32768, "260000 bounded by the window");
+    assert_eq!((p.budget, p.max_tokens), (Some(8192), 32768), "the default cap, 260000 bounded by the window");
     assert!(p.sampling.get("temperature").is_none(), "no default temperature");
 }
 
@@ -1286,7 +1314,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     }
     assert!(quiet >= 5, "the chain never settled");
     let mine = last(id.clone()).await;
-    // the chat names no budget: its pass carries ai-core's default (#782)
+    // the chat names no max_tokens: its pass carries ai-core's default cap (#782)
     assert_eq!(
         mine,
         json!(fantastic_ai::constants::DEFAULT_THINKING_BUDGET),

@@ -388,6 +388,22 @@ async fn reflect_shows_availability_the_window_and_the_knobs() {
     assert_eq!(r["unavailable_reason"], json!(FmReason::MODEL_NOT_READY));
 }
 
+/// THE EFFORT (#965): the on-device model has no reasoning control, so a chat's effort is
+/// ignored: the pass is sent and answers, and `reflect` says so.
+#[tokio::test]
+async fn an_effort_is_ignored_and_reflect_says_so() {
+    let engine = Arc::new(FakeEngine::new().context_size(32768).script(vec![vec![Step::Text(
+        "ok {\"name\":\"done\",\"arguments\":{}}",
+    )]]));
+    let fx = kernel(&engine, json!({})).await;
+    fx.chat_knobs(json!({"effort": "max"})).await;
+    fx.send("hi", json!({})).await;
+    assert!(fx.last_answer().await.starts_with("ok"), "the pass answered");
+    assert_eq!(engine.requests().len(), 1);
+    let r = fx.call(json!({"type": "reflect"})).await;
+    assert_eq!(r["effort"], json!(EFFORT_IGNORED));
+}
+
 #[tokio::test]
 async fn a_smaller_record_window_wins() {
     let engine = Arc::new(FakeEngine::new().context_size(4096));

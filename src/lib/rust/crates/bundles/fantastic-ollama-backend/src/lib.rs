@@ -30,7 +30,7 @@ use fantastic_ai::provider::{
     ReportCell, Unconfigured,
 };
 use fantastic_ai::declared::provider;
-use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -83,16 +83,15 @@ struct OllamaProvider {
     /// blowing the send timeout. A chat that names none gets `DEFAULT_PASS_TOKENS`
     /// (#495). CAUTION on a
     /// THINKING model: the cap is spent on reasoning tokens first, so too small a
-    /// value truncates mid-thought and yields an EMPTY completion — pair it with
-    /// `think:false`, or leave it unset.
+    /// value truncates mid-thought and yields an EMPTY completion — pair it with a
+    /// `low` effort, or leave it unset.
     num_predict: Option<u64>,
-    /// Reasoning toggle for THINKING models (`think`). A thinking model spends
-    /// hundreds of hidden reasoning tokens before its answer — on gemma4:12b,
-    /// ~250 tokens and ~11x the latency for the SAME one-line tool-call. An
-    /// agentic backend wants the ACTION, not the rumination, so set `think:false`
-    /// on the record. `None` = don't send it (model default) — non-thinking models
-    /// reject the field, so it is opt-in.
-    think: Option<bool>,
+    /// THE EFFORT (#965), sent as ollama's `think` toggle: `low` is `false`, a higher
+    /// level `true`. A thinking model spends hundreds of hidden reasoning tokens before
+    /// its answer — on gemma4:12b, ~250 tokens and ~11x the latency for the SAME
+    /// one-line tool-call. `None` = don't send it (the model's default): a non-thinking
+    /// model refuses `think: true`.
+    effort: Option<Effort>,
     /// The key reader, awaited before each request — the record's `credentials`
     /// (a server behind a door); `None` from it = no `Authorization` header.
     key: Arc<dyn KeySource>,
@@ -167,10 +166,11 @@ impl Provider for OllamaProvider {
             "stream": true,
             "options": options,
         });
-        // `think` is a TOP-LEVEL field (not an option). Only sent when set — a
-        // non-thinking model rejects it.
-        if let (Some(t), Some(obj)) = (self.think, body.as_object_mut()) {
-            obj.insert("think".to_string(), json!(t));
+        // `think` is a TOP-LEVEL field (not an option), ollama's one reasoning control: a
+        // toggle, so `low` turns thinking off and a higher effort on. Only sent with an
+        // effort.
+        if let (Some(e), Some(obj)) = (self.effort, body.as_object_mut()) {
+            obj.insert("think".to_string(), json!(e > Effort::Low));
         }
         let client = reqwest::Client::new();
         let url = format!("{}/api/chat", self.endpoint.trim_end_matches('/'));
@@ -413,8 +413,6 @@ pub struct OllamaRecord {
     /// The context window ollama loads the model with.
     #[schemars(range(min = 1))]
     pub num_ctx: Option<i64>,
-    /// Turn the model's thinking channel on or off.
-    pub think: Option<bool>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
     pub clock: fantastic_ai::record::StreamClock,
@@ -531,7 +529,7 @@ fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc
         // a chat that names none is bounded (#495): ollama's own default is no
         // cap at all
         num_predict: Some(num_predict_of(&meta)),
-        think: meta.get("think").and_then(Value::as_bool),
+        effort: effort_of(&meta),
         key,
         report: ReportCell::default(),
         stream_idle,
@@ -545,12 +543,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
     // the record's values are typed by its declaration: what is named is shown as it is
-    for key in ["num_ctx", "think"] {
-        out.insert(
-            key.to_string(),
-            meta.get(key).cloned().unwrap_or(Value::Null),
-        );
-    }
+    out.insert(
+        "num_ctx".to_string(),
+        meta.get("num_ctx").cloned().unwrap_or(Value::Null),
+    );
     Value::Object(out)
 }
 

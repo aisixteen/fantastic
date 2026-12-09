@@ -44,14 +44,6 @@ impl Handler for AiChatBundle {
         Some(CHAT_RENDERER.replace("__PERSON__", fantastic_ai::web::PERSON))
     }
 
-    fn validate_meta(
-        &self,
-        meta: &serde_json::Map<String, Value>,
-        record: &serde_json::Map<String, Value>,
-    ) -> Option<String> {
-        chat::validate_meta(meta, record)
-    }
-
     async fn handle(
         &self,
         agent_id: &AgentId,

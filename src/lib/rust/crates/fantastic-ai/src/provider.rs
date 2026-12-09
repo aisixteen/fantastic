@@ -480,7 +480,8 @@ pub trait Provider: Send + Sync {
     /// Forget the last stop reason before a bounded side call: sets `provider.last_stop_reason = None`.
     fn clear_stop_reason(&self) {}
 
-    /// Whether this provider's SERVER enforces a pass's `thinking_token_budget` (#782):
+    /// Whether this provider's SERVER enforces a pass's thinking cap (#782,
+    /// [`crate::record::thinking_cap`]):
     /// it ends the thinking itself and the model goes on into its answer. Default: it
     /// cannot, and the harness cuts the pass's thinking on the stream
     /// ([`crate::remote_provider::complete`]).
@@ -522,7 +523,9 @@ pub type Launched = Box<dyn FnOnce(fantastic_kernel::TaskId) + Send>;
 /// is left of its pass's ceiling, `ceiling` seconds whole): past it, `done` gets the
 /// timeout. `launched` gets the execution the request runs as, once it exists, for
 /// `stop` and `cancel` (never, when it was refused before one existed: `done` has its
-/// error).
+/// error). `effort` is this request's own (#965: a helper pass sends
+/// [`crate::record::Effort::Low`]); `None`, the chat's. An in-process provider reads its
+/// own record and takes none.
 #[allow(clippy::too_many_arguments)]
 pub async fn begin(
     provider: Arc<dyn Provider>,
@@ -530,6 +533,7 @@ pub async fn begin(
     owner: &fantastic_kernel::AgentId,
     messages: Vec<Value>,
     max_tokens: Option<i64>,
+    effort: Option<crate::record::Effort>,
     deadline: (Duration, f64),
     abort: Arc<tokio::sync::Notify>,
     live: Arc<dyn Live>,
@@ -537,7 +541,7 @@ pub async fn begin(
     launched: Launched,
 ) {
     if let Some(remote) = provider.remote() {
-        return remote.begin(messages, max_tokens, deadline, live, done, launched).await;
+        return remote.begin(messages, max_tokens, effort, deadline, live, done, launched).await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
     // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends

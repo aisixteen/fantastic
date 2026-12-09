@@ -137,7 +137,6 @@ fn provider_idle(
         key,
         max_tokens: 8000,
         temperature: None,
-        thinking_budget: None,
         effort: None,
         thinking_display: None,
         usage: Arc::new(Mutex::new(Usage::default())),
@@ -232,37 +231,51 @@ fn the_body_sends_no_tools_and_only_what_the_record_set() {
                "stream": true, "system": "s"})
     );
     p.temperature = Some(0.2);
-    p.thinking_budget = Some(2048);
     let b = p.body(&[json!({"role": "user", "content": "hi"})], None);
     assert_eq!(b["temperature"], json!(0.2));
-    assert_eq!(
-        b["thinking"],
-        json!({"type": "enabled", "budget_tokens": 2048})
-    );
     let b = p.body(&[json!({"role": "user", "content": "hi"})], Some(1500));
     assert_eq!(b["max_tokens"], json!(1500));
     assert!(b.get("thinking").is_none());
 }
 
-/// THE CHAT'S THINKING CAP (#782) on the API's `budget_tokens`: the record's
-/// `thinking_budget` turns budgeted thinking on, the pass's cap bounds it, and no cap
-/// leaves it as the record names it. The API ends that thinking; the adaptive mode takes
-/// no budget, so the harness cuts it.
+/// THE EFFORT (#965) on the API, per call form (a pass, and a side call bounded by its own
+/// `max_tokens`): each level lands as `output_config.effort`, one to one, beside the
+/// provider's thinking mode (`thinking_display`) and never in place of it. No effort sends
+/// none. The API takes no thinking budget, so the harness cuts a pass's thinking at its
+/// cap (#782).
 #[test]
-fn the_chats_thinking_cap_bounds_budget_tokens() {
-    let of = |v: Value| budget_tokens_of(v.as_object().unwrap());
-    assert_eq!(of(json!({"thinking_budget": 16000, "thinking_token_budget": 8192})), Some(8192));
-    assert_eq!(of(json!({"thinking_budget": 2048, "thinking_token_budget": 8192})), Some(2048));
-    assert_eq!(of(json!({"thinking_budget": 4096})), Some(4096));
-    assert_eq!(of(json!({"thinking_token_budget": 8192})), None, "the cap turns no thinking on");
-    let mut p = provider("http://unused", Arc::new(NoKey));
-    p.max_tokens = 65536;
-    p.thinking_budget = of(json!({"thinking_budget": 16000, "thinking_token_budget": 8192}));
-    let b = p.body(&[json!({"role": "user", "content": "hi"})], None);
-    assert_eq!(b["thinking"], json!({"type": "enabled", "budget_tokens": 8192}));
-    assert!(p.enforces_thinking_budget());
-    p.thinking_display = Some("summarized".into());
-    assert!(!p.enforces_thinking_budget(), "adaptive thinking: the harness cuts it");
+fn each_effort_lands_as_output_config_effort() {
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    for (e, wire) in [
+        (Effort::Low, "low"),
+        (Effort::Medium, "medium"),
+        (Effort::High, "high"),
+        (Effort::Max, "max"),
+    ] {
+        for bound in [None, Some(1500)] {
+            let mut p = provider("http://x/v1/messages", Arc::new(NoKey));
+            p.effort = Some(e);
+            let b = p.body(&msgs, bound);
+            assert_eq!(b["output_config"], json!({"effort": wire}), "{bound:?}: {b}");
+            assert!(b.get("thinking").is_none(), "no thinking mode on the provider: {b}");
+            p.thinking_display = Some("summarized".into());
+            let b = p.body(&msgs, bound);
+            assert_eq!(b["output_config"], json!({"effort": wire}), "{bound:?}: {b}");
+            assert_eq!(b["thinking"], json!({"type": "adaptive", "display": "summarized"}), "{b}");
+        }
+    }
+    let p = provider("http://x/v1/messages", Arc::new(NoKey));
+    assert!(!p.enforces_thinking_budget(), "the harness cuts the thinking");
+}
+
+/// THE CHAT'S EFFORT rides its request through `complete` (#965): the paired chat's
+/// `effort` reaches the API as `output_config.effort`; a chat that sets none sends none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chats_effort_rides_the_request() {
+    let b = sent_body(MODEL, json!({}), 64000, json!({"effort": "max"})).await;
+    assert_eq!(b["output_config"], json!({"effort": "max"}), "{b}");
+    let b = sent_body(MODEL, json!({}), 64000, json!({})).await;
+    assert!(b.get("output_config").is_none() && b.get("thinking").is_none(), "{b}");
 }
 
 #[tokio::test]
@@ -493,16 +506,9 @@ fn at_the_write(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
 
 #[test]
 fn a_write_the_backend_cannot_honour_is_refused() {
-    for (meta, fragment) in [
-        (json!({"thinking_budget": 512}), "must be int >= 1024"),
-        (
-            json!({"endpoint": "https://api.test/v1/chat"}),
-            "context_window is left to the API, but the endpoint",
-        ),
-    ] {
-        let err = at_the_write(meta.as_object().unwrap(), &rec(json!({}))).unwrap_or_default();
-        assert!(err.contains(fragment), "{meta}: {err}");
-    }
+    let meta = json!({"endpoint": "https://api.test/v1/chat"});
+    let err = at_the_write(meta.as_object().unwrap(), &rec(json!({}))).unwrap_or_default();
+    assert!(err.contains("context_window is left to the API, but the endpoint"), "{meta}: {err}");
 }
 
 // ─── the read ───────────────────────────────────────────────────────────────
@@ -791,8 +797,6 @@ async fn mk_unbounded_store(tmp: &TempDir, endpoint: &str, id: &str, extra: Valu
     kernel
 }
 
-/// A model whose id the budget-thinking refusal does not cover.
-const OLD: &str = "claude-3-5-sonnet";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_chats_caching_places_the_marks_and_the_provider_forwards_them() {
@@ -827,14 +831,6 @@ async fn a_record_with_no_max_tokens_sends_the_models_own_max() {
     assert_eq!(
         sent_max_tokens(MODEL, json!({}), 1_000_000).await,
         json!(1_000_000)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_thinking_budget_leaves_the_models_max() {
-    assert_eq!(
-        sent_max_tokens(OLD, json!({"thinking_budget": 2048}), 64000).await,
-        json!(64000)
     );
 }
 
@@ -1145,7 +1141,7 @@ fn a_marked_system_message_marks_only_the_system_block() {
 fn a_marked_system_message_is_one_marked_block() {
     let mut p = provider("http://x/v1/messages", Arc::new(NoKey));
     p.temperature = Some(0.2);
-    p.thinking_budget = Some(2048);
+    p.effort = Some(Effort::High);
     let msgs = vec![
         json!({"role": "system", "content": "s", "cache_mark": true}),
         json!({"role": "user", "content": "hi"}),
@@ -1159,7 +1155,7 @@ fn a_marked_system_message_is_one_marked_block() {
             "stream": true,
             "system": [{"type": "text", "text": "s", "cache_control": {"type": "ephemeral"}}],
             "temperature": 0.2,
-            "thinking": {"type": "enabled", "budget_tokens": 2048},
+            "output_config": {"effort": "high"},
         })
     );
     // a side call's own bound is marked the same way
@@ -1851,7 +1847,7 @@ fn the_record_refuses_a_bad_caching_mode_or_primer_or_price() {
         .filter_map(|f| f["name"].as_str())
         .collect();
     assert!(names.contains(&"caching"));
-    assert!(names.contains(&"effort") && names.contains(&"thinking_display"));
+    assert!(names.contains(&"thinking_display"));
     assert!(!names.contains(&"prompt_cache"));
     assert!(names.contains(&"prices"));
     for gone in [
@@ -2047,14 +2043,14 @@ async fn the_models_verb_names_a_refusing_api() {
 fn effort_and_thinking_display_shape_the_body() {
     let msgs = [json!({"role": "user", "content": "hi"})];
     let mut p = provider("http://x/v1/messages", Arc::new(NoKey));
-    p.effort = Some("high".into());
+    p.effort = Some(Effort::High);
+    p.thinking_display = Some("omitted".into());
     let b = p.body(&msgs, None);
     assert_eq!(b["output_config"], json!({"effort": "high"}));
-    assert!(b.get("thinking").is_none(), "{b}");
+    assert_eq!(b["thinking"], json!({"type": "adaptive", "display": "omitted"}), "{b}");
 
     let mut p = provider("http://x/v1/messages", Arc::new(NoKey));
     p.thinking_display = Some("summarized".into());
-    p.thinking_budget = Some(2048);
     let b = p.body(&msgs, None);
     assert_eq!(
         b["thinking"],
@@ -2070,32 +2066,21 @@ fn effort_and_thinking_display_shape_the_body() {
     );
 }
 
+/// THE OLD THINKING FIELDS ARE GONE (#965): a provider record carrying `effort` or
+/// `thinking_budget` is refused at the write, naming it (the effort is the chat's); a
+/// bad display is refused, and `thinking_display` stays the provider's.
 #[test]
-fn a_bad_effort_or_display_or_both_modes_are_refused() {
+fn an_old_thinking_field_or_a_bad_display_is_refused() {
     for (meta, fragment) in [
-        (
-            json!({"effort": "ultra"}),
-            "effort",
-        ),
-        (
-            json!({"thinking_display": "verbose"}),
-            "thinking_display",
-        ),
-        (
-            json!({"thinking_display": "summarized", "thinking_budget": 2048}),
-            "two thinking modes — set one",
-        ),
+        (json!({"effort": "high"}), "effort"),
+        (json!({"thinking_budget": 2048}), "thinking_budget"),
+        (json!({"thinking_display": "verbose"}), "thinking_display"),
     ] {
         let err = at_the_write(meta.as_object().unwrap(), &rec(json!({}))).unwrap_or_default();
         assert!(err.contains(fragment), "{meta}: {err}");
     }
     assert_eq!(
-        at_the_write(
-            json!({"effort": "xhigh", "thinking_display": "omitted"})
-                .as_object()
-                .unwrap(),
-            &rec(json!({}))
-        ),
+        at_the_write(json!({"thinking_display": "omitted"}).as_object().unwrap(), &rec(json!({}))),
         None
     );
 }
@@ -2114,46 +2099,6 @@ async fn the_models_verb_refuses_a_body_that_is_not_a_model_list() {
     let r = call(&kernel, "a1", json!({"type": "models"})).await;
     let err = r["error"].as_str().unwrap_or_default();
     assert!(err.contains("not a model list"), "{r}");
-}
-
-#[test]
-fn budget_thinking_refused_reads_the_model_family() {
-    for m in [
-        "claude-sonnet-5-5",
-        "claude-opus-4-7",
-        "claude-fable-5-1",
-        "claude-haiku-5-5-20260101",
-    ] {
-        assert!(budget_thinking_refused(m), "{m}");
-    }
-    for m in ["claude-opus-4-6", "claude-3-5-sonnet-20241022", "my-model"] {
-        assert!(!budget_thinking_refused(m), "{m}");
-    }
-}
-
-#[test]
-fn thinking_budget_is_refused_for_a_5x_model() {
-    let err = validate(
-        json!({"model": "claude-sonnet-5-5", "thinking_budget": 2048})
-            .as_object()
-            .unwrap(),
-        &rec(json!({})),
-    )
-    .unwrap_or_default();
-    assert!(
-        err.contains("thinking_budget is refused by claude-sonnet-5-5")
-            && err.contains("thinking_display (summarized|omitted) and effort instead"),
-        "{err}"
-    );
-    assert_eq!(
-        validate(
-            json!({"model": "claude-opus-4-6", "thinking_budget": 2048})
-                .as_object()
-                .unwrap(),
-            &rec(json!({}))
-        ),
-        None
-    );
 }
 
 // ─── the counts across a restart (#308) ─────────────────────────────────────

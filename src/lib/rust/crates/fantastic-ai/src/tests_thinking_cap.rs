@@ -1,7 +1,6 @@
-//! THE THINKING CAP PER PASS (#782): every chat pass carries a `thinking_token_budget`
-//! (the record's, else the default, fitted below `max_tokens`; `null` is none), a server
-//! that cannot enforce it is cut by the harness on the stream, and the chat re-asks once
-//! for the answer.
+//! THE THINKING CAP PER PASS (#782): every chat pass is capped at the default, fitted
+//! below its `max_tokens` ([`crate::record::thinking_cap`]); a server that cannot enforce
+//! it is cut by the harness on the stream, and the chat re-asks once for the answer.
 
 use super::*;
 use crate::constants::DEFAULT_THINKING_BUDGET;
@@ -12,39 +11,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// What the thinker answers after its thinking: a call, so the answer stands (#795).
 const ANSWER: &str = "the answer {\"name\":\"done\",\"arguments\":{}}";
 
-fn knobs(meta: Value) -> Map<String, Value> {
-    crate::record::knobs_of(meta.as_object().unwrap())
+fn cap(meta: Value) -> Option<i64> {
+    crate::record::thinking_cap(meta.as_object().unwrap())
 }
 
 #[test]
-fn a_chat_that_names_no_budget_carries_the_default() {
-    assert_eq!(knobs(json!({}))["thinking_token_budget"], json!(DEFAULT_THINKING_BUDGET));
+fn a_pass_is_capped_at_the_default() {
+    assert_eq!(cap(json!({})), Some(DEFAULT_THINKING_BUDGET));
     assert_eq!(DEFAULT_THINKING_BUDGET, 8192);
-    assert_eq!(knobs(json!({"max_tokens": 65536}))["thinking_token_budget"], json!(8192));
+    assert_eq!(cap(json!({"max_tokens": 65536})), Some(8192));
 }
 
+/// The cap is fitted below a chat's own `max_tokens`, so it can fire.
 #[test]
-fn a_chats_own_budget_overrides_the_default_and_null_is_no_cap() {
-    assert_eq!(knobs(json!({"thinking_token_budget": 2000}))["thinking_token_budget"], json!(2000));
-    assert_eq!(knobs(json!({"thinking_token_budget": 30000, "max_tokens": 65536}))["thinking_token_budget"], json!(30000));
-    let none = knobs(json!({"thinking_token_budget": null, "temperature": 0.3}));
-    assert!(none.get("thinking_token_budget").is_none(), "{none:?}");
-    assert_eq!(none["temperature"], json!(0.3));
-}
-
-/// The default is fitted below a chat's own `max_tokens`, so it can fire; a budget the
-/// chat names that is not below its `max_tokens` stays refused at the write.
-#[test]
-fn max_tokens_stays_above_the_budget() {
+fn max_tokens_stays_above_the_cap() {
     for m in [4000_i64, 8192, 16384, 20000] {
-        let b = knobs(json!({"max_tokens": m}))["thinking_token_budget"].as_i64().unwrap();
-        assert!(b < m, "max_tokens={m}: budget {b}");
+        let b = cap(json!({"max_tokens": m})).unwrap();
+        assert!(b < m, "max_tokens={m}: cap {b}");
         assert_eq!(b, DEFAULT_THINKING_BUDGET.min(m / 2));
     }
-    assert!(knobs(json!({"max_tokens": 1})).get("thinking_token_budget").is_none());
-    let o = |v: Value| v.as_object().cloned().unwrap();
-    assert!(crate::record::knobs_refusal(&o(json!({"max_tokens": 8192})), &o(json!({"thinking_token_budget": 8192}))).is_some());
-    assert!(crate::record::knobs_refusal(&o(json!({"max_tokens": 8192})), &o(json!({}))).is_none());
+    assert_eq!(cap(json!({"max_tokens": 1})), None);
 }
 
 #[test]
@@ -174,16 +160,17 @@ async fn complete_cuts_a_thinking_past_the_budget() {
         }
     };
     let msgs = json!([{"role": "user", "content": "hi"}]);
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r1", "knobs": {"thinking_token_budget": 10}}), false).await;
+    // a chat whose max_tokens is 20 thinks at most 10 tokens
+    let (r, pulled) = run(json!({"messages": msgs, "rid": "r1", "knobs": {"max_tokens": 20}}), false).await;
     assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
     assert!(pulled <= 13, "the request is dropped at the cap: {pulled} chunks read");
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r2", "knobs": {"thinking_token_budget": 10}}), true).await;
+    let (r, pulled) = run(json!({"messages": msgs, "rid": "r2", "knobs": {"max_tokens": 20}}), true).await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
     assert_eq!(pulled, 103, "an enforcing server's stream is read whole");
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"thinking_token_budget": 10}}), false).await;
+    let (r, pulled) = run(json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"max_tokens": 20}}), false).await;
     assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "a side call: {r}");
     let (r, pulled) = run(json!({"messages": msgs, "rid": "r4"}), false).await;
-    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "no cap: {r}");
+    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "under the default cap: {r}");
 }
 
 /// An ai_chat on the thinker agent `id`: `extra` lays over its record. The provider's
@@ -243,7 +230,7 @@ async fn traces(kernel: &Arc<Kernel>, chat: &AgentId, event: &str) -> Vec<Value>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_thinking_is_re_asked_once_and_answers() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_once", json!({"thinking_token_budget": 10}), json!({"runaway": 1})).await;
+    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_once", json!({"max_tokens": 20}), json!({"runaway": 1})).await;
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
         .await
         .remove(0)
@@ -260,7 +247,7 @@ async fn a_cut_thinking_is_re_asked_once_and_answers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_cut_stops_the_pass() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_twice", json!({"thinking_token_budget": 10}), json!({"runaway": 99})).await;
+    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_twice", json!({"max_tokens": 20}), json!({"runaway": 99})).await;
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
         .await
         .remove(0)
@@ -278,7 +265,7 @@ async fn a_second_cut_stops_the_pass() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enforcing_server_is_not_cut() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_enforced", json!({"thinking_token_budget": 10}), json!({"runaway": 1, "enforces": true})).await;
+    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_enforced", json!({"max_tokens": 20}), json!({"runaway": 1, "enforces": true})).await;
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
         .await
         .remove(0)

@@ -872,6 +872,8 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             &self_id,
             request,
             None,
+            // the chat's own effort, from its knobs
+            None,
             deadline,
             abort,
             live as Arc<dyn crate::provider::Live>,
@@ -1639,13 +1641,10 @@ fn first_line(report: &str) -> &str {
 }
 
 /// `template` (the re-ask after a thinking cut, [`crate::think::THINKING_CUT`], or the
-/// stop after a second one) naming the cap the chat's pass carried
-/// ([`crate::record::knobs_of`]).
+/// stop after a second one) naming the cap of the chat's pass
+/// ([`crate::record::thinking_cap`]).
 fn thinking_note(template: &str, meta: &Map<String, Value>) -> String {
-    let budget = crate::record::knobs_of(meta)
-        .get("thinking_token_budget")
-        .and_then(Value::as_i64)
-        .unwrap_or_default();
+    let budget = crate::record::thinking_cap(&crate::record::knobs_of(meta)).unwrap_or_default();
     crate::model_format::fill(template, &[("budget", &budget.to_string())])
 }
 

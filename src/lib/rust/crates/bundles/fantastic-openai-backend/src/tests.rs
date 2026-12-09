@@ -131,6 +131,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             temperature: None,
             max_tokens: 16,
             stop: None,
+            effort: None,
             key: Arc::new(NoKey),
             report: ReportCell::default(),
             stream_idle: Duration::from_secs(5),
@@ -190,4 +191,43 @@ fn an_in_stream_bad_request_line_stays_a_pass_failure() {
 fn an_in_stream_refused_key_line_is_permanent() {
     let e = error_after_tokens(r#"{"message":"no","type":"invalid_request_error","code":"invalid_api_key"}"#);
     assert_eq!(e.permanent_code(), Some(fantastic_kernel::refusal::UNAUTHORIZED), "{e}");
+}
+
+/// THE EFFORT (#965) on an OpenAI-compatible server, per call form (a pass, and a side
+/// call bounded by its own `max_tokens`): each level lands as `reasoning_effort`, and
+/// `max` as its top, `high`; no effort sends none. Read from the pass's knobs.
+#[tokio::test]
+async fn each_effort_lands_as_reasoning_effort() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(sse))
+        .mount(&server)
+        .await;
+    let efforts = [None, Some("low"), Some("medium"), Some("high"), Some("max")];
+    for effort in efforts {
+        let mut meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+        if let Some(e) = effort {
+            meta["effort"] = json!(e);
+        }
+        let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey));
+        for bound in [None, Some(64)] {
+            let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], bound).await.expect("pass");
+            while s.next().await.is_some() {}
+        }
+    }
+    let sent: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap().get("reasoning_effort").cloned().unwrap_or(Value::Null))
+        .collect();
+    let want: Vec<Value> = [Value::Null, json!("low"), json!("medium"), json!("high"), json!("high")]
+        .into_iter()
+        .flat_map(|v| [v.clone(), v])
+        .collect();
+    assert_eq!(sent, want);
 }

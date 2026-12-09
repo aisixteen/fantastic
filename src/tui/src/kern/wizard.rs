@@ -301,7 +301,7 @@ mod tests {
             "endpoint": "http://box.example:8000/v1",
             "model": "m1",
             "kv_overflow": "evict",
-            "reasoning_effort": "medium",
+            "effort": "medium",
             "min_p": "0.05",
             "max_tokens": "4096",
         })
@@ -318,7 +318,7 @@ mod tests {
         let (provider, chat) = (read("vllm-1"), read("vllm-1__chat"));
         assert!(provider.contains(VLLM), "the provider's record: {provider}");
         assert!(chat.contains(fantastic_ai_core::chat_bundle::HANDLER_MODULE), "the chat's record: {chat}");
-        for k in ["reasoning_effort", "min_p", "max_tokens"] {
+        for k in ["effort", "min_p", "max_tokens"] {
             assert!(chat.contains(k), "{k} on the chat's record: {chat}");
             assert!(!provider.contains(k), "{k} leaked to the provider: {provider}");
         }
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(shelf.saved.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["vllm-1"], "one set-up");
         let saved = &shelf.saved[0].record;
         assert_eq!(
-            (saved["reasoning_effort"].clone(), saved["min_p"].clone(), saved["max_tokens"].clone(), saved["handler_module"].clone()),
+            (saved["effort"].clone(), saved["min_p"].clone(), saved["max_tokens"].clone(), saved["handler_module"].clone()),
             (json!("medium"), json!(0.05), json!(4096), json!(VLLM))
         );
         assert!(crate::kern::cps::run(|d| crate::kern::saved::save(&h, "x__chat", json!({"handler_module": VLLM}), d)).await.is_err(), "the suffix is reserved");

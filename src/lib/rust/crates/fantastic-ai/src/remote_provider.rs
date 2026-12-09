@@ -496,16 +496,19 @@ pub(crate) fn call_form(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Option<Stri
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
-/// own: a side call is bounded by that) whose knobs carry a `thinking_token_budget` the
-/// provider's server cannot enforce. Past the cap, [`complete`] closes the thinking span,
-/// drops the request and reports `stop_reason` [`THINKING_CUT`]; the chat re-asks once
-/// for the answer (`agent_loop::attempts`).
+/// own: a side call is bounded by that) at its knobs' cap ([`crate::record::thinking_cap`])
+/// when the provider's server cannot enforce one. Past the cap, [`complete`] closes the
+/// thinking span, drops the request and reports `stop_reason` [`THINKING_CUT`]; the chat
+/// re-asks once for the answer (`agent_loop::attempts`).
 fn harness_meter(args: &Complete, provider: &dyn Provider) -> Option<ThinkMeter> {
     if args.max_tokens.is_some() || provider.enforces_thinking_budget() {
         return None;
     }
-    let budget = args.knobs.as_ref()?.thinking_token_budget?;
-    Some(ThinkMeter::new(budget))
+    let knobs = match args.knobs.as_ref().map(serde_json::to_value) {
+        Some(Ok(Value::Object(m))) => m,
+        _ => Map::new(),
+    };
+    crate::record::thinking_cap(&knobs).map(ThinkMeter::new)
 }
 
 fn failed(rid: &str, e: &ProviderError) -> Value {
@@ -812,11 +815,14 @@ impl RemoteProvider {
     /// stream that holds no lock and wakes nothing; the settle runs `done` with the WHOLE
     /// answer the reply carries (`text`), so a token the live view dropped never changes
     /// what is read. A call refused at launch, or an image not taken, runs `done` with
-    /// why, and `launched` never runs.
+    /// why, and `launched` never runs. `effort`, when given, is THIS request's (a helper
+    /// pass's own, #965) in place of the chat's.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn begin(
         &self,
         messages: Vec<Value>,
         max_tokens: Option<i64>,
+        effort: Option<crate::record::Effort>,
         deadline: (std::time::Duration, f64),
         live: Arc<dyn crate::provider::Live>,
         done: crate::provider::Done,
@@ -825,7 +831,10 @@ impl RemoteProvider {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let rid = format!("{}~{n}", self.chat.as_str());
         let refs = image_refs(&messages);
-        let me = self.clone_handle();
+        let mut me = self.clone_handle();
+        if let Some(e) = effort {
+            me.knobs.insert("effort".into(), json!(e.name()));
+        }
         send_images(
             Arc::clone(&self.kernel),
             self.chat.clone(),

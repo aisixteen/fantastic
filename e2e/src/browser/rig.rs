@@ -109,13 +109,10 @@ pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
     if let Some(ctx) = env("CTX").and_then(|c| c.parse::<u64>().ok()) {
         rec.entry("context_window").or_insert(json!(ctx));
     }
-    // the thought: the RUN's, when it names one; else vllm_backend's own
+    // the thought: the RUN's effort (#965), when it names one; else none is sent
     if rec.get("handler_module").and_then(Value::as_str) == Some("vllm_backend.tools") {
-        if let Some(e) = env("REASONING_EFFORT") {
-            rec.insert("reasoning_effort".into(), json!(e));
-        }
-        if let Some(b) = env("THINKING_TOKEN_BUDGET").and_then(|b| b.parse::<u64>().ok()) {
-            rec.insert("thinking_token_budget".into(), json!(b));
+        if let Some(e) = env("EFFORT") {
+            rec.insert("effort".into(), json!(e));
         }
     }
     let provider = rec.get("handler_module").and_then(Value::as_str).unwrap_or("").trim_end_matches("_backend.tools").to_string();

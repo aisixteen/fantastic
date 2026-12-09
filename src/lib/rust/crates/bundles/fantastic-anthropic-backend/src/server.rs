@@ -71,16 +71,15 @@ pub fn capped(ours: i64, model_max: Option<i64>) -> i64 {
     model_max.map_or(ours, |m| ours.min(m))
 }
 
-/// The key a model's kept output maximum is stored under: provider, endpoint, model and
-/// thinking budget of the record.
+/// The key a model's kept output maximum is stored under: provider, endpoint and model
+/// of the record.
 #[must_use]
 pub fn kept_key(agent_id: &AgentId, rec: &Map<String, Value>) -> String {
     format!(
-        "{} {} {} {}",
+        "{} {} {}",
         agent_id.as_str(),
         rec.get("endpoint").and_then(Value::as_str).unwrap_or(""),
         rec.get("model").and_then(Value::as_str).unwrap_or(""),
-        rec.get("thinking_budget").and_then(Value::as_i64).unwrap_or(0)
     )
 }
 

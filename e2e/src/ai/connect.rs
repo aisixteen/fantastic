@@ -47,13 +47,12 @@ pub const CHAT_MODULE: &str = "ai_chat.tools";
 /// Record fields the CHAT takes too (it sizes its own context).
 pub const CHAT_SHARED: [&str; 3] = ["model", "context_window", "caching"];
 /// The request knobs: the CHAT's alone, wherever a backend record or a probe puts them.
-pub const KNOBS: [&str; 13] = [
+pub const KNOBS: [&str; 12] = [
     "temperature",
     "top_p",
     "top_k",
     "min_p",
-    "reasoning_effort",
-    "thinking_token_budget",
+    "effort",
     "presence_penalty",
     "frequency_penalty",
     "repetition_penalty",

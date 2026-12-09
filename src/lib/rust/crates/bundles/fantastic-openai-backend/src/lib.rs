@@ -7,8 +7,9 @@
 //! ### HTTP
 //!
 //! `POST {endpoint}/chat/completions` with `{model, messages, stream:true,
-//! stream_options:{include_usage:true}, max_tokens, temperature?, stop?}` (`stop`: the
-//! chat's knob) → SSE; each
+//! stream_options:{include_usage:true}, max_tokens, temperature?, stop?,
+//! reasoning_effort?}` (`stop`: the chat's knob; `reasoning_effort`: the pass's effort,
+//! #965, `low|medium|high`, our `max` its `high`) → SSE; each
 //! `data:` line carries `{choices:[{delta:{content?, reasoning_content?}}]}`
 //! and the last one the `usage`. BOTH text channels are read (a reasoning model
 //! streams its deliberation as `reasoning_content`, some servers as
@@ -27,7 +28,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::record::{Credentials, ProviderRecord};
+use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -62,6 +63,8 @@ struct OpenAiProvider {
     max_tokens: u64,
     /// The chat's `stop` knob (fantastic#632): strings that end the completion, sent as is.
     stop: Option<Value>,
+    /// The pass's effort (#965); `None` sends none.
+    effort: Option<Effort>,
     key: Arc<dyn KeySource>,
     report: ReportCell,
     stream_idle: Duration,
@@ -123,6 +126,10 @@ impl Provider for OpenAiProvider {
         }
         if let (Some(stop), Some(obj)) = (&self.stop, body.as_object_mut()) {
             obj.insert("stop".into(), stop.clone());
+        }
+        // THE EFFORT (#965): the server's `reasoning_effort`, whose levels end at `high`
+        if let (Some(e), Some(obj)) = (self.effort, body.as_object_mut()) {
+            obj.insert("reasoning_effort".into(), json!(e.at_most(Effort::High).name()));
         }
         let url = format!("{}/chat/completions", self.endpoint.trim_end_matches('/'));
         let key = self.key.key(&self.endpoint).await?.filter(|k| !k.is_empty());
@@ -422,6 +429,7 @@ fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc
             .and_then(|v| v.as_u64())
             .expect("max_tokens declares its default"),
         stop: stop_of(&meta),
+        effort: effort_of(&meta),
         key,
         report: ReportCell::default(),
         stream_idle: stream_idle_of(&meta),

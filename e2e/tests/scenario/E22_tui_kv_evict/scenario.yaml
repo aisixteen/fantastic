@@ -102,8 +102,7 @@ runs:
       model: '{vllm_model}'
       context_window: 262144
       max_tokens: 262144
-      reasoning_effort: xhigh
-      thinking_token_budget: 65536
+      effort: max
       no_repeat_ngram_size: 3
       repetition_penalty: 1.05
       memory_store_id: memory
@@ -150,8 +149,7 @@ runs:
       model: '{vllm_model}'
       context_window: 262144
       max_tokens: 262144
-      reasoning_effort: xhigh
-      thinking_token_budget: 65536
+      effort: max
       no_repeat_ngram_size: 3
       repetition_penalty: 1.05
       memory_store_id: memory
@@ -198,8 +196,7 @@ runs:
       model: '{vllm_model}'
       context_window: 262144
       max_tokens: 262144
-      reasoning_effort: xhigh
-      thinking_token_budget: 65536
+      effort: max
       no_repeat_ngram_size: 3
       repetition_penalty: 1.05
       memory_store_id: memory
