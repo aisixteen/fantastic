@@ -717,7 +717,7 @@ async fn under_none_a_request_over_the_image_limit_is_refused_for_the_images() {
         .unwrap_or_else(|| panic!("the refusal is said: {evs:#?}"))
         .to_string();
     assert!(err.contains("images"), "{err}");
-    assert!(err.contains("2"), "the limit is named: {err}");
+    assert!(err.contains("3 in the request, and this model takes 2 per request"), "{err}");
     assert!(!err.contains("context full"), "{err}");
     assert_eq!(script.passes_served(), served, "no request reached the backend");
 }

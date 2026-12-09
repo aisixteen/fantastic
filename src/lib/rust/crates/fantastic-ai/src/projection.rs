@@ -399,8 +399,9 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         })));
     };
     let strat_name = strat_name.to_string();
-    // `none`: never shrink. An over-budget message is refused here, before any
-    // model call or row write, and nothing is dropped.
+    // `none`: never shrink. A request over the token budget, or over the model's image
+    // limit, is refused here (each for its own reason), before any model call or row
+    // write, and nothing is dropped.
     if strat_name == "none" {
         // a request over the model's image limit is refused for that reason (#915), not as a full context
         if images_over {
