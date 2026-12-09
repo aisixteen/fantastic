@@ -564,7 +564,12 @@ pub(crate) async fn context_clear(
                 *st.folds_since.lock().expect("folds_since poisoned") = 0;
                 *st.recall_due.lock().expect("recall_due poisoned") = false;
                 // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
-                st.life.lock().expect("life poisoned").unread.clear();
+                // The jobs its calls started end with it (#961).
+                {
+                    let mut life = st.life.lock().expect("life poisoned");
+                    life.unread.clear();
+                    life.clears += 1;
+                }
                 st.changed();
                 *st.view_source.lock().expect("view_source poisoned") = None;
                 settle.with(Ok::<_, crate::memory::MemoryStoreError>(
