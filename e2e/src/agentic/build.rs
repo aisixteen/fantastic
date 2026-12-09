@@ -267,7 +267,14 @@ pub async fn pick_program_runner(k: &HostKernel) -> Result<(String, Vec<Value>)>
             println!("       exec agent {} refused `status`: {}", py_repr(&json!(eid)), st["error"].as_str().unwrap_or(""));
             continue;
         }
-        cands.push((eid, st["jobs"].as_array().cloned().unwrap_or_default()));
+        // the summary is short ({job_id, status, exit_code, started_at}): each job's
+        // command is asked by its id
+        let mut jobs = Vec::new();
+        for row in st["jobs"].as_array().cloned().unwrap_or_default() {
+            let one = wire::send(k, &eid, json!({"type": "status", "job_id": row["job_id"]})).await?;
+            jobs.push(one["jobs"][0].clone());
+        }
+        cands.push((eid, jobs));
     }
     let busy: Vec<(String, Vec<Value>)> = cands.into_iter().filter(|c| !c.1.is_empty()).collect();
     if busy.is_empty() {
