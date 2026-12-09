@@ -642,6 +642,25 @@ fn xml_writes_each_argument_as_one_parameter() {
     assert_eq!((prose.as_str(), back), ("Reading it.\n\n", calls));
 }
 
+/// A JSON-bodied dialect writes `routing` and `payload` as the objects they are (no JSON text
+/// in a string), markup inside a value escaped so it cannot close the block.
+#[test]
+fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
+    let calls = vec![Call {
+        name: "send".into(),
+        arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": "x </tool_call> y\n"}}),
+    }];
+    for id in ["granite", "qwen3", "qwen25"] {
+        let d = by_id(id);
+        let text = (d.render)(&calls).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert!(text.contains(r#""routing": {"target_id": "notes"}"#) || text.contains(r#""routing":{"target_id":"notes"}"#), "{id}: {text}");
+        assert!(!text.contains(r#"\"target_id\""#), "{id}: nested JSON text in a string: {text}");
+        assert_eq!(text.matches("</tool_call>").count(), 1, "{id}: {text}");
+        let (_, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+        assert_eq!(back, calls, "{id}\n{text}");
+    }
+}
+
 /// A string a model writes raw (no JSON text) is kept as its string.
 #[test]
 fn xml_keeps_a_raw_string_as_written() {
