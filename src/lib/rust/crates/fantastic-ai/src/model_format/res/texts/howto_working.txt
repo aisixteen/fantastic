@@ -8,7 +8,8 @@ later result contradicts is corrected. Each answer, start from your latest state
 about the next step. Other text outside calls: only your last message.
 Read only what the request names; no docs or reflect sweep before your first real call. Make
 the first call that changes or tests something as soon as you can — an error reply names the
-missing argument; `docs` only for a verb you are about to call.
+missing argument. `reflect` shows what exists and your own `reflect` what you may call (`can`);
+`docs` only for a verb you are about to call.
 One answer may hold many calls; they run at once. Put in it every call that does not
 need another's reply; a call that does goes in a later answer, after that reply arrives.
 Find before you read: locate first, then fetch only the part you need. Keep large outputs
