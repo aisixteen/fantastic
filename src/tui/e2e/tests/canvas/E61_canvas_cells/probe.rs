@@ -124,9 +124,14 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let cell = pg.js(&format!("{FRAMES}.find(f=>{READ_TERM}.includes('{MARK}'))?.dataset.id")).await?;
     // the terminal's frame IS its exec agent: what it runs is that agent's job
     let backend = cell.as_str().unwrap_or("").to_string();
-    let status = rig.cell_call(&backend, json!({"type": "status"})).await?;
-    info.insert("coding_jobs".into(), json!(job_lines(&status)));
-    r.insert("coding_cell".into(), json!(job_lines(&status).contains(&json!([fake.to_string_lossy()]))));
+    // the summary is short: each job's command is asked by its id
+    let summary = rig.cell_call(&backend, json!({"type": "status"})).await?;
+    let mut lines = Vec::new();
+    for row in summary["jobs"].as_array().cloned().unwrap_or_default() {
+        lines.extend(job_lines(&rig.cell_call(&backend, json!({"type": "status", "job_id": row["job_id"]})).await?));
+    }
+    info.insert("coding_jobs".into(), json!(lines));
+    r.insert("coding_cell".into(), json!(lines.contains(&json!([fake.to_string_lossy()]))));
     // the exact line: ONE pattern, the shell-joined argv (a Windows path is
     // quoted) with every character literal — unescaped, it is that line
     // (the escaper leaves `-` bare)

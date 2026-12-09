@@ -23,9 +23,9 @@ expect:
       reach: {from: static_loader, to: shell_term, send: {type: start, pty: {cols: 80, rows: 24}}}
       expect: {allow: true, contains: {status: running, pty: true}}
       because: EXS-1
-    - name: the job reports the RESOLVED command, so a client can show and re-issue it
+    - name: the running terminal job is listed, so a client can find it
       operator: {to: shell_term, send: {type: status}}
-      expect: {contains: {jobs.*.command: /bin/sh}}
+      expect: {contains: {jobs.*.status: running, jobs.*.pty: true}}
       because: EXS-1
     - name: (cleanup) the shell stops
       operator: {to: shell_term, send: {type: stop}}

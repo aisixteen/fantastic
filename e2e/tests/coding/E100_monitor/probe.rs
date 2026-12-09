@@ -166,7 +166,13 @@ async fn sample(k: &HostKernel, work: &Path, st: &Shared) -> Result<()> {
     // job stopped running, so the status read after it shows the job ended — and "ended
     // while its job ran" means a cancel.
     let mons = fantastic_e2e::ai::wire::send(k, RUNNER, json!({"type": "monitors"})).await?["monitors"].as_array().cloned().unwrap_or_default();
-    let status = fantastic_e2e::ai::wire::send(k, RUNNER, json!({"type": "status"})).await?;
+    // the summary is short: each job's args are asked by its id
+    let summary = fantastic_e2e::ai::wire::send(k, RUNNER, json!({"type": "status"})).await?;
+    let mut rows = Vec::new();
+    for row in summary["jobs"].as_array().cloned().unwrap_or_default() {
+        rows.push(fantastic_e2e::ai::wire::send(k, RUNNER, json!({"type": "status", "job_id": row["job_id"]})).await?["jobs"][0].clone());
+    }
+    let status = json!({"jobs": rows});
     let hit = Regex::new(r"worker\.py\s+(w\d+)")?;
     let (mut running, mut named) = (HashSet::new(), Vec::new());
     for j in status["jobs"].as_array().into_iter().flatten() {

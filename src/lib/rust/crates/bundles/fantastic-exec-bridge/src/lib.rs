@@ -922,7 +922,7 @@ fn watch_last_cmd(kernel: &Arc<Kernel>, agent_id: &AgentId, job_id: TaskId) {
     });
 }
 
-/// `status` — one job (full output) or all of THIS agent's jobs: a snapshot, now. A
+/// `status` — one job (full detail) or every job of THIS agent, short (id, status, exit code, start, pty): a snapshot, now. A
 /// job's end is the settle of the `run` that started it, or the exit message a `start`'s
 /// caller gets.
 fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value {
@@ -944,9 +944,15 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value
         None => json!({
             "jobs": g.iter()
                 .filter(|(_, j)| &j.owner == agent_id)
-                .map(|((_, id), j)| jobs::snap(*id, j, false))
+                .map(|((_, id), j)| json!({
+                    "job_id": id.get(),
+                    "status": j.status,
+                    "exit_code": j.exit_code,
+                    "started_at": j.started_at,
+                    "pty": j.pty.is_some(),
+                }))
                 .collect::<Vec<_>>(),
-            "origin": format!("{agent_id} status — the job table NOW; re-send, it changes"),
+            "origin": format!("{agent_id} status — the job table NOW, short (a job's detail: status job_id=); re-send, it changes"),
         }),
     }
 }

@@ -188,6 +188,9 @@ pub(crate) struct Life {
     /// How many times a `stop`, a pause or a boot ended the agent's work: a reply its
     /// earlier answers routed, landing after, is recorded `late` and wakes nothing.
     pub(crate) stops: u64,
+    /// How many times a `context_clear` started a new thread: a job a call of the old
+    /// thread started ends as a `late` row and wakes nothing ([`crate::route::job_ended`]).
+    pub(crate) clears: u64,
 }
 
 /// Builds the provider of a pass, its client id given.

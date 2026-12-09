@@ -876,9 +876,12 @@ pub async fn send(
     // message; the steps between are calls of their own, and nothing here waits. A
     // kernel's own hand-over (bookkeeping) answers no call: its steps run, nothing settles
     let d = kernel.defer().ok();
-    if args.late == Some(true) {
-        // A reply to a call a PREVIOUS incarnation made (see `route::deliver`): recorded
-        // in this agent's own store, never a pass.
+    // THE END OF A JOB a call of an ended chain started (#961): the message the job's
+    // exec agent sends as this agent's own call is kept as a late reply is.
+    let job_late = asked_by_itself(agent_id) && crate::route::job_ended(kernel, agent_id, &args.text);
+    if args.late == Some(true) || job_late {
+        // A reply to a call a PREVIOUS incarnation made (see `route::deliver`), or a job
+        // end of an ended chain: recorded in this agent's own store, never a pass.
         let k = Arc::clone(kernel);
         save_late(agent_id, kernel, &args.text, client_id, move |cid, r| async move {
             settle_with(&k, d, r.map(|()| json!({"late": true, "client_id": cid})));
