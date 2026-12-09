@@ -448,7 +448,18 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
     // which feed only the live view
     let mut whole = String::new();
-    while let Some(ev) = stream.next().await {
+    loop {
+        // HIDDEN THINKING (#973): a span open with no text is bounded by its time
+        let next = match meter.as_ref().and_then(ThinkMeter::hidden_left) {
+            Some(left) => tokio::time::timeout(left, stream.next()).await.ok(),
+            None => Some(stream.next().await),
+        };
+        let Some(next) = next else {
+            cut_thinking(agent_id, kernel, &rid, &mut whole).await;
+            cut = true;
+            break;
+        };
+        let Some(ev) = next else { break };
         match ev {
             Ok(ProviderEvent::Token(text)) => {
                 let over = meter.as_mut().is_some_and(|m| m.feed(&text) && m.is_open());
@@ -457,11 +468,7 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
                     .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": text}))
                     .await;
                 if over {
-                    // the thinking ends here: its span is closed and the request dropped
-                    whole.push_str(THINK_CLOSE);
-                    kernel
-                        .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": THINK_CLOSE}))
-                        .await;
+                    cut_thinking(agent_id, kernel, &rid, &mut whole).await;
                     cut = true;
                     break;
                 }
@@ -487,6 +494,15 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     reply
 }
 
+/// The thinking ends here, past the cap: its span is closed (on the stream too) and the
+/// request is dropped by the caller.
+async fn cut_thinking(agent_id: &AgentId, kernel: &Arc<Kernel>, rid: &str, whole: &mut String) {
+    whole.push_str(THINK_CLOSE);
+    kernel
+        .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": THINK_CLOSE}))
+        .await;
+}
+
 /// The call form `agent_id`'s record names ([`crate::dialect::CALL_FORM`]).
 pub(crate) fn call_form(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Option<String> {
     crate::helpers::agent_meta(agent_id, kernel)
@@ -497,7 +513,8 @@ pub(crate) fn call_form(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Option<Stri
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
 /// own: a side call is bounded by that) at its knobs' cap ([`crate::record::thinking_cap`])
-/// when the provider's server cannot enforce one. Past the cap, [`complete`] closes the
+/// when the provider's server cannot enforce one; a span open with no text is bounded by
+/// its time ([`ThinkMeter::hidden_left`], #973). Past the cap, [`complete`] closes the
 /// thinking span, drops the request and reports `stop_reason` [`THINKING_CUT`]; the chat
 /// re-asks once for the answer (`agent_loop::attempts`).
 fn harness_meter(args: &Complete, provider: &dyn Provider) -> Option<ThinkMeter> {

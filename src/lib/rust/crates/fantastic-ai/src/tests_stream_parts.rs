@@ -82,6 +82,26 @@ fn a_call_inside_a_thought_is_thinking_text() {
     assert_eq!(shape(&ev), vec![("start", "thinking"), ("end", "thinking")]);
 }
 
+/// A THOUGHT WITH NO TEXT IS A THOUGHT (#973): the thinking part opens at `<think>`, so a
+/// view shows it thinking before any text (or none) arrives, and ends at `</think>`.
+#[test]
+fn an_empty_thought_opens_and_ends_its_part() {
+    let mut sp = PartSplitter::new("ai");
+    assert_eq!(shape(&sp.feed("<think>")), vec![("start", "thinking")], "seen at the marker");
+    assert!(sp.in_think());
+    let mut ev = sp.feed(&format!("</think>ok {DONE}"));
+    ev.extend(sp.finish());
+    assert_eq!(shape(&ev), vec![("end", "thinking"), ("start", "text"), ("end", "text")], "{ev:?}");
+    for n in [1, 3, 100] {
+        let (ev, _) = run(&format!("<think></think>ok {DONE}"), n);
+        assert_eq!(
+            shape(&ev),
+            vec![("start", "thinking"), ("end", "thinking"), ("start", "text"), ("end", "text")],
+            "{n}"
+        );
+    }
+}
+
 #[test]
 fn the_cut_marker_is_a_marker_not_a_half_answer() {
     let m = cut_marker(

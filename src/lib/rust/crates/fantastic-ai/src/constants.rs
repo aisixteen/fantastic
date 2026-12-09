@@ -60,6 +60,14 @@ pub const DEFAULT_PASS_TOKENS: i64 = 260_000;
 /// the harness ([`crate::remote_provider::complete`]).
 pub const DEFAULT_THINKING_BUDGET: i64 = 8192;
 
+/// HIDDEN THINKING ON THE CLOCK (#973): a thinking span that streams no text (a model that
+/// thinks by itself with its display off) has no characters to count against the cap, so
+/// the harness bounds how long it stays open instead, at this many tokens a second: the
+/// cap's tokens over this rate are its seconds (the default cap, 8192 tokens, is about 164
+/// s). A slow rate, so only a runaway is cut: the hermes-type answer of
+/// [`DEFAULT_THINKING_BUDGET`]'s note thought ~75 tokens a second.
+pub const HIDDEN_THINKING_TOKENS_PER_SEC: f64 = 50.0;
+
 /// The default `max_tokens` for a record that names none: [`DEFAULT_PASS_TOKENS`],
 /// plus the pass's thinking cap when it has one (thinking is spent out of
 /// the same budget), never above `model_max` — the model's own maximum.

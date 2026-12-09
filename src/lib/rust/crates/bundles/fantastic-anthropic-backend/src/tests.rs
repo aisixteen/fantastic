@@ -326,6 +326,52 @@ async fn the_thought_is_wrapped_once_and_the_usage_reported() {
     );
 }
 
+/// A thinking content block: its start (empty text), the deltas, its signature, its stop.
+fn thought_block(index: i64, deltas: &[&str]) -> Vec<Value> {
+    let mut ev = vec![json!({"type": "content_block_start", "index": index, "content_block": {"type": "thinking", "thinking": ""}})];
+    for t in deltas {
+        ev.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": t}}));
+    }
+    ev.push(json!({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": "c2ln"}}));
+    ev.push(json!({"type": "content_block_stop", "index": index}));
+    ev
+}
+
+/// A text content block holding `t`.
+fn text_block(index: i64, t: &str) -> Vec<Value> {
+    vec![
+        json!({"type": "content_block_start", "index": index, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": t}}),
+        json!({"type": "content_block_stop", "index": index}),
+    ]
+}
+
+/// A MODEL THINKING BY ITSELF (#973): an empty thinking block (display off) is a thought
+/// all the same: `<think>` at its start, `</think>` at its stop, no text between; the answer
+/// after it is read as ever.
+#[tokio::test]
+async fn an_empty_thinking_block_opens_and_closes_the_thought() {
+    let mut events = vec![start()];
+    events.extend(thought_block(0, &[""]));
+    events.extend(text_block(1, "done"));
+    events.extend(stop("end_turn"));
+    let (_srv, ep) = api(200, sse(&events)).await;
+    let p = provider(&ep, Arc::new(NoKey));
+    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}{THINK_CLOSE}done")));
+}
+
+/// With the display summarized the block's text is wrapped once, as before (#973).
+#[tokio::test]
+async fn a_summarized_thinking_block_is_wrapped_once() {
+    let mut events = vec![start()];
+    events.extend(thought_block(0, &["let me ", "see"]));
+    events.extend(text_block(1, "done"));
+    events.extend(stop("end_turn"));
+    let (_srv, ep) = api(200, sse(&events)).await;
+    let p = provider(&ep, Arc::new(NoKey));
+    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}let me see{THINK_CLOSE}done")));
+}
+
 /// A stream that sends its first events and then goes quiet: once the read clock's
 /// idle window passes, the stream fails with `stream_stalled`, naming the seconds
 /// and the endpoint — it does not wait for the send ceiling (#177).
@@ -1864,6 +1910,11 @@ fn the_record_refuses_a_bad_caching_mode_or_primer_or_price() {
 /// the given extra fields — the whole pass runs through ai-core, the read clock
 /// included (#177).
 async fn mk_with_store(tmp: &TempDir, endpoint: &str, extra: Value, chat_extra: Value) -> Arc<Kernel> {
+    mk_with_store_id(tmp, endpoint, extra, chat_extra, STALL_AGENT).await
+}
+
+/// [`mk_with_store`] for the agent `id`.
+async fn mk_with_store_id(tmp: &TempDir, endpoint: &str, extra: Value, chat_extra: Value, id: &str) -> Arc<Kernel> {
     let mut kernel = Kernel::new();
 
     kernel.bundles.register(
@@ -1887,13 +1938,13 @@ async fn mk_with_store(tmp: &TempDir, endpoint: &str, extra: Value, chat_extra: 
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     let memory =
-        fantastic_ram_store::test_support::memory_meta(&kernel, STALL_AGENT, json!({"cli": {"call": ["*"]}}))
+        fantastic_ram_store::test_support::memory_meta(&kernel, id, json!({"cli": {"call": ["*"]}}))
             .await;
     let mut payload = json!({
         "type": "create_agent",
         "parent_id": "kernel",
         "handler_module": HANDLER_MODULE,
-        "id": STALL_AGENT,
+        "id": id,
         "endpoint": endpoint,
         "model": MODEL,
         "context_window": 200_000,
@@ -1905,10 +1956,10 @@ async fn mk_with_store(tmp: &TempDir, endpoint: &str, extra: Value, chat_extra: 
         payload[k] = v;
     }
     let r = call(&kernel, "kernel_state", payload).await;
-    assert_eq!(r["id"], json!(STALL_AGENT), "{r}");
+    assert_eq!(r["id"], json!(id), "{r}");
     // the pass's output budget is the chat's (#632): named, so no model entry is read; the
     // chat's own fields (`chat_extra`) are its record's too
-    let chat = pair_chat(&kernel, &AgentId::from(STALL_AGENT)).await;
+    let chat = pair_chat(&kernel, &AgentId::from(id)).await;
     let mut up = json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": 1000});
     for (k, v) in chat_extra.as_object().cloned().unwrap_or_default() {
         up[k] = v;
@@ -3199,4 +3250,59 @@ async fn a_non_positive_chat_max_is_refused_at_the_write() {
         let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": bad})).await;
         assert!(r.get("error").is_some(), "max_tokens={bad} was accepted: {r}");
     }
+}
+
+// ─── thinking the model starts by itself (#973) ─────────────────────────────
+
+/// THE WHOLE PATH (#973): the API answers with an empty thinking block (display off) and
+/// then a text with a call. The chat's stream shows a thinking part that opens and ends
+/// before the text, the call runs (the pass ends on it), and the stored row is the answer
+/// with no thinking text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
+    const ID: &str = "hidden_think";
+    const ANSWER: &str = "ok {\"name\":\"done\",\"arguments\":{}}";
+    let mut events = vec![start()];
+    events.extend(thought_block(0, &[""]));
+    events.extend(text_block(1, ANSWER));
+    events.extend(stop("end_turn"));
+    let (_srv, ep) = api(200, sse(&events)).await;
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_with_store_id(&tmp, &ep, json!({}), json!({}), ID).await;
+    let kept = server::kept_key(&AgentId::from(ID), &rec(json!({"endpoint": ep})));
+    crate::shared(&kernel).budgets.lock().expect("budgets poisoned").insert(kept, 64000);
+    let chat = pair_chat(&kernel, &AgentId::from(ID)).await;
+    let mut rx = kernel.ensure_inbox(&chat);
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi", "client_id": "c"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
+    let (mut parts, mut tokens, mut done) = (Vec::new(), String::new(), false);
+    while let Some(ev) = rx.try_recv() {
+        let ev = ev.payload;
+        match ev["type"].as_str().unwrap_or("") {
+            "part_start" => parts.push(format!("start {}", ev["kind"].as_str().unwrap_or(""))),
+            "part_end" => parts.push("end".to_string()),
+            "token" => tokens.push_str(ev["text"].as_str().unwrap_or("")),
+            "status" if ev["phase"] == json!("done") => done = true,
+            _ => {}
+        }
+    }
+    assert!(done, "the pass ended on its call");
+    assert_eq!(tokens, format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}"));
+    assert_eq!(parts, ["start thinking", "end", "start text", "end"], "the thought is seen, then the answer");
+    let rows = call(&kernel, ID, json!({"type": "rows"})).await;
+    let answer = rows["rows"]
+        .as_array()
+        .and_then(|rs| rs.iter().rev().find(|r| r["role"] == json!("assistant")))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(answer["content"], json!(ANSWER), "{rows}");
+    assert!(answer.get("thinking").is_none(), "no thinking text is stored: {answer}");
+    assert!(!answer.to_string().contains(THINK_OPEN), "{answer}");
 }

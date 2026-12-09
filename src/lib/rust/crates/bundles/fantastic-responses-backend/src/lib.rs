@@ -21,7 +21,9 @@
 //! the assistant). STATELESS: `store:false`, the whole conversation every pass. NO
 //! native tools — a `function_call` output item is a loud error. The stream's
 //! `response.reasoning_text` / `reasoning_summary_text` deltas are wrapped once per
-//! pass in `<think>…</think>`; `response.output_text` deltas are the output.
+//! pass in `<think>…</think>`; `response.output_text` deltas are the output. A `reasoning`
+//! output item is thinking whether it streams text or not (#973): the span opens when the
+//! item is added and closes when it is done.
 //!
 //! THE EFFORT (#965): the pass's effort is sent as `reasoning: {effort}` (`low|medium|high`;
 //! our `max` is its `high`); no effort, none is sent. `sampling` may not set `reasoning`.
@@ -483,6 +485,12 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
             let item = obj.get("item").cloned().unwrap_or(json!({}));
             let kind = item.get("type").cloned().unwrap_or(Value::Null);
             st.kinds.push(kind.clone());
+            // A REASONING ITEM IS THINKING (#973), text or none: the span opens here
+            if kind.as_str() == Some("reasoning") {
+                if let Some(m) = st.wrap.open_marker() {
+                    out.push(ProviderEvent::Token(m.to_string()));
+                }
+            }
             if kind.as_str() == Some("function_call") {
                 let name = item.get("name").cloned().unwrap_or(Value::Null);
                 return Err(ProviderError::raised(format!(
@@ -491,6 +499,14 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                      calls are `{{json}}` text",
                     py_repr_value(&name)
                 )));
+            }
+        }
+        // ... and closes when the item is done
+        "response.output_item.done" => {
+            if obj["item"]["type"].as_str() == Some("reasoning") {
+                if let Some(m) = st.wrap.close_marker() {
+                    out.push(ProviderEvent::Token(m.to_string()));
+                }
             }
         }
         "response.completed" | "response.incomplete" => {

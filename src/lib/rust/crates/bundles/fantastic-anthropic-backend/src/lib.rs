@@ -13,8 +13,12 @@
 //! - THE EFFORT (#965): the pass's effort (the calling chat's, or a helper's `low`) is sent
 //!   as `output_config.effort`, one to one; no effort, none is sent. The thinking MODE is
 //!   the provider's `thinking_display` (adaptive thinking, shown or hidden).
-//! - THE THOUGHT CHANNEL: with adaptive thinking shown (`thinking_display: summarized`),
-//!   `thinking_delta`s stream before the answer, wrapped once in `<think>…</think>`.
+//! - THE THOUGHT CHANNEL: every `thinking` (or `redacted_thinking`) content block is
+//!   thinking, whatever the display (#973): its `<think>` opens at the block's
+//!   `content_block_start` and its `</think>` closes at its `content_block_stop`, so a
+//!   model thinking by itself with no text shown is seen thinking. With adaptive thinking
+//!   shown (`thinking_display: summarized`), its `thinking_delta`s stream inside, wrapped
+//!   once.
 //! - The SSE stream ends with `message_stop`; a stream that ends without it did not
 //!   finish. An `error` event is raised with the API's own type and message.
 //! - THE KEY: the record's optional `credentials` ref, sent as `x-api-key` (with
@@ -1177,6 +1181,7 @@ fn consume_sse(
         SseState {
             buf: Vec::new(),
             wrap: ThinkWrap::new(),
+            thought_block: None,
             report,
             usage,
             billed_out: 0,
@@ -1306,6 +1311,8 @@ struct RequestCounts {
 struct SseState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
+    /// The index of the open thinking content block, whose stop closes the span.
+    thought_block: Option<i64>,
     report: ReportCell,
     usage: Arc<Mutex<Usage>>,
     /// The output tokens this stream has already billed to the agent's usage.
@@ -1384,6 +1391,25 @@ impl SseState {
                 });
                 drop(usage);
                 self.persist();
+            }
+            // A THINKING BLOCK IS THINKING (#973), its text shown or not: the span opens
+            // at its start and closes at its stop
+            "content_block_start" => {
+                let kind = evt["content_block"]["type"].as_str().unwrap_or("");
+                if matches!(kind, "thinking" | "redacted_thinking") {
+                    self.thought_block = evt["index"].as_i64();
+                    if let Some(m) = self.wrap.open_marker() {
+                        out.push_back(Ok(ProviderEvent::Token(m.to_string())));
+                    }
+                }
+            }
+            "content_block_stop" => {
+                if self.thought_block.is_some() && self.thought_block == evt["index"].as_i64() {
+                    self.thought_block = None;
+                    if let Some(m) = self.wrap.close_marker() {
+                        out.push_back(Ok(ProviderEvent::Token(m.to_string())));
+                    }
+                }
             }
             "content_block_delta" => {
                 let delta = &evt["delta"];

@@ -279,6 +279,13 @@ impl PartSplitter {
         self.close_text_part(out);
         self.in_think = tag == THINK_OPEN;
         self.buf.drain(..i + tag.len());
+        if self.in_think {
+            // THE THOUGHT OPENS AT ITS MARKER (#973): a model thinking with no text to show
+            // (its display off) is seen thinking until its `</think>`
+            let pi = self.new_part(PartKind::Thinking);
+            self.part = Some(pi);
+            out.push(PartEvent::Start(self.parts[pi].clone()));
+        }
         true
     }
 }
