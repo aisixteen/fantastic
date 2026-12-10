@@ -1506,7 +1506,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_payload_error_uses_python_repr() {
+    fn no_payload_error_is_quoted() {
         // `{target!r}`: the repr picks the quote and escapes the controls.
         assert!(no_payload_error("it's").starts_with("send to \"it's\" carried"));
         assert!(no_payload_error("C:\\notes").starts_with("send to 'C:\\\\notes' carried"));
@@ -1514,7 +1514,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_title_matches_python() {
+    fn clean_title_is_stable() {
         // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
         // (White_Space + `\x1c`–`\x1f`), then 140 CODE POINTS.
         assert_eq!(

@@ -74,7 +74,7 @@ fn extra_facts_ride_at_the_top_level() {
 // ─── repr spelling, not Debug ───────────────────────────────
 
 #[test]
-fn py_repr_spells_each_value_exactly() {
+fn quote_str_spells_each_value_exactly() {
     // The kernel's refusal texts are byte-exact: the `!r` spelling
     // prefers SINGLE quotes and `{:?}` always uses double ones, so the
     // two spellings would say different sentences on the same refusal.

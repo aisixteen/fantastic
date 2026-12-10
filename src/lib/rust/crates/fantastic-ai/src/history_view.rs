@@ -447,7 +447,7 @@ mod tests {
     /// The tag matcher is a regex, hand-scanned — including the `[^\]]*`
     /// that absorbs the batch suffix.
     #[test]
-    fn the_tag_matcher_is_pythons() {
+    fn the_tag_matcher_is_exact() {
         assert_eq!(
             parse_reply_tag("[reply to a:1 · notes reflect]\nbody"),
             Some(("notes", "reflect"))

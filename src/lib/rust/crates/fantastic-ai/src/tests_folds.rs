@@ -380,7 +380,7 @@ fn a_tag_that_is_not_a_reply_block_yields_no_pid() {
 // ─── text bytes the model reads ──────────────────────────────
 
 #[test]
-fn chain_text_is_python_json_dumps() {
+fn chain_text_is_json_dumps() {
     // `json.dumps(items, ensure_ascii=False, default=str)` — `, `/`: ` separators
     // and RAW non-ASCII. `serde_json::to_string` was compact (`,`/`:`), so every
     // fold's summarizer input was two chars per key short.
@@ -419,7 +419,7 @@ fn quoted_title_bounds_on_code_points() {
 }
 
 #[test]
-fn chain_text_elision_tail_is_python_slice() {
+fn chain_text_elision_tail_is_a_slice() {
     // `c[: per//2] + … + c[-per//2 :]`: `-per // 2` FLOORS, so the TAIL is
     // one longer than the head when `per` is odd. The elided count is the same
     // either way, so a halved tail silently dropped one character.
