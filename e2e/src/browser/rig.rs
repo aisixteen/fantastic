@@ -692,9 +692,29 @@ impl Rig {
         self.seed_host_agent(&folder, &Value::Object(fields))?;
         self.start().await?;
         if let Some(m) = meta {
+            let watch = crate::fswatch::Watch::tree(&self.state().join(FOLDER));
             self.move_cell(canvas, &id, &m).await?;
+            self.held(canvas, &id, &m, &watch).await?;
         }
         Ok(json!({"id": id}))
+    }
+
+    /// Wait until the canvas's state holds cell `id` at `meta`'s place. `move` answers when the kernel
+    /// has taken the new place; the canvas applies and saves it as it follows that event, a moment
+    /// later: a host stopped before then boots with the cell at free space. The state folder's own
+    /// events wake each read (the save writes there); 10 s is the guard.
+    async fn held(&self, canvas: &str, id: &str, meta: &Value, watch: &crate::fswatch::Watch) -> crate::Result<()> {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let rects = self.rects(canvas).await?;
+            if GEOMETRY.iter().all(|k| rects.get(id).and_then(|p| p.get(*k)).and_then(Value::as_f64) == meta.get(*k).and_then(Value::as_f64)) {
+                return Ok(());
+            }
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, watch.event()).await.is_err() {
+                return Err(format!("{canvas}: cell {id} never held its place {meta}").into());
+            }
+        }
     }
 
     /// The state-relative folder of agent `id`'s record (the main canvas: [`FOLDER`]).
