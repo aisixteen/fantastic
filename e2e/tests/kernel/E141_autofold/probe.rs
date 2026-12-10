@@ -269,7 +269,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
         && hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
     c.need(heads_bad, "P4: the store keeps the failed attempt and its report");
 
-    // ── P5 · the failed attempt is in no later request ────────────────────
+    // ── P5 · the next request holds the failed attempt and its report, not its thought ──
     m.clear();
     m.reply(&[DONE]);
     let passes = run(hk, m, c, "P5", "after", 1).await?;
