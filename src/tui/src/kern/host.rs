@@ -64,34 +64,6 @@ pub struct Host {
     pub root: MyId,
 }
 
-/// The handlers whose agents keep an AI conversation: the five backends and the chat.
-const AI_HANDLERS: [&str; 7] = [
-    "anthropic_backend.tools",
-    "ollama_backend.tools",
-    "openai_backend.tools",
-    "responses_backend.tools",
-    "vllm_backend.tools",
-    "foundation_models_backend.tools",
-    "ai_chat.tools",
-];
-
-/// The ids of the agents whose handler — or the base of the role they are — is one of
-/// `modules`: read off the kernel's own index, which is what `reflect`'s
-/// `handler_modules` filter lists for the operator. No call.
-pub(crate) fn agents_of(kernel: &Kernel, modules: &[&str]) -> Vec<String> {
-    kernel
-        .agent_ids()
-        .into_iter()
-        .filter(|id| {
-            kernel.resolve_target(id.as_str()).and_then(|a| a.record().handler_module.clone()).is_some_and(|h| {
-                let base = kernel.bundles.base_of(&h);
-                modules.iter().any(|m| *m == h || *m == base)
-            })
-        })
-        .map(|id| id.0)
-        .collect()
-}
-
 /// One agent's rows being read ([`Host::rows`]): the pages merged so far, and where
 /// the next read goes on from.
 struct RowsRead {
@@ -523,10 +495,22 @@ impl Host {
             .ok_or_else(|| "the root names no `memory_store_id`".to_string())
     }
 
-    /// The AI agents in the tree: the agents of the five backends and `ai_chat.tools`, and
-    /// of the roles over them.
-    pub fn ai_agents(&self) -> Vec<String> {
-        agents_of(&self.kernel, &AI_HANDLERS)
+    /// Whether the agent keeps rows of its own: its bundle (or the base of the role it is)
+    /// declares the `rows` verb. The agent says so itself; no bundle is named here.
+    pub fn keeps_rows(&self, agent: &str) -> bool {
+        let Some(h) = self.kernel.resolve_target(agent).and_then(|a| a.record().handler_module.clone()) else {
+            return false;
+        };
+        let base = self.kernel.bundles.base_of(&h);
+        [h.as_str(), base.as_str()]
+            .iter()
+            .any(|n| self.kernel.bundles.get(n).is_some_and(|b| b.verbs().iter().any(|v| v.name == "rows")))
+    }
+
+    /// The agents in the tree that keep rows of their own ([`Host::keeps_rows`]): the ones whose
+    /// row events the shell watches.
+    pub fn rows_agents(&self) -> Vec<String> {
+        self.kernel.agent_ids().into_iter().map(|id| id.as_str().to_string()).filter(|id| self.keeps_rows(id)).collect()
     }
 
     // ── acting ───────────────────────────────────────────────────────────
@@ -620,16 +604,8 @@ impl Host {
         let Ok(store) = self.kernel_store() else {
             return done((Vec::new(), None, after)).await;
         };
-        // an AI agent: its record's handler, or the base of its role, is a backend or
-        // `ai_chat.tools` (the root's is not: it keeps the project's rows through the
-        // kernel store)
-        let handler = self.kernel.resolve_target(agent).and_then(|a| a.record().handler_module.clone());
-        let keeps_rows = handler.is_some_and(|h| {
-            let base = self.kernel.bundles.base_of(&h);
-            [h.as_str(), base.as_str()].iter().any(|n| AI_HANDLERS.contains(n))
-        });
         let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, by: Default::default(), loaded: None, next: after };
-        if keeps_rows {
+        if self.keeps_rows(agent) {
             RowsRead::page(st, after.own, done).await;
         } else {
             RowsRead::store(st, done).await;
@@ -1203,10 +1179,11 @@ mod tests {
         }
     }
 
-    /// The row watch lists the agents of the five backends and `ai_chat.tools`, and of
-    /// roles over them, by handler: not a record that merely names a store, not the root.
+    /// The row watch lists the agents whose bundle declares `rows` (and roles over such a
+    /// bundle), whatever the bundle is called: not a record that merely names a store, not
+    /// the root, not a bundle without the verb.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn ai_agents_lists_the_agents_of_the_six_handlers_only() {
+    async fn rows_agents_lists_the_agents_that_declare_rows_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-ai-agents", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1215,9 +1192,10 @@ mod tests {
             work_dir: dir.to_path_buf(),
         });
         kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
-        for m in ["ai_chat.tools", "vllm_backend.tools", "py_agent.tools"] {
-            kernel.bundles.register(m, Stub(m));
+        for m in ["ai_chat.tools", "notes.tools"] {
+            kernel.bundles.register(m, RowsStub(m));
         }
+        kernel.bundles.register("py_agent.tools", Stub("py_agent.tools"));
         kernel.bundles.register_meta_yaml("chat_role", "base: ai_chat.tools\nsentence: s\n").unwrap();
         kernel.bundles.register_meta_yaml("py_role", "base: py_agent.tools\nsentence: s\n").unwrap();
         let kernel = Arc::new(kernel);
@@ -1234,7 +1212,7 @@ mod tests {
         for (id, handler, with_store) in
             [
             ("chat", "ai_chat.tools", false),
-            ("vllm", "vllm_backend.tools", true),
+            ("notes", "notes.tools", true),
             ("py", "py_agent.tools", true),
             ("chat2", "chat_role", false),
             ("py2", "py_role", false),
@@ -1248,7 +1226,7 @@ mod tests {
             assert_eq!(made["id"], id, "{made}");
         }
         let host = Host { kernel, cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        assert_eq!(host.ai_agents(), vec!["chat".to_string(), "vllm".to_string(), "chat2".to_string()]);
+        assert_eq!(host.rows_agents(), vec!["chat".to_string(), "notes".to_string(), "chat2".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1290,8 +1268,9 @@ mod tests {
         }
     }
 
-    /// `rows` reads the agent's own rows when its handler, or the base of its role, is
-    /// one of the six: a role over `ai_chat.tools` does, a role over any other bundle does not.
+    /// `rows` reads the agent's own rows when its bundle, or the base of its role, declares
+    /// the `rows` verb, by whatever name: a role over such a bundle does, and so does a
+    /// bundle no list names; a role over a bundle without the verb does not.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rows_holds_the_agent_rows_of_a_role_over_an_ai_handler_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-role-rows", std::process::id()));
@@ -1302,9 +1281,10 @@ mod tests {
             work_dir: dir.to_path_buf(),
         });
         kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
-        for m in ["ai_chat.tools", "plain_rows.tools"] {
+        for m in ["ai_chat.tools", "notes.tools"] {
             kernel.bundles.register(m, RowsStub(m));
         }
+        kernel.bundles.register("plain_rows.tools", Stub("plain_rows.tools"));
         kernel.bundles.register_meta_yaml("chat_role", "base: ai_chat.tools\nsentence: s\n").unwrap();
         kernel.bundles.register_meta_yaml("plain_role", "base: plain_rows.tools\nsentence: s\n").unwrap();
         let kernel = Arc::new(kernel);
@@ -1320,7 +1300,7 @@ mod tests {
         );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
-        for (id, handler) in [("w", "chat_role"), ("p", "plain_role")] {
+        for (id, handler) in [("w", "chat_role"), ("p", "plain_role"), ("n", "notes.tools")] {
             let made = send(
                 &kernel,
                 "kernel",
@@ -1334,6 +1314,8 @@ mod tests {
         assert!(w.iter().any(|r| r.id == 900001), "{w:?}");
         let (p, _, _) = crate::kern::cps::run(|d| host.rows("p", None, d)).await;
         assert!(p.iter().all(|r| r.id != 900001), "{p:?}");
+        let (n, _, _) = crate::kern::cps::run(|d| host.rows("n", None, d)).await;
+        assert!(n.iter().any(|r| r.id == 900001), "{n:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

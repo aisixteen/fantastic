@@ -545,7 +545,7 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
             }
         }
     });
-    for ai in host.ai_agents() {
+    for ai in host.rows_agents() {
         watch_rows(
             &host,
             &ai,
