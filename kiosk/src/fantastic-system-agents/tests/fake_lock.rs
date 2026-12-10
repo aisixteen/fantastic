@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{
     bootstrap::{bootstrap, BootstrapOptions},
     AgentId, BundleRegistry, Item, Kernel,
@@ -70,15 +70,21 @@ impl LockOs for Fake {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn kernel(fake: &Arc<Fake>) -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(
         HANDLER_MODULE,
         LockBundle::with_port(Arc::clone(fake) as Arc<dyn LockOs>),
@@ -113,7 +119,9 @@ fn watcher(k: &Arc<Kernel>) -> fantastic_kernel::inbox::InboxReceiver {
     let k2 = Arc::clone(k);
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { k2.watch(&AgentId::from("lock"), w).await })
+            .block_on(fantastic_kernel::send::as_operator(async move {
+                k2.watch(&AgentId::from("lock"), w).await
+            }))
     });
     rx
 }
@@ -292,21 +300,61 @@ async fn deleting_the_agent_stops_its_loop() {
 /// A caller: forwards `{target, payload}` as the agent it is made as.
 struct Relay;
 
+mod relay {
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    /// Send `payload` to the agent `target`, as this agent.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Forward {
+        /// The agent to call.
+        pub target: String,
+        /// The call.
+        pub payload: Value,
+    }
+
+    /// The relay's own record fields: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! { "call" => Forward }
+}
+
 #[async_trait]
-impl Bundle for Relay {
+impl Handler for Relay {
+    type Call = relay::Call;
+
     fn name(&self) -> &str {
         "relay.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test caller that forwards a call as itself."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        relay::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &relay::RECORD
     }
     async fn handle(
         &self,
         _agent_id: &AgentId,
-        payload: &Value,
+        call: relay::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let target = payload["target"].as_str().unwrap_or("lock");
-        let item = Item::new(AgentId::from(target), payload["payload"].clone());
+        let relay::Call::Forward(f) = call else {
+            return Ok(Some(json!({"error": "relay answers `call` only"})));
+        };
+        let item = Item::new(AgentId::from(f.target.as_str()), f.payload);
         Ok(Some(
-            Arc::clone(kernel).send(vec![item]).await.remove(0).result,
+            fantastic_kernel::test_support::settled(kernel, vec![item])
+                .await
+                .remove(0)
+                .result,
         ))
     }
 }
@@ -315,6 +363,10 @@ impl Bundle for Relay {
 async fn lock_is_reachable_by_user_only() {
     let fake = Fake::new(Ok(read(5)));
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(
         HANDLER_MODULE,
         LockBundle::with_port(Arc::clone(&fake) as Arc<dyn LockOs>),
@@ -353,12 +405,14 @@ async fn lock_is_reachable_by_user_only() {
     assert_eq!(r["locked"], true, "{r}");
     let r = op(&k, "user", call("state")).await;
     assert_eq!(r["available"], true, "{r}");
-    // an AI with no line on it: refused by the kernel, nothing reached the agent
+    // an AI with no line on it: refused by the kernel as an agent it cannot see (the one
+    // answer for an agent that does not exist or is not the caller's to see), nothing
+    // reached the agent
     let before = fake.calls.lock().unwrap().len();
     for verb in ["unlock", "state", "clear_pin", "set_pin"] {
         let r = op(&k, "ai", call(verb)).await;
         assert!(r["error"].is_string(), "{verb}: {r}");
-        assert_eq!(r["reason"], "unauthorized", "{verb}: {r}");
+        assert_eq!(r["reason"], "unknown_agent", "{verb}: {r}");
     }
     assert_eq!(fake.calls.lock().unwrap().len(), before);
     assert_eq!(

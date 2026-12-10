@@ -31,7 +31,6 @@ mod tests {
     fn the_first_run_seeds_all_six_agents_under_user_with_their_plain_ids() {
         let dir = std::env::temp_dir().join(format!("kiosk-seed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
         assert!(
             fantastic_tui::seed_dir_with(&dir, &[BLUEPRINT]).unwrap(),
             "a fresh folder is seeded"

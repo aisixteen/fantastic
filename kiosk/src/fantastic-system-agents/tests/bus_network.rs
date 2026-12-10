@@ -26,11 +26,13 @@ const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
@@ -184,6 +186,14 @@ async fn network_reads_classifies_connects_and_forgets_on_a_fake_bus() {
     .expect("AddMethod GetSettings");
 
     let mut reg = BundleRegistry::new();
+
+    reg.register(
+
+        fantastic_core::HANDLER_MODULE,
+
+        fantastic_core::KernelStateBundle::default(),
+
+    );
     reg.register(
         HANDLER_MODULE,
         NetworkBundle::with_port(Arc::new(LinuxNetwork::new(bus.connect().await))),

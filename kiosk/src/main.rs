@@ -7,14 +7,19 @@
 /// modes rearrange the process (stdio, env) before any runtime thread exists.
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // First run of a canvas folder: the kiosk's agents are written beside the base's,
-    // ids as written, before the kernel boots. Every later run rehydrates from disk.
-    if args.iter().any(|a| a == "canvas") {
-        fantastic_tui::seed_dir_with(&std::env::current_dir()?, &[fantastic_kiosk::BLUEPRINT])
-            .map_err(|e| format!("kiosk seed: {e}"))?;
+    // First run of a state folder: the kiosk's agents are written beside the base's,
+    // ids as written, before the kernel boots (the base's launcher, with the kiosk's
+    // blueprint). Every later run rehydrates from disk.
+    if fantastic_tui::starts_kernel(&args) {
+        fantastic_tui::seed_dir_with(
+            &fantastic_tui::state_dir_of(&args)?,
+            &[fantastic_kiosk::BLUEPRINT],
+        )
+        .map_err(|e| format!("kiosk seed: {e}"))?;
     }
     Ok(fantastic_tui::main_with(
         args,
         &[fantastic_kiosk::register],
+        &[],
     )?)
 }

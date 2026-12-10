@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::displays::{Args, Call, Config, DisplaysVm, Effect, Event, ModeArg};
 use serde_json::{json, Value};
@@ -215,63 +215,133 @@ impl DisplaysBundle {
     }
 }
 
+impl DisplaysBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the displays agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for DisplaysBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+
+    /// No args. {available, why?, outputs: [{name, enabled, make, model, mode: {width, height, refresh_mhz}|null (off), modes: [{width, height, refresh_mhz, preferred, current}], scale, transform (normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270), position: [x, y]}], backlight: {name, value (0.0..1.0)}|null (none)}. Read every 5 s and after each change.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (reads wlr-randr and the backlight every 5 s). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// args: name (an output), mode? ("WxH", "WxH@R" or {width, height, refresh_mhz?}; one of the output's `modes`), scale? (number above 0), transform?, position? ([x, y]), enabled? (bool). At least one of the five. Refuses turning off the last enabled output. Refused: bad_arg, not_found (no such output), unsupported (the last output), unavailable, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetOutput {
+        /// An output.
+        pub name: String,
+        /// `"WxH"`, `"WxH@R"` or {width, height, refresh_mhz?}; one of the output's `modes`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub mode: Option<Value>,
+        /// A number above 0.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub scale: Option<f64>,
+        /// normal, 90, 180, 270, flipped, flipped-90, flipped-180 or flipped-270.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub transform: Option<String>,
+        /// [x, y].
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub position: Option<Vec<i64>>,
+        /// Turn the output on or off.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub enabled: Option<bool>,
+    }
+
+    /// args: value (number, clamped to 0.0..1.0). Sets the backlight through logind. Refused: bad_arg, unsupported (no backlight), unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetBrightness {
+        /// The backlight, clamped to 0.0..1.0.
+        pub value: f64,
+    }
+
+    /// The fields a displays agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "set_output" => SetOutput,
+        "set_brightness" => SetBrightness,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for DisplaysBundle {
+impl Handler for DisplaysBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when wlr-randr is not installed or there is no Wayland display (\"no Wayland display at /run/user/<uid>/wayland-0\").",
-            "state": "No args. {available, why?, outputs: [{name, enabled, make, model, mode: {width, height, refresh_mhz}|null (off), modes: [{width, height, refresh_mhz, preferred, current}], scale, transform (normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270), position: [x, y]}], backlight: {name, value (0.0..1.0)}|null (none)}. Read every 5 s and after each change.",
-            "set_output": "args: name (an output), mode? (\"WxH\", \"WxH@R\" or {width, height, refresh_mhz?}; one of the output's `modes`), scale? (number above 0), transform?, position? ([x, y]), enabled? (bool). At least one of the five. Refuses turning off the last enabled output. Refused: bad_arg, not_found (no such output), unsupported (the last output), unavailable, failed. Returns the state.",
-            "set_brightness": "args: value (number, clamped to 0.0..1.0). Sets the backlight through logind. Refused: bad_arg, unsupported (no backlight), unavailable, denied, failed. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (reads wlr-randr and the backlight every 5 s). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -280,21 +350,8 @@ impl Bundle for DisplaysBundle {
                 }
                 r
             }
-            v if ACTS.contains(&v) => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the displays agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("displays: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::SetOutput(a) => self.act(agent_id, "set_output", &a).await,
+            Verbs::SetBrightness(a) => self.act(agent_id, "set_brightness", &a).await,
         };
         Ok(Some(reply))
     }

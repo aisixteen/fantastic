@@ -194,17 +194,23 @@ async fn the_monitor_child_is_restarted_when_it_exits() {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_end_to_end_agent_over_the_real_port_with_fakes() {
     let t = Tools::new("e2e", "exec sleep 30", "");
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(HANDLER_MODULE, AudioBundle::with_port(Arc::new(t.port())));
     let k = Arc::clone(
         &bootstrap(reg, BootstrapOptions::in_memory())

@@ -11,7 +11,9 @@ description = "The fantastic OS system agents (`power.tools`, …) as bundles: a
 fantastic-kernel = { workspace = true }
 fantastic-system = { path = "../fantastic-system" }
 async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+schemars = { version = "0.8", features = ["preserve_order"] }
 tokio = { version = "1.40", features = ["sync", "time", "rt", "process", "io-util"] }
 
 # zbus is pure Rust (no libdbus): the binary stays static musl. Only Linux has a
@@ -26,4 +28,10 @@ serde_yaml = "0.9"
 fantastic-user-home-store = { workspace = true }
 
 [dev-dependencies]
+# the root's loader bundle (`kernel_state.tools`): a test kernel registers it beside the agent
+fantastic-core = { workspace = true }
+# the stand-ins a test kernel is driven with (`send_settled`): a dev-dependency only
+fantastic-kernel = { workspace = true, features = ["test-support"] }
+# the base kernel's `test_support` calls `Number::from_string_unchecked`, which serde_json 1.0.157 no longer has: the base's own lock holds 1.0.154
+serde_json = "=1.0.154"
 tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time", "test-util"] }

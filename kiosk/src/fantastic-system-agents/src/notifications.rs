@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::notifications::{Args, Call, Config, Effect, Event, NotificationsVm};
 use serde_json::{json, Value};
@@ -186,66 +186,150 @@ impl NotificationsBundle {
     }
 }
 
+impl NotificationsBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the notifications agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for NotificationsBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+
+    /// No args. {available, why?, server (owned|taken: <unique name>|none), items: [{id, app, summary, body, urgency (low|normal|critical), actions: [[key, label]], at_ms, expires_ms|null, category?, desktop_entry?, resident?, quiet?}] (oldest first, at most 50), do_not_disturb}. Expiry runs on a 5 s clock: -1 is 8 s, 0 and critical never.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (takes the name on the session bus without queueing, serves it). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// args: summary, body?, urgency? (low|normal|critical). Posts a notification as app `fantastic`. Refused: bad_arg, unavailable (the name is not ours). Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Notify {
+        /// The notification's summary.
+        pub summary: String,
+        /// The body text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub body: Option<String>,
+        /// low, normal or critical.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub urgency: Option<String>,
+    }
+
+    /// args: id. Closes it (NotificationClosed, reason 2). Refused: bad_arg, not_found, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Dismiss {
+        /// The notification's id.
+        pub id: i64,
+    }
+
+    /// No args. Closes every notification (reason 2). Refused: unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct DismissAll {
+    }
+
+    /// args: id, action (a key from the item's `actions`). Emits ActionInvoked, then closes it (reason 2) unless the item is `resident`. Refused: bad_arg, not_found, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Invoke {
+        /// The notification's id.
+        pub id: i64,
+        /// A key from the item's `actions`.
+        pub action: String,
+    }
+
+    /// args: on (bool). While on, new items are marked `quiet: true`; they still arrive. Refused: bad_arg, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetDnd {
+        /// Do not disturb on (true) or off (false).
+        pub on: bool,
+    }
+
+    /// The fields a notifications agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "notify" => Notify,
+        "dismiss" => Dismiss,
+        "dismiss_all" => DismissAll,
+        "invoke" => Invoke,
+        "set_dnd" => SetDnd,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for NotificationsBundle {
+impl Handler for NotificationsBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when the session bus is not reachable or another notification server holds the name.",
-            "state": "No args. {available, why?, server (owned|taken: <unique name>|none), items: [{id, app, summary, body, urgency (low|normal|critical), actions: [[key, label]], at_ms, expires_ms|null, category?, desktop_entry?, resident?, quiet?}] (oldest first, at most 50), do_not_disturb}. Expiry runs on a 5 s clock: -1 is 8 s, 0 and critical never.",
-            "notify": "args: summary, body?, urgency? (low|normal|critical). Posts a notification as app `fantastic`. Refused: bad_arg, unavailable (the name is not ours). Returns the state.",
-            "dismiss": "args: id. Closes it (NotificationClosed, reason 2). Refused: bad_arg, not_found, unavailable. Returns the state.",
-            "dismiss_all": "No args. Closes every notification (reason 2). Refused: unavailable. Returns the state.",
-            "invoke": "args: id, action (a key from the item's `actions`). Emits ActionInvoked, then closes it (reason 2) unless the item is `resident`. Refused: bad_arg, not_found, unavailable. Returns the state.",
-            "set_dnd": "args: on (bool). While on, new items are marked `quiet: true`; they still arrive. Refused: bad_arg, unavailable. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (takes the name on the session bus without queueing, serves it). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -254,21 +338,11 @@ impl Bundle for NotificationsBundle {
                 }
                 r
             }
-            v if ACTS.contains(&v) => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the notifications agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("notifications: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::Notify(a) => self.act(agent_id, "notify", &a).await,
+            Verbs::Dismiss(a) => self.act(agent_id, "dismiss", &a).await,
+            Verbs::DismissAll(a) => self.act(agent_id, "dismiss_all", &a).await,
+            Verbs::Invoke(a) => self.act(agent_id, "invoke", &a).await,
+            Verbs::SetDnd(a) => self.act(agent_id, "set_dnd", &a).await,
         };
         Ok(Some(reply))
     }

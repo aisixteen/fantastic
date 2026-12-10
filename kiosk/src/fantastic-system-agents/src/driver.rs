@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use fantastic_kernel::declared::web::{unknown_web, WebCall};
+use fantastic_kernel::verbs::Parse;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -63,6 +65,28 @@ pub struct Driver<M: Machine> {
 /// The refusal a reply carries: `{error, reason}`.
 pub fn refusal(reason: &str, message: &str) -> Value {
     json!({"error": message, "reason": reason})
+}
+
+/// The arguments of an act verb's typed call, as the payload object the machine reads
+/// (no `type`).
+pub fn args(call: &impl serde::Serialize) -> Value {
+    serde_json::to_value(call).expect("a declared verb's arguments serialize")
+}
+
+/// THE WEB SIDE: a renderer's payload, one of the agent's own verbs (`verbs`, but `boot`),
+/// typed as that verb and answered as it; any other type is the refusal.
+///
+/// # Errors
+/// The reply: `unhandled` for a type this agent does not answer, or the entry's own
+/// refusal of the verb's arguments.
+pub fn web_call<C: Parse>(agent_id: &AgentId, call: WebCall, verbs: &[&str]) -> Result<C, Value> {
+    let ty = call.payload.r#type;
+    if ty == "boot" || !verbs.contains(&ty.as_str()) {
+        return Err(unknown_web(agent_id.as_str(), &ty, verbs));
+    }
+    let mut payload = call.payload.rest;
+    payload.insert("type".to_string(), json!(ty));
+    C::parse(agent_id.as_str(), &Value::Object(payload), &[])
 }
 
 pub(crate) fn now_ms() -> u64 {

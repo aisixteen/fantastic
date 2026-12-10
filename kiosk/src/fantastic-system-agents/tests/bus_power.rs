@@ -24,11 +24,13 @@ const MOCK: &str = "org.freedesktop.DBus.Mock";
 const DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
@@ -71,6 +73,14 @@ async fn power_reads_follows_and_acts_on_a_fake_bus() {
     .expect("SetupDisplayDevice");
 
     let mut reg = BundleRegistry::new();
+
+    reg.register(
+
+        fantastic_core::HANDLER_MODULE,
+
+        fantastic_core::KernelStateBundle::default(),
+
+    );
     reg.register(
         HANDLER_MODULE,
         PowerBundle::with_port(Arc::new(LinuxPower::new(bus.connect().await))),

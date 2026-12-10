@@ -70,15 +70,21 @@ fn client_note(summary: &str) -> Notification {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn kernel(fake: &Arc<Fake>) -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(
         HANDLER_MODULE,
         NotificationsBundle::with_port(Arc::clone(fake) as Arc<dyn NotificationsOs>),
@@ -113,7 +119,9 @@ fn watcher(k: &Arc<Kernel>) -> fantastic_kernel::inbox::InboxReceiver {
     let k2 = Arc::clone(k);
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { k2.watch(&AgentId::from("notifications"), w).await })
+            .block_on(fantastic_kernel::send::as_operator(async move {
+                k2.watch(&AgentId::from("notifications"), w).await
+            }))
     });
     rx
 }
