@@ -13,7 +13,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::{App, Focus, Link};
 use crate::ev::Cmd;
-use crate::panel::{Handled, PanelKind};
+use crate::panel::Handled;
 use crate::ui::composer::{Mode, Palette};
 
 /// One documented binding.

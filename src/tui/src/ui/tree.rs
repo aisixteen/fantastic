@@ -32,7 +32,6 @@ pub struct TreeRow {
     pub has_children: bool,
     pub collapsed: bool,
     pub presence: Presence,
-    /// Open questions this agent has addressed to the human.
 }
 
 /// What the tree needs in order to be flattened. Everything is borrowed; the pane

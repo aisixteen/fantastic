@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn the_rail_marks_the_selection() {
-        let mut rows = vec![row("kernel_state", 0), row("ai", 1)];
+        let rows = vec![row("kernel_state", 0), row("ai", 1)];
         let area = Rect::new(0, 0, RAIL_W, 12);
         let mut buf = Buffer::empty(area);
         render_rail(&mut buf, area, &rows, 1);
