@@ -14,7 +14,6 @@ resolver = "2"
 fantastic-tui = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
 fantastic-kernel = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
 fantastic-core = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
-fantastic-user = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
 fantastic-user-home-store = { git = "https://github.com/aisixteen/fantastic", branch = "main" }
 
 [package]

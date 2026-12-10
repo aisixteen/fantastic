@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::power::{Call, Config, Effect, Event, PowerVm};
 use serde_json::{json, Value};
@@ -165,65 +165,127 @@ impl PowerBundle {
     }
 }
 
+impl PowerBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the power agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for PowerBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+
+    /// No args. {available, why?, on_battery, battery: {percent, state (unknown|charging|discharging|empty|fully_charged|pending_charge|pending_discharge), time_to_empty_s, time_to_full_s, warning (unknown|none|discharging|low|critical|action)}|null (no battery), lid_closed: bool|null (no lid), can: {power_off, reboot, suspend, hibernate} (each yes|no|challenge|na), sleeping}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (reads UPower and logind, follows their changes). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// No args. Powers the machine off, only when `can.power_off` is `yes`. Refused: denied (needs authentication), unsupported, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct PowerOff {
+    }
+
+    /// No args. Reboots the machine, only when `can.reboot` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Reboot {
+    }
+
+    /// No args. Suspends the machine to RAM, only when `can.suspend` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Suspend {
+    }
+
+    /// No args. Hibernates the machine, only when `can.hibernate` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Hibernate {
+    }
+
+    /// The fields a power agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "power_off" => PowerOff,
+        "reboot" => Reboot,
+        "suspend" => Suspend,
+        "hibernate" => Hibernate,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for PowerBundle {
+impl Handler for PowerBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when UPower or logind is not on the system bus.",
-            "state": "No args. {available, why?, on_battery, battery: {percent, state (unknown|charging|discharging|empty|fully_charged|pending_charge|pending_discharge), time_to_empty_s, time_to_full_s, warning (unknown|none|discharging|low|critical|action)}|null (no battery), lid_closed: bool|null (no lid), can: {power_off, reboot, suspend, hibernate} (each yes|no|challenge|na), sleeping}.",
-            "power_off": "No args. Powers the machine off, only when `can.power_off` is `yes`. Refused: denied (needs authentication), unsupported, unavailable. Returns the state.",
-            "reboot": "No args. Reboots the machine, only when `can.reboot` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.",
-            "suspend": "No args. Suspends the machine to RAM, only when `can.suspend` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.",
-            "hibernate": "No args. Hibernates the machine, only when `can.hibernate` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (reads UPower and logind, follows their changes). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -232,21 +294,10 @@ impl Bundle for PowerBundle {
                 }
                 r
             }
-            "power_off" | "reboot" | "suspend" | "hibernate" => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the power agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("power: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::PowerOff(a) => self.act(agent_id, "power_off", &a).await,
+            Verbs::Reboot(a) => self.act(agent_id, "reboot", &a).await,
+            Verbs::Suspend(a) => self.act(agent_id, "suspend", &a).await,
+            Verbs::Hibernate(a) => self.act(agent_id, "hibernate", &a).await,
         };
         Ok(Some(reply))
     }

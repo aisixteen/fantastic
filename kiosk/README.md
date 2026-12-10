@@ -19,8 +19,8 @@ crates, its record format, an agent record's `view`) and changes no base source 
    base's `Extra`: it adds the six handler modules to the registry after the stock set,
    so a record naming `power.tools` hydrates into a live agent.
 3. **The records.** The first run is seeded from the kiosk's blueprint with the base's
-   `fantastic_tui::seed_dir_with` (#480): `main.rs` calls it with `src/blueprint.yaml` in a
-   `canvas` folder before `main_with`. Each agent sits under `user` with its fixed id;
+   `fantastic_tui::seed_dir_with` (#480): `main.rs` calls it with `src/blueprint.yaml` on the state folder the
+   command line names (`state_dir_of`, when `starts_kernel`) before `main_with`. Each agent sits under `user` with its fixed id;
    `user` calls its children by position, so the records carry no lines. A view is the
    bundle's renderer, not a record field.
 4. **Tests.** `cargo test --workspace` in this folder: the pure models, each bundle

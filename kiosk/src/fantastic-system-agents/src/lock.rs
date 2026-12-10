@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::lock::{Args, Call, Config, Effect, Event, LockVm, Pin};
 use serde_json::{json, Value};
@@ -203,67 +203,152 @@ impl LockBundle {
     }
 }
 
+impl LockBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the lock agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for LockBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+
+    /// No args. {available, why?, locked, has_pin, auto_lock_min (0 = off), failures (wrong PINs in a row), retry_at_ms|null (the epoch ms before which no PIN is looked at)}. A kiosk UI lock, not a security boundary.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (reads <home>/lock.yaml, follows the display session's Lock and Unlock, holds the sleep inhibitor). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// No args. Locks the screen; the Home page covers itself until `unlock`. Refused: unsupported (no PIN set), unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Lock {
+    }
+
+    /// args: pin (text, 4 to 12 digits). Opens the screen when the PIN is right; no effect when the screen is not locked or no PIN is set. After 5 wrong PINs in a row each further try waits 30 s, doubling to 15 min. Refused: wrong_pin, retry_later, bad_arg, busy, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Unlock {
+        /// The PIN, text of 4 to 12 digits.
+        pub pin: String,
+    }
+
+    /// args: new (text, 4 to 12 digits), old? (the current PIN; required when one is set). Refused: bad_arg, wrong_pin, retry_later, busy, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetPin {
+        /// The new PIN, text of 4 to 12 digits.
+        pub new: String,
+        /// The current PIN; required when one is set.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub old: Option<String>,
+    }
+
+    /// args: pin (the current PIN). Removes the PIN (and opens a locked screen); no effect when none is set. Refused: bad_arg, wrong_pin, retry_later, busy, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ClearPin {
+        /// The current PIN.
+        pub pin: String,
+    }
+
+    /// args: minutes (whole number, 0 = off, at most 1440). The screen locks after that many minutes without `activity`. Refused: bad_arg, unavailable. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetAutoLock {
+        /// Whole minutes, 0 = off, at most 1440.
+        pub minutes: u64,
+    }
+
+    /// No args. The Home page's input signal, taken at most once per 10 s; it moves the idle lock's deadline. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Activity {
+    }
+
+    /// The fields a lock agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "lock" => Lock,
+        "unlock" => Unlock,
+        "set_pin" => SetPin,
+        "clear_pin" => ClearPin,
+        "set_auto_lock" => SetAutoLock,
+        "activity" => Activity,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for LockBundle {
+impl Handler for LockBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when logind is not on the system bus or the user has no display session.",
-            "state": "No args. {available, why?, locked, has_pin, auto_lock_min (0 = off), failures (wrong PINs in a row), retry_at_ms|null (the epoch ms before which no PIN is looked at)}. A kiosk UI lock, not a security boundary.",
-            "lock": "No args. Locks the screen; the Home page covers itself until `unlock`. Refused: unsupported (no PIN set), unavailable. Returns the state.",
-            "unlock": "args: pin (text, 4 to 12 digits). Opens the screen when the PIN is right; no effect when the screen is not locked or no PIN is set. After 5 wrong PINs in a row each further try waits 30 s, doubling to 15 min. Refused: wrong_pin, retry_later, bad_arg, busy, unavailable. Returns the state.",
-            "set_pin": "args: new (text, 4 to 12 digits), old? (the current PIN; required when one is set). Refused: bad_arg, wrong_pin, retry_later, busy, unavailable. Returns the state.",
-            "clear_pin": "args: pin (the current PIN). Removes the PIN (and opens a locked screen); no effect when none is set. Refused: bad_arg, wrong_pin, retry_later, busy, unavailable. Returns the state.",
-            "set_auto_lock": "args: minutes (whole number, 0 = off, at most 1440). The screen locks after that many minutes without `activity`. Refused: bad_arg, unavailable. Returns the state.",
-            "activity": "No args. The Home page's input signal, taken at most once per 10 s; it moves the idle lock's deadline. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (reads <home>/lock.yaml, follows the display session's Lock and Unlock, holds the sleep inhibitor). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -272,21 +357,12 @@ impl Bundle for LockBundle {
                 }
                 r
             }
-            v if ACTS.contains(&v) => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the lock agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("lock: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::Lock(a) => self.act(agent_id, "lock", &a).await,
+            Verbs::Unlock(a) => self.act(agent_id, "unlock", &a).await,
+            Verbs::SetPin(a) => self.act(agent_id, "set_pin", &a).await,
+            Verbs::ClearPin(a) => self.act(agent_id, "clear_pin", &a).await,
+            Verbs::SetAutoLock(a) => self.act(agent_id, "set_auto_lock", &a).await,
+            Verbs::Activity(a) => self.act(agent_id, "activity", &a).await,
         };
         Ok(Some(reply))
     }

@@ -56,11 +56,13 @@ impl Drop for Scratch {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
@@ -180,6 +182,10 @@ fn backlight(root: &Path, name: &str, brightness: u32, max: u32) -> PathBuf {
 /// The agent over `port`.
 async fn agent(port: LinuxDisplays) -> Arc<Kernel> {
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(HANDLER_MODULE, DisplaysBundle::with_port(Arc::new(port)));
     let k = Arc::clone(
         &bootstrap(reg, BootstrapOptions::in_memory())

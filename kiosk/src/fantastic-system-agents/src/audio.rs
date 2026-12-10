@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::audio::{AudioVm, Call, Config, Effect, Event};
 use serde_json::{json, Value};
@@ -176,64 +176,132 @@ impl AudioBundle {
     }
 }
 
+impl AudioBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the audio agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for AudioBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+
+    /// No args. {available, why?, sinks: [{id, name, description, volume (0.0..1.5, what wpctl shows, two places), muted, default}], sources: [the same]}, each list by id.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (reads pw-dump, follows pw-dump --monitor). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// args: volume (number, clamped to 0.0..1.5), id? (a sink or source; the default sink when left out). Refused: bad_arg (no number), not_found (no such id, or no default sink), unavailable, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetVolume {
+        /// The volume, clamped to 0.0..1.5.
+        pub volume: f64,
+        /// A sink or source; the default sink when left out.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub id: Option<i64>,
+    }
+
+    /// args: muted (bool), id? (a sink or source; the default sink when left out). Refused: bad_arg, not_found, unavailable, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetMute {
+        /// Mute (true) or unmute (false).
+        pub muted: bool,
+        /// A sink or source; the default sink when left out.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub id: Option<i64>,
+    }
+
+    /// args: id (a sink or source). Makes it the default of its kind. Refused: bad_arg (no id), not_found, unavailable, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetDefault {
+        /// A sink or source: it becomes the default of its kind.
+        pub id: i64,
+    }
+
+    /// The fields a audio agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "set_volume" => SetVolume,
+        "set_mute" => SetMute,
+        "set_default" => SetDefault,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for AudioBundle {
+impl Handler for AudioBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when wpctl or pw-dump is not installed or PipeWire does not answer.",
-            "state": "No args. {available, why?, sinks: [{id, name, description, volume (0.0..1.5, what wpctl shows, two places), muted, default}], sources: [the same]}, each list by id.",
-            "set_volume": "args: volume (number, clamped to 0.0..1.5), id? (a sink or source; the default sink when left out). Refused: bad_arg (no number), not_found (no such id, or no default sink), unavailable, failed. Returns the state.",
-            "set_mute": "args: muted (bool), id? (a sink or source; the default sink when left out). Refused: bad_arg, not_found, unavailable, failed. Returns the state.",
-            "set_default": "args: id (a sink or source). Makes it the default of its kind. Refused: bad_arg (no id), not_found, unavailable, failed. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (reads pw-dump, follows pw-dump --monitor). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -242,21 +310,9 @@ impl Bundle for AudioBundle {
                 }
                 r
             }
-            v if ACTS.contains(&v) => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the audio agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("audio: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::SetVolume(a) => self.act(agent_id, "set_volume", &a).await,
+            Verbs::SetMute(a) => self.act(agent_id, "set_mute", &a).await,
+            Verbs::SetDefault(a) => self.act(agent_id, "set_default", &a).await,
         };
         Ok(Some(reply))
     }

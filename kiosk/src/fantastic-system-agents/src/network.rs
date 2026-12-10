@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_kernel::bundle::{Bundle, BundleError, Reply};
+use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use fantastic_system::network::{Args, Call, Config, Effect, Event, NetworkVm, Secret};
 use serde_json::{json, Value};
@@ -193,67 +193,154 @@ impl NetworkBundle {
     }
 }
 
+impl NetworkBundle {
+    /// An act verb: its arguments, as the payload the machine reads, run by the driver.
+    async fn act(&self, id: &AgentId, verb: &str, args: &impl serde::Serialize) -> Value {
+        match self.driver(id) {
+            Some(d) => d.intent(verb, &driver::args(args)).await,
+            None => driver::refusal(
+                "unavailable",
+                &format!("{verb}: the network agent has not booted"),
+            ),
+        }
+    }
+}
+
 impl Default for NetworkBundle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+mod declared {
+    use fantastic_kernel::declared::web::WebCall;
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+
+    /// No args. {available, why?, state (unknown|asleep|disconnected|disconnecting|connecting|connected_local|connected_site|connected_global), connectivity (unknown|none|portal|limited|full), wireless: {enabled, hardware_enabled}, devices: [{iface, kind (ethernet|wifi|other), state (NetworkManager's device state, e.g. activated), connection, ip4: ["10.0.2.15/24"]}], access_points: [{ssid (0x<hex> when not UTF-8), strength (0-100), security (open|wpa-psk|sae|wep|enterprise), frequency_mhz, active, known}] (one per ssid, the strongest first), known: [{uuid, id, kind, autoconnect}], busy}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct State {
+    }
+
+    /// Kernel lifecycle — starts the agent's loop (reads NetworkManager, follows its signals). Returns {running}.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct Boot {
+    }
+
+    /// No args. Asks every Wi-Fi device to scan; the list follows in `state` events. Refused: unavailable (wireless off), not_found (no Wi-Fi device). Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Scan {
+    }
+
+    /// args: ssid (as listed in `access_points`), password? (WPA: 8-63 characters or 64 hex digits; never kept). A saved connection with that ssid is activated; otherwise a new one is made. Refused: bad_arg (no ssid, no password, bad length), not_found (no such network), unsupported (enterprise, wep), unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Connect {
+        /// As listed in `access_points`.
+        pub ssid: String,
+        /// WPA: 8-63 characters or 64 hex digits; never kept.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub password: Option<String>,
+    }
+
+    /// args: uuid (a saved connection). Activates it on the first device of its kind. Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Activate {
+        /// A saved connection.
+        pub uuid: String,
+    }
+
+    /// args: iface (a device with an active connection). Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Deactivate {
+        /// A device with an active connection.
+        pub iface: String,
+    }
+
+    /// args: uuid (a saved connection). Deletes it. Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Forget {
+        /// A saved connection.
+        pub uuid: String,
+    }
+
+    /// args: enabled (bool). Turns the Wi-Fi radio on or off. Refused: bad_arg, unsupported (the hardware switch is off), unavailable, denied, failed. Returns the state.
+    #[derive(Debug, Deserialize, JsonSchema, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct SetWireless {
+        /// Wi-Fi radio on (true) or off (false).
+        pub enabled: bool,
+    }
+
+    /// The fields a network agent's record carries beside the ones every record has: none.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    pub struct Record {}
+
+    fantastic_kernel::record!(Record);
+
+    fantastic_kernel::verbs! {
+        "state" => State,
+        "boot" => Boot,
+        "web_call" => WebCall,
+        "scan" => Scan,
+        "connect" => Connect,
+        "activate" => Activate,
+        "deactivate" => Deactivate,
+        "forget" => Forget,
+        "set_wireless" => SetWireless,
+    }
+}
+use declared::Call as Verbs;
+
 #[async_trait]
-impl Bundle for NetworkBundle {
+impl Handler for NetworkBundle {
+    type Call = Verbs;
+
     fn name(&self) -> &str {
         HANDLER_MODULE
     }
 
-    fn verb_docs(&self) -> Value {
-        json!({
-            "reflect": "No args. {id, sentence, available, why?}: `available` is false, with `why`, when NetworkManager is not on the system bus.",
-            "state": "No args. {available, why?, state (unknown|asleep|disconnected|disconnecting|connecting|connected_local|connected_site|connected_global), connectivity (unknown|none|portal|limited|full), wireless: {enabled, hardware_enabled}, devices: [{iface, kind (ethernet|wifi|other), state (NetworkManager's device state, e.g. activated), connection, ip4: [\"10.0.2.15/24\"]}], access_points: [{ssid (0x<hex> when not UTF-8), strength (0-100), security (open|wpa-psk|sae|wep|enterprise), frequency_mhz, active, known}] (one per ssid, the strongest first), known: [{uuid, id, kind, autoconnect}], busy}.",
-            "scan": "No args. Asks every Wi-Fi device to scan; the list follows in `state` events. Refused: unavailable (wireless off), not_found (no Wi-Fi device). Returns the state.",
-            "connect": "args: ssid (as listed in `access_points`), password? (WPA: 8-63 characters or 64 hex digits; never kept). A saved connection with that ssid is activated; otherwise a new one is made. Refused: bad_arg (no ssid, no password, bad length), not_found (no such network), unsupported (enterprise, wep), unavailable, denied, failed. Returns the state.",
-            "activate": "args: uuid (a saved connection). Activates it on the first device of its kind. Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.",
-            "deactivate": "args: iface (a device with an active connection). Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.",
-            "forget": "args: uuid (a saved connection). Deletes it. Refused: bad_arg, not_found, unavailable, denied, failed. Returns the state.",
-            "set_wireless": "args: enabled (bool). Turns the Wi-Fi radio on or off. Refused: bad_arg, unsupported (the hardware switch is off), unavailable, denied, failed. Returns the state.",
-            "boot": "Kernel lifecycle — starts the agent's loop (reads NetworkManager, follows its signals). Returns {running}.",
-            "web_call": "The renderer's one way in (`ctx.agent.call(payload)`): `payload.type` is one of this agent's verbs (`VERBS`), sent on to the agent itself; any other type is refused `unhandled`. {payload: {type, …}}.",
-        })
+    fn man(&self) -> &'static str {
+        SENTENCE
     }
 
-    fn emits_doc(&self) -> Option<Value> {
-        Some(
-            json!({"state": "{type: \"state\", state}: to the agent's watchers after every change of the state, at most one per 100 ms, the latest."}),
-        )
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        declared::VERBS
+    }
+
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        &declared::RECORD
+    }
+
+    fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(RENDERER.to_string())
     }
 
     async fn handle(
         &self,
         agent_id: &AgentId,
-        payload: &Value,
+        call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or("");
-        let reply = match verb {
-            // THE WEB SIDE: the renderer's payload, one of the agent's own verbs, sent on to
-            // the agent itself (so the ledger names the verb); anything else is refused
-            "web_call" => {
-                let inner = payload.get("payload").cloned().unwrap_or(Value::Null);
-                let ty = inner.get("type").and_then(Value::as_str).unwrap_or("");
-                if ty != "boot" && VERBS.contains(&ty) {
-                    let item = fantastic_kernel::Item::new(agent_id.clone(), inner);
-                    kernel.send(vec![item]).await.remove(0).result
-                } else {
-                    let mut r = fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::UNHANDLED,
-                        format!("web_call: {} answers no payload type {ty:?}", agent_id.0),
-                    );
-                    fantastic_kernel::refusal::with(&mut r, "known", json!(VERBS));
-                    r
-                }
-            }
-            "boot" => self.boot(agent_id, kernel).await,
-            "state" => self.state(agent_id).await,
-            "reflect" => {
+        // a renderer's `web_call` is answered as the verb it names
+        let call = match call {
+            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
+                Ok(inner) => inner,
+                Err(refused) => return Ok(Some(refused)),
+            },
+            call => call,
+        };
+        let reply = match call {
+            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
+            Verbs::Boot(_) => self.boot(agent_id, kernel).await,
+            Verbs::State(_) => self.state(agent_id).await,
+            Verbs::Reflect(_) => {
                 let s = self.state(agent_id).await;
                 let mut r =
                     json!({"id": agent_id.0, "sentence": SENTENCE, "available": s["available"]});
@@ -262,21 +349,12 @@ impl Bundle for NetworkBundle {
                 }
                 r
             }
-            v if ACTS.contains(&v) => match self.driver(agent_id) {
-                Some(d) => d.intent(verb, payload).await,
-                None => driver::refusal(
-                    "unavailable",
-                    &format!("{verb}: the network agent has not booted"),
-                ),
-            },
-            _ => {
-                let mut r = fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::UNHANDLED,
-                    format!("network: unknown type {verb:?}"),
-                );
-                fantastic_kernel::refusal::with(&mut r, "verb", json!(verb));
-                r
-            }
+            Verbs::Scan(a) => self.act(agent_id, "scan", &a).await,
+            Verbs::Connect(a) => self.act(agent_id, "connect", &a).await,
+            Verbs::Activate(a) => self.act(agent_id, "activate", &a).await,
+            Verbs::Deactivate(a) => self.act(agent_id, "deactivate", &a).await,
+            Verbs::Forget(a) => self.act(agent_id, "forget", &a).await,
+            Verbs::SetWireless(a) => self.act(agent_id, "set_wireless", &a).await,
         };
         Ok(Some(reply))
     }

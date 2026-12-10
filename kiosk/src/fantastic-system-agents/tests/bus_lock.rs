@@ -52,11 +52,13 @@ impl Drop for Home {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    Arc::clone(k)
-        .send(vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn state_where(k: &Arc<Kernel>, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
@@ -162,6 +164,10 @@ async fn world(name: &str) -> World {
     display(&conn, "c1").await;
     let home = Home::new(name);
     let mut reg = BundleRegistry::new();
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register(
         HANDLER_MODULE,
         LockBundle::with_port(Arc::new(LinuxLock::with_home(bus.connect().await, &home.0))),
