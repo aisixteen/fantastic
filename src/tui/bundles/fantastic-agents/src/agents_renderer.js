@@ -296,10 +296,16 @@ function pinRows(root, chats, folded, status, asks, files, project, opts) {
   var at = rows.length > 0 ? 1 : 0;
   return rows.slice(0, at).concat(under, rows.slice(at));
 }
-// the agent a host showing nothing is told to show: the first agent row of the list, the kernel's root left out
+// the agent the list picks for the person (a host showing nothing, or the selected agent gone): the first CHAT agent row in drawn order,
+// the kernel's root and the non-chat agents (kernel_memory ...: the canvas cannot load them) left out; no chat row: nothing is picked
 function firstAgentRow(rows, rootId) {
-  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].id !== rootId) return rows[i].id;
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].chat && rows[i].id !== rootId) return rows[i].id;
   return "";
+}
+// is the agent `id` in the tree below `n`
+function hasAgent(n, id) {
+  if (!n || typeof n.id !== "string") return false;
+  return n.id === id || (n.children || []).some(function (k) { return hasAgent(k, id); });
 }
 // how many agents below `n` have an open question
 function asksUnder(n, asks) {
@@ -637,6 +643,8 @@ export function mount(ctx) {
       say("");
       st.root = rs[0]; st.tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
       st.chats = failed(rs[1]) ? {} : chatSet(rs[1]);
+      // the agent shown (fit) left the tree (deleted from the CLI or another tab): the list selects its first agent row, as a click would
+      if (st.selected && st.tree && !hasAgent(st.tree, st.selected)) { st.selected = ""; st.first = true; }
     });
   }
   // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every
