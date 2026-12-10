@@ -1108,7 +1108,7 @@ async fn the_settle_row_keeps_what_stored_outcome_keeps() {
     assert_eq!(
         s.keys().map(String::as_str).collect::<Vec<_>>(),
         vec!["kind", "parent", "settled", "outcome", "attempts", "id", "agent", "ts"],
-        "python's key order"
+        "the key order"
     );
     let o = s["outcome"].as_object().unwrap();
     assert!(
@@ -1837,7 +1837,7 @@ async fn state_summary_has_spaced_separators_and_raw_non_ascii() {
     assert_eq!(
         emit["summary"],
         json!(r#"{"type": "say", "text": "héllo"}"#),
-        "python separators and raw non-ASCII"
+        "compact separators and raw non-ASCII"
     );
 }
 

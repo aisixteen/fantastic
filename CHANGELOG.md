@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Removed (#919): the anthropic provider's `usage` verb no longer takes `reset`; the counts are never zeroed by a call.
 - Canvas typecheck (#915): `tools/tsgo/SHA256SUMS` pins `darwin-arm64` beside `linux-x64`, so `scripts/tsgo.sh` typechecks on an Apple-silicon Mac; `tests/tsgo_pins.test.ts` checks the manifest names both.
 
 - AI chats (#965): one effort of ours. The chat's `effort` (`low|medium|high|max`) replaces `reasoning_effort` and `thinking_token_budget`; every request carries it (`knobs.effort`), and the helper passes (a summary, a fold, a recall's compose) send `low`. Each backend maps it in its own request: anthropic `output_config.effort` (its thinking mode stays the provider's `thinking_display`); openai `reasoning_effort` and responses `reasoning.effort` (`max` is `high`); vllm `reasoning_effort` (`max` is `high`); ollama `think` (`low` is `false`, higher `true`); foundation-models ignores it and says so in `reflect`. No effort, no native field is sent. Removed: anthropic_backend's `effort` and `thinking_budget` (no more `budget_tokens`; `thinking_display` stays), ollama_backend's `think`, the chat's thinking-budget-below-max_tokens refusal; a write naming one is refused, naming the field. responses_backend's `sampling` may not set `reasoning`. The thinking cap (#782) stays at 8192 per pass, half the chat's `max_tokens` when that is lower, with no record field. The e2e rig reads `EFFORT` (was `REASONING_EFFORT`, `THINKING_TOKEN_BUDGET`).

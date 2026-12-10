@@ -5632,7 +5632,7 @@ async fn recall_renders_non_string_content_like_json_dumps() {
     let msgs = r["messages"].as_array().expect("messages");
     assert_eq!(msgs[0]["content"], "{\"k\": \"\\u00e9\"}");
     assert_eq!(msgs[1]["content"], "", "an empty content is itself");
-    assert!(r.get("client_id").is_none(), "python sends no client_id");
+    assert!(r.get("client_id").is_none(), "no client_id is sent");
 }
 
 #[tokio::test]
@@ -5655,7 +5655,7 @@ async fn recall_empty_page_says_why() {
     assert_eq!(r["messages"], json!([]));
     assert_eq!(
         r["note"], "query 'zzz' matched none of the 1 stored messages.",
-        "python's note names no client: {r:#?}"
+        "the note names no client: {r:#?}"
     );
 }
 
@@ -6127,7 +6127,7 @@ async fn a_non_string_type_tags_the_reply_with_str() {
     let seen = s.request(1);
     assert!(
         seen.contains("· kernel 42 ·") || seen.contains("· kernel 42]"),
-        "the tag must print python's str(42): {seen}"
+        "the tag must print the kernel number as 42: {seen}"
     );
 }
 

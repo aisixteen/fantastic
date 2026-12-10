@@ -1513,7 +1513,7 @@ async fn booted_bridge_ps_rows_name_read_loop() {
     assert_eq!(
         verbs,
         vec!["read_loop"],
-        "python names the task `read_loop`"
+        "the task is named `read_loop`"
     );
     // The fork is a MESSAGE: one `task` row on the leg, and the pid in
     // `ps` is that row's id.

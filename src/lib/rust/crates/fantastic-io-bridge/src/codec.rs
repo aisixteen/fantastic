@@ -163,7 +163,7 @@ mod tests {
 
     /// `loads` refuses what not every runtime can hold.
     #[test]
-    fn loads_refuses_what_python_refuses() {
+    fn loads_refuses_what_not_every_runtime_can_hold() {
         assert_eq!(
             loads(r#"{"a": 9223372036854775807}"#).unwrap()["a"],
             json!(i64::MAX)

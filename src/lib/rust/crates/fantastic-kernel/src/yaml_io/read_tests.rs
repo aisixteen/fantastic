@@ -13,7 +13,7 @@ fn k(text: &str) -> Value {
 
 fn k_err(text: &str) -> String {
     match load(&format!("k: {text}\n")) {
-        Ok(v) => panic!("{text}: loaded {v}, python raises"),
+        Ok(v) => panic!("{text}: loaded {v}, expected a refusal"),
         Err(e) => e,
     }
 }

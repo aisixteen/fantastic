@@ -129,7 +129,7 @@ async fn mk_kernel_with(tmp: &TempDir, extra: Map<String, Value>) -> (Arc<Kernel
 // ─── the command gate: a REGEX allowlist ─────────────────────────
 
 #[test]
-fn shlex_join_quotes_like_python() {
+fn shlex_join_single_quotes_unsafe_tokens() {
     // Safe tokens pass through; spaces/special chars force single-quoting; an
     // inner quote is escaped `'"'"'`; an empty token becomes ''.
     assert_eq!(shlex_join(&["ls".into(), "-la".into()]), "ls -la");
@@ -1864,7 +1864,7 @@ async fn shutdown_is_answered_by_the_shared_entry() {
 
 /// Every refusal quotes its value with `quote_str`, and an ABSENT `type` is `None`.
 #[tokio::test]
-async fn refusal_texts_use_python_repr() {
+async fn refusal_texts_quote_their_values() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     // an ABSENT type is `null` in the refusal, which lists what the agent answers.
@@ -1910,7 +1910,7 @@ fn a_broken_allowed_regex_names_the_pattern() {
 /// compile time, which silently turned a working policy into a leg that
 /// permitted nothing.
 #[test]
-fn allowed_accepts_python_regex_syntax() {
+fn allowed_accepts_named_groups_backreferences_and_lookaround() {
     let b = ExecBridgeBundle;
     for pat in [
         r"(?P<exe>ls)( .*)?",
@@ -1922,7 +1922,7 @@ fn allowed_accepts_python_regex_syntax() {
         meta.insert("allowed".to_string(), json!([pat]));
         assert!(
             b.validate_meta(&meta, &Map::new()).is_none(),
-            "python accepts {pat}"
+            "allowed accepts {pat}"
         );
     }
     let mut named = Map::new();
@@ -2181,7 +2181,7 @@ async fn a_named_clear_refuses_a_running_job() {
 /// data (`rstrip("\n")` only), a final line with no newline gets none added, and an
 /// invalid byte is REPLACED while the pipe keeps draining.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn output_is_collected_raw_like_python() {
+async fn output_is_collected_raw() {
     let Some(py) = find_real_python() else {
         return;
     };
@@ -2296,7 +2296,7 @@ async fn liveness_is_process_exit_not_pipe_eof() {
 
 /// A spawn failure reads as an `OSError` does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_failure_text_matches_python() {
+async fn spawn_failure_text_names_errno_and_command() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let r = started(&kernel, &a.clone(), json!({"type": "start", "command": "nope"})).await;
@@ -2500,7 +2500,7 @@ async fn a_watching_program_holds_drain_task_rows() {
 /// Paste names are 8 lowercase hex characters from the OS
 /// CSPRNG, naming a pasted image's scratch file (a JOB's id is its task id).
 #[test]
-fn paste_names_are_pythons_token_hex_4_and_random() {
+fn paste_names_are_eight_lowercase_hex_and_random() {
     let ids: Vec<String> = (0..64).map(|_| fantastic_exec::rand_hex8()).collect();
     for id in &ids {
         assert_eq!(id.len(), 8, "{id}");

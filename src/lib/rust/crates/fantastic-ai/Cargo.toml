@@ -16,11 +16,11 @@ serde = { workspace = true }
 schemars = { workspace = true }
 tokio = { workspace = true }
 futures-util = { workspace = true }
-# `getentropy` — the OS CSPRNG behind python's `secrets` module.
+# `getentropy` — the OS CSPRNG.
 libc = { workspace = true }
 # A request part's content hash.
 sha2 = "0.10"
-# The fold's MECHANICAL INDEX — python's `_PATH` / `_IDENT` patterns.
+# The fold's MECHANICAL INDEX — the `_PATH` / `_IDENT` patterns.
 regex = "1"
 # A model's own call form, read from its raw text (#854): the parser per model family.
 # `Tool` is the type its streaming parsers take their allowed names as: the version

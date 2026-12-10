@@ -1188,7 +1188,7 @@ async fn spawn_task_writes_a_task_row() {
     assert_eq!(
         row.keys().map(String::as_str).collect::<Vec<_>>(),
         vec!["kind", "verb", "parent", "id", "agent", "ts"],
-        "python's key order: the row as written, then what the store adds"
+        "the key order: the row as written, then what the store adds"
     );
     // …and it sits on the forking agent's list, beside its `call` rows.
     let mine = crate::test_support::rows_about(&kernel, &a);

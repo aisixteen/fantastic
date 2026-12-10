@@ -1524,7 +1524,7 @@ mod tests {
         assert_eq!(
             clean_title(Some(&json!("  a \u{1c}"))),
             Some("a".to_string()),
-            "python strips the information separators; `trim()` leaves them"
+            "the information separators are stripped; a plain `trim()` leaves them"
         );
         // 150 family emoji cut to 140 CODE POINTS (not graphemes, not bytes).
         let long = "\u{1f468}".repeat(150);

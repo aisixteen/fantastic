@@ -35,7 +35,7 @@ async fn send(kernel: &Arc<Kernel>, payload: &Value) -> Value {
 
 /// `get_routes` declares the one websocket spec, with NO `method` key.
 #[tokio::test]
-async fn get_routes_match_python() {
+async fn get_routes_declares_the_one_websocket_spec() {
     let kernel = kernel_with_leg(json!({}));
     assert_eq!(
         ask(&kernel, "get_routes").await,
@@ -71,7 +71,7 @@ async fn unknown_verb_is_unhandled_refusal() {
 
 /// The reflect frame: no `kind`, no `mounted_on`, the leg posture from `describe`.
 #[tokio::test]
-async fn reflect_keys_match_python() {
+async fn reflect_has_only_its_own_keys() {
     let kernel = kernel_with_leg(json!({}));
     let reply = ask(&kernel, "reflect").await;
     let obj = reply.as_object().expect("object");

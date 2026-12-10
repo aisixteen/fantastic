@@ -737,7 +737,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn summary_lines_split_like_python_splitlines() {
+    async fn summary_lines_split_on_every_unicode_line_break() {
         let dp = Pass::for_test(Scripted::new(&["the title\u{1c}the body"], 0));
         let (title, body, _) = summarize(&dp, &one("x"), &[0], None).await.unwrap();
         assert_eq!(title, "the title");
@@ -755,7 +755,7 @@ mod tests {
     async fn an_empty_summary_degrades_to_titles() {
         let dp = Pass::for_test(Scripted::new(&["   \u{1d} "], 0));
         let (_, _, degraded) = summarize(&dp, &one("x"), &[0], None).await.unwrap();
-        assert!(degraded, "python strips the information separators too");
+        assert!(degraded, "the information separators are stripped too");
     }
 
     #[tokio::test]

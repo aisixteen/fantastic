@@ -6,7 +6,7 @@ group: agentic_advanced
 title: A/B — does naming the graph change the shape it builds?
 runner: probe.rs
 # `RUNTIME` is the plug the probe reads: the rust host, spawned and driven over
-# REST. The Python product keeps the old grant model (#170).
+# REST.
 runtimes: [rust]
 costs: passes
 # model passes can stay silent for minutes (think budget); the 120 s default would cut them
