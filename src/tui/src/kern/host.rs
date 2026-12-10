@@ -1184,7 +1184,7 @@ mod tests {
     /// the root, not a bundle without the verb.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rows_agents_lists_the_agents_that_declare_rows_only() {
-        let dir = std::env::temp_dir().join(format!("fc-host-{}-ai-agents", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fc-host-{}-rows-agents", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
@@ -1272,7 +1272,7 @@ mod tests {
     /// the `rows` verb, by whatever name: a role over such a bundle does, and so does a
     /// bundle no list names; a role over a bundle without the verb does not.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rows_holds_the_agent_rows_of_a_role_over_an_ai_handler_only() {
+    async fn rows_holds_the_agent_rows_of_a_role_over_a_rows_bundle_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-role-rows", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1462,6 +1462,19 @@ mod tests {
         }
         let r = send(&ka, &a_id, json!({"type": "forward", "target": "far", "payload": {"type": "reflect"}})).await;
         assert_eq!(r["id"], "far", "forward reached the far agent: {r}");
+    }
+
+    /// THE BEHAVIOUR THE ROW WATCH RESTS ON: of the stock bundles, only the chat declares
+    /// `rows` (the backends are providers: they hold no conversation, so a `rows` or `watch`
+    /// to their agents was always refused and the store read answered). No other stock bundle
+    /// declares it, so no agent of another bundle is watched or paged by `rows` by accident.
+    #[test]
+    fn only_the_chat_of_the_stock_registry_declares_rows() {
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let mut got: Vec<&str> =
+            reg.catalog().filter(|(_, b)| b.verbs().iter().any(|v| v.name == "rows")).map(|(m, _)| m).collect();
+        got.sort_unstable();
+        assert_eq!(got, vec!["ai_chat.tools"], "the stock bundles that declare `rows`");
     }
 
     #[test]

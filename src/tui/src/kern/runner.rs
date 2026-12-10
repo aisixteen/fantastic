@@ -545,10 +545,10 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
             }
         }
     });
-    for ai in host.rows_agents() {
+    for agent in host.rows_agents() {
         watch_rows(
             &host,
-            &ai,
+            &agent,
             done(|r: Result<(), String>| async move {
                 if let Err(why) = r {
                     tracing::warn!("{why}");
@@ -559,13 +559,13 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
     }
 }
 
-/// Watch one AI agent's rows (operator-named watcher: the shell's inbox); `done` gets the
+/// Watch one agent's rows (operator-named watcher: the shell's inbox); `done` gets the
 /// answer with the watch call's settle.
-pub async fn watch_rows(host: &Host, ai: &str, done: Done<Result<(), String>>) {
-    let ai = ai.to_string();
-    host.operator_then(&ai.clone(), json!({"type": "watch", "watcher": row_watcher(host).0}), move |out| async move {
+pub async fn watch_rows(host: &Host, agent: &str, done: Done<Result<(), String>>) {
+    let agent = agent.to_string();
+    host.operator_then(&agent.clone(), json!({"type": "watch", "watcher": row_watcher(host).0}), move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("{ai}: watch refused: {e}")),
+            Some(e) => Err(format!("{agent}: watch refused: {e}")),
             None => Ok(()),
         })
         .await;
