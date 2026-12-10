@@ -383,7 +383,7 @@ async fn allow_is_read_live_by_the_next_call() {
     assert_eq!(x["updated"], true, "update_agent allow=[pub]: {x}");
     let x = call(&r.k, json!({"type": "read", "path": "bin/b.txt"})).await;
     assert!(
-        x["reason"] == "not_found" && !x.to_string().contains("bee"),
+        x["reason"] == "not_found" && !x.whole().contains("bee"),
         "the next call obeys the narrowed list: {x}"
     );
     let x = call(
@@ -404,7 +404,7 @@ async fn allow_is_read_live_by_the_next_call() {
     );
     let x = set_allow(&r.k, json!(["../x"])).await;
     assert!(
-        x.get("error").is_some() && x["updated"] != true,
+        x["error"].as_str().is_some_and(|e| !e.is_empty()) && x["updated"] != true,
         "update_agent refuses an allow entry that climbs out: {x}"
     );
 }
