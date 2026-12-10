@@ -51,8 +51,9 @@ pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
 }
 
 /// The ratatui views of this bundle's records: a file view reads and shows its file; a folder
-/// view and the bridge list a directory. A view subscribes to its own change relay (`watch`);
-/// the bridge has no such verb.
+/// view and the bridge list a directory. These views send no `subscribe`: a
+/// watch hold taken for a view stayed on the bridge after the view was deleted, so the views
+/// refresh only when the page has armed the relay, or on a reload.
 const FILE_RATATUI: &str = include_str!("file_ratatui.json");
 const FOLDER_RATATUI: &str = include_str!("folder_ratatui.json");
 const BRIDGE_RATATUI: &str = include_str!("bridge_ratatui.json");
