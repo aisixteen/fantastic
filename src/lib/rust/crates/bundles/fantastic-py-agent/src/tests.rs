@@ -1,5 +1,5 @@
-//! py_agent — python `py_agent/tests/test_py_agent.py`: real programs (python,
-//! speaking the canonical reference helper), each run by an agent created directly.
+//! py_agent: real programs (python,
+//! speaking the reference helper), each run by an agent created directly.
 
 use super::*;
 use fantastic_kernel::test_support::symlink;

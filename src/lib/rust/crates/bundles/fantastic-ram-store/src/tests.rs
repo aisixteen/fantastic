@@ -1,5 +1,4 @@
-//! ram_store: tenancy by caller, FK cascade, search, inject/dump — the
-//! twin of python `ram_store/tests/test_ram_store.py`.
+//! ram_store: tenancy by caller, FK cascade, search, inject/dump.
 //!
 //! Callers act through `as_agent` (the test standing in for an agent's handler —
 //! a real agent send, gated both ways); the operator is a bare `kernel.send`. The root's guid is set by hand — the root is

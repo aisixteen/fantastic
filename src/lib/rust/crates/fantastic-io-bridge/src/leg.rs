@@ -1,7 +1,6 @@
 //! THE LEG'S SIDE of the inbound verbs (`inbound_call`, `inbound_emit`, `inbound_watch`,
 //! `inbound_state_subscribe`): their declarations, and what a wire leg (`web_ws`,
 //! `web_rest`) does when the transport hands it an admitted frame ([`crate::inbound`]).
-//! Python `io_bridge._inbound`.
 //!
 //! IDENTITY COMES ONLY FROM DISPATCH. A transport's loop (the HTTP server, a
 //! websocket's receive loop) runs outside every dispatch, so what it sends is the

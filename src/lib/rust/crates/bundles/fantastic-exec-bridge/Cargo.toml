@@ -15,9 +15,9 @@ serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-# The command gate is a REGEX allowlist over the shell-joined line, in PYTHON's
-# `re` dialect: a backtracker, so `(?P<name>…)`, `(?P=name)`, backreferences
-# and lookaround all compile. Anchored `\A(?s:…)\z` gives `re.fullmatch` + DOTALL.
+# The command gate is a REGEX allowlist over the shell-joined line, in a
+# backtracking dialect: `(?P<name>…)`, `(?P=name)`, backreferences
+# and lookaround all compile. Anchored `\A(?s:…)\z` matches the whole line, DOTALL.
 fancy-regex = "0.11"
 [features]
 # the test fixtures a dependent crate's tests build on (`test_support`); nothing ships them

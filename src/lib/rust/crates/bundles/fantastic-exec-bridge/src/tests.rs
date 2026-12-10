@@ -307,8 +307,7 @@ async fn an_unknown_job_id_is_not_found_on_every_verb() {
 /// One id space: the job's id IS its kernel task id — `ps` lists it, `cancel`
 /// takes it. A string (even a stringified int) is a bad argument, never looked up:
 /// the old random 8-hex ids came back from a model as ints or infinite floats
-/// (`04203581`, `458e5912`) and 3.7% of jobs could not be addressed again
-/// (python `test_a_job_id_is_the_jobs_task_id_and_nothing_else_names_it`).
+/// (`04203581`, `458e5912`) and 3.7% of jobs could not be addressed again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_job_id_is_the_jobs_task_id_and_nothing_else_names_it() {
     let Some(py) = find_real_python() else {
@@ -694,7 +693,7 @@ async fn wait_declared(kernel: &Kernel, owner: &AgentId, secs: u64) {
     }
 }
 
-/// A bare command is found on the CHILD's `PATH` only (python `proc.resolve`): no
+/// A bare command is found on the CHILD's `PATH` only: no
 /// `PATH` in the child env refuses naming it, and the kernel's own PATH is never
 /// searched — std's own lookup would fall back to it, or to `/usr/bin:/bin`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -947,7 +946,7 @@ async fn declare_verbs_needs_a_running_job_and_a_free_name() {
     assert!(r["error"].as_str().unwrap().contains("already a verb"), "{r}");
 }
 
-/// PARITY WITH PYTHON: a program's sends carry the RUNNER's identity and are
+/// A program's sends carry the RUNNER's identity and are
 /// gated by its lines. A sibling the runner holds no line on must refuse (the
 /// unknown answer) — a relay forwarding with NO sender would be the operator,
 /// ungated, and a spawned program could reach any agent.
@@ -1145,7 +1144,7 @@ async fn a_stream_chunk_crosses_the_wire_raw() {
 }
 
 /// A TEXT send (kind T, no bytes in the call) whose reply holds bytes comes back
-/// kind B: python's relay `encode_frame`s every reply dict, with no list of verbs,
+/// kind B: the relay encodes every reply dict as a frame, with no list of verbs,
 /// so the program needs no `bytes: b''` to get its chunk raw.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_text_sends_bytes_reply_comes_back_raw() {
@@ -1209,7 +1208,7 @@ async fn a_text_sends_bytes_reply_comes_back_raw() {
 /// The same reply AS IT CROSSES the fd, from the real `file_bridge`: a kind-T
 /// `send` of `read_stream` is answered by ONE kind-B frame whose `_binary_path` is
 /// `["data", "bytes"]`, the header holding `null` in that slot and the raw body
-/// beside it — python's `encode_frame` of `{op, rid, data: {..., bytes: b"…"}}`.
+/// beside it: the frame of `{op, rid, data: {..., bytes: b"…"}}`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_text_read_stream_is_answered_by_one_binary_frame() {
     use tokio::io::AsyncReadExt;
@@ -1588,9 +1587,9 @@ async fn the_inbox_hands_the_program_only_its_declared_mail() {
         .expect("relay");
 }
 
-/// Python `test_a_malformed_ctrl_frame_is_skipped_never_fatal` — JSON
+/// JSON
 /// that is no envelope, or a `src` that is no string, is skipped; the relay keeps
-/// serving and the next call is answered. Python ended the relay task here.
+/// serving and the next call is answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_ctrl_frame_is_skipped_never_fatal() {
     let tmp = TempDir::new().unwrap();
@@ -1821,10 +1820,9 @@ async fn stop_releases_the_proxies_a_real_job_held() {
     }
 }
 
-// ─── python parity ───────────────────────────────────────────────
+// ─── texts, coercions and orderings ──────────────────────────────
 //
-// Each test below pins a text, a coercion or an ordering to the canonical python
-// (`PB/io/exec_bridge/src/exec_bridge/tools.py`). Where python's own behaviour is a
+// Each test below pins a text, a coercion or an ordering. Where the behaviour is a
 // quirk, the quirk is what is pinned.
 
 /// Reflect reports the record's `cwd` as written (null when unset — there
@@ -1864,7 +1862,7 @@ async fn shutdown_is_answered_by_the_shared_entry() {
     assert_eq!(r, Value::Null, "{r}");
 }
 
-/// Every refusal quotes with python's `repr`, and an ABSENT `type` is `None`.
+/// Every refusal quotes its value with `quote_str`, and an ABSENT `type` is `None`.
 #[tokio::test]
 async fn refusal_texts_use_python_repr() {
     let tmp = TempDir::new().unwrap();
@@ -1884,7 +1882,7 @@ async fn refusal_texts_use_python_repr() {
     assert_eq!(r["error"], "exec_bridge: no job 424242");
     assert_eq!(r["reason"], "not_found");
     // `command not allowed: {line!r} — this leg permits: {pats}` — the line repr'd,
-    // the pattern list printed as python prints a `list[str]`.
+    // the pattern list printed bracketed, single-quoted: `['a', 'b']`.
     let mut meta = Map::new();
     meta.insert("allowed".to_string(), json!(["ls( .*)?"]));
     assert_eq!(
@@ -1907,9 +1905,9 @@ fn a_broken_allowed_regex_names_the_pattern() {
     );
 }
 
-/// `allowed` is compiled in PYTHON's `re` dialect: named groups,
-/// backreferences and lookaround all work. `regex` rejects every one of them at
-/// compile time, which silently turned a working python policy into a leg that
+/// `allowed` accepts named groups,
+/// backreferences and lookaround. `regex` rejects every one of them at
+/// compile time, which silently turned a working policy into a leg that
 /// permitted nothing.
 #[test]
 fn allowed_accepts_python_regex_syntax() {
@@ -1937,7 +1935,7 @@ fn allowed_accepts_python_regex_syntax() {
     assert!(command_permitted(&backref, "go stop").is_some());
 }
 
-/// `job_id` is an INT or absent (python `_job_arg`): an absent key or `null` means
+/// `job_id` is an INT or absent: an absent key or `null` means
 /// ALL of this agent's jobs; any other non-int — `""`, `[]`, a string, a float — is
 /// a bad argument, never a silent "all"; an int that names nothing is not found,
 /// echoed raw.
@@ -2061,8 +2059,7 @@ async fn start_checks_its_arguments_and_coerces_none() {
     assert!(r["arg"].as_str().unwrap_or("").starts_with("args"), "{r}");
 }
 
-/// `status` lists this agent's jobs in START order (python's dict is
-/// insertion-ordered).
+/// `status` lists this agent's jobs in START order (insertion-ordered).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_lists_jobs_in_start_order() {
     let Some(py) = find_real_python() else {
@@ -2207,8 +2204,7 @@ async fn output_is_collected_raw_like_python() {
     );
 }
 
-/// A line past asyncio's 64 KiB default is read whole: python raises the
-/// StreamReader limit to 16 MiB, so a program's long line does not end the pipe
+/// A line past asyncio's 64 KiB default is read whole: the reader limit is 16 MiB, so a program's long line does not end the pipe
 /// with `[pump error]`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_overlong_line_is_read_whole() {
@@ -2298,7 +2294,7 @@ async fn liveness_is_process_exit_not_pipe_eof() {
         .result;
 }
 
-/// A spawn failure reads exactly as python's `OSError`.
+/// A spawn failure reads as an `OSError` does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spawn_failure_text_matches_python() {
     let tmp = TempDir::new().unwrap();
@@ -2323,7 +2319,7 @@ async fn a_shell_line_as_command_is_told_how_to_run() {
     assert!(hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"), "{r}");
 }
 
-/// A MISSING `cwd` is named, not the command — CPython's `noexec:chdir` text.
+/// A MISSING `cwd` is named, not the command (the `noexec:chdir` text).
 /// `No such file or directory: 'python3'` for a leg whose cwd does not exist
 /// would send the model hunting an interpreter that is there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2385,7 +2381,7 @@ async fn caller_env_cannot_override_the_control_vars() {
     );
 }
 
-/// The relay coerces like python: a FALSY payload becomes `{}` and a FALSY
+/// The relay coerces: a FALSY payload becomes `{}` and a FALSY
 /// emit target becomes the OWNER (the one-arg `emit(payload)` form).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relay_coerces_falsy_payload_and_target() {
@@ -2501,7 +2497,7 @@ async fn a_watching_program_holds_drain_task_rows() {
     assert!(left.is_empty(), "drain rows leaked past teardown: {left:?}");
 }
 
-/// python `secrets.token_hex(4)` — 8 lowercase hex characters from the OS
+/// Paste names are 8 lowercase hex characters from the OS
 /// CSPRNG, naming a pasted image's scratch file (a JOB's id is its task id).
 #[test]
 fn paste_names_are_pythons_token_hex_4_and_random() {
@@ -2521,7 +2517,7 @@ fn paste_names_are_pythons_token_hex_4_and_random() {
     assert_ne!(sorted, ids, "job ids ascend like a counter: {ids:?}");
 }
 
-/// python `_serve_ctrl` relays a program's `send` UNTOUCHED — one
+/// The relay forwards a program's `send` UNTOUCHED — one
 /// `kernel.call({target, payload})`: no `_call_stack` tag, no cycle/depth
 /// refusal of its own. A kind-B frame is the SAME batch item carrying its body:
 /// a pid and a call row like any other execution.
@@ -2650,8 +2646,7 @@ async fn arg_refusals_are_byte_exact_in_key_order() {
     );
 }
 
-// `_binary_path` as a list of steps on the guest wire — python
-// `test_binary_path_steps.py` (e)'s twins.
+// `_binary_path` as a list of steps on the guest wire.
 #[path = "tests_binary_steps.rs"]
 mod tests_binary_steps;
 
@@ -2720,7 +2715,7 @@ async fn tail_and_grep_read_a_running_job() {
 }
 
 /// A broken `allowed` pattern permits nothing, even one the fullmatch wrapper
-/// would balance into match-everything (python `re.fullmatch` raises).
+/// would balance into match-everything.
 /// `status` is a SNAPSHOT: on a running job it answers at once, the job still running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_is_a_snapshot_of_a_running_job() {

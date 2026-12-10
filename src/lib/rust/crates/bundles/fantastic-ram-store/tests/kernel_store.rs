@@ -5,8 +5,7 @@
 //! back. `kernel_start` refuses to run without a store. Also here: the id
 //! counter's block reservation and the graceful stop landing its last rows.
 //!
-//! The twin of python `tests/kernel/test_memory_store.py`, against the real
-//! `ram_store` bundle.
+//! Run against the real `ram_store` bundle.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -460,7 +459,7 @@ async fn named_dedup_survives_a_restart_on_the_same_store() {
     call_named(&k, "probe", json!({"type": "count"}), "nightly").await;
     k.flush_executions().await;
     let tables = dump(&k).await;
-    // PERSIST THE TREE (python `_testkit.persist`): every record at its address.
+    // PERSIST THE TREE: every record at its address.
     for id in k.agent_ids() {
         let a = k.resolve_target(id.as_str()).unwrap();
         fantastic_kernel::persistence::write_record_at(&a.agent_file(), &a.record()).unwrap();
@@ -690,9 +689,8 @@ impl Handler for FlakyStore {
     }
 }
 
-/// The twin of python `test_a_failed_store_read_in_the_prune_is_loud_and_the_
-/// flusher_lives`: a store READ that fails inside the window prune prunes
-/// nothing (python prints `  [kernel] prune of the kernel's store failed: …` and
+/// A store READ that fails inside the window prune prunes
+/// nothing (it prints `  [kernel] prune of the kernel's store failed: …` and
 /// returns 0); the flush LOOP survives it, so a later execution's rows still
 /// leave RAM without anyone calling `flush_executions`.
 #[tokio::test]

@@ -1,5 +1,4 @@
-//! A PTY `start` with no `command` runs the CHILD's own `$SHELL` — twins of
-//! python `exec_bridge/tests/test_shell_autodiscovery.py`.
+//! A PTY `start` with no `command` runs the CHILD's own `$SHELL`.
 //!
 //! The shell is AUTODISCOVERED from the environment the record passes down
 //! (`inherit_env`/`env`) — never from the kernel's env unless inherited, never

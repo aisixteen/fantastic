@@ -1,4 +1,4 @@
-//! The `Sec-WebSocket-Extensions` negotiation, as python's `websockets` runs it:
+//! The `Sec-WebSocket-Extensions` negotiation, as the `websockets` library runs it:
 //! the header grammar of `websockets.headers`, the server side of uvicorn's
 //! `ServerPerMessageDeflateFactory()` (every parameter left to the client) and
 //! the client side of `enable_client_permessage_deflate` (offer
@@ -6,17 +6,17 @@
 
 use fantastic_bundle::quote_str;
 
-/// The extension's registered name (case-sensitive, as python compares it).
+/// The extension's registered name (case-sensitive).
 pub const NAME: &str = "permessage-deflate";
 
-/// What python's `websockets` client offers: `ClientPerMessageDeflateFactory`
+/// What the `websockets` client offers: `ClientPerMessageDeflateFactory`
 /// with `client_max_window_bits=True` and nothing else requested.
 pub const CLIENT_OFFER: &str = "permessage-deflate; client_max_window_bits";
 
-/// The header's name, as python's errors spell it.
+/// The header's name, as the library's errors spell it.
 const HEADER: &str = "Sec-WebSocket-Extensions";
 
-/// One side of a negotiated connection — python `PerMessageDeflate`'s four
+/// One side of a negotiated connection — the four
 /// settings. `remote_*` governs what this side DECODES, `local_*` what it
 /// ENCODES.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,12 +151,12 @@ impl Cursor<'_> {
     }
 }
 
-/// python `websockets.headers.parse_extension` — one header value (surrounding
-/// whitespace already stripped, as python's header reader does) into the
+/// `websockets.headers.parse_extension`: one header value (surrounding
+/// whitespace already stripped) into the
 /// offered extensions, `1#item` with empty list elements ignored.
 ///
 /// # Errors
-/// python's `InvalidHeaderFormat` text.
+/// The `InvalidHeaderFormat` text.
 pub fn parse_extension(header: &str) -> Result<Vec<ExtHeader>, String> {
     let c = Cursor {
         chars: header.chars().collect(),
@@ -190,8 +190,8 @@ pub fn parse_extension(header: &str) -> Result<Vec<ExtHeader>, String> {
     Ok(items)
 }
 
-/// Every value of the header (python `headers.get_all`), each stripped of
-/// `" \t"` as python's reader stores it, parsed and concatenated.
+/// Every value of the header (`headers.get_all`), each stripped of
+/// `" \t"`, parsed and concatenated.
 fn parse_all(values: &[&str]) -> Result<Vec<ExtHeader>, String> {
     let mut out = Vec::new();
     for v in values {
@@ -200,7 +200,7 @@ fn parse_all(values: &[&str]) -> Result<Vec<ExtHeader>, String> {
     Ok(out)
 }
 
-/// python `build_extension`.
+/// Build the extension header value.
 #[must_use]
 pub fn build_extension(extensions: &[ExtHeader]) -> String {
     extensions
@@ -234,7 +234,7 @@ struct Extracted {
     client_max_window_bits: Option<Bits>,
 }
 
-/// A python `NegotiationError` (its subclasses included): the offer is skipped.
+/// A `NegotiationError` (its subclasses included): the offer is skipped.
 struct Negotiation;
 
 fn window_bits(value: Option<&str>) -> Option<u8> {
@@ -312,7 +312,7 @@ fn build_params(
     out
 }
 
-/// python's `zlib.compressobj(wbits=-8)` raises `Invalid initialization
+/// `zlib.compressobj(wbits=-8)` raises `Invalid initialization
 /// option` (raw deflate has no 256-byte window); `PerMessageDeflate.__init__`
 /// builds its compressor at once unless it resets per message.
 fn compressor_refused(p: &Params) -> bool {
@@ -321,7 +321,7 @@ fn compressor_refused(p: &Params) -> bool {
 
 // ── the server (uvicorn: `ServerPerMessageDeflateFactory()`) ────────
 
-/// Why a server handshake cannot answer `101`: python's own status and body.
+/// Why a server handshake cannot answer `101`: its own status and body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// `400` — the header does not parse (`InvalidHandshake`).
@@ -333,7 +333,7 @@ pub enum Refused {
 /// The ONE server answer to a client's `Sec-WebSocket-Extensions` values:
 /// `Ok(None)` = no extension (nothing offered, or nothing acceptable),
 /// `Ok(Some((response_header, params)))` = permessage-deflate, `Err` = the
-/// handshake fails with python's status and body.
+/// handshake fails with that status and body.
 ///
 /// uvicorn's factory has every parameter at its default, so the server echoes
 /// the client's own requests: `server_no_context_takeover`,
@@ -343,7 +343,7 @@ pub enum Refused {
 /// is skipped; only the first acceptable offer is taken.
 ///
 /// # Errors
-/// [`Refused`], with python's response body.
+/// [`Refused`], with the response body.
 pub fn server_negotiate(values: &[&str]) -> Result<Option<(String, Params)>, Refused> {
     if values.is_empty() {
         return Ok(None);
@@ -396,7 +396,7 @@ pub fn server_negotiate(values: &[&str]) -> Result<Option<(String, Params)>, Ref
 
 // ── the client (`enable_client_permessage_deflate`) ─────────────────
 
-/// python's repr of an extension's parameter list: `[('a', None), ('b', '1')]`.
+/// The repr of an extension's parameter list: `[('a', None), ('b', '1')]`.
 fn params_repr(params: &[ExtParam]) -> String {
     let items: Vec<String> = params
         .iter()
@@ -413,11 +413,11 @@ fn params_repr(params: &[ExtParam]) -> String {
 
 /// The client's reading of the server's `Sec-WebSocket-Extensions` values,
 /// after offering [`CLIENT_OFFER`]: `Ok(None)` = no extension, `Ok(Some)` =
-/// permessage-deflate with what the server chose. python's
+/// permessage-deflate with what the server chose, as
 /// `ClientProtocol.process_extensions` + `process_response_params`.
 ///
 /// # Errors
-/// The text of the python exception that fails the connection (an extension it
+/// The text of the exception that fails the connection (an extension it
 /// cannot accept is `NegotiationError`; an unparsable header is
 /// `InvalidHeaderFormat`; a 256-byte compressor window is zlib's refusal).
 pub fn client_accept(values: &[&str]) -> Result<Option<Params>, String> {

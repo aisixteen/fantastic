@@ -1,5 +1,5 @@
-//! The frame transform — python `websockets.extensions.permessage_deflate.
-//! PerMessageDeflate.decode` / `.encode`, rule for rule: a compressed message's
+//! The frame transform, following `websockets.extensions.permessage_deflate`'s
+//! `PerMessageDeflate.decode` / `.encode`: a compressed message's
 //! FIRST frame carries RSV1, its continuation frames follow it, control frames
 //! pass untouched, every outgoing data frame is compressed (`Z_SYNC_FLUSH`, the
 //! trailing `00 00 ff ff` cut on the final frame), and a side that resets per
@@ -14,7 +14,7 @@ use super::negotiate::Params;
 /// What a sync flush ends with, cut from a final frame and put back to decode it.
 const EMPTY_UNCOMPRESSED_BLOCK: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
 
-/// The largest message a peer may inflate to: python's `max_size` on both legs
+/// The largest message a peer may inflate to: `max_size` on both legs
 /// (uvicorn's `ws_max_size`, the ws_bridge client's `max_size=2**24`).
 pub const MAX_SIZE: usize = 1 << 24;
 
@@ -32,7 +32,7 @@ fn zlib_err(e: impl std::fmt::Display) -> io::Error {
     )
 }
 
-/// zlib's raw inflate takes an 8-bit window (python's `decompressobj(wbits=-8)`);
+/// zlib's raw inflate takes an 8-bit window (`decompressobj(wbits=-8)`);
 /// flate2 asks for 9..=15. A 512-byte window inflates every stream a 256-byte
 /// one does, so 8 is read with 9.
 fn decoder(bits: u8) -> Decompress {
@@ -41,7 +41,7 @@ fn decoder(bits: u8) -> Decompress {
 
 fn encoder(bits: u8) -> io::Result<Compress> {
     if bits < 9 {
-        // python `zlib.compressobj(wbits=-8)`: raw deflate has no 256-byte window
+        // `zlib.compressobj(wbits=-8)` fails here: raw deflate has no 256-byte window
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid initialization option",
@@ -60,12 +60,12 @@ pub struct PerMessageDeflate {
     params: Params,
     decoder: Option<Decompress>,
     encoder: Option<Compress>,
-    /// python `decode_cont_data`: the message being received is compressed.
+    /// The message being received is compressed.
     decode_cont: bool,
 }
 
 impl PerMessageDeflate {
-    /// python `PerMessageDeflate.__init__`: the long-lived (de)compressors are
+    /// The long-lived (de)compressors are
     /// built now; a side that resets per message builds them per message.
     ///
     /// # Errors
@@ -86,7 +86,7 @@ impl PerMessageDeflate {
         })
     }
 
-    /// python `decode`: `Some(payload)` = the frame was compressed, here is
+    /// `Some(payload)` = the frame was compressed, here is
     /// its plain payload (RSV1 is to be cleared); `None` = pass it as it is.
     ///
     /// # Errors
@@ -133,7 +133,7 @@ impl PerMessageDeflate {
         Ok(Some(out))
     }
 
-    /// python `encode`: a data frame's compressed payload, and whether the
+    /// A data frame's compressed payload, and whether the
     /// frame carries RSV1 (the first frame of a message does); `None` for a
     /// control frame, which passes as it is.
     ///
@@ -171,7 +171,7 @@ impl PerMessageDeflate {
     }
 }
 
-/// Inflate ALL of `input` (`decompress(data, max_length)` with python's
+/// Inflate ALL of `input` (`decompress(data, max_length)` with the
 /// `max_size` guard).
 fn inflate(d: &mut Decompress, input: &[u8]) -> io::Result<Vec<u8>> {
     let start = d.total_in();
@@ -204,7 +204,7 @@ fn inflate(d: &mut Decompress, input: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
-/// `compress(data) + flush(Z_SYNC_FLUSH)` — python's two zlib calls, in that
+/// `compress(data) + flush(Z_SYNC_FLUSH)` — two zlib calls, in that
 /// order: the input goes in under `Z_NO_FLUSH` first, so even an EMPTY message
 /// gets its own sync marker (zlib refuses a second sync flush with nothing new
 /// in between).

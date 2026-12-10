@@ -1,5 +1,4 @@
-//! TEST WIRING for an AI agent's memory store — the twin of python
-//! `_testkit.ensure_memory` / `memory_meta`. An AI agent keeps its conversation in
+//! TEST WIRING for an AI agent's memory store. An AI agent keeps its conversation in
 //! the memory store its record names, and the agent reaches it only by a line in
 //! its own `can` (no defaults). Tests compose it the way an operator would: one
 //! `ram_store` under the root, the agent holding `memory: {call: ["*"]}`. The store

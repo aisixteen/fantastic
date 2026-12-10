@@ -32,7 +32,7 @@ use std::sync::Arc;
 pub const HANDLER_MODULE: &str = "web_ws.tools";
 
 /// The path pattern this leg mounts on its parent `web` host. A literal —
-/// python bakes the same `{host_id}` placeholder, and the WS proxy reads the
+/// the `{host_id}` placeholder is baked in, and the WS proxy reads the
 /// matched segment as the host label. This is the catch-all a leg mounts when
 /// its record names no `route`.
 pub const PATH_PATTERN: &str = "/{host_id}/ws";

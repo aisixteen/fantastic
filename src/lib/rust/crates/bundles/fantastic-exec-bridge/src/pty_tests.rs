@@ -1,6 +1,5 @@
-//! A terminal is a PTY JOB (terminal_backend merged in) — twins of python
-//! `exec_bridge/tests/test_pty_jobs.py`, plus the record-owned environment
-//! (`test_the_kernel_env_reaches_a_child_only_by_name`).
+//! A terminal is a PTY JOB (terminal_backend merged in), plus the record-owned environment
+//! (`the_kernel_env_reaches_a_child_only_by_name`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -403,8 +402,7 @@ fn an_unreaped_zombie_does_not_exist() {
 /// session, so killing the leader alone (and the tty's hangup, which reaches the
 /// foreground group only) would leave `sleep &` and a `nohup` running,
 /// reparented to init. `stop` and `delete_agent` (the kernel's shutdown runs the
-/// same teardown) kill the whole session — on Windows, the job's Job Object. Twin
-/// of python `test_every_teardown_kills_the_whole_session`.
+/// same teardown) kill the whole session — on Windows, the job's Job Object.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_teardown_kills_the_whole_session() {
     let (command, args, env, typed) = fantastic_exec::sys::interactive_shell();
@@ -458,7 +456,6 @@ async fn every_teardown_kills_the_whole_session() {
 
 /// A plain (pipe) job leads its own session too, so `stop` and `delete_agent`
 /// take what it launched — a script's `sleep &` and a `nohup` included.
-/// Twin of python `test_stop_and_delete_kill_everything_a_job_launched`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_and_delete_kill_everything_a_job_launched() {
     let (command, args, env) = fantastic_exec::sys::launcher_job();
@@ -646,8 +643,7 @@ sys.stdin.readline()
 
 /// A viewer that streamed but never acked (a reloaded page) leaves `unacked` past
 /// HIGH and the reader paused. The new viewer's `output` replay hands it everything
-/// so far, so it zeroes the count and resumes the reader — python
-/// `test_a_replay_clears_the_backlog_a_gone_viewer_left`.
+/// so far, so it zeroes the count and resumes the reader.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replay_clears_the_backlog_a_gone_viewer_left() {
     replay_clears_the_backlog("term_f", FLOOD).await;

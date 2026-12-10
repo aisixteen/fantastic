@@ -1,5 +1,5 @@
 //! codec — the binary-safe frame codec shared by every transport (web_ws WS frames,
-//! ws_bridge, relay_connector). Mirrors `python/bundled_agents/io/io_bridge/_codec.py`.
+//! ws_bridge, relay_connector).
 //!
 //! A frame is a JSON envelope. A frame whose payload carries raw bytes (a `read_stream`
 //! chunk, audio) is a **binary frame**:
@@ -19,11 +19,9 @@
 //! `"a.b"`), `["data", "items", 0, "data"]`. A dotted string could not tell the key
 //! `"a.b"` from the nested `a` → `b`, so it is refused ([`fantastic_bundle::path`]).
 //!
-//! Rust note vs python: `serde_json::Value` cannot hold a raw `&[u8]`, so here the JSON
-//! header and the raw body are carried SEPARATELY (python finds/restores the bytes value
-//! inside the dict; rust passes the body alongside, with the path it sits at — the
-//! kernel's `Blob`). The **wire layout is identical**, so a rust leg and a python web_ws
-//! interoperate byte-for-byte. Python's `set_path` is [`fantastic_bundle::path::set_path`].
+//! `serde_json::Value` cannot hold a raw `&[u8]`, so the JSON header and the raw body
+//! are carried SEPARATELY (the body is passed alongside, with the path it sits at — the
+//! kernel's `Blob`). Path placement is [`fantastic_bundle::path::set_path`].
 //!
 //! The text/binary split is carried by the TRANSPORT, not guessed here — every
 //! transport today is WS-based (web_ws, ws_bridge, relay_connector over the relay)
@@ -35,22 +33,20 @@ use serde_json::Value;
 /// THE ONE FRAME CAP every wire leg holds: 16 MiB — a WS frame (`ws_bridge`'s
 /// `max_size`, the relay's `MAX_FRAME`, the web_ws socket), an exec_bridge
 /// control-fd frame, and a web_rest request body (the http face of the same
-/// envelope). Larger data moves in chunks (`write_stream`). Python
-/// `io_bridge.MAX_FRAME`.
+/// envelope). Larger data moves in chunks (`write_stream`).
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
-/// Encode ONE envelope for a TEXT frame — python `encode_frame`'s text half,
-/// `json.dumps(envelope, default=str)`: `, ` / `: ` separators and
-/// `ensure_ascii`, so `·` leaves as `·` exactly as python sends it. Every
+/// Encode ONE envelope for a TEXT frame: `, ` / `: ` separators and
+/// `ensure_ascii`, so `·` leaves as `·`. Every
 /// server→client text frame on every transport goes through here.
 pub fn encode_frame(envelope: &Value) -> String {
     fantastic_bundle::py_json_dumps(envelope, true, None)
 }
 
-/// Encode a binary frame `[4B len | header | body]` — python `encode_frame`'s binary
-/// half. `header` is the envelope holding `null` where the body belongs; `path` is
+/// Encode a binary frame `[4B len | header | body]`.
+/// `header` is the envelope holding `null` where the body belongs; `path` is
 /// that slot's steps from the envelope root, written as `_binary_path` (a JSON array,
-/// last key of the header, as python's `head_obj["_binary_path"] = path` puts it).
+/// last key of the header).
 pub fn encode_binary_frame(header: &Value, path: &[Step], body: &[u8]) -> Vec<u8> {
     let mut header = header.clone();
     if let Value::Object(m) = &mut header {
@@ -64,13 +60,13 @@ pub fn encode_binary_frame(header: &Value, path: &[Step], body: &[u8]) -> Vec<u8
     out
 }
 
-/// JSON off the wire, STRICTLY — python `io_bridge.loads`: only values EVERY
+/// JSON off the wire, STRICTLY: only values EVERY
 /// runtime can hold. Refused, each as the caller's
 /// one "not valid JSON" answer:
 ///   * `NaN`, `Infinity`, `-Infinity` — not JSON (serde never parses them);
 ///   * an integer outside int64, or a number that overflows a double — this
 ///     crate's `arbitrary_precision` would otherwise carry `12345678901234567890`
-///     and `1e400` through as text, a value python refuses;
+///     and `1e400` through as text, a value this loader refuses;
 ///   * a lone surrogate in a string — not text (serde refuses the escape).
 ///
 /// # Errors
@@ -90,7 +86,7 @@ pub fn loads_slice(data: &[u8]) -> Result<Value, String> {
     loads(text)
 }
 
-/// python's `parse_int=_int64, parse_float=_finite`, over a parsed tree.
+/// Every integer must fit int64 and every float must be finite, over a parsed tree.
 fn strict_numbers(v: &Value) -> Result<(), String> {
     match v {
         Value::Number(n) => {
@@ -110,29 +106,28 @@ fn strict_numbers(v: &Value) -> Result<(), String> {
     }
 }
 
-/// One decoded binary frame — python `decode_frame`'s result, split the way a
+/// One decoded binary frame, split the way a
 /// `Value` needs it: the envelope with `_binary_path` popped and `null` placed in
 /// the body's slot, the slot's steps, and the raw body beside them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinaryFrame {
-    /// The envelope; `null` sits where python's dict holds the bytes.
+    /// The envelope; `null` sits where the body belongs.
     pub head: Value,
     /// Where the body belongs, from the envelope root. `None` when the header
-    /// named no slot (absent or `null`): python places no body then.
+    /// named no slot (absent or `null`): no body is placed then.
     pub path: Option<Vec<Step>>,
     /// The raw trailing bytes.
     pub body: Vec<u8>,
 }
 
-/// Decode a binary frame `[4B len | header | body]` — python `decode_frame`. The
+/// Decode a binary frame `[4B len | header | body]`. The
 /// header is parsed STRICTLY ([`loads`]); when it is an object its `_binary_path`
 /// is popped and the slot checked by placing `null` there
-/// ([`fantastic_bundle::path::set_path`] — every step must hold, exactly as
-/// python's placement of the bytes must).
+/// ([`fantastic_bundle::path::set_path`] — every step must hold).
 ///
 /// # Errors
 /// A short / malformed frame, a header [`loads`] refuses, or
-/// `bad _binary_path <repr>: <why>` — python's text — for a path that names no
+/// `bad _binary_path <repr>: <why>` for a path that names no
 /// slot (the old dotted string included).
 pub fn decode_binary_frame(data: &[u8]) -> Result<BinaryFrame, String> {
     if data.len() < 4 {
@@ -144,7 +139,7 @@ pub fn decode_binary_frame(data: &[u8]) -> Result<BinaryFrame, String> {
     }
     let mut head: Value = loads_slice(&data[4..4 + h])?;
     let body = data[4 + h..].to_vec();
-    // `head.pop("_binary_path", None)`: JSON null is python's "absent".
+    // `head.pop("_binary_path", None)`: JSON null means "absent".
     let raw = match &mut head {
         Value::Object(m) => m.shift_remove("_binary_path").filter(|p| !p.is_null()),
         _ => None,
@@ -166,7 +161,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Python's `io_bridge.loads` refuses what not every runtime can hold.
+    /// `loads` refuses what not every runtime can hold.
     #[test]
     fn loads_refuses_what_python_refuses() {
         assert_eq!(
@@ -188,7 +183,7 @@ mod tests {
         ] {
             assert!(loads(bad).is_err(), "accepted {bad}");
         }
-        // A tiny float underflows to 0.0 — finite, accepted (python agrees).
+        // A tiny float underflows to 0.0 — finite, accepted.
         assert!(loads("[1e-400, 2.5, 1E3]").is_ok());
         // A strict header refuses the whole frame.
         let head = br#"{"type":"call","n":99999999999999999999}"#;
@@ -229,7 +224,7 @@ mod tests {
         assert_eq!(got.body, body);
     }
 
-    /// python `test_a_literal_dotted_key_round_trips_beside_its_nested_twin`.
+    /// A literal dotted key round-trips beside its nested twin.
     #[test]
     fn a_literal_dotted_key_round_trips_beside_its_nested_twin() {
         let env = json!({"type": "call", "id": "1", "target": "echo",
@@ -250,7 +245,7 @@ mod tests {
         );
     }
 
-    /// python `test_nested_list_and_odd_key_paths_round_trip`.
+    /// Nested list and odd key paths round-trip.
     #[test]
     fn nested_list_and_odd_key_paths_round_trip() {
         for (env, path) in [
@@ -284,7 +279,7 @@ mod tests {
         wire
     }
 
-    /// python `test_a_frame_with_no_path_places_nothing`.
+    /// A frame with no path places nothing.
     #[test]
     fn a_frame_with_no_path_places_nothing() {
         for head in [
@@ -297,7 +292,7 @@ mod tests {
         }
     }
 
-    /// python `test_a_malformed_path_off_the_wire_is_one_error`: every bad
+    /// A malformed path off the wire is one error: every bad
     /// path is ONE error, `bad _binary_path <repr>: <why>`.
     #[test]
     fn a_malformed_path_off_the_wire_is_one_error() {

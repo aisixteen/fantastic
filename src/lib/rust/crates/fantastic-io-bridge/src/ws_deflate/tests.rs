@@ -1,4 +1,4 @@
-//! Every expected value below is python's: the negotiation vectors were measured
+//! Every expected value below is the `websockets` library's: the negotiation vectors were measured
 //! against uvicorn 0.46 / websockets 16.0 with raw
 //! upgrade requests, the frame payloads were produced by websockets'
 //! `PerMessageDeflate.encode`.
@@ -101,7 +101,7 @@ fn the_server_answers_each_offer_as_uvicorn_does() {
 }
 
 /// What uvicorn refuses, and its body: an unparsable header is a `400`, a
-/// 256-byte server window a `500` (python's zlib cannot build that compressor).
+/// 256-byte server window a `500` (zlib cannot build that compressor).
 #[test]
 fn the_server_refuses_what_uvicorn_refuses() {
     for (offer, want) in [
@@ -149,7 +149,7 @@ fn the_server_refuses_what_uvicorn_refuses() {
 }
 
 /// The client offers what `websockets.connect` offers and accepts the answers a
-/// python server gives.
+/// uvicorn server gives.
 #[test]
 fn the_client_offers_and_accepts_as_websockets_does() {
     assert_eq!(CLIENT_OFFER, "permessage-deflate; client_max_window_bits");
@@ -213,7 +213,7 @@ fn the_header_grammar_is_websockets_headers() {
     );
 }
 
-/// python's `PerMessageDeflate.encode` output, decoded here: a context kept
+/// `websockets`' `PerMessageDeflate.encode` output, decoded here: a context kept
 /// across messages, one reset per message, a 4096-window, an empty message and
 /// a fragmented one.
 #[test]
@@ -358,7 +358,7 @@ async fn the_client_negotiates_from_the_response_head() {
     let head = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
                  Sec-WebSocket-Extensions: permessage-deflate; server_max_window_bits=12; \
                  client_max_window_bits=12\r\n\r\n";
-    // python's first message, as `websockets.serve` sends it (unmasked)
+    // the first message, as `websockets.serve` sends it (unmasked)
     let mut pmd = PerMessageDeflate::new(p(false, false, 12, 12)).unwrap();
     let (wire, _) = pmd.encode(0x1, true, b"{\"ok\": 1}").unwrap().unwrap();
     let mut first = vec![0xc1, wire.len() as u8];
