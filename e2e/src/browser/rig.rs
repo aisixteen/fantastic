@@ -692,9 +692,46 @@ impl Rig {
         self.seed_host_agent(&folder, &Value::Object(fields))?;
         self.start().await?;
         if let Some(m) = meta {
+            let watch = crate::fswatch::Watch::tree(&self.state());
             self.move_cell(canvas, &id, &m).await?;
+            self.held(canvas, &id, &m, &watch).await?;
         }
         Ok(json!({"id": id}))
+    }
+
+    /// Wait until the canvas's SAVED state (its `canvas` blob in `memory.db`) holds cell `id` at
+    /// `meta`'s place. `move` answers when the kernel has taken the new place; the canvas applies and
+    /// saves it as it follows that event, a moment later, and its `state` verb reads the document in
+    /// RAM: a host stopped before the save boots with the cell in free space. The state tree is
+    /// watched (the store's writes land in it) and each change wakes a read; 10 s is the guard.
+    async fn held(&self, canvas: &str, id: &str, meta: &Value, watch: &crate::fswatch::Watch) -> crate::Result<()> {
+        let mut want = [0.0_f64; 4];
+        for (i, k) in GEOMETRY.iter().enumerate() {
+            want[i] = meta.get(*k).and_then(Value::as_f64).ok_or_else(|| format!("{canvas}: cell {id}: the place {meta} names no `{k}`"))?;
+        }
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if self.saved_place(canvas, id) == Some(want) {
+                return Ok(());
+            }
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, watch.event()).await.is_err() {
+                return Err(format!("{canvas}: cell {id} was never saved at {meta}").into());
+            }
+        }
+    }
+
+    /// Cell `id`'s `[x, y, w, h]` as canvas `canvas` last SAVED it (the `canvas` blob of its owner row
+    /// in the sqlite store `memory.db`); `None` while the store, the blob or the cell is not there yet.
+    fn saved_place(&self, canvas: &str, id: &str) -> Option<[f64; 4]> {
+        let db = rusqlite::Connection::open_with_flags(self.state().join("memory.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        let mut q = db.prepare("SELECT owner, data FROM blobs WHERE ref = 'canvas'").ok()?;
+        let rows: Vec<(String, Vec<u8>)> = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).ok()?.flatten().collect();
+        let tail = format!("|{canvas}");
+        let (_, data) = rows.into_iter().find(|(owner, _)| owner.ends_with(&tail))?;
+        let doc: Value = serde_json::from_slice(&data).ok()?;
+        let p = &doc["cells"][id];
+        Some([p["x"].as_f64()?, p["y"].as_f64()?, p["w"].as_f64()?, p["h"].as_f64()?])
     }
 
     /// The state-relative folder of agent `id`'s record (the main canvas: [`FOLDER`]).
