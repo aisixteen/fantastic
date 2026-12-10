@@ -549,7 +549,15 @@ export function mount(ctx) {
     });
     return w;
   }
-  function paintTree() {
+  // The list is rebuilt whole; the scrolling box keeps its offset across the rebuild (an empty
+  // host shrinks the box's content and the browser clamps scrollTop to 0).
+  function rebuilt(box, build) {
+    var top = box.scrollTop;
+    build();
+    box.scrollTop = top;
+  }
+  function paintTree() { rebuilt($("tree").parentNode, paintTreeRows); }
+  function paintTreeRows() {
     var host = $("tree"); host.textContent = "";
     if (!st.tree) return;
     var searching = st.filter.trim() !== "";
@@ -577,7 +585,8 @@ export function mount(ctx) {
     w.appendChild(b);
     return w;
   }
-  function paintPins() {
+  function paintPins() { rebuilt($("pins"), paintPinRows); }
+  function paintPinRows() {
     var host = $("pins"); host.textContent = "";
     var searching = st.filter.trim() !== "" || st.full;
     var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, now: Date.now() / 1000 }) : [];
