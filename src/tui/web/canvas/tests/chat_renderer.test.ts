@@ -35,9 +35,18 @@ test("an exec end message whose result is not JSON stays as it is (still muted)"
 });
 
 test("a normal user message is still the person's bubble", () => {
-  const out = plain(api.shapeRows([row(1, "user", "hello"), row(2, "user", "[from planner · msg 4] [exec job x ended] {}")]));
+  const out = plain(api.shapeRows([row(1, "user", "hello"), row(2, "user", "[from planner · msg 4] [exec job 7 ended] {}")]));
   assert.equal(out[0]!["muted"], undefined);
   assert.deepEqual([out[0]!["role"], out[0]!["text"]], ["user", "hello"]);
   assert.equal(out[1]!["muted"], undefined, "a message from another agent is not an exec end");
   assert.equal(out[1]!["sender"], "planner");
+});
+
+test("the head in the middle of a user text, or on an assistant row, is not an exec end", () => {
+  const out = plain(api.shapeRows([row(1, "user", "see [exec job 7 ended] {}"), row(2, "assistant", '[exec job 7 ended] {"a":1}')]));
+  assert.equal(out.length, 2);
+  assert.equal(out[0]!["muted"], undefined, "mid-text: still the person's bubble");
+  assert.deepEqual([out[0]!["role"], out[0]!["text"]], ["user", "see [exec job 7 ended] {}"]);
+  assert.equal(out[1]!["muted"], undefined, "an assistant row is never muted");
+  assert.equal(out[1]!["role"], "assistant");
 });

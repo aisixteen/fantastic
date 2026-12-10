@@ -21,7 +21,7 @@ fn renderer_is_declared() {
 #[test]
 fn exec_end_message_is_muted_and_formatted() {
     let source = AiChatBundle.renderer(&Map::new()).expect("the chat has a renderer");
-    for kept in ["[exec job ", "JSON.stringify(v, null, 2)", ".who.muted .msg", "muted: true"] {
+    for kept in ["[exec job ", "JSON.stringify(v, null, 2)", ".who.muted .msg", "muted: true", "(muted ? \" muted\" : \"\")", "it.muted === true"] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
 }
