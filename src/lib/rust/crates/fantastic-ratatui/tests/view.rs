@@ -132,6 +132,7 @@ fn a_bad_view_is_refused_with_a_sentence() {
         (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
         (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
         (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
+        (VIEW.replace("\"arg\": \"q\"", "\"arg\": \"q\", \"into\": \"nope\""), "input.into"),
         (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
         (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
         (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
@@ -153,4 +154,15 @@ fn a_refusal_draws_in_the_area() {
     let mut buf = Buffer::empty(area);
     fantastic_ratatui::draw_refusal("block `x` is bad", area, &mut buf);
     assert!(rows(&buf).join("\n").contains("block `x` is bad"));
+}
+
+#[test]
+fn an_input_into_names_a_block_that_exists() {
+    let src = |into: &str| format!(r#"{{"layout": {{"direction": "Vertical", "constraints": [{{"Fill": 1}}, {{"Length": 3}}]}}, "blocks": [
+        {{"id": "hits", "widget": "list", "items": "matches", "item": [{{"path": "id"}}]}},
+        {{"id": "q", "widget": "paragraph", "input": {{"verb": "search", "arg": "query", "into": "{into}"}}}}]}}"#);
+    let view = parse(&src("hits")).unwrap();
+    assert_eq!(view.block("q").unwrap().input.as_ref().unwrap().into.as_deref(), Some("hits"));
+    let err = parse(&src("nope")).expect_err("a missing block");
+    assert!(err.contains("input.into"), "{err}");
 }

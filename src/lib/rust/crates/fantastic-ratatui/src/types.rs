@@ -113,6 +113,9 @@ pub struct Input {
     pub args: Map<String, Value>,
     /// The argument that carries the text.
     pub arg: String,
+    /// The block the reply goes to; absent, the view reads again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
 }
 
 /// The widget a block is drawn as.
@@ -232,6 +235,11 @@ impl RatatuiView {
             if let Some(into) = b.enter.as_ref().and_then(|e| e.into.as_ref()) {
                 if !seen.contains(into.as_str()) {
                     return Err(format!("ratatui view: block `{}` enter.into names no block `{into}`", b.id));
+                }
+            }
+            if let Some(into) = b.input.as_ref().and_then(|i| i.into.as_ref()) {
+                if !seen.contains(into.as_str()) {
+                    return Err(format!("ratatui view: block `{}` input.into names no block `{into}`", b.id));
                 }
             }
         }

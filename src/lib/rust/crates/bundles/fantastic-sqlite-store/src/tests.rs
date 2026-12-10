@@ -576,9 +576,9 @@ fn store_ratatui_view_draws_owners_and_never_a_row_body() {
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("rows".into(), serde_json::json!({"tables": {"rows": [{"owner": "owner_one", "row": {"id": 7, "kind": "msg", "role": "user", "content": "BODY TEXT"}}]}}));
-    replies.insert("search".into(), serde_json::json!({"total": 1, "truncated": false, "matches": [{"id": 7, "line": 1, "text": "found text"}]}));
+    replies.insert("hits".into(), serde_json::json!({"total": 8, "truncated": false, "matches": (1..=8).map(|n| serde_json::json!({"id": 7, "line": n, "text": format!("found text {n}")})).collect::<Vec<_>>()}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 80, 40).join("\n");
-    for want in ["owner_one", "msg", "user", "hits 1", "7 1  found text"] {
+    for want in ["owner_one", "msg", "user", "7 1  found text 1", "7 8  found text 8"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
     assert!(!text.contains("BODY TEXT"), "{text}");

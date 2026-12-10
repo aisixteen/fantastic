@@ -174,7 +174,7 @@ impl RatatuiPanel {
             let mut args = input.args.clone();
             args.insert(input.arg.clone(), Value::from(text));
             self.state.borrow_mut().set_input(&b.id, "");
-            Req { payload: Call { verb: input.verb.clone(), args }.payload(None), dest: Dest::Block(b.id.clone()) }
+            Req { payload: Call { verb: input.verb.clone(), args }.payload(None), dest: input.into.clone().map_or(Dest::Reread, Dest::Block) }
         } else if let Some(e) = &b.enter {
             let row = {
                 let st = self.state.borrow();
@@ -364,7 +364,7 @@ mod tests {
          "enter": {"verb": "history", "args": {"job_id": "$row.id"}, "into": "last"}},
         {"id": "last", "widget": "table", "title": "Last", "read": {"verb": "history"}, "rows": "history",
          "columns": [{"label": "result", "path": "result", "width": {"Fill": 1}}]},
-        {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "search", "arg": "query", "args": {"limit": 3}}}
+        {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "search", "arg": "query", "args": {"limit": 3}, "into": "last"}}
       ],
       "on": {"fired": ["last"], "*": ["jobs"]}
     }"#;
@@ -469,9 +469,10 @@ mod tests {
             assert_eq!(p.on_key(key(K::Enter), cx, &mut out), Handled::Yes);
         });
         assert_eq!(sent(&out), vec![json!({"type": "search", "limit": 3, "query": "hi"})]);
-        // the reply is the block's own
+        // the reply goes to the block `into` names
         let mut out = Vec::new();
-        p.on_reply(&json!({"ok": true}), &mut out);
+        p.on_reply(&json!({"history": [{"result": "from_say"}]}), &mut out);
+        assert!(drawn(&p).contains("from_say"));
         // Esc leaves the field; keys are the panel's again
         with_cx(|cx| {
             p.on_key(key(K::Esc), cx, &mut out);

@@ -1,5 +1,5 @@
 {
-  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 12}]},
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 3}, {"Length": 10}]},
   "blocks": [
     {"id": "rows", "widget": "table", "title": "Rows (owner, id, kind, role; never a body)",
      "read": {"verb": "dump"}, "rows": "tables.rows",
@@ -7,17 +7,10 @@
                  {"label": "id", "path": "row.id", "width": {"Length": 12}},
                  {"label": "kind", "path": "row.kind", "width": {"Length": 10}},
                  {"label": "role", "path": "row.role", "width": {"Length": 10}}]},
-    {"id": "search", "widget": "paragraph", "title": "Search your own rows (type, Enter)",
-     "lines": [
-       [{"text": "hits "}, {"path": "total"}, {"text": "  truncated "}, {"path": "truncated"}],
-       [{"path": "matches.0.id"}, {"text": " "}, {"path": "matches.0.line"}, {"text": "  "}, {"path": "matches.0.text"}],
-       [{"path": "matches.1.id"}, {"text": " "}, {"path": "matches.1.line"}, {"text": "  "}, {"path": "matches.1.text"}],
-       [{"path": "matches.2.id"}, {"text": " "}, {"path": "matches.2.line"}, {"text": "  "}, {"path": "matches.2.text"}],
-       [{"path": "matches.3.id"}, {"text": " "}, {"path": "matches.3.line"}, {"text": "  "}, {"path": "matches.3.text"}],
-       [{"path": "matches.4.id"}, {"text": " "}, {"path": "matches.4.line"}, {"text": "  "}, {"path": "matches.4.text"}],
-       [{"path": "matches.5.id"}, {"text": " "}, {"path": "matches.5.line"}, {"text": "  "}, {"path": "matches.5.text"}]
-     ],
-     "input": {"verb": "search", "arg": "query"}}
+    {"id": "query", "widget": "paragraph", "title": "Search your own rows (type, Enter)",
+     "input": {"verb": "search", "arg": "query", "into": "hits"}},
+    {"id": "hits", "widget": "list", "title": "Matches (id, line, text)", "items": "matches",
+     "item": [{"path": "id"}, {"text": " "}, {"path": "line"}, {"text": "  "}, {"path": "text"}]}
   ],
   "on": {"*": ["rows"]}
 }
