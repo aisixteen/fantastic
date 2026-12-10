@@ -1470,7 +1470,7 @@ fn context_notice_shapes() {
             .unwrap()
             .to_string()
     };
-    let n = crate::projection::context_notice("compact", Some("MY SUMMARY"), false, 7, 0, 0);
+    let n = crate::machine::context_notice("compact", Some("MY SUMMARY"), false, 7, 0, 0);
     assert_eq!(n["role"], "user");
     assert!(n.get("tool_calls").is_none());
     let c = text(&n);
@@ -1489,11 +1489,11 @@ fn context_notice_shapes() {
         !c.contains("STRIPPED"),
         "no stripped line when nothing was stripped: {c}"
     );
-    let t = crate::projection::context_notice("truncate", None, true, 3, 0, 0);
+    let t = crate::machine::context_notice("truncate", None, true, 3, 0, 0);
     let tc = text(&t);
     assert!(tc.contains("omitted in place") && !tc.contains("Summary of the dropped span"));
     // A strip reports what left the view, and how to get it back.
-    let s = crate::projection::context_notice("strip", None, false, 0, 4, 27_000);
+    let s = crate::machine::context_notice("strip", None, false, 0, 4, 27_000);
     let sc = text(&s);
     assert!(
         sc.contains(
