@@ -102,10 +102,9 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
     reg.register("keep.store", Keep(Arc::clone(&kept)));
     fantastic_kernel::test_support::register_root_loader(&mut reg);
     let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
-    let root = k.root().expect("root").id.0.clone();
     create(&k, json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"})).await;
     create(&k, json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "work.tools", "id": "w"})).await;
-    create(&k, json!({"type": "update_agent", "id": root, "memory_store_id": "memory"})).await;
+    fantastic_kernel::test_support::use_memory_store(&k, &AgentId::from("memory"));
     let big = "x".repeat(5000);
     let ping = json!({"type": "ping", "text": big});
     let sent = |item: Item| fantastic_kernel::test_support::send_settled(&k, vec![item]);
