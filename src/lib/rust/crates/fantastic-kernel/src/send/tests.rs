@@ -1837,7 +1837,7 @@ async fn state_summary_has_spaced_separators_and_raw_non_ascii() {
     assert_eq!(
         emit["summary"],
         json!(r#"{"type": "say", "text": "héllo"}"#),
-        "python separators and raw non-ASCII"
+        "compact separators and raw non-ASCII"
     );
 }
 

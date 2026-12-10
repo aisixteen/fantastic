@@ -342,7 +342,7 @@ fn single_positional_prints_usage_and_exits_2() {
         .current_dir(tmp.path())
         .output()
         .expect("run fantastic wat");
-    assert_eq!(out.status.code(), Some(2), "python exits 2");
+    assert_eq!(out.status.code(), Some(2), "a bad arg exits 2");
     assert!(out.stdout.is_empty(), "the usage goes to STDERR");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
@@ -469,7 +469,7 @@ fn daemon_stderr_has_no_tracing_prefix() {
     );
     assert!(
         !stderr.contains("agent.yaml"),
-        "python skips a corrupt record silently: {stderr}"
+        "a corrupt record is skipped silently: {stderr}"
     );
 }
 
@@ -607,7 +607,7 @@ fn dotenv_is_loaded_and_announced() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("[kernel] loaded 2 var(s) from .env"),
-        "python announces the count on stderr: {stderr}"
+        "the count is announced on stderr: {stderr}"
     );
     // No .env at all → silence.
     let tmp2 = tempfile::TempDir::new().unwrap();
@@ -701,7 +701,7 @@ fn one_shot_refuses_a_live_lock_with_the_call_line() {
         .current_dir(tmp.path())
         .output()
         .expect("run a one-shot against a live lock");
-    assert_eq!(out.status.code(), Some(1), "python exits 1");
+    assert_eq!(out.status.code(), Some(1), "a live lock exits 1");
     assert!(out.stdout.is_empty(), "stdout stays empty");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
@@ -902,7 +902,7 @@ fn init_refuses_a_live_lock_with_the_init_line() {
         .current_dir(tmp.path())
         .output()
         .expect("run init against a live lock");
-    assert_eq!(out.status.code(), Some(1), "python exits 1");
+    assert_eq!(out.status.code(), Some(1), "a live lock exits 1");
     assert!(out.stdout.is_empty(), "stdout stays empty");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),

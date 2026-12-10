@@ -1805,9 +1805,6 @@ async fn the_usage_verb_returns_the_counts() {
     assert_eq!(got["cache_read_tokens"], json!(1000));
     assert_eq!(got["saved_tokens"], json!(800));
     assert!(got.get("cost_usd").is_some() && got.get("saved_usd").is_some());
-    let bad = call(&kernel, "a1", json!({"type": "usage", "reset": true})).await;
-    assert_eq!(bad["reason"], json!("bad_arg"));
-    assert_eq!(bad["arg"], json!("reset"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

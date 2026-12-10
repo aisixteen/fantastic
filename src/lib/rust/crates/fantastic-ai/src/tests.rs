@@ -5632,7 +5632,7 @@ async fn recall_renders_non_string_content_like_json_dumps() {
     let msgs = r["messages"].as_array().expect("messages");
     assert_eq!(msgs[0]["content"], "{\"k\": \"\\u00e9\"}");
     assert_eq!(msgs[1]["content"], "", "an empty content is itself");
-    assert!(r.get("client_id").is_none(), "python sends no client_id");
+    assert!(r.get("client_id").is_none(), "no client_id is sent");
 }
 
 #[tokio::test]

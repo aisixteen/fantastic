@@ -1497,7 +1497,7 @@ async fn unmatched_paths_and_methods_answer_fastapi_json() {
     assert_eq!(resp.headers()["content-type"], "application/json");
     let body = resp.text().await.unwrap();
     assert_eq!(body, r#"{"detail":"Not Found"}"#);
-    assert_eq!(body.len(), 22, "python measured 22 bytes");
+    assert_eq!(body.len(), 22, "the body is 22 bytes");
 
     // `/rest/files` is mounted POST-only: every other method is 405 allow: POST.
     for method in [
@@ -1569,7 +1569,7 @@ async fn post_to_reflect_literal_dispatches_to_that_target() {
     assert_eq!(
         resp.status().as_u16(),
         200,
-        "python dispatches to target `_reflect`"
+        "a reflect dispatches to target `_reflect`"
     );
     let ack: Value = resp.json().await.expect("json");
     let (body, _) = settles.of(&ack).await;
