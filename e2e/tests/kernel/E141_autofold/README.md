@@ -13,12 +13,13 @@ brings it back as a new row, whole, never refolded.
 - P1: the AI reads the big file. Request 2 carries the read reply folded, with its
   summary, and no body; the store holds it whole.
 - P2: the next send shows the read reply as its tag line and the default type's
-  `<folded id="B" … head="…"/> unfold: {…recall…}` marker, and the two thoughts as
+  `<folded id="B" verb="read" from="files" tokens="…"/> unfold: {…recall…}` marker with
+  its summary on the next line (a fold carries its summary, so no head preview), and the two thoughts as
   `<thought id="N" tokens="…"/>` markers at the top of the next user-side messages (no
   assistant message holds one); none of their text. The AI then `recall`s row B by id:
   the reply holds the whole body.
 - P2b (map-once, the free twin of E168 `unfold`): that marker is the type's template
-  (`res/texts/marker_folded_reply.txt`) filled with the stored row's facts, byte for
+  (`res/texts/marker_folded_reply_kept.txt`) filled with the stored row's facts, byte for
   byte, its unfold call `recall` with row B's id.
 - P3: after the next answer the recall reply is never refolded: the recalled body is still
   whole in the request, and the store row B is still whole.

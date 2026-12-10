@@ -98,7 +98,7 @@ mod images;
 mod life;
 pub mod steps;
 pub mod line_summary;
-pub mod machine;
+pub(crate) mod machine;
 pub mod memory;
 mod model_format;
 pub mod pause;

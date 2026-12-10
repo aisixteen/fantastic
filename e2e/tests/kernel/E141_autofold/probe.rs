@@ -11,11 +11,11 @@
 //!   P1. the AI reads the file (thought, then a `read` call): request 2 carries the read reply
 //!       folded, with its summary, and no body; the store holds it whole; the AI answers `done`;
 //!   P2. the next send: the read reply is its tag line and the default type's `<folded …/>`
-//!       marker, and both thoughts are `<thought …/>` markers on user-side messages (none of
+//!       marker with its summary (no head preview), and both thoughts are `<thought …/>` markers on user-side messages (none of
 //!       their text, no assistant message holds one); the AI then recalls row B by id and the
 //!       recall reply carries the body whole;
 //!   P2b. map-once: the read reply's marker in that request is the type's template
-//!       (`res/texts/marker_folded_reply.txt`) filled with the stored row's facts, byte for
+//!       (`res/texts/marker_folded_reply_kept.txt`) filled with the stored row's facts, byte for
 //!       byte, its unfold call naming row B;
 //!   P3. after the next answer the recall reply is never refolded: the recalled body is still
 //!       whole in the request, and the store row B is still whole;

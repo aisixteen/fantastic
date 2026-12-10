@@ -1,8 +1,12 @@
-//! THE CONTEXT MACHINE'S RULES (#868, #916), in one place: what a stored row is to the
-//! machine (row state), which rows a fold may span, what a compaction writes, the order a
-//! view lists its rows in (recall order) and the form an image row takes in a request.
-//! The steps that read and write the store (assembly, projection, life, retrieval, route,
-//! images) call these rules; none of them is restated there.
+//! THE CONTEXT MACHINE'S RULES (#868, #916), gathered here so far: what a stored row is to
+//! the machine (row state: `NOT_ARRIVALS`, `PASS_ENDS`, `is_task_root`), which rows a fold
+//! may not span (`is_boundary`) and the order a view lists its rows in (recall order:
+//! `listed_entries`, `render_history`, `standing`, `recalls_first`). `assembly`, `life` and
+//! `retrieval` call these rules and re-export what they exported before.
+//!
+//! Not here yet: what a compaction writes (`projection::context_notice`, the image anchors of
+//! `projection`) and the form an image row takes in a request (`images::Form`, `fits`,
+//! `render`); they stay in their modules.
 
 use crate::folds::row_content;
 use crate::history_view::parse_reply_tag;
