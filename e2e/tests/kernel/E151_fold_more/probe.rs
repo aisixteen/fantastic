@@ -1,35 +1,38 @@
-//! kernel/fold_more — the rest of the fold cycle (#556, #532) against a SCRIPTED model. NO MODEL.
+//! kernel/fold_more — the rest of the fold cycle (#556, #532) under the context machine (#868)
+//! against a SCRIPTED model. NO MODEL.
 //!
 //! Rust lane only. Scripted vllm plugs play the model for four `ai_chat.tools` chats (each names
 //! its own `vllm_backend` provider) on the PACKAGED host, next to a `file_bridge` agent (`files`,
 //! an 80 kB file and a folder of 350 files) and an `exec_bridge` agent (`ex`). Every fold check
-//! asserts BOTH halves: the body whole in the request that carries it, the anchor in the next.
-//! `context_window` is 262144, so every body below (over 64,000 chars = AUTOFOLD_AT 16000 tokens,
-//! under the inline cap of about 127,000) is delivered inline.
+//! asserts the machine's cycle: the body folded, with its summary, in the first request that
+//! carries it, its marker in the next, the store row whole; a recall arrives as a new row,
+//! whole, and is never refolded. `context_window` is 262144, so every body below (over 64,000
+//! chars = AUTOFOLD_AT 16000 tokens, under the inline cap of about 127,000) is delivered inline.
 //!
 //!   T  `provider_cache`, a thinking model, on the anthropic wire (the Anthropic mock, a mock key in
 //!      the creds store): vllm strips the cache mark from its wire (#669), anthropic shows it as
 //!      `cache_control` on a block.
-//!      T1  the model thinks, reads, thinks, answers; T2 the model recalls its FIRST thought by
-//!          id: request 1 shows the thought as the marker `<thought id="P" tokens="N"/> unfold: …`
-//!          on a user-side message (never an assistant one), with none of its text,
-//!          request 2 carries the recall reply with the thought WHOLE; T3 the recall reply is
-//!          `<folded id="R" verb="recall" … recalled="id P" …/>` and the thought text is
-//!          nowhere in the request; the store still holds it (a `recall` by the person).
+//!      T1  the model thinks, reads, thinks, answers: request 2 carries the read reply folded,
+//!          with its summary; two assistant rows hold a thought; T2 the model recalls its FIRST
+//!          thought by id: request 1 shows the read reply as its marker and the thought as the
+//!          marker `<thought id="P" tokens="N"/> unfold: …` on a user-side message (never an
+//!          assistant one), with none of its text, request 2 carries the recall reply with the
+//!          thought WHOLE; T3 after the next answer the recall reply is never refolded: it still
+//!          carries the thought whole, and the store still holds it.
 //!      T4  across all those requests: the messages up to the LAST cache mark of a request are
 //!          byte-equal in the next request, and a request never has fewer messages than the one
 //!          before it (the property that makes the provider's cache hit, through a pass that
 //!          produces a thought and the passes after it).
 //!   V  `provider_cache` (the default), other verbs: the reply of an `exec_bridge` `run` (500 lines,
 //!      the verb's own cap) and of a `file_bridge` `list` (350 entries) each go through the same
-//!      cycle as the `read` reply of E141: whole in its own pass, its
-//!      `<folded id="ID" verb="{verb}" from="{agent}" tokens="N" head="…"/>` marker in the
-//!      next with the body gone, the store row whole, `recall` by id gives it whole and the
-//!      recall reply refolds.
+//!      cycle as the `read` reply of E141: folded, with its summary, from its first send, its
+//!      `<folded id="ID" verb="{verb}" from="{agent}" …/>` marker in the next with the body
+//!      gone, the store row whole, `recall` by id gives it whole and the recall reply is never
+//!      refolded.
 //!      `history` is NOT covered here: its reply is a digest paged to what fits inline (the
 //!      `fit_reply` cap, about 25,000 tokens), so reaching 16,000 tokens takes about 450 rows,
-//!      over 200 scripted exchanges; the verb-blind rule is the one the `fantastic-ai`
-//!      unit `a_large_reply_is_whole_the_pass_it_arrives_and_an_anchor_from_the_next` holds.
+//!      over 200 scripted exchanges; the rule is verb-blind, held by the `fantastic-ai` units
+//!      (`tests_autofold.rs`, `tests_machine.rs`).
 //!   N  `caching: none`, the raw mode: no fold, no anchor, no cache mark. The large read reply,
 //!      and a recall reply after it, stay whole in every later request, and the store is as it
 //!      was.
@@ -314,7 +317,7 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     }
 
     // ══ T · provider_cache, a thinking model: a thought by id ═════════════
-    // T1 · two thoughts; the read reply is whole the pass it arrives
+    // T1 · two thoughts; the read reply is folded, with its summary, from its first send
     let passes = rig
         .run(c, AI_T, "T1", "read big.txt", 2,
              &[format!("<think>PLAN-{token}</think>Reading.\n{read}"), format!("<think>SEEN-{token}</think>Got it.\n{done}")])

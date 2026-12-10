@@ -1,20 +1,19 @@
-//! kernel/fold_cache — the fold cycle under `caching` (#556, #571) against a SCRIPTED model. NO MODEL.
+//! kernel/fold_cache — the fold cycle under `caching` (#556, #571) and the context machine (#868)
+//! against a SCRIPTED model. NO MODEL.
 //!
-//! PART B, `caching: provider_cache`: the whole cycle. Autofold (`Caching::folds`,
-//! caching.rs:85-88; Rust history_view.rs:522-603):
+//! PART B, `caching: provider_cache`: the whole cycle. A reply over AUTOFOLD_AT = 16000 tokens
+//! (64,000 chars) is folded, with its summary, from the first request that carries it, and no
+//! byte of a sent request changes after (#868); the store keeps the row whole. The default
+//! type's marker (`res/texts/marker_folded_*.txt`, map-once; a fold carries its summary, so
+//! the marker has no head preview):
 //!
 //!   {tag line}
-//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" head="{line}"/> unfold: {…recall {row id}…}
-//!   <folded id="{row id}" verb="recall" from="{agent}" recalled="id {N}" tokens="{x}"/> unfold: …
+//!   <folded id="{row id}" verb="{verb}" from="{agent}" tokens="{x}" …/> unfold: {…recall {row id}…}
 //!
-//! (the default type's markers, `res/texts/marker_folded_*.txt`, map-once)
-//!
-//! over AUTOFOLD_AT = 16000 tokens (64,000 chars); only an ANSWERED row folds. `recall` by
-//! id: Rust verbs.rs:741. `grep` (query required, optional ids/limit/width): Rust
-//! verbs.rs:60 + retrieval.rs:83-238; it returns {matches:[{id,line,text}], total,
-//! truncated}. The cache mark (#571): `mark()` Rust caching.rs:182-219, set only when
-//! `caching.marks()` (Rust agent_loop.rs:252-256), carried by `render_for_model`
-//! (Rust agent_loop.rs:120-134). The anthropic plug forwards it (Rust
+//! `recall` by id brings the body back as a NEW row, whole, and that row is never refolded.
+//! `grep` (query required, optional ids/limit/width) returns {matches:[{id,line,text}], total,
+//! truncated} and finds a word inside a folded body. The cache mark (#571): every request marks
+//! its last message, and the system block. The anthropic plug forwards it (Rust
 //! fantastic-anthropic-backend lib.rs): a marked row's last block carries
 //! cache_control {"type":"ephemeral"}, a marked system message becomes `system: [{…, cache_control}]`.
 //! The vllm and ollama plugs strip the flag from the wire (#669), so Part B runs the marked chat
@@ -23,9 +22,8 @@
 //!
 //! A test-only `py_agent` `bigdoc_1` (its program written at runtime) supplies one verb doc over
 //! 64,000 chars, read by `reflect bigdoc_1 part=docs tier=detailed` on an instance (no stock docs
-//! reply is that large). A `reflect` reply never folds (history_view.rs `block_folds`: whole
-//! state, superseded instead): it stays whole in every later request, while the read reply and
-//! the recall reply fold.
+//! reply is that large). A `reflect` reply never folds (whole state, superseded instead): it
+//! stays whole in every later request, while the read reply folds.
 //!
 //! The AIs reach `files`, `memory` and `bigdoc_1` by their own `can` lines; an AI with no
 //! line on `creds` gets the unknown answer from it.

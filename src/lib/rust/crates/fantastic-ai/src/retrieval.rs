@@ -15,6 +15,8 @@ use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{
     budget as agent_budget, estimate_one, fit_reply, inline_cap, recent_n as cfg_recent_n,
 };
+use crate::machine::{is_boundary, is_task_root, recalls_first, PIN_SHARE};
+pub(crate) use crate::machine::standing;
 use crate::events::to_caller;
 use crate::folds::member_anchor;
 use crate::folds::{expand_ids, quoted_title, render as fold_render, row_content, row_id};
@@ -594,11 +596,6 @@ fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
     e
 }
 
-/// A fold or a clear: the rows a span may not cross.
-fn is_boundary(row: &Value) -> bool {
-    crate::folds::is_fold(row) || row.get("kind").and_then(Value::as_str) == Some("clear")
-}
-
 /// `context_fold` (operator only — not in the model's howto): fold a chosen
 /// stretch of the agent's VIEW into ONE fold row, the same kind and shape an
 /// automatic fold writes (members in `refs`, reachable by `history {fold}`,
@@ -989,57 +986,6 @@ fn forgettable(
         }
     }
     doomed
-}
-
-/// The share of the recall's target that the standing rows may take before the
-/// newest-first fill (#218).
-const PIN_SHARE: f64 = 0.5;
-
-/// A task root: a user message with no parent, of plain kind (none, `""` or `"user"`),
-/// that is not a reply. A person or a peer sent it, and it sets or changes the task.
-fn is_task_root(r: &Value) -> bool {
-    r.get("role").and_then(Value::as_str) == Some("user")
-        && r.get("parent").is_none_or(Value::is_null)
-        // `r.get("kind") in (None, "", "user")` — EXACTLY those three.
-        && match r.get("kind") {
-            None | Some(Value::Null) => true,
-            Some(Value::String(k)) => k.is_empty() || k == "user",
-            Some(_) => false,
-        }
-        && parse_reply_tag(row_content(r)).is_none()
-}
-
-fn push_new(out: &mut Vec<usize>, i: usize) {
-    if i != 0 && !out.contains(&i) {
-        out.push(i);
-    }
-}
-
-/// The rows of a rebuilt view kept before anything else (#218), in priority order,
-/// unique, never `0` (the goal message is always kept): the FIRST task root (the message
-/// that set this thread's task), the LAST task root (the live one), the newest fold,
-/// then every other task root, newest first.
-pub(crate) fn standing(view: &[Value]) -> Vec<usize> {
-    let roots: Vec<usize> = (1..view.len())
-        .filter(|&i| is_task_root(&view[i]))
-        .collect();
-    let mut out = Vec::new();
-    if let Some(&first) = roots.first() {
-        push_new(&mut out, first);
-    }
-    if let Some(&last) = roots.last() {
-        push_new(&mut out, last);
-    }
-    if let Some(i) = (1..view.len())
-        .rev()
-        .find(|&i| crate::folds::is_fold(&view[i]))
-    {
-        push_new(&mut out, i);
-    }
-    for &i in roots.iter().rev() {
-        push_new(&mut out, i);
-    }
-    out
 }
 
 /// `context_recall`: rebuild this agent's VIEW from its store — with
@@ -1447,31 +1393,6 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
         live_txt,
         degraded,
     })
-}
-
-/// THE RECALL ROWS COME FIRST in the span of messages between two answers (#868, owner
-/// 2026-12-07: the order is written once, here, never re-sorted per request): a `recall`
-/// row is stored after the messages its pass reads, and the view lists it before them, so a
-/// request ends with the messages and its prefix stays the same from pass to pass.
-fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
-    let is_recall = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("recall");
-    let mut out = Vec::with_capacity(rows.len());
-    let mut span: Vec<Value> = Vec::new();
-    let flush = |span: &mut Vec<Value>, out: &mut Vec<Value>| {
-        let (recalls, rest): (Vec<Value>, Vec<Value>) = std::mem::take(span).into_iter().partition(is_recall);
-        out.extend(recalls);
-        out.extend(rest);
-    };
-    for r in rows {
-        if r.get("role").and_then(Value::as_str) == Some("assistant") {
-            flush(&mut span, &mut out);
-            out.push(r);
-        } else {
-            span.push(r);
-        }
-    }
-    flush(&mut span, &mut out);
-    out
 }
 
 /// A recall's end, as steps: its view row written with its folds (one append), then the
