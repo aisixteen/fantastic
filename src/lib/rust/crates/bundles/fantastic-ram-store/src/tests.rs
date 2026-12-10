@@ -947,6 +947,16 @@ async fn web_call_dump_answers_like_dump() {
 }
 
 #[tokio::test]
+async fn a_new_store_dumps_an_empty_tables_rows_list_through_web_call() {
+    let k = store();
+    for q in [json!({"type": "dump"}), json!({"type": "web_call", "payload": {"type": "dump"}})] {
+        let out = call(&k, q, None).await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert_eq!(out["tables"]["rows"], json!([]), "{out}");
+    }
+}
+
+#[tokio::test]
 async fn web_call_search_answers_like_search() {
     let k = store();
     call(&k, json!({"type": "append", "rows": [{"text": "needle here"}, {"text": "hay"}]}), Some("alice")).await;

@@ -1694,6 +1694,17 @@ async fn reflect_has_no_view() {
 }
 
 #[tokio::test]
+async fn a_new_scheduler_lists_no_schedules_directly_and_through_web_call() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    for q in [json!({"type": "list"}), json!({"type": "web_call", "payload": {"type": "list"}})] {
+        let out = ask(&kernel, &sch, q).await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert_eq!(out["schedules"], json!([]), "{out}");
+    }
+}
+
+#[tokio::test]
 async fn web_call_list_answers_like_list() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
