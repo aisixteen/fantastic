@@ -125,7 +125,7 @@ async fn steps(hk: &mut HostKernel, mocks: &[(&'static str, Mock)], key: &str, w
         c.need(rec["id"] == pid.as_str(), format!("{p}: create provider: {}", short(&rec, 200)));
         let got = via(hk, KEYLESS, &pid, json!({"type": "complete", "messages": [{"role": "user", "content": "hi"}]})).await?;
         c.need(is_unknown(&got, &pid), format!("{p}: {KEYLESS} holds no line on the provider: unknown: {}", short(&got, 200)));
-        let cw = read.get"context_window").or_else(|| fields.get("context_window")).cloned();
+        let cw = read.get("context_window").or_else(|| fields.get("context_window")).cloned();
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid,
                            "provider_id": pid, "model": format!("mock-{p}"),
