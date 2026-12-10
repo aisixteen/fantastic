@@ -73,7 +73,7 @@ test("the selected agent leaves the tree: the list selects its first agent row",
     await flush();
     assert.deepEqual(list.selects(), [], "the host named x: nothing is sent");
     await list.change(node("root", [node("mem"), node("lead")]));
-    assert.deepEqual(list.selects(), ["lead"]);
+    assert.deepEqual(list.selects(), ["mem"], "the first agent row the grouped list draws");
   } finally {
     list.unmount();
   }
