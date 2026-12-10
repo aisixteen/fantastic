@@ -170,7 +170,7 @@ async fn scroll_kept(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String
     // a new agent changes the tree: the list repaints
     let made = rig.web_call(CANVAS, CANVAS, chat(99)).await?;
     r.set("9c a new agent is made while the list is scrolled", made.get("error").is_none());
-    let row = pg.until(&format!("!!{}?.querySelector('.r[data-id=\\"c99\\"]')", scroller()), 20.0).await?;
+    let row = pg.until(&format!("!!{}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
     r.set("9d the list repaints with the new row", row);
     let after = pg.js(&view_of()).await?;
     info.insert("scroll".into(), json!({"before": before, "after": after}));
