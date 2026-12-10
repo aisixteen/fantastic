@@ -128,7 +128,9 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
             .unwrap_or_else(|| panic!("no flushed {verb} call row named {name:?} in {}", Value::Array(rows.clone())))
             .clone()
     };
-    let bytes = serde_json::to_string(&ping).unwrap().len();
+    // the length the settle rows count by: `py_json_dumps` separators (", " and ": ")
+    let bytes = fantastic_bundle::py_json_dumps_len(&ping, true);
+    assert_eq!(bytes, serde_json::to_string(&ping).unwrap().len() + 3);
     // unnamed, completed: a digest
     let unnamed = call_of("ping", None);
     assert_eq!(unnamed["payload"], json!({"type": "ping", "bytes": bytes}), "{unnamed}");
