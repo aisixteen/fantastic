@@ -369,6 +369,7 @@ pub async fn play(sc: &Value, rt: &str, spec: &crate::host::KernelSpec, bk: &Bac
     let id = sc["id"].as_str().unwrap_or("scenario");
     let work = crate::oslayer::mkdtemp(&format!("{rt}_{id}_"))?;
     let out = steps(sc, rt, spec, bk, &roster, &work, idle).await;
+    crate::system_blocks::keep(&work);
     let _ = std::fs::remove_dir_all(&work);
     out
 }
