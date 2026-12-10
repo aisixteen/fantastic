@@ -2519,3 +2519,7 @@ mod ledger_tests;
 #[cfg(test)]
 #[path = "send/delivery_tests.rs"]
 mod delivery_tests;
+
+#[cfg(test)]
+#[path = "send/wire_tests.rs"]
+mod wire_tests;

@@ -2,7 +2,7 @@
 # driven over web_rest + web_ws on every host runtime.
 id: secret_marks
 group: kernel
-title: "secret marks: the handler gets the clear value (REST header, ws frame, nested path); call rows, state stream and inbox mirror show [secret]; malformed or `type` marks are bad_arg"
+title: "secret marks: the handler gets the clear value (REST header, ws frame, nested path); call rows show [secret]; a malformed mark is bad_arg"
 runner: probe.rs
 runtimes: [rust]
 costs: free

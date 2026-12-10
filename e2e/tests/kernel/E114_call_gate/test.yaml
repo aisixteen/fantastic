@@ -2,7 +2,7 @@
 # agents sending as themselves (user_probe `send`), driven over web_rest.
 id: call_gate
 group: kernel
-title: "call gate over the wire: the caller's can plus every ancestor's cap, position, $parent, levels, the writer subset, never upward, the unknown answer, ids reusable"
+title: "call gate over the wire: the unknown answer is byte-identical to a missing id; the REST leg is named the verb or create part its lines lack"
 runner: probe.rs
 runtimes: [rust]
 costs: free
