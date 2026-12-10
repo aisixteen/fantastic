@@ -1341,7 +1341,11 @@ mod tests {
         // a new view reaches the open panel at once
         app.out.clear();
         renderer(&mut app, "worker", Some(&VIEW.replace("status", "other")));
-        assert!(app.out.iter().any(|c| matches!(c, Cmd::Send { payload, .. } if payload["type"] == "other")));
+        // the `status` read is still out: its reply is dropped, then the new view's read goes
+        assert!(!app.out.iter().any(|c| matches!(c, Cmd::Send { .. })));
+        let mut out = Vec::new();
+        assert!(app.panels.get_mut("worker").unwrap().on_reply(&serde_json::json!({}), &mut out));
+        assert!(out.iter().any(|c| matches!(c, Cmd::Send { payload, .. } if payload["type"] == "other")));
         // the agent ships none any more: the generic panel
         renderer(&mut app, "worker", None);
         assert_eq!(app.selected_kind(), PanelKind::Generic);
