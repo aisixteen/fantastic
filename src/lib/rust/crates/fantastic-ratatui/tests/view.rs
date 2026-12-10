@@ -132,7 +132,7 @@ fn a_bad_view_is_refused_with_a_sentence() {
         (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
         (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
         (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
-        (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "list"),
+        (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
         (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
         (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
         ("not json".into(), "ratatui view"),
