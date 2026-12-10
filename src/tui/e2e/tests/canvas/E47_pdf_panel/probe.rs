@@ -1,4 +1,6 @@
 //! E47 pdf_panel — served documents through a deny-all file leg.
+//!
+//! Why whole product: a real browser loads served PDFs and files through a deny-all file leg.
 
 use fantastic_e2e::browser::dev_surface::frame_urls;
 use fantastic_e2e::browser::rig::{ask, http_get, Rig, DEFAULT_SIZE};

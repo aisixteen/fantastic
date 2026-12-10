@@ -1,5 +1,7 @@
 //! E78 fit — a panel sizes its frame to what it draws (`ctx.fit()`, open point O5's default).
 //!
+//! Why whole product: the page measures a panel's body in a real browser and sends the canvas `move` with the new size.
+//!
 //! The spec has no `fit` verb. Each panel here is a py_agent whose own verb `fit` emits
 //! `{type: fit, max_width?}`; its renderer hears it (`ctx.agent.on`), calls the page's
 //! `ctx.fit({max_width?})` (the page measures the body and sends the canvas `move` with

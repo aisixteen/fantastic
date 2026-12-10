@@ -1,5 +1,7 @@
 //! kernel/real_relay — the relay MATRIX against the real relay kernel, not a stub. NO MODEL.
 //!
+//! Why whole product: the real `relayd` binary routes between two packaged kernels over a real socket under the group password; a stub would hide what the relay does.
+//!
 //! `relayd` (our relay: a kernel router) is named by `RELAYD`; without it, or without the file, the
 //! test skips by name. It listens on loopback with the group password as its connection secret
 //! (`FANTASTIC_GROUP_TOKEN`, `RELAY_INGRESS_RULE=password_ingress`); a connector dials `ws://<host>/<guid>`

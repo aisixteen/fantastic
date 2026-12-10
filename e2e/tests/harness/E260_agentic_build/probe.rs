@@ -1,5 +1,7 @@
 //! harness/agentic_build — the agentic fixtures on a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: each fixture's `play` runs on the packaged host against a scripted model, and the canary of the build fixture fires on a real run.
+//!
 //! The model tests `build` (E20), `graph_shape` (E32), `plan` (E21) and `docs_mechanics` (E22)
 //! are a fixture, a drive and a scorer. A local OpenAI-compatible server plays the model of an
 //! AI chat on the PACKAGED rust host and each module's `play` runs against it, the SAME code a

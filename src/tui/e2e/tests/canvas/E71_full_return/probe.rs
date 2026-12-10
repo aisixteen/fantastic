@@ -4,6 +4,8 @@
 //! draws, 3) the cells show. Measured in the page, every animation frame: the
 //! WebGL draw calls on the background canvas, and whether the world (the cells) is
 //! visible — no frame may show a cell before the background's first draw.
+//!
+//! Why whole product: every animation frame of a real browser is read for the order of the background draw and the cells' visibility on Esc back to the canvas.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};

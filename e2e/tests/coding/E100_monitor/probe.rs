@@ -1,5 +1,7 @@
 //! coding/monitor — PARALLEL MONITORS stop processes EARLY. LLM-driven.
 //!
+//! Why whole product: four real long-running OS processes are watched and stopped by a real model through exec_bridge monitors, scored on the processes.
+//!
 //! Four long-running workers (jobs of an `exec_bridge` runner) print a line every half
 //! second; three of them print one FATAL line after 40-50 seconds and keep running, the
 //! fourth never does. The model is told WHAT (one monitor per worker, each on its own

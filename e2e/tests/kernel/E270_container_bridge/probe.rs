@@ -1,6 +1,8 @@
 //! kernel/container_bridge — the "each container is a unit at host:port" model, with NO shared or
 //! user-defined network. NO MODEL.
 //!
+//! Why whole product: two containers of the shipped image are published on host ports and the ws_bridge dials across them through the host gateway; a real container runtime is the point.
+//!
 //! Two kernel CONTAINERS of the shipped image (A = client, B = server), each PUBLISHED on the host
 //! (`-p port:port`, all interfaces). A's `ws_bridge` dials B through the built-in host-gateway name
 //! `host.containers.internal:<port_b>`; the host forwards that to B's published port. That is how

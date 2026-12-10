@@ -1,5 +1,7 @@
 //! E138 headless_web — #560: a recorded `web` host listens in every mode.
 //!
+//! Why whole product: `fantastic --headless` is started in a folder a `canvas` run recorded and serves the page, the socket and a second route on one real host.
+//!
 //! After one `canvas` run (which records `web`, the canvas page and its socket leg),
 //! `fantastic --headless` in the same folder serves them: the canvas page, a call through
 //! the canvas's socket (`/canvas_root/ws`: the page's one call, `web_call`, here the

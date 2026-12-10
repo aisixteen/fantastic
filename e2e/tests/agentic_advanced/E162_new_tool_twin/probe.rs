@@ -1,5 +1,7 @@
 //! agentic_advanced/new_tool_twin — an AI writes a NEW agent and uses it as a tool. NO MODEL.
 //!
+//! Why whole product: a scripted model writes a program folder through the file agent and the kernel runs it as a new agent, an OS process, then calls its verb; the whole route runs on the packaged host.
+//!
 //! The free twin of `new_tool` (E160): a local OpenAI-compatible mock plays the model from
 //! a fixed script, and the kernel's own `ai_chat.tools` chat, completing through a
 //! `vllm_backend` provider, runs the chain on the PACKAGED rust host, every test call

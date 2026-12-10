@@ -1,5 +1,7 @@
 //! coding/facts_x_chains — several roots over time, then reach back.
 //!
+//! Why whole product: a real model runs four tasks over time at a 12k window with real folds, and the answer must come from a descent into an early fold.
+//!
 //! The human sends four tasks over time; each reads four fillers and writes its own report.
 //! At a 12k window the early chains fold while later ones run. The final message asks for
 //! the marker that was in task A's files. Scored: four clean reports, and the answer came

@@ -1,5 +1,7 @@
 //! coding/implicit_constraint — constraints stated as PROSE, one of them NEGATIVE.
 //!
+//! Why whole product: a real model must keep a negative constraint in prose through many cuts of its window, scored on the reports it writes to disk.
+//!
 //! `fact_survival`'s rules were "line N must be exactly X" — a shape that practically asks
 //! to be copied into a checkpoint. Real constraints are a paragraph in a README. Two here:
 //!

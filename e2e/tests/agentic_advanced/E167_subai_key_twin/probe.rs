@@ -1,5 +1,7 @@
 //! agentic_advanced/subai_key_twin — the key line a builder hands its new chat. NO MODEL.
 //!
+//! Why whole product: the key line a builder hands its chat is checked against the packaged host's grant checks on every ancestor, with the completion reaching a live HTTP server.
+//!
 //! The free twin of the key wiring in `subai_graph` (E31): the builder `ai` holds the key
 //! store line (`creds: get`, written by the operator beside its `create` line, as E31's
 //! `_wire_builder` writes it) and hands the chat `hour_ai` its own in the `create_agent`

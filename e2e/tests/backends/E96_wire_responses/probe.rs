@@ -1,5 +1,7 @@
 //! backends/wire_responses — the OpenAI Responses wire, measured raw.
 //!
+//! Why whole product: a live endpoint contract probe: the raw Responses wire of the provider is measured with no kernel, and only a live endpoint shows it.
+//!
 //! No kernel and no provider: the endpoint our `responses_backend` talks to, asked
 //! directly with the record the plug builds. What the provider relies on, checked at
 //! the source — and the proxy's contract: raw text out, reasoning as `reasoning_text`,

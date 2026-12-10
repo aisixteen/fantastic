@@ -1,5 +1,7 @@
 //! coding/context_clear — a clear is a BOUNDARY, not a deletion.
 //!
+//! Why whole product: a real agent's `history`, `grep` and its memory store are read across a clear on a live kernel; the clear's boundary is measured on the stored rows.
+//!
 //! Three phases on ONE agent, scored on the store and on the agent:
 //!   1. chat / clear / chat — a codename told before the clear is not in the agent's
 //!      thread after it (the `history` verb starts at the `[cleared …]` row; asked without

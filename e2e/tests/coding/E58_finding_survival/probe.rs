@@ -1,5 +1,7 @@
 //! coding/finding_survival — the model must NOTICE something, not copy a rule.
 //!
+//! Why whole product: a real model must notice an audit marker in one file and still report it after about seven window cuts.
+//!
 //! `fact_survival` proved the pipe: a rule stated as "line N must be exactly X" gets
 //! checkpointed verbatim and survives. That is the friendly case. This is the case that
 //! tests JUDGMENT: one of eight identical-looking fillers carries an audit marker buried in

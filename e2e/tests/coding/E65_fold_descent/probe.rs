@@ -1,5 +1,7 @@
 //! coding/fold_descent — the answer is inside a fold; the model has to walk down.
 //!
+//! Why whole product: a real model must walk down into a fold on a live kernel to find a marker, scored on the answer and on the descent.
+//!
 //! A marker sits mid-body in filler_1 (early, so its stretch folds). The final step asks for
 //! it. Scored on the exact answer and on whether the model DESCENDED (grep scoped to a fold
 //! id, or a pull of one). If the fold's own summary already carries the value, descent was

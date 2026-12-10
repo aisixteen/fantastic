@@ -1,5 +1,7 @@
 //! E158 sidebar_render — the sidebar view as drawn in the canvas's tree cell (#608, #698, #714).
 //!
+//! Why whole product: the sidebar view is drawn in a shadow root of the real page and checked with the page's own DOM, with two AI chats on a scripted model.
+//!
 //! The tree cell is the sidebar agent placed under the canvas; its renderer draws in the frame
 //! body's shadow root. The view's own expressions run with `document` bound to that root (a
 //! small shim: its queries, its `body` = the renderer's `.view`, its `documentElement` = the

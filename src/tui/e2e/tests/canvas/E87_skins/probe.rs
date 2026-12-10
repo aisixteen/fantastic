@@ -1,4 +1,6 @@
 //! E87 skins — the one skin per backdrop and the read-only skin agent (phase 4, #49): see README.
+//!
+//! Why whole product: the skins are read as computed styles and WebGL pixels in a real browser, with a real terminal under the canvas.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;

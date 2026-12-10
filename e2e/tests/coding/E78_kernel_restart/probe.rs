@@ -1,6 +1,8 @@
 //! coding/kernel_restart — a kernel stopped and started again, observed from the AI
 //! agents' side.
 //!
+//! Why whole product: two AI agents' windows and folds are read across a real kernel stop and a new kernel on the same `.fantastic`, with the memory tables carried over.
+//!
 //! Two AI agents (a and b) each survey their own fillers at a 16k window (strips and/or folds
 //! fire as the window decides); b's corpus carries an audit marker. The stop runs its agent
 //! half (`shutdown_agents`) and the kernel's teardown; a NEW kernel starts on the same

@@ -1,5 +1,7 @@
 //! coding/memory_distill — salient facts distilled to a file survive a COLD session.
 //!
+//! Why whole product: a real model keeps `memory.md` and a fresh session with a new client_id answers only by reading it, on a live kernel.
+//!
 //! The judgment twin of E51. recall proves the plumbing; this proves the model
 //! USES memory as files: told to keep a running `memory.md`, it distills the
 //! important fact there, and a FRESH session (new client_id — empty per-client

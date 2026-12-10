@@ -1,5 +1,7 @@
 //! coding/user_fold — folding on a person's say-so, any time, with NO extra verb.
 //!
+//! Why whole product: a person's squeeze of the window folds on a live kernel through the existing `update_agent`, and a real model must still obey four rules.
+//!
 //! The reads are PLANTED (rules, then the fillers). The human's squeeze is the agent's `context_window` at 9000 for
 //! the first live pass (below that the system block alone trips `too_small` and nothing folds); the watermark fires on
 //! that pass and folds; once a fold is in the store the window is restored through the existing `update_agent`. Scored: a

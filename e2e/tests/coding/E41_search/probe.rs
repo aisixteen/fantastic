@@ -1,5 +1,7 @@
 //! coding/search — the model FINDS a fact with the search organ. LLM-driven.
 //!
+//! Why whole product: a real model finds a token minted at test time in a tree it is never shown, using grep behind an exec_bridge, and records it in a file.
+//!
 //! One organ, precisely: `grep` behind an exec_bridge allowlist. The token's value
 //! is minted at test time and hidden in a tree the model is never shown, so the
 //! answer CANNOT come from weights or from the task text — only by actually

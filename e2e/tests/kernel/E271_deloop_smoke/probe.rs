@@ -1,6 +1,8 @@
 //! kernel/deloop_smoke — the shipped kernel loads the DE-LOOPED AI agents and the script executor,
 //! and a durable authored agent (a "mind") boots and is addressable. NO MODEL.
 //!
+//! Why whole product: the shipped kernel loads the de-looped AI agents and the script executor and boots a durable authored agent, all read over REST on the packaged binary.
+//!
 //! Every LLM backend is a context-managed conversational completion with the tool loop REMOVED
 //! (the chat's verbs are `send`, `history`, `recall`, `context_status`, … and NO `refresh_menu`);
 //! the agentic loop is emergent — an authored agent on the ONE script executor (`exec_bridge`)

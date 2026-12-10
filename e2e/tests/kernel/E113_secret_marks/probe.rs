@@ -1,5 +1,7 @@
 //! kernel/secret_marks — SECRET MARKS on a send item, through the two wire faces. NO MODEL.
 //!
+//! Why whole product: the REST header `X-Fantastic-Secret` and the packaged host's state folder and ledger are checked for the secret on disk; only the host turns a request into a marked send item.
+//!
 //! A send item may carry `secret: ["<dotted path>", …]` (paths into its payload).
 //! The HANDLER gets the payload as sent; the kernel keeps and shows each marked
 //! value as `[secret]`. What the kernel does with a mark (its rows, the state

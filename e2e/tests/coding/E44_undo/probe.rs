@@ -1,5 +1,7 @@
 //! coding/undo — edit, then take it back with `undo`. LLM-driven.
 //!
+//! Why whole product: a real model edits and then reverts through the file agent's RAM undo slot, scored on the file's bytes.
+//!
 //! The file agent keeps ONE undo slot per path, in RAM (C2): the model edits, is
 //! asked (in the same task) to revert, and must `undo`. The score is the FILE — ending
 //! byte-identical to the original — plus the transcript showing BOTH organs

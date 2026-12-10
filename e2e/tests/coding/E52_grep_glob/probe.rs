@@ -1,5 +1,7 @@
 //! coding/grep_glob — C3 as COMMANDS: glob + grep-with-matches, composed. LLM-driven.
 //!
+//! Why whole product: a real model composes `glob` and `grep` through an exec_bridge allowlist; the score is the exact answer from the files on disk.
+//!
 //! Search is a command, not a verb: the OS already ships
 //! glob and grep, so the organ is an `exec_bridge` allowlist, exactly like E41 —
 //! this test adds what E41 does not drive: the GLOB is load-bearing. The marker

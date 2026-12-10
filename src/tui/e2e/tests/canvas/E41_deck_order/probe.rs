@@ -1,4 +1,6 @@
 //! E41 deck_order — read a many-panel deck (UA + EN twins), find its order and the gap.
+//!
+//! Why whole product: a real model reads a deck of fourteen slide views and orders them, and the host's call log is the evidence.
 
 use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::oslayer::read_lossy;

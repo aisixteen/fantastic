@@ -1,4 +1,6 @@
 //! E54 media — a served video and an AudioContext, as gaus_arta's final cuts and dawee's instruments.
+//!
+//! Why whole product: a real browser plays a served video and starts an AudioContext through the canvas's deny-all file leg.
 
 use fantastic_e2e::browser::rig::{in_frame, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

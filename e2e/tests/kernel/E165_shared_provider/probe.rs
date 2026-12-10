@@ -1,5 +1,7 @@
 //! kernel/shared_provider — two `ai_chat.tools` chats on ONE provider (#632). NO MODEL.
 //!
+//! Why whole product: two chats and one provider are created, granted and updated through the packaged host's REST under the creator's own lines, and each request lands on a live HTTP server.
+//!
 //! Scripted OpenAI-compatible servers (`mocks`) play the model behind one `vllm_backend`
 //! PROVIDER. The provider's record is its identity (endpoint, model, window, KV policy); the
 //! request knobs are each chat's and ride its every request. Rust lane, driven over

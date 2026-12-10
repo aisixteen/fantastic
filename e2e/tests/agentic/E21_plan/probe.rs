@@ -2,6 +2,8 @@
 //! guards from what each one's description says (the logic and the scoring are
 //! [`fantastic_e2e::agentic::plan`]). A MODEL runs: the plug `BACKEND` names (no model, endpoint
 //! or key is named here).
+//!
+//! Why whole product: a real model changes the posture of three guards on a live kernel from what their descriptions say, and the score reads the guards' state.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::plan::{self, PlanOpts};

@@ -1,5 +1,7 @@
 //! coding/synthetic_recall — the agent wakes into a history it never lived.
 //!
+//! Why whole product: an agent wakes on a store written from above before it exists, and its first live pass recalls from it with a real model.
+//!
 //! A realistic conversation is written into the agent's MEMORY STORE from above BEFORE the
 //! agent exists: a goal, twelve digested reads (their bodies were never kept — each reply
 //! is its origin line), two folds whose summaries carry a RULE and a FACT. Then the agent

@@ -1,6 +1,8 @@
 //! kernel/foreign_cut_give_up — the call checker on the FINISHED answer and its retries
 //! inside the pass (#766), against a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the call checker's retries are read in the requests a live model server receives on the packaged host, for an AI and the boss it hands text to.
+//!
 //! A local OpenAI-compatible server plays the model (two: `m` for the AI, `mb` for the
 //! BOSS it hands its text to); the kernel's own AI agents (`ai_chat.tools` chats naming a
 //! `vllm_backend` provider, #521) on the PACKAGED rust host run the chains, driven through

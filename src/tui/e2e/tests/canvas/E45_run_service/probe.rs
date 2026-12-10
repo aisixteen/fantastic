@@ -1,4 +1,6 @@
 //! E45 run_service — the AI starts a web server through an exec agent, reports the port, stops it.
+//!
+//! Why whole product: a real model starts a real web server through an exec agent, reports its port and stops it, and the port closing is an OS fact.
 
 use fantastic_e2e::browser::rig::{ask, http_get, say, wait_quiet, Rig, DEFAULT_SIZE, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};

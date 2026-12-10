@@ -1,5 +1,7 @@
 //! E139 ws_route — #559: a `web_ws` leg may name a literal `route`.
 //!
+//! Why whole product: the real host mounts two web_ws legs, and a real websocket connects to each route and is refused any call but `web_call`.
+//!
 //! After one `canvas` run (which records `web`, `canvas_ws` — the one catch-all leg,
 //! `/{host}/ws` — and `user`), a second `web_ws` leg `page_ws` with `route: /page_ws/ws`
 //! is seeded under the same `web`. `fantastic --headless` mounts both on one host:

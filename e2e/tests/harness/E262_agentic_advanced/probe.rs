@@ -1,6 +1,8 @@
 //! harness/agentic_advanced — the agentic_advanced probes (inquiry, self_complete, multisubai
 //! solve and build) on a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the shared probe code runs on the packaged host against one scripted model, so each probe's scorer is proven on a running kernel.
+//!
 //! A local OpenAI-compatible server ([`fantastic_e2e::mocks::Mock`]) is the model of every AI
 //! chat of the run (each chat completes through its own `vllm_backend` provider pointing at
 //! it); ONE responder dispatches on the request body — which agent is asking (the text of its

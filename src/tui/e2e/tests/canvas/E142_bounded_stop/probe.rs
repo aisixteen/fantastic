@@ -1,5 +1,7 @@
 //! E142 bounded_stop — #562: a signal stop is bounded.
 //!
+//! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
+//!
 //! A stub model never answers, so a call is in flight at the stop (a `complete` sent to the
 //! provider, `ai_provider`: a chat completes through its provider).
 //! a) SIGTERM: the kernel's clean stop runs (waits the quiet period), exits 0 inside

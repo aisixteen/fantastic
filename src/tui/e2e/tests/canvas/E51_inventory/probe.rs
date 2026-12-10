@@ -1,4 +1,6 @@
 //! E51 inventory — self-description of a big canvas (dara-sized).
+//!
+//! Why whole product: a real model describes a 27-cell canvas by `reflect` and its per-kind counts are exact; the cells are drawn in a real browser.
 
 use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::oslayer::read_lossy;

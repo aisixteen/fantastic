@@ -1,5 +1,7 @@
 //! kernel/exec_jobs — exec_bridge jobs over REST, end to end. NO MODEL.
 //!
+//! Why whole product: real OS child processes and a PTY run behind the packaged host's REST and ws faces; cancel must kill the OS process and job events must arrive over the wire.
+//!
 //! The kernel's own `exec_bridge` on the PACKAGED rust host, every call through
 //! `web_rest`, its events watched over the `ws` face (`ws` reaches `ex` by its
 //! seeded `rest` line; `ex` keeps no list of callers):

@@ -1,4 +1,6 @@
 //! E49 terminal_task — a real task through the canvas terminal.
+//!
+//! Why whole product: a real model types a task into an xterm in a real browser and the answer is read from the terminal.
 
 use fantastic_e2e::browser::rig::{ask, spot, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};

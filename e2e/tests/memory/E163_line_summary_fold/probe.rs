@@ -1,6 +1,8 @@
 //! memory/line_summary_fold (#709) — NO THREADS: a chat's line_summary lines become its fold's
 //! title, and the view agrees. NO MODEL: a scripted vLLM mock plays the model.
 //!
+//! Why whole product: the chat's `line_summary` events are read over the ws face of the packaged host while a live HTTP server plays the model, and the fold's title is read from the store.
+//!
 //! Rust lane only. One `ai_chat.tools` chat (`line_summaries` on, `context_strategy: fold`, a 6000
 //! token window) completes through a `vllm_backend` provider on the mock. The chat's events are
 //! watched over the ws face.

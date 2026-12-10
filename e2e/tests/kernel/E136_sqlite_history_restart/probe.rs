@@ -1,5 +1,7 @@
 //! kernel/sqlite_history_restart — an agent's history survives a kernel restart. NO MODEL.
 //!
+//! Why whole product: a second kernel process booted on the same directory must read the sqlite file the first one wrote, with the model reached over a real socket; a restart across OS processes is not reachable from a crate unit.
+//!
 //! A local OpenAI-compatible server plays the model; the agent is the kernel's own
 //! `ai_chat` agent over a `vllm_backend` provider on the PACKAGED rust host, every call
 //! from the test through `web_rest`. The agent's `memory_store_id` is a `sqlite_store`

@@ -1,5 +1,7 @@
 //! E88 terminal_renderer — the terminals' renderer per webview (phase 7, #52): see README.
 //!
+//! Why whole product: four streaming terminals run in real Chrome and real WebKitGTK webviews, and each renderer's keystroke latency and its choice by user agent are measured.
+//!
 //! Four streaming terminals (E65's `seeds(4)` and ticker). The Chrome lane (every OS)
 //! checks that auto is WebGL, that the view's `terminal_renderer` switches the terminals
 //! live and persists, that the shell's flag picks DOM, and measures keystroke -> render

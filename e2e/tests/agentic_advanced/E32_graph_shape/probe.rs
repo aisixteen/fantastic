@@ -2,6 +2,8 @@
 //! fixture, the readings, the scoring and the canary are the `build` probe's own
 //! ([`fantastic_e2e::agentic::build`]): two copies of a scoring path let the arms diverge
 //! silently. ONE variable: the `graph` arm's task carries one extra paragraph (`ARM=bare|graph`).
+//!
+//! Why whole product: a real model builds a multi-agent system on a live kernel and the A/B reads the shape of the tree it left.
 
 use fantastic_e2e::agentic::build;
 use fantastic_e2e::agentic::common::Env;

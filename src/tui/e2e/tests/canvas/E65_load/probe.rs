@@ -1,6 +1,8 @@
 //! E65 load — a canvas under load, MEASURED (owner 2026-10-09: input and visual lag
 //! minimal, the PTY fit right, disk use minimal).
 //!
+//! Why whole product: ten to a thousand real login shells stream into terminal cells in a real browser, and input latency, frame rate and disk use are measured.
+//!
 //!
 //! N terminal cells (LOAD_N, default 10; step 10 → 100 → 1000), each a login shell on its
 //! own exec_bridge, every one streaming a line every 200 ms (output) while keystrokes are

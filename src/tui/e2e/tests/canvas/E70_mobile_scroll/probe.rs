@@ -3,6 +3,8 @@
 //! burst. The frame rate and the host's call lines per second must hold — no
 //! slowdown as the scrolling goes on (owner 2026-10-11: "typed 5 lines, scrolled —
 //! it began to slow down").
+//!
+//! Why whole product: a phone-wide real browser scrolls a live terminal by wheel, and the frame rate and the host's call rate are measured.
 
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::browser::rig::Rig;

@@ -1,5 +1,7 @@
 //! coding/peer_review — one AI SENDS ANOTHER AN INQUIRY, and the answer decides the verdict.
 //!
+//! Why whole product: two real AI agents on a live kernel send each other an inquiry, and the reviewer's answer decides the verdict, read from the stored replies.
+//!
 //! Codex `auto_review.rs`: a second agent reviews the first's work. Two real AI
 //! agents — but the harness no longer drives them IN_PASS_KEEP. THE HUMAN tasks the
 //! coder, the coder applies a change that VIOLATES the spec, and then the CODER

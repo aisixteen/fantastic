@@ -1,5 +1,7 @@
 //! coding/compaction — the early fact survives compaction; recall pages it back.
 //!
+//! Why whole product: a tiny window overflows on a live kernel and a real model must answer from `recall` after the `[context-notice]`.
+//!
 //! Codex `compact.rs`/`truncation.rs`/`token_budget.rs`. Our Context Protocol,
 //! pinned in e2e for the first time: a deliberately TINY context_window so a
 //! handful of bulky reads overflow it, a fact planted EARLY, and after the

@@ -1,5 +1,7 @@
 //! memory/unfold — the model must UNFOLD a folded reply to pass. LLM-driven, Rust lane.
 //!
+//! Why whole product: a real model must unfold a folded reply to find a token that only the file holds; the pass is scored on the model's answer, run through the packaged host.
+//!
 //! One AI chat and one file agent (`notes`) holding `big.txt`: 100 lines of 800
 //! characters, so its `read` reply is over the autofold size (16 000 tokens) and folds
 //! once it is answered. Line 80 is `KEY=<token>`, minted now: neither the marker's head

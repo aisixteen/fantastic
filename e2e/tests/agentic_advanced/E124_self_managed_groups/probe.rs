@@ -4,6 +4,8 @@
 //! (`harness/agentic_new_tool` plays the module against a scripted master); the pure half,
 //! the prompt, the queue and the ledger, in [`fantastic_e2e::agentic::groups`].
 //!
+//! Why whole product: a real master model runs worker groups against Exercism tasks through the product's agents and the work is scored on the files they leave.
+//!
 //! `MAX_GROUPS`, `EXERCISES` and `MASTER_INPUT_CHARS_MAX` are the operator's to name and
 //! never defaulted. Without a ready plug or without the polyglot clone the probe is a
 //! SKIP, never a FAIL.

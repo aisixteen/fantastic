@@ -3,6 +3,8 @@
 //! hands `hour_ai`. The fixture, readings, clock tick, unattended window, idle policy and
 //! `score` all come from `fantastic_e2e::agentic::subai` — shared, not copied.
 //!
+//! Why whole product: a real model wires inference, compute, memory and a clock in one live kernel, and the score reads each of the four from the running system.
+//!
 //! A pass means one system spanning compute (exec_bridge), inference (the AI agent, by id),
 //! memory (the store) and time (the clock) — all wired by the model. A fail is only
 //! interesting WHICH of those it dropped.

@@ -1,5 +1,7 @@
 //! kernel/file_agents — the file and folder AGENTS over a file_bridge. NO MODEL.
 //!
+//! Why whole product: file and folder view agents open over a real directory through REST and their live events arrive over the ws face as files change on disk.
+//!
 //! The kernel's own `file_bridge` (root `box/`, `allow: [docs, top.txt]`) on the packaged
 //! rust host, every call over `web_rest`, the live events over the `ws` face. A file or a
 //! folder is a VIEW AGENT of the bridge (`open_view`), one agent per path, under the ids the

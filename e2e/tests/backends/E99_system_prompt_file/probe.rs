@@ -1,5 +1,7 @@
 //! backends/system_prompt_file — an AI agent's system block from a FILE. NO MODEL.
 //!
+//! Why whole product: the system block is read from a file through a file view as the agent itself under its own lines, and the request body is read at a live Responses endpoint.
+//!
 //! A scripted Responses endpoint (the shared Responses mock, `mocks`: every pass answers `done`,
 //! every request body recorded — the system block is its `instructions`) and, on the
 //! PACKAGED host of `RUNTIME` (rust), every call through `web_rest`: a `file_bridge`

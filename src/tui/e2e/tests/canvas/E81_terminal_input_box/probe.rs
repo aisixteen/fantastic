@@ -4,6 +4,8 @@
 //! Enter, Ctrl-C or blur, so an OS text service working on that box (Safari's inline
 //! suggestions, Writing Tools) could hand the whole line back as new input:
 //!
+//! Why whole product: what is typed in a real browser's hidden textarea reaches a real PTY program exactly once.
+//!
 //! a) a terminal cell runs REC, which logs every read of its raw stdin;
 //! b) keys typed one by one reach REC once each, and the box is empty after them;
 //! c) the box carries `writingsuggestions="false"` and `autocomplete="off"`;

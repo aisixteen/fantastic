@@ -6,6 +6,8 @@
 //! Enough reloads and the job paused for good — the new page replays the ring,
 //! which acks nothing, and the program blocks writing its screen:
 //!
+//! Why whole product: real page reloads leave unacked output behind and the exec agent's PTY reader must resume; the counts are real OS pipe state.
+//!
 //! a) a terminal cell runs TICKER: ~4 KB of output every 50 ms, numbered lines;
 //! b) the page reloads RELOADS times, each a little after the terminal draws;
 //! c) after each reload the exec agent's count (`ack chars:0`) is polled: the first read (the peak)

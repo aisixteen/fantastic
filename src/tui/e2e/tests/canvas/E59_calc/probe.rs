@@ -1,6 +1,8 @@
 //! E59 calc — behind a SEEDED six-button panel an AI writes a multi-function
 //! math module and its own tests; the harness runs both, its hidden vectors, and
 //! every button.
+//!
+//! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{click_button, frame_eval};
 use fantastic_e2e::mcp::session::result_of;

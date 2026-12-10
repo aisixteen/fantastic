@@ -1,5 +1,7 @@
 //! harness/agentic_new_tool — the agentic model tests on SCRIPTED models. NO MODEL.
 //!
+//! Why whole product: the same `play` function a real model run uses is played against a scripted model on the packaged host, so the scorer's pass and fail cases are proven on a running kernel.
+//!
 //! A local OpenAI-compatible mock plays the model; the kernel's own `ai_chat.tools` chat
 //! (ai_core), completing through a `vllm_backend` provider, on the PACKAGED rust host runs
 //! the chain; and the SAME `play` function the real probe runs is played against it:

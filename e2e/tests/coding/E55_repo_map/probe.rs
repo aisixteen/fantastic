@@ -1,5 +1,7 @@
 //! coding/repo_map — the model MAPS a real codebase it cannot read whole (C14).
 //!
+//! Why whole product: a real model maps a real copied codebase with glob, grep and reads into a file, scored on the file.
+//!
 //! The emergent-coder bet, measured: no repo-map ORGAN exists — the map is an
 //! ARTIFACT the model builds from the organs it has (glob/grep through the
 //! searcher, paged reads, the file agent's text verbs) and keeps as a FILE, because

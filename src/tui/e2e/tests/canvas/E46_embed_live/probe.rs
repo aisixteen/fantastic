@@ -1,4 +1,6 @@
 //! E46 embed_live — the AI frames a running service's page in a panel.
+//!
+//! Why whole product: a real model frames a real running server's page in a panel, and the iframe is read in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{frame_urls, py};
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};

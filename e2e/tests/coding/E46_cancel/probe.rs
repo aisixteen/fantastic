@@ -1,5 +1,7 @@
 //! coding/cancel — the model ABORTS work in flight. LLM-driven.
 //!
+//! Why whole product: a real model aborts a running job through the kernel's `ps` and `cancel`, and the OS process's heartbeat file stops growing.
+//!
 //! The C1 arm nothing else drives: a long-running job behind an `exec_bridge`
 //! allowlist, and the KERNEL's own task table as the abort surface — `ps` to find
 //! the in-flight dispatch, `cancel` to kill it (the bundle's `on_cancel` SIGKILLs

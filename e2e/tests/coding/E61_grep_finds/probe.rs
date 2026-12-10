@@ -1,5 +1,7 @@
 //! coding/grep_finds — find the line, don't page for it.
 //!
+//! Why whole product: a real model searches a body with grep instead of paging; the pull count on a live kernel is the measure.
+//!
 //! Without grep a model pages a body in small windows to find a single line. This plants the same needle — a
 //! marker mid-body in one of eight IDENTICAL-LENGTH fillers — tells the model it may search,
 //! and scores whether it grepped and how little it pulled. Pull count is the falsifier: paging

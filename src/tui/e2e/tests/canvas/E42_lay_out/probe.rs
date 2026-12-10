@@ -1,4 +1,6 @@
 //! E42 lay_out — move cells spatially: slides into one row, in order.
+//!
+//! Why whole product: a real model moves slide cells with canvas verbs and the cells' positions are read from the canvas's own state.
 
 use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

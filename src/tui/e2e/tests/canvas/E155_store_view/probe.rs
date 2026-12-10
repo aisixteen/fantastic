@@ -1,5 +1,7 @@
 //! E155 store_view — the canvas store view over an empty `ram_store.tools` (#505).
 //!
+//! Why whole product: the canvas draws the store bundle's renderer in a real browser over an empty `ram_store.tools`, a seeded child of the canvas.
+//!
 //! The store is a seeded child of the canvas (the canvas places it); its frame draws the
 //! store bundle's renderer, which reads the empty store. The dump shape and the verbs are
 //! unit tests of fantastic-ram-store.

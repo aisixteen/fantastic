@@ -1,5 +1,7 @@
 //! coding/recall_early — the durable store is whole after a long run.
 //!
+//! Why whole product: a real model must quote a code from the first instruction after many folds, by recall from the durable store of a live kernel.
+//!
 //! The very first instruction carries a code. Sixteen reads later, several folds in, the
 //! model is asked to quote it — recall pages the store where every row and every fold still
 //! lives — and to find a marker that sits inside a folded read, by grep.

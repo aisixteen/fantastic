@@ -1,5 +1,7 @@
 //! E276 canvas_layout — #904: the canvas page is `kernels | agents | canvas`.
 //!
+//! Why whole product: real mouse clicks in a real browser hide and show the kernels and agents columns, and the canvas box takes the freed width.
+//!
 //! The sidebar agent's renderer is mounted beside the canvas (a shadow root on `#side`); it mounts
 //! the `kernels` and `agents` renderers as two columns, each with its own show/hide control. A
 //! click on a control (a real mouse click at its box) hides or shows that column alone; the

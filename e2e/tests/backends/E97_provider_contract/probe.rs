@@ -1,6 +1,8 @@
 //! backends/provider_contract — what ai_core needs from a provider, measured through a
 //! live AI agent on whichever backend plug `BACKEND` names.
 //!
+//! Why whole product: three live agents on a real backend plug are measured end to end: streaming on the agent's id, a call run, the pass ending `done/ok`, a cut, and no thinking stored in the rows.
+//!
 //! The wire probe (`wire_responses`) checks the endpoint alone; this checks the
 //! provider AS THE KERNEL USES IT. Three agents on one kernel, one ask each:
 //!

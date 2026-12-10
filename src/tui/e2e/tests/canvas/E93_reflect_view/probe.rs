@@ -1,5 +1,7 @@
 //! E93 reflect_view — an agent's renderer draws its frame, and a renderer change redraws it (#483).
 //!
+//! Why whole product: the canvas serves an agent's renderer, the page mounts it in a shadow root of a real browser, and `update_agent {renderer}` redraws it.
+//!
 //! Thin client: the agent is a py_agent panel whose bundle names a
 //! `renderer`; the canvas serves it (`web_call renderer {id}`) and the page mounts it in
 //! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.

@@ -1,4 +1,6 @@
 //! E52 hydrate_scale — the dara-sized load regression (55 s → 5 s), at 300 cells.
+//!
+//! Why whole product: the time is measured until 300 `.agent-frame`s are drawn in a real browser page against the built host, with the canvas auto-placing the cells at boot; no unit sees the page render.
 
 use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};

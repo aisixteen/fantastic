@@ -1,6 +1,8 @@
 //! kernel/scheduler_restart — the scheduler fires, bounds a fire, and keeps its
 //! schedules across a restart. NO MODEL.
 //!
+//! Why whole product: the scheduler fires on a real clock as itself at another agent, and its schedules survive a kernel process restart on the same directory.
+//!
 //! The PACKAGED rust host, every call over `web_rest`; the scheduler `sch` fires AS
 //! ITSELF at the `slow` probe agent `tgt`, by one line on the caller (`sch`'s
 //! `can: {tgt: call(work, sleep)}`; `tgt` keeps no list):

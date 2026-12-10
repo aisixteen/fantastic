@@ -1,6 +1,8 @@
 //! agentic/build — plan, BUILD a program, and have it actually run (the logic and the
 //! scoring are [`fantastic_e2e::agentic::build`], shared with E32). A MODEL runs: the plug
 //! `BACKEND` names (no model, endpoint or key is named here).
+//!
+//! Why whole product: a real model builds a program and has it run on a live kernel; the score is the program's real output.
 
 use fantastic_e2e::agentic::build::{self, BuildOpts};
 use fantastic_e2e::agentic::common::Env;

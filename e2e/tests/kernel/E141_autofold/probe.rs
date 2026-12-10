@@ -1,5 +1,7 @@
 //! kernel/autofold — autofold (#556) under the context machine (#868) against a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the fold cycle is checked on the bytes of the requests a live HTTP model server receives, with a real file_bridge reply folding through the packaged host.
+//!
 //! A local OpenAI-compatible server plays the model; the kernel's own AI agent (an
 //! `ai_chat.tools` chat naming a `vllm_backend` provider) on
 //! the PACKAGED rust host runs the chains, driven through `web_rest`,

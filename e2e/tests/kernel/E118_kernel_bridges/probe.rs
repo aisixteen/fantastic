@@ -1,5 +1,7 @@
 //! kernel/kernel_bridges — two kernels wired kernel-to-kernel. NO MODEL.
 //!
+//! Why whole product: two packaged kernels dial each other's web_ws leg over real sockets, and files cross in both directions.
+//!
 //! The PACKAGED host of `RUNTIME` and a PEER (the same runtime: the former runtime is
 //! gone, #779), each spawned and driven over `web_rest`. Each kernel holds a
 //! `ws_bridge` (`br`) dialing the OTHER kernel's `web_ws` leg

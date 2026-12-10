@@ -1,5 +1,7 @@
 //! coding/fanout — tool parallelism: N lookups in ONE pass's batch. LLM-driven.
 //!
+//! Why whole product: a real model must read five files in one pass's batch on a live kernel, and the reply tags `k of 5 in batch` are the oracle.
+//!
 //! Codex `tool_parallelism.rs` proves a model can fan out independent calls in a
 //! single step. Our substrate's batch send + the `N of M in batch` reply tags ARE
 //! the oracle: the answer needs five facts, each in its own file, and the model

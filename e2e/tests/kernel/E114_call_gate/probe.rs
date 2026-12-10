@@ -1,5 +1,7 @@
 //! kernel/call_gate — the CALL GATE on `can` lines, as the packaged host answers it. NO MODEL.
 //!
+//! Why whole product: the gate's answers are read as the packaged host returns them over REST, byte for byte (unknown answer versus `not_allowed`); the rule table is in the kernel's units.
+//!
 //! A call passes only when the CALLER's own `can` holds a line covering `(target,
 //! verb)` — or the target is in the caller's own tree — AND every ancestor of the
 //! caller whose tree does not hold the target allows it too. A denial on a target the
