@@ -4,6 +4,8 @@
 //! The steps that read and write the store (assembly, projection, life, retrieval, route,
 //! images) call these rules; none of them is restated there.
 
+use crate::folds::row_content;
+use crate::history_view::parse_reply_tag;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
@@ -118,4 +120,99 @@ fn rows_from(store: &[Value], from: usize) -> Vec<Rendered> {
             msg: row.clone(),
         })
         .collect()
+}
+
+// ─── row state: what a stored row is to the machine ──────────────────────────────────
+
+/// The kinds of a stored user row that are not a message to read: a late reply, the
+/// harness's own records of a pass that ended, the pause rows, a fold's summary and a
+/// recall's rebuilt context (the agent's own memory work).
+pub(crate) const NOT_ARRIVALS: [&str; 7] = ["late", "withdrawn", "held", "pause", "resume", "fold", "recall"];
+/// The kinds of a user row that close a pass: the pass that read the rows before it
+/// ended there.
+pub(crate) const PASS_ENDS: [&str; 2] = ["error", "stopped"];
+
+/// A task root: a user message with no parent, of plain kind (none, `""` or `"user"`),
+/// that is not a reply. A person or a peer sent it, and it sets or changes the task.
+pub(crate) fn is_task_root(r: &Value) -> bool {
+    r.get("role").and_then(Value::as_str) == Some("user")
+        && r.get("parent").is_none_or(Value::is_null)
+        // `r.get("kind") in (None, "", "user")` — EXACTLY those three.
+        && match r.get("kind") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(k)) => k.is_empty() || k == "user",
+            Some(_) => false,
+        }
+        && parse_reply_tag(row_content(r)).is_none()
+}
+
+// ─── fold: the rows a span may not cross ───────────────────────────────────────────
+
+/// A fold or a clear: the rows a span may not cross.
+pub(crate) fn is_boundary(row: &Value) -> bool {
+    crate::folds::is_fold(row) || row.get("kind").and_then(Value::as_str) == Some("clear")
+}
+
+// ─── recall order: the standing rows and the recall rows first ─────────────────────
+
+/// The share of the recall's target that the standing rows may take before the
+/// newest-first fill (#218).
+pub(crate) const PIN_SHARE: f64 = 0.5;
+
+fn push_new(out: &mut Vec<usize>, i: usize) {
+    if i != 0 && !out.contains(&i) {
+        out.push(i);
+    }
+}
+
+/// The rows of a rebuilt view kept before anything else (#218), in priority order,
+/// unique, never `0` (the goal message is always kept): the FIRST task root (the message
+/// that set this thread's task), the LAST task root (the live one), the newest fold,
+/// then every other task root, newest first.
+pub(crate) fn standing(view: &[Value]) -> Vec<usize> {
+    let roots: Vec<usize> = (1..view.len())
+        .filter(|&i| is_task_root(&view[i]))
+        .collect();
+    let mut out = Vec::new();
+    if let Some(&first) = roots.first() {
+        push_new(&mut out, first);
+    }
+    if let Some(&last) = roots.last() {
+        push_new(&mut out, last);
+    }
+    if let Some(i) = (1..view.len())
+        .rev()
+        .find(|&i| crate::folds::is_fold(&view[i]))
+    {
+        push_new(&mut out, i);
+    }
+    for &i in roots.iter().rev() {
+        push_new(&mut out, i);
+    }
+    out
+}
+
+/// THE RECALL ROWS COME FIRST in the span of messages between two answers (#868, owner
+/// 2026-12-07: the order is written once, here, never re-sorted per request): a `recall`
+/// row is stored after the messages its pass reads, and the view lists it before them, so a
+/// request ends with the messages and its prefix stays the same from pass to pass.
+pub(crate) fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
+    let is_recall = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("recall");
+    let mut out = Vec::with_capacity(rows.len());
+    let mut span: Vec<Value> = Vec::new();
+    let flush = |span: &mut Vec<Value>, out: &mut Vec<Value>| {
+        let (recalls, rest): (Vec<Value>, Vec<Value>) = std::mem::take(span).into_iter().partition(is_recall);
+        out.extend(recalls);
+        out.extend(rest);
+    };
+    for r in rows {
+        if r.get("role").and_then(Value::as_str) == Some("assistant") {
+            flush(&mut span, &mut out);
+            out.push(r);
+        } else {
+            span.push(r);
+        }
+    }
+    flush(&mut span, &mut out);
+    out
 }

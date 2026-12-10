@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use crate::helpers::{mint_send_id, now_secs};
 use crate::memory::MemResult;
 use crate::state::{state_for, Arrival};
+use crate::machine::{NOT_ARRIVALS, PASS_ENDS};
 
 /// A message to store and wake on.
 pub(crate) struct Incoming {
@@ -283,14 +284,6 @@ pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     let n = state.life.lock().expect("life poisoned").unread.len();
     n
 }
-
-/// The kinds of a stored user row that are not a message to read: a late reply, the
-/// harness's own records of a pass that ended, the pause rows, a fold's summary and a
-/// recall's rebuilt context (the agent's own memory work).
-const NOT_ARRIVALS: [&str; 7] = ["late", "withdrawn", "held", "pause", "resume", "fold", "recall"];
-/// The kinds of a user row that close a pass: the pass that read the rows before it
-/// ended there.
-const PASS_ENDS: [&str; 2] = ["error", "stopped"];
 
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
