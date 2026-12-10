@@ -1,11 +1,11 @@
-//! kernel/readme_contract — a HOST bundle describes CAPABILITY only. NO MODEL, NO KERNEL.
+//! A HOST bundle describes CAPABILITY only. A static scan, no kernel.
 //!
 //! The decoupling rule: a host bundle's `readme.md` and the `sentence` an LLM reads off its
 //! `reflect` must not name any frontend or client tech. The host is client-agnostic: it says
 //! what it DOES and its verb and event surface; the FRONTEND bundle declares which host
 //! capability it fronts, and the pairing is woven from those two self-descriptions.
 //!
-//! A static scan over `src/lib/rust/crates/bundles`:
+//! The scan runs over `crates/bundles`:
 //!
 //!   1. every `readme.md` there (the root's own docs are exempt: it describes the two-kernel,
 //!      browser model);
@@ -14,14 +14,12 @@
 //!
 //! Neither holds a token of `DENY` (case-insensitive). The `web` bundle genuinely serves vendored
 //! assets, so the asset file names are tolerated there; its prose must still avoid client framing.
+//!
+//! This crate owns the check because it is the one every bundle depends on for its shared text
+//! conventions, and the scan reads all of them from one place.
 
-use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::verdict::{Checks, Outcome};
-use fantastic_e2e::{oslayer, Result};
 use std::collections::BTreeSet;
-use std::path::Path;
-
-pub const PROBE: Probe = Probe { id: "readme_contract", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+use std::path::{Path, PathBuf};
 
 /// Client-intent tokens a HOST readme or sentence must not contain.
 const DENY: [&str; 21] = [
@@ -51,23 +49,45 @@ fn is_test_source(path: &str) -> bool {
     file.starts_with("tests") || TEST_MARKERS.iter().any(|m| path.contains(m))
 }
 
-/// `(readme leaks, sentence leaks)` over `bundles`, each as `path[:line] :: what :: token`.
-fn scan(root: &Path, repo: &Path) -> (BTreeSet<String>, BTreeSet<String>, usize, usize) {
+/// Every file and dir under `dir`, recursively.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(p.clone());
+            }
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn read_lossy(path: &Path) -> String {
+    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// `(readme leaks, sentence leaks, readmes scanned, sentence lines scanned)` over `root`, each
+/// leak as `path[:line] :: what :: token`, paths relative to `base`.
+fn scan(root: &Path, base: &Path) -> (BTreeSet<String>, BTreeSet<String>, usize, usize) {
     let (mut readmes, mut sentences) = (BTreeSet::new(), BTreeSet::new());
     let (mut n_readmes, mut n_sentences) = (0, 0);
-    for f in oslayer::walk(root) {
-        let rel = f.strip_prefix(repo).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+    for f in walk(root) {
+        let rel = f.strip_prefix(base).unwrap_or(&f).to_string_lossy().replace('\\', "/");
         if rel.contains("/target/") || EXEMPT.iter().any(|e| rel.contains(e)) {
             continue;
         }
         let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name == "readme.md" {
             n_readmes += 1;
-            for w in leaks(&oslayer::read_lossy(&f), is_web(&rel)) {
+            for w in leaks(&read_lossy(&f), is_web(&rel)) {
                 readmes.insert(format!("{rel} :: readme :: {w:?}"));
             }
         } else if name.ends_with(".rs") && !is_test_source(&rel) {
-            for (i, line) in oslayer::read_lossy(&f).lines().enumerate() {
+            for (i, line) in read_lossy(&f).lines().enumerate() {
                 if line.to_lowercase().contains("sentence") && (line.contains('"') || line.contains('\'')) {
                     n_sentences += 1;
                     for w in leaks(line, is_web(&rel)) {
@@ -80,33 +100,28 @@ fn scan(root: &Path, repo: &Path) -> (BTreeSet<String>, BTreeSet<String>, usize,
     (readmes, sentences, n_readmes, n_sentences)
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let root = ctx.repo.join("src/lib/rust/crates/bundles");
-    let mut c = Checks::new();
-    let (readmes, sentences, n_readmes, n_sentences) = scan(&root, &ctx.repo);
+#[test]
+fn host_readmes_and_reflect_sentences_name_no_client_tech() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates dir");
+    let root = crates.join("bundles");
+    let (readmes, sentences, n_readmes, n_sentences) = scan(&root, crates);
     println!("scanned {n_readmes} readme.md and {n_sentences} sentence lines under {}", root.display());
-    c.need(n_sentences > 0, "the scan finds the bundles' `sentence` lines (a scan that reads nothing proves nothing)");
-    c.need(readmes.is_empty(), format!("host readmes are client-agnostic: {:?}", readmes));
-    c.need(sentences.is_empty(), format!("reflect sentences are client-agnostic: {:?}", sentences));
-    Ok(c.outcome(&ctx.runtime))
+    assert!(n_sentences > 0, "the scan finds the bundles' `sentence` lines (a scan that reads nothing proves nothing)");
+    assert!(readmes.is_empty(), "host readmes are client-agnostic: {readmes:?}");
+    assert!(sentences.is_empty(), "reflect sentences are client-agnostic: {sentences:?}");
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[test]
+fn a_client_word_is_a_leak_and_a_web_asset_name_is_not() {
+    assert_eq!(leaks("renders in a browser", false), vec!["browser"]);
+    assert!(leaks("serves xterm.min.js", true).is_empty());
+    assert_eq!(leaks("serves xterm.min.js", false), vec!["xterm"]);
+    assert!(leaks("a store of records", false).is_empty());
+}
 
-    #[test]
-    fn a_client_word_is_a_leak_and_a_web_asset_name_is_not() {
-        assert_eq!(leaks("renders in a browser", false), vec!["browser"]);
-        assert!(leaks("serves xterm.min.js", true).is_empty());
-        assert_eq!(leaks("serves xterm.min.js", false), vec!["xterm"]);
-        assert!(leaks("a store of records", false).is_empty());
-    }
-
-    #[test]
-    fn test_sources_are_not_the_contract() {
-        assert!(is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/tests_two_way.rs"));
-        assert!(is_test_source("src/lib/rust/crates/bundles/x/src/tests.rs"));
-        assert!(!is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/lib.rs"));
-    }
+#[test]
+fn test_sources_are_not_the_contract() {
+    assert!(is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/tests_two_way.rs"));
+    assert!(is_test_source("src/lib/rust/crates/bundles/x/src/tests.rs"));
+    assert!(!is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/lib.rs"));
 }

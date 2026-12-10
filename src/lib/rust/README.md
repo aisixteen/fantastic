@@ -77,7 +77,8 @@ hands an admitted frame to itself and sends onward AS THE
 LEG. The kernel's own bookkeeping (a child's boot, `shutdown`, the ledger flush,
 a write through the loader) runs the handler directly, ungated. Lifecycle verbs:
 `kernel_start`, `shutdown_agents`, `kernel_stop`. Each agent's verbs: `docs of=<id>`. A static `readme-contract` lint
-(e2e `kernel/readme_contract`, E273) scans every host
+(`host_readmes_and_reflect_sentences_name_no_client_tech` in
+`crates/fantastic-bundle/tests/readme_contract.rs`) scans every host
 bundle's readme/sentence and fails on any
 client-intent word (iframe, transport.js, browser, …), so the host stays
 client-agnostic by construction.

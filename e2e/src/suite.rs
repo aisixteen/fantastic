@@ -371,6 +371,38 @@ mod tests {
         }
     }
 
+    /// Every `test.yaml` / `scenario.yaml` under the suite's roots (any runner), parsed.
+    fn declarations(repo: &Path) -> Vec<(String, Map<String, Value>)> {
+        let mut out = Vec::new();
+        for root in &crate::harness().test_roots {
+            for group in sorted_dirs(&repo.join(root)) {
+                for test in sorted_dirs(&group) {
+                    for name in ["test.yaml", "scenario.yaml"] {
+                        let f = test.join(name);
+                        if f.is_file() {
+                            let doc: Value = serde_yaml::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                            let rel = f.strip_prefix(repo).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+                            out.push((rel, doc.as_object().cloned().unwrap_or_default()));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The real suite: the declaration files are read, every `muted:` in them is well formed.
+    #[test]
+    fn every_muted_in_the_suite_is_well_formed() {
+        let decls = declarations(&crate::harness().repo);
+        assert!(!decls.is_empty(), "a scan that reads nothing proves nothing");
+        let bad: Vec<String> = decls
+            .iter()
+            .filter_map(|(rel, doc)| doc.get("muted").filter(|m| !mute_form_ok(m)).map(|m| format!("{rel}: muted: {m}")))
+            .collect();
+        assert!(bad.is_empty(), "every `muted:` in the suite is well formed: {bad:?}");
+    }
+
     #[test]
     fn browser_tests_are_told_apart() {
         assert!(uses_chrome("canvas", None) && uses_chrome("home", None));
