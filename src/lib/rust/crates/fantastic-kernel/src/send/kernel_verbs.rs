@@ -73,8 +73,8 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
             }
             let k = Arc::clone(kernel);
             let name = args.id.clone();
-            let source = tokio::task::spawn_blocking(move || k.renderer_of(&name)).await.ok().flatten();
-            json!({"id": args.id, "source": source})
+            let (source, ratatui) = tokio::task::spawn_blocking(move || (k.renderer_of(&name), k.ratatui_of(&name))).await.unwrap_or((None, None));
+            json!({"id": args.id, "source": source, "ratatui": ratatui})
         }
         // The live TASK TABLE: one row per in-flight dispatch, `parent` chaining
         // them into the send tree. `ps` shows its own row too — it IS a dispatch.

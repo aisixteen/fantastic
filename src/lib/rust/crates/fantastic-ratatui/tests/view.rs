@@ -1,0 +1,156 @@
+//! The ratatui view: parse refusals, every widget drawn into a Buffer, style_of, `$row`, `$watcher`.
+
+use fantastic_ratatui::{draw, fill_row, fill_watcher, parse, Replies, ViewState};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use serde_json::json;
+
+const VIEW: &str = r#"{
+  "layout": {"direction": "Vertical", "constraints": [{"Length": 5}, {"Length": 4}, {"Length": 4}, {"Length": 3}]},
+  "blocks": [
+    {"id": "jobs", "widget": "table", "title": "Jobs", "read": {"verb": "list"}, "rows": "jobs",
+     "columns": [{"label": "target", "path": "target", "width": {"Fill": 1}},
+                 {"label": "every", "path": "interval_s", "width": {"Length": 6}}],
+     "enter": {"verb": "history", "args": {"job_id": "$row.id"}, "into": "last"}},
+    {"id": "last", "widget": "paragraph", "title": "Last",
+     "read": {"verb": "history", "args": {"limit": 20}},
+     "lines": [[{"path": "history.0.ok", "style_of": {"true": {"fg": "Green"}, "false": {"fg": "Red"}}},
+                {"text": "  "}, {"path": "history.0.result"}]]},
+    {"id": "names", "widget": "list", "title": "Names", "items": "names", "item": [{"text": "- "}, {"path": "n"}]},
+    {"id": "load", "widget": "gauge", "title": "Load", "value": "used", "max": "total", "label": [{"path": "used"}, {"text": "/"}, {"path": "total"}]}
+  ],
+  "on": {"*": ["jobs", "last"]},
+  "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}
+}"#;
+
+fn rows(buf: &Buffer) -> Vec<String> {
+    (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+}
+
+fn replies() -> Replies {
+    let mut r = Replies::new();
+    r.insert("jobs".into(), json!({"jobs": [{"id": "j1", "target": "a1", "interval_s": 30}, {"id": "j2", "target": "a2", "interval_s": 60}]}));
+    r.insert("last".into(), json!({"history": [{"ok": true, "result": "done"}]}));
+    r.insert("names".into(), json!({"names": [{"n": "x"}, {"n": "y"}]}));
+    r.insert("load".into(), json!({"used": 1, "total": 4}));
+    r
+}
+
+#[test]
+fn every_widget_kind_draws_into_a_buffer() {
+    let view = parse(VIEW).unwrap();
+    let area = Rect::new(0, 0, 30, 16);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
+    let text = rows(&buf).join("\n");
+    for want in ["Jobs", "target", "every", "a1", "a2", "30", "60", "Last", "true  done", "Names", "- x", "- y", "Load", "1/4"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+}
+
+#[test]
+fn style_of_colours_a_span_by_its_value_text() {
+    let view = parse(VIEW).unwrap();
+    let area = Rect::new(0, 0, 30, 16);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
+    let y = rows(&buf).iter().position(|r| r.contains("true  done")).unwrap() as u16;
+    let x = rows(&buf)[y as usize].find("true").unwrap() as u16;
+    assert_eq!(buf[(x, y)].fg, Color::Green);
+    let mut r = replies();
+    r.insert("last".into(), json!({"history": [{"ok": false, "result": "x"}]}));
+    let mut buf = Buffer::empty(area);
+    draw(&view, &r, &mut ViewState::default(), area, &mut buf);
+    assert_eq!(buf[(x, y)].fg, Color::Red);
+}
+
+#[test]
+fn a_selection_is_kept_and_its_row_fills_the_enter_args() {
+    let view = parse(VIEW).unwrap();
+    let mut state = ViewState::default();
+    state.move_selection("jobs", 1, 2);
+    state.move_selection("jobs", 5, 2);
+    assert_eq!(state.selected("jobs"), Some(1));
+    let jobs = view.block("jobs").unwrap();
+    let row = state.selected_row(jobs, &replies()).unwrap().clone();
+    let enter = jobs.enter.as_ref().unwrap();
+    let args = fill_row(&serde_json::Value::Object(enter.args.clone()), &row);
+    assert_eq!(args, json!({"job_id": "j2"}));
+    assert_eq!(enter.into.as_deref(), Some("last"));
+}
+
+#[test]
+fn fill_row_keeps_types_and_fill_watcher_fills_only_the_watcher() {
+    let row = json!({"id": 7, "a": {"b": [1, 2]}});
+    assert_eq!(fill_row(&json!({"n": "$row.id", "xs": ["$row.a.b.1", "keep"], "m": null}), &row), json!({"n": 7, "xs": [2, "keep"], "m": null}));
+    assert_eq!(fill_row(&json!({"n": "$row.nope"}), &row), json!({"n": null}));
+    let view = parse(VIEW).unwrap();
+    let sub = view.subscribe.unwrap();
+    assert_eq!(fill_watcher(&serde_json::Value::Object(sub.args), "w1"), json!({"watcher": "w1"}));
+    assert_eq!(fill_watcher(&json!({"a": "$row.x"}), "w1"), json!({"a": "$row.x"}));
+}
+
+#[test]
+fn a_table_of_fields_and_an_input_paragraph_draw() {
+    let view = parse(r#"{"layout": {"direction": "Horizontal", "constraints": [{"Fill": 1}, {"Fill": 1}]}, "blocks": [
+        {"id": "kv", "widget": "table", "fields": [{"label": "default", "path": "default"}]},
+        {"id": "q", "widget": "paragraph", "title": "Search", "input": {"verb": "search", "arg": "q"}}]}"#).unwrap();
+    let mut r = Replies::new();
+    r.insert("kv".into(), json!({"default": "m1"}));
+    let mut state = ViewState::default();
+    state.set_input("q", "abc");
+    let area = Rect::new(0, 0, 80, 4);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &r, &mut state, area, &mut buf);
+    let text = rows(&buf).join("\n");
+    assert!(text.contains("default") && text.contains("m1") && text.contains("abc"), "{text}");
+    state.focus_next(&view);
+    assert_eq!(state.focus, 1);
+    state.focus_next(&view);
+    state.focus_prev(&view);
+    assert_eq!(state.focus, 1);
+}
+
+#[test]
+fn a_gauge_with_a_ratio_path_fills_that_share() {
+    let view = parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
+        {"id": "g", "widget": "gauge", "ratio": "r"}]}"#).unwrap();
+    let mut r = Replies::new();
+    r.insert("g".into(), json!({"r": 0.5}));
+    let area = Rect::new(0, 0, 22, 3);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &r, &mut ViewState::default(), area, &mut buf);
+    assert!(rows(&buf)[1].contains("50%"), "{:?}", rows(&buf));
+}
+
+#[test]
+fn a_bad_view_is_refused_with_a_sentence() {
+    let cases = [
+        (VIEW.replace("\"title\": \"Jobs\"", "\"colour\": 1"), "colour"),
+        (VIEW.replace("\"id\": \"last\"", "\"id\": \"jobs\""), "twice"),
+        (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
+        (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
+        (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
+        (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
+        (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
+        (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
+        (VIEW.replace("\"value\": \"used\", ", "\"ratio\": \"r\", \"value\": \"used\", "), "needs `ratio` alone"),
+        (VIEW.replace("\"value\": \"used\", ", ""), "needs `ratio` alone"),
+        (VIEW.replace("\"max\": \"total\", ", "\"ratio\": \"r\", "), "needs `ratio` alone"),
+        (VIEW.replace("[{\"path\": \"used\"}", "[{\"path\": \"used\", \"style\": {\"fg\": \"Red\"}}"), "label span takes no"),
+        ("not json".into(), "ratatui view"),
+    ];
+    for (src, want) in cases {
+        let err = parse(&src).expect_err(want);
+        assert!(err.contains(want), "{want} not in: {err}");
+    }
+}
+
+#[test]
+fn a_refusal_draws_in_the_area() {
+    let area = Rect::new(0, 0, 30, 3);
+    let mut buf = Buffer::empty(area);
+    fantastic_ratatui::draw_refusal("block `x` is bad", area, &mut buf);
+    assert!(rows(&buf).join("\n").contains("block `x` is bad"));
+}

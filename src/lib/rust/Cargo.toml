@@ -10,6 +10,7 @@ members = [
     "crates/fantastic-io-bridge",
     "crates/fantastic-exec",
     "crates/fantastic-memory-rows",
+    "crates/fantastic-ratatui",
     "crates/fantastic-ai",
     "crates/fantastic-bundle",
     "crates/fantastic-cli",

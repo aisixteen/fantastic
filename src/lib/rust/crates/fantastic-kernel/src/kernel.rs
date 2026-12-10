@@ -754,6 +754,16 @@ impl Kernel {
         self.bundles.get(&hm)?.renderer(&rec.meta)
     }
 
+    /// The ratatui view of agent `id`: its bundle's, for its record ([`crate::Handler::ratatui`]);
+    /// `None` when its bundle has none or `id` is no agent here. The `renderer` kernel
+    /// verb answers it beside the renderer, under the same line.
+    #[must_use]
+    pub fn ratatui_of(&self, id: &str) -> Option<String> {
+        let rec = self.resolve_target(id)?.record();
+        let hm = rec.handler_module.clone()?;
+        self.bundles.get(&hm)?.ratatui(&rec.meta)
+    }
+
     /// Resolve a `send`-style operand end to end: `"kernel"` names the root;
     /// otherwise a literal id. `None` when it names no live agent. The ONE place
     /// `send`'s target (text or binary item), `create_agent`'s `parent_id` and

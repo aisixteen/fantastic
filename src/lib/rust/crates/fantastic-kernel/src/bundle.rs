@@ -124,6 +124,9 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// THE RENDERER of an agent of this bundle ([`Handler::renderer`]).
     fn renderer(&self, record: &Map<String, Value>) -> Option<String>;
 
+    /// THE RATATUI VIEW of an agent of this bundle ([`Handler::ratatui`]).
+    fn ratatui(&self, record: &Map<String, Value>) -> Option<String>;
+
     /// Dotted paths into an incoming payload the kernel records only as `[secret]`.
     fn payload_secret(&self, payload: &Value) -> Vec<String>;
 
@@ -215,6 +218,9 @@ impl<T: Handler> Bundle for T {
     }
     fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
         Handler::renderer(self, record)
+    }
+    fn ratatui(&self, record: &Map<String, Value>) -> Option<String> {
+        Handler::ratatui(self, record)
     }
     fn payload_secret(&self, payload: &Value) -> Vec<String> {
         Handler::payload_secret(self, payload)
@@ -394,6 +400,14 @@ pub trait Handler: Send + Sync + 'static {
     /// name). `record` is the agent's record. The kernel only answers it, through the
     /// `renderer` verb ([`crate::Kernel::renderer_of`]).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
+        None
+    }
+
+    /// THE RATATUI VIEW: the JSON a terminal front end draws an agent of this bundle
+    /// from (`fantastic-ratatui`), or `None` (the terminal then shows the generic
+    /// panel). `record` is the agent's record. The kernel only answers it, in the
+    /// `ratatui` key of the `renderer` verb's reply ([`crate::Kernel::ratatui_of`]).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
         None
     }
 
