@@ -507,7 +507,7 @@ async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut 
     );
     r.set("1c the Waiting for you box is hidden while nothing asks", truthy(&parts) && truthy(&parts["waiting_hidden"]));
 
-    // the tree opens compact (AI agents under the root, the rest in the tools group); Full shows the whole kernel tree
+    // the tree opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
     r.set("1d the tree opens compact (the Full switch off)", side(pg, "document.querySelector('#full')?.getAttribute('aria-checked') === 'false'").await? == json!(true));
     let e = click(pg, &tree, "#full").await? && until(pg, "!!document.querySelector('#tree [data-id=files]') && !!document.querySelector('#tree [data-id=user]')", 20.0).await?;
     r.set("1e the Full switch on", e);

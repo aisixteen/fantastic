@@ -23,11 +23,11 @@ test("no agent row: nothing is picked", () => {
   assert.equal(api.firstAgentRow([{ kind: "agent", id: "root" }], "root"), "");
 });
 
-test("on the real rows of a tree: the compact list's first row, the full list's first non-root row", () => {
+test("on the real rows of a tree: the grouped list's first group head, the full list's first non-root row", () => {
   const tree = { id: "root", children: [{ id: "mem", children: [] }, { id: "lead", children: [{ id: "w", children: [] }] }] };
   const chats = { lead: true, w: true };
   const full = api.treeRows(tree, chats, {}, {}, {}, null, {});
   assert.equal(api.firstAgentRow(full, "root"), "mem");
   const compact = api.treeRows(tree, chats, {}, {}, {}, null, { tools: true });
-  assert.equal(api.firstAgentRow(compact, "root"), "lead");
+  assert.equal(api.firstAgentRow(compact, "root"), "mem");
 });
