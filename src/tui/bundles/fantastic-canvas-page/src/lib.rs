@@ -45,7 +45,7 @@ pub static CANVAS_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/canvas.
 /// The mount page: the bundle inlines three, xterm and its stylesheet, so one
 /// script tag is the whole page. Relative, so it loads under whatever id the
 /// agent was given.
-pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title></head>\n<body><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
+pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title><link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\"></head>\n<body><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
 
 /// Every served file, inflated once: the zip's entries plus `index.html`.
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
@@ -157,6 +157,15 @@ mod tests {
 
     fn rs(path: &str, offset: Option<u64>, length: Option<u64>) -> verbs::ReadStream {
         verbs::ReadStream { path: path.into(), offset: offset.unwrap_or(0), length }
+    }
+
+    #[test]
+    fn the_page_head_links_the_favicon() {
+        let head = INDEX_HTML.split("</head>").next().unwrap();
+        assert!(
+            head.contains(r#"<link rel="icon" type="image/png" href="/_assets/favicon.png">"#),
+            "the head carries the icon link: {head}"
+        );
     }
 
     #[test]
