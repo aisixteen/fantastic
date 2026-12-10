@@ -19,13 +19,12 @@ use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::{all, is_unknown};
 use fantastic_e2e::mocks::{Mock, Provider, DONE};
 use fantastic_e2e::fixtures::passes::run_pass;
-use fantastic_e2e::fixtures::{get, provider as provider_line, sleep_ms, text_of, token_hex};
+use fantastic_e2e::fixtures::{get, provider as provider_line, text_of, token_hex};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "provider_mocks", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
