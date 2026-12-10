@@ -34,14 +34,14 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .head .stop{height:36px;padding:0 14px;border:1px solid var(--fc-color-status-error-line);border-radius:var(--fc-radius-card);background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error);font-weight:600}
 .head .stop[hidden]{display:none}
 .dialog{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:16px var(--pad) 18px;line-height:1.55}
-.who{display:flex;flex-direction:column;gap:3px;max-width:85%}
+.who{display:flex;flex-direction:column;gap:3px;max-width:85%;min-width:0}
 .who.user{align-self:flex-end;align-items:flex-end}
 .who.assistant{align-self:flex-start;align-items:flex-start}
 .meta{font:11px/1.4 var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
 .earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
-.msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;word-wrap:break-word;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
+.msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
 .msg code{font:12px var(--fc-font-family-mono);padding:1px 5px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well)}
 .who.user .msg{background:var(--fc-color-surface-bubble-user)}
 .who.muted{align-self:flex-start;align-items:flex-start}
@@ -50,7 +50,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
 .queue{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 var(--pad)}
 .queue:empty{display:none}
-.notice{align-self:center;max-width:92%;padding:3px 10px;border-radius:var(--fc-radius-pill);font-size:12px;color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);text-align:center;white-space:pre-wrap}
+.notice{align-self:center;max-width:92%;padding:3px 10px;border-radius:var(--fc-radius-pill);font-size:12px;color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
 .notice.warn{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface)}
 .notice.error{color:var(--fc-color-status-error);box-shadow:inset 0 0 0 1px var(--fc-color-status-error)}
 .notice.report{align-self:stretch;text-align:left;border-radius:var(--fc-radius-card);font:11.5px/1.45 var(--fc-font-family-mono)}
@@ -63,8 +63,8 @@ details.tools .n{font-weight:500;flex:none}
 details.tools .verbs{flex:1;min-width:0;font-family:var(--fc-font-family-mono);color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis}
 details.think>summary{font-style:italic;color:var(--fc-color-text-muted)}
 details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
-.think .body{padding:0 12px 10px;white-space:pre-wrap;color:var(--fc-color-text-muted);max-height:320px;overflow:auto}
-.call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint)}
+.think .body{padding:0 12px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fc-color-text-muted);max-height:320px;overflow:auto}
+.call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint);overflow-wrap:anywhere}
 .call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
@@ -75,7 +75,7 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .card .id{font:12px var(--fc-font-family-mono)}
 .inq{align-self:stretch;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .inq .k{font:600 11px var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
-.inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap}
+.inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
 .inq .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .inq button{min-height:40px;padding:0 14px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-size:13px;font-weight:500}
 .inq button.primary{background:var(--fc-color-status-warn);border-color:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on);font-weight:600}
@@ -595,12 +595,16 @@ export function mount(ctx) {
   // the header's state: the badge on the avatar and the pill by the name — the pill shows the
   // chat's latest line while it is recent, else the call state
   function drawState() {
+    if (gone) return;
     var st = stateOf(curPhase, lastReason, asks);
     var badge = $("badge"), pill = $("state");
     var glyph = { asks: "?", failed: "×", done: "✓" }[st] || "";
-    badge.dataset.state = st;
-    badge.textContent = glyph;
-    badge.hidden = st === "idle";
+    if (badge) {
+      badge.dataset.state = st;
+      badge.textContent = glyph;
+      badge.hidden = st === "idle";
+    }
+    if (!pill) return;
     var line = lineShown(curLine, Date.now());
     var label = line !== "" ? line : st === "asks" ? "asks you" + (inquiryAge(askTs, Date.now()) ? " · " + inquiryAge(askTs, Date.now()) : "") : st === "working" ? phaseWord(curPhase) : st === "failed" ? "failed · " + lastReason : "";
     pill.dataset.state = st;
@@ -627,7 +631,7 @@ export function mount(ctx) {
   // phase while none of this view's own runs
   function followStatus() {
     return call({ type: "status", client_id: me }).then(function (snap) {
-      if (!snap || typeof snap !== "object" || typeof snap.error === "string") return;
+      if (gone || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
       var cur = snap.current && typeof snap.current === "object" ? snap.current : null;
       anyRunning = cur !== null;
       if (!inflight) {
@@ -794,6 +798,7 @@ export function mount(ctx) {
   }
   async function inquiries() {
     var r = await call({ type: "inquiries" }).catch(function () { return null; });
+    if (gone) return;
     var open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
     asks = open.length;
     askTs = open.reduce(function (lo, q) { return typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo; }, 0);
@@ -822,7 +827,9 @@ export function mount(ctx) {
     var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
     var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
     var fresh = lastRow > 0 ? rowsOf(await read({ after: lastRow })) : [];
+    if (gone) return;
     if (fresh.length === 0) fresh = rowsOf(await read({})).filter(function (m) { return typeof m.id === "number" && m.id > lastRow; });
+    if (gone) return;
 
     fresh.forEach(function (m) {
       if (typeof m.id === "number") lastRow = Math.max(lastRow, m.id);
@@ -837,7 +844,8 @@ export function mount(ctx) {
     if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; stale = true; }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
     if (stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
-      stale = !(await drawHistory(keepRows, true));
+      var drawn = await drawHistory(keepRows, true);
+      if (!gone) stale = !drawn;
     }
   }
   var timer = null, rowTimer = null;
@@ -881,9 +889,11 @@ export function mount(ctx) {
   async function drawHistory(keep, soft) {
     keepRows = keep;
     var tl = await historyTail(call, keep);
+    if (gone) return false;
     var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
       ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
+    if (gone) return false;
     // a redraw on the way (soft) never takes this view's live call or queued sends away
     // (another client's call draws nothing live here: its rows are what it shows)
     if (soft && (inflight !== null || pending.length > 0 || Object.keys(drafts).length > 0)) return false;

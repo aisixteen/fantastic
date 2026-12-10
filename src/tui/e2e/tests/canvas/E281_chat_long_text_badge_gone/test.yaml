@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub model (no key, no GPU).
+id: chat_long_text_badge_gone
+group: canvas
+title: "the chat view wraps a long unbroken string inside its bubble and column (#1001), and keeps drawing live rows after its badge element is gone (#994)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 90
+env: {}
