@@ -163,4 +163,5 @@ fn an_input_into_names_a_block_that_exists() {
     let view = parse(&src("hits")).unwrap();
     assert_eq!(view.block("q").unwrap().input.as_ref().unwrap().into.as_deref(), Some("hits"));
     let err = parse(&src("nope")).expect_err("a missing block");
+    assert!(err.contains("input.into"), "{err}");
 }
