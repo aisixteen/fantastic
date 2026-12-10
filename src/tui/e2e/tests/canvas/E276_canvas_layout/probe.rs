@@ -135,6 +135,59 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let dark = skin_ok(pg, rig, "dark", false).await?;
     info.insert("skins".into(), json!({"day": light, "dark": dark}));
     r.set("6 both skins draw the lists with readable controls", light && dark);
+    scroll_kept(rig, pg, r, info).await?;
+    Ok(())
+}
+
+/// A chat record the canvas makes for every AI: a provider that is never asked.
+fn chat(i: usize) -> Value {
+    chat_at(&format!("c{i:02}"), i)
+}
+
+fn chat_named(id: &str) -> Value {
+    chat_at(id, 0)
+}
+
+fn chat_at(id: &str, i: usize) -> Value {
+    json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
+        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40 + 20 * i as i64, "y": 40, "w": 300, "h": 200}})
+}
+
+/// JS: the agents list's scrolling box.
+fn scroller() -> String {
+    format!("{}?.querySelector('.scroll')", list("agents"))
+}
+
+/// JS: `{top, id, off}`: the box's scrollTop, and the first row wholly in view with its offset from the box's top.
+fn view_of() -> String {
+    let sc = scroller();
+    format!(
+        "(()=>{{const s={sc}; if(!s) return null; const t=s.getBoundingClientRect().top; const r=[...s.querySelectorAll('.r[data-id]')].find(e=>e.getBoundingClientRect().top>=t); return {{ids:[...s.querySelectorAll('.r[data-id]')].map(e=>e.dataset.id).slice(0,14), top:s.scrollTop, max:s.scrollHeight-s.clientHeight, id:r?r.dataset.id:null, off:r?Math.round(r.getBoundingClientRect().top-t):null}}}})()"
+    )
+}
+
+/// 9: the agents list keeps its scroll position and the row in view when the tree changes.
+async fn scroll_kept(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let long = pg.until(&format!("(()=>{{const s={}; return !!s && s.scrollHeight - s.clientHeight > 120}})()", scroller()), 30.0).await?;
+    r.set("9a the agents list is longer than its box", long);
+    let b = pg.js(&box_of(&scroller())).await?;
+    pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": n(&b, "x") + n(&b, "w") / 2.0, "y": n(&b, "y") + n(&b, "h") / 2.0, "deltaX": 0, "deltaY": 600})).await?;
+    let scrolled = pg.until(&format!("{}?.scrollTop > 300", scroller()), 10.0).await?;
+    let before = pg.js(&view_of()).await?;
+    r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
+    // a new agent changes the tree: the list repaints
+    // an agent above the first row in view is deleted (its rows leave the list above the reader's row); one is made below the list
+    let above = rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
+    let below = rig.web_call(CANVAS, CANVAS, chat_named("c99")).await?;
+    r.set("9c an agent above the view is deleted and one is made below it", above.get("error").is_none() && below.get("error").is_none());
+    let row = pg.until(&format!("!{0}?.querySelector(\"[data-id=c01]\") && !!{0}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
+    r.set("9d the list repaints: the deleted row is gone, the new row is there", row);
+    let after = pg.js(&view_of()).await?;
+    info.insert("scroll".into(), json!({"before": before, "after": after}));
+    r.set(
+        "9e the scroll position and the row in view stay",
+        after["id"] == before["id"] && (n(&after, "off") - n(&before, "off")).abs() <= 1.0,
+    );
     Ok(())
 }
 
@@ -157,6 +210,14 @@ async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    // enough chats that the agents list scrolls
+    for i in 0..30 {
+        let made = rig.web_call(CANVAS, CANVAS, chat(i)).await?;
+        if made.get("error").is_some() {
+            return Err(format!("could not make chat {i}: {made}").into());
+        }
+        println!("  made chat {i}");
+    }
     let rp = rig.page(WIDTH as u32, 900, &[]).await?;
     let res = body(rig, &rp, r, info).await;
     let errs = page_errors(&rp.logs());

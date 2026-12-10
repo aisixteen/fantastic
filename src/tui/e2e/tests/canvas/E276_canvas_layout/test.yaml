@@ -5,5 +5,5 @@ title: "the canvas page is kernels | agents | canvas: the two lists draw by thei
 runner: probe.rs
 costs: free
 limits:
-  seconds: 120
+  seconds: 180
 env: {}
