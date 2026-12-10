@@ -435,9 +435,10 @@ function withLine(lines, agent, text, ts) {
 // row above it that is still there takes its place.
 function rebuilt(box, build) {
   var top = box.scrollTop;
-  var edge = box.getBoundingClientRect().top;
+  var edge = 0;
   var above = [], anchor = null, off = 0;
   if (top > 0) {
+    edge = box.getBoundingClientRect().top;
     var rows = box.querySelectorAll(".r[data-id]");
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i].getBoundingClientRect().top;
@@ -446,7 +447,7 @@ function rebuilt(box, build) {
     }
   }
   build();
-  if (top === 0) { box.scrollTop = 0; return; }
+  if (!(top > 0)) { box.scrollTop = 0; return; }
   box.scrollTop = top;
   var keep = anchor === null ? [] : [anchor].concat(above.reverse());
   if (keep.length === 0) return;
