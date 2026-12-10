@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::ev::{Cmd, Ev, Got};
-use crate::kern::cps::{done, Done};
+use crate::kern::cps::done;
 use crate::kern::host::Host;
 
 pub struct Runner {
