@@ -236,6 +236,12 @@ impl Kernel {
         self.exec.lock().store_id.clone()
     }
 
+    /// Name `store` as the memory store without starting: no flusher runs
+    /// (`test_support::use_memory_store`).
+    pub(crate) fn use_store(&self, store: &AgentId) {
+        self.exec.lock().store_id = Some(store.clone());
+    }
+
     /// Set `ledger_cap` — the RAM ring AND the store-side prune window. `None` =
     /// unbounded (the operator's explicit choice).
     pub fn set_ledger_cap(&self, cap: Option<usize>) {
@@ -536,7 +542,7 @@ impl Kernel {
         for (id, h) in held {
             calls += usize::from(h.row().is_call());
             settled.extend(h.row().settles());
-            batch.push(Value::Object(h.render(id)));
+            batch.push(Value::Object(h.render_stored(id)));
             ids.push(id);
         }
         let mut payload = Map::new();

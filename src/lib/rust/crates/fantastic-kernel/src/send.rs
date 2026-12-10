@@ -852,13 +852,15 @@ impl Kernel {
                 // ledger just opened, so the call, the task and the outcome are
                 // all one number.
                 //
-                // The row carries the WHOLE call — the dispatch payload
-                // verbatim, the retry budget, the attempt count as at dispatch,
-                // the deadline — because it is what the kernel flushes into its
-                // memory store, and what named-call dedup reads back after the
-                // flush or a restart. `attempts` is updated on this row at every
-                // retry while it is still in RAM. `caller` scopes who may see it
-                // through `ledger` (it was `origin`; replies own `origin` now).
+                // The row carries the call — the dispatch payload, the retry
+                // budget, the attempt count as at dispatch, the deadline — while
+                // it is in RAM. What the kernel flushes into its memory store
+                // keeps the payload whole only for a NAMED call (dedup reads it
+                // back after the flush or a restart) and for a dead letter; any
+                // other call keeps a `{type, bytes}` digest
+                // (`ledger::stored_payload`). `attempts` is updated on this row at
+                // every retry while it is still in RAM. `caller` scopes who may see
+                // it through `ledger` (it was `origin`; replies own `origin` now).
                 let (row_payload, cut) = recorded_payloads(&payload, &marks, item.binary.as_ref());
                 mirror = cut;
                 let call = crate::rows::CallRow {

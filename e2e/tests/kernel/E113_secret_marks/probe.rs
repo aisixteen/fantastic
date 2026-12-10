@@ -15,9 +15,10 @@
 //!   2. a ws `call` frame's `secret` → the same, through the other face;
 //!   3. a NESTED mark (`env.x`) on `update_agent` over REST → the record holds `env.x`
 //!      clear, its sibling `env.y` untouched;
-//!   4. the call rows in the memory store show `[secret]` at each marked path and the
-//!      leg's own `inbound_call` row is marked under `item.payload.`; the clear value
-//!      appears NOWHERE in the store;
+//!   4. the call rows in the memory store keep the marks they were sent with, and a
+//!      `{type, bytes}` digest of the payload (a NAMED call, the ws frame's `id`, keeps it
+//!      whole, the marked value as `[secret]`); the leg's own `inbound_call` row is marked under `item.payload.`;
+//!      the clear value appears NOWHERE in the store;
 //!   5. a malformed field is `bad_arg` `secret` (header `a..b`, a ws frame whose
 //!      `secret` is not a list) and the refused write never ran.
 
@@ -37,20 +38,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const PROBE: Probe = Probe { id: "secret_marks", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const SHOWN: &str = "[secret]";
 const FB: &str = "fb";
 const EB: &str = "eb"; // an exec_bridge: its declared `env` map is where a nested secret path is meaningful
-
-fn dig(v: &Value, path: &str) -> Value {
-    let mut d = v;
-    for k in path.split('.') {
-        match d.get(k) {
-            Some(n) => d = n,
-            None => return Value::Null,
-        }
-    }
-    d.clone()
-}
 
 /// One REST call carrying extra headers: the ACK, then the call's result off the
 /// leg's settle stream (#795).
@@ -156,42 +145,41 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     .unwrap_or(json!({}));
     c.need(ebrec["env"] == json!({"x": s_nest, "y": "plain"}), format!("the record holds env.x CLEAR, env.y as sent: {}", ebrec["env"]));
 
-    // 4 · the call rows in the memory store (each face's leg is the caller of its onward call;
-    // every row this step reads has landed: the kernel flushes its rows on its own beat)
+    // 4 · the call rows in the memory store: each is unnamed, so it keeps a `{type, bytes}`
+    // digest of its payload (the length, never a value) beside the marks it was sent with;
+    // the leg's own `inbound_call` row is marked under `item.payload.`; the clear value
+    // appears NOWHERE in the store (every row this step reads has landed: the kernel
+    // flushes its rows on its own beat)
     poll(Duration::from_secs(15), Duration::from_millis(100), || async {
         let ok = !call_rows(&hk, "write", FB, "rest").await?.is_empty()
             && !call_rows(&hk, "write", FB, "ws").await?.is_empty()
-            && call_rows(&hk, "update_agent", &root, "rest").await?.iter().any(|r| dig(r, "payload.env").is_object());
+            && !call_rows(&hk, "update_agent", &root, "rest").await?.is_empty();
         Ok(ok.then_some(()))
     })
     .await?;
-    let mut writes = call_rows(&hk, "write", FB, "rest").await?;
-    writes.extend(call_rows(&hk, "write", FB, "ws").await?);
-    let by_path = |p: &str| writes.iter().rev().find(|r| dig(r, "payload.path") == p).cloned().unwrap_or(json!({}));
-    let (rw, ww) = (by_path("rest.txt"), by_path("ws.txt"));
-    c.need(dig(&rw, "payload.bytes") == SHOWN, format!("REST write's call row shows bytes={}", dig(&rw, "payload.bytes")));
+    let digest_of = |r: &Value, verb: &str| {
+        r["payload"].as_object().is_some_and(|m| m.len() == 2 && m["type"] == verb && m["bytes"].is_u64())
+    };
+    let rw = call_rows(&hk, "write", FB, "rest").await?.pop().unwrap_or(json!({}));
+    let ww = call_rows(&hk, "write", FB, "ws").await?.pop().unwrap_or(json!({}));
+    c.need(digest_of(&rw, "write"), format!("REST write's call row keeps a digest: {}", rw["payload"]));
     c.need(rw["secret"] == json!(["bytes"]), format!("REST write's row records the marks: {}", rw["secret"]));
-    c.need(dig(&ww, "payload.bytes") == SHOWN, format!("ws write's call row shows bytes={}", dig(&ww, "payload.bytes")));
+    // the ws frame's `id` names its call: a NAMED call keeps its whole payload, the marked value as `[secret]`
+    c.need(
+        ww["payload"] == json!({"type": "write", "path": "ws.txt", "bytes": "[secret]"}),
+        format!("ws write's call row (named) shows bytes=[secret]: {}", ww["payload"]),
+    );
     c.need(ww["secret"] == json!(["bytes"]), format!("ws write's row records the marks: {}", ww["secret"]));
     let rows = store_rows(&hk).await?;
     let legs: Vec<&Value> = rows.iter()
-        .filter(|r| r["kind"] == "call" && r["verb"] == "inbound_call" && dig(r, "payload.item.target") == FB && dig(r, "payload.item.payload.type") == "write")
+        .filter(|r| r["kind"] == "call" && r["verb"] == "inbound_call" && r["secret"] == json!(["item.payload.bytes"]))
         .collect();
     c.need(
-        legs.len() >= 2 && legs.iter().all(|r| dig(r, "payload.item.payload.bytes") == SHOWN),
-        format!("the legs' inbound_call rows show {:?}", legs.iter().map(|r| dig(r, "payload.item.payload.bytes")).collect::<Vec<_>>()),
+        legs.len() >= 2 && legs.iter().all(|r| digest_of(r, "inbound_call")),
+        format!("the legs' inbound_call rows keep a digest: {:?}", legs.iter().map(|r| r["payload"].clone()).collect::<Vec<_>>()),
     );
-    c.need(
-        !legs.is_empty() && legs.iter().all(|r| r["secret"] == json!(["item.payload.bytes"])),
-        format!("the legs' rows are marked under item.payload.: {:?}", legs.iter().map(|r| r["secret"].clone()).collect::<Vec<_>>()),
-    );
-    let ups: Vec<Value> = call_rows(&hk, "update_agent", &root, "rest").await?.into_iter()
-        .filter(|r| dig(r, "payload.id") == EB && dig(r, "payload.env").is_object()).collect();
-    let u = ups.last().cloned().unwrap_or(json!({}));
-    c.need(
-        dig(&u, "payload.env.x") == SHOWN && dig(&u, "payload.env.y") == "plain",
-        format!("update_agent's row shows env={}", dig(&u, "payload.env")),
-    );
+    let u = call_rows(&hk, "update_agent", &root, "rest").await?.pop().unwrap_or(json!({}));
+    c.need(digest_of(&u, "update_agent"), format!("update_agent's row keeps a digest: {}", u["payload"]));
     c.need(u["secret"] == json!(["env.x"]), format!("update_agent's row records the marks: {}", u["secret"]));
     let blob = Value::Array(store_rows(&hk).await?).to_string();
     c.need(!blob.contains(&s_rest) && !blob.contains(&s_ws), "the clear file values appear NOWHERE in the memory store");

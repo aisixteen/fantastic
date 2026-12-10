@@ -502,6 +502,13 @@ pub async fn boot_root(kernel: &Arc<Kernel>) {
     .await;
 }
 
+/// Name `store` as the kernel's memory store WITHOUT starting the kernel: no
+/// flusher runs, so the rows stay in RAM until the test calls
+/// `Kernel::flush_executions` itself.
+pub fn use_memory_store(kernel: &Arc<Kernel>, store: &AgentId) {
+    kernel.use_store(store);
+}
+
 /// Register the fake `file_bridge` provider (rooted at `store_root`) into a
 /// registry before boot. Call on EVERY boot of a kernel that should persist.
 pub fn register_fake_store(reg: &mut BundleRegistry, store_root: &Path) {
