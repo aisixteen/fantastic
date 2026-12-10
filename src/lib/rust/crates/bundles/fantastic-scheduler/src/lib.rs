@@ -213,7 +213,7 @@ impl Handler for SchedulerBundle {
     }
 
     /// The jobs and their last runs, drawn in a terminal (`scheduler_ratatui.json`).
-    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+    fn ratatui(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
         Some(RATATUI.to_string())
     }
 
