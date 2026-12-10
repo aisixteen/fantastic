@@ -1153,3 +1153,19 @@ async fn web_call_unknown_type_is_refused() {
     let listed = call(&f.k, json!({"type": "list"}), Some("alice")).await.result;
     assert!(listed.to_string().contains("openai/main"), "{listed}");
 }
+
+/// The credential store's ratatui view reads `list` only and draws names, hosts and field
+/// names: a value sitting in a reply is never drawn.
+#[test]
+fn credentials_ratatui_view_draws_names_only() {
+    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::CredentialStoreBundle::default(), &serde_json::Map::new()).expect("a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    assert!(view.blocks.iter().all(|b| b.read.as_ref().is_none_or(|r| r.verb == "list")), "only `list` is read");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("refs".into(), serde_json::json!({"refs": [{"ref": "my_key", "host": "api.example.com", "fields": ["token", "user"], "value": "TOP SECRET", "secret": "TOP SECRET"}]}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 100, 10).join("\n");
+    for want in ["my_key", "api.example.com", "token"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+    assert!(!text.contains("TOP SECRET"), "{text}");
+}

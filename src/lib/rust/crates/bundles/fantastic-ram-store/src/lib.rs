@@ -284,6 +284,9 @@ fn load_tables(tables: &verbs::StoreTables) -> Result<Tables, Value> {
 /// store's published writes (`ctx.agent.on`).
 const RENDERER: &str = include_str!("store_renderer.js");
 
+/// The store's ratatui view (`store_ratatui.json`): rows, folds and a search over the caller's own rows.
+const RATATUI: &str = include_str!("store_ratatui.json");
+
 /// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
 pub const WEB_TYPES: [&str; 2] = ["dump", "search"];
 
@@ -749,6 +752,11 @@ impl Handler for RamStoreBundle {
     /// Owners, counts and a search box (`store_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
+    }
+
+    /// Rows, folds and a search box, drawn in a terminal (`store_ratatui.json`).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RATATUI.to_string())
     }
 
     async fn handle(

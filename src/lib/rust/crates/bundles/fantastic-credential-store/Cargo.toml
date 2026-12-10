@@ -36,6 +36,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 test-support = ["fantastic-kernel/test-support"]
 
 [dev-dependencies]
+fantastic-ratatui = { path = "../fantastic-ratatui" }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 # the private-file fixtures the file-backend tests set modes with
 fantastic-file = { path = "../fantastic-file", features = ["test-support"] }

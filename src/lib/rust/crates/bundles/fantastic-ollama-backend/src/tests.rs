@@ -1245,3 +1245,19 @@ fn a_record_with_the_old_think_field_is_refused_naming_it() {
     );
     assert!(r.as_ref().is_err_and(|e| e.to_string().contains("think")), "{r:?}");
 }
+
+/// The provider's ratatui view draws its default model and the models it lists.
+#[test]
+fn provider_ratatui_view_draws_default_and_models() {
+    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::OllamaBackendBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    assert!(view.subscribe.is_none(), "a provider holds no rows");
+    let reply = serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"});
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("default".into(), reply.clone());
+    replies.insert("models".into(), reply);
+    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
+    for want in ["Default model", "default", "model_a", "model_b"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+}

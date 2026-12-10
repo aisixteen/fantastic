@@ -568,3 +568,19 @@ async fn prune_inject_and_put_bytes_are_published_on_the_stores_inbox() {
         ]
     );
 }
+
+/// The store's ratatui view lists rows by owner, id, kind and role and never a body.
+#[test]
+fn store_ratatui_view_draws_owners_and_never_a_row_body() {
+    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::SqliteStoreBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"tables": {"rows": [{"owner": "owner_one", "row": {"id": 7, "kind": "msg", "role": "user", "content": "BODY TEXT"}}]}}));
+    replies.insert("folds".into(), serde_json::json!({"tables": {"fold_refs": [{"owner": "owner_two", "fold": 3, "members": [1, 2]}]}}));
+    replies.insert("search".into(), serde_json::json!({"total": 1, "truncated": false, "matches": [{"id": 7, "line": 1, "text": "found text"}]}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 80, 40).join("\n");
+    for want in ["owner_one", "msg", "user", "owner_two", "hits 1", "7 1  found text"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+    assert!(!text.contains("BODY TEXT"), "{text}");
+}

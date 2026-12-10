@@ -168,6 +168,9 @@ pub struct SchedulerBundle;
 /// run and last result; it re-reads on a run and on every change (`ctx.agent.on`).
 const RENDERER: &str = include_str!("scheduler_renderer.js");
 
+/// The scheduler's ratatui view (`scheduler_ratatui.json`): the jobs and their last runs.
+const RATATUI: &str = include_str!("scheduler_ratatui.json");
+
 /// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
 pub const WEB_TYPES: [&str; 2] = ["list", "history"];
 
@@ -207,6 +210,11 @@ impl Handler for SchedulerBundle {
     /// The jobs drawn (`scheduler_renderer.js`).
     fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
+    }
+
+    /// The jobs and their last runs, drawn in a terminal (`scheduler_ratatui.json`).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RATATUI.to_string())
     }
 
     async fn handle(

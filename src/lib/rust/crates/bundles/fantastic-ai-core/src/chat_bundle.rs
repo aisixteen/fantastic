@@ -16,6 +16,11 @@ pub const HANDLER_MODULE: &str = "ai_chat.tools";
 /// and it reaches the chat only through `web_call` ([`fantastic_ai::web`]).
 const CHAT_RENDERER: &str = include_str!("chat_renderer.js");
 
+/// THE CHAT'S RATATUI VIEW: its conversation rows, a one-line composer, and the `watch`
+/// a terminal front end sends when it shows the chat (`subscribe`), so the chat's row
+/// events reach that front end's row inbox.
+const CHAT_RATATUI: &str = include_str!("chat_ratatui.json");
+
 /// The `ai_chat.tools` bundle.
 pub struct AiChatBundle;
 
@@ -42,6 +47,11 @@ impl Handler for AiChatBundle {
     /// Drawn by its renderer, compiled in (no record field holds it).
     fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
         Some(CHAT_RENDERER.replace("__PERSON__", fantastic_ai::web::PERSON))
+    }
+
+    /// Drawn in a terminal by its ratatui view, compiled in.
+    fn ratatui(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+        Some(CHAT_RATATUI.to_string())
     }
 
     async fn handle(

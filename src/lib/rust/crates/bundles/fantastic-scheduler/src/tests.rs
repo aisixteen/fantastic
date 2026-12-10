@@ -1741,3 +1741,23 @@ async fn web_call_unknown_type_is_refused() {
     let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
     assert!(listed["schedules"].as_array().unwrap().is_empty(), "{listed}");
 }
+
+/// The scheduler's ratatui view draws the jobs and their last runs, and a row's Enter
+/// asks that job's history into the last-runs block.
+#[test]
+fn scheduler_ratatui_view_draws_jobs_and_last_runs() {
+    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::SchedulerBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("jobs".into(), serde_json::json!({"schedules": [{"id": "job_1", "target": "agent_a", "payload": {"type": "ping"}, "interval_seconds": 30, "run_count": 4, "paused": false}]}));
+    replies.insert("last".into(), serde_json::json!({"history": [{"schedule_id": "job_1", "ts": 1000.5, "result": "pong_ok", "error": null}]}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 100, 20).join("\n");
+    for want in ["job_1", "agent_a", "ping", "30", "pong_ok"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+    let enter = view.block("jobs").and_then(|b| b.enter.as_ref()).expect("jobs has an enter");
+    assert_eq!((enter.verb.as_str(), enter.into.as_deref()), ("history", Some("last")));
+    let row = serde_json::json!({"id": "job_1"});
+    let args = fantastic_ratatui::fill_row(&serde_json::Value::Object(enter.args.clone()), &row);
+    assert_eq!(args["schedule_id"], "job_1");
+}

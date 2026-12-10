@@ -25,3 +25,21 @@ fn exec_end_message_is_muted_and_formatted() {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
 }
+
+/// The chat's ratatui view parses, draws the conversation it is given, and subscribes
+/// with the front end's row inbox.
+#[test]
+fn chat_ratatui_view_draws_rows_and_subscribes() {
+    let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let sub = view.subscribe.as_ref().expect("the chat subscribes");
+    assert_eq!(sub.verb, "watch");
+    let filled = fantastic_ratatui::fill_watcher(&serde_json::Value::Object(sub.args.clone()), "me#rows");
+    assert_eq!(filled["watcher"], "me#rows");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"rows": [{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "hi back"}]}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
+    for want in ["Conversation", "user  hello there", "assistant  hi back", "Say"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+}

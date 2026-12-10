@@ -72,6 +72,9 @@ const QUERY_LIMIT_MAX: u64 = 5000;
 /// It asks no web method, so the store has no `web_call`.
 const RENDERER: &str = include_str!("store_renderer.js");
 
+/// The store's ratatui view (`store_ratatui.json`): rows, folds and a search over the caller's own rows.
+const RATATUI: &str = include_str!("store_ratatui.json");
+
 type Row = Map<String, Value>;
 
 const SCHEMA: &str = r#"
@@ -1186,6 +1189,11 @@ impl Handler for SqliteStoreBundle {
     /// The allowlist drawn as (file, size) rows (`store_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
+    }
+
+    /// Rows, folds and a search box, drawn in a terminal (`store_ratatui.json`).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RATATUI.to_string())
     }
 
     async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {

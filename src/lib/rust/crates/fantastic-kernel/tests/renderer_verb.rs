@@ -129,3 +129,19 @@ async fn a_bundle_with_only_a_ratatui_view_answers_it_with_a_null_source() {
     assert_eq!(r["id"], json!("v"), "{r}");
     assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "v"})).await, json!({"id": "v", "source": null, "ratatui": VIEW}));
 }
+
+/// A record's own `view.ratatui` is answered when its bundle ships no ratatui view, and
+/// the bundle's own view wins over it.
+#[tokio::test]
+async fn a_record_view_ratatui_is_answered_when_the_bundle_ships_none() {
+    let k = kernel().await;
+    let view = json!({"layout": {"direction": "Vertical", "constraints": []}, "blocks": []});
+    let r = send(&k, "kernel", json!({"type": "update_agent", "id": "b", "view": {"ratatui": view}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = send(&k, "kernel", json!({"type": "renderer", "id": "b"})).await;
+    assert_eq!(r["source"], json!(null));
+    assert_eq!(serde_json::from_str::<Value>(r["ratatui"].as_str().expect("a JSON text")).expect("JSON"), view);
+    let r = send(&k, "kernel", json!({"type": "update_agent", "id": "a", "view": {"ratatui": view}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await["ratatui"], json!(VIEW));
+}

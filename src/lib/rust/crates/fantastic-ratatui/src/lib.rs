@@ -31,6 +31,16 @@ pub fn parse(source: &str) -> Result<RatatuiView, String> {
     Ok(view)
 }
 
+/// Draw `view` from `replies` at `width` x `height` with a fresh state and return the
+/// buffer's rows as text: what a unit test of a bundle's view reads.
+#[must_use]
+pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u16) -> Vec<String> {
+    let area = ratatui::layout::Rect::new(0, 0, width, height);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    draw(view, replies, &mut ViewState::default(), area, &mut buf);
+    (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+}
+
 /// What the front end has read: the latest reply of each block's `read`, by block id.
 pub type Replies = HashMap<String, Value>;
 
