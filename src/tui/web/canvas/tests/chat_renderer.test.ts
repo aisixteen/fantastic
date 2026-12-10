@@ -13,8 +13,8 @@ const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows };`, ctx);
-const api = (ctx as { api: { shapeRows(rows: unknown[]): Obj[] } }).api;
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf };`, ctx);
+const api = (ctx as { api: { shapeRows(rows: unknown[]): Obj[]; thoughtsOf(rows: unknown[]): Map<number, Obj> } }).api;
 const plain = (v: unknown): Obj[] => JSON.parse(JSON.stringify(v)) as Obj[];
 const row = (id: number, role: string, head: string): Obj => ({ id, role, head, kind: "msg" });
 
@@ -49,4 +49,11 @@ test("the head in the middle of a user text, or on an assistant row, is not an e
   assert.deepEqual([out[0]!["role"], out[0]!["text"]], ["user", "see [exec job 7 ended] {}"]);
   assert.equal(out[1]!["muted"], undefined, "an assistant row is never muted");
   assert.equal(out[1]!["role"], "assistant");
+});
+
+test("a row whose thinking is EMPTY (the pass thought, text hidden, #973) gets no thought box; one with text keeps it", () => {
+  const m = api.thoughtsOf([{ id: 1, thinking: "" }, { id: 2, thinking: "plan" }, { id: 3 }]);
+  assert.equal(m.has(1), false, "an empty thinking draws no box");
+  assert.equal(m.get(2)?.["text"], "plan");
+  assert.equal(m.has(3), false);
 });

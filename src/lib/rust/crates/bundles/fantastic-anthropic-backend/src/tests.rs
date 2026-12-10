@@ -3303,6 +3303,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
         .cloned()
         .unwrap_or_default();
     assert_eq!(answer["content"], json!(ANSWER), "{rows}");
-    assert!(answer.get("thinking").is_none(), "no thinking text is stored: {answer}");
+    // the row says the pass thought: `thinking` present and EMPTY, no text (#973, option C)
+    assert_eq!(answer.get("thinking"), Some(&json!("")), "no thinking text is stored, the key says it thought: {answer}");
     assert!(!answer.to_string().contains(THINK_OPEN), "{answer}");
 }

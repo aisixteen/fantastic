@@ -245,7 +245,8 @@ fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
 /// form one to a line.
 fn stored(thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
     let mut out = String::new();
-    if let Some(t) = crate::think::thinking_fields(thought).get("thinking").and_then(serde_json::Value::as_str) {
+    // an EMPTY thought (`thinking: ""`, #973) writes no empty span into the stored text
+    if let Some(t) = crate::think::thinking_fields(thought).get("thinking").and_then(serde_json::Value::as_str).filter(|t| !t.is_empty()) {
         out.push_str(THINK_OPEN);
         out.push_str(t);
         out.push_str(THINK_CLOSE);
