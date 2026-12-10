@@ -82,7 +82,7 @@ async fn skin_ok(pg: &Page, rig: &Rig, name: &str, light: bool) -> Result<bool> 
     // the control's text against the page behind it
     let text_vs_page = format!(
         "(()=>{{const lum={LUM}; const t=lum(getComputedStyle({tog}).color); const p=lum(getComputedStyle(document.body).backgroundColor); return {cmp}}})()",
-        tog = format!("{}?.querySelector('.tog')", part("agents")),
+        tog = part("agents") + "?.querySelector('.tog')",
         cmp = if light { "t < p - 0.3" } else { "t > p + 0.3" },
     );
     pg.js_true(&text_vs_page).await

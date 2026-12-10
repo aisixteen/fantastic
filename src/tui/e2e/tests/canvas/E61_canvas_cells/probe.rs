@@ -19,7 +19,7 @@
 //!    directory untouched — no `.fantastic`.
 
 use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};
-use fantastic_e2e::browser::rig::{in_cell, open_tree, reveal, Rig};
+use fantastic_e2e::browser::rig::{open_tree, reveal, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -37,11 +37,6 @@ const PEER: &str = "canvas_second";
 const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
 /// A frame's terminal text, from its buffer.
 const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
-
-/// The JS that finds `agent`'s row in the file tree cell `cell`.
-fn agent_row(cell: &str, agent: &str) -> String {
-    in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"))
-}
 
 /// `pat` with its escape pairs (`\x`) removed holds none of the regex specials.
 fn is_literal(pat: &str) -> bool {
@@ -263,13 +258,6 @@ mod tests {
         assert!(is_literal("/a/b\\.c\\-d"));
         assert!(!is_literal("/a/b.c"));
         assert_eq!(unescape("/a/b\\.c\\-d"), "/a/b.c-d");
-    }
-
-    #[test]
-    fn the_agent_row_selector_is_one_json_string_in_the_cell() {
-        let r = agent_row("t1", "x");
-        assert!(r.contains(r#"querySelector(".files-view .ft-row.agent[data-agent=\"x\"]")"#), "{r}");
-        assert!(r.ends_with(r#"(document.querySelector(".agent-frame[data-id=\"t1\"]"))"#), "{r}");
     }
 
     #[test]

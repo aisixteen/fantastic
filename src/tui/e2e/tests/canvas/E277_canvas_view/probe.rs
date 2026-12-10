@@ -148,7 +148,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     }
     let row = pg.js(&box_of(&format!("{}?.querySelector('.r.a[data-id=\"b\"] .main')", agents_list()))).await?;
     pg.click_at(n(&row, "x") + n(&row, "w") / 2.0, n(&row, "y") + n(&row, "h") / 2.0).await?;
-    let mut ok = fit_fills(pg, "b").await?;
+    let ok = fit_fills(pg, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);
     // 11: the sidebar's own row is no agent to show: the side column stays
     let sb_row = format!("{}?.querySelector('.r.a[data-id=\"sidebar\"] .main')", agents_list());
