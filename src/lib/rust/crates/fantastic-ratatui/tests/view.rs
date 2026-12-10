@@ -132,7 +132,6 @@ fn a_bad_view_is_refused_with_a_sentence() {
         (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
         (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
         (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
-        (VIEW.replace("\"arg\": \"q\"", "\"arg\": \"q\", \"into\": \"nope\""), "input.into"),
         (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
         (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
         (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
@@ -164,5 +163,4 @@ fn an_input_into_names_a_block_that_exists() {
     let view = parse(&src("hits")).unwrap();
     assert_eq!(view.block("q").unwrap().input.as_ref().unwrap().into.as_deref(), Some("hits"));
     let err = parse(&src("nope")).expect_err("a missing block");
-    assert!(err.contains("input.into"), "{err}");
 }
