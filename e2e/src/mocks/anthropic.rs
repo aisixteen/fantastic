@@ -64,18 +64,24 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64, plan: Plan) -> Wire
         ev("ping", json!({})),
     ];
     let (think, answer) = split_think(text);
-    // A SCRIPTED `<think></think>` is a thinking block with no text (a model thinking with
-    // its display off, #973); `Plan::stall_mid` holds the stream open inside the block.
-    let thought = !think.is_empty() || text.starts_with("<think></think>");
+    // A SCRIPTED EMPTY THOUGHT (`<think></think>`, whitespace inside allowed) is a thinking
+    // block with no text: a model thinking with its display off (#973). Only such a block takes
+    // `Plan::stall_mid`, held right after its `content_block_start`; any other answer streams as
+    // before, its plan ignored.
+    let opened = text.strip_prefix("<think>").is_some_and(|r| r.contains("</think>"));
+    let empty = opened && think.trim().is_empty();
+    let thought = !think.is_empty() || empty;
     let mut index = 0;
     let mut pause_at = None;
     if thought {
         out.push(ev("content_block_start", json!({"index": index, "content_block": {"type": "thinking", "thinking": ""}})));
-        if !plan.stall_mid.is_zero() {
+        if empty && !plan.stall_mid.is_zero() {
             pause_at = Some((out.len(), plan.stall_mid));
         }
-        for t in halves(&think) {
-            out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}})));
+        if !empty {
+            for t in halves(&think) {
+                out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}})));
+            }
         }
         out.push(ev("content_block_stop", json!({"index": index})));
         index += 1;

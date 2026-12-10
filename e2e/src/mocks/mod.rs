@@ -756,6 +756,51 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// The anthropic mock's frames of `text` under `plan`, each `(type, block or delta type)`, and its pause.
+    async fn anthropic_frames(text: &str, plan: Plan) -> (Vec<(String, String)>, Option<(usize, Duration)>) {
+        let m = Mock::anthropic("mm").await.unwrap();
+        let w = anthropic::on_pass(&m.inner, text, 3, 2, plan);
+        m.stop();
+        let f = w
+            .chunks
+            .iter()
+            .map(|c| {
+                let s = String::from_utf8(c.clone()).unwrap();
+                let d: Value = serde_json::from_str(s.split("data: ").nth(1).unwrap().trim()).unwrap();
+                if d["type"] == "content_block_start" && d["content_block"]["type"] == "thinking" {
+                    assert_eq!(d["content_block"]["thinking"], json!(""));
+                }
+                let sub = d["content_block"]["type"].as_str().or_else(|| d["delta"]["type"].as_str()).unwrap_or("");
+                (d["type"].as_str().unwrap_or("").to_string(), sub.to_string())
+            })
+            .collect();
+        (f, w.pause_at)
+    }
+
+    #[tokio::test]
+    async fn anthropic_an_empty_think_is_an_empty_block_held_right_after_its_start() {
+        for text in ["<think></think>A", "<think> \n </think>A"] {
+            let (f, pause) = anthropic_frames(text, Plan::stalled_mid(1.5)).await;
+            assert_eq!((f[2].0.as_str(), f[2].1.as_str()), ("content_block_start", "thinking"), "{text}: {f:?}");
+            assert_eq!((f[3].0.as_str(), f[3].1.as_str()), ("content_block_stop", ""), "{text}: {f:?}");
+            assert!(!f.iter().any(|(_, s)| s == "thinking_delta"), "{text}: {f:?}");
+            assert_eq!(pause, Some((3, Duration::from_secs_f64(1.5))), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn anthropic_a_non_empty_or_absent_think_streams_as_before_its_plan_ignored() {
+        for text in ["<think>Tea</think>A", "A"] {
+            let (plain, p0) = anthropic_frames(text, Plan::default()).await;
+            let (held, p1) = anthropic_frames(text, Plan::stalled_mid(1.5)).await;
+            assert_eq!((p0, p1), (None, None), "{text}");
+            assert_eq!(plain, held, "{text}");
+            let thinking = plain.iter().any(|(_, s)| s == "thinking");
+            assert_eq!(thinking, text.starts_with("<think>"), "{text}: {plain:?}");
+            assert_eq!(plain.iter().any(|(_, s)| s == "thinking_delta"), thinking, "{text}: {plain:?}");
+        }
+    }
+
     async fn call(m: &Mock, method: &str, path: &str, headers: &[(String, String)], body: &Value) -> crate::http::Response {
         let raw = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
         crate::http::request(m.port(), method, path, headers, &raw, Duration::from_secs(5)).await.unwrap()

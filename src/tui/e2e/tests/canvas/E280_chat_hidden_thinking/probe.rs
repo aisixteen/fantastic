@@ -18,7 +18,9 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "chat_hidden_thinking", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 /// How long the stub holds its empty thinking block open.
-const HOLD: f64 = 6.0;
+const HOLD: f64 = 10.0;
+/// The phases the view calls working.
+const WORKING: [&str; 2] = ["thinking", "streaming"];
 const ASK: &str = "think quietly";
 const WORDS: &str = "Thought it over.";
 
@@ -53,14 +55,21 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
         return Err(format!("the chat view never drew: {made}").into());
     }
     say(pg, ASK, 0).await?;
-    let live = until(pg, |v| v["live"].as_i64().unwrap_or(0) > 0, HOLD - 1.0).await?;
+    // the live box AND a working phase in ONE snapshot (an event wait, 3 s short of the hold).
+    // The phase is `streaming`, not `thinking`, while the empty block is open: the chat's first
+    // streamed piece is the `<think>` marker itself, and its first piece emits `streaming`
+    // (fantastic-ai agent_loop.rs `LiveView::send`); so either working phase is accepted.
+    let live = until(pg, |v| v["live"].as_i64().unwrap_or(0) > 0 && WORKING.contains(&v["phase"].as_str().unwrap_or("")), HOLD - 3.0).await?;
     info.insert("while_open".into(), live.clone());
-    let working = ["thinking", "streaming"].contains(&live["phase"].as_str().unwrap_or(""));
+    let working = WORKING.contains(&live["phase"].as_str().unwrap_or(""));
     r.set("a) an empty thinking block shows a live thinking box and a working state", live["live"].as_i64().unwrap_or(0) > 0 && working);
     let after = until(pg, |v| v["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(WORDS)))) && v["live"].as_i64() == Some(0), 30.0).await?;
     info.insert("after".into(), after.clone());
     let answered = after["agent"].to_string().contains(WORDS);
-    let no_text = after["thoughts"].as_array().is_none_or(|a| a.iter().all(|t| t.as_str().is_none_or(str::is_empty)));
+    // NO THOUGHT TEXT: while the block was open its box was drawn and held no text; once the block
+    // closed with none, the view removed the box (an empty thinking draft is dropped), so none is left.
+    let empty_while_open = live["thoughts"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|t| t.as_str() == Some("")));
+    let no_text = empty_while_open && after["thoughts"].as_array().is_some_and(Vec::is_empty);
     r.set("b) the answer is drawn after the block closes, no thought text kept", answered && no_text && after["live"].as_i64() == Some(0));
     r.set("c) the stub answered the pass", stub.pass_count() >= 1);
     Ok(())
