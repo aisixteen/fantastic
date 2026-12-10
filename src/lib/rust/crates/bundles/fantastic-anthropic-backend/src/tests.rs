@@ -111,6 +111,15 @@ async fn http_529_is_transport() {
 }
 
 #[tokio::test]
+async fn http_500_is_transport_and_names_the_status() {
+    let (_srv, ep) = api(500, "overloaded".into()).await;
+    let p = provider(&ep, Arc::new(Key));
+    let e = pass_error(&p).await;
+    assert!(e.is_transient(), "{e}");
+    assert!(e.message.contains("HTTP 500"), "{}", e.message);
+}
+
+#[tokio::test]
 async fn http_400_is_not_transport() {
     let (_srv, ep) = api(400, "bad request".into()).await;
     let p = provider(&ep, Arc::new(Key));
