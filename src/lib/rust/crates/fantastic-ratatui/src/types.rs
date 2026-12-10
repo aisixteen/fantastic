@@ -255,8 +255,13 @@ impl RatatuiBlock {
                 }
             }
             Widget::Gauge => {
-                if self.ratio.is_none() == (self.value.is_none() || self.max.is_none()) {
-                    return bad("needs `ratio`, or `value` with `max`, and not both");
+                let by_ratio = self.ratio.is_some() && self.value.is_none() && self.max.is_none();
+                let by_share = self.ratio.is_none() && self.value.is_some() && self.max.is_some();
+                if !by_ratio && !by_share {
+                    return bad("needs `ratio` alone, or `value` with `max`, and not both");
+                }
+                if self.label.iter().flatten().any(|s| s.style.is_some() || s.style_of.is_some()) {
+                    return bad("a label span takes no `style` or `style_of` (the label is one text)");
                 }
                 if self.rows.is_some() || self.columns.is_some() || self.fields.is_some() || self.items.is_some() || self.item.is_some() || self.lines.is_some() || self.enter.is_some() || self.input.is_some() {
                     return bad("holds a key of another widget");

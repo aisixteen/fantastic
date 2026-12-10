@@ -135,6 +135,10 @@ fn a_bad_view_is_refused_with_a_sentence() {
         (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
         (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
         (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
+        (VIEW.replace("\"value\": \"used\", ", "\"ratio\": \"r\", \"value\": \"used\", "), "needs `ratio` alone"),
+        (VIEW.replace("\"value\": \"used\", ", ""), "needs `ratio` alone"),
+        (VIEW.replace("\"max\": \"total\", ", "\"ratio\": \"r\", "), "needs `ratio` alone"),
+        (VIEW.replace("[{\"path\": \"used\"}", "[{\"path\": \"used\", \"style\": {\"fg\": \"Red\"}}"), "label span takes no"),
         ("not json".into(), "ratatui view"),
     ];
     for (src, want) in cases {
