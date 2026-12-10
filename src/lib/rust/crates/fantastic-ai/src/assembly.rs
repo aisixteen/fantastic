@@ -592,7 +592,7 @@ pub(crate) fn assemble_read(
                     .cloned()
                     .unwrap_or_default();
                 let id = msg.get("id").and_then(Value::as_i64);
-                (crate::images::render(msg, &info, id, how), how.name())
+                (crate::machine::render(msg, &info, id, how), how.name())
             }
             None => (msg, form),
         };
@@ -657,9 +657,9 @@ impl Pictures {
     }
 
     /// The form a stored row's images take; `text_whole`: its text is shown as it is stored.
-    fn form_of(&self, idx: usize, parts: &[Value], text_whole: bool) -> crate::images::Form {
-        use crate::images::Form;
-        if !self.sees || !parts.iter().all(|p| crate::images::fits(p, self.limits)) {
+    fn form_of(&self, idx: usize, parts: &[Value], text_whole: bool) -> crate::machine::Form {
+        use crate::machine::Form;
+        if !self.sees || !parts.iter().all(|p| crate::machine::fits(p, self.limits)) {
             return Form::Alt;
         }
         if !text_whole || !self.whole.contains(&idx) {

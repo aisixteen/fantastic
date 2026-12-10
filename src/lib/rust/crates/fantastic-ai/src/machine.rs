@@ -1,16 +1,15 @@
-//! THE CONTEXT MACHINE'S RULES (#868, #916), gathered here so far: what a stored row is to
-//! the machine (row state: `NOT_ARRIVALS`, `PASS_ENDS`, `is_task_root`), which rows a fold
-//! may not span (`is_boundary`) and the order a view lists its rows in (recall order:
-//! `listed_entries`, `render_history`, `standing`, `recalls_first`). `assembly`, `life` and
-//! `retrieval` call these rules and re-export what they exported before.
-//!
-//! Not here yet: what a compaction writes (`projection::context_notice`, the image anchors of
-//! `projection`) and the form an image row takes in a request (`images::Form`, `fits`,
-//! `render`); they stay in their modules.
+//! THE CONTEXT MACHINE'S RULES (#868, #916), in one module: what a stored row is to the
+//! machine (row state: `NOT_ARRIVALS`, `PASS_ENDS`, `is_task_root`), which rows a fold may not
+//! span (`is_boundary`), the order a view lists its rows in (recall order: `listed_entries`,
+//! `render_history`, `standing`, `recalls_first`), what a compaction writes
+//! (`context_notice`, `anchor_old_images`) and the form an image row takes in a request
+//! (`Form`, `fits`, `render`). `assembly`, `life`, `retrieval` and `projection` call these
+//! rules; `assembly` and `retrieval` re-export what they exported before.
 
 use crate::folds::row_content;
+use crate::images::{parts_of, tokens, Limits};
 use crate::history_view::parse_reply_tag;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 // ─── recall order: the rows a view lists, in the order a request carries them ─────────
@@ -219,4 +218,144 @@ pub(crate) fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
     }
     flush(&mut span, &mut out);
     out
+}
+
+// ─── compaction: what a compaction writes ─────────────────────────────────────────────
+
+/// The ONE canonical inbound context-notice — composed at the SEAM from a
+/// strategy's projection artifact. A `role:user` message (the role every backend
+/// reliably attends to). Carries the protocol affordances: `recall` to page
+/// dropped messages back, and persist-to-memory. Model view ONLY — never the store.
+pub fn context_notice(
+    strategy: &str,
+    summary: Option<&str>,
+    omitted_marker: bool,
+    dropped_n: usize,
+    stripped: usize,
+    stripped_bytes: i64,
+) -> Value {
+    // its words are the type's (`res/texts/notice_tail.txt`, `res/shared/notice_*.txt`),
+    // written by the map: the default type's bytes are fixed
+    crate::model_format::map::with_pieces(
+        json!({"role": "user"}),
+        &[crate::model_format::map::Piece::Notice {
+            strategy: strategy.to_string(),
+            dropped: dropped_n,
+            summary: summary.map(str::to_string),
+            omitted: omitted_marker,
+            stripped,
+            stripped_bytes,
+        }],
+    )
+}
+
+/// THE OLDER IMAGES BECOME PLACEHOLDERS: every image row up to the last answer is shown as
+/// its anchor; the rows after it (the messages this pass reads, the new image among them)
+/// stay whole.
+pub(crate) fn anchor_old_images(body: &mut [Value]) {
+    let Some(last_answer) = body.iter().rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant")) else {
+        return;
+    };
+    for m in body.iter_mut().take(last_answer) {
+        if m.get("images").is_none() {
+            continue;
+        }
+        let info = m.get("image_info").and_then(Value::as_array).cloned().unwrap_or_default();
+        let id = m.get("id").and_then(Value::as_i64);
+        let mut anchored = render(m.take(), &info, id, Form::Anchor);
+        anchored["form"] = json!(Form::Anchor.name());
+        *m = anchored;
+    }
+}
+
+// ─── image forms: the form an image row takes in a request ─────────────────────────
+
+/// How an image part shows in a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// The image itself, in every request, until a compaction makes the row a placeholder.
+    Image,
+    /// A line naming the image, once a compaction made its row a placeholder: a `recall` of
+    /// it brings the image back in a new reply row.
+    Anchor,
+    /// A line standing in for an image the model cannot be shown.
+    Alt,
+}
+
+impl Form {
+    /// The `form` of the request's `attributes.parts` entry.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Anchor => "image_anchor",
+            Self::Alt => "image_alt",
+        }
+    }
+}
+
+/// Whether one image part is inside the limits of the model.
+pub(crate) fn fits(part: &Value, limits: Limits) -> bool {
+    let n = |k: &str| part.get(k).and_then(Value::as_i64).unwrap_or(0);
+    n("bytes") <= limits.max_bytes && n("width") * n("height") <= limits.max_pixels
+}
+
+/// The name an image goes by in a line: the one its row's `attributes.image` keeps, else its ref.
+fn name_of(part: &Value, info: &[Value]) -> String {
+    let image_ref = part.get("ref");
+    info.iter()
+        .find(|i| i.get("ref") == image_ref)
+        .and_then(|i| i.get("name"))
+        .and_then(Value::as_str)
+        .map(String::from)
+        .or_else(|| image_ref.map(|r| r.as_str().map_or_else(|| r.to_string(), String::from)))
+        .unwrap_or_default()
+}
+
+/// `message` as the request carries it in `form`: `Image` keeps the parts on
+/// the message (the provider remaps them to its wire), `Anchor` and `Alt` leave a
+/// [`Piece::Image`] per image after its text (the type's line for it is written by the
+/// map). The form is noted on the message as `image_form`, for the request's
+/// `attributes.parts`.
+pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, form: Form) -> Value {
+    use crate::model_format::map::{pieces_of, with_pieces, ImageForm, Piece};
+    let parts = parts_of(&message).cloned().unwrap_or_default();
+    let shown = match form {
+        Form::Anchor => Some(ImageForm::Anchor),
+        Form::Alt => Some(ImageForm::Alt),
+        Form::Image => None,
+    };
+    if let Some(how) = shown {
+        let mut pieces = pieces_of(&message);
+        pieces.extend(parts.iter().map(|p| {
+            let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0);
+            Piece::Image {
+                form: how,
+                id: row_id,
+                name: name_of(p, info),
+                width: n("width"),
+                height: n("height"),
+                media_type: p
+                    .get("media_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                tokens: tokens(n("width") as u32, n("height") as u32),
+            }
+        }));
+        if let Some(m) = message.as_object_mut() {
+            m.remove("images");
+        }
+        message = with_pieces(message, &pieces);
+    }
+    if let Some(m) = message.as_object_mut() {
+        m.insert("image_form".into(), json!(form.name()));
+        // the whole image keeps what names it, for the compaction that makes it a placeholder
+        // from the message in flight (same bytes as a later request's, #868)
+        if form == Form::Image {
+            m.insert("image_info".into(), Value::Array(info.to_vec()));
+        } else {
+            m.remove("image_info");
+        }
+    }
+    message
 }

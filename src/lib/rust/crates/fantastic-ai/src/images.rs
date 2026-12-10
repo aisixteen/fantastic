@@ -11,7 +11,7 @@
 //! (`{provider, model, capabilities: {<key>: …}}`), refreshed from the provider's
 //! `capabilities` verb (the chat holds `call: [complete, watch, capabilities]` on it) when it starts and whenever `provider_id` or `model` change ([`refresh`]). A part is MARKED
 //! with the capability it needs (`needs`); the context build matches it against that map and
-//! the row renders as one of the forms below. The store is never changed by it.
+//! the row renders as one of the forms of [`crate::machine::Form`]. The store is never changed by it.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -354,7 +354,7 @@ fn prepare(raw: &[u8], limits: Limits) -> Result<Prepared, String> {
 }
 
 /// The tokens an image of w×h costs, estimated (w×h/750).
-fn tokens(w: u32, h: u32) -> u64 {
+pub(crate) fn tokens(w: u32, h: u32) -> u64 {
     u64::from(w) * u64::from(h) / 750
 }
 
@@ -554,96 +554,4 @@ impl Attaching {
         self.i += 1;
         self.step().await;
     }
-}
-
-// ── the forms an image row takes in a request ────────────────────────────────
-
-/// How an image part shows in a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Form {
-    /// The image itself, in every request, until a compaction makes the row a placeholder.
-    Image,
-    /// A line naming the image, once a compaction made its row a placeholder: a `recall` of
-    /// it brings the image back in a new reply row.
-    Anchor,
-    /// A line standing in for an image the model cannot be shown.
-    Alt,
-}
-
-impl Form {
-    /// The `form` of the request's `attributes.parts` entry.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Anchor => "image_anchor",
-            Self::Alt => "image_alt",
-        }
-    }
-}
-
-/// Whether one image part is inside the limits of the model.
-pub(crate) fn fits(part: &Value, limits: Limits) -> bool {
-    let n = |k: &str| part.get(k).and_then(Value::as_i64).unwrap_or(0);
-    n("bytes") <= limits.max_bytes && n("width") * n("height") <= limits.max_pixels
-}
-
-/// The name an image goes by in a line: the one its row's `attributes.image` keeps, else its ref.
-fn name_of(part: &Value, info: &[Value]) -> String {
-    let image_ref = part.get("ref");
-    info.iter()
-        .find(|i| i.get("ref") == image_ref)
-        .and_then(|i| i.get("name"))
-        .and_then(Value::as_str)
-        .map(String::from)
-        .or_else(|| image_ref.map(|r| r.as_str().map_or_else(|| r.to_string(), String::from)))
-        .unwrap_or_default()
-}
-
-/// `message` as the request carries it in `form`: `Image` keeps the parts on
-/// the message (the provider remaps them to its wire), `Anchor` and `Alt` leave a
-/// [`Piece::Image`] per image after its text (the type's line for it is written by the
-/// map). The form is noted on the message as `image_form`, for the request's
-/// `attributes.parts`.
-pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, form: Form) -> Value {
-    use crate::model_format::map::{pieces_of, with_pieces, ImageForm, Piece};
-    let parts = parts_of(&message).cloned().unwrap_or_default();
-    let shown = match form {
-        Form::Anchor => Some(ImageForm::Anchor),
-        Form::Alt => Some(ImageForm::Alt),
-        Form::Image => None,
-    };
-    if let Some(how) = shown {
-        let mut pieces = pieces_of(&message);
-        pieces.extend(parts.iter().map(|p| {
-            let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0);
-            Piece::Image {
-                form: how,
-                id: row_id,
-                name: name_of(p, info),
-                width: n("width"),
-                height: n("height"),
-                media_type: p
-                    .get("media_type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                tokens: tokens(n("width") as u32, n("height") as u32),
-            }
-        }));
-        if let Some(m) = message.as_object_mut() {
-            m.remove("images");
-        }
-        message = with_pieces(message, &pieces);
-    }
-    if let Some(m) = message.as_object_mut() {
-        m.insert("image_form".into(), json!(form.name()));
-        // the whole image keeps what names it, for the compaction that makes it a placeholder
-        // from the message in flight (same bytes as a later request's, #868)
-        if form == Form::Image {
-            m.insert("image_info".into(), Value::Array(info.to_vec()));
-        } else {
-            m.remove("image_info");
-        }
-    }
-    message
 }

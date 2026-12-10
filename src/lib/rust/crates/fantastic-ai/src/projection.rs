@@ -10,6 +10,7 @@ use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{budget as agent_budget, recent_n as cfg_recent_n, resolve_context_window};
 use crate::events::to_caller;
 use crate::helpers::{agent_meta, now_secs};
+use crate::machine::{anchor_old_images, context_notice};
 use crate::memory::MemoryStoreError;
 use crate::model_format::pass::{Pass, Pending};
 use crate::state::BackendState;
@@ -70,33 +71,6 @@ impl From<crate::strategies::fold::FoldFail> for ProjectFail {
             crate::strategies::fold::FoldFail::Pending => Self::Pending,
         }
     }
-}
-
-/// The ONE canonical inbound context-notice — composed at the SEAM from a
-/// strategy's projection artifact. A `role:user` message (the role every backend
-/// reliably attends to). Carries the protocol affordances: `recall` to page
-/// dropped messages back, and persist-to-memory. Model view ONLY — never the store.
-pub fn context_notice(
-    strategy: &str,
-    summary: Option<&str>,
-    omitted_marker: bool,
-    dropped_n: usize,
-    stripped: usize,
-    stripped_bytes: i64,
-) -> Value {
-    // its words are the type's (`res/texts/notice_tail.txt`, `res/shared/notice_*.txt`),
-    // written by the map: the default type's bytes are fixed
-    crate::model_format::map::with_pieces(
-        json!({"role": "user"}),
-        &[crate::model_format::map::Piece::Notice {
-            strategy: strategy.to_string(),
-            dropped: dropped_n,
-            summary: summary.map(str::to_string),
-            omitted: omitted_marker,
-            stripped,
-            stripped_bytes,
-        }],
-    )
 }
 
 /// What the projection's own reckoning gives ([`fit`]): the messages as they are (it did
@@ -273,7 +247,7 @@ async fn ended<R, F, Fut>(
                 .and_then(Value::as_i64)
                 .map(|id| {
                     // an image row made a placeholder is listed so, and stays one
-                    let res = if res_of(m) == "full" && m.get("image_form").and_then(Value::as_str) == Some(crate::images::Form::Anchor.name()) { "anchor" } else { res_of(m) };
+                    let res = if res_of(m) == "full" && m.get("image_form").and_then(Value::as_str) == Some(crate::machine::Form::Anchor.name()) { "anchor" } else { res_of(m) };
                     json!({"id": id, "res": res})
                 })
         }))
@@ -487,25 +461,6 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         calib,
         body_len: body.len(),
     }))
-}
-
-/// THE OLDER IMAGES BECOME PLACEHOLDERS: every image row up to the last answer is shown as
-/// its anchor; the rows after it (the messages this pass reads, the new image among them)
-/// stay whole.
-fn anchor_old_images(body: &mut [Value]) {
-    let Some(last_answer) = body.iter().rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant")) else {
-        return;
-    };
-    for m in body.iter_mut().take(last_answer) {
-        if m.get("images").is_none() {
-            continue;
-        }
-        let info = m.get("image_info").and_then(Value::as_array).cloned().unwrap_or_default();
-        let id = m.get("id").and_then(Value::as_i64);
-        let mut anchored = crate::images::render(m.take(), &info, id, crate::images::Form::Anchor);
-        anchored["form"] = json!(crate::images::Form::Anchor.name());
-        *m = anchored;
-    }
 }
 
 /// A shaped projection whose view row is written: the minted fold ids shown, the
