@@ -206,6 +206,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         if made.get("error").is_some() {
             return Err(format!("could not make chat {i}: {made}").into());
         }
+        println!("  made chat {i}");
     }
     let rp = rig.page(WIDTH as u32, 900, &[]).await?;
     let res = body(rig, &rp, r, info).await;
