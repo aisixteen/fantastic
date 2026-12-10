@@ -176,13 +176,12 @@ async fn scroll_kept(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String
     let before = pg.js(&view_of()).await?;
     r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
     // a new agent changes the tree: the list repaints
-    // one agent is made under canvas_garage, a row above the first one in view; one under the canvas, below the list
-    let above = rig.web_call(CANVAS, "canvas_garage", chat_named("c00a")).await?;
+    // an agent above the first row in view is deleted (its rows leave the list above the reader's row); one is made below the list
+    let above = rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
     let below = rig.web_call(CANVAS, CANVAS, chat_named("c99")).await?;
-    info.insert("made".into(), json!([above.clone(), below.clone()]));
-    r.set("9c two agents are made while the list is scrolled", above.get("error").is_none() && below.get("error").is_none());
-    let row = pg.until(&format!("!!{0}?.querySelector(\"[data-id=c00a]\") && !!{0}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
-    r.set("9d the list repaints with the new rows", row);
+    r.set("9c an agent above the view is deleted and one is made below it", above.get("error").is_none() && below.get("error").is_none());
+    let row = pg.until(&format!("!{0}?.querySelector(\"[data-id=c01]\") && !!{0}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
+    r.set("9d the list repaints: the deleted row is gone, the new row is there", row);
     let after = pg.js(&view_of()).await?;
     info.insert("scroll".into(), json!({"before": before, "after": after}));
     r.set(
