@@ -21,6 +21,8 @@ class El {
   innerHTML = "";
   dataset: Record<string, string> = {};
   children: El[] = [];
+  parentNode: El | null = null;
+  scrollTop = 0;
   clears = 0;
   props: [string, string][] = [];
   style = { setProperty: (k: string, v: string) => { this.props.push([k, v]); } };
@@ -45,7 +47,7 @@ const TREE = { id: "root", children: [node("chat_a"), node("chat_b"), node("note
 // once its first rows are drawn
 async function mounted() {
   const els: Record<string, El> = {};
-  const get = (id: string) => (els[id] ??= Object.assign(new El(), { id }));
+  const get = (id: string) => (els[id] ??= Object.assign(new El(), { id, parentNode: new El() }));
   let hear: (ev: unknown) => void = () => assert.fail("the view heard nothing");
   const replies: Record<string, unknown> = { tree: { tree: TREE }, chats: { tree: ["chat_a", "chat_b"] }, inquiries: { inquiries: [] } };
   const unmount = api.mount({
