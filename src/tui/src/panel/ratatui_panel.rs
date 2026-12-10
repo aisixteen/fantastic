@@ -487,7 +487,7 @@ mod tests {
         const SEND_VIEW: &str = r#"{
           "layout": {"direction": "Vertical", "constraints": [{"Length": 6}, {"Length": 4}]},
           "blocks": [
-            {"id": "rows", "widget": "list", "title": "Rows", "read": {"verb": "list"}, "items": "rows", "item": "{text}"},
+            {"id": "rows", "widget": "list", "title": "Rows", "read": {"verb": "list"}, "items": "rows", "item": [{"path": "text"}]},
             {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
           ]
         }"#;
