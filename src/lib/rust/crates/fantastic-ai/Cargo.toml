@@ -7,7 +7,7 @@ license.workspace = true
 description = "The AI agent machinery (state, verbs, the pass, prompt assembly, events, history) behind a Provider seam: a library the ai_chat bundle and every provider backend build on."
 
 [dependencies]
-# text helpers (`py_strip`, `py_repr`, ...)
+# text helpers (`py_strip`, `quote_str`, ...)
 fantastic-bundle = { path = "../fantastic-bundle" }
 fantastic-kernel = { path = "../fantastic-kernel" }
 async-trait = { workspace = true }

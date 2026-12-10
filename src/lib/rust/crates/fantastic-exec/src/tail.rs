@@ -7,7 +7,7 @@
 use crate::jobs::{self, Job};
 use crate::{JobRef, Stream};
 use fancy_regex::Regex;
-use fantastic_bundle::{py_repr, py_splitlines};
+use fantastic_bundle::{py_splitlines, quote_str};
 use fantastic_kernel::refusal::bad;
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
@@ -118,7 +118,7 @@ pub fn grep_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, pattern: &str, 
         "dropped": dropped,
         "origin": format!(
             "{owner} grep {{job_id: {shown}, match: {}}} — the output NOW; re-send, it moves",
-            py_repr(&pat)
+            quote_str(&pat)
         ),
     })
 }

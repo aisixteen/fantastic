@@ -99,7 +99,7 @@ verify against the actual row before answering. Write `final.md` through `notes`
         "     answer real={}  wrong={}  descended into the planted fold or one holding it={}",
         fantastic_e2e::value::py_bool(a2.body.contains(&real)),
         fantastic_e2e::value::py_bool(a2.body.contains(&wrong)),
-        fantastic_e2e::ai::proxy::py_repr(&Value::Array(opened))
+        fantastic_e2e::ai::proxy::quote_str(&Value::Array(opened))
     );
     let checks = vec![
         check("the planted fold was in the store", a2.msgs.iter().any(|m| m["id"] == planted["id"])),

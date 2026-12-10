@@ -56,6 +56,6 @@ When it is written, {DONE}."
         check("the answer joins all five tokens in order", got == expected),
         check("the five reads rode ONE pass's batch", joined.contains(" of 5 in batch")),
     ];
-    let fail = format!("a fanout check failed (got {} want {})", fantastic_e2e::ai::proxy::py_repr(&json!(got)), fantastic_e2e::ai::proxy::py_repr(&json!(expected)));
+    let fail = format!("a fanout check failed (got {} want {})", fantastic_e2e::ai::proxy::quote_str(&json!(got)), fantastic_e2e::ai::proxy::quote_str(&json!(expected)));
     Ok(verdict_of(&checks, "fanned out five reads in one batch", &fail))
 }

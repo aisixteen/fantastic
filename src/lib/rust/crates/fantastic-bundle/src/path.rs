@@ -206,7 +206,7 @@ pub fn take(obj: &mut Value, path: &[Step]) -> Result<(), String> {
         cur = match (cur, step) {
             (Value::Object(m), Step::Key(k)) => m
                 .get_mut(k)
-                .ok_or_else(|| format!("no key {}", crate::py_repr(k)))?,
+                .ok_or_else(|| format!("no key {}", crate::quote_str(k)))?,
             (Value::Array(a), Step::Index(i)) => {
                 let len = a.len();
                 a.get_mut(*i)
@@ -225,7 +225,7 @@ pub fn take(obj: &mut Value, path: &[Step]) -> Result<(), String> {
         (Value::Object(m), Step::Key(k)) => m
             .shift_remove(k)
             .map(|_| ())
-            .ok_or_else(|| format!("no key {}", crate::py_repr(k))),
+            .ok_or_else(|| format!("no key {}", crate::quote_str(k))),
         (Value::Array(a), Step::Index(i)) => {
             let len = a.len();
             let slot = a

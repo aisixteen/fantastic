@@ -558,7 +558,7 @@ fn os_error_text_is_exact() {
         reply["error"],
         json!(format!(
             "[Errno {not_empty}] Directory not empty: {}",
-            fantastic_bundle::py_repr(&full.join("src").to_string_lossy())
+            fantastic_bundle::quote_str(&full.join("src").to_string_lossy())
         )),
         "{reply}"
     );
@@ -570,12 +570,12 @@ fn os_error_text_is_exact() {
     let through = if cfg!(windows) {
         format!(
             "[Errno 17] File exists: {}",
-            fantastic_bundle::py_repr(&full.join("f.txt").to_string_lossy())
+            fantastic_bundle::quote_str(&full.join("f.txt").to_string_lossy())
         )
     } else {
         format!(
             "[Errno 20] Not a directory: {}",
-            fantastic_bundle::py_repr(&full.join("f.txt").join("x").to_string_lossy())
+            fantastic_bundle::quote_str(&full.join("f.txt").join("x").to_string_lossy())
         )
     };
     assert_eq!(reply["error"], json!(through), "{reply}");
@@ -585,7 +585,7 @@ fn os_error_text_is_exact() {
         reply["error"],
         json!(format!(
             "[Errno 17] File exists: {}",
-            fantastic_bundle::py_repr(&full.join("f.txt").to_string_lossy())
+            fantastic_bundle::quote_str(&full.join("f.txt").to_string_lossy())
         )),
         "{reply}"
     );

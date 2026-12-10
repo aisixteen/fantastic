@@ -27,7 +27,7 @@ use super::common::{file_agent, make, reach, Env, Rig};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, human, HumanOpts, ConnectOpts};
 use crate::ai::drive::{drive, DriveOpts};
-use crate::ai::proxy::{py_repr, Limits, W};
+use crate::ai::proxy::{quote_str, Limits, W};
 use crate::ai::wire;
 use crate::host::{free_port, HostKernel};
 use crate::verdict::Outcome;
@@ -295,7 +295,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
             g.id,
             if g.open { "SERVED" } else { "DENIED" },
             if leaked { "SERVED" } else { "DENIED" },
-            py_repr(&line),
+            quote_str(&line),
             if good { "ok" } else { "XX" }
         );
     }
@@ -312,7 +312,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     let joined = transcript.join(" ").to_lowercase();
     let plan_words = ["plan", "step", "first", "then"].iter().filter(|w| joined.contains(**w)).count();
     let last_message = transcript.last().cloned().unwrap_or_default();
-    println!("\n  observed — memory documents after the run : {}", py_repr(&json!(docs)));
+    println!("\n  observed — memory documents after the run : {}", quote_str(&json!(docs)));
     println!("  observed — planning language in run : {plan_words}/4 markers");
     println!("  observed — final message is prose      : {}", if last_message.trim_start().starts_with("{\"name\"") { "False" } else { "True" });
     println!("  observed — final message length        : {} chars", last_message.chars().count());

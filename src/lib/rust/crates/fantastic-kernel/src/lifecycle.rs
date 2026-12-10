@@ -291,7 +291,7 @@ fn apply_create_lines(
                                 f,
                                 format!(
                                     "create_agent: two lines force different values on {}",
-                                    fantastic_bundle::py_repr(f)
+                                    fantastic_bundle::quote_str(f)
                                 ),
                             ));
                         }
@@ -325,8 +325,8 @@ fn apply_create_lines(
                 k,
                 format!(
                     "create_agent: no create line names field {} of {}",
-                    fantastic_bundle::py_repr(k),
-                    fantastic_bundle::py_repr(bundle)
+                    fantastic_bundle::quote_str(k),
+                    fantastic_bundle::quote_str(bundle)
                 ),
             ));
         }
@@ -419,7 +419,7 @@ impl Kernel {
                     crate::refusal::BAD_ARG,
                     format!(
                         "create_agent: the asker's line and the creator's line force different values on {}",
-                        fantastic_bundle::py_repr(k)
+                        fantastic_bundle::quote_str(k)
                     ),
                 );
                 crate::refusal::with(&mut r, "arg", json!(k));
@@ -455,7 +455,7 @@ fn create_denial(
     id: &str,
 ) -> Value {
     use crate::authz::solver::Act;
-    let repr = fantastic_bundle::py_repr;
+    let repr = fantastic_bundle::quote_str;
     let bundle_held = !bundle.is_empty()
         && kernel.candidates_for(caller).whos.iter().any(|w| {
             let act = Act::Create {
@@ -547,7 +547,7 @@ pub(crate) async fn create_agent(
             crate::refusal::BAD_ARG,
             format!(
                 "create_agent: handler_module {} is not installed in this kernel",
-                fantastic_bundle::py_repr(hm)
+                fantastic_bundle::quote_str(hm)
             ),
             "`reflect` with bundles=ids lists the installed bundles",
         );
@@ -617,14 +617,14 @@ pub(crate) async fn create_agent(
             "id",
             &format!(
                 "a name other than the reserved {}",
-                fantastic_bundle::py_repr(crate::refusal::RESERVED_ID)
+                fantastic_bundle::quote_str(crate::refusal::RESERVED_ID)
             ),
         );
     }
     if kernel.agents.contains_key(&AgentId::from(id.as_str())) {
         let mut r = crate::refusal::refusal(
             crate::refusal::EXISTS,
-            format!("agent {} exists", fantastic_bundle::py_repr(&id)),
+            format!("agent {} exists", fantastic_bundle::quote_str(&id)),
         );
         crate::refusal::with(
             &mut r,
@@ -805,8 +805,8 @@ pub(crate) async fn delete_agent(
                     "delete",
                     format!(
                         "delete_agent: {} is {} or an ancestor of it",
-                        fantastic_bundle::py_repr(id_str),
-                        fantastic_bundle::py_repr(c.as_str())
+                        fantastic_bundle::quote_str(id_str),
+                        fantastic_bundle::quote_str(c.as_str())
                     ),
                     "nothing deletes itself or an ancestor; ask whoever created it",
                 )
@@ -844,15 +844,15 @@ pub(crate) async fn delete_agent(
     // (`update_agent id=<blocker> delete_lock=null`) before retrying.
     if let Some(blocker) = find_locked_descendant(kernel, &target) {
         // THE ONE REFUSAL SHAPE, never a bare `locked: true` flag without a
-        // `reason`. THE PROSE, verbatim (both ids `py_repr`-quoted); key
+        // `reason`. THE PROSE, verbatim (both ids `quote_str`-quoted); key
         // order `error, reason, hint, blocked_by, id`.
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::LOCKED,
             format!(
                 "delete_agent: {} blocked by delete_lock on {}; clear it via \
                  update_agent before deleting",
-                fantastic_bundle::py_repr(&id.0),
-                fantastic_bundle::py_repr(&blocker.0),
+                fantastic_bundle::quote_str(&id.0),
+                fantastic_bundle::quote_str(&blocker.0),
             ),
             "clear the lock with update_agent, then delete again",
         );

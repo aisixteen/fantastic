@@ -236,7 +236,7 @@ fn persist_failed(kernel: &Kernel, loader: &AgentId, store: &AgentId, path: &str
     };
     eprintln!(
         "  [{loader}] persist through {} failed: {path}: {msg}",
-        fantastic_bundle::py_repr(&store.0)
+        fantastic_bundle::quote_str(&store.0)
     );
     health(kernel)
         .0
@@ -544,7 +544,7 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
 /// `OSError` text when a relative root cannot absolutize
 /// ([`fantastic_bundle::realpath`]).
 pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let escapes = || format!("fs: path {} escapes root", fantastic_bundle::py_repr(rel));
+    let escapes = || format!("fs: path {} escapes root", fantastic_bundle::quote_str(rel));
     let root_p = fantastic_bundle::realpath(root)?;
     if fantastic_bundle::is_absolute(rel) {
         return Err(escapes());
@@ -558,7 +558,7 @@ pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
         // the two paths said, LOUD: the `fs` text names neither
         eprintln!(
             "  [fs] {} resolved to {} — not under {}",
-            fantastic_bundle::py_repr(rel),
+            fantastic_bundle::quote_str(rel),
             target.display(),
             root_p.display()
         );

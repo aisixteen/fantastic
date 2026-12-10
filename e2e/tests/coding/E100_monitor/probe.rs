@@ -28,7 +28,7 @@ use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::connect::{connect, human, human_line, ConnectOpts, HumanOpts};
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::passes::at_work;
-use fantastic_e2e::ai::proxy::{py_repr, Limits};
+use fantastic_e2e::ai::proxy::{quote_str, Limits};
 use fantastic_e2e::browser::dev_surface::re_escape;
 use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of};
@@ -317,9 +317,9 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         let name = job.and_then(|j| s.worker_of.get(&j).cloned()).unwrap_or_else(|| m["job_id"].to_string());
         info.push(format!(
             "monitor {id} on {name}: match={} every={} delivered={}{}",
-            py_repr(&m["match"]),
-            py_repr(&m["every"]),
-            py_repr(&m["delivered"]),
+            quote_str(&m["match"]),
+            quote_str(&m["every"]),
+            quote_str(&m["delivered"]),
             if s.ended_while_running.get(id).copied().unwrap_or(false) { " · ended while its job ran" } else { "" }
         ));
     }

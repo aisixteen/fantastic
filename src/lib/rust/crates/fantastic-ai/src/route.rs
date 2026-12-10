@@ -21,7 +21,7 @@ use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
 use crate::tool_parse::calls_of;
-use fantastic_bundle::{py_repr, py_repr_value, py_strip};
+use fantastic_bundle::{py_repr_value, py_strip, quote_str};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
@@ -61,7 +61,7 @@ pub fn no_payload_error(target: &str) -> String {
     format!(
         "send to {} carried no payload, so nothing was dispatched. \
          A call names its verb in `type`, e.g. \"type\": \"reflect\".",
-        py_repr(target)
+        quote_str(target)
     )
 }
 
@@ -896,8 +896,8 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
                          `reply_to` is where this call's reply goes (left out: back to \
                          you) and never reaches the target — an argument of the \
                          target's verb needs the name its docs give.",
-                        py_repr(rt),
-                        py_repr(target)
+                        quote_str(rt),
+                        quote_str(target)
                     ),
                     "target": target,
                     "reply_to": rt,
@@ -1506,7 +1506,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_payload_error_uses_python_repr() {
+    fn no_payload_error_is_quoted() {
         // `{target!r}`: the repr picks the quote and escapes the controls.
         assert!(no_payload_error("it's").starts_with("send to \"it's\" carried"));
         assert!(no_payload_error("C:\\notes").starts_with("send to 'C:\\\\notes' carried"));
@@ -1514,7 +1514,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_title_matches_python() {
+    fn clean_title_is_stable() {
         // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
         // (White_Space + `\x1c`–`\x1f`), then 140 CODE POINTS.
         assert_eq!(

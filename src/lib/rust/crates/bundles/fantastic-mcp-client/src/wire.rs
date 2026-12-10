@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
-use fantastic_bundle::{py_repr, py_repr_value};
+use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_kernel::refusal::{
     refusal, refusal_hint, with, BAD_ARG, NOT_CONNECTED, TRANSPORT_CLOSED, TRANSPORT_ERROR,
     UNAUTHORIZED, UNHANDLED,
@@ -120,7 +120,7 @@ pub fn mirrors(schema: &Value) -> Result<Vec<Mirror>, String> {
             ));
         };
         if !seen.insert(n.to_lowercase()) {
-            return Err(format!("x-mcp-header {} is not unique", py_repr(n)));
+            return Err(format!("x-mcp-header {} is not unique", quote_str(n)));
         }
         let mut node = schema;
         for key in &path {
@@ -130,7 +130,7 @@ pub fn mirrors(schema: &Value) -> Result<Vec<Mirror>, String> {
         if !matches!(ty.as_str(), Some("integer" | "string" | "boolean")) {
             return Err(format!(
                 "x-mcp-header {} is on a {} property — only integer, string or boolean",
-                py_repr(n),
+                quote_str(n),
                 py_repr_value(&ty)
             ));
         }
@@ -560,6 +560,6 @@ where
     };
     Err(fail(refusal(
         TRANSPORT_ERROR,
-        format!("mcp {url}: unexpected content-type {}", py_repr(&shown)),
+        format!("mcp {url}: unexpected content-type {}", quote_str(&shown)),
     )))
 }

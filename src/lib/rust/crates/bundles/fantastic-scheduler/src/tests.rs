@@ -1050,9 +1050,9 @@ async fn reflect_renders_every_declared_verb() {
     );
 }
 
-/// Refusals quote with `py_repr`.
+/// Refusals quote with `quote_str`.
 #[tokio::test]
-async fn refusal_text_quotes_values_with_py_repr() {
+async fn refusal_text_quotes_values_with_quote_str() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(

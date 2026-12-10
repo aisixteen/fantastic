@@ -59,7 +59,7 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     if kernel.bundles.clashes(name) {
         return refuse(format!(
             "{} is a built-in bundle — a folder may not shadow it",
-            fantastic_bundle::py_repr(name)
+            fantastic_bundle::quote_str(name)
         ));
     }
     let rel = format!("{BUNDLES_DIR}/{name}");

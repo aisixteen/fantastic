@@ -1109,7 +1109,7 @@ impl Provider for SummaryProvider {
 /// EMPTY `client_id` is falsy — it takes the redacted branch and is echoed back
 /// as `''`, where rust turned it into `'cli'`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_current_shape_matches_python() {
+async fn status_current_shape_is_stable() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_status").await;
     let _s = script(&backend, vec![pass("ack")], Duration::ZERO);
@@ -1285,7 +1285,7 @@ fn set_root_timeout(kernel: &Arc<Kernel>, v: Value) {
 /// `reason` plus the auto-fills and nothing else (no
 /// `partial_chars`/`partial_head`/`partial_tail`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
+async fn a_stalled_provider_times_out_at_the_float_ceiling() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_to").await;
     set_root_timeout(&kernel, json!(0.05));
@@ -1334,7 +1334,7 @@ async fn a_stalled_provider_times_out_at_the_python_float_ceiling() {
 /// The default is `600.0` (10 minutes), and it is a float on the wire of the
 /// refusal — not `180`.
 #[test]
-fn the_default_send_ceiling_is_a_python_float() {
+fn the_default_send_ceiling_is_a_float() {
     assert_eq!(crate::verbs::SEND_TIMEOUT_SECS, 600.0);
     assert_eq!(
         fantastic_bundle::py_float_repr(crate::verbs::SEND_TIMEOUT_SECS),
@@ -1345,7 +1345,7 @@ fn the_default_send_ceiling_is_a_python_float() {
 /// `secrets.token_urlsafe(8)`: 11 base64url characters, no
 /// prefix.
 #[test]
-fn send_id_is_pythons_token_urlsafe_shape() {
+fn send_id_is_token_urlsafe_shape() {
     for _ in 0..200 {
         let id = crate::helpers::mint_send_id();
         assert_eq!(id.chars().count(), 11, "{id}");
@@ -1385,7 +1385,7 @@ async fn a_blank_client_id_is_refused_and_an_absent_one_defaults() {
 /// `safe_client`, per CODE POINT: `str.isalnum` is Unicode-aware
 /// and there is no length cap, and the strip is the `str.strip` whitespace set.
 #[test]
-fn safe_client_strips_python_whitespace() {
+fn safe_client_strips_unicode_whitespace() {
     use crate::helpers::safe_client;
     // `\x1c`–`\x1f` are whitespace here; `str::trim` keeps them.
     assert_eq!(safe_client("\u{1f} p \u{1f}"), "p");
@@ -5201,7 +5201,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
 }
 
 #[test]
-fn render_reflect_matches_python_one() {
+fn render_reflect_is_stable() {
     // A string as-is; a list of SCALARS comma-joined through `str()`; anything
     // nested through `render_reply` with whitespace collapsed; `null` empty.
     assert_eq!(
@@ -5228,7 +5228,7 @@ fn render_reflect_matches_python_one() {
 }
 
 #[test]
-fn estimate_one_counts_python_json_dumps_code_points() {
+fn estimate_one_counts_json_dumps_code_points() {
     // `json.dumps(m)` with `, `/`: ` separators and ensure_ascii, measured in
     // CODE POINTS: `{"role": "user", "content": "a \u2014 b"}` is 41 chars → 11.
     assert_eq!(
@@ -5591,7 +5591,7 @@ async fn an_answer_with_nothing_open_is_told_so() {
 }
 
 #[test]
-fn a_null_context_strategy_is_refused_with_pythons_text() {
+fn a_null_context_strategy_is_refused_with_its_text() {
     // `get_strategy(None)` is None → the refusal renders the VALUE's repr
     // and `str(strategy_names())`.
     let want = "(valid: ['compact', 'truncate', 'strip', 'fold'])";
@@ -5606,7 +5606,7 @@ fn a_null_context_strategy_is_refused_with_pythons_text() {
 // ─── the self-verb replies a MODEL reads ───────────
 
 #[tokio::test]
-async fn recall_renders_non_string_content_like_python_json_dumps() {
+async fn recall_renders_non_string_content_like_json_dumps() {
     // `json.dumps(content, default=str)` with ensure_ascii — `{"k":"é"}` renders
     // `{"k": "\u00e9"}`, and an EMPTY string content renders as itself, never as
     // the whole row.
@@ -5690,7 +5690,7 @@ async fn grep_digits_query() {
 }
 
 #[tokio::test]
-async fn grep_splits_lines_like_python_splitlines() {
+async fn grep_splits_lines_like_splitlines() {
     // `\r`, `\f` and the information separators are LINE BOUNDARIES for the split,
     // not only `\n`.
     let tmp = TempDir::new().unwrap();
@@ -5731,7 +5731,7 @@ async fn grep_splits_lines_like_python_splitlines() {
 }
 
 #[tokio::test]
-async fn grep_scans_non_string_content_as_python_json_dumps() {
+async fn grep_scans_non_string_content_as_json_dumps() {
     // The STORE searches a row: non-string content is its
     // `json.dumps(c, ensure_ascii=False)` (ram_store `_text_of`) — `{"k": "é"}`,
     // so `é` matches and the escape `u00e9` does not.
@@ -6040,7 +6040,7 @@ async fn only_a_text_why_is_kept() {
 }
 
 #[tokio::test]
-async fn a_scalar_expand_is_wrapped_like_python() {
+async fn a_scalar_expand_is_wrapped() {
     // `_as_list`: a truthy int/float/bool `expand` is ONE
     // candidate — the recall completes and its row is written.
     let tmp = TempDir::new().unwrap();
@@ -6095,7 +6095,7 @@ async fn a_scalar_expand_is_wrapped_like_python() {
 }
 
 #[tokio::test]
-async fn a_non_string_type_tags_the_reply_with_python_str() {
+async fn a_non_string_type_tags_the_reply_with_str() {
     // `payload.get("type", "?")` then `str()` into the reply tag: `?` means the
     // key was ABSENT, never "the type was not a string".
     let tmp = TempDir::new().unwrap();
@@ -6308,7 +6308,7 @@ fn two_batch_tokens_differ_and_are_four_hex() {
 /// drag `text` into a hole and read `["text","type","msg"]` where the order is
 /// `["type","text","msg"]`.
 #[test]
-fn a_peer_sends_payload_keeps_pythons_key_order() {
+fn a_peer_sends_payload_keeps_key_order() {
     let calls = crate::tool_parse::calls_of(
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"payload\":{\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}}",
     );

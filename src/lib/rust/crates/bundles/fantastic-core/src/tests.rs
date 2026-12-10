@@ -508,7 +508,7 @@ async fn loader_record_verbs_are_clamped_to_the_running_dir() {
     assert_eq!(r["id"], "far", "{r}");
     let escape = format!(
         "ValueError: fs: root {} escapes the running dir",
-        fantastic_bundle::py_repr(&out_root)
+        fantastic_bundle::quote_str(&out_root)
     );
     for payload in [
         json!({"type": "load_tree"}),
@@ -907,7 +907,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
         let v = root_reflect(&kernel, json!({"type": verb})).await;
         let want = json!({
             "error": format!("unknown verb {}; kernel_state answers: {answers}",
-                fantastic_bundle::py_repr(verb)),
+                fantastic_bundle::quote_str(verb)),
             "reason": "unhandled",
             "hint": "reflect kernel_state tier=detailed lists each verb's arguments",
             "verb": verb,

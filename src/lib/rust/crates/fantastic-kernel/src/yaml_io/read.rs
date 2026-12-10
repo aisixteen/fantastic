@@ -35,7 +35,7 @@ use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::sync::OnceLock;
 
-use fantastic_bundle::{py_float_repr, py_repr, py_strip};
+use fantastic_bundle::{py_float_repr, py_strip, quote_str};
 use regex::Regex;
 use serde_json::{Map, Number, Value};
 use unsafe_libyaml as unsafe_sys;
@@ -344,7 +344,7 @@ impl<'a> Composer<'a> {
     fn claim_anchor(&self, anchor: Option<&String>) -> Result<(), String> {
         match anchor {
             Some(a) if self.anchors.contains_key(a) || self.open.contains(a) => {
-                Err(format!("found duplicate anchor {}", py_repr(a)))
+                Err(format!("found duplicate anchor {}", quote_str(a)))
             }
             _ => Ok(()),
         }
@@ -357,13 +357,13 @@ impl<'a> Composer<'a> {
                     return Err(format!(
                         "found a recursive alias {} — a structure that contains itself \
                          has no JSON form",
-                        py_repr(&a)
+                        quote_str(&a)
                     ));
                 }
                 self.anchors
                     .get(&a)
                     .cloned()
-                    .ok_or_else(|| format!("found undefined alias {}", py_repr(&a)))
+                    .ok_or_else(|| format!("found undefined alias {}", quote_str(&a)))
             }
             Ev::Scalar {
                 anchor,
@@ -568,7 +568,7 @@ fn construct(node: &Node) -> Result<Py, String> {
 fn undefined(tag: &str) -> String {
     format!(
         "could not determine a constructor for the tag {}",
-        py_repr(tag)
+        quote_str(tag)
     )
 }
 
@@ -577,7 +577,7 @@ fn construct_bool(value: &str) -> Result<Py, String> {
     match value.to_lowercase().as_str() {
         "yes" | "true" | "on" => Ok(Py::Bool(true)),
         "no" | "false" | "off" => Ok(Py::Bool(false)),
-        other => Err(format!("not a bool: KeyError({})", py_repr(other))),
+        other => Err(format!("not a bool: KeyError({})", quote_str(other))),
     }
 }
 
@@ -872,7 +872,12 @@ impl BigInt {
 /// stripped, an optional sign, the base's own prefix allowed (`int('0o17', 8)`
 /// is 15), then at least one digit of that base.
 fn int_radix(s: &str, base: u32) -> Result<BigInt, String> {
-    let bad = || format!("invalid literal for int() with base {base}: {}", py_repr(s));
+    let bad = || {
+        format!(
+            "invalid literal for int() with base {base}: {}",
+            quote_str(s)
+        )
+    };
     let t = py_strip(s);
     let (neg, t) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -908,7 +913,7 @@ fn yaml_int(raw: &str) -> Result<BigInt, String> {
     let neg = v.starts_with('-');
     let v = v.strip_prefix(['+', '-']).unwrap_or(&v).to_string();
     if v.is_empty() {
-        return Err(format!("not an int: {}", py_repr(raw)));
+        return Err(format!("not an int: {}", quote_str(raw)));
     }
     let mut n = if v == "0" {
         BigInt::default()
@@ -943,7 +948,7 @@ fn yaml_int(raw: &str) -> Result<BigInt, String> {
 fn float_text(s: &str) -> Result<f64, String> {
     py_strip(s)
         .parse::<f64>()
-        .map_err(|_| format!("could not convert string to float: {}", py_repr(s)))
+        .map_err(|_| format!("could not convert string to float: {}", quote_str(s)))
 }
 
 /// `construct_yaml_float`: `_` dropped and lowercased, a sign, then `.inf`,
@@ -952,7 +957,7 @@ fn float_text(s: &str) -> Result<f64, String> {
 fn yaml_float(raw: &str) -> Result<f64, String> {
     let v = raw.replace('_', "").to_lowercase();
     if v.is_empty() {
-        return Err(format!("not a float: {}", py_repr(raw)));
+        return Err(format!("not a float: {}", quote_str(raw)));
     }
     let sign = if v.starts_with('-') { -1.0 } else { 1.0 };
     let v = v.strip_prefix(['+', '-']).unwrap_or(&v);
@@ -1025,7 +1030,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 fn timestamp(value: &str) -> Result<Py, String> {
     let caps = timestamp_re()
         .captures(value)
-        .ok_or_else(|| format!("not a timestamp: {}", py_repr(value)))?;
+        .ok_or_else(|| format!("not a timestamp: {}", quote_str(value)))?;
     let num = |name: &str| -> i64 {
         caps.name(name)
             .map_or(0, |m| m.as_str().parse::<i64>().unwrap_or(0))

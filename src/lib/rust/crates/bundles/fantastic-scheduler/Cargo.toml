@@ -7,7 +7,7 @@ license.workspace = true
 description = "Recurring-task scheduler — tokio interval tick fires kernel.send on schedule."
 
 [dependencies]
-# Format helpers (`py_repr`, `py_str`, `py_truthy`, `py_json_dumps`) — the
+# Format helpers (`quote_str`, `py_str`, `py_truthy`, `py_json_dumps`) — the
 # sidecar bytes and every refusal text use them, so there is one spelling.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }

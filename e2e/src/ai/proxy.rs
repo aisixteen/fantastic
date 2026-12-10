@@ -62,7 +62,7 @@ pub fn boxed(title: &str, body: &str, mark: &str) {
 /// A JSON value the way a log line prints it: `'text'`, `None`,
 /// `True`, numbers as they are, a list as `[…]`, a map as `{'k': v}`.
 #[must_use]
-pub fn py_repr(v: &Value) -> String {
+pub fn quote_str(v: &Value) -> String {
     match v {
         Value::String(s) => {
             // `repr(str)`: single quotes unless the text holds a `'` and no `"`; the quote,
@@ -88,8 +88,8 @@ pub fn py_repr(v: &Value) -> String {
         }
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Array(a) => format!("[{}]", a.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
-        Value::Object(m) => format!("{{{}}}", m.iter().map(|(k, x)| format!("{}: {}", py_repr(&Value::String(k.clone())), py_repr(x))).collect::<Vec<_>>().join(", ")),
+        Value::Array(a) => format!("[{}]", a.iter().map(quote_str).collect::<Vec<_>>().join(", ")),
+        Value::Object(m) => format!("{{{}}}", m.iter().map(|(k, x)| format!("{}: {}", quote_str(&Value::String(k.clone())), quote_str(x))).collect::<Vec<_>>().join(", ")),
         Value::Number(n) => n.to_string(),
     }
 }
@@ -185,14 +185,14 @@ mod tests {
     #[test]
     fn values_print_as_quoted_reprs() {
         use serde_json::json;
-        assert_eq!(py_repr(&json!("a")), "'a'");
-        assert_eq!(py_repr(&json!("it's")), "\"it's\"");
-        assert_eq!(py_repr(&json!("a\nb\\")), "'a\\nb\\\\'");
-        assert_eq!(py_repr(&json!("open('x', \"y\")")), "'open(\\'x\\', \"y\")'");
-        assert_eq!(py_repr(&json!("\u{1}é")), "'\\x01é'");
-        assert_eq!(py_repr(&json!(null)), "None");
-        assert_eq!(py_repr(&json!([true, 1, "x", null])), "[True, 1, 'x', None]");
-        assert_eq!(py_repr(&json!({"a": [1.5]})), "{'a': [1.5]}");
+        assert_eq!(quote_str(&json!("a")), "'a'");
+        assert_eq!(quote_str(&json!("it's")), "\"it's\"");
+        assert_eq!(quote_str(&json!("a\nb\\")), "'a\\nb\\\\'");
+        assert_eq!(quote_str(&json!("open('x', \"y\")")), "'open(\\'x\\', \"y\")'");
+        assert_eq!(quote_str(&json!("\u{1}é")), "'\\x01é'");
+        assert_eq!(quote_str(&json!(null)), "None");
+        assert_eq!(quote_str(&json!([true, 1, "x", null])), "[True, 1, 'x', None]");
+        assert_eq!(quote_str(&json!({"a": [1.5]})), "{'a': [1.5]}");
     }
 
     #[test]

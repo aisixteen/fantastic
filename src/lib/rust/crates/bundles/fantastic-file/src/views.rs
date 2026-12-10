@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use fantastic_kernel::inbox::{InboxItem, InboxReceiver};
 use fantastic_kernel::declared::kernel::CreateAgent;
 use fantastic_kernel::refusal as rf;
@@ -216,8 +216,8 @@ fn scope(verb: &str, kind: &str, own: &str, rel: Option<&str>) -> Result<String,
             rf::UNAUTHORIZED,
             format!(
                 "{verb}: {} is outside this agent's path {}",
-                py_repr(rel),
-                py_repr(own)
+                quote_str(rel),
+                quote_str(own)
             ),
         );
         rf::with(
@@ -683,7 +683,7 @@ pub(crate) async fn dispatch(
             let verb = super::verb_name(&other);
             let mut v = rf::refusal(
                 rf::UNHANDLED,
-                format!("{kind} agent: unknown type {}", py_repr(verb)),
+                format!("{kind} agent: unknown type {}", quote_str(verb)),
             );
             rf::with(&mut v, "verb", json!(verb));
             v
@@ -720,7 +720,7 @@ async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, 
         // `unwatch_path` drops only the caller's own hold: any path, so a retargeted view lets go of its old one
         let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
         if !reaches {
-            let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", py_repr(&path), py_repr(own)));
+            let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
             rf::with(&mut v, "path", Value::String(path));
             return Web::Answered(v);
         }
@@ -798,7 +798,7 @@ async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal
             if !present {
                 let mut v = rf::refusal(
                     rf::NOT_FOUND,
-                    format!("reveal: {} is not in this folder", py_repr(rel)),
+                    format!("reveal: {} is not in this folder", quote_str(rel)),
                 );
                 rf::with(&mut v, "path", json!(rel));
                 return v;

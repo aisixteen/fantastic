@@ -29,7 +29,7 @@
 //! withholds every fact that would repair it. A refusal
 //! that cannot be acted on costs the same as no reply.
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use serde_json::{Map, Value};
 
 /// The call gate said no (carries `side`).
@@ -256,7 +256,7 @@ pub fn not_allowed(arg: &str, error: impl Into<String>, hint: impl Into<String>)
 /// by the one path.
 #[must_use]
 pub fn unknown_agent(agent_id: &str) -> Value {
-    let mut v = refusal(UNKNOWN_AGENT, format!("no agent {}", py_repr(agent_id)));
+    let mut v = refusal(UNKNOWN_AGENT, format!("no agent {}", quote_str(agent_id)));
     // An id wrapped in angle brackets is structurally a SLOT, not a name — no id
     // this kernel mints can contain them (`{bundle}_{hex6}` or a bundle name), so
     // this costs no guessing.
@@ -266,7 +266,7 @@ pub fn unknown_agent(agent_id: &str) -> Value {
             "hint",
             Value::String(format!(
                 "{} is a PLACEHOLDER from an example, not an id.",
-                py_repr(agent_id)
+                quote_str(agent_id)
             )),
         );
     }

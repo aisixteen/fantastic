@@ -269,8 +269,8 @@ fn refused_key(
             None
         }
     })?;
-    let key = fantastic_bundle::py_repr(k);
-    let t = fantastic_bundle::py_repr(target.id.as_str());
+    let key = fantastic_bundle::quote_str(k);
+    let t = fantastic_bundle::quote_str(target.id.as_str());
     let seen = || kernel.covers(caller, &target.id);
     Some(if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
         crate::refusal::not_allowed(
@@ -375,7 +375,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
                     "meta",
                     format!(
                         "update_agent: meta on {} needs an update line on it",
-                        fantastic_bundle::py_repr(id.as_str())
+                        fantastic_bundle::quote_str(id.as_str())
                     ),
                     "the agent itself, its parent, or a holder of an update line on it carries meta to its parent",
                 );
@@ -453,7 +453,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
                     crate::refusal::INVALID_META,
                     format!(
                         "update_agent: the can of {} changed during the edit — edit it again",
-                        fantastic_bundle::py_repr(id.as_str())
+                        fantastic_bundle::quote_str(id.as_str())
                     ),
                 );
                 crate::refusal::with(&mut r, "id", json!(id));

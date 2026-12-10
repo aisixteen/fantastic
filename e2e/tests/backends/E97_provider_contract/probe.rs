@@ -53,7 +53,7 @@ async fn watch_on(k: &HostKernel, aid: &str) -> Result<Watch> {
 }
 
 fn reasons_text(v: &[Value]) -> String {
-    fantastic_e2e::ai::proxy::py_repr(&Value::Array(v.to_vec()))
+    fantastic_e2e::ai::proxy::quote_str(&Value::Array(v.to_vec()))
 }
 
 /// The kernel's task table (`ps`), without the `ps` call itself.
@@ -121,7 +121,7 @@ async fn steps(k: &HostKernel, bk: &Backend, work: &std::path::Path) -> Result<O
         &format!("leaked={} (streamed thinking: {})", Value::Array(leaked), if thought { "yes" } else { "none seen" }),
     );
     let st = mem_probe::status(k, "ai").await?;
-    println!("     reported_prompt_tokens={} calibration={}  (reported only)", fantastic_e2e::ai::proxy::py_repr(&st["reported_prompt_tokens"]), fantastic_e2e::ai::proxy::py_repr(&st["calibration"]));
+    println!("     reported_prompt_tokens={} calibration={}  (reported only)", fantastic_e2e::ai::proxy::quote_str(&st["reported_prompt_tokens"]), fantastic_e2e::ai::proxy::quote_str(&st["calibration"]));
     conn.close();
 
     // ── ai_cut: a main pass cut by the budget is an error, never a finish ──

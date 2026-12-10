@@ -899,7 +899,7 @@ impl Conn {
                 fantastic_kernel::refusal::UNKNOWN_AGENT,
                 format!(
                     "watch: no agent {} (an id, or `kernel`)",
-                    fantastic_bundle::py_repr(&src)
+                    fantastic_bundle::quote_str(&src)
                 ),
             );
             fantastic_kernel::refusal::with(&mut r, "src", json!(src));

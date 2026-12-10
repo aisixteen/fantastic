@@ -4,7 +4,7 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn py_repr_spells_each_value_exactly() {
+fn quote_str_spells_each_value_exactly() {
     for (input, want) in [
         ("it's", "\"it's\""),
         ("a\\b", "'a\\\\b'"),
@@ -23,7 +23,7 @@ fn py_repr_spells_each_value_exactly() {
         ("nope", "'nope'"),
         ("", "''"),
     ] {
-        assert_eq!(py_repr(input), want, "repr({input:?})");
+        assert_eq!(quote_str(input), want, "repr({input:?})");
     }
 }
 

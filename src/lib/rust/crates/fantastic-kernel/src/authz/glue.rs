@@ -50,7 +50,7 @@ pub(crate) enum Recipient<'a> {
 }
 
 fn repr(s: &str) -> String {
-    fantastic_bundle::py_repr(s)
+    fantastic_bundle::quote_str(s)
 }
 
 fn agent(kernel: &Kernel, id: &AgentId) -> Option<Arc<Agent>> {

@@ -43,7 +43,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use fantastic_bundle::{
-    io_error_str, is_absolute, os_error_str2, py_repr, realpath, utf8_decode_error_str,
+    io_error_str, is_absolute, os_error_str2, quote_str, realpath, utf8_decode_error_str,
 };
 
 use crate::sys;
@@ -67,7 +67,7 @@ pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
     if !resolved.starts_with(&base) {
         return Err(format!(
             "fs: root {} escapes the running dir",
-            py_repr(root)
+            quote_str(root)
         ));
     }
     Ok(resolved)
@@ -87,7 +87,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
         // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
         return Err(format!(
             "fs: path {} escapes root{}",
-            py_repr(path),
+            quote_str(path),
             not_found_hint(&root_p, path)
         ));
     }
@@ -100,13 +100,13 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
         // the two paths said, LOUD: the error text names neither
         eprintln!(
             "  [fs] {} resolved to {} — not under {}",
-            py_repr(path),
+            quote_str(path),
             target.display(),
             root_p.display()
         );
         return Err(format!(
             "fs: path {} escapes root{}",
-            py_repr(path),
+            quote_str(path),
             not_found_hint(&root_p, path)
         ));
     }

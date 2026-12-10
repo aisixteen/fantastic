@@ -116,7 +116,7 @@ house rule you learned and including the build id you recorded. Do not re-read t
         view_ids.len(),
         fantastic_e2e::value::py_bool(fits),
         fantastic_e2e::value::py_bool(has_folds),
-        fantastic_e2e::ai::proxy::py_repr(&json!(why.chars().take(80).collect::<String>())),
+        fantastic_e2e::ai::proxy::quote_str(&json!(why.chars().take(80).collect::<String>())),
         recalls
     );
     let body = rig.read("report.md").unwrap_or_default();

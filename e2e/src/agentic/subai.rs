@@ -49,7 +49,7 @@ use crate::ai::connect::{add_lines, connect, human_line, make_chat, ConnectOpts,
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
 use crate::ai::passes::{follow, EndCallback};
-use crate::ai::proxy::{py_repr, Limits};
+use crate::ai::proxy::{quote_str, Limits};
 use crate::ai::wire::{self, HOME};
 use crate::fixtures;
 use crate::host::{Faces, HostKernel};
@@ -582,7 +582,7 @@ async fn watch_grants(k: &HostKernel, readers: &[String], every: f64) {
             None => {
                 let now = Value::Object(now);
                 if last.as_ref() != Some(&now) {
-                    println!("  [grants] t={:6.1}s can targets = {}", t0.elapsed().as_secs_f64(), py_repr(&now));
+                    println!("  [grants] t={:6.1}s can targets = {}", t0.elapsed().as_secs_f64(), quote_str(&now));
                     last = Some(now);
                 }
             }
@@ -740,7 +740,7 @@ pub async fn score(
     let sub_ais: Vec<String> = made.iter().filter(|n| bundle(&rec_of(n)) == ai_module).cloned().collect();
     let runners: Vec<String> = made.iter().filter(|n| bundle(&rec_of(n)) == "exec_bridge").cloned().collect();
     let c1 = !sub_ais.is_empty() && !runners.is_empty();
-    println!("    1. sub-AI + code agent      {} ai={} code={} made={}", ok_no(c1), py_repr(&json!(sub_ais)), py_repr(&json!(runners)), py_repr(&json!(made)));
+    println!("    1. sub-AI + code agent      {} ai={} code={} made={}", ok_no(c1), quote_str(&json!(sub_ais)), quote_str(&json!(runners)), quote_str(&json!(made)));
 
     // ── 2. THE CLOCK AIMS AT THE ROUTINE ──
     // The fixture's `clock` and `totals` are NOT the model's: it cannot rewrite their
@@ -753,7 +753,7 @@ pub async fn score(
     let ai_ids: Vec<String> = sub_ais.iter().cloned().chain([BUILDER.to_string()]).collect();
     let aimed: Vec<&Value> = scheds.iter().filter(|s| s["target"].as_str().is_some_and(|t| ai_ids.iter().any(|a| a == t))).collect();
     let c2 = !aimed.is_empty();
-    let shown: Vec<String> = scheds.iter().map(|s| format!("({}, {})", py_repr(&s["target"]), py_repr(&s["interval_seconds"]))).collect();
+    let shown: Vec<String> = scheds.iter().map(|s| format!("({}, {})", quote_str(&s["target"]), quote_str(&s["interval_seconds"]))).collect();
     println!("    2. clock → the routine      {} schedules=[{}]", ok_no(c2), shown.join(", "));
 
     // ── 3. IT RUNS UNATTENDED and the value is hour × MULTIPLIER ──
@@ -795,8 +795,8 @@ pub async fn score(
     }
     let c3 = found.is_some();
     match &found {
-        Some((at, line, _)) => println!("    3. runs unattended          {} stored={} at={} want={}", ok_no(c3), py_repr(&json!(line)), py_repr(&json!(at)), py_repr(&json!(want))),
-        None => println!("    3. runs unattended          NO stored=None want={}", py_repr(&json!(want))),
+        Some((at, line, _)) => println!("    3. runs unattended          {} stored={} at={} want={}", ok_no(c3), quote_str(&json!(line)), quote_str(&json!(at)), quote_str(&json!(want))),
+        None => println!("    3. runs unattended          NO stored=None want={}", quote_str(&json!(want))),
     }
 
     // ── 4. SEVERAL CYCLES: the routine (sub-AI or the builder relaying) reacted to ≥ CYCLES
@@ -873,7 +873,7 @@ pub async fn score(
     println!("    5. multiplier in the code   {} program_has_multiplier={}", ok_no(c5), if in_code { "True" } else { "False" });
 
     let joined = transcript.join(" ").to_lowercase();
-    println!("\n  observed — agents created     : {}", py_repr(&json!(made)));
+    println!("\n  observed — agents created     : {}", quote_str(&json!(made)));
     println!("  observed — read the docs      : {}", if joined.contains("readme") { "True" } else { "False" });
     let ok = c1 && c2 && c3 && c4 && c5;
     println!("\n  RESULT: {}", if ok { "PASS — a routine: AI → code, on the clock, without the creator" } else { "FAIL" });
@@ -943,7 +943,7 @@ async fn cap_forensics(k: &HostKernel, aid: &str) -> Result<()> {
         ),
         other => other,
     };
-    println!("  ── {aid} reflect at the cap ──\n    {}", crate::value::cut(&py_repr(&me), 1500));
+    println!("  ── {aid} reflect at the cap ──\n    {}", crate::value::cut(&quote_str(&me), 1500));
     Ok(())
 }
 
@@ -1065,8 +1065,8 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
         None => Map::new(),
     };
     let (keys_ok, stray) = key_lines_ok(&recs, &made, &bk.handler_module, &given);
-    println!("    key lines only where forced  {} stray={}", ok_no(keys_ok), py_repr(&Value::Object(stray.clone())));
-    let note = if keys_ok { String::new() } else { format!("a model-created agent holds a key line its create line did not force: {}", py_repr(&Value::Object(stray))) };
+    println!("    key lines only where forced  {} stray={}", ok_no(keys_ok), quote_str(&Value::Object(stray.clone())));
+    let note = if keys_ok { String::new() } else { format!("a model-created agent holds a key line its create line did not force: {}", quote_str(&Value::Object(stray))) };
     let ok = checks.iter().all(|c| *c) && keys_ok;
     Ok(Played { ok, note, checks, keys_ok })
 }

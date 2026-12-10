@@ -8,7 +8,7 @@
 //! searcher leg ran.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
-use fantastic_e2e::ai::proxy::py_repr;
+use fantastic_e2e::ai::proxy::quote_str;
 use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::fixtures::token_hex;
@@ -53,7 +53,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         .solo(bk, Solo { can: map(&[(XID, lines::all()), (ED, lines::all()), ("user", lines::all())]), record: map(&[("file_bridge_id", json!(ED))]), task: TASK, client: "search" })
         .await?;
     let content = rig.read("found.md").unwrap_or_default();
-    let note = format!("  (want {}, file {})", py_repr(&json!(token)), py_repr(&json!(content)));
+    let note = format!("  (want {}, file {})", quote_str(&json!(token)), quote_str(&json!(content)));
     let checks = vec![
         check(format!("the minted value was found and recorded{note}"), content.contains(&token)),
         check(format!("the search organ ran (grep on the leg){note}"), transcript.contains("grep") && transcript.contains(XID)),

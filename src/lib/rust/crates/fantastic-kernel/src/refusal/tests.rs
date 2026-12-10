@@ -74,17 +74,17 @@ fn extra_facts_ride_at_the_top_level() {
 // ─── repr spelling, not Debug ───────────────────────────────
 
 #[test]
-fn py_repr_spells_each_value_exactly() {
+fn quote_str_spells_each_value_exactly() {
     // The kernel's refusal texts are byte-exact: the `!r` spelling
     // prefers SINGLE quotes and `{:?}` always uses double ones, so the
     // two spellings would say different sentences on the same refusal.
-    assert_eq!(py_repr("ghost"), "'ghost'");
+    assert_eq!(quote_str("ghost"), "'ghost'");
     // Double quotes only when the text carries a `'` and no `"`.
-    assert_eq!(py_repr("it's"), "\"it's\"");
-    assert_eq!(py_repr("both'\""), "'both\\'\"'");
+    assert_eq!(quote_str("it's"), "\"it's\"");
+    assert_eq!(quote_str("both'\""), "'both\\'\"'");
     // `\t`/`\r`/`\n` escape; `é` stays raw (Debug would emit `\u{e9}`).
-    assert_eq!(py_repr("a\tb\r\n"), "'a\\tb\\r\\n'");
-    assert_eq!(py_repr("café"), "'café'");
+    assert_eq!(quote_str("a\tb\r\n"), "'a\\tb\\r\\n'");
+    assert_eq!(quote_str("café"), "'café'");
 }
 
 #[test]

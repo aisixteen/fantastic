@@ -44,7 +44,7 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_bundle::{io_error_str, py_repr, py_repr_value};
+use fantastic_bundle::{io_error_str, py_repr_value, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
     bad, refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_ERROR,
@@ -126,7 +126,7 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
     // the line is quoted and the list printed as a list of strings.
     Some(format!(
         "exec_bridge: command not allowed: {} — this leg permits: {}",
-        py_repr(line),
+        quote_str(line),
         py_repr_value(&json!(pats))
     ))
 }
@@ -301,7 +301,7 @@ impl Handler for ExecBridgeBundle {
             if let Err(e) = compile_pattern(&pat) {
                 return Some(format!(
                     "allowed contains a broken regex {}: {e}",
-                    py_repr(&pat)
+                    quote_str(&pat)
                 ));
             }
         }
@@ -396,7 +396,7 @@ impl Handler for ExecBridgeBundle {
                         UNHANDLED,
                         format!(
                             "exec_bridge: {} is mail and no job is running to receive it",
-                            py_repr(&c.name)
+                            quote_str(&c.name)
                         ),
                     );
                     with(&mut r, "verb", json!(c.name));
@@ -684,7 +684,7 @@ async fn start_job(
                 " (`shell={}` permits only the PTY line {})",
                 serde_json::to_string(meta.get("shell").unwrap_or(&Value::Null))
                     .unwrap_or_default(),
-                py_repr(&shlex_join(&permitted))
+                quote_str(&shlex_join(&permitted))
             ));
         }
         if args.is_empty() && command.split_whitespace().count() > 1 {
@@ -745,7 +745,7 @@ async fn start_job(
                 format!(
                     "exec_bridge: {} is a bare command and this leg gives the child no PATH \
                      to find it in — the kernel's own PATH is not the child's",
-                    py_repr(&command)
+                    quote_str(&command)
                 ),
                 format!(
                     "update_agent {agent_id} inherit_env=[\"PATH\"] (or env={{\"PATH\": …}}), \

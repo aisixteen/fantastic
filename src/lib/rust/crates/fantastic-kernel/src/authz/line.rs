@@ -70,7 +70,7 @@ fn bad_name(name: &str) -> bool {
 }
 
 fn repr(s: &str) -> String {
-    fantastic_bundle::py_repr(s)
+    fantastic_bundle::quote_str(s)
 }
 
 /// A slot that must be a list of names.

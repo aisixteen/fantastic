@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use fantastic_bundle::{py_json_dumps, py_repr};
+use fantastic_bundle::{py_json_dumps, quote_str};
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 
@@ -166,7 +166,7 @@ pub(crate) fn checked(
             .unwrap_or_default();
         return Err(MemoryStoreError(format!(
             "{self_id}: memory store {} {verb} failed: {err}{hint}",
-            py_repr(&sid.0)
+            quote_str(&sid.0)
         )));
     }
     Ok((

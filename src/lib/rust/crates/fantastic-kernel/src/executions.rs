@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use serde_json::{json, Map, Value};
 
 use crate::agent::AgentId;
@@ -333,7 +333,7 @@ impl Kernel {
                     crate::refusal::UNHANDLED,
                     format!(
                         "kernel_start: boot of {} did not complete ({}): {}",
-                        py_repr(&a.id.0),
+                        quote_str(&a.id.0),
                         out.status.as_str(),
                         out.result
                     ),
@@ -361,7 +361,7 @@ impl Kernel {
                 crate::refusal::UNAUTHORIZED,
                 format!(
                     "kernel_start: the memory store {} refuses the kernel: {}",
-                    py_repr(&store.id.0),
+                    quote_str(&store.id.0),
                     err
                 ),
                 hint,
@@ -403,7 +403,7 @@ impl Kernel {
                 } else {
                     eprintln!(
                         "  [kernel] boot {}: {} {}",
-                        py_repr(&id.0),
+                        quote_str(&id.0),
                         out.status.as_str(),
                         out.result
                     );
@@ -442,7 +442,7 @@ impl Kernel {
                     (Some(e), None) => {
                         eprintln!(
                             "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them wait, retried every {} ms",
-                            self.store_id().map_or_else(String::new, |s| py_repr(&s.0)),
+                            self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
                             RETRY_AFTER_REFUSAL.as_millis(),
                         );
                         stalled = Some((tokio::time::Instant::now(), 1));
@@ -479,7 +479,7 @@ impl Kernel {
         if let Some(e) = out.get("error") {
             eprintln!(
                 "  [kernel] flush of the execution rows to {} failed: {e}",
-                self.store_id().map_or_else(String::new, |s| py_repr(&s.0)),
+                self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
             );
         }
         out
@@ -721,7 +721,7 @@ impl Kernel {
         let Some(store) = self.live(&store_id) else {
             return Err(format!(
                 "kernel: memory store {} is gone",
-                py_repr(&store_id.0)
+                quote_str(&store_id.0)
             ));
         };
         let mut out: Vec<Row> = Vec::new();

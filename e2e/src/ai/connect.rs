@@ -31,7 +31,7 @@
 use super::backends::Backend;
 use super::memstore::{self, ai_memory_meta};
 use super::passes::{errored_status, register, Passes};
-use super::proxy::{py_repr, Limits};
+use super::proxy::{quote_str, Limits};
 use super::transcript::Transcript;
 use super::wire::{self, HOME};
 use crate::host::HostKernel;
@@ -299,7 +299,7 @@ fn ended(ev: &Value) -> bool {
 }
 
 fn show(v: &Value) -> String {
-    v.as_str().map_or_else(|| py_repr(v), str::to_string)
+    v.as_str().map_or_else(|| quote_str(v), str::to_string)
 }
 
 fn failed(trips: &Mutex<Vec<String>>, msg: &str) {
@@ -322,7 +322,7 @@ pub fn spy_event(ev: &Value, passes: &Passes, trips: &Mutex<Vec<String>>, compac
         println!("  · pass ended: {}", det["reason"].as_str().unwrap_or("ok"));
     }
     if ev["type"] == "context" && ev["phase"] == "too_small" {
-        failed(trips, &format!("context too_small: {}", py_repr(det)));
+        failed(trips, &format!("context too_small: {}", quote_str(det)));
     }
     if ev["type"] == "context" && ev["phase"] == "compacted" {
         compactions.lock().expect("compactions").push(det.clone());

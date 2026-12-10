@@ -19,7 +19,7 @@ use crate::ai::ctx_score::{calls_made, dropped_total};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
 use crate::ai::passes::{at_work, later_add, later_done};
-use crate::ai::proxy::{py_repr, Limits};
+use crate::ai::proxy::{quote_str, Limits};
 use crate::ai::wire;
 use crate::host::HostKernel;
 use crate::lines;
@@ -514,11 +514,11 @@ fn pyl_i64(v: &[i64]) -> String {
 pub fn report(arms: &[&ArmRun], score_line: impl Fn(&ArmRun) -> String) {
     for a in arms {
         let tags = if a.dehydrated_self > 0 { format!(" {}", a.dehydrated_self_tags.join("; ")) } else { String::new() };
-        let failed = if a.failed.is_empty() { "no".to_string() } else { py_repr(&json!(a.failed)) };
+        let failed = if a.failed.is_empty() { "no".to_string() } else { quote_str(&json!(a.failed)) };
         let stored: Vec<String> = a
             .stored
             .iter()
-            .map(|f| format!("({}, {})", py_repr(&f["kind"]), py_repr(&json!(f["text"].as_str().unwrap_or("").chars().take(50).collect::<String>()))))
+            .map(|f| format!("({}, {})", quote_str(&f["kind"]), quote_str(&json!(f["text"].as_str().unwrap_or("").chars().take(50).collect::<String>()))))
             .collect();
         println!(
             "\n  ── {} ({}) ──\n     passes={}  cuts={} (dropped {})  stripped={} ({}B)  titled={}/{}  ledger calls={}\n     digested={}  folds_opened={}  greps={}  folded={}  levels={}  recalls={}  self-replies dehydrated={}{}  view={} rows  descents={}  roots={}\n     dumps={}  carried={}  failed={}\n     stored=[{}]\n     {}",

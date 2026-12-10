@@ -75,7 +75,7 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{refusal_hint, NOT_CONNECTED};
 use fantastic_kernel::{AgentId, Blob, Item, Kernel};
@@ -1451,7 +1451,7 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
     let Some(target) = kernel.resolve_target(src) else {
         let r = fantastic_kernel::refusal(
             fantastic_kernel::refusal::UNKNOWN_AGENT,
-            format!("watch: no agent {} (an id, or `kernel`)", py_repr(src)),
+            format!("watch: no agent {} (an id, or `kernel`)", quote_str(src)),
         );
         refuse_watch(state, id.clone(), src, &r).await;
         return;

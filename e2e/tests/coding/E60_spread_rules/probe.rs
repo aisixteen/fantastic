@@ -8,7 +8,7 @@
 
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::coding::arm::{content_of, base_checks, both_arms, conclude, fixture, fold_arms, report, without, ArmRun};
-use fantastic_e2e::ai::proxy::py_repr;
+use fantastic_e2e::ai::proxy::quote_str;
 use fantastic_e2e::coding::check;
 use fantastic_e2e::agentic::common::Rig;
 use fantastic_e2e::coding::DONE;
@@ -86,7 +86,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         let lost: Vec<char> = rules.iter().zip(&kept).filter(|(_, k)| !**k).map(|(r, _)| r.0).collect();
         (kept.iter().filter(|k| **k).count(), lost)
     };
-    report(&[&recency, &facts], |a| format!("RULES KEPT={}/6   lost from files={}", score(a).0, py_repr(&json!(score(a).1.iter().map(char::to_string).collect::<Vec<_>>()))));
+    report(&[&recency, &facts], |a| format!("RULES KEPT={}/6   lost from files={}", score(a).0, quote_str(&json!(score(a).1.iter().map(char::to_string).collect::<Vec<_>>()))));
     // Did checkpointing HAPPEN AFTER THE FIRST CUT — the thing this test exists for? Did the
     // model DISTIL rules that arrived after stripping had started (b/c) into its own prose —
     // the thing the design relies on instead of a dump?

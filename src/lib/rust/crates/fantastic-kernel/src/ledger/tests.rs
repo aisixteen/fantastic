@@ -130,8 +130,8 @@ fn an_id_is_bound_to_its_first_target() {
     // Returning the other execution's outcome would be silently wrong.
     //
     // THE PROSE, verbatim: the CALLER's raw id
-    // (`py_repr`-quoted for a string name), never the minted execution_id; both
-    // target names via `py_repr`; no `bound_to` key.
+    // (`quote_str`-quoted for a string name), never the minted execution_id; both
+    // target names via `quote_str`; no `bound_to` key.
     let l = Ledger::default();
     let _ = open(&l, "job-3", "desk", 0).1;
     match open(&l, "job-3", "elsewhere", 0).1 {

@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_bundle::{py_repr, py_repr_value};
+use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_exec::relay::{serve, Extra};
 use fantastic_exec::spawn::{kill_session, spawn_job, NoPath};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -259,7 +259,7 @@ impl PyAgentBundle {
                         "{}: {} is a bare command and the program gets no PATH to find it in \
                          — the kernel's own PATH is not the child's",
                         name,
-                        py_repr(&spec.argv[0])
+                        quote_str(&spec.argv[0])
                     ),
                     "the agent's record: inherit_env [PATH] (or an absolute command)",
                 );

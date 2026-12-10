@@ -257,14 +257,14 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
 
     let pick = |p: &Value| -> String {
         let m: Map<String, Value> = p.as_object().into_iter().flatten().filter(|(k, _)| k.ends_with("subtrees")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        crate::ai::proxy::py_repr(&Value::Object(m))
+        crate::ai::proxy::quote_str(&Value::Object(m))
     };
     println!("\n  calls: {} · opens: {} · cap: {}", calls.len(), opens.len(), if capped.is_empty() { "clean" } else { &capped });
     println!(
         "  docs pulls: {} ({} detailed [{}]); oneliner reflects: {}",
         docs.len(),
         det.len(),
-        det.iter().map(|(_, t, p)| format!("({}, {})", crate::ai::proxy::py_repr(&json!(t)), crate::ai::proxy::py_repr(&p["verb"]))).collect::<Vec<_>>().join(", "),
+        det.iter().map(|(_, t, p)| format!("({}, {})", crate::ai::proxy::quote_str(&json!(t)), crate::ai::proxy::quote_str(&p["verb"]))).collect::<Vec<_>>().join(", "),
         one.len()
     );
     println!(
