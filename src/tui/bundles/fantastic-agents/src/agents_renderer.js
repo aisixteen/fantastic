@@ -77,12 +77,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .sub.done{color:var(--fc-color-status-ok)}
 .pins{flex:none;display:flex;flex-direction:column;gap:1px;padding-top:6px;border-top:1px solid var(--fc-color-line-button);max-height:45%;overflow-y:auto}
 .pins[hidden]{display:none}
-.tg{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:4px 8px 4px 0;border-radius:var(--fc-radius-card)}
-.tg .tw{flex:none;display:grid;place-items:center;width:18px;height:28px;color:var(--fc-color-text-subtle)}
-.tg .ic{flex:none;display:flex}
-.tg .ic span{display:grid;place-items:center;width:24px;height:24px;margin-left:-6px;border-radius:var(--fc-radius-control);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:0 0 0 2px var(--fc-color-surface-raised)}
-.tg .ic span:first-child{margin-left:0}
-.tg .lb{flex:1;min-width:0;font-weight:500;color:var(--fc-color-text-muted)}
 .badge{position:absolute;right:-4px;bottom:-4px;display:none;place-items:center;box-sizing:border-box;width:13px;height:13px;border-radius:50%;font:700 9px/1 var(--fc-font-family-sans);box-shadow:0 0 0 2px var(--fc-color-surface-raised)}
 .badge.ask{display:grid;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
 .badge.stalled{display:grid;background:color-mix(in srgb,var(--fc-color-status-warn) 40%,var(--fc-color-status-error));color:var(--fc-color-accent-on)}
@@ -137,7 +131,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .r.f .tw{height:34px}
 .r.f .name{font-size:13px}
 .go{display:grid;width:34px;height:34px}
-.tg{min-height:44px;margin-left:14px}
 .pins{margin:0 -12px;padding:6px 12px 14px}
 }}
 @media (prefers-reduced-motion:reduce){*,.r .gl.ol.ray::before{animation:none!important}}
@@ -151,7 +144,7 @@ var MARKUP = `
 <div class="tools">
 <label class="fl"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="filter" type="search" placeholder="Filter agents and files" aria-label="Filter agents and files" autocomplete="off"></label>
 <span class="sws"><button class="sw" id="sw" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
-<button class="sw" id="full" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: the AI agents under the root, the rest in the tools group. Full: the whole kernel tree."><i></i>Full</button></span>
+<button class="sw" id="full" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
 </div>
 <div class="scroll"><div class="tree" id="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
 <div class="pins" id="pins" hidden></div>
@@ -237,9 +230,10 @@ function fileRows(lists, open, path, depth) {
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
 // `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, now: secs}: the age of an asking
-// agent's oldest question; each chat's latest line, shown while recent at `now`; with `tools`,
-// the tree holds the AI agents only, each under its nearest AI ancestor, the root's row left out (every
-// other agent sits in the tools group, see toolRows; the files agent is pinned, see pinRows).
+// agent's oldest question; each chat's latest line, shown while recent at `now`; with `tools`, the list is
+// GROUPED (#915): each top-level agent (a child of the root) heads a group at depth 0, its whole subtree
+// inside it at its depth, every agent in its place (chats, terminals, connectors alike), the root's row left
+// out (the files agent is pinned, see pinRows).
 function treeRows(root, chats, folded, status, asks, files, opts) {
   var rows = [];
   var fl = files && files.on ? files : null;
@@ -271,24 +265,9 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
     (n.children || []).forEach(function (k) { walk(k, depth + 1); });
     fileKids.forEach(function (f) { rows.push(f); });
   }
-  if (opts && opts.tools) chatsOnly(root, chats).children.forEach(function (k) { walk(k, 0); });
+  if (opts && opts.tools) (root && root.children || []).forEach(function (k) { walk(k, 0); });
   else walk(root, 0);
   return rows;
-}
-// the AI agents of `n`'s branch as a tree: `n` with, as its children, its nearest AI descendants, each
-// with its own (an agent between two of them, not an AI agent, is left out)
-function chatsOnly(n, chats) {
-  var kids = [];
-  (function under(m) {
-    (m && m.children || []).forEach(function (k) {
-      if (!k || typeof k.id !== "string") return;
-      if (chats[k.id]) kids.push(chatsOnly(k, chats)); else under(k);
-    });
-  })(n);
-  var out = {};
-  Object.keys(n || {}).forEach(function (key) { if (key !== "children") out[key] = n[key]; });
-  out.children = kids;
-  return out;
 }
 // the files agent: the first agent named `files` in the tree
 function filesNode(root) {
@@ -327,22 +306,6 @@ function asksUnder(n, asks) {
   var c = 0;
   (n && n.children || []).forEach(function (k) { if (k && asks[k.id]) c++; c += asksUnder(k, asks); });
   return c;
-}
-// the tools group's rows: every agent that is not an AI agent, in tree order, as `tool` rows at depth 0;
-// not the root (the head names it), not the files agent and what is under it (pinned, see pinRows)
-function toolRows(root, chats) {
-  var out = [];
-  (function walk(n) {
-    (n && n.children || []).forEach(function (k) {
-      if (!k || typeof k.id !== "string" || k.id === FILES_ID) return;
-      if (!chats[k.id]) out.push({
-        kind: "agent", id: k.id, depth: 0, name: String(k.display_name || k.id), tag: "tool",
-        chat: false, kids: 0, foldable: false, folded: false, below: 0, asksBelow: 0, age: "", state: null
-      });
-      walk(k);
-    });
-  })(root);
-  return out;
 }
 // the rows whose name holds `q`, and the rows above them (the branch that leads to a match)
 function filterRows(rows, q) {
@@ -387,12 +350,12 @@ function waitingRows(inq, names, now) {
     });
 }
 // what the view keeps across a reload: which branches are folded, which folders are open, whether files
-// show, whether the tools group is open, and whether the tree is full (the whole kernel) or compact
+// show, and whether the tree is full (the whole kernel) or compact
 function keptState(st) {
-  return { folded: st.folded, open: st.open, filesOn: !!st.filesOn, toolsOpen: !!st.toolsOpen, full: !!st.full };
+  return { folded: st.folded, open: st.open, filesOn: !!st.filesOn, full: !!st.full };
 }
 function restoredState(saved) {
-  var out = { folded: {}, open: {}, filesOn: false, toolsOpen: false, full: false, selected: "" };
+  var out = { folded: {}, open: {}, filesOn: false, full: false, selected: "" };
   if (!saved || typeof saved !== "object") return out;
   if (typeof saved.selected === "string") out.selected = saved.selected;
   ["folded", "open"].forEach(function (k) {
@@ -400,7 +363,6 @@ function restoredState(saved) {
     if (m && typeof m === "object") Object.keys(m).forEach(function (key) { if (m[key] === true) out[k][key] = true; });
   });
   out.filesOn = saved.filesOn === true;
-  out.toolsOpen = saved.toolsOpen === true;
   out.full = saved.full === true;
   return out;
 }
@@ -463,7 +425,7 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
 
   var ME = ctx.id;
-  var st = { filesRoot: "", toolsOpen: false, full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false };
+  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false };
   var watching = {};
   var $ = function (id) { return ctx.root.getElementById(id); };
   // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
@@ -605,8 +567,7 @@ export function mount(ctx) {
     var host = $("pins"); host.textContent = "";
     var searching = st.filter.trim() !== "" || st.full;
     var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, now: Date.now() / 1000 }) : [];
-    var rows = !searching && st.tree ? toolRows(st.tree, st.chats) : [];
-    host.hidden = rows.length === 0 && files.length === 0;
+    host.hidden = files.length === 0;
     if (host.hidden) return;
     files.forEach(function (row) {
       if (row.kind === "file") host.appendChild(fileRow(row, 1));
@@ -614,18 +575,6 @@ export function mount(ctx) {
       else host.appendChild(agentRow(row));
     });
     if (st.filesOn && st.lists[ROOT] === undefined && files.length) host.appendChild(el("div", "note", "reading the files…"));
-    if (!rows.length) return;
-    var b = el("button", "tg hov"); b.type = "button";
-    b.setAttribute("aria-expanded", String(st.toolsOpen));
-    var tw = el("span", "tw" + (st.toolsOpen ? " open" : "")); tw.innerHTML = CHEV;
-    b.appendChild(tw);
-    var ic = el("span", "ic");
-    rows.slice(0, 3).forEach(function () { var i = el("span"); i.innerHTML = TOOL; ic.appendChild(i); });
-    b.appendChild(ic);
-    b.appendChild(el("span", "lb", rows.length + " tools"));
-    b.addEventListener("click", function () { st.toolsOpen = !st.toolsOpen; keep(); paintPins(); });
-    if (st.toolsOpen) rows.forEach(function (r) { host.appendChild(agentRow(r)); });
-    host.appendChild(b);
   }
   function paintSwitch() { $("sw").setAttribute("aria-checked", String(st.filesOn)); $("full").setAttribute("aria-checked", String(st.full)); }
   function paint() { paintHead(); paintTree(); paintPins(); paintWait(); paintSwitch(); }
@@ -714,7 +663,7 @@ export function mount(ctx) {
     if (r.selected) { st.selected = r.selected; st.selPath = ""; }
     // `selected: ""` (the key present, empty): the host has nothing to show, the list picks its first agent
     else if (m.state && m.state.selected === "" && !st.selected) st.first = true;
-    if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.toolsOpen = r.toolsOpen; st.full = r.full; }
+    if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.full = r.full; }
     paint(); syncFiles();
   });
   $("sw").addEventListener("click", function () { setFiles(!st.filesOn); });
