@@ -18,6 +18,22 @@ pub struct Call {
     pub args: Map<String, Value>,
 }
 
+impl Call {
+    /// The payload this call sends to the agent: `args` plus `type` = the verb, with every
+    /// `$watcher` string replaced by `watcher` when one is given.
+    #[must_use]
+    pub fn payload(&self, watcher: Option<&str>) -> Value {
+        let args = Value::Object(self.args.clone());
+        let args = watcher.map_or(args.clone(), |w| crate::path::fill_watcher(&args, w));
+        let mut m = match args {
+            Value::Object(m) => m,
+            _ => Map::new(),
+        };
+        m.insert("type".to_string(), Value::from(self.verb.clone()));
+        Value::Object(m)
+    }
+}
+
 /// How the blocks are laid out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +113,9 @@ pub struct Input {
     pub args: Map<String, Value>,
     /// The argument that carries the text.
     pub arg: String,
+    /// The block the reply goes to; absent, the view reads again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
 }
 
 /// The widget a block is drawn as.
@@ -216,6 +235,11 @@ impl RatatuiView {
             if let Some(into) = b.enter.as_ref().and_then(|e| e.into.as_ref()) {
                 if !seen.contains(into.as_str()) {
                     return Err(format!("ratatui view: block `{}` enter.into names no block `{into}`", b.id));
+                }
+            }
+            if let Some(into) = b.input.as_ref().and_then(|i| i.into.as_ref()) {
+                if !seen.contains(into.as_str()) {
+                    return Err(format!("ratatui view: block `{}` input.into names no block `{into}`", b.id));
                 }
             }
         }

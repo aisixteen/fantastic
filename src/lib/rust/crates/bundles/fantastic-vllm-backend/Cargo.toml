@@ -21,6 +21,7 @@ sha2 = "0.10"
 tracing = { workspace = true }
 
 [dev-dependencies]
+fantastic-ratatui = { path = "../../fantastic-ratatui" }
 fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
 fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }
 fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }

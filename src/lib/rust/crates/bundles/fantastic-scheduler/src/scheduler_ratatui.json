@@ -1,0 +1,21 @@
+{
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Fill": 1}]},
+  "blocks": [
+    {"id": "jobs", "widget": "table", "title": "Jobs (Enter: that job's last runs)",
+     "read": {"verb": "list"}, "rows": "schedules",
+     "columns": [{"label": "id", "path": "id", "width": {"Length": 14}},
+                 {"label": "target", "path": "target", "width": {"Fill": 1}},
+                 {"label": "verb", "path": "payload.type", "width": {"Length": 14}},
+                 {"label": "every s", "path": "interval_seconds", "width": {"Length": 8}},
+                 {"label": "runs", "path": "run_count", "width": {"Length": 6}},
+                 {"label": "paused", "path": "paused", "width": {"Length": 7}, "style_of": {"true": {"fg": "Yellow"}}}],
+     "enter": {"verb": "history", "args": {"schedule_id": "$row.id", "limit": 20}, "into": "last"}},
+    {"id": "last", "widget": "table", "title": "Last runs",
+     "read": {"verb": "history", "args": {"limit": 20}}, "rows": "history",
+     "columns": [{"label": "job", "path": "schedule_id", "width": {"Length": 14}},
+                 {"label": "ts", "path": "ts", "width": {"Length": 18}},
+                 {"label": "result", "path": "result", "width": {"Fill": 1}},
+                 {"label": "error", "path": "error", "width": {"Fill": 1}}]}
+  ],
+  "on": {"*": ["jobs", "last"]}
+}

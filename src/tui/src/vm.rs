@@ -500,8 +500,8 @@ fn dispatch(app: &mut App, cmds: &Option<mpsc::Sender<Cmd>>) {
 }
 
 /// `--headless`: one line per row, as it lands. The kernel's execution rows come
-/// off its row tail; an AI agent's own rows come from its row event (the shell
-/// watches every AI agent at boot) — a digest, so the line names the row and
+/// off its row tail; an agent's own rows come from its row event (the shell
+/// sends the `subscribe` of every agent's view at boot) — a digest, so the line names the row and
 /// its size, never its content.
 fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let tail_boot = boot.clone();
@@ -517,8 +517,14 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.user).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
-        for ai in h.ai_agents() {
-            h.operator_then(&ai, serde_json::json!({"type": "watch", "watcher": w.0}), |_| async {}).await;
+        for agent in h.kernel.agent_ids() {
+            let (h2, who, watcher) = (Arc::clone(&h), agent.0.clone(), w.0.clone());
+            h.subscribe_then(&agent.0, move |call| async move {
+                if let Some(call) = call {
+                    h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {}).await;
+                }
+            })
+            .await;
         }
         while let Some(item) = rx.recv().await {
             let p = &item.payload;

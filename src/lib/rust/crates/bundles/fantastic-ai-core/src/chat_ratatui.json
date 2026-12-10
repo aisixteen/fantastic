@@ -1,0 +1,12 @@
+{
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 3}]},
+  "blocks": [
+    {"id": "rows", "widget": "list", "title": "Conversation",
+     "read": {"verb": "rows"}, "items": "rows",
+     "item": [{"path": "role", "style_of": {"user": {"fg": "Cyan"}, "assistant": {"fg": "Green"}}},
+              {"text": "  "}, {"path": "content"}]},
+    {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
+  ],
+  "on": {"*": ["rows"]},
+  "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}
+}

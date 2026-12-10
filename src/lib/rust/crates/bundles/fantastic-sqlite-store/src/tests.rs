@@ -568,3 +568,20 @@ async fn prune_inject_and_put_bytes_are_published_on_the_stores_inbox() {
         ]
     );
 }
+
+/// The store's ratatui view lists rows by owner, id, kind and role and never a body.
+#[test]
+fn store_ratatui_view_draws_owners_and_never_a_row_body() {
+    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::SqliteStoreBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"tables": {"rows": [{"owner": "owner_one", "row": {"id": 7, "kind": "msg", "role": "user", "content": "BODY TEXT"}}]}}));
+    replies.insert("hits".into(), serde_json::json!({"total": 8, "truncated": false, "matches": (1..=8).map(|n| serde_json::json!({"id": 7, "line": n, "text": format!("found text {n}")})).collect::<Vec<_>>()}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 80, 40).join("\n");
+    for want in ["owner_one", "msg", "user", "7 1  found text 1", "7 8  found text 8"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+    assert!(!text.contains("BODY TEXT"), "{text}");
+    let reads = view.blocks.iter().filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump")).count();
+    assert_eq!(reads, 1, "one dump read per refresh");
+}

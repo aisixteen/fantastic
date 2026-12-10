@@ -1256,6 +1256,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-ratatui"
+version = "0.1.0"
+dependencies = [
+ "ratatui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fantastic-responses-backend"
 version = "0.1.0"
 dependencies = [
@@ -1342,6 +1351,7 @@ dependencies = [
  "fantastic-openai-backend",
  "fantastic-py-agent",
  "fantastic-ram-store",
+ "fantastic-ratatui",
  "fantastic-responses-backend",
  "fantastic-scheduler",
  "fantastic-sidebar",

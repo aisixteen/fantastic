@@ -755,13 +755,14 @@ impl Kernel {
     }
 
     /// The ratatui view of agent `id`: its bundle's, for its record ([`crate::Handler::ratatui`]);
-    /// `None` when its bundle has none or `id` is no agent here. The `renderer` kernel
-    /// verb answers it beside the renderer, under the same line.
+    /// when its bundle ships none, the record's own `view.ratatui` (the view as JSON data
+    /// on the record); `None` when neither exists or `id` is no agent here. The `renderer`
+    /// kernel verb answers it beside the renderer, under the same line.
     #[must_use]
     pub fn ratatui_of(&self, id: &str) -> Option<String> {
         let rec = self.resolve_target(id)?.record();
-        let hm = rec.handler_module.clone()?;
-        self.bundles.get(&hm)?.ratatui(&rec.meta)
+        let shipped = rec.handler_module.as_ref().and_then(|hm| self.bundles.get(hm)?.ratatui(&rec.meta));
+        shipped.or_else(|| serde_json::to_string(rec.meta.get("view")?.get("ratatui")?).ok())
     }
 
     /// Resolve a `send`-style operand end to end: `"kernel"` names the root;

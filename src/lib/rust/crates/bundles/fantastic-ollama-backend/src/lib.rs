@@ -454,6 +454,11 @@ impl Handler for OllamaBackendBundle {
         &RECORD
     }
 
+    /// The default model and the listed models (`fantastic_ai::PROVIDER_RATATUI`).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(fantastic_ai::PROVIDER_RATATUI.to_string())
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,

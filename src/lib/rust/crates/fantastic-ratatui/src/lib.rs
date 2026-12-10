@@ -31,6 +31,16 @@ pub fn parse(source: &str) -> Result<RatatuiView, String> {
     Ok(view)
 }
 
+/// Draw `view` from `replies` at `width` x `height` with a fresh state and return the
+/// buffer's rows as text: what a unit test of a bundle's view reads.
+#[must_use]
+pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u16) -> Vec<String> {
+    let area = ratatui::layout::Rect::new(0, 0, width, height);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    draw(view, replies, &mut ViewState::default(), area, &mut buf);
+    (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+}
+
 /// What the front end has read: the latest reply of each block's `read`, by block id.
 pub type Replies = HashMap<String, Value>;
 
@@ -77,14 +87,15 @@ impl ViewState {
         self.tables.get(id).and_then(ratatui::widgets::TableState::selected).or_else(|| self.lists.get(id).and_then(ratatui::widgets::ListState::selected))
     }
 
-    /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped.
+    /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped; with
+    /// none selected yet, the first row is selected.
     pub fn move_selection(&mut self, id: &str, delta: isize, len: usize) {
         if len == 0 {
             self.tables.remove(id);
             self.lists.remove(id);
             return;
         }
-        let at = self.selected(id).unwrap_or(0).saturating_add_signed(delta).min(len - 1);
+        let at = self.selected(id).map_or(0, |i| i.saturating_add_signed(delta).min(len - 1));
         self.tables.entry(id.to_string()).or_default().select(Some(at));
         self.lists.entry(id.to_string()).or_default().select(Some(at));
     }

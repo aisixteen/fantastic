@@ -353,13 +353,12 @@ fn key(app: &mut App, k: KeyEvent) {
             app.note("re-reading every agent from the kernel.");
             return;
         }
-        KeyCode::Tab => {
-            app.focus = next_focus(app, true);
-            app.dirty = true;
-            return;
-        }
-        KeyCode::BackTab => {
-            app.focus = next_focus(app, false);
+        KeyCode::Tab | KeyCode::BackTab => {
+            let forward = k.code == KeyCode::Tab;
+            // a panel with blocks of its own moves its focus first; at its edge the ring goes on
+            if !panel_tab(app, forward) {
+                app.focus = next_focus(app, forward);
+            }
             app.dirty = true;
             return;
         }
@@ -575,6 +574,17 @@ fn tree_key(app: &mut App, k: KeyEvent) {
         _ => {}
     }
     app.dirty = true;
+}
+
+/// Tab (`forward`) or Shift-Tab with the panel focused: the panel's own inner focus moved.
+fn panel_tab(app: &mut App, forward: bool) -> bool {
+    if app.focus != Focus::Panel {
+        return false;
+    }
+    let Some(agent) = app.selected().cloned() else {
+        return false;
+    };
+    app.panels.get_mut(&agent).is_some_and(|p| p.tab(forward))
 }
 
 /// The focused panel has a text field open.

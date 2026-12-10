@@ -911,6 +911,9 @@ pub fn set_marks(payload: &Value) -> Vec<String> {
 /// `forgotten` (`ctx.agent.on`).
 const RENDERER: &str = include_str!("credentials_renderer.js");
 
+/// The credential store's ratatui view (`credentials_ratatui.json`): ref names, hosts and field names; it reads `list` only.
+const RATATUI: &str = include_str!("credentials_ratatui.json");
+
 /// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it
 /// names. NEVER `get` (a value) and never a write: a page holds no secret. The grants
 /// come from the store's plain `reflect` (`ctx.agent.reflect`), not from here.
@@ -973,6 +976,11 @@ impl Handler for CredentialStoreBundle {
             },
             _ => Vec::new(),
         }
+    }
+
+    /// The refs, never a value, drawn in a terminal (`credentials_ratatui.json`).
+    fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
+        Some(RATATUI.to_string())
     }
 
     async fn handle(

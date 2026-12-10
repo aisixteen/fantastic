@@ -1,26 +1,21 @@
-//! WHICH UI AN AGENT GETS, decided by what the agent IS.
+//! WHICH UI AN AGENT GETS.
 //!
 //! Selecting an agent in the tree changes the right pane to THAT agent's own
-//! interface. The key is `handler_module`, taken from the tree reflect — the
-//! distilled roster does not carry it, which is why the tree is read with
-//! `detail:"full"`.
+//! interface. An agent that ships a ratatui view (the `ratatui` key of the kernel's
+//! `renderer` reply: its bundle's, or its record's `view.ratatui`) draws itself in the
+//! ratatui panel. The shell's own terminal is the agent `term`. The chat and the file
+//! surfaces still have panels of their own, picked by their handler module.
 //!
-//! An unrecognised module is NOT an error and NOT a blank pane: it gets the
-//! generic panel, which shows the agent's reflect and lets the human call any
-//! verb it declares. That is what makes a kernel the shell has never seen usable
-//! the day it is written, and it is the whole reason panels key off a module name
-//! rather than a hard-coded list of blessed agents.
+//! Any other agent is NOT an error and NOT a blank pane: it gets the generic panel,
+//! which shows the agent's reflect and lets the human call any verb it declares. That is
+//! what makes a kernel the shell has never seen usable the day it is written.
 
 pub mod activity;
 pub mod ai;
-pub mod credentials;
-pub mod declared;
 pub mod files;
 pub mod generic;
-pub mod readonly;
-pub mod scheduler;
+pub mod ratatui_panel;
 pub mod setup;
-pub mod store;
 pub mod terminal;
 pub mod wizard;
 
@@ -43,43 +38,31 @@ pub enum PanelKind {
     Activity,
     /// Not an agent: the page that writes a new ai agent's record.
     Setup,
-    /// `ram_store` and `sqlite_store`: owners, counts, search. Read-only.
-    Store,
-    /// `scheduler`: jobs and their last results. Read-only.
-    Scheduler,
-    /// `credential_store`: names and grants, never a value. Read-only.
-    Credentials,
-    /// Any agent whose record declares `view.tui`: sections drawn from data.
-    Declared,
+    /// Any agent that ships a ratatui view: blocks drawn from data.
+    Ratatui,
 }
 
 impl PanelKind {
-    /// The choice: a built-in kind first, then a declared `view.tui`, then the
-    /// generic panel.
-    pub fn choose(id: &str, handler_module: &str, declared: bool) -> Self {
+    /// The choice: the shell's terminal by its id, the chat and the file surface by
+    /// their module, else the ratatui panel when the agent ships a view (`ratatui`), else
+    /// the generic panel.
+    pub fn choose(id: &str, handler_module: &str, ratatui: bool) -> Self {
         match Self::of(id, handler_module) {
-            PanelKind::Generic if declared => PanelKind::Declared,
+            PanelKind::Generic if ratatui => PanelKind::Ratatui,
             k => k,
         }
     }
 
-    /// The classification, by the module's exact name. The AI arm names the
-    /// chat (`ai_chat.tools`; its provider is an agent like any other); a handler not in it is Generic, or Declared.
-    ///
-    /// The one exception is by ID: the shell's own terminal `term` is an
-    /// `exec_bridge` like any command runner, and only this shell knows it is
-    /// the PTY it drew. Every other exec agent is a generic one.
+    /// The classification of the agents this shell has its own panel for. The terminal
+    /// is by ID: the shell's own `term` is the PTY it drew, and only this shell knows
+    /// it. The chat and the file surface are by the module's exact name.
     pub fn of(id: &str, handler_module: &str) -> Self {
-        let m = handler_module;
-        if id == crate::kern::terminal::TERM_ID && m == fantastic_exec_bridge::HANDLER_MODULE {
+        if id == crate::kern::terminal::TERM_ID {
             return PanelKind::Terminal;
         }
-        match m {
+        match handler_module {
             "ai_chat.tools" => PanelKind::Ai,
             "file_bridge.tools" => PanelKind::Files,
-            "ram_store.tools" | "sqlite_store.tools" => PanelKind::Store,
-            "scheduler.tools" => PanelKind::Scheduler,
-            "credential_store.tools" => PanelKind::Credentials,
             _ => PanelKind::Generic,
         }
     }
@@ -93,10 +76,7 @@ impl PanelKind {
             PanelKind::Generic => "agent",
             PanelKind::Activity => "activity",
             PanelKind::Setup => "setup",
-            PanelKind::Store => "store",
-            PanelKind::Scheduler => "scheduler",
-            PanelKind::Credentials => "credentials",
-            PanelKind::Declared => "declared",
+            PanelKind::Ratatui => "ratatui",
         }
     }
 }
@@ -140,9 +120,6 @@ pub trait Panel {
     fn on_event(&mut self, payload: &Value, out: &mut Vec<Cmd>) -> bool;
     /// The agent just became the selection.
     fn on_select(&mut self, cx: &Cx<'_>, out: &mut Vec<Cmd>);
-    /// The clock, called for the SELECTED panel only (`now` in epoch seconds):
-    /// a panel that refreshes on a period pushes its reads here. Default: none.
-    fn tick(&mut self, _now: f64, _out: &mut Vec<Cmd>) {}
     /// A reply to something this panel asked for. Returns whether it took it.
     ///
     /// This is how a pane shows what a call answered. Sending a verb and seeing
@@ -156,6 +133,12 @@ pub trait Panel {
     /// disagree about what is new, correctly.
     fn seen_now(&self) -> Vec<crate::kern::model::RowId> {
         Vec::new()
+    }
+    /// Tab (`forward`) or Shift-Tab pressed while this panel has the focus: move the
+    /// focus INSIDE the panel and say so, or say no at its edge (the shell's own ring
+    /// goes on from there). Default: no inner focus.
+    fn tab(&mut self, _forward: bool) -> bool {
+        false
     }
     /// Downcast access, for anything the trait cannot express.
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;
@@ -217,10 +200,7 @@ pub fn make(kind: PanelKind, agent: &AgentId) -> Box<dyn Panel> {
         PanelKind::Generic => Box::new(generic::GenericPanel::new(agent.clone())),
         PanelKind::Activity => Box::new(activity::ActivityPanel::new()),
         PanelKind::Setup => Box::new(setup::SetupPanel::new()),
-        PanelKind::Store => Box::new(store::StorePanel::new(agent.clone())),
-        PanelKind::Scheduler => Box::new(scheduler::SchedulerPanel::new(agent.clone())),
-        PanelKind::Credentials => Box::new(credentials::CredentialsPanel::new(agent.clone())),
-        PanelKind::Declared => Box::new(declared::DeclaredPanel::new(agent.clone())),
+        PanelKind::Ratatui => Box::new(ratatui_panel::RatatuiPanel::new(agent.clone())),
     }
 }
 
@@ -244,8 +224,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shells_terminal_is_known_by_its_id_not_its_module() {
+    fn the_shells_terminal_is_known_by_its_id_alone() {
         assert_eq!(PanelKind::of("term", "exec_bridge.tools"), PanelKind::Terminal);
+        assert_eq!(PanelKind::of("term", "anything.tools"), PanelKind::Terminal);
         // Any other command runner is not the shell's terminal.
         assert_eq!(PanelKind::of("exec", "exec_bridge.tools"), PanelKind::Generic);
     }
@@ -256,74 +237,30 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_and_store_agents_map_to_their_own_panels() {
-        for (m, k) in [
-            ("ram_store.tools", PanelKind::Store),
-            ("sqlite_store.tools", PanelKind::Store),
-            ("scheduler.tools", PanelKind::Scheduler),
-            ("credential_store.tools", PanelKind::Credentials),
-        ] {
-            assert_eq!(PanelKind::of("x", m), k, "{m}");
-        }
-    }
-
-    #[test]
-    fn an_unknown_module_still_gets_the_generic_panel_after_the_new_kinds() {
-        for m in ["scheduler", "store.tools", "credential_store", "scheduler.tool", "some_future_backend.tools"] {
-            assert_eq!(PanelKind::of("x", m), PanelKind::Generic, "{m}");
-        }
-    }
-
-    #[test]
-    fn make_builds_a_panel_of_the_requested_kind_for_every_new_kind() {
-        let kinds = [
-            PanelKind::Store,
-            PanelKind::Scheduler,
-            PanelKind::Credentials,
-        ];
+    fn make_builds_a_panel_of_the_requested_kind() {
         let a: AgentId = "x".into();
         let mut labels = std::collections::HashSet::new();
-        for k in kinds {
+        for k in [PanelKind::Ai, PanelKind::Terminal, PanelKind::Files, PanelKind::Generic, PanelKind::Activity, PanelKind::Setup, PanelKind::Ratatui] {
             assert_eq!(make(k, &a).kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
-            let n = make(k, &a).needs();
-            assert!(!n.rows && n.watch);
         }
-        for k in [PanelKind::Ai, PanelKind::Terminal, PanelKind::Files, PanelKind::Generic, PanelKind::Activity, PanelKind::Setup] {
-            assert!(labels.insert(k.label()), "{}", k.label());
-        }
+        let n = make(PanelKind::Ratatui, &a).needs();
+        assert!(!n.rows && n.watch);
     }
 
     #[test]
-    fn panel_choice_order_built_in_then_declared_then_generic() {
-        assert_eq!(PanelKind::choose("x", "scheduler.tools", true), PanelKind::Scheduler);
+    fn panel_choice_order_terminal_then_own_panels_then_ratatui_then_generic() {
         assert_eq!(PanelKind::choose("x", "ai_chat.tools", true), PanelKind::Ai);
-        assert_eq!(
-            PanelKind::choose("term", fantastic_exec_bridge::HANDLER_MODULE, true),
-            PanelKind::Terminal
-        );
-        assert_eq!(PanelKind::choose("x", "my.tools", true), PanelKind::Declared);
-        assert_eq!(PanelKind::choose("x", "my.tools", false), PanelKind::Generic);
-    }
-
-    #[test]
-    fn make_builds_a_declared_panel_of_kind_declared() {
-        let a: AgentId = "x".into();
-        let p = make(PanelKind::Declared, &a);
-        assert_eq!(p.kind(), PanelKind::Declared);
-        assert_eq!(PanelKind::Declared.label(), "declared");
-        let n = p.needs();
-        assert!(!n.rows && !n.watch);
+        assert_eq!(PanelKind::choose("term", fantastic_exec_bridge::HANDLER_MODULE, true), PanelKind::Terminal);
+        for m in ["scheduler.tools", "ram_store.tools", "credential_store.tools", "my.tools"] {
+            assert_eq!(PanelKind::choose("x", m, true), PanelKind::Ratatui, "{m}");
+            assert_eq!(PanelKind::choose("x", m, false), PanelKind::Generic, "{m}");
+        }
     }
 
     #[test]
     fn an_unknown_module_gets_the_generic_panel_not_a_blank_one() {
-        for m in [
-            "kernel_state.tools",
-            "web_rest.tools",
-            "apple_kvs.tools",
-            "",
-        ] {
+        for m in ["kernel_state.tools", "web_rest.tools", "apple_kvs.tools", ""] {
             assert_eq!(PanelKind::of("x", m), PanelKind::Generic, "{m}");
         }
     }

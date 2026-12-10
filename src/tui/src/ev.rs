@@ -99,6 +99,12 @@ pub enum Got {
         agent: AgentId,
         reply: Value,
     },
+    /// The kernel's `renderer` answer for `agent`: the text of its ratatui view, when it
+    /// ships one (its bundle's, or its record's `view.ratatui`).
+    Renderer {
+        agent: AgentId,
+        ratatui: Option<String>,
+    },
     Sent {
         target: AgentId,
         reply: Value,
@@ -166,6 +172,17 @@ pub enum Cmd {
     },
     Reflect {
         agent: AgentId,
+    },
+    /// Ask the kernel's `renderer` verb for `agent`'s ratatui view (as the operator, like
+    /// every read this shell makes).
+    Renderer {
+        agent: AgentId,
+    },
+    /// Send the call a view's `subscribe` names to `agent`, with `$watcher` filled by
+    /// this shell's row inbox.
+    Subscribe {
+        agent: AgentId,
+        call: fantastic_ratatui::Call,
     },
     /// THE ONE ACT PATH. Everything the human does to the kernel goes out as
     /// `user.send{target,payload}`, so the ledger row and the vouched header
@@ -259,10 +276,10 @@ impl Cmd {
             Cmd::Agents => What::Agents,
             Cmd::Ps => What::Ps,
             Cmd::Rows { .. } => What::Rows,
-            Cmd::Reflect { .. } => What::Reflect,
+            Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
             Cmd::OpenView { .. } => What::Send,
-            Cmd::Watch(_) | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,
             Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,
